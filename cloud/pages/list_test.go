@@ -289,7 +289,7 @@ func TestFiltersCombineAndAreTakenAwayAC3(t *testing.T) {
 			t.Errorf("AC3: without %s the address is %s, and not %s", text, left.Encode(), want.Encode())
 		}
 	}
-	if got := ids(w.page(listed + hrefOf(t, body, "clear all"))); !slices.Equal(got, []string{"sto_5", "sto_4", "sto_3", "sto_2", "sto_1"}) {
+	if got := ids(w.page(listed + hrefOf(t, body, "clear all"))); !slices.Equal(got, []string{"sto_1", "sto_3", "sto_2", "sto_5", "sto_4"}) {
 		t.Errorf("AC3: without filters the list holds %v", got)
 	}
 	if body := w.page(listed); strings.Contains(body, "clear all") || !strings.Contains(body, `class="chip standard"`) {
@@ -319,7 +319,7 @@ func TestTheCountIsShownOfAllAC1(t *testing.T) {
 			}
 		}
 	}
-	check(map[string]string{"": "4 / 5", "?ended=1": "5 / 5", "?q=rain": "1 / 5", "?q=nothing": "0 / 5", "?show=tasks": "1 / 1"})
+	check(map[string]string{"": "5 / 6", "?show=stories": "4 / 5", "?ended=1": "6 / 6", "?q=rain": "1 / 6", "?q=nothing": "0 / 6", "?show=tasks": "1 / 1"})
 	w.work("tsk_1")
 	w.start("tsk_1")
 	check(map[string]string{"?show=tasks": "0 / 1", "?show=tasks&ended=1": "1 / 1"})
@@ -367,7 +367,7 @@ func TestAnEpicShowsItsChildrenAC3(t *testing.T) {
 		t.Fatal("AC3: the epic of a story is not a chip that filters")
 	}
 	body := w.page(listed + "?tag=epic:night")
-	if got := ids(body); !slices.Equal(got, []string{"sto_3", "sto_0"}) || !strings.Contains(words(body), "not ended (1 ended)") {
+	if got := ids(body); !slices.Equal(got, []string{"sto_0", "sto_3"}) || !strings.Contains(words(body), "not ended (1 ended)") {
 		t.Errorf("AC3: the epic shows %v: %s", got, words(body))
 	}
 }
@@ -389,12 +389,12 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 		w.must(w.book.Do(a, patron, ""))
 	}
 	const query = "?show=tasks&step=rolling"
-	body := w.page(listed + query + "&open=tsk_001")
-	if got := ids(body); !slices.Equal(got, []string{"tsk_001", "tsk_000"}) {
+	body := w.page(listed + query + "&open=tsk_100")
+	if got := ids(body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
 		t.Fatalf("AC3: the page of the opened row holds %v", got)
 	}
 	_, detail, ok := strings.Cut(body, `<tr class="detail">`)
-	if !ok || !strings.Contains(words(detail), "Carries Verse sto_001") {
+	if !ok || !strings.Contains(words(detail), "Carries Verse sto_100") {
 		t.Errorf("AC3: the opened row shows %s", words(detail))
 	}
 	for _, want := range []string{`type="hidden" name="show" value="tasks"`, `type="hidden" name="step" value="rolling"`} {
@@ -402,14 +402,14 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 			t.Errorf("AC3: the opened row loses %s", want)
 		}
 	}
-	if row := w.rowOf(body, "tsk_001"); !strings.Contains(row, `name="shut" value="tsk_001" formaction="#s-tsk_001" aria-expanded="true"`) {
+	if row := w.rowOf(body, "tsk_100"); !strings.Contains(row, `name="shut" value="tsk_100" formaction="#s-tsk_100" aria-expanded="true"`) {
 		t.Errorf("AC3: the opened row is not closed by its button: %s", row)
 	}
 	if strings.Contains(body, "open=") || strings.Contains(body, "page=2") {
 		t.Error("AC3: a link of the page opens the row again")
 	}
-	body = w.page(listed + query + "&shut=tsk_001")
-	if got := ids(body); !slices.Equal(got, []string{"tsk_001", "tsk_000"}) || strings.Contains(body, `class="detail"`) {
+	body = w.page(listed + query + "&shut=tsk_100")
+	if got := ids(body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) || strings.Contains(body, `class="detail"`) {
 		t.Errorf("AC3: once closed the page holds %v", got)
 	}
 }
@@ -422,11 +422,11 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
 	body := w.page(listed)
-	if got := ids(body); !slices.Equal(got, []string{"sto_2", "sto_0"}) {
+	if got := ids(body); !slices.Equal(got, []string{"sto_0", "sto_2"}) {
 		t.Errorf("AC4: at first the list holds %v", got)
 	}
 	body = w.page(listed + hrefOf(t, body, "not ended (2 ended)"))
-	if got := ids(body); !slices.Equal(got, []string{"sto_2", "sto_0", "sto_3", "sto_1"}) {
+	if got := ids(body); !slices.Equal(got, []string{"sto_0", "sto_2", "sto_3", "sto_1"}) {
 		t.Errorf("AC4: with those that ended the list holds %v", got)
 	}
 	if got := ids(w.page(listed + hrefOf(t, body, "with those that ended"))); len(got) != 2 {
@@ -436,11 +436,11 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 
 func TestStoriesTasksAndQueuesAreToldApartAC4(t *testing.T) {
 	w := filled(t)
-	w.shows(listed, "Stories 5", "Tasks 0", "Queues 1")
+	w.shows(listed, "All 5", "Stories 5", "Tasks 0", "Queues 1")
 	w.shows(listed+"?show=queues&open=queue-monday", "monday queue monday holds 1", "Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
-	w.shows(listed, "Stories 5", "Tasks 1", "Queues 1")
-	if got := ids(w.page(listed)); slices.Contains(got, "tsk_1") || len(got) != 5 {
+	w.shows(listed, "All 6", "Stories 5", "Tasks 1", "Queues 1")
+	if got := ids(w.page(listed + "?show=stories")); slices.Contains(got, "tsk_1") || len(got) != 5 {
 		t.Errorf("AC4: the stories are %v", got)
 	}
 	if got := ids(w.page(listed + "?show=tasks")); !slices.Equal(got, []string{"tsk_1"}) {
@@ -458,7 +458,7 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 	for i := range 101 {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Tags: tags, Text: strings.Repeat("<b>", 5000)})
 	}
-	query := "?q=" + strings.Repeat("long+", 2000) + "&ended=1&open=sto_100"
+	query := "?q=" + strings.Repeat("long+", 2000) + "&ended=1&open=sto_000"
 	for _, tag := range tags {
 		query += "&tag=" + url.QueryEscape(tag)
 	}

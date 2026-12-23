@@ -13,7 +13,7 @@ import (
 
 var browserFlowTests = map[string][]string{
 	"client_test.go": {"TestAnAIClientRaisesAStoryAndReadsHowItGoes"},
-	"web_test.go":    {"TestAPersonSignsInJoinsRaisesAStoryOnTheWebAndSeesItReleased"},
+	"web_test.go":    {"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb"},
 }
 
 func TestBrowserFlowTestsRunInTheIntegrationStepAC5(t *testing.T) {

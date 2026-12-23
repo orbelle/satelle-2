@@ -33,6 +33,8 @@ type kept struct {
 	status  status
 	known   offers
 	now     map[string][]line
+	views   []folder
+	groups  []labels
 	hosts   []cloud.Host
 	sent    map[[32]byte]string
 	idle    *time.Timer
@@ -109,6 +111,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
 	}
+	k.sort()
 	k.sent = map[[32]byte]string{}
 	return nil
 }
@@ -263,21 +266,21 @@ type status struct {
 	Queues       []line
 	Early        []line
 	Load         []load
+	Queued       map[string]string
+	Room         *engine.Intake
 	Intake       string
 	Next         *engine.Next
 	Parallel     string
 }
 
-func (s status) Needs() int { return len(s.needs()) }
-
-func (s status) needs() []line {
-	lines := slices.Clone(s.Person)
+func (s status) Needs() int {
+	n := len(s.Person)
 	for _, h := range s.Held {
 		if h.Asks {
-			lines = append(lines, lineOf(h))
+			n++
 		}
 	}
-	return lines
+	return n
 }
 
 func (s status) waiting() (lines []line) {
@@ -338,9 +341,9 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now())}
+	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now())}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
-		s.Intake = sentence(*i)
+		s.Room, s.Intake = i, sentence(*i)
 	}
 	if pace := k.state.Pace; pace.Limit != 0 {
 		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
@@ -366,6 +369,9 @@ func (k *kept) summary(due []engine.Action) status {
 				s.Early = append(s.Early, l)
 			}
 			continue
+		}
+		if a.Queue != "" {
+			s.Queued[a.Item] = a.Queue
 		}
 		it := k.state.Items[a.Item]
 		aside, set := engine.SetAside(k.applied, k.state, a.Item)

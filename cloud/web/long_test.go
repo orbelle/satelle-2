@@ -207,7 +207,8 @@ var routes = map[string]string{
 	"/f/north/":                     "GET /f/{factory}/{$}",
 	"/f/north/needs":                "GET /f/{factory}/needs",
 	"/f/north/stories":              "GET /f/{factory}/stories",
-	"/f/north/new":                  "GET /f/{factory}/new",
+	"/f/north/running":              "GET /f/{factory}/running",
+	"/f/north/machines":             "GET /f/{factory}/machines",
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
 }
 
@@ -219,7 +220,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	if first.status != http.StatusOK {
 		t.Errorf("AC2: after a start the first page answers %d", first.status)
 	}
-	if first.rows < manyEvents || first.rows > manyEvents+10 || first.statements > 6 {
+	if first.rows < manyEvents || first.rows > manyEvents+10 || first.statements > 7 {
 		t.Errorf("AC2: the first page read %d rows in %d statements", first.rows, first.statements)
 	}
 
@@ -228,7 +229,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		if got.status != http.StatusOK {
 			t.Errorf("AC2: %s answers %d", path, got.status)
 		}
-		if got.rows > 5 || got.statements > 6 {
+		if got.rows > 5 || got.statements > 7 {
 			t.Errorf("AC2: with nothing new, %s read %d rows in %d statements", path, got.rows, got.statements)
 		}
 		again := l.ask(path, routes[path], got.tag)
@@ -311,7 +312,7 @@ func TestTheServerKeepsNoMoreThanItsSettingAC6(t *testing.T) {
 func (l *large) sizes() {
 	l.t.Helper()
 	const most = 300 << 10
-	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value="(?:(?:person|orchestrator|hold|run|wait)-)?)(sto_[0-9a-f]+)`)
+	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value=")(sto_[0-9a-f]+)`)
 	stories := map[string]bool{}
 	visited := map[string]bool{}
 	todo := slices.Sorted(maps.Keys(routes))

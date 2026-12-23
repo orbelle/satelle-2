@@ -636,9 +636,9 @@ var pagesOf = map[string][]string{
 	"stories":   {"/f/north/stories"},
 	"story":     {"/f/north/stories/sto_00000000"},
 	"releases":  {"/f/north/stories"},
-	"machines":  {"/f/north/"},
+	"machines":  {"/f/north/machines"},
 	"text":      {"/f/north/stories/sto_00000000"},
-	"form":      {"/f/north/new"},
+	"form":      {"/f/north/stories"},
 }
 
 func largeCall(tool string) string {

@@ -24,7 +24,7 @@ const clock = `(() => {
 	Date.now = () => now;
 	window.setTimeout = (run, wait) => { timers.set(++last, {run, at: now + (wait || 0)}); return last; };
 	window.clearTimeout = id => { timers.delete(id); };
-	window.fetch = (...of) => { flights++; return ask(...of).finally(() => flights--); };
+	window.fetch = (...of) => { flights++; return ask(...of).then(async a => { const text = await a.text(); return {type: a.type, ok: a.ok, text: async () => text}; }).finally(() => flights--); };
 	Object.defineProperty(document, 'hidden', {get: () => away});
 	window.leave = left => { away = left; document.dispatchEvent(new Event('visibilitychange')); };
 	const settled = async () => {
@@ -153,7 +153,7 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_3", To: "inking", For: 1, Made: time.Now()}
 	w.source.acts = []cloud.Act{act}
 	d := w.desk(home)
-	for _, path := range []string{home, "/f/fac_1/needs", listed, fresh, "/f/fac_1/stories/sto_1", "/f/fac_1/acts/" + act.ID} {
+	for _, path := range []string{home, home + "needs", home + "start/idea", home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
 		for _, width := range []int{1600, 390} {
 			d.Look(width, 1000, "light", "no-preference")
 			d.open(path)
@@ -208,13 +208,15 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.beat(w.source.hosts...)
-	d := w.desk(home + "?open=machine-4")
-	d.Run(`(() => {
+	w.create("sto_8", engine.Created{Title: "Tanka"})
+	d := w.desk(home + "machines?open=machine-4")
+	const watched = `(() => {
 		window.rows = new Map([...document.querySelectorAll('tr.row')].map(r => [r.id, r]));
 		window.touched = new Set();
 		new MutationObserver(all => all.forEach(m => { const e = m.target.nodeType === 1 ? m.target : m.target.parentElement;
 			if (e && !e.closest('#refresh, time, [data-seen]')) touched.add(e.closest('tr.row')?.id || e.closest('section')?.innerText || e.outerHTML); })).observe(document.querySelector('#main'), {childList: true, characterData: true, attributes: true, subtree: true});
-	})()`, nil)
+	})()`
+	d.Run(watched, nil)
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("AC3: with nothing new the page asks for %q", got)
 	}
@@ -230,16 +232,18 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%[1]s,%[1]s'", seen.Format("2006-01-02T15:04:05Z")))
 	d.is("AC3: nothing was replaced or said", "touched.size === 0 && said.length === 0")
 
+	d.open(home + "start/idea")
+	d.Run(watched, nil)
 	d.change(func() {
 		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
 	})
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Errorf("AC3: after an event the page asks for %q", got)
 	}
-	d.is("AC3: the new title is shown", "document.querySelector('#wait-sto_5-worthy-0 .turn').textContent === 'A haiku with a new name'")
+	d.is("AC3: the new title is shown", "document.querySelector('#s-sto_5 .turn').textContent === 'A haiku with a new name'")
 	d.is("AC3: every row is the one it was", "[...document.querySelectorAll('tr.row')].every(r => rows.get(r.id) === r) && document.querySelectorAll('tr.row').length === rows.size")
 	var touched []string
-	if d.Run("[...touched]", &touched); !slices.Equal(touched, []string{"wait-sto_5-worthy-0"}) {
+	if d.Run("[...touched]", &touched); !slices.Equal(touched, []string{"s-sto_5"}) {
 		t.Errorf("AC3: these were touched: %q", touched)
 	}
 	d.is("AC3: it is said once", "said.join() === 'New data is shown.'")
@@ -319,7 +323,7 @@ func TestABeatLeavesTheTimeThatIsSelectedAC5(t *testing.T) {
 	hosts := slices.Clone(w.source.hosts)
 	hosts[0].Seen = time.Now().Add(-20 * time.Minute)
 	w.source.beat(hosts...)
-	d := w.desk(home + "?open=machine-4")
+	d := w.desk(home + "machines?open=machine-4")
 	for _, place := range []string{"span[data-seen=\"4\"] time", "time[data-seen=\"4\"]"} {
 		d.Run(fmt.Sprintf("(() => { window.time = document.querySelector('%s'); window.text = time.textContent; getSelection().selectAllChildren(time); window.chosen = String(getSelection()); })()", place), nil)
 		seen := w.source.hosts[0].Seen.Add(5 * time.Minute).UTC().Truncate(time.Second)
@@ -345,6 +349,9 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	for i := range 20 {
 		w.create(fmt.Sprintf("sto_1%02d", i), engine.Created{Title: fmt.Sprintf("Verse %d", i), Category: "verse"})
 	}
+	w.apply(func(set *engine.Set) {
+		set.People, set.Depends = map[string][]string{"ann": {"patron"}}, engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+	})
 	d := w.desk(listed + "?category=verse&open=sto_1&ended=1")
 	d.Look(1600, 600, "light", "reduce")
 	refreshed := func(what, now string) {
@@ -363,17 +370,18 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 		scrollBy({top: row.getBoundingClientRect().top - 200, behavior: 'instant'});
 		window.place = row.getBoundingClientRect().top;
 	})()`, nil)
-	d.change(func() { w.create("sto_999", engine.Created{Title: "The newest", Category: "verse"}) })
+	d.change(func() {
+		w.create("sto_999", engine.Created{Title: "The newest", Category: "verse"})
+		w.toPatron("sto_999")
+	})
 	refreshed("a row comes in above", "document.querySelector('#s-sto_999').getBoundingClientRect().bottom < 0 && scrollY > 0")
 	d.is("AC5: the place on the page", "Math.abs(row.getBoundingClientRect().top - place) < 1 && row.isConnected")
 	d.is("AC5: what is being typed", "document.activeElement === search && search.isConnected && search.value === 'half a wo' && search.selectionStart === 4")
 	d.is("AC5: the open row and the filter", "document.querySelector('#s-sto_1 + tr.detail') && document.querySelector('.picked .kv-category') && !document.querySelector('#s-sto_2')")
 
 	const order = "[...document.querySelectorAll('tr.row')].map(r => r.id).join()"
-	d.Run("window.turn = document.querySelector('#s-sto_104 .turn'); turn.focus(); window.row = document.querySelector('#s-sto_103'); window.place = row.getBoundingClientRect().top; window.order = "+order, nil)
-	d.change(func() {
-		w.must(w.book.Move("sto_104", "binned", "", "no", patron))
-	})
+	d.Run("window.turn = document.querySelector('#s-sto_104 .turn'); turn.focus(); window.row = document.querySelector('#s-sto_106'); window.place = row.getBoundingClientRect().top; window.order = "+order, nil)
+	d.change(func() { w.create("sto_996", engine.Created{Title: "A reply", Tags: []string{"after:sto_104"}}) })
 	refreshed("the rows change their order", order+" !== window.order && document.activeElement === turn && turn.isConnected && Math.abs(row.getBoundingClientRect().top - place) < 1")
 	want := ""
 	d.Run("(async () => { const page = new DOMParser().parseFromString(await (await fetch(document.URL)).text(), 'text/html'); return [...page.querySelectorAll('tr.row')].map(r => r.id).join(); })()", &want)
@@ -410,7 +418,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	d.is("AC5: a form with text can still be sent", "[...document.querySelectorAll('input[name=form]')].every(i => i.value === 'token of the next session')")
 	d.is("AC5: what was opened stays open", "details.isConnected && details.open")
 
-	d.open(fresh)
+	d.open(listed + "/sto_110")
 	d.Run("(() => { window.form = document.querySelector('.write'); form.querySelector('[name=title]').value = 'An idea'; form.text.value = 'It goes'; window.seed = form.seed.value; })()", nil)
 	d.change(func() { w.create("sto_997", engine.Created{Title: "Another", Category: "brand new"}) })
 	refreshed("a story is being written", "form.isConnected && form.querySelector('[name=title]').value === 'An idea' && form.text.value === 'It goes' && form.seed.value === seed && !form.querySelector('option[value=\"brand new\"]')")
@@ -459,4 +467,27 @@ func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 	if again.URL.String() != page.URL.String() || again.Status != http.StatusOK || strings.Contains(page.Body, ">A verse</button>") || !strings.Contains(again.Body, ">A verse</button>") {
 		t.Errorf("AC7: the link leads from %s to %s with %d", page.URL, again.URL, again.Status)
 	}
+}
+
+func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	d := w.desk(home + "needs")
+	d.Run("(() => { window.reason = document.querySelector('#of-s-sto_3 .beside input[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
+	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && reason.closest('tbody').querySelector('.turn').textContent === 'Lost limerick'"
+	refreshed := func(what, count string, do func()) {
+		t.Helper()
+		d.change(do)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("AC9: %s: the page asks for %q", what, got)
+		}
+		d.is("AC9: "+what, kept)
+		d.is("AC3: "+what, "document.querySelector('.views [aria-current] .count').textContent === '"+count+"'")
+	}
+	refreshed("the entry above it leaves", "2", func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
+	refreshed("another entry comes", "3", func() {
+		w.create("sto_9", engine.Created{Title: "Elegy"})
+		w.toPatron("sto_9")
+	})
+	refreshed("the entry itself leaves", "2", func() { w.must(w.book.Move("sto_3", "binned", "", "no", patron)) })
 }

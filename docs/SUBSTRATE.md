@@ -304,7 +304,7 @@ and `waiting` are each written once.
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it, and only `person` is counted as needing a person. Without it they are listed under a person. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -409,9 +409,9 @@ one cannot read them.
 There are two ways to limit them, and the factory chooses: a gate that judges the room, or the table `waiting`. With
 neither there is no limit. Where such a gate judges a move, the table does not.
 
-`satelle status`, the screen and the page of the factory show how many stories are ready to start and how many wait for
-another one, and under "finish next" the stories that hold others back: how many, at which step and for how long. One
-that is stopped or needs a person stands first.
+`satelle status` and the screen show how many stories are ready to start and how many wait for another one, and under
+"finish next" the stories that hold others back: how many, at which step and for how long. One that is stopped or needs
+a person stands first. On the pages, what holds the most back is the first in its view.
 
 #### The table
 
@@ -700,8 +700,8 @@ window = "7d"
 ```
 
 The step `inbox` has no `pass`, so only the route leads on. The gate on the route is judged when the move is asked for,
-so a story that is not sound cannot be let in. `satelle status` and Needs You list the held stories: who raised each,
-by what, how long ago, what its gates said, and what it waits for.
+so a story that is not sound cannot be let in. `satelle status` and, on the pages, the view of their step list the held stories: who raised each, by
+what, how long ago, what its gates said, and what it waits for.
 
 Until a story leaves `backlog` it can be revised. One that is revised after it was let in goes back to `start`, to be
 judged and let in again. A story that later work sent back to `backlog` has left it, and stays there when it is revised.

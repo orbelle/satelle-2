@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -220,24 +219,6 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 	return last
 }
 
-func (w *world) raisesOnThePage(typed url.Values) (id string) {
-	w.t.Helper()
-	const at = "/f/trial/new"
-	var form *browsertest.Page
-	w.await("the page has a form for a new story", func() bool {
-		form = w.browser.Open(w.server + at)
-		return strings.Contains(form.Body, `<option value="`+typed.Get("repository")+`"`)
-	})
-	preview := w.browser.Submit(form, at, typed)
-	typed.Set("do", "send")
-	made := w.carriedOut(w.browser.Submit(preview, at, typed))
-	story := w.browser.Click(made, typed.Get("title"))
-	if id = regexp.MustCompile(`sto_\w+$`).FindString(story.URL.Path); id == "" {
-		w.t.Fatalf("the new story is at %s", story.URL)
-	}
-	return id
-}
-
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
 	return strings.Contains(w.open("/f/trial/stories/"+id), `<li aria-current="step">`+step+`</li>`)
@@ -411,10 +392,10 @@ func (m *machine) ended(ids ...string) bool {
 	})
 }
 
-func (m *machine) raise(title, text string) (id string) {
+func (m *machine) raise(title, text string, more ...string) (id string) {
 	m.w.t.Helper()
 	file := filepath.Join(m.home, "story.toml")
-	writeFile(m.w.t, file, fmt.Sprintf("title = %q\ntext = %q\nrepository = \"trial\"\n", title, text))
+	writeFile(m.w.t, file, fmt.Sprintf("title = %q\ntext = %q\nrepository = \"trial\"\n%s", title, text, strings.Join(more, "\n")))
 	return strings.Fields(m.ok("story", "new", file))[0]
 }
 

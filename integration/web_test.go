@@ -10,7 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
-func TestAPersonSignsInJoinsRaisesAStoryOnTheWebAndSeesItReleased(t *testing.T) {
+func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.serveThePages()
@@ -24,21 +24,21 @@ func TestAPersonSignsInJoinsRaisesAStoryOnTheWebAndSeesItReleased(t *testing.T) 
 	m.works()
 	w.await("this machine is prime, although nobody asked for it", func() bool { return m.status().prime() })
 
-	id := w.raisesOnThePage(url.Values{"title": {"A letter"}, "category": {"letter"}, "repository": {"trial"}, "text": {"Dear reader\nmake letter kind | kinder"}})
-	presses := func(button string, values url.Values) {
+	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder", `category = "letter"`)
+	presses := func(view, button string, values url.Values) {
 		t.Helper()
 		form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>` + button + `</button>`)
 		var page *browsertest.Page
 		var action []string
 		w.await("the page offers "+button, func() bool {
-			page = w.browser.Open(w.server + "/f/trial/needs")
+			page = w.browser.Open(w.server + "/f/trial/" + view)
 			action = form.FindStringSubmatch(page.Body)
 			return action != nil
 		})
 		w.carriedOut(w.browser.Submit(page, action[1], values))
 	}
-	presses("Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
-	presses("Start post", nil)
+	presses("needs", "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
+	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
 
 	w.await("satelle story ls shows the letter and its release as ended", func() bool { return m.ended(id) })

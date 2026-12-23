@@ -463,14 +463,33 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
 			}),
 		}
-		o.Person.Page = h.site.Base + Address(f.ID) + "needs?page=" + outer(o.Person.Number, perList, some)
-		o.Orchestrator.Page = h.site.Base + Address(f.ID) + "needs?orchestrator=" + outer(o.Orchestrator.Number, perList, some)
-		o.OnHold.Page = h.site.Base + Address(f.ID) + "needs?hold=" + outer(o.OnHold.Number, perList, some)
-		o.Held.Page = h.site.Base + Address(f.ID) + "needs?held=" + outer(o.Held.Number, perList, some)
-		q := url.Values{"runs": {outer(o.Runs.Number, perList, some)}, "waits": {outer(o.Waits.Number, perList, some)},
-			"next": {outer(o.Next.Number, perList, some)}, "above": {outer(o.Above.Number, perList, some)}}
-		return Answer{"?" + q.Encode(), o}, nil
+		base := h.site.Base + Address(f.ID)
+		o.Runs.Page = first(k, base, o.Runs.Number, k.status.Runs, line.key)
+		o.Waits.Page = first(k, base, o.Waits.Number, k.status.Waits, line.key)
+		o.Person.Page = first(k, base, o.Person.Number, k.status.Person, line.key)
+		o.Orchestrator.Page = first(k, base, o.Orchestrator.Number, k.status.Orchestrator, line.key)
+		o.OnHold.Page = first(k, base, o.OnHold.Number, k.status.OnHold, line.key)
+		o.Held.Page = first(k, base, o.Held.Number, k.status.Held, func(h engine.Held) string { return h.ID })
+		o.Next.Page = first(k, base, o.Next.Number, k.status.Next.Stories, func(b engine.Blocker) string { return b.ID })
+		if o.Above.Total != 0 {
+			o.Above.Page = base + atMachines + "?above=" + outer(o.Above.Number, perList, some)
+		}
+		return Answer{"", o}, nil
 	})
+}
+
+func (l line) key() string {
+	if l.Item == "" {
+		return queueKey(l.Queue)
+	}
+	return l.Item
+}
+
+func first[T any](k *kept, base string, number int, all []T, key func(T) string) string {
+	if len(all) == 0 {
+		return ""
+	}
+	return base + k.leads(key(all[(number-1)*perList]))
 }
 
 func (k *kept) nowOf(id string) string {
@@ -531,7 +550,7 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 	q.Set("page", outer(asked, size, rows))
 	_, content, _ := stories(k, asking(ctx, "", q))
 	l := content.(*list)
-	return l, inside(l.Table.Rows, l.part, rows, size, asked, func(r row) RowAnswer { return k.rowOf(k.state.Items[r.Value]) })
+	return l, inside(l.rows(), l.part, rows, size, asked, func(r row) RowAnswer { return k.rowOf(k.state.Items[r.Value]) })
 }
 
 func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int) (Answer, error) {
@@ -540,6 +559,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 		if err != nil {
 			return Answer{}, err
 		}
+		q.Set("show", viewStories)
 		l, shown := k.listed(ctx, q, perSearch, page)
 		a := StoriesAnswer{List: shown}
 		if !l.Ended {
@@ -619,7 +639,7 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		q := url.Values{"show": {viewQueues}}
 		if len(all) != 0 {
 			first := all[(a.Carried.Number-1)*perList]
-			q.Set("open", "queue-"+first.queue)
+			q.Set("open", queueKey(first.queue))
 			q.Set("carried", strconv.Itoa(first.page))
 		}
 		return Answer{"stories?" + q.Encode(), a}, nil
@@ -740,8 +760,9 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 				return a
 			}),
 		}
+		a.Agents.Page = h.site.Base + Address(f.ID) + atAgents
 		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
-		return Answer{"", a}, nil
+		return Answer{atMachines, a}, nil
 	})
 }
 
@@ -784,28 +805,28 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	switch kind + " " {
 	case "queue ":
 		if i := slices.IndexFunc(k.queues(), func(l line) bool { return l.Queue == name }); i >= 0 {
-			return "stories?" + url.Values{"show": {viewQueues}, "open": {"queue-" + name}}.Encode(), k.queues()[i].What, nil
+			return "stories?" + url.Values{"show": {viewQueues}, "open": {queueKey(name)}}.Encode(), k.queues()[i].What, nil
 		}
 		return "", "", missing
 	case cloud.Remotes + " ":
 		if said := k.remotes(); said != "" {
-			return "", said, nil
+			return atMachines, said, nil
 		}
 		return "", "", missing
 	case "full ":
 		if full := k.status.Next.Full; full != nil {
-			return "", lines(full.Step, full.Gate, full.Reason), nil
+			return atMachines, lines(full.Step, full.Gate, full.Reason), nil
 		}
 		return "", "", missing
 	case "machine ", "agent ":
 		for _, m := range machines(k.hosts, k.status.Runs, k.state) {
 			if of == m.of() {
-				return "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
+				return atMachines + "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
 			}
 		}
 		for _, s := range statesOf(k.hosts, time.Now()) {
 			if of == s.of() {
-				return "?" + url.Values{"open": {"agent-" + s.Name}}.Encode(), lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
+				return atAgents + "?" + url.Values{"open": {"agent-" + s.Name}}.Encode(), lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
 			}
 		}
 		return "", "", missing

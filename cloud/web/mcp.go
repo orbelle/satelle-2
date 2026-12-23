@@ -282,7 +282,7 @@ func (t *toolbox) fill() {
 		Tag        []string `json:"tag,omitempty" jsonschema:"tags that the story must all carry"`
 		Ended      bool     `json:"ended,omitempty" jsonschema:"also list the stories that ended"`
 	}
-	add(t, "stories", "Stories of a factory", "Lists the stories of a factory, the newest first. Every filter that is given must fit.",
+	add(t, "stories", "Stories of a factory", "Lists the stories of a factory in the order of its page: by view, and then those that ended, the last to end first. Every filter that is given must fit.",
 		func(ctx context.Context, in stories) (pages.Answer, error) {
 			return t.pages.Stories(ctx, in.Factory, pages.Filter{Words: in.Words, Step: in.Step, Category: in.Category, Workflow: in.Workflow,
 				Assignee: in.Assignee, Repository: in.Repository, Tags: in.Tag, Ended: in.Ended}, in.Page)
@@ -305,7 +305,7 @@ func (t *toolbox) fill() {
 		Carried int `json:"carried_page,omitempty"`
 		Tasks   int `json:"tasks_page,omitempty"`
 	}
-	add(t, "releases", "Releases of a factory", "Shows the queues of a factory with the stories they hold, and the tasks that took stories from a queue, the newest first. The tool story shows one of these tasks.",
+	add(t, "releases", "Releases of a factory", "Shows the queues of a factory with the stories they hold, and the tasks that took stories from a queue: the open ones, and then those that ended, the last to end first. The tool story shows one of these tasks.",
 		func(ctx context.Context, in releases) (pages.Answer, error) {
 			return t.pages.Releases(ctx, in.Factory, in.Queues, in.Carried, in.Tasks)
 		})

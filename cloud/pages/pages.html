@@ -1,10 +1,27 @@
 {{define "time"}}{{if not .IsZero}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}{{end}}
 
-{{define "begin"}}{{template "top" .}}
-<div class="fresh" id="refresh" data-ask="{{.Ask}}" data-mark="{{.Mark}}"><span hidden>Shown <time></time> ago</span>
+{{define "fresh"}}<div class="fresh" id="refresh" data-ask="{{.Ask}}" data-mark="{{.Mark}}"><span hidden>Shown <time></time> ago</span>
 <label hidden><input type="checkbox" autocomplete="off"> Refresh by itself</label>
 <a href="">Refresh</a><button type="button" hidden><span class="spinner" aria-hidden="true"></span>Refresh now</button>
 <span class="said" role="status"></span><p class="tone-held" hidden></p></div>{{end}}
+
+{{define "open"}}{{template "top" .}}<div class="mail">
+<nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
+{{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
+{{end}}</ul>{{end}}{{end}}</nav>
+<div class="entries">{{template "fresh" .}}{{end}}
+
+{{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
+
+{{define "close"}}</div>
+<nav class="labels" aria-label="Categories and tags">{{range .Labels}}{{if .First}}<section><h2>{{.Name}}</h2>
+{{template "labels" .First}}{{with .Others}}<details><summary>{{len .}} more</summary>
+{{template "labels" .}}</details>{{end}}</section>
+{{end}}{{end}}</nav></div>
+{{template "bottom" .}}{{end}}
+
+{{define "labels"}}<ul>{{range .}}<li><a href="{{.Href}}">{{.Name}} <span class="count">{{.Count}}</span></a></li>
+{{end}}</ul>{{end}}
 
 {{define "factories"}}{{template "top" .}}
 <h1>Factories</h1>
@@ -25,53 +42,61 @@
 
 {{define "rows"}}{{$page := .Page}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead><tr>{{range .Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
-<tbody>
-{{$wide := len .Heads}}{{range .Rows}}{{$row := .}}<tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{with .Turn}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" aria-expanded="{{$row.Open}}">{{.}}</button>{{end}}{{if .Boxes}}{{template "boxes" ($page.Boxed .)}}{{else}}{{template "cell" .}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{with .Turn}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}"{{with $form}} form="{{.}}"{{end}} aria-expanded="{{$row.Open}}">{{.}}</button>{{end}}{{if .Boxes}}{{template "boxes" ($page.Boxed .)}}{{else}}{{template "cell" .}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Story}}{{template "detail" ($page.Told .)}}{{else}}{{template "fields" .Fields}}{{end}}</div></td></tr>
-{{end}}{{end}}</tbody></table></div>
+{{end}}{{with .Beside}}<tr class="beside"><td colspan="{{$wide}}"><div class="opened">{{template "beside" .}}</div></td></tr>
+{{end}}</tbody>
+{{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
-{{define "list"}}<form class="list" method="get">{{range .Keeps}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-{{template "rows" .}}</form>{{template "cut" .}}{{end}}
+{{define "beside"}}{{$page := .Page}}{{with .Held}}<p>raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}</p>
+{{with .Said}}<p class="text">{{.}}</p>
+{{end}}{{with .Declined}}<p class="text">Its last move was declined: {{.}}</p>
+{{end}}{{end}}{{range .Why}}<p>{{.}}</p>
+{{end}}{{template "sent" .Sent}}{{template "forms" .Do}}{{end}}
 
-{{define "overview"}}{{template "begin" .}}
-<h1>{{.Name}}</h1>{{$page := .}}
-<p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
+{{define "list"}}<div class="list"><form id="{{.Form}}" method="get">{{range .Keeps}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}</form>
+{{template "rows" .}}</div>{{template "cut" .}}{{end}}
+
+{{define "now"}}{{template "open" .}}{{template "find" .}}
+<h1>Now</h1>{{$page := .}}
+{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
+{{end}}{{range .Content.Groups}}<section class="group"><h2><a href="{{.Href}}">{{.Label}} <span class="count">{{.Size}}</span></a></h2>
+{{template "list" ($page.Draw ($page.Entries .))}}</section>
+{{end}}{{template "close" .}}{{end}}
+
+{{define "view"}}{{template "open" .}}{{template "find" .}}
+{{$page := .}}{{with .Content}}<h1>{{.Label}} <span class="count">{{.Size}}</span></h1>
+{{with .Queue}}<section class="panel"><p>{{.What}}</p>
+{{template "sent" ($page.Sent .Queue)}}{{template "forms" ($page.Starts .)}}</section>
+{{end}}{{template "list" ($page.Draw ($page.Entries .))}}{{end}}
+{{template "close" .}}{{end}}
+
+{{define "machines"}}{{template "open" .}}{{template "find" .}}
+<h1>Machines <span class="count">{{.Seen}}</span></h1>{{$page := .}}
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
-<section class="panel"><h2>Finish next <span class="count">{{len .Status.Next.Stories}}</span></h2>
-{{with .Status.Next}}{{with .Full}}<p class="tone-held">{{.}}</p>
-<p class="meta">{{len .Waits}} waiting for room, the first in line first: {{range $i, $id := $page.Content.Line}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{end}}</p>
-{{end}}{{with .String}}<p class="meta">{{.}}</p>{{end}}{{end}}
-{{template "list" (.Draw .FinishNext)}}</section>
-{{with .Status.Next.Above}}<section class="panel"><h2>Let in above the limit <span class="count">{{len .}}</span></h2>
-{{template "list" ($page.Draw $page.LetIn)}}</section>
-{{end}}<section class="panel"><h2>Machines</h2>
-{{template "list" (.Draw .Machines)}}
-{{if or .Content.Remotes .Content.Open}}<h3>Remotes</h3>
-{{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>
-{{end}}{{range .Content.Open}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.RemoteStops .)}}{{end}}{{range .Content.Remotes}}<p>{{.}}</p>
-{{template "sent" ($page.Sent .Name)}}{{template "forms" ($page.RemoteStarts .Name)}}{{end}}{{template "sent" ($page.Sent "remotes")}}{{template "forms" .RemoteSwitch}}{{end}}</section>
-<section class="panel"><h2>Agents</h2>
-{{template "list" (.Draw .Agents)}}</section>
 <section class="panel"><h2>Load</h2>
 {{with .Status.Parallel}}<p class="meta">{{.}}</p>{{end}}
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
+{{with .Status.Next}}{{with .Full}}<p class="tone-held">{{.}}</p>
+<p class="meta">{{len .Waits}} waiting for room, the first in line first: {{range $i, $id := $page.Content.Line}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{end}}</p>
+{{end}}{{with .String}}<p class="meta">{{.}}</p>{{end}}{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Meter}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span>{{end}}<small class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
-<section class="panel"><h2>Needs a person <span class="count">{{.Status.Needs}}</span></h2>
-{{template "list" (.Draw .Person)}}</section>
-<section class="panel"><h2>For the orchestrator <span class="count">{{len .Status.Orchestrator}}</span></h2>
-{{template "list" (.Draw .Orchestrator)}}</section>
-<section class="panel"><h2>On hold <span class="count">{{len .Status.OnHold}}</span></h2>
-{{template "list" (.Draw .OnHold)}}</section>
-<section class="panel"><h2>Runs <span class="count">{{len .Status.Runs}}</span></h2>
-{{template "list" (.Draw .Runs)}}</section>
-<section class="panel"><h2>Queues</h2>
-{{template "list" (.Draw .Queues)}}</section>
-<section class="panel"><h2>Waits <span class="count">{{len .Status.Waits}}</span></h2>
-{{template "list" (.Draw .Waits)}}</section>
-{{template "bottom" .}}{{end}}
+<section class="group">{{template "list" (.Draw .Machines)}}</section>
+{{if or .Content.Remotes .Content.Open}}<section class="panel"><h2>Remotes</h2>
+{{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>
+{{end}}{{range .Content.Open}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.RemoteStops .)}}{{end}}{{range .Content.Remotes}}<p>{{.}}</p>
+{{template "sent" ($page.Sent .Name)}}{{template "forms" ($page.RemoteStarts .Name)}}{{end}}{{template "sent" ($page.Sent "remotes")}}{{template "forms" .RemoteSwitch}}</section>
+{{end}}{{with .Status.Next.Above}}<section class="group"><h2>Let in above the limit <span class="count">{{len .}}</span></h2>
+{{template "list" ($page.Draw $page.LetIn)}}</section>
+{{end}}{{template "close" .}}{{end}}
+
+{{define "agents"}}{{template "open" .}}{{template "find" .}}
+<h1>Agents <span class="count">{{.Crew}}</span></h1>
+{{template "list" (.Draw .Agents)}}
+{{template "close" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}
@@ -94,11 +119,6 @@
 {{if .Posted}}<section id="preview" aria-label="Preview"><h3>{{or .Title "A story with no title"}}</h3><div class="md">{{.Shown}}</div></section>
 {{end}}</form>{{end}}
 
-{{define "new"}}{{template "begin" .}}
-<h1>New story</h1>
-<section class="panel">{{with .New .Content}}{{template "write" .}}{{else}}<p>Only a person whom this factory names may raise a story.</p>{{end}}</section>
-{{template "bottom" .}}{{end}}
-
 {{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">waits for a person</span>, since {{template "time" .Made}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else}}was carried out{{end}}{{end}}
 
 {{define "sent"}}{{range .}}<p class="meta">{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</p>
@@ -112,7 +132,7 @@
 {{.Reason}}</textarea></label>
 {{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back">Decline</button></p></form>{{end}}
 
-{{define "act"}}{{template "begin" .}}
+{{define "act"}}{{template "open" .}}{{template "find" .}}
 {{$page := .}}{{with .Asked}}<h1>{{.Says}}</h1>
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
@@ -122,38 +142,7 @@
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
 {{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
 {{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
-{{end}}{{end}}{{template "bottom" .}}{{end}}
-
-{{define "aside"}}{{$page := .Page}}{{range .Lines}}<h3>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h3>
-{{template "ask" .}}
-{{template "sent" ($page.Sent (or .Item .Queue))}}{{if .Item}}{{template "forms" ($page.Moves .Item)}}{{else}}{{template "forms" ($page.Starts .)}}{{end}}
-{{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}
-{{end}}{{end}}
-
-{{define "needs"}}{{template "begin" .}}
-<h1>Needs You</h1>
-{{$page := .}}{{range .Content.Lines}}<section class="panel">
-<h2>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h2>
-{{template "ask" .}}
-{{template "sent" ($page.Sent (or .Item .Queue))}}{{if .Item}}{{template "forms" ($page.Answers .)}}{{if .Aside}}{{template "forms" ($page.Moves .Item)}}{{end}}{{else}}{{template "forms" ($page.Starts .)}}{{end}}
-{{if .Carries}}<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{end}}</section>
-{{else}}{{if not .Status.Needs}}<p>Nothing needs a person.</p>{{end}}{{end}}
-{{template "cut" .Content.Carried}}{{template "cut" .Content}}
-{{with .Content.Orchestrator}}{{if .Lines}}<section class="panel" id="orchestrator"><h2>For the orchestrator <span class="count">{{.Count}}</span></h2>
-{{template "aside" $page.Work .}}{{template "cut" $page.Content.Taken}}{{template "cut" .}}</section>
-{{end}}{{end}}{{with .Content.OnHold}}{{if .Lines}}<section class="panel" id="hold"><h2>On hold <span class="count">{{.Count}}</span></h2>
-{{template "aside" $page.Work .}}{{template "cut" .}}</section>
-{{end}}{{end}}{{if .Content.Held}}<section class="panel" id="held"><h2>Held <span class="count">{{.Content.Holds.Count}}</span></h2>
-{{range .Content.Held}}<h3><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a></h3>
-<p><span class="term">{{.Step}}</span> raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}; {{.Awaits}}</p>
-{{with .Said}}<p class="text">{{.}}</p>
-{{end}}{{with .Declined}}<p class="text">Its last move was declined: {{.}}</p>
-{{end}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.Moves .ID)}}
-{{end}}{{template "cut" .Content.Holds}}</section>
-{{end}}{{range .Status.Early}}{{$forms := $page.Starts .}}{{if $forms}}<section class="panel"><h2>{{.Queue}} may be started now</h2>
-<p>{{.What}}</p>
-{{template "sent" ($page.Sent .Queue)}}{{template "forms" $forms}}</section>
-{{end}}{{end}}{{template "bottom" .}}{{end}}
+{{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 
@@ -169,25 +158,26 @@
 {{end}}{{if .Carries}}<h3>Carries</h3><ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{if .More}}<p class="quiet">and {{.More}} more</p>{{end}}
 {{end}}{{end}}{{end}}
 
-{{define "stories"}}{{template "begin" .}}
+{{define "stories"}}{{template "open" .}}
 <h1>Stories</h1>
-{{if .Named}}<p><a href="{{.Base}}new">New story</a></p>
-{{end}}{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
+{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
 {{if eq .Show "queues"}}<section class="panel">{{template "list" ($page.Draw ($page.Held .Queues))}}</section>
 {{else}}<form class="list" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">{{.Count}} / {{.All}}</span></div>
-{{if ne .Show "stories"}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+{{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <div class="picked">{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div>
 {{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
-{{end}}{{template "rows" ($page.Draw .Table)}}</form>
+{{end}}{{range .Groups}}<section class="group"><h2>{{if .Href}}<a href="{{.Href}}">{{.Label}} <span class="count">{{.Count}}</span></a>{{else}}{{.Label}} <span class="count">{{.Count}}</span>{{end}}</h2>
+{{template "rows" ($page.Draw .Table)}}</section>
+{{else}}<p class="empty">Nothing fits.</p>{{end}}</form>
 {{template "cut" .}}{{end}}{{end}}
-{{template "bottom" .}}{{end}}
+{{template "close" .}}{{end}}
 
-{{define "story"}}{{template "begin" .}}
+{{define "story"}}{{template "open" .}}{{template "find" .}}
 {{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
 <ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
 {{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
@@ -232,4 +222,4 @@
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
-{{template "bottom" .}}{{end}}
+{{template "close" .}}{{end}}

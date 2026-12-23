@@ -75,6 +75,7 @@ make test           # unit and integration tests
 make check          # gofmt, go vet and the whole suite with Postgres
 make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
 make shots          # screenshots of the story list, in shots/
+make pictures       # makes the pictures anew that the pages are compared with
 make behaviours     # what Satelle does, as its tests say it
 go test -count=1 ./...
 ```

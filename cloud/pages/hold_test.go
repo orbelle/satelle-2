@@ -36,12 +36,12 @@ func (w *world) toLimbo(id string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.T) {
+func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	t.Parallel()
-	const home, needs = "/f/fac_1/", "/f/fac_1/needs"
+	const needs, stopped, hold = home + "needs", home + "stopped", home + "hold"
 	w := threefold(t)
-	w.shows(home, "Nothing needs a person.", "For the orchestrator 0", "Nothing waits for the orchestrator.", "On hold 0", "Nothing is on hold.")
-	w.hides(needs, "For the orchestrator", "On hold")
+	w.shows(home, "Actions 0 Nothing needs a person.", "Stopped 0 Nothing waits for the orchestrator.")
+	w.shows(hold, "On hold 0 Nothing is here.")
 	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
 		w.create(id, engine.Created{Title: title})
 	}
@@ -49,20 +49,17 @@ func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.
 	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
 	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
-	w.shows(home, "Nothing needs a person.")
 	w.shows(needs, "Nothing needs a person.")
 	w.toPatron("sto_1")
 
-	w.shows(home, "What needs a person: 1",
-		"Needs a person 1 Story or queue ID Step What Since Ode sto_1 inking gate patron asks patron",
-		"For the orchestrator 2 Story or queue ID Step What Since Elegy sto_2 limbo set aside from inking: the ink ran dry",
-		"monday queue monday holds 1 and waits to be started by orchestrator",
-		"On hold 1 Story or queue ID Step What Since Haiku sto_3 idea on hold until it is taken off: no paper")
+	const heads = " Story or queue ID Step What Machine Since "
+	w.shows(needs, "Actions 1"+heads+"Ode sto_1 inking gate patron asks patron")
+	w.shows(stopped, "Stopped 2"+heads+"Elegy sto_2 limbo set aside from inking: the ink ran dry", "monday Queue queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(hold, "On hold 1"+heads+"Haiku sto_3 idea on hold until it is taken off: no paper")
 	w.shows("/f/", "Scriptorium needs you: 1")
-	w.shows(needs, "Ode inking gate patron asks patron",
-		"For the orchestrator 2 Elegy limbo set aside from inking: the ink ran dry, since", "monday queue monday holds 1", "Start monday Ballad",
-		"On hold 1 Haiku idea on hold until it is taken off: no paper, since")
-	w.same("AC2: ann", w.offers(needs, "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC2: ann", w.offers(needs, "ann"), "Reason Yes No")
+	w.same("AC2: ann", w.offers(stopped, "ann"), "Reason Move to inking", "Reason Move to binned")
+	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
 	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
@@ -70,8 +67,8 @@ func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.
 		t.Errorf("AC2: the list does not mark what is parked and what is on hold:\n%s", page)
 	}
 
-	w.post(w.form(needs, "Move to inking"), "reason", "there is ink")
-	w.shows(needs, "ann asked: move to inking waits")
+	w.post(w.form(stopped, "Move to inking"), "reason", "there is ink")
+	w.shows(stopped, "ann asked: move to inking waits")
 }
 
 func TestAC2AnAIClientReadsThreeLists(t *testing.T) {
@@ -117,13 +114,11 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	w.must(w.book.Pause("sto_1", "sto_3", time.Time{}, "the same ink", keeper))
 	w.must(w.book.Pause("sto_2", "", until, "the shop is closed", keeper))
 	day := time.Now().UTC().Format("2006-01-02")
-	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs"} {
-		w.shows(path, "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
-		if page := w.page(path); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 2 {
-			t.Errorf("AC4: %s does not say since when both are on hold:\n%s", path, page)
-		}
+	w.shows(home+"hold", "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
+	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 2 {
+		t.Errorf("AC4: the view does not say since when both are on hold:\n%s", page)
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))
-	w.hides("/f/fac_1/", "the same ink")
+	w.hides(home+"hold", "the same ink")
 }

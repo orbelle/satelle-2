@@ -189,9 +189,9 @@ func shown(body string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(body, " "))), " ")
 }
 
-func (w *world) opened(key string) string {
+func (w *world) opened(view, key string) string {
 	w.t.Helper()
-	_, row, _ := strings.Cut(w.open("/f/trial/?open="+key), `<tr class="row" id="`+key+`"`)
+	_, row, _ := strings.Cut(w.open("/f/trial/"+view+"?open="+key), `<tr class="row" id="`+key+`"`)
 	head, detail, found := strings.Cut(row, `<tr class="detail">`)
 	if !found || strings.Contains(head, `<tr class="row"`) {
 		return ""
@@ -202,7 +202,7 @@ func (w *world) opened(key string) string {
 
 func (w *world) machinesShown() (keys []string) {
 	w.t.Helper()
-	for _, row := range regexp.MustCompile(`<tr class="row" id="(machine-\d+)"`).FindAllStringSubmatch(w.open("/f/trial/"), -1) {
+	for _, row := range regexp.MustCompile(`<tr class="row" id="(machine-\d+)"`).FindAllStringSubmatch(w.open("/f/trial/machines"), -1) {
 		keys = append(keys, row[1])
 	}
 	return keys
@@ -211,7 +211,7 @@ func (w *world) machinesShown() (keys []string) {
 func (w *world) machineWith(text string) (key string) {
 	w.t.Helper()
 	keys := w.machinesShown()
-	if i := slices.IndexFunc(keys, func(key string) bool { return strings.Contains(w.opened(key), text) }); i >= 0 {
+	if i := slices.IndexFunc(keys, func(key string) bool { return strings.Contains(w.opened("machines", key), text) }); i >= 0 {
 		return keys[i]
 	}
 	return ""
@@ -286,9 +286,10 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
 			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
 	}
+	client := w.client()
 	raises := func(title, category string) string {
 		t.Helper()
-		return w.raisesOnThePage(url.Values{"title": {title}, "category": {category}, "repository": {"child"}, "text": {"a text"}})
+		return client.raises(map[string]any{"key": title, "title": title, "category": category, "repository": "child", "text": "a text"})
 	}
 
 	first := begin()
@@ -308,7 +309,8 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		t.Errorf("satelle serve is not among\n%s", lines)
 	}
 	places := map[string]string{"a command line": lines, "docker logs": dockerOK(t, "logs", first), "satelle log": dockerOK(t, "exec", first, "satelle", "log", "--json"),
-		"the page": w.open("/f/trial/"), "the page of the machine": w.opened(machine), "the page of the coder": w.opened("agent-coder"), "the page of the reader": w.opened("agent-reader"),
+		"the page": w.open("/f/trial/"), "the stories": w.open("/f/trial/stories"), "the machines": w.open("/f/trial/machines"), "the agents": w.open("/f/trial/agents"),
+		"the page of the machine": w.opened("machines", machine), "the page of the coder": w.opened("agents", "agent-coder"), "the page of the reader": w.opened("agents", "agent-reader"),
 		"the image": dockerOK(t, "image", "inspect", image), "the history of the image": dockerOK(t, "history", "--no-trunc", image)}
 	for name, secret := range map[string]string{"the key for work": workKey, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 		for where, text := range places {
@@ -326,7 +328,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", first); code != "0" {
 		t.Errorf("the container did not end by itself, but with %s", code)
 	}
-	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened(machine), "its serve does not run") })
+	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("machines", machine), "its serve does not run") })
 
 	second := begin()
 	w.await("the page shows another machine at the second step", func() bool {

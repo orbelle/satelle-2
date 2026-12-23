@@ -26,6 +26,7 @@ const (
 	firstHue = 170
 	hueStep  = 10
 
+	viewAll     = ""
 	viewStories = "stories"
 	viewTasks   = "tasks"
 	viewQueues  = "queues"
@@ -80,9 +81,6 @@ func (f facet) name() string { return strings.ToLower(f.label) }
 func (f facet) chip(value string) chip {
 	c := chip{Name: f.name(), Value: value, Key: f.name(), Text: value}
 	f.dress(&c)
-	if len(value) > longest {
-		c.Name = ""
-	}
 	return c
 }
 
@@ -134,6 +132,13 @@ type picked struct {
 	Href string
 }
 
+type found struct {
+	Label string
+	Href  string
+	Count int
+	Table table
+}
+
 type list struct {
 	Tabs    []tab
 	Show    string
@@ -146,7 +151,7 @@ type list struct {
 	Turn    string
 	Clear   string
 	Short   bool
-	Table   table
+	Groups  []found
 	Queues  []line
 	part
 	query url.Values
@@ -168,8 +173,7 @@ func shorten(s string, size int) (string, bool) {
 
 func (l *list) read(q url.Values) {
 	l.query = url.Values{}
-	l.Show = viewStories
-	if show := q.Get("show"); show == viewTasks || show == viewQueues {
+	if show := q.Get("show"); slices.Contains([]string{viewStories, viewTasks, viewQueues}, show) {
 		l.Show = show
 		l.query.Set("show", show)
 	}
@@ -185,7 +189,7 @@ func (l *list) read(q url.Values) {
 	for _, f := range facets {
 		name := f.name()
 		for _, value := range q[name] {
-			if value == "" || len(value) > longest || len(l.Picked) == most || slices.Contains(l.query[name], value) {
+			if value == "" || len(l.Picked) == most || slices.Contains(l.query[name], value) {
 				continue
 			}
 			l.query.Add(name, value)
@@ -238,32 +242,23 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	l.read(q)
 	queues := k.queues()
 	tabs := map[string]*tab{
-		viewStories: {Label: "Stories", Href: "?"},
+		viewAll:     {Label: "All", Href: "?"},
+		viewStories: {Label: "Stories", Href: "?show=" + viewStories},
 		viewTasks:   {Label: "Tasks", Href: "?show=" + viewTasks},
 		viewQueues:  {Label: "Queues", Href: "?show=" + viewQueues, Count: len(queues)},
 	}
-	var open, ended []*engine.Item
-	for _, id := range slices.Backward(k.state.Order) {
-		it, view := k.state.Items[id], viewStories
-		if it.Queue != "" {
-			view = viewTasks
-		}
+	for _, it := range k.state.Items {
+		kind := kindOf(it)
 		if !it.Ended {
-			tabs[view].Count++
+			tabs[viewAll].Count++
+			tabs[kind].Count++
 		}
-		if view == l.Show {
+		if l.Show == viewAll || l.Show == kind {
 			l.All++
-		}
-		switch {
-		case view != l.Show || !l.fits(it):
-		case it.Ended:
-			ended = append(ended, it)
-		default:
-			open = append(open, it)
 		}
 	}
 	tabs[l.Show].Active = true
-	for _, view := range []string{viewStories, viewTasks, viewQueues} {
+	for _, view := range []string{viewAll, viewStories, viewTasks, viewQueues} {
 		l.Tabs = append(l.Tabs, *tabs[view])
 	}
 	at := maps.Clone(l.query)
@@ -271,27 +266,81 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		l.Queues = queues
 		return "Stories", l, true
 	}
-	l.Hidden = len(ended)
-	if l.Ended {
-		open = append(open, ended...)
+	var all []hit
+	var groups []found
+	add := func(g found, items []*engine.Item) {
+		for _, it := range items {
+			if (l.Show == viewAll || l.Show == kindOf(it)) && l.fits(it) {
+				all = append(all, hit{it, len(groups)})
+				g.Count++
+			}
+		}
+		groups = append(groups, g)
+	}
+	for _, f := range k.views {
+		var items []*engine.Item
+		for _, e := range f.entries {
+			if e.it != nil {
+				items = append(items, e.it)
+			}
+		}
+		add(found{Label: f.Label, Href: k.to(f.at)}, items)
+	}
+	open := len(all)
+	var ended []*engine.Item
+	for _, id := range slices.Backward(k.state.Order) {
+		if it := k.state.Items[id]; it.Ended {
+			ended = append(ended, it)
+		}
+	}
+	add(found{Label: "Ended"}, ended)
+	if l.Hidden = len(all) - open; !l.Ended {
+		all = all[:open]
 	}
 	at.Set("page", q.Get("page"))
 	opened := q.Get("open")
-	if i := slices.IndexFunc(open, func(it *engine.Item) bool { return it.ID == cmp.Or(opened, q.Get("shut")) }); i >= 0 {
+	if i := slices.IndexFunc(all, func(h hit) bool { return h.it.ID == cmp.Or(opened, q.Get("shut")) }); i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
-	open, l.part = cut(open, rows, at, "page")
-	l.Table = table{Name: l.Show, Class: "stories", Heads: []string{"ID", "Title", "Status", "Progress", "Updated"}, Empty: "Nothing fits."}
-	for _, it := range open {
-		l.Table.Rows = append(l.Table.Rows, k.row(it, it.ID == opened))
+	all, l.part = cut(all, rows, at, "page")
+	last := -1
+	for _, h := range all {
+		if h.group != last {
+			g := groups[h.group]
+			g.Table = table{Name: g.Label, Class: "stories", Heads: []string{"ID", "Title", "Status", "Progress", "Updated"}}
+			l.Groups, last = append(l.Groups, g), h.group
+		}
+		t := &l.Groups[len(l.Groups)-1].Table
+		t.Rows = append(t.Rows, k.row(h.it, h.it.ID == opened))
 	}
 	return "Stories", l, true
 }
 
+type hit struct {
+	it    *engine.Item
+	group int
+}
+
+func kindOf(it *engine.Item) string {
+	if it.Queue != "" {
+		return viewTasks
+	}
+	return viewStories
+}
+
+func (l *list) rows() (all []row) {
+	for _, g := range l.Groups {
+		all = append(all, g.Table.Rows...)
+	}
+	return all
+}
+
 func (l *list) shorten() {
 	l.Short = true
-	for i, r := range l.Table.Rows {
-		l.Table.Rows[i] = row{Cells: r.short}
+	for _, g := range l.Groups {
+		for i, r := range g.Table.Rows {
+			g.Table.Rows[i] = row{Cells: r.short}
+		}
 	}
 }
 

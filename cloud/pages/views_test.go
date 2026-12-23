@@ -1,0 +1,719 @@
+package pages_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+type link struct{ text, href string }
+
+var aLink = regexp.MustCompile(`(?s)<a href="([^"]*)"[^>]*>(.*?)</a>`)
+
+func linksOf(part string) (all []link) {
+	for _, m := range aLink.FindAllStringSubmatch(part, -1) {
+		all = append(all, link{words(m[2]), html.UnescapeString(m[1])})
+	}
+	return all
+}
+
+func between(body, from, to string) string {
+	_, body, _ = strings.Cut(body, from)
+	body, _, _ = strings.Cut(body, to)
+	return body
+}
+
+func viewsOf(body string) []link { return linksOf(between(body, `<nav class="views"`, "</nav>")) }
+
+func labelsOf(body, name string) string {
+	return between(between(body, `<nav class="labels"`, "</nav>"), "<h2>"+name+"</h2>", "</section>")
+}
+
+func textsOf(all []link) (texts []string) {
+	for _, l := range all {
+		texts = append(texts, l.text)
+	}
+	return texts
+}
+
+func entriesOf(body string) (all []string) {
+	for _, m := range regexp.MustCompile(`<tr class="row" id="([^"]+)">`).FindAllStringSubmatch(body, -1) {
+		all = append(all, strings.TrimPrefix(m[1], "s-"))
+	}
+	return all
+}
+
+func (w *world) equal(what string, got []string, want ...string) {
+	w.t.Helper()
+	if !slices.Equal(got, want) {
+		w.t.Errorf("%s: %q, and not %q", what, got, want)
+	}
+}
+
+func (w *world) walked(path string) (all []string) {
+	w.t.Helper()
+	address, err := url.Parse(path)
+	w.must(err)
+	for range 100 {
+		body := w.page(address.String())
+		all = append(all, entriesOf(body)...)
+		next := regexp.MustCompile(`<a href="(\?[^"]*)">Older</a>`).FindStringSubmatch(body)
+		if next == nil {
+			return all
+		}
+		address, err = address.Parse(html.UnescapeString(next[1]))
+		w.must(err)
+	}
+	w.t.Fatalf("%s does not end", path)
+	return nil
+}
+
+func laid(t *testing.T, change func(set *engine.Set)) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+		essay := set.Workflows["essay"]
+		essay.Start, essay.Waits = "porch", "idea"
+		essay.Steps["porch"] = engine.Step{Gates: [][]string{{"wall"}}}
+		essay.Steps["attic"] = engine.Step{Park: true, For: engine.ForOrchestrator}
+		essay.Steps["cellar"] = engine.Step{Park: true, For: engine.ForHold}
+		for _, to := range []string{"attic", "cellar"} {
+			essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: to})
+		}
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"porch"}, To: "idea", By: []string{"patron"}})
+		set.Workflows["essay"] = essay
+		set.Gates["wall"] = engine.Gate{Command: "wall"}
+		if change != nil {
+			change(set)
+		}
+	})
+	return w
+}
+
+func (w *world) raise(id string, tags ...string) {
+	w.t.Helper()
+	w.create(id, engine.Created{Title: "Title of " + id, Tags: tags})
+	w.work(id)
+	w.must(w.book.Move(id, "idea", "", "agreed", patron))
+}
+
+func layout(t *testing.T) *world {
+	t.Helper()
+	w := laid(t, func(set *engine.Set) {
+		set.Waiting = &engine.Waiting{Min: 15, Max: 15, Last: 1, Window: 1}
+	})
+	w.create("sto_before", engine.Created{Title: "Before"})
+	for _, id := range []string{"sto_start", "sto_runs", "sto_asks", "sto_stopped", "sto_hold", "sto_queue", "sto_waits"} {
+		w.raise(id)
+	}
+	w.toInking("sto_runs")
+	w.start("sto_runs")
+	w.toPatron("sto_asks")
+	w.must(w.book.Move("sto_stopped", "attic", "", "no ink", patron))
+	w.must(w.book.Pause("sto_hold", "", time.Time{}, "no paper", keeper))
+	w.finish(w.toPatron("sto_queue"), engine.Passed, "I like it", patron)
+	w.start("sto_queue")
+	w.toInking("sto_waits")
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten,
+		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}}}
+	return w
+}
+
+func TestAC1TheListHasTheViewsInTheOrderOfTheLayout(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	body := w.page(home)
+	w.equal("AC1: the views", textsOf(viewsOf(body)), "Now", "Actions 2", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1 / 15", "monday 1", "Waiting 1", "Machines 1", "Agents 1")
+	if lists := strings.Split(between(body, `<nav class="views"`, "</nav>"), "<ul>"); len(lists) != 3 || !strings.Contains(lists[2], "Machines") || strings.Contains(lists[1], "Machines") {
+		t.Errorf("AC1: the machines are not apart from the work: %q", lists)
+	}
+	w = newWorld(t)
+	w.equal("AC1: the views of an empty factory", textsOf(viewsOf(w.page(home))), "Now", "Running 0")
+	w.shows(home, "No machine has been seen yet.")
+}
+
+func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
+	t.Parallel()
+	w := laid(t, func(set *engine.Set) {
+		set.Rules.Rule = []engine.Rule{{Category: "note", Workflow: "note"}, {Category: "joint", Workflow: "joint"}}
+		set.Workflows["note"] = engine.Workflow{Name: "note", Start: "pile", Steps: map[string]engine.Step{"pile": {Queue: "monday", Pass: "kept"}, "kept": {End: true}}}
+		set.Workflows["joint"] = engine.Workflow{Name: "joint", Start: "bench", Steps: map[string]engine.Step{"bench": {Gates: [][]string{{"critic", "patron"}}, Pass: "kept"}, "kept": {End: true}}}
+		press := set.Workflows["press"]
+		press.Steps["rolling"] = engine.Step{Command: "roll", Pass: "folding", Fail: "pressed"}
+		press.Steps["folding"] = engine.Step{Command: "fold", Pass: "pressed", Fail: "pressed"}
+	})
+	w.raise("sto_carried")
+	w.finish(w.toPatron("sto_carried"), engine.Passed, "", patron)
+	w.start("sto_carried")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	seen := func(when string, want map[string]string) {
+		t.Helper()
+		got := map[string]string{}
+		for _, l := range viewsOf(w.page(home)) {
+			if l.text == "Now" || strings.HasPrefix(l.text, "Machines") {
+				continue
+			}
+			for _, id := range w.walked(l.href) {
+				if was := got[id]; was != "" {
+					t.Errorf("AC2: %s %s is in %s and in %s", when, id, was, l.href)
+				}
+				got[id] = strings.TrimPrefix(l.href, home)
+			}
+		}
+		if fmt.Sprint(got) != fmt.Sprint(want) {
+			t.Errorf("AC2: %s the views hold %v, and not %v", when, got, want)
+		}
+	}
+	seen("a task at its place", map[string]string{"tsk_1": "start/rolling", "sto_carried": "queues/monday"})
+	w.work("tsk_1")
+	w.start("tsk_1")
+	seen("a task past its place", map[string]string{"tsk_1": "queues/monday", "sto_carried": "queues/monday"})
+	w.start("tsk_1")
+
+	w.create("sto_both", engine.Created{Category: "joint"})
+	w.startAll("sto_both", 2)
+	w.create("sto_let", engine.Created{})
+	w.work("sto_let")
+	w.create("sto_porch", engine.Created{})
+	w.raise("sto_idea")
+	w.raise("sto_paused")
+	w.must(w.book.Pause("sto_paused", "", time.Time{}, "no paper", keeper))
+	w.create("sto_pile", engine.Created{Category: "note"})
+	w.raise("sto_attic")
+	w.must(w.book.Move("sto_attic", "attic", "", "no ink", patron))
+	w.raise("sto_cellar")
+	w.must(w.book.Move("sto_cellar", "cellar", "", "later", patron))
+	w.raise("sto_ended")
+	w.must(w.book.Move("sto_ended", "binned", "", "no", patron))
+	seen("with two rules for most", map[string]string{"tsk_1": "running", "sto_carried": "queues/monday", "sto_both": "running", "sto_let": "needs", "sto_porch": "before/porch", "sto_idea": "start/idea",
+		"sto_paused": "hold", "sto_pile": "start/pile", "sto_attic": "stopped", "sto_cellar": "waiting"})
+}
+
+func TestAC3EachViewShowsTheNumberOfItsEntries(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(together)
+	for i := range 60 {
+		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Tags: []string{"strict"}})
+	}
+	w.toInking("sto_00")
+	w.work("sto_00")
+	w.startAll("sto_00", 3)
+	body := w.page(home)
+	w.equal("AC3: three gates of one story are one entry", textsOf(viewsOf(body)), "Now", "Running 1", "idea 59")
+	for _, l := range viewsOf(body)[1:] {
+		if n := len(w.walked(l.href)); !strings.HasSuffix(l.text, fmt.Sprintf(" %d", n)) {
+			t.Errorf("AC3: %s has %d entries", l.text, n)
+		}
+		w.shows(l.href, l.text)
+	}
+}
+
+func TestAC4TheFirstViewOfThePlaceShowsTheLimit(t *testing.T) {
+	t.Parallel()
+	limit := &engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}
+	for _, c := range []struct {
+		waiting *engine.Waiting
+		want    []string
+	}{{limit, []string{"Now", "Running 0", "idea 4 / 2", "aside 1"}}, {nil, []string{"Now", "Running 0", "idea 3", "aside 1"}}} {
+		w := newWorld(t)
+		change := func(limit *engine.Waiting) {
+			w.apply(func(set *engine.Set) {
+				set.Waiting = limit
+				set.Rules.Rule = []engine.Rule{{Category: "ditty", Workflow: "ditty"}}
+				set.Workflows["ditty"] = engine.Workflow{Name: "ditty", Start: "aside", Steps: map[string]engine.Step{"aside": {Command: "hum", Pass: "kept"}, "kept": {End: true}}}
+			})
+		}
+		change(nil)
+		w.create("sto_0", engine.Created{Category: "ditty"})
+		for i := range 3 {
+			w.create(fmt.Sprintf("sto_%d", i+1), engine.Created{})
+		}
+		if c.waiting != nil {
+			change(c.waiting)
+		}
+		w.equal("AC4: the views", textsOf(viewsOf(w.page(home))), c.want...)
+		w.shows(home+"start/idea", c.want[2])
+	}
+}
+
+func TestAC5EachViewHasAnAddress(t *testing.T) {
+	t.Parallel()
+	const odd = `a/b "c" d`
+	w := laid(t, func(set *engine.Set) {
+		essay := set.Workflows["essay"]
+		essay.Steps[odd] = essay.Steps["idea"]
+		delete(essay.Steps, "idea")
+		essay.Waits = odd
+		for name, step := range essay.Steps {
+			for _, to := range []*string{&step.Pass, &step.Fail} {
+				if *to == "idea" {
+					*to = odd
+				}
+			}
+			essay.Steps[name] = step
+		}
+		for i, route := range essay.Routes {
+			if route.To == "idea" {
+				essay.Routes[i].To = odd
+			}
+			for j, from := range route.From {
+				if from == "idea" {
+					essay.Routes[i].From[j] = odd
+				}
+			}
+		}
+		set.Workflows["essay"] = essay
+	})
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.work("sto_1")
+	w.must(w.book.Move("sto_1", odd, "", "agreed", patron))
+	for _, w := range []*world{w, layout(t)} {
+		for _, l := range viewsOf(w.page(home)) {
+			body := w.page(l.href)
+			if title := words(between(body, "<h1>", "</h1>")); title != l.text {
+				t.Errorf("AC5: %s opens %q, and not %q", l.href, title, l.text)
+			}
+			if at := regexp.MustCompile(`<a href="([^"]*)" aria-current="page">`).FindAllStringSubmatch(between(body, `<nav class="views"`, "</nav>"), -1); len(at) != 1 || html.UnescapeString(at[0][1]) != l.href {
+				t.Errorf("AC5: at %s the views mark %v", l.href, at)
+			}
+		}
+	}
+	w.shows(home+"start/a%2Fb%20%22c%22%20d", odd+" 1", "Ode")
+	for _, empty := range []string{"needs", "running", "stopped", "hold", "waiting", "before/porch", "queues/monday", "machines", "agents"} {
+		w.shows(home+empty, "Now")
+	}
+	w.shows(home+"waiting", "Waiting 0 Nothing is here.")
+	for _, unknown := range []string{"start/nothing", "before/nothing", "before/shelf", "queues/nothing", "nothing", "start"} {
+		if code := w.get(home + unknown).Code; code != http.StatusNotFound {
+			t.Errorf("AC5: %s answers %d", unknown, code)
+		}
+	}
+}
+
+func TestAC6NowShowsActionsStoppedAndRunning(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	body := w.page(home)
+	var heads []string
+	for _, m := range regexp.MustCompile(`(?s)<h2><a href="[^"]*">(.*?)</a></h2>`).FindAllStringSubmatch(body, -1) {
+		heads = append(heads, words(m[1]))
+	}
+	w.equal("AC6: the groups of Now", heads, "Actions 2", "Stopped 1", "Running 1")
+	w.equal("AC6: the entries of Now", entriesOf(body), "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
+	w.shows(home, "Now Actions 2 Story or queue")
+}
+
+func headsOf(body string) (heads []string) {
+	for _, m := range regexp.MustCompile(`(?s)<section class="group"><h2>(.*?)</h2>`).FindAllStringSubmatch(body, -1) {
+		heads = append(heads, words(m[1]))
+	}
+	return heads
+}
+
+func TestAC7TheSearchGroupsByView(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.book.Reword("sto_5", engine.Created{Title: "Untouched haiku", Text: "Of verse", Repository: "loft"}, patron))
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.create("sto_6", engine.Created{Title: "Dropped couplet", Category: "verse"})
+	w.must(w.book.Move("sto_6", "binned", "", "no", patron))
+	for query, want := range map[string][]string{
+		"q=verse":                 {"Actions 2", "idea 1", "monday 1"},
+		"q=verse&ended=1":         {"Actions 2", "idea 1", "monday 1", "Ended 1"},
+		"step=limbo":              {"Actions 1"},
+		"category=verse":          {"Actions 2", "monday 1"},
+		"workflow=press":          {"rolling 1"},
+		"assignee=scribe":         {"Running 1"},
+		"repository=loft":         {"idea 1"},
+		"tag=mood%3Awet&tag=long": {"Actions 1"},
+		"show=stories":            {"Actions 2", "Running 1", "idea 1", "monday 1"},
+		"show=tasks":              {"rolling 1"},
+		"q=nothing":               nil,
+	} {
+		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
+	}
+	w.shows(listed+"?q=nothing", "Nothing fits.")
+	w.shows(listed+"?show=queues", "queue monday holds nothing")
+	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse&open=sto_4")), "sto_1", "sto_3", "sto_5", "sto_4")
+	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="/f/fac_1/queues/monday">monday `) {
+		t.Errorf("AC7: an entry is not opened, or its group does not lead to the view:\n%s", body)
+	}
+	if body := w.page(listed + "?q=verse&shut=sto_4"); strings.Contains(body, `class="detail"`) {
+		t.Error("AC7: an entry is not shut")
+	}
+	for i := range 101 {
+		w.create(fmt.Sprintf("sto_m%03d", i), engine.Created{})
+	}
+	w.equal("AC7: the second page", headsOf(w.page(listed+"?page=2")), "idea 102", "rolling 1", "monday 1")
+	b, page := w.browse(home + "needs")
+	if found := b.Open(page.URL.Scheme + "://" + page.URL.Host + regexp.MustCompile(`<form class="list find" method="get" action="([^"]*)">`).FindStringSubmatch(page.Body)[1] + "?q=limerick"); !slices.Equal(ids(found.Body), []string{"sto_3"}) {
+		t.Errorf("AC7: the search of a view finds %v", ids(found.Body))
+	}
+}
+
+func (w *world) everyPage() []string {
+	w.t.Helper()
+	id := "act_" + strings.Repeat("a", 32)
+	w.source.acts = append(w.source.acts, cloud.Act{ID: id, By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Never raised"}, Made: time.Now()})
+	w.refuse(w.source.acts[len(w.source.acts)-1], "there is no room")
+	paths := []string{listed, listed + "?show=queues", listed + "?show=tasks", listed + "/sto_asks", listed + "/sto_before", home + "acts/" + id}
+	for _, l := range viewsOf(w.page(home)) {
+		paths = append(paths, l.href)
+	}
+	return paths
+}
+
+func TestAC8TheHeaderHasNoneOfTheThreeLinks(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	for _, path := range w.everyPage() {
+		for _, l := range linksOf(between(header(w.page(path)), "<nav>", "</nav>")) {
+			if slices.Contains([]string{"Overview", "Needs You", "Stories"}, l.text) {
+				t.Errorf("AC8: the header of %s leads to %s", path, l.text)
+			}
+		}
+	}
+}
+
+func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}}
+		essay := set.Workflows["essay"]
+		inking := essay.Steps["inking"]
+		inking.Gates = [][]string{{"critic", "patron"}}
+		essay.Steps["inking"] = inking
+		essay.Start, essay.Waits = "tray", "idea"
+		essay.Steps["tray"] = engine.Step{Gates: [][]string{{"wall"}}}
+		set.Gates["wall"] = engine.Gate{Command: "wall"}
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"tray"}, To: "idea", By: []string{"patron"}})
+		set.Workflows["essay"] = essay
+	})
+	let := func(id, title string) map[string]engine.Action {
+		t.Helper()
+		w.create(id, engine.Created{Title: title})
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+		w.toInking(id)
+		w.work(id)
+		return w.startAll(id, 2)
+	}
+	let("sto_both", "Both")
+	asks := let("sto_asks", "Asks")
+	shelf := let("sto_shelf", "Shelf")
+	w.finish(asks["critic"], engine.Passed, "", machine)
+	w.finish(shelf["critic"], engine.Passed, "", machine)
+	w.finish(shelf["patron"], engine.Passed, "", patron)
+	w.start("sto_shelf")
+	w.create("sto_tray", engine.Created{Title: "Tray"})
+	w.same("AC9: in Running", w.offers(home+"running", "ann"), "Reason Yes No")
+	w.equal("AC9: Running holds", entriesOf(w.page(home+"running")), "sto_both")
+	w.equal("AC9: Actions holds", entriesOf(w.page(home+"needs")), "sto_asks", "queue-monday")
+	w.same("AC9: in Actions", w.offers(home+"needs", "ann"), "Reason Yes No")
+	w.same("AC9: on Now", w.offers(home, "ann"), "Reason Yes No", "Reason Yes No")
+	w.same("AC9: before the place", w.offers(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea")
+	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
+
+	w.post(w.form(home+"queues/monday", "Start monday"))
+	w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
+	w.post(w.form(home+"before/tray", "Move to idea"), "reason", "now")
+	w.shows(home+"queues/monday", "ann asked: start monday waits")
+	w.hides(home+"needs", "start monday")
+	w.hides(home, "start monday", "move to idea")
+	w.shows(home+"needs", "ann asked: answer yes waits")
+	w.shows(home, "ann asked: answer yes waits")
+	w.shows(home+"before/tray", "ann asked: move to idea waits")
+	for path, id := range map[string]string{home + "needs": "sto_asks", home + "before/tray": "sto_tray"} {
+		if next := between(w.page(path), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="beside">`) || !strings.Contains(next, "ann asked:") || !strings.Contains(next, `<form class="filters"`) {
+			t.Errorf("AC9: at %s the form and the act do not stand with %s:\n%s", path, id, next)
+		}
+	}
+	if row := w.line(home+"needs", "queue-monday"); !strings.Contains(row, `href="/f/fac_1/queues/monday"`) {
+		t.Errorf("AC9: the entry of the queue does not lead to its view: %s", row)
+	}
+}
+
+func TestAC9TheActOfAStoryOnHoldStandsWithIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.must(w.book.Pause("sto_1", "sto_2", time.Time{}, "the same ink", keeper))
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActChange, About: "sto_1", Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
+	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+}
+
+func TestAC10MachinesStartsWithLoadLimitAndCommit(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
+	last := -1
+	for _, part := range []string{"applied ", "1 story waits to start, and at most 15 may.", "Atelier", "nuc prime"} {
+		at := strings.Index(text, part)
+		if at <= last {
+			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)
+		}
+		last = at
+	}
+	w.hides(home, "applied ", "at most 15 may", "Atelier")
+}
+
+func TestAC11NoPageRaisesAStory(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	for _, path := range w.everyPage() {
+		body := w.page(path)
+		if strings.Contains(body, "/new") || strings.Contains(words(body), "New story") {
+			t.Errorf("AC11: %s leads to the form of a new story", path)
+		}
+		if strings.Contains(path, "/acts/") && strings.Contains(body, `class="write"`) {
+			t.Errorf("AC11: %s offers the form of a new story", path)
+		}
+	}
+	if code := w.get(home + "new").Code; code != http.StatusNotFound {
+		t.Errorf("AC11: the page new answers %d", code)
+	}
+	if code := w.post(offered{action: home + "new", fields: url.Values{"title": {"Ode"}, "seed": {"x"}, "do": {"send"}}}).Code; code != http.StatusNotFound || len(w.source.acts) != 1 {
+		t.Errorf("AC11: a new story that is sent answers %d", code)
+	}
+}
+
+func TestAC12TheViewsHaveTheNamesOfTheFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.Queues = map[string]engine.Queue{"friday": set.Queues["monday"]}
+		set.Rules.Default = "tale"
+		set.Workflows = map[string]engine.Workflow{"press": set.Workflows["press"], "tale": {Name: "tale", Start: "gather", Waits: "sift", Steps: map[string]engine.Step{
+			"gather": {Gates: [][]string{{"worthy"}}, Pass: "sift"}, "sift": {Command: "sift", Pass: "bind"}, "bind": {Queue: "friday", Pass: "told"}, "told": {End: true}}}}
+		set.Groups = nil
+	})
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.create(id, engine.Created{})
+	}
+	for range 2 {
+		w.work("sto_1")
+		w.start("sto_1")
+	}
+	w.work("sto_2")
+	w.start("sto_2")
+	w.equal("AC12: the views", textsOf(viewsOf(w.page(home))), "Now", "Actions 1", "Running 0", "gather 1", "sift 1", "friday 1")
+}
+
+func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
+	t.Parallel()
+	const all = 130
+	w := laid(t, nil)
+	for i := range all {
+		id := fmt.Sprintf("sto_%03d", i)
+		w.create(id, engine.Created{})
+		if i < 30 {
+			continue
+		}
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+		switch {
+		case i < 60:
+			w.toPatron(id)
+		case i < 90:
+			w.toInking(id)
+			w.start(id)
+		}
+	}
+	b, start := w.browse(home)
+	seen, visited := map[string]bool{}, map[string]bool{}
+	for todo := []string{start.URL.String()}; len(todo) != 0; todo = todo[1:] {
+		if visited[todo[0]] {
+			continue
+		}
+		visited[todo[0]] = true
+		page := b.Open(todo[0])
+		for _, id := range entriesOf(page.Body) {
+			seen[id] = true
+		}
+		next := viewsOf(page.Body)
+		for _, l := range linksOf(page.Body) {
+			if l.text == "Older" {
+				next = append(next, l)
+			}
+		}
+		for _, l := range next {
+			to, err := page.URL.Parse(l.href)
+			w.must(err)
+			todo = append(todo, to.String())
+		}
+	}
+	if len(seen) != all {
+		t.Errorf("AC14: %d pages lead to %d entries, and not %d", len(visited), len(seen), all)
+	}
+}
+
+func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
+	t.Parallel()
+	for _, n := range []int{3, 60} {
+		w := layout(t)
+		for i := range n {
+			id := fmt.Sprintf("sto_%02d", i)
+			w.raise(id)
+			w.toPatron(id)
+			w.create("sto_b"+id, engine.Created{})
+		}
+		w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
+		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]) + 1)
+		for _, l := range viewsOf(w.page(home)) {
+			s := w.source
+			s.listed, s.calls, s.asked, s.about, s.read = 0, 0, 0, 0, 0
+			w.page(l.href)
+			if s.listed != 1 || s.calls != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
+				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the events, %d for the hosts and %d for the acts, and reads %d events", n, l.href, s.listed, s.calls, s.asked, s.about, s.read)
+			}
+		}
+	}
+}
+
+func TestAC17FinishNextIsGone(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.raise("sto_later", "after:sto_start")
+	for _, path := range w.everyPage() {
+		if text := strings.ToLower(words(w.page(path))); strings.Contains(text, "finish next") || strings.Contains(text, "holds back") {
+			t.Errorf("AC17: %s holds the list: %s", path, text)
+		}
+	}
+}
+
+func TestAC18WhatHoldsBackMostIsFirst(t *testing.T) {
+	t.Parallel()
+	w := laid(t, nil)
+	waits := func(n int, on string) {
+		t.Helper()
+		for i := range n {
+			w.create(fmt.Sprintf("dep_%s_%d", on, i), engine.Created{Tags: []string{"after:" + on}})
+		}
+	}
+	places := map[string]func(id string){
+		"before/porch": func(id string) { w.create(id, engine.Created{}) },
+		"start/idea":   func(id string) { w.raise(id) },
+		"queues/monday": func(id string) {
+			w.raise(id)
+			w.finish(w.toPatron(id), engine.Passed, "", patron)
+			w.start(id)
+		},
+		"waiting": func(id string) { w.raise(id); w.toInking(id) },
+	}
+	for path, put := range places {
+		name := strings.ReplaceAll(path, "/", "_")
+		want := []string{}
+		for _, n := range []string{"a", "b", "c", "d", "e"} {
+			put(name + "_" + n)
+			want = append(want, name+"_"+n)
+		}
+		waits(1, want[1])
+		waits(3, want[3])
+		waits(1, want[2])
+		want = []string{want[3], want[1], want[2], want[0], want[4]}
+		got := slices.DeleteFunc(w.walked(home+path), func(id string) bool { return !strings.HasPrefix(id, name) })
+		w.equal("AC18: "+path, got, want...)
+	}
+}
+
+func TestAC19NoEntrySaysThatItIsStopped(t *testing.T) {
+	t.Parallel()
+	w := laid(t, nil)
+	w.raise("sto_1")
+	w.raise("sto_2", "after:sto_1")
+	w.must(w.book.Move("sto_1", "cellar", "", "later", patron))
+	o, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+	w.must(err)
+	if data, _ := json.Marshal(o); !strings.Contains(string(data), `"stopped_or_needs_a_person":true`) {
+		t.Fatalf("AC19: nothing that holds another back is stopped: %s", data)
+	}
+	w.equal("AC19: what waits", entriesOf(w.page(home+"waiting")), "sto_1")
+	for _, l := range viewsOf(w.page(home)) {
+		w.hides(l.href, "is stopped or needs a person")
+	}
+}
+
+func tagged(t *testing.T, depends string) *world {
+	t.Helper()
+	w := newWorld(t)
+	if depends != "" {
+		w.apply(func(set *engine.Set) { set.Depends = engine.Depends{Tag: depends, MetBy: []string{"printed"}} })
+	}
+	w.create("sto_1", engine.Created{Category: "verse", Tags: []string{"mood:wet", "long"}})
+	w.finish(w.toPatron("sto_1"), engine.Passed, "", patron)
+	w.start("sto_1")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.must(w.book.Describe("tsk_1", "round", []string{"long"}, patron))
+	w.create("sto_2", engine.Created{Category: "verse", Tags: []string{"after:sto_1", "long"}})
+	w.create("sto_3", engine.Created{Category: "prose", Tags: []string{"gone"}})
+	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
+	return w
+}
+
+func TestAC20TheLabelsAreThoseOfAllOpenItems(t *testing.T) {
+	t.Parallel()
+	w := tagged(t, "after")
+	for _, path := range []string{home, home + "needs", listed} {
+		body := w.page(path)
+		w.equal("AC20: the categories", textsOf(linksOf(labelsOf(body, "Categories"))), "verse 2", "round 1")
+		w.equal("AC20: the tags", textsOf(linksOf(labelsOf(body, "Tags"))), "long 3", "mood:wet 1")
+	}
+	w.equal("AC20: with no name for what waits", textsOf(linksOf(labelsOf(tagged(t, "").page(home), "Tags"))), "long 3", "after:sto_1 1", "mood:wet 1")
+}
+
+func TestAC21ALabelOpensTheSearch(t *testing.T) {
+	t.Parallel()
+	w := tagged(t, "after")
+	long := strings.Repeat("x&", 450)
+	w.create("sto_4", engine.Created{Category: long, Tags: []string{long, "mood:wet"}})
+	labels := slices.Concat(linksOf(labelsOf(w.page(home), "Categories")), linksOf(labelsOf(w.page(home), "Tags")))
+	if len(labels) != 6 {
+		t.Errorf("AC21: there are %d labels", len(labels))
+	}
+	for _, l := range labels {
+		if found := len(ids(w.page(l.href))); !strings.HasPrefix(l.href, listed+"?") || !strings.HasSuffix(l.text, fmt.Sprintf(" %d", found)) {
+			t.Errorf("AC21: %.60s finds %d entries, and its label is %.60s", l.href, found, l.text)
+		}
+	}
+}
+
+func TestAC22TenLabelsAreShownAndTheOthersOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i := range 12 {
+		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Category: fmt.Sprintf("c%02d", 11-i), Tags: []string{fmt.Sprintf("t%02d", 11-i)}})
+	}
+	w.create("sto_12", engine.Created{Category: "c11", Tags: []string{"t11"}})
+	for name, kind := range map[string]string{"Categories": "c", "Tags": "t"} {
+		first, others, found := strings.Cut(labelsOf(w.page(home), name), "<details>")
+		want := []string{kind + "11 2"}
+		for i := range 11 {
+			want = append(want, fmt.Sprintf("%s%02d 1", kind, i))
+		}
+		w.equal("AC22: the first of "+name, textsOf(linksOf(first)), want[:10]...)
+		w.equal("AC22: the others of "+name, textsOf(linksOf(others)), want[10:]...)
+		if !found || !strings.Contains(others, "<summary>2 more</summary>") {
+			t.Errorf("AC22: the others of %s cannot be opened: %s", name, others)
+		}
+	}
+	if body := tagged(t, "").page(home); strings.Contains(between(body, `<nav class="labels"`, "</nav>"), "<details>") {
+		t.Error("AC22: with fewer than ten there is something to open")
+	}
+}

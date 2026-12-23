@@ -27,6 +27,7 @@ const (
 
 type table struct {
 	Name  string
+	Form  string
 	Class string
 	Heads []string
 	Rows  []row
@@ -41,6 +42,7 @@ type row struct {
 	Cells  []cell
 	Open   bool
 	Story  *detail
+	Beside *beside
 	Fields []field
 	short  []cell
 }
@@ -107,8 +109,8 @@ func (t table) Keeps() (kept []chip) {
 }
 
 func (p page) table(name, empty string, heads ...string) table {
-	t := table{Name: name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"show", "person", "orchestrator", "hold", "runs", "waits", "next", "above"} {
+	t := table{Name: name, Form: "list-" + name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
+	for _, name := range []string{"show", "actions", "stopped", "running", "page", "above"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}
@@ -121,85 +123,6 @@ func (p page) row(key, name string) row {
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
-
-func (p page) Person() table {
-	return p.asks("person", "No story or queue needs a person.", p.Status.needs())
-}
-
-func (p page) Orchestrator() table {
-	return p.asks("orchestrator", "Nothing waits for the orchestrator.", p.Status.Orchestrator)
-}
-
-func (p page) OnHold() table { return p.asks("hold", "Nothing is on hold.", p.Status.OnHold) }
-
-func (p page) asks(name, empty string, lines []line) table {
-	return p.work(p.table(name, empty, "Story or queue", "ID", "Step", "What", "Since"), name, lines)
-}
-
-func (p page) Runs() table {
-	t := p.table("runs", "Nothing runs.", "Story", "ID", "Step", "What", "Machine", "Since")
-	return p.work(t, "run", p.Status.Runs)
-}
-
-func (p page) Waits() table {
-	t := p.table("waits", "Nothing waits.", "Story", "ID", "Step", "What", "Since")
-	return p.work(t, "wait", p.Status.Waits)
-}
-
-func (p page) work(t table, kind string, lines []line) table {
-	lines, t.part = cut(lines, some, p.query, t.Name)
-	t.part.query = t.query
-	for _, l := range lines {
-		key := kind + "-" + cmp.Or(l.Item, "queue-"+l.Queue)
-		if l.Gate != "" {
-			key += fmt.Sprintf("-%s-%d", l.Gate, l.Part)
-		}
-		r := p.row(key, cmp.Or(l.Title, l.Item, l.Queue))
-		what, _ := shorten(l.What, glimpse)
-		id, step := cell{Class: "id"}, cell{}
-		if l.Item != "" {
-			id.Href, id.Text, step = p.Story(l.Item), l.Item, badge("", l.Step)
-		}
-		r.Cells = append(r.Cells, id, step, cell{Text: what})
-		if kind == "run" {
-			r.Cells = append(r.Cells, cell{Text: p.On(l.Worker)})
-		}
-		r.Cells = append(r.Cells, p.age(l.Since))
-		if r.Open {
-			r.Fields = []field{{Label: "What", Text: l.What}}
-			if l.Item != "" {
-				r.Fields = append(r.Fields, field{Label: "Workflow", Text: p.state.Items[l.Item].Workflow})
-			}
-			if !l.Since.IsZero() {
-				since := "Since"
-				if kind == "run" {
-					since = "Started"
-				}
-				r.Fields = append(r.Fields, field{Label: since, At: l.Since})
-			}
-			if l.Worker != "" {
-				r.Fields = append(r.Fields, field{Label: "Machine", Text: p.On(l.Worker)})
-			}
-		}
-		t.Rows = append(t.Rows, r)
-	}
-	return t
-}
-
-func (p page) FinishNext() table {
-	t := p.table("next", "No story holds another one back.", "Story", "ID", "Step", "Holds back", "Since")
-	var shown []engine.Blocker
-	shown, t.part = cut(p.Status.Next.Stories, some, p.query, t.Name)
-	t.part.query = t.query
-	for _, b := range shown {
-		holds := cell{Text: fmt.Sprint(b.Holds)}
-		if b.Stopped {
-			holds.Badge = &chip{Class: toneBad, Text: "is stopped or needs a person"}
-		}
-		t.Rows = append(t.Rows, p.about(t.Name, b.ID, b.Title, b.Step, b.Since, holds, field{Label: "Holds back", Text: holds.Text}))
-	}
-	return t
-}
 
 func (p page) LetIn() table {
 	t := p.table("above", "No story was let in above the limit.", "Story", "ID", "Step", "Why", "Since")
@@ -222,14 +145,12 @@ func (p page) about(list, id, title, step string, since time.Time, says cell, wh
 	return r
 }
 
-func (p page) Queues() table { return p.Held(p.Status.Queues) }
-
 func (p page) Held(lines []line) table {
 	t := p.table("queues", "No queue holds anything.", "Queue", "What", "Carries")
 	for _, l := range lines {
-		r := p.row("queue-"+l.Queue, l.Queue)
+		r := p.row(queueKey(l.Queue), l.Queue)
 		what, _ := shorten(l.What, glimpse)
-		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries))})
+		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries)), Href: p.Base + atQueue + url.PathEscape(l.Queue)})
 		if r.Open {
 			held := field{Label: "Carries"}
 			var shown []engine.Carried

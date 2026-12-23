@@ -242,8 +242,8 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
-- `satelle status`, the screen, Overview, Needs You and the AI clients list under
-  "on hold" what each one waits for and since when. "For the orchestrator" is
+- `satelle status`, the screen, the view On hold of the pages and the AI clients
+  list under "on hold" what each one waits for and since when. "For the orchestrator" is
   what a parked step or a queue leaves to the orchestrator. Only "needs a person"
   is counted as needing a person. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
@@ -251,14 +251,38 @@ satelle unhold sto_1
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
 
+## The pages of a factory
+
+A factory opens on Now, and the views of its work stand on the left, each with a
+count and an address of its own. Every open story and task, and each queue that
+waits for a person or the orchestrator, is in exactly one view, by the first of
+these that holds:
+
+1. Running: a machine works on it.
+2. Actions: only a person can decide.
+3. Stopped: it waits for the orchestrator.
+4. On hold.
+5. A view for each step before the place where stories wait to start.
+6. A view for each step at that place. The first shows how many wait and how many may.
+7. A view for each queue.
+8. Waiting: the rest.
+
+Now shows Actions, Stopped and Running. A view with nothing in it is left out,
+except Now and Running. Machines starts with the applied commit, the limit of
+stories and the load of the groups. The search looks through all views, and each
+category and tag under them opens it. A story is raised by an agent session, at
+the command line or by an AI client, and not on a page. It is changed on its own
+page.
+
 ## Finish what holds the most back
 
-`satelle status`, the screen and Overview start with "finish next": the stories
+`satelle status` and the screen start with "finish next": the stories
 that others wait for, with how many each holds back, its step and for how long.
 One that is stopped or needs a person stands first. When a gate of the factory
 says that there is no more room, the list says so with the reason of the gate, and
 names the stories that wait for room. `satelle status --json` has all of it under
-`Next`.
+`Next`. The pages have no such list: there, what holds the most back is the first
+in its view.
 
 ```sh
 satelle order sto_3 sto_1
@@ -498,7 +522,8 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
-same. A client may ask 60 times at once and then once a second. When it asks more
+same. The entries of a list of `overview` can be in several views; it then names
+the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
 often it is told how long to wait.
 
 ## Install a release
@@ -669,7 +694,7 @@ acts and looks only where a user does. `./integration` holds one test for each o
 these paths and no other:
 
 1. A person installs satelle, or replaces an older one, and updates it later.
-2. A person signs a machine in, joins a factory, raises a story on the web, and sees it done and released.
+2. A person signs a machine in, joins a factory, raises a story, and sees it done and released on the web.
 3. An AI client raises a story and reads how it goes.
 4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
 5. The server is away for a while and comes back, and no work is lost or done twice.

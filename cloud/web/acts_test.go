@@ -168,14 +168,14 @@ func TestAC6AnActNeedsThePagesFormAndThePersonsSignIn(t *testing.T) {
 func TestAC2ALongStoryIsTakenAndATooLongOneIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	c := newCounter(t)
-	const at = "/f/north/new"
+	const at = "/f/north/stories/sto_1"
 	page := c.browser.Open(c.server + at)
 	text := strings.Repeat("語", 100_000)
 	sent := c.browser.Submit(page, at, url.Values{"do": {"send"}, "title": {"Long"}, "text": {text}})
 	if sent.Status != http.StatusSeeOther || c.stored() != 1 {
 		t.Fatalf("AC2: a story of 100000 characters answers %d, and %d are stored", sent.Status, c.stored())
 	}
-	if seen := c.browser.Follow(sent); !strings.Contains(seen.Body, "new story Long") {
+	if seen := c.browser.Follow(sent); !strings.Contains(seen.Body, "change of the story") {
 		t.Errorf("AC2: the page of the act is\n%s", seen.Body)
 	}
 	conn, err := pgx.Connect(t.Context(), c.Owner)

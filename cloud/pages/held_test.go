@@ -30,31 +30,28 @@ func inboxed(t *testing.T) *world {
 	return w
 }
 
-func TestAC4NeedsYouListsTheHeldStoriesWithTheirMoves(t *testing.T) {
+func TestAC4TheViewsShowTheHeldStoriesWithTheirMoves(t *testing.T) {
 	t.Parallel()
-	const needs = "/f/fac_1/needs"
+	const needs, tray = home + "needs", home + "before/tray"
 	w := inboxed(t)
-	w.shows("/f/fac_1/", "Nothing needs a person.")
 	w.shows(needs, "Nothing needs a person.")
-	w.hides(needs, "Held")
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	w.shows("/f/fac_1/", "Nothing needs a person.")
-	w.shows(needs, "Held 1", "Ode", "tray raised by ann through the terminal,", "waits for gate worthy, then for a move to idea by patron", "worthy has not judged it yet")
+	w.shows(needs, "Nothing needs a person.")
+	w.shows(tray, "tray 1", "Ode sto_1 tray waits for gate worthy, then for a move to idea by patron", "raised by ann through the terminal,", "worthy has not judged it yet")
 	w.finish(w.start("sto_1"), engine.Passed, "it is worth it", machine)
 	w.must(w.book.Create("sto_2", engine.Created{Title: "Elegy", Revision: engine.Revision{ID: "rev-2"}}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web}))
 	w.finish(w.start("sto_2"), engine.Failed, "it is no elegy", machine)
 	w.must(w.book.Do(w.next("sto_2"), machine, ""))
-	w.shows(needs, "Held 2", "worthy passed: it is worth it", "raised by ann through the page,", "worthy failed: it is no elegy", "waits for a change")
+	w.shows(needs, "Actions 2", "worthy passed: it is worth it", "raised by ann through the page,", "worthy failed: it is no elegy", "waits for a change")
 	w.hides(needs, "Nothing needs a person.")
-	w.shows("/f/fac_1/", "What needs a person: 2", "Nothing waits.")
+	w.hides(home, "tray 1", "tray 2")
 	w.shows("/f/", "needs you: 2")
 	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "tray idea inking shelf printed")
 	w.same("AC4: ann", w.offers(needs, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Move to binned", "Reason Move to idea")
 	w.same("AC4: bo", w.offers(needs, "bo"))
 
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
-	w.shows("/f/fac_1/", "What needs a person: 1")
-	w.shows(needs, "Held 1", "Elegy")
+	w.shows(needs, "Actions 1", "Elegy")
 	w.hides(needs, "Ode")
 	f := w.form(needs, "Move to idea")
 	w.post(f, "reason", "this too")

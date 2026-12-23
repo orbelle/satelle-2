@@ -16,7 +16,16 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 )
 
-func (w *world) client() *mcp.ClientSession {
+type assistant struct {
+	w       *world
+	session *mcp.ClientSession
+}
+
+type told struct{ Act, State, Story, Reason, Step string }
+
+var changePage = regexp.MustCompile(`http://\S+/clients/change\?\S+`)
+
+func (w *world) client() *assistant {
 	t := w.t
 	t.Helper()
 	const back = "https://client.example/back"
@@ -41,7 +50,62 @@ func (w *world) client() *mcp.ClientSession {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { session.Close() })
-	return session
+	return &assistant{w, session}
+}
+
+func (a *assistant) calls(tool string, args map[string]any) (text string, fault bool) {
+	a.w.t.Helper()
+	args["factory"] = "trial"
+	a.w.await("the client is let in", func() bool {
+		r, err := a.session.CallTool(a.w.t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
+		if err != nil {
+			a.w.t.Fatal(err)
+		}
+		text, fault = r.Content[0].(*mcp.TextContent).Text, r.IsError
+		return !fault || !strings.Contains(text, "asks too often")
+	})
+	return text, fault
+}
+
+func (a *assistant) does(tool string, args map[string]any) told {
+	a.w.t.Helper()
+	text, fault := a.calls(tool, args)
+	var got struct{ Data told }
+	if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
+		a.w.t.Fatalf("%s answers %s", tool, text)
+	}
+	return got.Data
+}
+
+func (a *assistant) allowed(page string) {
+	a.w.t.Helper()
+	if done := a.w.browser.Submit(a.w.browser.Open(page), "/clients/change", url.Values{"decision": {"allow"}}); done.Status != http.StatusSeeOther {
+		a.w.t.Fatalf("the person who allows it is answered %d:\n%s", done.Status, done.Body)
+	}
+}
+
+func (a *assistant) carriedOut(act string) (done told) {
+	a.w.t.Helper()
+	a.w.await("the story of the client is raised", func() bool {
+		if done = a.does("act", map[string]any{"act": act}); done.State == "refused" {
+			a.w.t.Fatalf("it was refused: %s", done.Reason)
+		}
+		return done.State == "carried out"
+	})
+	return done
+}
+
+func (a *assistant) raises(asked map[string]any) (id string) {
+	a.w.t.Helper()
+	var got struct{ Data told }
+	a.w.await("the server takes the story", func() bool {
+		said, fault := a.calls("raise", asked)
+		if page := changePage.FindString(said); fault && page != "" {
+			a.allowed(page)
+		}
+		return !fault && json.Unmarshal([]byte(said), &got) == nil
+	})
+	return a.carriedOut(got.Data.Act).Story
 }
 
 func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
@@ -54,49 +118,16 @@ func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
 	goOn := w.pauses("first")
 
 	client := w.client()
-	calls := func(tool string, args map[string]any) (text string, fault bool) {
-		t.Helper()
-		args["factory"] = "trial"
-		w.await("the client is let in", func() bool {
-			r, err := client.CallTool(t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
-			if err != nil {
-				t.Fatal(err)
-			}
-			text, fault = r.Content[0].(*mcp.TextContent).Text, r.IsError
-			return !fault || !strings.Contains(text, "asks too often")
-		})
-		return text, fault
-	}
-	type told struct{ Act, State, Story, Reason, Step string }
-	does := func(tool string, args map[string]any) told {
-		t.Helper()
-		text, fault := calls(tool, args)
-		var got struct{ Data told }
-		if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
-			t.Fatalf("%s answers %s", tool, text)
-		}
-		return got.Data
-	}
-
 	asked := map[string]any{"key": "one", "title": "A story of a client", "text": "Do it\nmake one made | changed", "repository": "trial"}
-	refusal, fault := calls("raise", asked)
-	page := regexp.MustCompile(`http://\S+/clients/change\?\S+`).FindString(refusal)
+	refusal, fault := client.calls("raise", asked)
+	page := changePage.FindString(refusal)
 	if !fault || page == "" {
 		t.Fatalf("a client that may not change the factory yet is told %s", refusal)
 	}
-	if done := w.browser.Submit(w.browser.Open(page), "/clients/change", url.Values{"decision": {"allow"}}); done.Status != http.StatusSeeOther {
-		t.Fatalf("the person who allows it is answered %d:\n%s", done.Status, done.Body)
-	}
-	act := does("raise", asked).Act
-	var raised told
-	w.await("the story of the client is raised", func() bool {
-		if raised = does("act", map[string]any{"act": act}); raised.State == "refused" {
-			t.Fatalf("it was refused: %s", raised.Reason)
-		}
-		return raised.State == "carried out"
-	})
+	client.allowed(page)
+	raised := client.carriedOut(client.does("raise", asked).Act)
 	at := func(step string) func() bool {
-		return func() bool { return does("story", map[string]any{"story": raised.Story}).Step == step }
+		return func() bool { return client.does("story", map[string]any{"story": raised.Story}).Step == step }
 	}
 	w.await("an agent works on it", func() bool { return m.status().workers() == 1 })
 	w.await("the client reads that it is worked on", at("first"))

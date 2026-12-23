@@ -153,7 +153,7 @@ func TestAC4WhatIsForAPersonAloneIsWhatTheWorkflowSays(t *testing.T) {
 			t.Errorf("AC4: %+v is kept as %+v", c.act, a)
 		}
 	}
-	w.shows("/f/fac_1/needs", "Claude for ann proposes: start monday waits for a person")
+	w.shows(home+"queues/monday", "Claude for ann proposes: start monday waits for a person")
 	w.source.person = "bo"
 	if got, _ := moves("sto_3"); !slices.Equal(got, []string{"inking false"}) {
 		t.Errorf("AC4: a client of bo, who has no role, is offered %v", got)
@@ -263,7 +263,7 @@ func TestAC3AC4AHeldStoryNamesItsClientAndWaitsForThePerson(t *testing.T) {
 	w.settles(idOf(1), func(by engine.Actor) error {
 		return w.book.Create("sto_1", engine.Created{Title: "Ode", Revision: engine.Revision{ID: "rev-1"}}, by)
 	})
-	w.shows(needs, "raised by Claude for ann through an AI client,")
+	w.shows(home+"before/tray", "raised by Claude for ann through an AI client,")
 	w.work("sto_1")
 	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
 	i := slices.IndexFunc(s.Moves, func(m pages.MoveAnswer) bool { return m.To == "idea" })

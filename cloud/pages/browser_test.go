@@ -118,7 +118,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .tabs *, .search *, .picked *, .rows *')) {
+	for (const e of document.querySelectorAll('.site-header *, .views *, .labels *, .tabs *, .search *, .picked *, .rows *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -352,10 +352,10 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	long := strings.Repeat("unbroken", 40)
 	story := cloud.Story{Title: "Ode " + long, Text: "# " + long + "\n\n```\n" + long + "\n```\n\n<b>" + long + "</b>", Category: long, Repository: long, Tags: []string{long}}
 	w.must(w.book.Reword("sto_5", engine.Created{Title: story.Title, Text: story.Text, Category: story.Category, Tags: story.Tags, Repository: story.Repository}, patron))
-	refused := cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActNew, Story: &story, Made: time.Now()}
+	refused := cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActChange, About: "sto_5", Story: &story, Made: time.Now()}
 	w.source.acts = append(w.source.acts, refused)
-	w.refuse(refused, "the backlog is full")
-	c, _ := w.chromium(fresh)
+	w.refuse(refused, "the story is under way")
+	c, _ := w.chromium(untouched)
 	base := ""
 	c.Run("location.origin", &base)
 	narrow := func(at string) {
@@ -374,7 +374,7 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	}
 	const reaches = `(() => { const e = document.activeElement, s = getComputedStyle(e);
 		return {Name: e.name || e.textContent, Form: !!e.closest('.write') || e.tagName === 'SUMMARY', Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2}; })()`
-	for _, path := range []string{fresh, "/f/fac_1/stories/sto_5", "/f/fac_1/acts/" + refused.ID} {
+	for _, path := range []string{untouched, "/f/fac_1/acts/" + refused.ID} {
 		c.Open(base + path)
 		c.Wait("location.pathname === '" + path + "' && document.querySelector('.write')")
 		if strings.Contains(path, "sto_5") {
@@ -408,8 +408,9 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 		}
 	}
 
-	c.Open(base + fresh)
-	c.Wait("location.pathname === '" + fresh + "' && document.querySelector('.write')")
+	c.Open(base + untouched)
+	c.Wait("location.pathname === '" + untouched + "' && document.querySelector('.write')")
+	c.Run("document.querySelector('.write').parentElement.open = true", nil)
 	c.Run("(() => { const f = document.querySelector('.write'); f.text.value = "+fmt.Sprintf("%q", story.Text)+"; f.querySelector('[name=title]').value = 'By hand'; f.querySelector('[name=title]').focus(); })()", nil)
 	c.Press("Enter")
 	c.Wait("location.hash === '#preview' && document.querySelector('#preview h1')")
@@ -419,7 +420,7 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	}
 	c.Run("document.querySelector('.write [name=do]').focus()", nil)
 	c.Press("Enter")
-	c.Wait("location.pathname.startsWith('/f/fac_1/acts/') && document.body.textContent.includes('new story By hand')")
+	c.Wait("location.pathname.startsWith('/f/fac_1/acts/') && document.body.textContent.includes('change of the story')")
 	if len(w.source.acts) != 2 || w.source.acts[1].Story.Title != "By hand" || w.source.acts[1].Story.Text != story.Text {
 		t.Errorf("AC5: what was sent is %+v", w.source.acts)
 	}
@@ -490,6 +491,64 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 			if n := asked.Load(); n != before {
 				t.Errorf("%s the menu asked the server %d times", at, n-before)
 			}
+		}
+	}
+}
+
+func TestAC13Under820TheViewsAreARow(t *testing.T) {
+	c, _ := layout(t).chromium(home)
+	for _, width := range []int{400, 819, 820, 1440} {
+		c.Look(width, 900, "light", "reduce")
+		var at struct {
+			Tops, Lefts                    int
+			Above, Beside, Moves, Sideways bool
+		}
+		c.Run(`(() => {
+			const views = document.querySelector('.views'), list = document.querySelector('.entries').getBoundingClientRect(), box = views.getBoundingClientRect();
+			const links = [...views.querySelectorAll('a')].map(a => a.getBoundingClientRect());
+			const moving = [views, ...views.querySelectorAll('*')].find(e => /auto|scroll/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth);
+			if (moving) moving.scrollLeft = 50;
+			return {Tops: new Set(links.map(r => Math.round(r.top))).size, Lefts: new Set(links.map(r => Math.round(r.left))).size, Above: box.bottom <= list.top, Beside: box.right <= list.left,
+				Moves: !!moving && moving.scrollLeft === 50, Sideways: document.documentElement.scrollWidth > innerWidth};
+		})()`, &at)
+		if at.Sideways {
+			t.Errorf("AC13: at %d pixels the page scrolls sideways", width)
+		}
+		if row := at.Tops == 1 && at.Above && !at.Beside; row != (width < 820) {
+			t.Errorf("AC13: at %d pixels the views stand as %+v", width, at)
+		}
+		if width == 400 && !at.Moves {
+			t.Errorf("AC13: at %d pixels the row of views does not move sideways", width)
+		}
+		if width >= 820 && (at.Lefts != 1 || !at.Beside) {
+			t.Errorf("AC13: at %d pixels the views are not on the left: %+v", width, at)
+		}
+	}
+}
+
+func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
+	w := layout(t)
+	w.raise("sto_26a729d0")
+	w.must(w.book.Move("sto_26a729d0", "attic", "", "no ink", patron))
+	c, _ := w.chromium(home)
+	for _, width := range []int{400, 820, 1440} {
+		c.Look(width, 900, "light", "reduce")
+		var at struct {
+			IDs, Steps int
+			Over       []string
+		}
+		c.Run(`document.fonts.ready.then(() => {
+			const cells = [...document.querySelectorAll('.entries .row td')], over = [];
+			for (const cell of cells) {
+				const text = document.createRange();
+				text.selectNodeContents(cell);
+				if (text.getBoundingClientRect().right > cell.getBoundingClientRect().right) over.push(cell.textContent.trim());
+			}
+			for (const badge of document.querySelectorAll('.entries .row .badge')) if (badge.getClientRects()[0].height > 24) over.push(badge.textContent + ' is broken');
+			return {IDs: document.querySelectorAll('.entries .row .id').length, Steps: document.querySelectorAll('.entries .row .badge').length, Over: over};
+		})`, &at)
+		if at.IDs < 4 || at.Steps < 3 || len(at.Over) != 0 {
+			t.Errorf("AC16: at %d pixels %d entries and %d steps are shown, and these run over: %q", width, at.IDs, at.Steps, at.Over)
 		}
 	}
 }

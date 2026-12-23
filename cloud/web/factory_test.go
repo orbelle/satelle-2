@@ -92,7 +92,7 @@ func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) 
 	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</button>") {
 		t.Errorf("AC9: the sign-in came back at %s with %d:\n%s", page.URL, page.Status, page.Body)
 	}
-	if page := b.Follow(b.Open(server + "/")); page.URL.EscapedPath() != "/f/a%20&%20b%2Fc/" || !strings.Contains(page.Body, "<h1>a &amp; b/c</h1>") {
+	if page := b.Follow(b.Open(server + "/")); page.URL.EscapedPath() != "/f/a%20&%20b%2Fc/" || !strings.Contains(page.Body, `title="a &amp; b/c">a &amp; b/c</a>`) {
 		t.Errorf("AC10: the start page does not open the only factory, but %s:\n%s", page.URL, page.Body)
 	}
 	if out := b.Submit(page, "/auth/logout", nil); out.Status != http.StatusSeeOther || b.Open(server+asked).Status != http.StatusSeeOther {
@@ -155,7 +155,7 @@ func TestTheStartPageLinksEachFactoryAC10(t *testing.T) {
 		t.Fatalf("AC10: with two factories the start page answers %d", start.Status)
 	}
 	for _, name := range []string{"north", "south"} {
-		if page := b.Click(start, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, "<h1>"+name+"</h1>") {
+		if page := b.Click(start, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, `title="`+name+`">`+name+"</a>") {
 			t.Errorf("AC10: the link of %s leads to %s:\n%s", name, page.URL, page.Body)
 		}
 	}
