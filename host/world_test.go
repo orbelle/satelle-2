@@ -213,8 +213,10 @@ func (w *trial) does(id string, do runner) (given engine.Action) {
 			w.t.Fatal(report.Lost)
 		}
 		r := a.Answer(report.Verdict, report.Reason)
+		r.Branch = report.Branch
 		if a.Gate == "" {
-			now := w.revision(id)
+			now, err := w.after(w.t.Context(), a, report)
+			must(w.t, err)
 			r.After = &now
 		}
 		must(w.t, w.Book.Finish(r, satelle))

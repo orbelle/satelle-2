@@ -1,6 +1,11 @@
 fact() { printf '%s\n' "$prompt" | sed -n "s/^- $1: //p" | tail -n 1; }
 order() { printf '%s\n' "$prompt" | sed -n "s/^$1 //p"; }
-named() { test $# -lt 4 || printf ',"answer":"%s","because":["%s"]' "$3" "$4"; }
+named() {
+	test $# -lt 4 || printf ',"answer":"%s","because":["%s"]' "$3" "$4"
+	test -n "$(fact 'default branch')" || return 0
+	set -- $(order branch)
+	test $# = 0 || { branch=$1; shift; printf ',"branch":"%s","branch_reason":"%s"' "$branch" "$*"; }
+}
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0

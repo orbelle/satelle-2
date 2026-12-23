@@ -456,6 +456,27 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	}
 }
 
+func TestAC3TheStoryPageNamesABranchThatIsNotTheDefault(t *testing.T) {
+	w := newWorld(t)
+	for id, name := range map[string]string{"sto_1": "quarto/2", "sto_2": ""} {
+		w.create(id, engine.Created{Title: "Ballad"})
+		w.toInking(id)
+		a := w.start(id)
+		r := a.Answer(engine.Passed, "")
+		r.Session, r.Family = "ses-"+id, "bards"
+		if name != "" {
+			r.Branch = &engine.Chosen{Name: name, Reason: "it <mends> the second"}
+		}
+		w.must(w.book.Finish(r, machine))
+	}
+	if body := w.page("/f/fac_1/stories/sto_1"); !strings.Contains(body, "<dt>Branch</dt><dd>quarto/2: it &lt;mends&gt; the second</dd>") {
+		t.Errorf("the page does not name the branch:\n%s", body)
+	}
+	if body := w.page("/f/fac_1/stories/sto_2"); strings.Contains(body, "<dt>Branch</dt>") {
+		t.Errorf("the page names the default branch:\n%s", body)
+	}
+}
+
 func TestNeedsYouIsALinkWithoutANumberAC1(t *testing.T) {
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})

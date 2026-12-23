@@ -338,11 +338,18 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	if r.Lost != "" {
 		return parcel{Lost: r.Lost, Unfit: true}
 	}
-	now, err := f.Revision(ctx, a.Item)
+	now, err := f.after(ctx, a, r)
 	if err != nil {
 		return stays(err)
 	}
 	return f.bringBack(ctx, p, a, r, now, time.Now())
+}
+
+func (f *Factory) after(ctx context.Context, a engine.Action, r engine.Report) (engine.Revision, error) {
+	if r.Now != nil {
+		return *r.Now, nil
+	}
+	return f.Revision(ctx, a.Item)
 }
 
 func stays(err error) parcel {
@@ -454,7 +461,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	}
 	var now engine.Revision
 	if err == nil {
-		now, err = f.Revision(ctx, a.Item)
+		now, err = f.after(ctx, a, r)
 	}
 	var made parcel
 	if err != nil {

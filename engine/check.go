@@ -44,6 +44,7 @@ func (c *checker) workflow(name string, w Workflow) {
 	c.targets(w, at, w.Stuck)
 	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
 		c.step(at+", step "+step, w, step, w.Steps[step])
+		c.branches(at+", step "+step, name, w.Steps[step])
 	}
 	for i, r := range w.Routes {
 		c.route(fmt.Sprintf("%s, route %d", at, i+1), name, w, r)
@@ -216,6 +217,29 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	if _, ok := c.set.Queues[s.Queue]; s.Queue != "" && !ok {
 		c.faults.add("%s: queue %q does not exist", at, s.Queue)
+	}
+}
+
+func (c *checker) branches(at, workflow string, s Step) {
+	if len(s.Branches) == 0 {
+		return
+	}
+	if s.Agent == "" {
+		c.faults.add("%s: it has branches, and only an agent chooses one", at)
+	}
+	if len(s.Writes) != 0 {
+		c.faults.add("%s: it has branches and writes, and the branch of a story is chosen before anything is written", at)
+	}
+	if c.queued(workflow) {
+		c.faults.add("%s: it has branches, and a queue starts this workflow: a task has the branch of the stories that it carries", at)
+	}
+	if a := c.set.Applies; a != nil && a.Workflow == workflow {
+		c.faults.add("%s: it has branches, and this workflow applies commits of the factory, which are only those on the branch of its repository", at)
+	}
+	for _, pattern := range s.Branches {
+		if !branchPattern(pattern) {
+			c.faults.add("%s: branches holds %q, which matches no name that a branch can have", at, pattern)
+		}
 	}
 }
 

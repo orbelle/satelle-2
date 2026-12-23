@@ -39,7 +39,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `parallel.raise` | How long the history may hold the number down before one more is tried. Without it `6h`. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
-| `repositories.NAME.branch` | The branch its stories start from: at the newest commit of it at the git remote, which is the remote that git names for that branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
+| `repositories.NAME.branch` | The branch its stories start from and land on, unless a step lets its agent choose another: see "The branch of a story". They start at the newest commit of it at the git remote, which is the remote that git names for this branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
@@ -285,6 +285,7 @@ and `waiting` are each written once.
 | `steps.NAME.person` | The person or role that does the step. |
 | `steps.NAME.writes` | The files the agent may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. |
+| `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or its lease has run out. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
@@ -350,7 +351,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 
 | Key | What it says |
 |---|---|
-| `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. |
+| `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. A task carries stories of one branch: those of another wait for a task of their own, and `min`, `max` and `wait` count for each branch by itself. |
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
 | `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
@@ -538,6 +539,108 @@ A review can cost one session for each story in the line each time the facts cha
 by the rules of the version it is on. Its branch in the earlier repository is kept. A held story that would come
 straight to the step where stories wait needs a place there.
 
+### The branch of a story
+
+A story starts from the branch of its repository and lands there. A step can let its agent choose another, with
+`branches`. The agent is told the default, that it is preferred, and what else it may choose. The default is always
+allowed and is not listed. For another the agent gives a reason.
+
+- A pattern is written as in `when.paths`: `*` stands for anything but a `/`, `**` for anything, `?` for one
+  character. `satelle check` refuses one that matches no name a branch can have. A branch under `satelle/` is never
+  allowed.
+- A branch that `branches` does not name, that is not at the git remote, or that has no reason is refused. The step is
+  done again, and its agent is told why. Each refusal counts as a failure for `hold`.
+- When the agent names no branch, the story keeps the one it has.
+- From then on the chosen branch is the base of the story: its worktree starts at the newest commit of it, gates and
+  reviewers compare with it, and scripts find it in `SATELLE_BASE`.
+- The branch and its reason are in the ledger. `satelle story show` and the page of the story name it when it is not
+  the default.
+- The choice is made before anything is written: the step has no `writes`, and once the story has changes of its own
+  its branch stays. A workflow that a queue starts has no `branches`, and neither has the one that applies the
+  substrate.
+
+With trunk based development every story uses `repositories.NAME.branch`, and nothing is set:
+
+```toml
+name = "delivery"
+start = "plan"
+
+[steps.plan]
+agent = "planner"
+skill = "plan"
+gates = ["plan-review"]
+pass = "code"
+fail = "plan"
+
+[steps.code]
+agent = "coder"
+skill = "coder"
+writes = ["**"]
+gates = ["test"]
+pass = "land"
+fail = "code"
+
+[steps.land]
+command = "land"
+pass = "done"
+fail = "code"
+
+[steps.done]
+end = true
+
+[gates.plan-review]
+review = "plan-review"
+agents = ["reviewer"]
+
+[gates.test]
+command = "test"
+
+[workflows]
+default = "delivery"
+```
+
+With release branches the planner may put a fix for an older version on the branch of that version. `land` puts the
+story on `$SATELLE_BASE`:
+
+```toml
+name = "delivery"
+start = "plan"
+
+[steps.plan]
+agent = "planner"
+skill = "plan"
+branches = ["release/*"]
+gates = ["plan-review"]
+pass = "code"
+fail = "plan"
+
+[steps.code]
+agent = "coder"
+skill = "coder"
+writes = ["**"]
+gates = ["test"]
+pass = "land"
+fail = "code"
+
+[steps.land]
+command = "land"
+pass = "done"
+fail = "code"
+
+[steps.done]
+end = true
+
+[gates.plan-review]
+review = "plan-review"
+agents = ["reviewer"]
+
+[gates.test]
+command = "test"
+
+[workflows]
+default = "delivery"
+```
+
 ### An inbox before the backlog
 
 A workflow with `waits` holds its stories at the steps before that one. A held story takes no place, is not counted by
@@ -723,7 +826,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ATTEMPT` | The number of the attempt. |
 | `SATELLE_REVISION` | The revision that is judged or worked on: a commit, or the hash of the files. |
 | `SATELLE_REPOSITORY` | The path of the repository, not its name. |
-| `SATELLE_BASE` | The name of the branch of the repository that the story started from. Land on it, publish it, and open a pull request against it. The local branch of that name may be behind the remote. |
+| `SATELLE_BASE` | The name of the branch that the story started from: the one of the repository, or the one that was chosen for the story. Land on it, publish it, and open a pull request against it. The local branch of that name may be behind the remote. |
 | `SATELLE_BASE_COMMIT` | The commit to compare with, as in `git diff "$SATELLE_BASE_COMMIT...HEAD"`. For a gate it is the base of the story. For the work of a step it is the newest commit of the branch, which is also the one to take in. Without a remote it is a commit of the local branch. |
 | `SATELLE_BRANCH` | The branch of the story. |
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |

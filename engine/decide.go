@@ -60,6 +60,7 @@ type Action struct {
 	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`
 	Commands    []string   `json:",omitempty"`
+	Branches    []string   `json:",omitempty"`
 	Secrets     []string   `json:",omitempty"`
 	OtherFamily bool       `json:",omitempty"`
 	Sessions    []string   `json:",omitempty"`
@@ -92,6 +93,10 @@ func (a Action) Event() uint64 { return a.seq }
 
 func (a Action) begins() bool {
 	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
+}
+
+func (a Action) Allows(branch string) bool {
+	return branchName(branch) && touches(a.Branches, []string{branch})
 }
 
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
@@ -368,6 +373,7 @@ func (v view) do() Action {
 	a.Skill = s.Skill
 	a.Writes = s.Writes
 	a.Commands = s.Commands
+	a.Branches = s.Branches
 	return a
 }
 
@@ -388,6 +394,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case Cannot:
 		to, cause = cmp.Or(v.step.Stuck, v.flow.Stuck), CauseStuck
 	case Failed:
+		if v.it.Work != nil && v.it.Work.Again {
+			to = v.it.Step
+		}
 		n := v.it.Failures[v.it.Step]
 		if !v.it.Counted {
 			n++
@@ -702,16 +711,49 @@ func (d decider) due() (items, queues []Action) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(waiting)) {
 		slices.SortStableFunc(waiting[name], func(a, b *Item) int { return a.Since.Compare(b.Since) })
-		version := d.applied.Current
-		if _, ok := d.applied.set(version).Queues[name]; !ok {
-			version = waiting[name][0].Version
-		}
-		queues = append(queues, d.queue(name, version, waiting[name]))
+		queues = append(queues, d.queue(name, waiting[name]))
 	}
 	return items, queues
 }
 
-func (d decider) queue(name, version string, waiting []*Item) Action {
+func (d decider) queue(name string, waiting []*Item) (first Action) {
+	for i, group := range byBranch(waiting) {
+		a := d.group(name, group)
+		if others := len(waiting) - len(group); others != 0 {
+			a.Reason += fmt.Sprintf("; %d more of another branch wait for a task of their own", others)
+		}
+		if a.Kind == KindTask || a.Kind == KindOffer {
+			return a
+		}
+		if i == 0 {
+			first = a
+		}
+	}
+	return first
+}
+
+func byBranch(waiting []*Item) (groups [][]*Item) {
+	at := map[[2]string]int{}
+	for _, it := range waiting {
+		var branch [2]string
+		if it.Branch != nil {
+			branch = [2]string{it.Repository, it.Branch.Name}
+		}
+		i, ok := at[branch]
+		if !ok {
+			i = len(groups)
+			at[branch], groups = i, append(groups, nil)
+		}
+		groups[i] = append(groups[i], it)
+	}
+	return groups
+}
+
+func (d decider) group(name string, waiting []*Item) Action {
+	version := d.applied.Current
+	if _, ok := d.applied.set(version).Queues[name]; !ok {
+		version = waiting[0].Version
+	}
 	set := d.applied.set(version)
 	q := set.Queues[name]
 	a := Action{Kind: KindWait, Queue: name, Workflow: q.Workflow, Version: version, Source: set.Source, Step: set.Workflows[q.Workflow].Start}
@@ -722,7 +764,11 @@ func (d decider) queue(name, version string, waiting []*Item) Action {
 		}
 	}
 	full := q.Max != 0 && len(waiting) >= q.Max
-	switch holds := fmt.Sprintf("queue %s holds %d and ", name, len(waiting)); {
+	of := ""
+	if b := waiting[0].Branch; b != nil {
+		of = " of branch " + b.Name
+	}
+	switch holds := fmt.Sprintf("queue %s holds %d%s and ", name, len(waiting), of); {
 	case q.AtOnce != 0 && running >= q.AtOnce:
 		a.Reason = holds + fmt.Sprintf("has %d of %d tasks open", running, q.AtOnce)
 	case len(waiting) < q.Min:

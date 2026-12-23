@@ -22,14 +22,14 @@ const (
 )
 
 func (r Repository) remote(ctx context.Context) (string, error) {
-	name, _ := r.tree().line(ctx, "config", "branch."+r.Branch+".remote")
+	name, _ := r.tree().line(ctx, "config", "branch."+r.preferred()+".remote")
 	name = cmp.Or(name, "origin")
 	if name != "." {
 		if _, err := r.tree().line(ctx, "remote", "get-url", name); err == nil {
 			return name, nil
 		}
 	}
-	return "", fmt.Errorf("%s has no git remote for branch %s", r.Path, r.Branch)
+	return "", fmt.Errorf("%s has no git remote for branch %s", r.Path, r.preferred())
 }
 
 func shared(id, commit string) string { return fmt.Sprintf("refs/heads/satelle/%s.%.12s", id, commit) }
@@ -279,8 +279,22 @@ func (f *Factory) settled(id string) (n int) {
 }
 
 func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
-	if !p.hasCommits() || to.ID == "" {
+	if !p.hasCommits() {
 		return nil
+	}
+	crosses := !p.follows(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if to.ID == "" {
+		if !crosses {
+			return nil
+		}
+		tip, err := p.tip(ctx)
+		if err != nil {
+			return err
+		}
+		to = engine.Revision{ID: tip, Base: tip}
 	}
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
@@ -296,7 +310,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		at.revision = p.ref(ctx, p.at())
 	}
 	head := p.commit(ctx, "HEAD")
-	if head == to.ID {
+	if head == to.ID && !crosses {
 		if at != now {
 			free := held || t.work.TryLock()
 			if free && !held {
@@ -312,7 +326,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		f.seen.Delete(p.id)
 		return p.rebase(ctx, to.Base)
 	}
-	if p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
+	if !crosses && (p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many())) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return err
 		}
@@ -340,7 +354,10 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
-	return p.rebase(ctx, to.Base)
+	if err := p.rebase(ctx, to.Base); err != nil || !crosses {
+		return err
+	}
+	return p.crosses(ctx)
 }
 
 func (f *Factory) resets(ctx context.Context, p place, to string) error {
