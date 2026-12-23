@@ -82,7 +82,7 @@ func TestNoSecretReachesAStoryADiffOrTheDoctor(t *testing.T) {
 func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	w := newTrial(t)
 	const action = "kind = \"do\"\ntitle = \"use s3cret-value-1234\"\nreason = \"s3cret-value-1234\"\nsteps = [\"s3cret-value-1234\"]\nlinks = [\"s3cret-value-1234\"]\ncommand = \"s3cret-value-1234\"\nvalue = \"s3cret-value-1234\"\n"
-	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; exit 0")
+	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; printf 's3cret-value-1234\\ns3cret-value-1234' > \"$SATELLE_WORDING\"; exit 0")
 	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []")
 	git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 	w.apply()
@@ -98,6 +98,9 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	source, err := w.source()
 	must(t, err)
 	r := w.runner(w.command).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindCommand, Command: "pr", Source: source, Revision: w.revision("sto_1")})
+	if r.Wording == nil || *r.Wording != (engine.Wording{Title: hidden, Text: hidden}) {
+		t.Errorf("the wording of a script says %+v", r.Wording)
+	}
 	said, err := json.Marshal(r)
 	must(t, err)
 	events, err := w.store.Read(0)

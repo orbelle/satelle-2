@@ -321,6 +321,11 @@ type Created struct {
 	Withdrawn  bool      `json:",omitempty"`
 }
 
+type Wording struct {
+	Title string
+	Text  string `json:",omitempty"`
+}
+
 type Report struct {
 	Verdict Verdict
 	Reason  string   `json:",omitempty"`
@@ -336,6 +341,7 @@ type Report struct {
 	Because []string `json:",omitempty"`
 	Branch  *Chosen  `json:",omitempty"`
 	Call    *Call    `json:",omitempty"`
+	Wording *Wording `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -889,6 +895,9 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 				it.Branch = nil
 			}
 		}
+	}
+	if w := v.Wording; w != nil {
+		it.Title, it.Text, it.Worded = w.Title, w.Text, seq
 	}
 	for _, b := range v.Back {
 		f.release(it, b.Item, Failed, b.Reason, at)
