@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -444,6 +445,41 @@ func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
 			}
 			a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 		})
+	}
+}
+
+func TestALookIsNotDoneAgainWhileItsResultIsStillToBeRecorded(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": askedFlow, "rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + onlyRule},
+		map[string]string{"small": "true\n", "send": "true\n", "reply": heldOpen + "echo it is so\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	begun := func() int {
+		data, _ := os.ReadFile(filepath.Join(fl.stage, "sto_1"))
+		return strings.Count(string(data), "start")
+	}
+	inHand := func() int {
+		a.share.mu.Lock()
+		defer a.share.mu.Unlock()
+		return len(a.share.hands)
+	}
+	a.raise("sto_1")
+	a.until("it looks", func() bool { return begun() == 1 })
+	a, b := fl.handsBack()
+	a.making.Lock()
+	free := sync.OnceFunc(a.making.Unlock)
+	defer free()
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the look has ended", func() bool { return inHand() == 0 })
+	time.Sleep(again + 4*every)
+	if n := begun(); n != 1 || b.ended("sto_1") || !slices.Contains(a.drains(), "sto_1") {
+		t.Errorf("%d looks were begun before the result of the first was recorded, and the machine that looked names %q", n, a.drains())
+	}
+	free()
+	b.until("the item ends", func() bool { return b.ended("sto_1") })
+	if n := begun(); n != 1 {
+		t.Errorf("%d looks were begun", n)
 	}
 }
 

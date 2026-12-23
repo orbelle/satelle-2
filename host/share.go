@@ -63,6 +63,7 @@ type share struct {
 	ends     []int64
 	tasks    map[int64]*task
 	hands    []*hand
+	looking  []*engine.Action
 	expected []cloud.Lease
 	lent     loans
 	handed   bool
@@ -438,6 +439,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
+		if a.Kind == engine.KindCheck {
+			f.share.look(ctx, a)
+		}
 		if f.role.draining() && !f.share.inHand(a, true) {
 			why := "this machine handed the lead on before the work began"
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}

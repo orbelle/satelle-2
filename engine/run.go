@@ -593,7 +593,7 @@ func (s *session) start(ctx context.Context, a Action) {
 
 func (s *session) finish(ctx context.Context, d job) error {
 	a := d.action
-	d.cancel()
+	defer d.cancel()
 	delete(s.running, a.id())
 	if a.Kind == KindCheck && a.Every != 0 && d.report.Lost == "" {
 		s.looked[a.id()] = s.Book.now()
