@@ -620,7 +620,7 @@ func TestAC8TheTestsReachNoRealServiceManager(t *testing.T) {
 	w := newWorld(t)
 	stand, err := filepath.Abs("testdata/bin")
 	w.must(err)
-	for _, name := range []string{"systemctl", "loginctl", "launchctl", "defaults"} {
+	for _, name := range []string{"systemctl", "busctl", "loginctl", "launchctl", "defaults"} {
 		cmd := exec.Command("sh", "-c", "command -v "+name)
 		cmd.Env = w.env
 		if out, _ := cmd.Output(); strings.TrimSpace(string(out)) != filepath.Join(stand, name) {
@@ -776,4 +776,53 @@ func TestAC6InstallByAnotherCopyChangesNothingUnlessToldTo(t *testing.T) {
 		t.Errorf("--replace called %v and wrote\n%s", after, now)
 	}
 	w.wants("replaced", map[string]string{})
+}
+
+func TestAMachineKeepsTheChoiceNotToGiveWay(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	theirs, own := w.serviceOfAnother(), w.program
+	files := w.snapshot()
+	unit := func() string {
+		text, err := os.ReadFile(w.unit())
+		w.must(err)
+		return string(text)
+	}
+	is := func(when string, off bool) {
+		t.Helper()
+		if text := unit(); strings.Contains(text, "\nCPUWeight=100\nIOWeight=100\n") != off || strings.Contains(text, "\nSlice=-.slice\nCPUWeight=10\nIOWeight=10\n") == off {
+			t.Errorf("%s the unit is\n%s", when, text)
+		}
+	}
+	is("at first", false)
+	w.program = theirs
+	w.ok("service", "install", "--give-way", "off")
+	is("turned off", true)
+	if out := w.ok("service", "install"); out != "the service is already right" {
+		t.Errorf("the next install says:\n%s", out)
+	}
+	w.wants("turned off", map[string]string{})
+	w.program = own
+	w.ok("service", "install", "--replace")
+	is("after --replace", true)
+	before := unit()
+	for _, args := range [][]string{{"--give-way"}, {"--give-way", "10"}, {"--give-way", "on", "--give-way", "off"}, {"on"}} {
+		w.refused("satelle COMMAND", append([]string{"service", "install"}, args...)...)
+	}
+	if unit() != before || w.snapshot() != files {
+		t.Error("a refused option changed the unit, or the choice changed the factory")
+	}
+	w.ok("service", "install", "--give-way", "on")
+	is("turned on again", false)
+	w.wants("turned on again", map[string]string{})
+	w.ok("service", "install", "--give-way", "off")
+	w.boot()
+	w.logged(w.factory + ": the service works for this factory")
+	path := w.path("runtime/serve.json")
+	data, err := os.ReadFile(path)
+	w.must(err)
+	w.write(path, strings.Replace(string(data), "\"Version\":\"", "\"Version\":\"another ", 1))
+	if said := w.finding("serve"); said.Works || said.Fix != "satelle service remove && satelle service install --give-way off" {
+		t.Errorf("doctor would undo the choice: %+v", said)
+	}
 }

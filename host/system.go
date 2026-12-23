@@ -26,6 +26,7 @@ const (
 type system interface {
 	define(ctx context.Context, program string) (path, text string, err error)
 	program(text string) string
+	weigh(text, was, way string) (string, error)
 	reload(ctx context.Context) error
 	state(ctx context.Context) (enabled, runs bool, err error)
 	enable(ctx context.Context) error
@@ -90,10 +91,10 @@ Restart=always
 RestartSec=5
 TimeoutStopSec=%d
 KillMode=mixed
-
+%s
 [Install]
 WantedBy=default.target
-`, env.String(), quote.Replace(program), int(stopping.Seconds())), err
+`, env.String(), quote.Replace(program), int(stopping.Seconds()), gives), err
 }
 
 func (systemd) program(text string) string {
@@ -316,11 +317,11 @@ func (a Another) Error() string {
 	return fmt.Sprintf("the service runs %s, and this is %s: nothing is changed; satelle service install --replace makes the service run this one, and starts it again for every factory", a.Program, a.Own)
 }
 
-func Install(ctx context.Context, anew bool) (did []string, err error) {
-	return install(ctx, systemOf(runtime.GOOS), anew)
+func Install(ctx context.Context, anew bool, way string) (did []string, err error) {
+	return install(ctx, systemOf(runtime.GOOS), anew, way)
 }
 
-func install(ctx context.Context, s system, anew bool) (did []string, err error) {
+func install(ctx context.Context, s system, anew bool, way string) (did []string, err error) {
 	program, err := os.Executable()
 	if err != nil {
 		return nil, err
@@ -336,6 +337,9 @@ func install(ctx context.Context, s system, anew bool) (did []string, err error)
 	}
 	if other := s.program(string(was)); other != "" && other != program && !anew {
 		return nil, Another{other, program}
+	}
+	if text, err = s.weigh(text, string(was), way); err != nil {
+		return nil, err
 	}
 	unanswered := func(err error) ([]string, error) {
 		if first {
@@ -432,6 +436,9 @@ func lookAtService(ctx context.Context, s system, root string) (seen Service) {
 	}
 	var there, runs, enabled error
 	data, unread := os.ReadFile(path)
+	if err == nil {
+		text, err = s.weigh(text, string(data), "")
+	}
 	other, fix, note := s.program(string(data)), mend, ""
 	switch {
 	case err != nil:

@@ -708,7 +708,7 @@ func (w *newWorker) trusted(program string, t *trust) {
 
 func (w *newWorker) service(ctx context.Context) error {
 	const what = "service"
-	did, err := Install(ctx, false)
+	did, err := Install(ctx, false, "")
 	if errors.As(err, new(Another)) {
 		for _, part := range LookAtService(ctx, w.root).Parts[:2] {
 			if !part.Works {

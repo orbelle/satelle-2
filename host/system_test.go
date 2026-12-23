@@ -92,21 +92,21 @@ func TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
 func TestAC1LaunchdIsInstalledStartedAndRemoved(t *testing.T) {
 	dir := home(t)
 	s := launchd{}
-	did, err := install(t.Context(), s, false)
+	did, err := install(t.Context(), s, false, "")
 	must(t, err)
 	path, _, _ := s.define(t.Context(), "")
 	if got := strings.Join(did, "|"); got != "wrote "+path+"|started the service" || !exists(filepath.Join(dir, "system", "loaded")) {
 		t.Errorf("install did %s", got)
 	}
 	before := calls(dir)
-	did, err = install(t.Context(), s, false)
+	did, err = install(t.Context(), s, false, "")
 	must(t, err)
 	if again := strings.TrimPrefix(calls(dir), before); len(did) != 0 || strings.Contains(again, "boot") || strings.Contains(again, "enable ") {
 		t.Errorf("the second time it did %v:\n%s", did, again)
 	}
 	write(t, path, "another")
 	write(t, filepath.Join(dir, "system", "disabled"), "")
-	did, err = install(t.Context(), s, false)
+	did, err = install(t.Context(), s, false, "")
 	must(t, err)
 	if len(did) != 3 || did[1] != "enabled the service" || !strings.Contains(did[2], "started it as it is defined now") {
 		t.Errorf("a wrong definition is mended by %v", did)
@@ -168,7 +168,7 @@ func TestAC1TheUnitIsWhereTheManagerLooks(t *testing.T) {
 	is("the manager knows the setting", filepath.Join(set, inUnits))
 	write(t, filepath.Join(dir, "system", "looks-in"), known+"\n")
 	is("only the shell knows the setting", filepath.Join(known, "satelle.service"))
-	_, err := install(t.Context(), systemd{}, false)
+	_, err := install(t.Context(), systemd{}, false, "")
 	must(t, err)
 	if on, runs, err := (systemd{}).state(t.Context()); !on || !runs || err != nil {
 		t.Errorf("the service is enabled %v, runs %v, %v", on, runs, err)
@@ -198,7 +198,7 @@ func TestAC5TheProgramIsReadBackFromTheUnitAndThePlist(t *testing.T) {
 func TestAC4AFailedFirstInstallLeavesNothing(t *testing.T) {
 	home(t)
 	t.Setenv("PATH", t.TempDir())
-	did, err := install(t.Context(), systemd{}, false)
+	did, err := install(t.Context(), systemd{}, false, "")
 	holds(t, err, "systemctl")
 	path, _, _ := systemd{}.define(t.Context(), "")
 	if len(did) != 0 || exists(path) || exists(path+pending) {

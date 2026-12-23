@@ -84,9 +84,12 @@ var usage = `satelle COMMAND
   hand-back                         be prime only when no other machine can be, until join is run again
   serve                             do the work, until it is stopped; of the machines of one factory
                                     the prime hands the work out, and every machine does some
-  service install [--replace]       make satelle a service of your user, which works for every factory given to it,
+  service install [--replace] [--give-way on|off]
+                                    make satelle a service of your user, which works for every factory given to it,
                                     also when the machine has started again; run again, it mends what is not right;
-                                    --replace makes a service that runs another copy of satelle run this one
+                                    --replace makes a service that runs another copy of satelle run this one;
+                                    --give-way off gives what a serve starts on this machine the same weight as your
+                                    other programs, and on a lower one, as at first; it is kept, and for Linux only
   service remove                    take the service away, and leave the factories as they are
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service

@@ -200,7 +200,7 @@ func TestAC2JoinLeavesASoundServiceAsItIs(t *testing.T) {
 	w.setting("linger")
 	w.program = filepath.Join(t.TempDir(), "satelle")
 	w.must(os.Link(program, w.program))
-	w.ok("service", "install")
+	w.ok("service", "install", "--give-way", "off")
 	w.ok("service", "drop")
 	unit, calls := w.read(".config/systemd/user/satelle.service"), w.changing()
 	sound := func(more ...string) {

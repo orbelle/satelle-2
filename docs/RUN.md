@@ -230,9 +230,41 @@ factory.
   factory. Its factories change over together: when the new program cannot
   take over, each waits until what runs has ended, or `machine.change_wait` is
   over, in all of them.
+- On Linux, what a serve starts gives way to your other programs, see
+  [A machine that you also work at](#a-machine-that-you-also-work-at).
 - `satelle status` and `satelle doctor` name what is wrong with the service,
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
+
+### A machine that you also work at
+
+This is for Linux only. Everything that a serve starts, by the service or by
+hand, has a lower weight for the processor and the disk than your other
+programs: 10, where theirs is 100. It is a weight and no limit. A step uses all
+that nobody else asks for, and gives way as soon as your programs want it.
+
+- `satelle service install --give-way off` turns this off for the machine, and
+  `--give-way on` turns it on again. The choice is kept in the unit of the
+  service, `~/.config/systemd/user/satelle.service`, and so outside git. A later
+  `install` or `join` leaves it as it is, and `satelle service remove` forgets
+  it. A `satelle serve` started by hand follows it from its next start.
+- Many systems do not let the services of a user set a weight for the disk.
+  `satelle doctor` then says so, and names the setting with which an
+  administrator allows it. Satelle does not make that setting. Until then only
+  the processor is shared by weight.
+- A weight for the disk has effect only where the kernel shares the disk by
+  weight, as with the scheduler `bfq` or with `io.cost` set.
+- After the update to the first release with this, run `satelle service install`
+  once: `satelle status` and `satelle doctor` name the older unit until then. A
+  serve by hand that goes on as that release gives way by itself, and only what
+  ran already keeps its weight.
+- A serve by hand moves itself to a scope of systemd, `satelle-serve-PID.scope`.
+  Where it cannot, as in a container without systemd, it says why in its log and
+  works with the weight that it has. In that scope it ends with your last
+  session, unless your services linger.
+- It does not reach containers that a step starts through Docker, which Docker
+  starts in a group of its own. It also does not count against programs outside
+  the systemd of your user, as in a session over ssh.
 
 ## Put a story on hold
 
