@@ -23,31 +23,34 @@ const (
 	ofAgent  = "agent"
 )
 
-const register = `(umask 077; exec > "$0.part"; echo $$; LC_ALL=C ps -o lstart= -p $$) && mv "$0.part" "$0" || exit 75; exec "$@"`
-
 const uuidLength = 36
 
 func (f *Factory) registered(kind, item string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
 		return "", nil, err
 	}
+	program, err := itself()
+	if err != nil {
+		return "", nil, err
+	}
 	if item != "" {
 		kind += "-" + item
 	}
-	file = f.runtime("running", kind+"-"+newUUID())
-	return file, []string{"/bin/sh", "-c", register, file}, nil
+	file = f.runtime("running", kind+"-"+newUUID()+byKeeper)
+	return file, []string{program, Keeping, file}, nil
 }
 
 type group struct {
 	id    int
 	began string
+	kept  bool
 }
 
 func groupIn(file string) group {
 	data, _ := os.ReadFile(file)
 	id, began, _ := strings.Cut(string(data), "\n")
 	n, _ := strconv.Atoi(id)
-	return group{n, strings.TrimSpace(began)}
+	return group{n, strings.TrimSpace(began), isKept(file)}
 }
 
 func (g group) ours() (same, known bool) {
@@ -62,8 +65,15 @@ func (g group) ours() (same, known bool) {
 
 func (g group) alive() bool { return g.id > 1 && syscall.Kill(-g.id, 0) == nil }
 
+func (g group) signal() error {
+	if g.kept {
+		return syscall.Kill(-g.id, syscall.SIGTERM)
+	}
+	return syscall.Kill(-g.id, syscall.SIGKILL)
+}
+
 func (g group) kill() {
-	syscall.Kill(-g.id, syscall.SIGKILL)
+	g.signal()
 	for i := 0; i < 100 && g.alive(); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}
@@ -106,19 +116,20 @@ type Caller struct {
 	Inside  string
 	Item    string
 	OfTrial bool
+	Proven  bool
 }
 
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
-	inside, item, err := f.inside()
+	inside, item, proven, err := f.inside()
 	switch {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{satelle, inside, item, f.trialOf(item) != ""}, nil
+		return Caller{satelle, inside, item, f.trialOf(item) != "", proven}, nil
 	case inside != "":
-		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != ""}, nil
+		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven}, nil
 	}
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
@@ -136,7 +147,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 	return Caller{Actor: by}, err
 }
 
-func (f *Factory) inside() (inside, item string, err error) {
+func (f *Factory) inside() (inside, item string, proven bool, err error) {
 	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
@@ -151,7 +162,7 @@ func (f *Factory) inside() (inside, item string, err error) {
 	}
 	above, err := ancestors()
 	if err != nil && kind != 3 {
-		return "", "", err
+		return "", "", false, err
 	}
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
@@ -161,12 +172,13 @@ func (f *Factory) inside() (inside, item string, err error) {
 		}
 		if same, known := g.ours(); same || !known {
 			kind = max(kind, slices.Index(rank, of))
-			if len(rest) > uuidLength {
+			if rest = strings.TrimSuffix(rest, byKeeper); len(rest) > uuidLength {
 				item = rest[:len(rest)-uuidLength-1]
+				proven = same && of == ofScript
 			}
 		}
 	}
-	return rank[kind], item, nil
+	return rank[kind], item, proven, nil
 }
 
 func ancestors() ([]int, error) {

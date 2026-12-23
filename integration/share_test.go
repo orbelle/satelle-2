@@ -89,9 +89,12 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		t.Errorf("AC5: status does not say why the others wait:\n%s", out)
 	}
 	first.until("the page says which host does what", func() bool {
-		page := b.Open(server + "/f/trial/").Body
 		return !slices.ContainsFunc(runs, func(l host.Line) bool {
-			return !strings.Contains(page, `<td data-label="Works on"><a href="/f/trial/stories/`+l.Item+`">`)
+			key := "machine-" + strings.TrimPrefix(l.Worker, "host ")
+			_, opened, _ := strings.Cut(b.Open(server+"/f/trial/?open="+key).Body, `<tr class="row" id="`+key+`"`)
+			_, opened, _ = strings.Cut(opened, `<tr class="detail">`)
+			opened, _, _ = strings.Cut(opened, "</tr>")
+			return !strings.Contains(opened, `<a href="/f/trial/stories/`+l.Item+`">`)
 		})
 	})
 
@@ -103,7 +106,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		}
 	}
 	serving[killed].cmd.Process.Kill()
-	serving[killed].cmd.Wait()
+	serving[killed].wait()
 	first.until("the lease of the killed one ends", func() bool {
 		return slices.ContainsFunc(first.kept(), func(e ledger.Event) bool { return e.Operation == engine.OpLapsed && e.Subject == works[gone.Worker()] })
 	})

@@ -34,6 +34,7 @@ type member struct {
 	server string
 	line   string
 	cut    atomic.Bool
+	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
@@ -65,6 +66,8 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.under.Add(1)
+		defer m.under.Add(-1)
 		if m.cut.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -311,7 +314,7 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
 	time.Sleep(6 * time.Second)
 	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
-	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(host 1)") {
+	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") {
 		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
 	}
 	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {
@@ -379,13 +382,13 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	must(t, c.store.Append(events))
 	must(t, c.Book.Follow())
 	_, err = c.Revision(t.Context(), "sto_1")
-	holds(t, err, "which this host does not hold")
+	holds(t, err, "which this machine does not hold")
 	due, err := c.Book.Due()
 	must(t, err)
 	for _, others := range []int{0, 1} {
 		c.count("sto_2", others)
 		c.count("sto_3", others)
-		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the host") {
+		if why, full := c.room(t.Context(), due[0]); full || !strings.Contains(why, "fetch it from the machine") {
 			t.Errorf("the work does not wait for its commits: %q, %t", why, full)
 		}
 		c.count("sto_2", -others)
@@ -414,7 +417,7 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	b.until("the other host has the ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
 	a.stop()
 	b.says("no host is prime now")
-	b.says("this host cannot work until it is")
+	b.says("this machine cannot work until it is")
 	time.Sleep(2 * again)
 	if strings.Contains(b.said.String(), "this host is prime under number") {
 		t.Fatalf("AC4: a host that cannot work is prime:\n%s", b.said.String())
@@ -452,7 +455,7 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	}
 	b.asked.Store(&asked)
 	b.serve()
-	b.says("this host cannot work until it is")
+	b.says("this machine cannot work until it is")
 	b.until("a host that cannot work gives the role back", func() bool {
 		hosts, err := a.askHosts(t.Context(), a.server, "trial")
 		must(t, err)

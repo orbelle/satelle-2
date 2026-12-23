@@ -159,7 +159,7 @@ func killed(t *testing.T, group []string) {
 const dying = `#!/bin/sh
 case "$*" in
 version) echo "satelle 2.9.2 commit 0123abcd release" ;;
-"version --takes") echo 1 ;;
+"version --takes") echo 1 2 ;;
 serve) kill -9 $$ ;;
 esac
 `
@@ -204,6 +204,46 @@ func TestAC7ServeKilledInTheMiddleOfTheChangeLosesNothing(t *testing.T) {
 	if _, err := os.Stat(w.path("runtime/handed.json")); err == nil {
 		t.Error("the record of the change is still there")
 	}
+	w.stop()
+}
+
+func (w *world) left(id string) (pids []int) {
+	w.t.Helper()
+	w.until("the agent has started its programs", func() bool { return w.read("left-"+id) != "" })
+	for word := range strings.FieldsSeq(w.read("left-" + id)) {
+		pid, err := strconv.Atoi(word)
+		w.must(err)
+		pids = append(pids, pid)
+	}
+	w.t.Cleanup(func() {
+		for _, pid := range pids {
+			if !gone(pid) {
+				syscall.Kill(pid, syscall.SIGKILL)
+			}
+		}
+	})
+	return pids
+}
+
+func allGone(pids []int) bool {
+	return !slices.ContainsFunc(pids, func(pid int) bool { return !gone(pid) })
+}
+
+func TestAC4ServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2")+"\nbehave leave")
+	goOn := w.pause("left-" + id)
+	w.serve()
+	left := w.left(id)
+	w.kill()
+	if slices.ContainsFunc(left, gone) {
+		t.Fatal("the programs ended with serve, and this shows nothing")
+	}
+	w.serve()
+	w.until("what the step started has ended", func() bool { return allGone(left) })
+	goOn()
+	w.at("done", id)
 	w.stop()
 }
 

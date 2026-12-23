@@ -77,6 +77,8 @@ type Action struct {
 	Code        string     `json:",omitempty"`
 	Because     []string   `json:",omitempty"`
 	Look        *Looking   `json:",omitempty"`
+	Backlog     *Backlog   `json:",omitempty"`
+	Passes      []string   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
 	From        *time.Time `json:",omitempty"`
@@ -94,7 +96,7 @@ func (a Action) begins() bool {
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
 
 func Decide(applied Applied, state State, now time.Time) []Action {
-	items, queues := decider{applied, state, now}.due()
+	items, queues := deciding(applied, state, now).due()
 	return append(items, queues...)
 }
 
@@ -102,6 +104,11 @@ type decider struct {
 	applied Applied
 	state   State
 	now     time.Time
+	known   *known
+}
+
+func deciding(applied Applied, state State, now time.Time) decider {
+	return decider{applied, state, now, &known{}}
 }
 
 type view struct {
@@ -328,6 +335,9 @@ func (v view) wait(format string, args ...any) []Action {
 }
 
 func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
+	if cause == CausePass && v.judgesRoom(v.step.Gates) != "" {
+		return v.goes(to, cause, reason, rule, evidence)
+	}
 	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
 	if err != nil {
 		return v.wait("%s", err)
@@ -436,6 +446,9 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 	if v.it.Revision.ID == "" {
 		return "", "", v.wait("gate %s has no revision to judge", name)
 	}
+	if g.Room != 0 {
+		return v.roomed(name, g, since, fresh)
+	}
 	parts := max(1, len(g.Agents))
 	var due []Action
 	var reasons []string
@@ -482,7 +495,7 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 }
 
 func (v view) stands(name string, g Gate, r Outcome, since uint64, fresh bool) bool {
-	if r.Verdict == Skipped || fresh && r.Seq <= since {
+	if r.Verdict == Skipped || (fresh || g.Room != 0) && r.Seq <= since {
 		return false
 	}
 	if r.Verdict != Passed {
@@ -560,7 +573,7 @@ func (v view) request() []Action {
 			err = v.unsaid(to, r.Reason)
 		}
 		var note string
-		if err == nil {
+		if err == nil && v.judgesRoom(r.Gates) == "" {
 			note, err = v.joins(v.applied.set(onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
 		}
 		if err == nil {
@@ -627,32 +640,62 @@ func (v view) depends() string {
 	return ""
 }
 
-func (d decider) due() (items, queues []Action) {
-	type row struct {
-		rank   int
-		waited time.Time
-		next   []Action
-	}
-	var rows []row
-	waiting := map[string][]*Item{}
+type row struct {
+	it     *Item
+	urgent bool
+	rank   int
+	over   bool
+	holds  int
+	next   []Action
+}
+
+func (d decider) rows() (rows []row) {
 	for _, id := range d.state.Order {
 		it := d.state.Items[id]
 		next := d.item(it)
 		if len(next) == 0 {
 			continue
 		}
-		rank := d.view(it).rank()
+		r := row{it: it, rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
-			rank = 3
+			r.rank = 3
+		} else if slices.ContainsFunc(next, Action.Works) {
+			r.urgent = d.isUrgent(it)
+			if most := d.passes(); most != nil {
+				r.over, r.holds = it.PassedOver >= *most, d.holds(it)
+			}
 		}
-		rows = append(rows, row{rank, it.waited(), next})
-		if len(next) == 1 && next[0].Queue != "" {
-			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func (a row) before(b row) int {
+	yes := func(a, b bool) int {
+		switch {
+		case a == b:
+			return 0
+		case a:
+			return -1
+		}
+		return 1
+	}
+	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	if order == 0 && !a.over {
+		order = cmp.Compare(b.holds, a.holds)
+	}
+	return cmp.Or(order, a.it.waited().Compare(b.it.waited()))
+}
+
+func (d decider) due() (items, queues []Action) {
+	rows := d.rows()
+	waiting := map[string][]*Item{}
+	for _, r := range rows {
+		if len(r.next) == 1 && r.next[0].Queue != "" {
+			waiting[r.next[0].Queue] = append(waiting[r.next[0].Queue], r.it)
 		}
 	}
-	slices.SortStableFunc(rows, func(a, b row) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), a.waited.Compare(b.waited))
-	})
+	slices.SortStableFunc(rows, row.before)
 	for _, r := range rows {
 		items = append(items, r.next...)
 	}

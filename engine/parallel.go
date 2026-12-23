@@ -177,7 +177,7 @@ func bounds(levels []level, p Parallel) (low, high int, ever map[int]string) {
 }
 
 func (a Applied) New(it *Item) bool {
-	return decider{applied: a}.view(it).rank() == 2
+	return deciding(a, State{}, time.Time{}).view(it).rank() == 2
 }
 
 func (it *Item) AtWork() bool {
@@ -190,7 +190,7 @@ func (it *Item) AtWork() bool {
 }
 
 func (a Applied) Flow(state State, now time.Time) (f Flow) {
-	d := decider{a, state, now}
+	d := deciding(a, state, now)
 	for _, it := range state.Items {
 		v := d.view(it)
 		switch {
@@ -246,7 +246,7 @@ func (f *folder) places(it *Item, operation string) {
 func (a Action) advances() bool { return a.Works() && a.Look == nil }
 
 func (f *folder) goesOn(it *Item) bool {
-	return slices.ContainsFunc(decider{f.applied, f.state, f.at}.item(it), func(a Action) bool {
+	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {
 		return a.advances() || a.Kind == KindMove || a.Kind == KindAdopt || a.Kind == KindSkip || a.Kind == KindExpire
 	})
 }

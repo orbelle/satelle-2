@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -105,12 +106,41 @@ func (c call) check(dir string) error {
 	return nil
 }
 
+func exception(args []string) (x host.Exception, err error) {
+	if len(args) == 0 {
+		return x, nil
+	}
+	if x.Story, args, err = option(args, "--story"); err != nil {
+		return x, err
+	}
+	if len(args) < 2 {
+		return x, errUsage
+	}
+	x.Reason = strings.Join(args[1:], " ")
+	switch {
+	case args[0] == "--first" && x.Story == "":
+		x.As = engine.AsFirst
+	case args[0] == "--repair":
+		x.As = engine.AsRepair
+	default:
+		return x, errUsage
+	}
+	return x, nil
+}
+
 func (c call) apply(f *host.Factory) error {
+	x, err := exception(c.args)
+	if err != nil {
+		return err
+	}
 	by, err := c.change(f, "apply")
 	if err != nil {
 		return err
 	}
-	a, err := f.Apply(c.ctx, by.Actor)
+	if x.As != "" && (!isTerminal(os.Stdin) || !isTerminal(os.Stdout)) {
+		return fmt.Errorf("apply --%s is refused: it is for a person at a terminal, and this is none", x.As)
+	}
+	a, err := f.Apply(c.ctx, by, x)
 	for _, note := range a.Notes {
 		c.say("note: %s", note)
 	}
@@ -347,6 +377,18 @@ func (c call) unhold(f *host.Factory) error {
 	return nil
 }
 
+func (c call) order(f *host.Factory) error {
+	by, err := c.change(f, "order")
+	if err != nil {
+		return err
+	}
+	if err := f.Order(c.args, by.Actor); err != nil {
+		return err
+	}
+	c.say("the order is %s: the first that lacks nothing but room goes on when there is some", strings.Join(c.args, ", "))
+	return nil
+}
+
 func (c call) answer(f *host.Factory) error {
 	if c.args[2] != "yes" && c.args[2] != "no" {
 		return errUsage
@@ -368,6 +410,55 @@ func (c call) start(f *host.Factory) error {
 		return err
 	}
 	c.say("%s", id)
+	return nil
+}
+
+func (c call) remoteStart(f *host.Factory) error {
+	by, err := c.change(f, "remote start")
+	if err != nil {
+		return err
+	}
+	id, err := f.StartRemote(c.args[0], by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s is started by serve", id)
+	return nil
+}
+
+func (c call) remoteStop(f *host.Factory) error {
+	by, err := c.change(f, "remote stop")
+	if err != nil {
+		return err
+	}
+	if err := f.StopRemote(c.args[0], strings.Join(c.args[1:], " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("%s is stopped by serve", c.args[0])
+	return nil
+}
+
+func (c call) remoteOff(f *host.Factory) error {
+	by, err := c.change(f, "remote off")
+	if err != nil {
+		return err
+	}
+	if err := f.SwitchRemotes(false, strings.Join(c.args, " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("no remote is started, and each is stopped once it has no work")
+	return nil
+}
+
+func (c call) remoteOn(f *host.Factory) error {
+	by, err := c.change(f, "remote on")
+	if err != nil {
+		return err
+	}
+	if err := f.SwitchRemotes(true, "", by.Actor); err != nil {
+		return err
+	}
+	c.say("remotes are started when work waits")
 	return nil
 }
 
