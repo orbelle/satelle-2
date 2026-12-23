@@ -60,6 +60,7 @@ const (
 
 	ActMove   = "move"
 	ActAnswer = "answer"
+	ActReply  = "reply"
 	ActStart  = "start"
 	ActNew    = "new"
 	ActChange = "change"
@@ -484,7 +485,7 @@ type Act struct {
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
 func (a Act) Whole() bool {
-	texts := []string{a.About, a.To, a.At, a.Reason}
+	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
 	if s := a.Story; s != nil {
 		texts = append(append(texts, s.Title, s.Text, s.Category, s.Repository), s.Tags...)
 	}
@@ -496,6 +497,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && a.To != ""
 	case ActAnswer:
 		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
+	case ActReply:
+		return a.About != "" && a.For != 0 && a.Answer != ""
 	case ActStart:
 		return a.About != ""
 	case ActRemote:

@@ -197,6 +197,42 @@ func TestAC3AnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
 	}
 }
 
+func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
+	t.Parallel()
+	conceal("the-word-of-the-gate")
+	d := newDesk(t)
+	d.a.serve()
+	d.a.raise("sto_1")
+	d.a.asks("sto_1")
+	c := engine.Call{Kind: engine.CallDo, Title: "Open an account", Reason: "The bank asks for a person.", Steps: []string{"Go there"}, Value: "the number"}
+	action, err := d.a.Book.Ask("sto_1", c, engine.Client("an AI client"))
+	must(t, err)
+	reply := func(by, id, answer, note string) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: action, Answer: answer, Reason: note})
+	}
+	reply("eve", "act_eve", engine.ReplyDone, "7")
+	d.refused("act_eve", "eve is not one of the people of this factory")
+	reply("ann", "act_empty", engine.ReplyDone, " ")
+	d.refused("act_empty", "asks for a value, the number")
+	reply("ann", "act_mute", engine.ReplyBack, "")
+	d.refused("act_mute", "sent back with a note")
+	reply("ann", "act_odd", "1", "")
+	d.refused("act_odd", "does not answer action")
+	if it, _ := d.a.item("sto_1"); it.Call == nil || it.Call.ID != action {
+		t.Fatalf("a refused answer changed the action: %+v", it.Call)
+	}
+	reply("ann", "act_done", engine.ReplyDone, "it is the-word-of-the-gate")
+	e := d.settled("act_done")
+	if e.Operation != engine.OpReplied || e.Subject != "sto_1" || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || !strings.Contains(e.Evidence, "it is ") || strings.Contains(e.Evidence, "the-word-of-the-gate") {
+		t.Errorf("the event is %+v", e)
+	}
+	if it, _ := d.a.item("sto_1"); it.Call != nil {
+		t.Errorf("the action is still open: %+v", it.Call)
+	}
+	reply("bo", "act_late", engine.ReplyCannot, "")
+	d.refused("act_late", "there is no open action")
+}
+
 func TestAC4AnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
