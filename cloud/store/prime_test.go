@@ -1,6 +1,7 @@
 package store_test
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"slices"
@@ -352,6 +353,29 @@ func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *t
 	refused("an act that is used", person("ann", "act_a"))
 	if d.act("act_a").Event != 3 || d.act("act_b").Event != 5 || d.act("act_c").Event != 0 {
 		t.Errorf("AC2: the acts are %+v %+v %+v", d.act("act_a"), d.act("act_b"), d.act("act_c"))
+	}
+}
+
+func TestAC3ARemoteNotSeenForADayIsNotListed(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	prime, laptop, old, fresh := s.joined(t, account, "person"), s.joined(t, account, "device"), s.joined(t, account, "device"), s.joined(t, account, "device")
+	s.with(t, laptop, cloud.Beat{Offer: json.RawMessage(`{"places":1}`)})
+	s.with(t, old, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
+	s.with(t, fresh, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_fresh"}`)})
+	listed := func() (ids []int64) {
+		for _, h := range s.beat(t, prime, false).Hosts {
+			ids = append(ids, h.ID)
+		}
+		return ids
+	}
+	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, old.Host, fresh.Host}) {
+		t.Fatalf("AC3: %v are listed", got)
+	}
+	cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '25 hours', serves = clock_timestamp() WHERE host IN (%d, %d)", laptop.Host, old.Host))
+	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, fresh.Host}) {
+		t.Errorf("AC3: after a day %v are listed, and not the prime, the laptop that is gone and the fresh remote", got)
 	}
 }
 

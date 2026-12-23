@@ -18,7 +18,7 @@ func TestAC1ACancelledStartReturnsAndItsContainerIsRemoved(t *testing.T) {
 	script := fmt.Sprintf(`#!/bin/sh
 cd %q
 case "$1" in
-run) touch starting; until [ -e release ]; do sleep 0.1; done; touch container; echo fakecontainer0123456789 ;;
+create) touch starting; until [ -e release ]; do sleep 0.1; done; touch container; echo fakecontainer0123456789 ;;
 rm) rm container && touch removed ;;
 esac
 `, dir)
@@ -76,7 +76,7 @@ func TestAC5TheGuardOfAContainerCarriesNoMark(t *testing.T) {
 			t.Fatal(err)
 		}
 		remove()
-		for _, did := range []string{"run", "rm"} {
+		for _, did := range []string{"create", "start", "attach", "rm"} {
 			got, err := os.ReadFile(filepath.Join(dir, did))
 			if err != nil {
 				t.Fatal(err)

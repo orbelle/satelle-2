@@ -10,7 +10,7 @@ func TestDecideWorksOutEachItemOnce(t *testing.T) {
 		w.create(id, Created{Tags: []string{"after:sto_9"}})
 	}
 	applied, state := w.fold()
-	d := decider{applied, state, w.now()}
+	d := deciding(applied, state, w.now())
 	each := testing.AllocsPerRun(100, func() {
 		for _, id := range state.Order {
 			d.item(state.Items[id])

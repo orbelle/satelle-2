@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -453,7 +454,7 @@ func (p *pended) fits(a engine.Action, turn uint64) bool {
 		kind = engine.KindCheck
 	}
 	return a.Kind == kind && a.Step == s.Step && a.Visit == s.Visit && a.Version == s.Version && a.Gate == s.Gate && a.Part == s.Part &&
-		a.Revision.ID == s.Revision.ID && turn == p.For && (kind == engine.KindCheck || slices.EqualFunc(a.Carries, s.Carries, func(a, b engine.Carried) bool { return a.Item == b.Item && a.Revision.ID == b.Revision.ID }))
+		a.Revision.ID == s.Revision.ID && turn == p.For && reflect.DeepEqual(a.Backlog, s.Backlog) && (kind == engine.KindCheck || slices.EqualFunc(a.Carries, s.Carries, func(a, b engine.Carried) bool { return a.Item == b.Item && a.Revision.ID == b.Revision.ID }))
 }
 
 func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, engine.Action, bool) {

@@ -3,7 +3,6 @@ package pages_test
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"html"
@@ -39,6 +38,7 @@ type source struct {
 	calls     int
 	read      int
 	after     uint64
+	asked     int
 	stopAt    int
 	acts      []cloud.Act
 	settles   func()
@@ -77,7 +77,10 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 	return nil
 }
 
-func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) { return s.hosts, nil }
+func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
+	s.asked++
+	return s.hosts, nil
+}
 
 func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
 	if settles := s.settles; settles != nil {
@@ -322,9 +325,9 @@ func filled(t *testing.T) *world {
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
 	w.shows("/f/fac_1/",
-		"Scriptorium", "Atelier 2 of 4, busy",
-		"Sonnet of dust sto_2 inking the work of the step on desk",
-		"monday queue monday holds 1 and waits to be started by person Ballad",
+		"Scriptorium", "Atelier", "2 of 4, busy",
+		"Sonnet of dust sto_2 inking the work of the step desk",
+		"monday queue monday holds 1 and waits to be started by person 1",
 		"Untouched haiku sto_5 idea gate worthy has no result that stands for this revision",
 		"Ballad sto_4 shelf waits in queue monday",
 		"What needs a person: 3")
@@ -555,7 +558,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 	visit(page)
 	home := visit(b.Click(page, "Scriptorium"))
 	visit(b.Click(home, "What needs a person: 3"))
-	visit(b.Click(home, "Sonnet of dust"))
+	visit(b.Click(home, "sto_2"))
 	visit(b.Open(home.URL.String() + "stories?q=ode"))
 	var css strings.Builder
 	for sheet := range sheets {
@@ -620,7 +623,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -644,174 +647,6 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 
 var beaten = time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
 
-func (w *world) part(name string) string {
-	w.t.Helper()
-	body := w.page("/f/fac_1/")
-	m := regexp.MustCompile(`(?s)<h2>` + name + `</h2>(.*?)</section>`).FindStringSubmatch(body)
-	if m == nil {
-		w.t.Fatalf("the page has no part %s:\n%s", name, body)
-	}
-	return m[1]
-}
-
-func (w *world) says(name string, want ...string) {
-	w.t.Helper()
-	text := words(w.part(name))
-	for _, s := range want {
-		if !strings.Contains(text, s) {
-			w.t.Errorf("%s does not show %q:\n%s", name, s, text)
-		}
-	}
-}
-
-func TestAC7TheOverviewShowsWhatEachHostDoes(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "shed"}}
-	w.create("sto_1", engine.Created{Title: "One"})
-	w.must(w.book.Do(w.next("sto_1"), machine, "host 4"))
-	w.create("sto_2", engine.Created{})
-	a := w.next("sto_2")
-	w.must(w.book.Do(a, machine, "host 7"))
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{
-		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_1">One</a> <small>` + a.Step + `</small></td>`,
-		`<td data-label="Works on"><a href="/f/fac_1/stories/sto_2">sto_2</a> <small>` + a.Step + `</small></td>`,
-		`<td data-label="Works on">nothing</td>`, `<small>on attic (host 7)</small>`,
-	} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC7: the page does not show %s:\n%s", want, body)
-		}
-	}
-}
-
-func TestTheOverviewSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true}, {ID: 7, Machine: "attic", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
-	body := w.get("/f/fac_1/").Body.String()
-	for _, want := range []string{`<td data-label="Works on"><span class="tone-held">cannot work: the commit is away</span> </td>`, `<td data-label="Works on">nothing</td>`} {
-		if !strings.Contains(body, want) {
-			t.Errorf("AC4: the page does not show %s:\n%s", want, body)
-		}
-	}
-}
-
-func TestAC3TheHomePageListsTheMachines(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.create("sto_2", engine.Created{Title: "Sonnet of dust"})
-	run := w.next("sto_2")
-	w.must(w.book.Do(run, machine, "host 7"))
-	w.source.hosts = []cloud.Host{
-		{ID: 4, Machine: "nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Version: "v2.4.0"},
-		{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Principal: "ann", Serves: true, Seen: beaten.Add(time.Hour), Version: "v2.3.9"},
-		{ID: 9, Machine: "shed", Signed: cloud.ByDevice, Principal: "ann", HandedBack: true, Seen: beaten}}
-	w.says("Machines",
-		"nuc (host 4) orchestrates and works ann (person) satelle v2.4.0 2026-12-22 01:02 UTC not reported nothing",
-		"attic (host 7) works ann (device) satelle v2.3.9 differs from the prime 2026-12-22 02:02 UTC not reported Sonnet of dust "+run.Step,
-		"shed (host 9) stands by, handed the role back ann (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
-	if part := w.part("Machines"); strings.Count(part, `<a href="/f/fac_1/stories/sto_2">Sonnet of dust</a>`) != 1 {
-		t.Errorf("AC3: the work of the machine is not linked once:\n%s", part)
-	}
-}
-
-func TestAC4TheHomePageListsTheAgentsWithTheirStateOnEachMachine(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	until := time.Now().Add(time.Hour).UTC()
-	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", Fallback: "clerk", State: cloud.Working, Checked: beaten}
-	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Failing, Reason: "no <ink>", Checked: beaten}
-	with := func(a cloud.Agent, change func(*cloud.Agent)) cloud.Agent { change(&a); return a }
-	w.source.hosts = []cloud.Host{
-		{ID: 7, Machine: "attic", Seen: beaten.Add(time.Hour), Agents: []cloud.Agent{
-			with(scribe, func(a *cloud.Agent) { a.State, a.Until, a.Reason = cloud.AtLimit, until, "enough" }),
-			with(clerk, func(a *cloud.Agent) { a.Model, a.Reason = "brass", "of another model" })}},
-		{ID: 4, Machine: "nuc", Prime: true, Seen: beaten, Agents: []cloud.Agent{scribe, clerk}},
-		{ID: 9, Machine: "shed", Seen: beaten, Agents: []cloud.Agent{
-			with(scribe, func(a *cloud.Agent) { a.State, a.Until, a.Reason = cloud.AtLimit, beaten, "long past" })}}}
-	w.says("Agents",
-		"scribe quill, goose clerk attic (host 7): at its limit until "+until.Format("2006-01-02 15:04")+" UTC , checked 2026-12-22 01:02 UTC enough "+
-			"nuc (host 4): working, checked 2026-12-22 01:02 UTC shed (host 9): not checked lately, checked 2026-12-22 01:02 UTC",
-		"clerk pen, steel nothing attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC "+
-			"nuc (host 4): failing, checked 2026-12-22 01:02 UTC no <ink> shed (host 9): not checked lately, never checked")
-	w.hides("/f/fac_1/", "long past", "of another model")
-	body := w.page("/f/fac_1/")
-	if strings.Index(body, "<h2>Agents</h2>") < strings.Index(body, "<h2>Machines</h2>") {
-		t.Error("AC4: the agents are not below the machines")
-	}
-	w.source.hosts[1].Agents = nil
-	w.says("Agents", "clerk pen, brass")
-	w.source.hosts[1].Agents = []cloud.Agent{}
-	w.says("Agents", "No agent is known yet.")
-}
-
-func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.create("sto_1", engine.Created{Title: "One"})
-	w.must(w.book.Do(w.next("sto_1"), machine, "host 7"))
-	broken := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "no ink", Until: time.Now().Add(time.Hour), Checked: beaten}
-	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic", Signed: cloud.ByDevice, Seen: beaten, Gone: true, Agents: []cloud.Agent{broken}}}
-	w.says("Machines", "attic (host 7) gone (device) does not say which satelle it runs 2026-12-22 01:02 UTC not reported nothing")
-	w.says("Agents", "attic (host 7): not checked lately, checked 2026-12-22 01:02 UTC")
-	w.hides("/f/fac_1/", "no ink", "failing", "until")
-}
-
-func TestAC4TheOverviewNamesWhatAMachineLacksAndWhy(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	offer := json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}}`)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten}, {ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer}}
-	w.says("Machines", "nuc (host 4) has not got a git remote of repository trial it takes no push has not got tool quill no <ink>")
-	if part := w.part("Machines"); strings.Count(part, "has not got") != 2 || strings.Contains(part, "scribe") {
-		t.Errorf("AC4: a machine that lacks nothing or is gone, or an agent, is named:\n%s", part)
-	}
-}
-
-func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	offer := json.RawMessage(`{"items":3,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":3,"most":4,"why":"cpu use is 93.5% and the most is 80%"}}`)
-	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":3}`)}, {ID: 9, Machine: "shed", Offer: offer}}
-	body := w.get("/f/fac_1/").Body.String()
-	if want := `<td data-label="Load">takes 3 of 4 items at once: cpu use is 93.5% and the most is 80% <small>cpu use 93.5%, io pressure cannot be read</small></td>`; strings.Count(body, want) != 1 {
-		t.Errorf("the page does not show %s once:\n%s", want, body)
-	}
-	if n := strings.Count(body, `<td data-label="Load">not reported</td>`); n != 2 {
-		t.Errorf("%d hosts have not reported, and not 2:\n%s", n, body)
-	}
-}
-
-func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
-	t.Parallel()
-	runs := func(version, commit, build, more string) json.RawMessage {
-		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
-	}
-	w := newWorld(t)
-	w.source.hosts = []cloud.Host{
-		{ID: 1, Machine: "nuc", Prime: true, Offer: runs("2.9.2", "4567cdef", "release", "")},
-		{ID: 2, Machine: "same", Offer: runs("2.9.2", "4567cdef", "release", "")},
-		{ID: 3, Machine: "version", Offer: runs("2.9.1", "4567cdef", "release", `,"unread":"the applied commit 0123","stays":"the disk is full"`)},
-		{ID: 4, Machine: "commit", Offer: runs("2.9.2", "0123abcd", "release", "")},
-		{ID: 5, Machine: "build", Offer: runs("2.9.2", "4567cdef", "dev", "")},
-		{ID: 6, Machine: "before"},
-	}
-	body := w.get("/f/fac_1/").Body.String()
-	mark := ` <span class="tone-held">differs from the prime</span>`
-	for want, times := range map[string]int{
-		`<td data-label="Version">satelle 2.9.2 commit 4567cdef release</td>`: 2,
-		`<td data-label="Version">satelle 2.9.1 commit 4567cdef release` + mark + ` <small>it runs satelle 2.9.1 commit 4567cdef release, which cannot read the applied commit 0123, and the prime runs satelle 2.9.2 commit 4567cdef release</small> <small>it does not follow the prime: the disk is full</small></td>`: 1,
-		`<td data-label="Version">satelle 2.9.2 commit 0123abcd release` + mark + `</td>`: 1,
-		`<td data-label="Version">satelle 2.9.2 commit 4567cdef dev` + mark + `</td>`:     1,
-		`<td data-label="Version">does not say which satelle it runs</td>`:                1,
-	} {
-		if n := strings.Count(body, want); n != times {
-			t.Errorf("the page shows %s %d times and not %d:\n%s", want, n, times, body)
-		}
-	}
-}
-
 func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -834,19 +669,19 @@ func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "waiting to start")
+	w.hides("/f/fac_1/", "to start,")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.shows("/f/fac_1/", "1 story waits to start, and at most 1 may. 0 finished in the last 24h.")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "waiting to start: 1, limit: 3, finished in the last 24h0m0s: 1")
+	w.shows("/f/fac_1/", "1 story waits to start, and at most 3 may. 1 finished in the last 24h.")
 }
 
 func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {

@@ -78,18 +78,31 @@ func named(reason string, state engine.State, events []ledger.Event) ([]fact, er
 	return facts, nil
 }
 
-func looked(a engine.Action, flow engine.Workflow, state engine.State) []fact {
-	facts := []fact{{"judged against", a.Code}}
-	list := func(name string, ids []string) {
-		for _, id := range ids {
-			if it := state.Items[id]; it != nil {
-				facts = append(facts, fact{name, indented(fmt.Sprintf("%s, %s; at step %s", id, it.Title, it.Step))})
-			}
+func eachOf(name string, ids []string, state engine.State) (facts []fact) {
+	for _, id := range ids {
+		if it := state.Items[id]; it != nil {
+			facts = append(facts, fact{name, indented(fmt.Sprintf("%s, %s; at step %s", id, it.Title, it.Step))})
 		}
 	}
-	list("finished since it was raised or last looked at", a.Look.Finished)
-	list("waits beside it", a.Look.Beside)
-	list("waits for this story, and is named in the reason of an answer that ends it", a.Look.Dependents)
+	return facts
+}
+
+func room(b engine.Backlog, within engine.Duration, state engine.State) []fact {
+	facts := slices.Concat(eachOf("ready to start", b.Ready, state), eachOf("waits for another story", b.Dependent, state),
+		eachOf("on hold", b.OnHold, state), eachOf("stopped", b.Stopped, state), eachOf(fmt.Sprintf("finished in the last %s", within), b.Finished, state))
+	for _, id := range slices.Sorted(maps.Keys(b.HoldsBack)) {
+		facts = append(facts, eachOf(fmt.Sprintf("holds %d others back", b.HoldsBack[id]), []string{id}, state)...)
+	}
+	return append(facts, fact{"answer " + engine.RoomFree, "with the verdict passed: there is room, and the story goes on"},
+		fact{"answer " + engine.RoomAbove, "with the verdict passed: there is no room, and the story goes on all the same, for the reason given"},
+		fact{"answer " + engine.RoomFull, "with the verdict failed: there is no room, the story waits, and this is asked again when any of this changes"})
+}
+
+func looked(a engine.Action, flow engine.Workflow, state engine.State) []fact {
+	facts := slices.Concat([]fact{{"judged against", a.Code}},
+		eachOf("finished since it was raised or last looked at", a.Look.Finished, state),
+		eachOf("waits beside it", a.Look.Beside, state),
+		eachOf("waits for this story, and is named in the reason of an answer that ends it", a.Look.Dependents, state))
 	for _, word := range slices.Sorted(maps.Keys(a.Look.To)) {
 		to := a.Look.To[word]
 		says := "the story goes to " + to

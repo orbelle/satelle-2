@@ -49,7 +49,7 @@ func (f *Factory) missing(ctx context.Context, commit string, cause error) error
 	if source, _ := f.source(); source != commit {
 		what, cannot = "commit", "take what is on it"
 	}
-	text := fmt.Sprintf("%s %s is not in %s, and this host cannot %s until it is%s; this mends it: %s", what, commit, f.Root, cannot, why, f.mends(ctx))
+	text := fmt.Sprintf("%s %s is not in %s, and this machine cannot %s until it is%s; this mends it: %s", what, commit, f.Root, cannot, why, f.mends(ctx))
 	return fmt.Errorf("%s", veil(strings.Join(strings.Fields(text), " ")))
 }
 
@@ -67,7 +67,7 @@ func (f *Factory) hold(ctx context.Context, commit string) error {
 			return nil
 		}
 		if err == nil {
-			err = fmt.Errorf("no branch of %s holds it, so push it from the host that has it", remote)
+			err = fmt.Errorf("no branch of %s holds it, so push it from the machine that has it", remote)
 		}
 	}
 	return f.missing(ctx, commit, err)
@@ -78,7 +78,14 @@ func (f *Factory) lacks(ctx context.Context) error {
 		return nil
 	}
 	source, err := f.source()
-	if err != nil || f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
+	if err != nil {
+		return nil
+	}
+	return f.lacksAt(ctx, source)
+}
+
+func (f *Factory) lacksAt(ctx context.Context, source string) error {
+	if f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
 		return nil
 	}
 	s := &f.supplied

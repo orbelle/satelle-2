@@ -329,7 +329,7 @@ func next(events []ledger.Event) []ledger.Event {
 }
 
 func MachineMayAct(root, act string) error {
-	inside, item, err := (&Factory{Root: root}).inside()
+	inside, item, _, err := (&Factory{Root: root}).inside()
 	if err != nil {
 		return err
 	}

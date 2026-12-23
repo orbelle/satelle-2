@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"fmt"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -52,10 +53,10 @@ func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.
 	w.toPatron("sto_1")
 
 	w.shows(home, "What needs a person: 1", "Needs You: 1",
-		"Needs a person 1 Item Step What Since Ode sto_1 inking gate patron asks patron",
-		"For the orchestrator 2 Item Step What Since Elegy sto_2 limbo set aside from inking: the ink ran dry",
+		"Needs a person 1 Story or queue ID Step What Since Ode sto_1 inking gate patron asks patron",
+		"For the orchestrator 2 Story or queue ID Step What Since Elegy sto_2 limbo set aside from inking: the ink ran dry",
 		"monday queue monday holds 1 and waits to be started by orchestrator",
-		"On hold 1 Item Step What Since Haiku sto_3 idea on hold until it is taken off: no paper")
+		"On hold 1 Story or queue ID Step What Since Haiku sto_3 idea on hold until it is taken off: no paper")
 	w.shows("/f/", "Scriptorium needs you: 1")
 	w.shows(needs, "Ode inking gate patron asks patron",
 		"For the orchestrator 2 Elegy limbo set aside from inking: the ink ran dry, since", "monday queue monday holds 1", "Start monday Ballad",
@@ -85,7 +86,7 @@ func TestAC2AnAIClientReadsThreeLists(t *testing.T) {
 		}
 	}
 	p, ctx := w.answers(), t.Context()
-	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1))
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	if o.Person.Total != 0 || o.Orchestrator.Total != 32 || o.OnHold.Total != 32 || o.Waits.Total != 0 {
 		t.Errorf("AC2: %+v", o)
 	}
@@ -96,11 +97,11 @@ func TestAC2AnAIClientReadsThreeLists(t *testing.T) {
 	id := func(l pages.LineAnswer) string { return l.Story }
 	link := func(l pages.LineAnswer) string { return "stories/" + l.Story + `"` }
 	walk(w, "what is for the orchestrator", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
-		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, page, 1))
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, page, 1, 1, 1))
 		return o.Orchestrator, at
 	})
 	walk(w, "what is on hold", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
-		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, page))
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, page, 1, 1))
 		return o.OnHold, at
 	})
 }
@@ -116,7 +117,10 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	w.must(w.book.Pause("sto_2", "", until, "the shop is closed", keeper))
 	day := time.Now().UTC().Format("2006-01-02")
 	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs"} {
-		w.shows(path, "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed", day)
+		w.shows(path, "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
+		if page := w.page(path); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 2 {
+			t.Errorf("AC4: %s does not say since when both are on hold:\n%s", path, page)
+		}
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))

@@ -2,6 +2,8 @@
 
 ## One machine
 
+Satelle needs git 2.39 or later.
+
 `make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
 
@@ -45,6 +47,22 @@ without one it is what the source has checked out.
 - The first line of `satelle.toml` names the source and its commit, to compare
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
+
+### When only a story applies the substrate
+
+A factory can name a workflow that applies its substrate: see "Only a story applies the substrate" in
+[The files of a factory](SUBSTRATE.md). `satelle apply` by hand is then refused, but for two cases. Both are for a person
+who is in `apply.by`, at a terminal, with a reason that goes into the ledger:
+
+```sh
+satelle apply --first "a new factory"                               # nothing is applied yet
+satelle apply --repair "the script land is broken" --story sto_1    # the workflow itself cannot run
+```
+
+- Both apply the commit that is checked out. It must be on the branch of the factory, at the git remote where there is one.
+- A repair is taken when this program cannot load the applied commit, or when `--story` names an open story of that
+  workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
+  does not stop by itself, put it on hold first with `satelle hold ID REASON`.
 
 ## Try a commit before it is applied
 
@@ -162,6 +180,29 @@ satelle unhold sto_1
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
 
+## Finish what holds the most back
+
+`satelle status`, the screen and Overview start with "finish next": the stories
+that others wait for, with how many each holds back, its step and for how long.
+One that is stopped or needs a person stands first. When a gate of the factory
+says that there is no more room, the list says so with the reason of the gate, and
+names the stories that wait for room. `satelle status --json` has all of it under
+`Next`.
+
+```sh
+satelle order sto_3 sto_1
+```
+
+- A person of the factory or the orchestrator puts the stories that are still
+  before the step where stories wait in an order. When there is room, the first of
+  them that is approved goes on. The others follow, the oldest first.
+- A new order takes the place of the last one.
+- "Let in above the limit" names each open story that the gate let in although
+  there was no room, and why.
+
+How a factory limits its waiting stories, and which it calls urgent, is in
+[SUBSTRATE.md](SUBSTRATE.md).
+
 ## A worker in a container
 
 The image `satelle-worker.Dockerfile` starts as a worker of a factory with
@@ -192,6 +233,56 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 - `docker stop` hands back what runs and leaves the factory. What a killed
   container did goes on elsewhere from the record. An item with no repository
   is not worked on here, because its files would be lost.
+
+## Remotes
+
+A factory can start such workers by itself when work waits, and stop them when
+there is none. `remotes.NAME` in `satelle.toml` names three scripts and says how
+many and how long: see [Remotes](SUBSTRATE.md#remotes). Satelle knows no
+provider. These scripts use docker on the machine that is prime.
+
+`box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
+variable of `agents.NAME.sign_in`:
+
+```sh
+#!/bin/sh
+set -eu
+export CODER_KEY="$AGENT_KEY"
+docker run --detach --name "$SATELLE_REMOTE" --stop-timeout 30 --env SATELLE_REMOTE --env SATELLE_SERVER \
+  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY satelle-2-worker:COMMIT
+```
+
+`box-check`:
+
+```sh
+#!/bin/sh
+docker info > /dev/null 2>&1 || exit 75
+[ "$(docker inspect --format '{{.State.Running}}' "$SATELLE_REMOTE" 2> /dev/null)" = true ]
+```
+
+`box-stop`:
+
+```sh
+#!/bin/sh
+set -eu
+there=$(docker ps --all --quiet --filter "name=^$SATELLE_REMOTE\$")
+[ -n "$there" ] || exit 0
+docker stop -t 30 "$SATELLE_REMOTE"
+docker rm --volumes "$SATELLE_REMOTE"
+```
+
+- `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
+  stops one. `satelle remote off` starts no more and stops each once it has no
+  work; `satelle remote on` ends that. The page of the factory has the same acts.
+- `satelle status` and the page list them with why each was started, how long it
+  has run and what it does. `satelle log` keeps when each was started and ended.
+- A provider that pauses a quiet machine would pause it in the middle of a long
+  step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
+  for example by running a command in it, and `every` must be shorter than the
+  time after which it is paused. Try this with a step that is quiet for longer
+  than that before you rely on it.
+- While no host is prime nobody stops a remote. Where the provider can end a
+  machine by itself, let `start` tell it to after `SATELLE_REMOTE_LIFE` seconds.
 
 ## Make another machine a worker
 
@@ -352,7 +443,11 @@ satelle update
 - A `satelle serve` that runs sees that its program was replaced, by this
   command or any other way. Within seconds it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
-  go on, their results count, and free places are filled again.
+  go on, their results count, and free places are filled again. So does every
+  program that they started.
+- What a step started ends with the step: when its work has finished, when its
+  lease has lapsed, and when the story is moved away. On Linux that holds also
+  for a program in a session of its own; elsewhere only the process group ends.
 - A terminal screen that is open goes on as the new program within seconds, in
   the same terminal. When it cannot, it keeps working, and its last line says
   that a newer version is installed and how to go on with it. When `serve` on
@@ -368,7 +463,8 @@ satelle update
   | From | To | What happens |
   |---|---|---|
   | a release that has no `--takes` | any other | It starts nothing new, waits until what runs has ended, and then changes. |
-  | this release | one that names form 1 | The new program takes over what runs. |
+  | a release that names only form 1 | this release | The new program takes over what runs. |
+  | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
 - With several machines, each changes its program by itself, whether it is prime
@@ -483,7 +579,8 @@ go test -tags perf -count=1 -v ./engine
   `postgres:17-alpine` container. The container keeps its data in memory, on
   a tmpfs of at most 1 GB.
   A guard process in a session of its own removes the container when the run
-  ends, also when the run is killed with SIGKILL.
+  ends, also when the run is killed with SIGKILL. When the guard is killed too,
+  the container ends by itself.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
@@ -507,7 +604,9 @@ The train may use `make check` as is.
 On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
 leaves room for a busy host. The integration package is the longest: its tests
 run in parallel (`t.Parallel()`), each with temporary directories and ports
-of its own. A test that must change the process environment
+of its own. A test starts a hub or a server through `hosted`: the test holds
+the address until it ends, and the program takes a free port itself and says
+which. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its
 own. A new integration test should be parallel unless it needs
 one of those, should take its environment through the command it runs

@@ -18,10 +18,17 @@ const guard = `
 trap '' HUP INT TERM PIPE
 name=$1
 shift
-docker run -d --name "$name" "$@" </dev/null && echo started
-exec >/dev/null 2>&1
-cat
-docker rm -f -v "$name"
+hold() {
+	cat
+	docker rm -f -v "$name" >/dev/null
+}
+if docker create -i --name "$name" "$@" </dev/null && docker start "$name" </dev/null >/dev/null && echo started; then
+	exec >/dev/null 2>&1
+	hold | docker attach "$name"
+else
+	exec >/dev/null 2>&1
+	hold
+fi
 `
 
 func Run(ctx context.Context, env []string, name string, args ...string) (id string, remove func(), err error) {

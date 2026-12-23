@@ -131,7 +131,7 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 		i := slices.IndexFunc(leases, func(l cloud.Lease) bool { return same(l, e.lease) })
 		if i < 0 {
 			if slices.ContainsFunc(b.Gives, func(l cloud.Lease) bool { return same(l, e.lease) }) {
-				e.answer <- lost("%s is no longer a host of this factory", who(e.lease.Host))
+				e.answer <- lost("%s is no longer a machine of this factory", who(e.lease.Host))
 				return true
 			}
 			return false
@@ -308,7 +308,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	}
 	if h.at() == nil {
 		if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) && (h == nil || !h.known) {
-			return lost("the session of this attempt was stopped with the serve of its host")
+			return lost("the session of this attempt was stopped with the serve of its machine")
 		}
 		if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 			a.Session = ""
@@ -546,6 +546,8 @@ type offer struct {
 
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
+
+	Remote string `json:"remote,omitempty"`
 }
 
 type obstacle struct {
@@ -605,20 +607,34 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 		return f.me(), "", nil
 	}
+	return f.pick(ctx, c, a)
+}
+
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
+	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
 		return "", err.Error(), nil
 	}
 	var whys []string
 	most, busy := 0, f.busy(c)
-	for _, h := range f.role.known() {
+	hosts := f.role.known()
+	for _, h := range hosts {
 		held := busy[h.Worker()]
+		kept, over := f.keptBack(h)
+		if over {
+			continue
+		}
+		if kept != "" && len(held[a.Item]) == 0 {
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
+			continue
+		}
 		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())
 		}
 		if why != "" {
-			whys = append(whys, h.Name()+": "+why)
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
 		o, _ := f.offerOf(h)
@@ -656,6 +672,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
+		if f.applies(a) {
+			return "what applies commits of the factory runs on the prime", false
+		}
 		if a.Look != nil {
 			return "a waiting story is looked at on the prime", false
 		}
@@ -730,6 +749,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return o.Full, true
 	}
 	return why, full
+}
+
+func (f *Factory) applies(a engine.Action) bool {
+	rule, _, _ := f.rule()
+	return rule != nil && a.Workflow == rule.Workflow && a.Command != "" && a.Gate == ""
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {

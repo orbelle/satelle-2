@@ -22,7 +22,7 @@ func (w *world) long(n int) {
 	}
 }
 
-var storyLink = regexp.MustCompile(`(?:href="/f/fac_1/stories/|name="open" value=")([^"]+)"`)
+var storyLink = regexp.MustCompile(`(?:href="/f/fac_1/stories/|name="open" value="|name="shut" value=")((?:sto|tsk)_[^"]+)"`)
 
 func linked(body string) []string {
 	var ids []string
