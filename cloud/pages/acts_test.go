@@ -99,7 +99,8 @@ func TestAC1AStoryOffersItsRoutesAndNeedsYouItsAnswersAndQueues(t *testing.T) {
 	set.Groups = nil
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/needs", "Needs You: 2", "monday may be started now queue monday holds 1 and starts with 2")
+	w.shows("/f/fac_1/", "What needs a person: 2")
+	w.shows("/f/fac_1/needs", "monday may be started now queue monday holds 1 and starts with 2")
 	got := w.offers("/f/fac_1/needs", "ann")
 	w.same("AC1: Needs You with an early queue and a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned", "Start monday")
 }

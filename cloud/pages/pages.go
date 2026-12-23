@@ -13,7 +13,6 @@ import (
 	"net/http"
 	"net/url"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"time"
@@ -276,6 +275,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		return nil, "", false, err
 	}
 	l := h.layout(r, "")
+	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
 	var hosts []cloud.Host
 	if template == "overview" || template == "stories" || k.worked(r.PathValue("item")) {
 		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
@@ -328,13 +328,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		}
 	}
 	p.Hosts = hosts
-	count := "none"
-	if n := k.status.Needs(); n != 0 {
-		count = strconv.Itoa(n)
-	}
 	p.Nav = append([]assets.Link{
 		{Href: p.Base, Label: "Overview", Active: template == "overview"},
-		{Href: p.Base + "needs", Label: "Needs You: " + count, Active: template == "needs"},
+		{Href: p.Base + "needs", Label: "Needs You", Active: template == "needs"},
 		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories" || template == "new"},
 	}, p.Nav...)
 	body, err = render(template, p)

@@ -70,7 +70,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p><a class="button primary" href="{{.SignIn}}">Sign in</a></p>
 {{else if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
-<p><a href="/">Start page</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
+<p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
 {{else if eq .Page "factories"}}<h1>Factories</h1>
 {{if .Factories}}<section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Factory</th><th scope="col">Last event</th><th scope="col">Events</th></tr></thead>
@@ -90,8 +90,10 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}<form method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}"><input type="hidden" name="user_code" value="{{.Word}}">
 <button type="submit" name="decision" value="approve">Approve</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>
-{{else if eq .Page "keys"}}<h1>Keys</h1>
-{{if .Keys}}<p>A key signs machines in as {{.Session.Principal}}, with nobody present. Revoking it ends the sign-ins that were made with it.</p>
+{{else if eq .Page "settings"}}<h1>Settings</h1>
+<h2>Keys</h2>
+<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a remote that is started on demand. Most people need none.</p>
+{{if .Keys}}<p>These keys sign machines in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th><th scope="col">Revoke</th></tr></thead>
 <tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
@@ -126,11 +128,14 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}{{template "bottom" .}}`)
 
 func (w *web) layout(s *session) assets.Layout {
-	l := assets.Layout{Title: "Satelle", Home: "/", Nav: []assets.Link{{Href: "/", Label: "Start page"}, {Href: w.Site, Label: "About"}}, Version: w.Version, Styles: []string{"css/pages.css"}}
-	if s != nil {
-		l.Nav = slices.Insert(l.Nav, 1, assets.Link{Href: keysPath, Label: "Keys"}, assets.Link{Href: clientsPath, Label: "Clients"})
-		l.Account = &assets.Account{Name: s.Principal, SignOut: signOutPath, Form: s.form()}
+	l := assets.Layout{Title: "Satelle", Home: "/", Nav: []assets.Link{{Href: w.Site, Label: "About"}}, Version: w.Version, Styles: []string{"css/pages.css"}}
+	if s == nil {
+		l.Nav = append(l.Nav, assets.Link{Href: signInPath, Label: "Sign in"})
+		return l
 	}
+	l.Home = pages.Root
+	l.Nav = slices.Insert(l.Nav, 0, assets.Link{Href: clientsPath, Label: "Clients"})
+	l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, SignOut: signOutPath, Form: s.form()}
 	return l
 }
 
@@ -159,7 +164,13 @@ func (w *web) show(out http.ResponseWriter, status int, v view) error {
 }
 
 func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {
-	if err := w.show(out, f.Status, view{Page: "fault", Session: sessionOf(r.Context()), Text: f.Text}); err != nil {
+	who := sessionOf(r.Context())
+	if who == nil {
+		if s, err := w.session(r); err == nil {
+			who = &s
+		}
+	}
+	if err := w.show(out, f.Status, view{Page: "fault", Session: who, Text: f.Text}); err != nil {
 		w.Log.Print(err)
 	}
 }

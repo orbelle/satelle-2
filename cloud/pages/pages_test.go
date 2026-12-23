@@ -163,7 +163,7 @@ type world struct {
 var site = pages.Site{
 	Layout: func(r *http.Request) assets.Layout {
 		who := cmp.Or(r.Header.Get("Person"), "ann")
-		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, SignOut: "/auth/logout", Form: "token"}}
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, Email: who + "@example.com", Settings: "/settings", SignOut: "/auth/logout", Form: "token"}}
 	},
 	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
 		status := http.StatusInternalServerError
@@ -435,19 +435,45 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	}
 }
 
-func TestEveryPageShowsHowManyThingsNeedAPersonAC4(t *testing.T) {
+func TestNeedsYouIsALinkWithoutANumberAC1(t *testing.T) {
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	all := []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1"}
-	for _, path := range all {
-		w.shows(path, "Needs You: none")
+	check := func() {
+		t.Helper()
+		for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/new"} {
+			if head := header(w.page(path)); !regexp.MustCompile(`<a href="/f/fac_1/needs"[^>]*>Needs You</a>`).MatchString(head) {
+				t.Errorf("AC1: the header of %s does not lead to Needs You without a number:\n%s", path, head)
+			}
+		}
 	}
+	check()
 	w.shows("/f/fac_1/", "Nothing needs a person.")
 	w.shows("/f/fac_1/needs", "Nothing needs a person.")
+	w.shows("/f/", "nothing needs a person")
 	w.toPatron("sto_1")
-	for _, path := range all {
-		w.shows(path, "Needs You: 1")
-		w.hides(path, "Needs You: none", "Nothing needs a person.")
+	check()
+	w.shows("/f/fac_1/", "What needs a person: 1")
+	w.shows("/f/", "needs you: 1")
+	w.hides("/f/fac_1/needs", "Nothing needs a person.")
+}
+
+func header(body string) string {
+	head, _, _ := strings.Cut(body, "</header>")
+	_, head, _ = strings.Cut(head, "<header")
+	return "<header" + head
+}
+
+func TestEachPageOfAFactoryNamesItAC3(t *testing.T) {
+	w := filled(t)
+	w.source.acts = append(w.source.acts, cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()})
+	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/new", "/f/fac_1/acts/act_" + strings.Repeat("a", 32)} {
+		head := header(w.page(path))
+		if !strings.Contains(words(head), "satelle - Scriptorium Overview") || !strings.Contains(head, `<a class="factory" href="/f/fac_1/" title="Scriptorium">Scriptorium</a>`) {
+			t.Errorf("AC3: the header of %s does not name its factory:\n%s", path, head)
+		}
+	}
+	if head := header(w.page("/f/")); strings.Contains(head, "Scriptorium") || strings.Contains(words(head), "satelle -") {
+		t.Errorf("AC3: the list of factories names one in its header:\n%s", head)
 	}
 }
 
