@@ -46,9 +46,9 @@ type judge struct {
 }
 
 type said struct {
-	Kind                                                                             engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow string
-	Part                                                                             int
+	Kind                                                                                      engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version string
+	Part                                                                                      int
 }
 
 type box struct {
@@ -141,7 +141,7 @@ func (k *kept) take(e ledger.Event) error {
 	var was engine.Item
 	if it := k.state.Items[e.Subject]; it != nil {
 		was = *it
-		if e.Operation == engine.OpMoved || e.Operation == engine.OpAdopted {
+		if slices.Contains([]string{engine.OpMoved, engine.OpAdopted, engine.OpEnded}, e.Operation) {
 			k.box(it.ID, it.Step).gates = k.book.Standing(it.ID)
 		}
 	}
@@ -166,7 +166,7 @@ func (k *kept) box(id, step string) *box {
 
 func (k *kept) trace(e ledger.Event, was engine.Item, it *engine.Item) {
 	switch e.Operation {
-	case engine.OpCreated:
+	case engine.OpCreated, engine.OpTried:
 	case engine.OpReworded:
 		if read(e).Workflow == "" {
 			return
@@ -238,8 +238,20 @@ func (k *kept) workflow(it *engine.Item) engine.Workflow {
 	return k.applied.Sets[it.Version].Workflows[it.Workflow]
 }
 
+func (k *kept) mark(it *engine.Item) string {
+	source := k.applied.Sets[it.Version].Source
+	switch {
+	case it.Trial != nil:
+		return fmt.Sprintf("trial of %.12s", it.Trial.Commit)
+	case !it.Ended && source != k.applied.Sets[k.applied.Current].Source:
+		return fmt.Sprintf("on commit %.12s", source)
+	}
+	return ""
+}
+
 type status struct {
 	Applied      string
+	Commit       engine.Commit
 	Held         []engine.Held
 	Runs         []line
 	Waits        []line
@@ -359,7 +371,7 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
-		s.Applied = cmp.Or(set.Source, k.applied.Current)
+		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit
 		for _, g := range set.Groups {
 			s.Load = append(s.Load, k.load(g))
 		}

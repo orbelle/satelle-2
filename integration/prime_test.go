@@ -20,16 +20,22 @@ import (
 
 func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	i.t.Helper()
+	server, b, hub := i.serviceOf()
+	hub.start()
+	hub.healthy()
+	return server, b
+}
+
+func (i *installed) serviceOf() (server string, b *browsertest.Browser, hub *hosted) {
+	i.t.Helper()
 	i.db = cloudtest.Empty(i.t)
 	issuer := oidctest.New(i.t, "satelle", "provider-secret-1")
 	hub, serves := i.services(issuer)
-	for _, h := range []*hosted{serves, hub} {
-		h.start()
-		h.healthy()
-	}
+	serves.start()
+	serves.healthy()
 	b = browsertest.New(i.t, nil)
 	cloudtest.SignIn(b, issuer, serves.url, cloudtest.Ann, "/")
-	return serves.url, b
+	return serves.url, b, hub
 }
 
 func (i *installed) serve() *program {

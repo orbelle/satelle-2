@@ -25,9 +25,14 @@ const (
 
 const register = `(umask 077; exec > "$0.part"; echo $$; LC_ALL=C ps -o lstart= -p $$) && mv "$0.part" "$0" || exit 75; exec "$@"`
 
-func (f *Factory) registered(kind string) (file string, through []string, err error) {
+const uuidLength = 36
+
+func (f *Factory) registered(kind, item string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
 		return "", nil, err
+	}
+	if item != "" {
+		kind += "-" + item
 	}
 	file = f.runtime("running", kind+"-"+newUUID())
 	return file, []string{"/bin/sh", "-c", register, file}, nil
@@ -98,23 +103,25 @@ func (f *Factory) runningFiles() []string {
 
 type Caller struct {
 	engine.Actor
-	Inside string
+	Inside  string
+	Item    string
+	OfTrial bool
 }
 
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
-	inside, err := f.inside()
+	inside, item, err := f.inside()
 	switch {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{satelle, inside}, nil
+		return Caller{satelle, inside, item, f.trialOf(item) != ""}, nil
 	case inside != "":
-		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside}, nil
+		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != ""}, nil
 	}
 	if program := agentAround(); program != "" {
-		return Caller{engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}, ""}, nil
+		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
 	}
 	name, err := Username()
 	if err != nil {
@@ -122,40 +129,44 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 	}
 	by := engine.Actor{Name: name, Kind: ledger.KindPerson}
 	if act == "apply" || act == "join" {
-		return Caller{by, ""}, nil
+		return Caller{Actor: by}, nil
 	}
 	c, err := f.Config(ctx)
 	by.Roles = append(slices.Clone(c.People[name]), engine.Orchestrator)
-	return Caller{by, ""}, err
+	return Caller{Actor: by}, err
 }
 
-func (f *Factory) inside() (string, error) {
+func (f *Factory) inside() (inside, item string, err error) {
 	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
-	if os.Getenv("SATELLE_ITEM") != "" {
+	item = os.Getenv("SATELLE_ITEM")
+	if item != "" {
 		kind = 1
 	}
 	if os.Getenv("SATELLE_GATE") != "" {
 		kind = 2
 	}
 	if os.Getenv("SATELLE_SESSION") != "" {
-		return ofAgent, nil
+		kind = 3
 	}
 	above, err := ancestors()
-	if err != nil {
-		return "", err
+	if err != nil && kind != 3 {
+		return "", "", err
 	}
 	for _, file := range f.runningFiles() {
-		of, _, _ := strings.Cut(filepath.Base(file), "-")
+		of, rest, _ := strings.Cut(filepath.Base(file), "-")
 		g := groupIn(file)
 		if !slices.Contains(above, g.id) {
 			continue
 		}
 		if same, known := g.ours(); same || !known {
 			kind = max(kind, slices.Index(rank, of))
+			if len(rest) > uuidLength {
+				item = rest[:len(rest)-uuidLength-1]
+			}
 		}
 	}
-	return rank[kind], nil
+	return rank[kind], item, nil
 }
 
 func ancestors() ([]int, error) {

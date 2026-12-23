@@ -168,7 +168,7 @@ func (r *remote) worker(confirm bool, in string, more ...string) (string, error)
 	} else {
 		p = r.start(cmd)
 	}
-	done, late := make(chan error, 1), time.After(2*time.Minute)
+	done, late := make(chan error, 1), time.After(testutil.Patience)
 	go func() { done <- p.wait() }()
 	for {
 		select {

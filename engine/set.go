@@ -24,6 +24,8 @@ type Set struct {
 	Waiting      *Waiting            `json:",omitempty"`
 	People       map[string][]string `json:",omitempty"`
 	Repositories []string            `json:",omitempty"`
+	Trial        *Trials             `json:",omitempty"`
+	Commit       Commit              `json:"-"`
 	From         map[string]string   `json:"-"`
 }
 
@@ -48,6 +50,7 @@ type Step struct {
 	Agent     string
 	Skill     string
 	Command   string
+	Prime     bool `json:",omitempty"`
 	Person    string
 	Writes    []string
 	Commands  []string

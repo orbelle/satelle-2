@@ -295,7 +295,11 @@ func (w *web) clients(out http.ResponseWriter, r *http.Request, s session) error
 	if err != nil {
 		return err
 	}
-	return w.show(out, http.StatusOK, view{Page: "clients", Session: &s, Clients: clients, Asking: asking{Resource: w.Base + mcpPath}})
+	factories, err := w.reader.Factories(r.Context(), s.ID)
+	if err != nil {
+		return err
+	}
+	return w.show(out, http.StatusOK, view{Page: "clients", Session: &s, Clients: clients, Factories: factories, Asking: asking{Resource: w.Base + mcpPath}})
 }
 
 func (w *web) endClient(out http.ResponseWriter, r *http.Request, s session) error {
@@ -304,6 +308,50 @@ func (w *web) endClient(out http.ResponseWriter, r *http.Request, s session) err
 		return cloud.Refuse(http.StatusBadRequest, "There is no such client.")
 	}
 	if err := w.store.EndClient(r.Context(), s.ID, id); err != nil {
+		return err
+	}
+	http.Redirect(out, r, clientsPath, http.StatusSeeOther)
+	return nil
+}
+
+func changeAt(client int64, factory string) string {
+	return changePath + "?" + url.Values{"client": {strconv.FormatInt(client, 10)}, "factory": {factory}}.Encode()
+}
+
+func (w *web) changing(r *http.Request, s session, asked url.Values) (c store.Client, factory string, err error) {
+	clients, err := w.store.Clients(r.Context(), s.ID)
+	if err != nil {
+		return c, "", err
+	}
+	factories, err := w.reader.Factories(r.Context(), s.ID)
+	if err != nil {
+		return c, "", err
+	}
+	i := slices.IndexFunc(clients, func(c store.Client) bool { return strconv.FormatInt(c.ID, 10) == asked.Get("client") })
+	if i < 0 || !slices.ContainsFunc(factories, func(f cloud.Factory) bool { return f.Name == asked.Get("factory") }) {
+		return c, "", cloud.Refuse(http.StatusNotFound, "There is no such client, or no such factory.")
+	}
+	return clients[i], asked.Get("factory"), nil
+}
+
+func (w *web) askChange(out http.ResponseWriter, r *http.Request, s session) error {
+	c, factory, err := w.changing(r, s, r.URL.Query())
+	if err != nil {
+		return err
+	}
+	return w.show(out, http.StatusOK, view{Page: "change", Session: &s, Clients: []store.Client{c}, Factory: factory})
+}
+
+func (w *web) letChange(out http.ResponseWriter, r *http.Request, s session) error {
+	c, factory, err := w.changing(r, s, r.PostForm)
+	if err != nil {
+		return err
+	}
+	decision := r.PostFormValue("decision")
+	if decision != "allow" && decision != "deny" {
+		return cloud.Refuse(http.StatusBadRequest, "The answer is neither allow nor deny.")
+	}
+	if err := w.store.LetChange(r.Context(), s.ID, c.ID, factory, decision == "allow"); err != nil {
 		return err
 	}
 	http.Redirect(out, r, clientsPath, http.StatusSeeOther)

@@ -18,6 +18,7 @@ type view struct {
 	Session   *session
 	Text      string
 	Factories []cloud.Factory
+	Factory   string
 	Machine   string
 	Word      string
 	Approved  bool
@@ -39,6 +40,12 @@ func (view) Device() string { return devicePath }
 func (view) KeysPage() string { return keysPath }
 
 func (view) ClientsPage() string { return clientsPath }
+
+func (view) Change() string { return changePath }
+
+func (view) ChangeAt(client int64, factory string) string { return changeAt(client, factory) }
+
+func (view) May(c store.Client, factory string) bool { return slices.Contains(c.Changes, factory) }
 
 func (view) Authorize() string { return authorizePath }
 
@@ -91,16 +98,25 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Clients</h1>
-{{if .Clients}}<p>These AI clients read the factories of {{.Session.Principal}} and change nothing. Ending one takes its access away at once.</p>
+{{if .Clients}}<p>These AI clients read the factories of {{.Session.Principal}}. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
 <section class="panel"><table class="grid-table stack">
-<thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">End</th></tr></thead>
-<tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}<tr><td>{{$name}}</td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td><form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
+<thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">May change</th><th scope="col">End</th></tr></thead>
+<tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}<tr><td>{{$name}}</td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td data-label="May change">{{$client := .}}<ul class="plain">{{range $.Factories}}<li>{{if $.May $client .Name}}<form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{$client.ID}}"><input type="hidden" name="factory" value="{{.Name}}">{{.Name}} <button type="submit" name="decision" value="deny" aria-label="End the changes of {{$name}} to {{.Name}}">End</button></form>{{else}}not {{.Name}}: <a href="{{$.ChangeAt $client.ID .Name}}">let it change {{.Name}}</a>{{end}}</li>{{end}}</ul></td><td><form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>No AI client has access. To connect one, give it the address <code>{{.Asking.Resource}}</code>.</p>
+{{end}}{{else if eq .Page "change"}}{{range .Clients}}<h1>Let {{or .Name "a client that gave no name"}} change {{$.Factory}}?</h1>
+<p>{{if .Name}}The client that calls itself <strong>{{.Name}}</strong>{{else}}The client that gave no name{{end}} and answers to <strong>{{$.Where .Redirect}}</strong> asks to change the factory <strong>{{$.Factory}}</strong> for {{$.Session.Principal}}. Allow it only if you want that.</p>
+<ul><li>It may raise a story, change one, move one, start a queue, and take back what it asked.</li>
+<li>Each act is recorded as made by the client for {{$.Session.Principal}}.</li>
+<li>What the workflow leaves to a person waits for you on a page, and the client cannot do it.</li>
+<li>It may change no other factory by this. You can end it at any time under <a href="{{$.ClientsPage}}">Clients</a>.</li></ul>
+<form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{.ID}}"><input type="hidden" name="factory" value="{{$.Factory}}">
+<button type="submit" name="decision" value="allow">Allow</button>
+<button type="submit" name="decision" value="deny">Deny</button></form>
 {{end}}{{else if eq .Page "allow"}}{{with .Asking}}<h1>Let {{or .Name "a client that gave no name"}} read your factories?</h1>
 <p>{{if .Name}}A client that calls itself <strong>{{.Name}}</strong>{{else}}A client that gave no name{{end}} asks to read what {{$.Session.Principal}} may see. Its access goes to <strong>{{$.Where .To}}</strong>. Allow it only if you started this yourself, and that is where you want it to go.</p>
 <ul><li>It may read every factory of {{$.Session.Principal}}: stories, gates, ledgers, releases, machines and agents.</li>
-<li>It changes nothing.</li>
+<li>This gives it no access to change anything. For that it has to ask you apart, for each factory.</li>
 <li>You can end its access at any time under <a href="{{$.ClientsPage}}">Clients</a>.</li></ul>
 <form method="post" action="{{$.Authorize}}"><input type="hidden" name="form" value="{{$.Form}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <button type="submit" name="decision" value="allow">Allow</button>

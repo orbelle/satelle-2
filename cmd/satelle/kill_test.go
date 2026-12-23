@@ -6,11 +6,15 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 var points = []string{"agent-before", "agent-after", "gate-review", "test-unit-tests", "pr-before", "pr-after", "merge-between", "integration",
@@ -210,4 +214,44 @@ func gone(pid int) bool {
 	}
 	_, state, _ := strings.Cut(string(data), ") ")
 	return strings.HasPrefix(state, "Z")
+}
+
+func TestARunThatIsToBeKilled(t *testing.T) {
+	if !testutil.ToBeKilled() {
+		return
+	}
+	w := newWorld(t)
+	w.pause("plan")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	var agent []string
+	w.until("an agent works on the plan", func() bool {
+		agent = regexp.MustCompile(`session \w+ ` + id + ` plan/ .*\nbegin ` + id + ` \w+ (\d+)\n`).FindStringSubmatch(w.read("notes"))
+		return agent != nil
+	})
+	f := newWorld(t).small("small", oneAgent)
+	f.ok("apply")
+	f.install()
+	b := f.boot()
+	f.until("the service works", func() bool { return f.status().Serving })
+	testutil.Started(t, fmt.Sprintln(w.serving.Process.Pid, agent[1], b.cmd.Process.Pid))
+}
+
+func TestAC5AKilledRunLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
+			run.Env = append(os.Environ(), "TMPDIR="+dir)
+			pids := strings.Fields(testutil.Killed(t, run, sig))
+			if len(pids) != 3 {
+				t.Fatalf("the run started %v", pids)
+			}
+			testutil.Until(t, 100*time.Millisecond, "AC5: serve, its agent and the service end with the run", func() bool {
+				return len(testutil.ProcessesUnder(dir)) == 0 && !slices.ContainsFunc(pids, func(pid string) bool { id, _ := strconv.Atoi(pid); return !gone(id) })
+			}, func() string { return fmt.Sprintf("%v were started, and %v run", pids, testutil.ProcessesUnder(dir)) })
+		})
+	}
 }

@@ -125,6 +125,12 @@ func (h *hosted) stop() {
 	h.i.stop(h.program)
 }
 
+func (h *hosted) kill() {
+	h.at.Store(nil)
+	h.program.cmd.Process.Kill()
+	h.program.wait()
+}
+
 func newServices(t *testing.T) (hub, server *hosted) {
 	t.Helper()
 	i := install(t)
