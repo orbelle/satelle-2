@@ -23,15 +23,12 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	i := install(t)
 	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr := freeAddress(t), freeAddress(t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	i.start(i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)("serve", "--addr", serverAddr))
-	i.healthy("satelle-server", server)
-	i.start(i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)("serve", "--addr", hubAddr))
-	i.healthy("satelle-hub", hub)
+	hub, serves := i.services(issuer)
+	server := serves.url
+	for _, h := range []*hosted{serves, hub} {
+		h.start()
+		h.healthy()
+	}
 
 	b := browsertest.New(t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
@@ -131,7 +128,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(said, fmt.Sprintf("requests listening on %s", serverAddr)) {
+	if !strings.Contains(said, "requests listening on 127.0.0.1:") {
 		t.Error("the test kept nothing of what the programs said")
 	}
 }

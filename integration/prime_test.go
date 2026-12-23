@@ -22,16 +22,14 @@ func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	i.t.Helper()
 	i.db = cloudtest.Empty(i.t)
 	issuer := oidctest.New(i.t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr := freeAddress(i.t), freeAddress(i.t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	hubProgram, serverProgram := i.services(server, hub, issuer)
-	i.start(serverProgram("serve", "--addr", serverAddr))
-	i.healthy(cloud.ServerName, server)
-	i.start(hubProgram("serve", "--addr", hubAddr))
-	i.healthy(cloud.HubName, hub)
+	hub, serves := i.services(issuer)
+	for _, h := range []*hosted{serves, hub} {
+		h.start()
+		h.healthy()
+	}
 	b = browsertest.New(i.t, nil)
-	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
-	return server, b
+	cloudtest.SignIn(b, issuer, serves.url, cloudtest.Ann, "/")
+	return serves.url, b
 }
 
 func (i *installed) serve() *program {

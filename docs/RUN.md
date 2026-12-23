@@ -428,7 +428,9 @@ The train may use `make check` as is.
 On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
 leaves room for a busy host. The integration package is the longest: its tests
 run in parallel (`t.Parallel()`), each with temporary directories and ports
-of its own. A test that must change the process environment
+of its own. A test starts a hub or a server through `hosted`: the test holds
+the address until it ends, and the program takes a free port itself and says
+which. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its
 own. A new integration test should be parallel unless it needs
 one of those, should take its environment through the command it runs

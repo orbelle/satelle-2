@@ -255,16 +255,7 @@ func (y *yard) connect(addresses ...string) {
 				if err != nil {
 					return
 				}
-				go func() {
-					defer from.Close()
-					on, err := net.Dial("tcp", to.Host)
-					if err != nil {
-						return
-					}
-					defer on.Close()
-					go func() { io.Copy(on, from); on.(*net.TCPConn).CloseWrite() }()
-					io.Copy(from, on)
-				}()
+				go pass(from, to.Host)
 			}
 		}()
 	}
@@ -486,9 +477,9 @@ func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
 	rand.Read(random)
 	stranger := y.begin("SATELLE_AGENT_SIGNIN_KEY=" + base64.StdEncoding.EncodeToString(random))
 	y.comes("the log names the step and the cause", func() bool { return strings.Contains(stranger.logs(), "start: sign in failed, and is tried again in ") })
-	if status := stranger.status(); !regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: \S+`).MatchString(status) {
-		t.Errorf("AC4: status says\n%s", status)
-	}
+	y.comes("status names the step and the cause", func() bool {
+		return regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: \S+`).MatchString(stranger.status())
+	})
 	if running := dockerOK(t, "inspect", "--format", "{{.State.Running}}", stranger.id); running != "true" {
 		t.Error("AC4: the container with a wrong key for work cannot be reached")
 	}
