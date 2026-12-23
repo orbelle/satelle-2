@@ -102,6 +102,37 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 	}
 }
 
+func TestAC2EachProgramGivesANamedAnswer(t *testing.T) {
+	w := newTrial(t)
+	for _, program := range []string{"claude", "grok", "agy"} {
+		t.Run(program, func(t *testing.T) {
+			t.Parallel()
+			s := session{id: newUUID(), dir: t.TempDir(), answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"}
+			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+			if r.Verdict != engine.Passed || r.Answer != "stale" || !slices.Equal(r.Because, []string{"sto_2"}) {
+				t.Errorf("%+v", r)
+			}
+			told := strings.Join(adapters[program].args(s), " ")
+			if program == "grok" {
+				told = read(t, w.sessionDir(s.id), "prompt.md")
+			}
+			for _, want := range []string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"} {
+				if !strings.Contains(told, want) {
+					t.Errorf("it is not told %s: %s", want, told)
+				}
+			}
+		})
+	}
+	var schema struct {
+		Properties map[string]any
+		Required   []string
+	}
+	must(t, json.Unmarshal([]byte(session{answers: []string{`a "b"`}}.schema()), &schema))
+	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
+		t.Errorf("%+v", schema)
+	}
+}
+
 func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
 	for pattern, want := range map[string]string{"**": "/work", "*.md": "/work", "a/b*/c": "/work/a", "a/b/**": "/work/a/b", "a/b.go": "/work/a/b.go"} {
 		got := strings.Join(agy.args(session{dir: "/work", file: "/session/prompt.md", writes: []string{pattern}}), " ")
@@ -443,7 +474,7 @@ func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}}}
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}}}
 	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
@@ -454,7 +485,7 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	again, err := read.child(w.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if !slices.Equal(again.answer.refused, c.answer.refused) {
-		t.Errorf("%q", again.answer.refused)
+	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) {
+		t.Errorf("%+v", again.answer)
 	}
 }

@@ -50,6 +50,7 @@ const (
 	CauseStuck   = "stuck"
 	CauseSkip    = "skip"
 	CauseRequest = "request"
+	CauseLook    = "look"
 )
 
 type Actor struct {
@@ -83,9 +84,10 @@ func (a Applied) set(version string) *Set {
 }
 
 type State struct {
-	Items  map[string]*Item
-	Order  []string
-	Limits map[Account]Limit
+	Items    map[string]*Item
+	Order    []string
+	Limits   map[Account]Limit
+	Finished map[string]int
 }
 
 type Account struct {
@@ -125,6 +127,10 @@ type Item struct {
 	Requested time.Time
 	Last      Action
 	Past      bool
+	Again     bool
+	Fresh     Fresh
+	Look      *Looked
+	Leads     string
 	Declined  string
 
 	Tries    map[string]int
@@ -149,6 +155,21 @@ type Item struct {
 	Carries []Carried
 }
 
+type Fresh struct {
+	At       time.Time
+	Seq      uint64
+	Finished int
+}
+
+type Looked struct {
+	At      time.Time
+	Verdict Verdict
+	Answer  string
+	Reason  string
+	Because []string
+	Commit  string
+}
+
 type Raised struct {
 	By   string
 	Kind string
@@ -163,6 +184,7 @@ type Author struct {
 	Model   string
 	For     string
 	Reason  string
+	Code    string
 }
 
 type Attempt struct {
@@ -218,6 +240,8 @@ type Report struct {
 	Back    []Back   `json:",omitempty"`
 	Limit   *Limit   `json:",omitempty"`
 	Refused []string `json:",omitempty"`
+	Answer  string   `json:",omitempty"`
+	Because []string `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -260,7 +284,7 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}}, acts: map[string]bool{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -316,18 +340,20 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpDescribed:
 		return with(e, func(v Created) {
 			it.Category, it.Tags, it.Worded = v.Category, v.Tags, e.Sequence
-			it.Stay, it.Declined = "", ""
+			it.Stay, it.Declined, it.Leads = "", "", ""
 		})
 	case OpReworded:
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
+			it.Leads = ""
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
 			}
 			if v.Repository != it.Repository {
 				it.Revision = Revision{}
+				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
 			it.Prior, it.Last, it.Past, it.Failures = "", Action{}, false, map[string]int{}
@@ -364,7 +390,7 @@ func (f *folder) fold(e ledger.Event) error {
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
-			if it.Began.IsZero() && it.Request == nil {
+			if it.Began.IsZero() && it.Request == nil && v.Look == nil {
 				it.Began = at
 			}
 		case OpLapsed:
@@ -400,6 +426,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
 		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at},
 		Tries:  map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
@@ -417,6 +444,10 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	}
 }
 
+func (f *folder) fresh(repository string, seq uint64, at time.Time) Fresh {
+	return Fresh{At: at, Seq: seq, Finished: f.state.Finished[repository]}
+}
+
 func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Step = step
 	it.Visit++
@@ -431,6 +462,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Request = nil
 	it.Declined = ""
 	it.Stay = ""
+	it.Leads = ""
 	it.Stayed = false
 	it.Counted = false
 }
@@ -439,6 +471,10 @@ func (it *Item) judged(at time.Time) {
 	if it.Request == nil {
 		it.Since = at
 	}
+}
+
+func (it *Item) finished() bool {
+	return it.Ended && it.Queue == "" && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
 }
 
 func (it *Item) waited() time.Time {
@@ -509,6 +545,10 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
+	if open.Look != nil {
+		f.looked(it, open, at, v.Report)
+		return
+	}
 	it.judged(at)
 	if v.Gate != "" {
 		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
@@ -524,6 +564,19 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 	for _, b := range v.Back {
 		f.release(it, b.Item, Failed, b.Reason, at)
+	}
+}
+
+func (f *folder) looked(it *Item, open Attempt, at time.Time, r Report) {
+	it.Look = &Looked{At: at, Verdict: r.Verdict, Reason: r.Reason, Commit: open.Code}
+	it.Fresh = f.fresh(it.Repository, open.seq, at)
+	it.Leads = ""
+	if r.Verdict == Cannot {
+		return
+	}
+	it.Look.Answer, it.Look.Because = r.Answer, r.Because
+	if to := open.Look.To[r.Answer]; to != f.applied.set(it.Version).Workflows[it.Workflow].Place() {
+		it.Leads = to
 	}
 }
 
@@ -594,6 +647,11 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	}
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
+	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
+	if was.End {
+		it.Past, it.Failures = false, map[string]int{}
+		it.Fresh = f.fresh(it.Repository, v.seq, at)
+	}
 	f.passes(it)
 	now := f.step(it)
 	if now.Park && !was.Park {
@@ -607,6 +665,9 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.Ended = now.End
 	if !it.Ended {
 		return
+	}
+	if it.finished() {
+		f.state.Finished[it.Repository]++
 	}
 	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]
 	for _, c := range slices.Clone(it.Carries) {

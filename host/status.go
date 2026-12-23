@@ -32,12 +32,13 @@ type Status struct {
 	Queues  []Line
 	Load    []Load
 	Agents  []cloud.Agent
-	Machine *cloud.Load    `json:",omitempty"`
-	Intake  *engine.Intake `json:",omitempty"`
-	Joined  *Joined        `json:",omitempty"`
-	Service *Service       `json:",omitempty"`
-	Unread  string         `json:",omitempty"`
-	Lacks   []cloud.Lack   `json:",omitempty"`
+	Machine *cloud.Load     `json:",omitempty"`
+	Intake  *engine.Intake  `json:",omitempty"`
+	Waiting []engine.Waited `json:",omitempty"`
+	Joined  *Joined         `json:",omitempty"`
+	Service *Service        `json:",omitempty"`
+	Unread  string          `json:",omitempty"`
+	Lacks   []cloud.Lack    `json:",omitempty"`
 }
 
 type Line struct {
@@ -155,6 +156,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		s.Intake = applied.Intake(state, time.Now())
+		s.Waiting = engine.WaitingStories(applied, state)
 		s.Held = engine.Holding(applied, state, time.Now())
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})

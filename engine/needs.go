@@ -82,6 +82,10 @@ func (r reach) walk(it *Item, brings bool) {
 		if s.Hold != nil {
 			next = append(next, s.Hold.To)
 		}
+		if l := v.flow.Look; l != nil && name == v.flow.Place() {
+			judged(l.Gate)
+			next = slices.AppendSeq(next, maps.Values(l.To))
+		}
 		for _, route := range v.flow.Routes {
 			if v.flow.covers(route, name) && fits(route.When) {
 				judged(slices.Concat(route.Gates...)...)
