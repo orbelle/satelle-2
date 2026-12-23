@@ -72,8 +72,10 @@
     tick = setTimeout(count, ages() ? 1000 : 60000);
   }
 
+  // Text that is selected is left, and written the next time.
   function write(node, text) {
-    if (node.textContent !== text) {
+    var s = getSelection();
+    if (node.textContent !== text && (s.isCollapsed || !s.containsNode(node, true))) {
       node.textContent = text;
     }
   }
@@ -361,7 +363,9 @@
       }
     }
 
+    // The pause is counted from here, as a server may take long to fail.
     function bad(error) {
+      began = Date.now();
       wait = Math.min(longest, wait * 2);
       var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' : 'The server does not answer.';
       if (choice.checked) {
@@ -437,7 +441,7 @@
       plan(wait);
     });
     button.addEventListener('click', press);
-    document.addEventListener('visibilitychange', function () { plan(beat); });
+    document.addEventListener('visibilitychange', function () { plan(wait); });
     document.addEventListener('selectionchange', function () {
       if (put() && !busy) {
         told.textContent = news;

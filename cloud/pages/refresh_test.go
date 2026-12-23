@@ -279,8 +279,14 @@ func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 	after("the first fault", 10*time.Second)
 	const line = "document.querySelector('#refresh p')"
 	d.is("AC4: the page says so", "!"+line+".hidden && "+line+".textContent === 'The server does not answer. This page goes on when it can.' && said.length === 1")
-	for _, wait := range []int{20, 40, 80, 160, 300, 300} {
+	for _, wait := range []int{20, 40, 80} {
 		after("a silent server", time.Duration(wait)*time.Second)
+	}
+	d.tick(11 * time.Second)
+	d.Run("leave(true); leave(false)", nil)
+	after("shown again while the server is silent", 149*time.Second)
+	for range 2 {
+		after("a silent server", 300*time.Second)
 	}
 	d.is("AC4: it is said once", "said.length === 1 && "+quiet)
 	d.serve(http.StatusSeeOther, nil)
@@ -297,8 +303,40 @@ func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 	d.Run("window.slow = true", nil)
 	d.tick(10 * time.Second)
 	d.is("AC4: it waits for the answer", now+".hasAttribute('aria-disabled')")
-	d.tick(20 * time.Second)
-	d.Wait(quiet + " && !" + line + ".hidden")
+	for _, wait := range []time.Duration{20 * time.Second, 40 * time.Second} {
+		d.tick(20 * time.Second)
+		d.Wait(quiet + " && !" + line + ".hidden")
+		d.tick(wait - time.Millisecond)
+		d.is(fmt.Sprintf("AC4: less than %s after a server that hangs", wait), quiet)
+		d.tick(time.Millisecond)
+		d.is(fmt.Sprintf("AC4: %s after a server that hangs", wait), now+".hasAttribute('aria-disabled')")
+	}
+}
+
+func TestABeatLeavesTheTimeThatIsSelectedAC5(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	hosts := slices.Clone(w.source.hosts)
+	hosts[0].Seen = time.Now().Add(-20 * time.Minute)
+	w.source.beat(hosts...)
+	d := w.desk(home + "?open=machine-4")
+	for _, place := range []string{"span[data-seen=\"4\"] time", "time[data-seen=\"4\"]"} {
+		d.Run(fmt.Sprintf("(() => { window.time = document.querySelector('%s'); window.text = time.textContent; getSelection().selectAllChildren(time); window.chosen = String(getSelection()); })()", place), nil)
+		seen := w.source.hosts[0].Seen.Add(5 * time.Minute).UTC().Truncate(time.Second)
+		d.change(func() {
+			hosts := slices.Clone(w.source.hosts)
+			hosts[0].Seen = seen
+			w.source.beat(hosts...)
+		})
+		if got := d.tick(10 * time.Second); got != "changes" {
+			t.Errorf("AC5: after a beat the page asks for %q", got)
+		}
+		d.is("AC5: a time that is selected: "+place, "chosen && String(getSelection()) === chosen && time.textContent === text")
+		d.is("AC5: the beat came: "+place, fmt.Sprintf("time.dateTime === '%s'", seen.Format("2006-01-02T15:04:05Z")))
+		d.Run("getSelection().removeAllRanges()", nil)
+		d.tick(10 * time.Second)
+		d.is("AC5: once it is not selected: "+place, "time.textContent !== text")
+	}
 }
 
 func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
