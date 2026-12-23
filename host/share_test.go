@@ -1,9 +1,11 @@
 package host
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -249,11 +251,10 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
 	}
 
-	b.cut.Store(true)
+	b.cutOff()
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	write(t, filepath.Join(fl.stage, "open-sto_3"), "")
 	a.until("the prime ends its own", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
-	time.Sleep(brisk)
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
@@ -295,13 +296,19 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 	reached, release := sync.OnceFunc(func() { close(held) }), sync.OnceFunc(func() { close(open) })
 	t.Cleanup(release)
 	asked := func(r *http.Request) {
-		if r.URL.Path == cloud.PrimePath {
+		if r.URL.Path != cloud.PrimePath {
+			return
+		}
+		var b cloud.Beat
+		body, err := io.ReadAll(r.Body)
+		if r.Body = io.NopCloser(bytes.NewReader(body)); err == nil && json.Unmarshal(body, &b) == nil && len(b.Gives) != 0 {
 			reached()
 			<-open
 		}
 	}
 	a.asked.Store(&asked)
-	a.until("a beat of the prime is held", func() bool {
+	a.raise("sto_2")
+	a.until("the beat that gives the second to the other host is held", func() bool {
 		select {
 		case <-held:
 			return true
@@ -310,8 +317,6 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 		}
 	})
 	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 2")
-	a.raise("sto_2")
-	a.until("the prime gives the second to the host that is gone", func() bool { return a.runs("sto_2") == "host 2" })
 	release()
 	for _, id := range []string{"sto_1", "sto_2"} {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
@@ -1043,8 +1048,7 @@ func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
 	name := a.role.known()[0].Machine
 	a.raise("sto_3")
 	a.lists("sto_3", func(s Status) []Line { return s.Places }, name+" (machine 1): ", name+" (machine 2): ")
-	b.cut.Store(true)
-	time.Sleep(brisk)
+	b.cutOff()
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	if got, want := a.did("sto_2", engine.OpLapsed)[0].Reason, "the lease of "+name+" (machine 2) ended without a result"; got != want {

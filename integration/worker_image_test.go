@@ -92,7 +92,7 @@ func workerImage(t *testing.T) (image string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	image = "satelle-worker-test:" + strings.ToLower(t.Name())
+	image = "satelle-worker-test:" + strings.ToLower(t.Name()+"-"+rand.Text())
 	dockerOK(t, "build", "--quiet", "--platform", "linux/amd64", "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
 	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
 	return image

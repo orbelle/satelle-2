@@ -33,6 +33,7 @@ type member struct {
 	server string
 	line   string
 	cut    atomic.Bool
+	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
@@ -63,6 +64,8 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.under.Add(1)
+		defer m.under.Add(-1)
 		if m.cut.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -109,6 +112,12 @@ func (m *member) until(what string, done func() bool) {
 		}
 	}
 	m.t.Fatalf("it never came to this: %s\n%s", what, m.said.String())
+}
+
+func (m *member) cutOff() {
+	m.t.Helper()
+	m.cut.Store(true)
+	m.until("no request of it is under way", func() bool { return m.under.Load() == 0 })
 }
 
 func (m *member) says(what string) {
