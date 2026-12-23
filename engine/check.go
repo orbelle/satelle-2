@@ -645,6 +645,9 @@ func (c *checker) epics(e *Epics) {
 }
 
 func (c *checker) actions(a *Actions) {
+	if a.First != "" && !a.OrchestratorFirst() {
+		c.faults.add("actions: first is %q, and only %q can be", a.First, ForOrchestrator)
+	}
 	if a.Dealt < 0 {
 		c.faults.add("actions: dealt is %d, which is below 0", a.Dealt)
 	}

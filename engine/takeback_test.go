@@ -412,3 +412,54 @@ func TestAnActionThatOpensAgainClosesNoOther(t *testing.T) {
 	w.replies("sto_1", "done", "")
 	w.opened("sto_3")
 }
+
+func TestTheOrchestratorTakesBackOnlyAnAnswerThatItMayGive(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, firstly(startingAt(t, "code")))
+	agent := Actor{Name: "agent", Kind: ledger.KindAgent}
+	taken := func(answer uint64, by Actor) error {
+		_, err := w.book.TakeBack(answer, "", by)
+		return err
+	}
+	last := func(id string) uint64 {
+		given := w.item(id).Given
+		return given[len(given)-1].Event
+	}
+
+	w.create("sto_1", Created{})
+	action, err := w.book.Ask("sto_1", *toDecide(), keeper)
+	w.must(err)
+	w.unmarked("sto_1")
+	for _, by := range []Actor{orchestrator, owner} {
+		w.must(w.book.Reply(action, "1", "I know", by))
+		w.refused(taken(last("sto_1"), agent), "an answer is taken back by the operator")
+		w.must(taken(last("sto_1"), orchestrator))
+		if again := w.unmarked("sto_1"); again != action {
+			t.Errorf("action %d is open and not %d", again, action)
+		}
+	}
+	w.must(w.book.Reply(action, "2", "it is slow", orchestrator))
+	w.refused(w.book.Reply(action, "1", "", owner), orchestrator.Name+" answered it first, with 2: the blue one")
+	w.must(taken(last("sto_1"), owner))
+	w.must(w.book.Release(action, "the account", orchestrator))
+	marked := w.given("sto_1", "1")
+	w.refused(taken(marked, orchestrator), "is only for the operator")
+	w.must(taken(marked, owner))
+	if open := w.called("sto_1"); open.For != ForPerson || open.Mark != "the account" {
+		t.Errorf("the action that is open again is %+v", open)
+	}
+	w.refused(w.book.Reply(action, "1", "I know", orchestrator), "is only for the operator")
+
+	w.create("sto_2", Created{})
+	own, err := w.book.Ask("sto_2", *toDo(), orchestrator)
+	w.must(err)
+	w.must(w.book.Reply(own, "done", "", owner))
+	w.refused(taken(last("sto_2"), orchestrator), "only a person takes back an answer to it")
+	w.must(taken(last("sto_2"), owner))
+	w.must(w.book.Move("sto_2", "blocked", "", "not now", owner))
+	err = w.book.Reply(own, "done", "", owner)
+	w.refused(err, "there is no open action")
+	if strings.Contains(err.Error(), "answered it first") {
+		t.Errorf("an answer that was taken back counts as the first: %v", err)
+	}
+}

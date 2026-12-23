@@ -345,7 +345,7 @@ queue that waits for a person or the orchestrator, is in exactly one view, by th
 first of these that holds:
 
 1. Running: a machine works on it.
-2. Actions: only a person can decide.
+2. Actions: a person can decide. Where actions are for the orchestrator first, those that still wait for it are here too.
 3. Stopped: it waits for the orchestrator. A schedule whose last task failed is here too.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
@@ -464,7 +464,8 @@ For both ways:
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
-- Whoever may answer an action may take an answer to it back, also one that somebody else gave.
+- Whoever may answer an action may take an answer to it back, also one that somebody else gave. Where actions are for
+  the orchestrator first, that holds for it too, but not for an action marked `only you` or one that it added itself.
 - It is too late once work on the item has begun, such as its step, a gate or a look, or a person has answered what a
   gate asks. It is also too late once the item has moved, was adopted at another step, was sent to the start of a
   workflow, has ended, was taken along by a task, or has another action. The refusal says what it was and when. A hold,
@@ -472,7 +473,8 @@ For both ways:
 - An action that is open again closes no other, also when that is one more than the factory allows at once. The next one
   opens when there is room.
 - `back` needs a note, and so does `done` when the action names a value to give back.
-- Only a person under `people` in `satelle.toml` replies, and no session of an agent does.
+- Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
+  orchestrator first, it replies too, until an action is marked `only you`.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
   the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
   [The files of a factory](SUBSTRATE.md).
@@ -505,6 +507,40 @@ machine and the server before the first one. An answer on the page needs a prime
 one refuses it, and the page shows that reason. The same holds for taking an answer back:
 update every machine and the server before the first time.
 
+### When actions are for the orchestrator first
+
+With `first = "orchestrator"` under `actions` in `satelle.toml` the orchestrator looks at each new action before it is left
+to a person. See "Actions for the orchestrator first" in [The files of a factory](SUBSTRATE.md). Until then
+`satelle status`, `satelle log` and the screen say `waits for the orchestrator` after its kind.
+
+The orchestrator does one of two things with it:
+
+```sh
+satelle reply 412 done "the token was in the store already"
+satelle action pass 412 "the account of the organisation at Fly"
+```
+
+- `satelle reply` answers it, with the same answers as a person has. The note holds the reason, and is needed each time.
+  The ledger keeps both with the name of the session, and the step runs again as after an answer of a person.
+- `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
+  more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
+- An action that the orchestrator added itself with `satelle ask` it can only pass on.
+- `satelle action withdraw` is refused for it.
+
+A person deals with it so:
+
+- One marked `only you`, as in `action 412, do, only you: Make a token`, is certain to need a person. The line
+  `only you have:` names what for. The orchestrator has looked at it, and can neither answer nor withdraw it from then on.
+  The mark stays until the action ends, and marked actions come first. In a terminal it is magenta.
+- One without the mark can be left to the orchestrator. A person can also answer it with `satelle reply` or on its page,
+  or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
+- The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
+  first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
+- The page of the factory lists both kinds under Actions and does not show the mark.
+
+Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
+An earlier program refuses the setting and the key.
+
 ## The factory on one screen
 
 `satelle` without a command, in a terminal, shows what happens now, until `q` ends
@@ -525,6 +561,11 @@ it. A change is on it within three seconds.
   entry: ID, step, who works on it and where, title, and for how long. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
+- Where actions are for the orchestrator first, the title of an entry that waits for the
+  answer to an action begins with the kind. It is `do, only you: TITLE`, with `only you`
+  in magenta, for one that only a person answers, and
+  `do, waits for the orchestrator: TITLE` for one without that mark. The marked ones come
+  first.
 - Under an entry of Running stands what is done there and how long ago: the file
   that an agent reads or edits, the command that it runs, `writes` when it writes
   text, or the name of another tool. For a script it is the last line that it

@@ -28,6 +28,7 @@ const (
 	headRows = 2
 	below    = 76
 	yellow   = "\x1b[33m"
+	magenta  = "\x1b[35m"
 	usual    = "\x1b[39m"
 	enter    = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 	leave    = "\x1b[?7h\x1b[?25h\x1b[?1049l"
@@ -190,7 +191,7 @@ func repeat[T any](ctx context.Context, every time.Duration, news chan<- T, read
 	}
 }
 
-type cell struct{ text, to string }
+type cell struct{ text, to, colour string }
 
 func drawn(width int, parts ...cell) string {
 	line, end := "", 0
@@ -202,6 +203,9 @@ func drawn(width int, parts ...cell) string {
 		width -= cells(text)
 		if p.to != "" && p.to == plain(p.to) {
 			text = "\x1b]8;;" + p.to + "\x1b\\" + text + "\x1b]8;;\x1b\\"
+		}
+		if p.colour != "" {
+			text = p.colour + text + usual
 		}
 		if line += text; strings.TrimSpace(p.text) != "" {
 			end = len(line)
@@ -287,10 +291,10 @@ func headOf(s seen, width int) string {
 	if s.live.Serving {
 		serves = "  serves  "
 	}
-	parts := []cell{{s.live.Name, s.live.Page}, {serves + number(cmp.Or(s.live.Serves, s.program)), ""}}
+	parts := []cell{{text: s.live.Name, to: s.live.Page}, {text: serves + number(cmp.Or(s.live.Serves, s.program))}}
 	gap := "      "
 	for _, m := range s.live.Machines {
-		parts = append(parts, cell{fmt.Sprintf("%s%s %d/%d", gap, m.Machine, m.Items, m.Places), ""})
+		parts = append(parts, cell{text: fmt.Sprintf("%s%s %d/%d", gap, m.Machine, m.Items, m.Places)})
 		gap = "  "
 	}
 	return drawn(width, parts...)
@@ -302,7 +306,7 @@ func technical(s seen, width int) string {
 	if s.installed != nil {
 		program = "this program "
 	}
-	parts := []cell{{text: program + number(s.program) + gap + "process "}, {fmt.Sprintf("%.8s", process.Commit), process.Link}}
+	parts := []cell{{text: program + number(s.program) + gap + "process "}, {text: fmt.Sprintf("%.8s", process.Commit), to: process.Link}}
 	if !process.Date.IsZero() {
 		parts = append(parts, cell{text: " of " + process.Date.Local().Format("2006-01-02 15:04")})
 	}
@@ -479,20 +483,29 @@ func (d deed) line(indent, width int) string {
 }
 
 func listed(lists []list, to func(string) string, now time.Time, width int) (rows []string) {
-	type line struct{ id, step, who, title, age cell }
+	type line struct {
+		id, step, who, age cell
+		title              []cell
+	}
 	var lines [][]line
 	var id, step, who, ago int
+	room := least
 	for _, l := range lists {
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
-			n := line{id: cell{e.Queue, to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: cell{text: cmp.Or(e.Title, e.What)}, step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
 			if e.ID != "" {
-				n.id = cell{e.ID, to(cloud.StoryAt(e.ID))}
+				n.id = cell{text: e.ID, to: to(cloud.StoryAt(e.ID))}
 			}
 			if !e.Since.IsZero() {
 				n.age.text = age(now.Sub(e.Since))
 			}
 			id, step, who, ago = max(id, cells(plain(n.id.text))), max(step, cells(plain(n.step.text))), max(who, cells(plain(n.who.text))), max(ago, cells(n.age.text))
+			begins := 1
+			for _, c := range n.title[:len(n.title)-1] {
+				begins += cells(c.text)
+			}
+			room = max(room, min(begins, width/2))
 			of = append(of, n)
 		}
 		lines = append(lines, of)
@@ -506,7 +519,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		}
 		return left - 2
 	}
-	for title() < least {
+	for title() < room {
 		widest := &step
 		if who > step {
 			widest = &who
@@ -520,17 +533,23 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		*widest--
 	}
 	for i, l := range lists {
-		rows = append(rows, drawn(width, cell{fmt.Sprintf("%s %s", l.Label, sizeOf(l.View)), to(cloud.ViewAt(l.Kind, l.Name))}))
+		rows = append(rows, drawn(width, cell{text: fmt.Sprintf("%s %s", l.Label, sizeOf(l.View)), to: to(cloud.ViewAt(l.Kind, l.Name))}))
 		for at, n := range lines[i] {
 			var parts []cell
 			for _, c := range []struct {
-				cell
+				of    []cell
 				width int
-			}{{n.id, id}, {n.step, step}, {n.who, who}, {n.title, max(0, title())}} {
-				if c.width != 0 {
-					text := cut(c.text, c.width)
-					parts = append(parts, cell{text: "  "}, cell{text, c.to}, cell{text: pad(text, c.width)})
+			}{{[]cell{n.id}, id}, {[]cell{n.step}, step}, {[]cell{n.who}, who}, {n.title, max(0, title())}} {
+				if c.width == 0 {
+					continue
 				}
+				parts = append(parts, cell{text: "  "})
+				for _, p := range c.of {
+					p.text = cut(p.text, c.width)
+					c.width -= cells(p.text)
+					parts = append(parts, p)
+				}
+				parts = append(parts, cell{text: strings.Repeat(" ", c.width)})
 			}
 			rows = append(rows, drawn(width, append(parts, cell{text: "  " + pad(n.age.text, ago)}, n.age)...))
 			if l.does != nil {
@@ -544,6 +563,17 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		}
 	}
 	return rows
+}
+
+func titleOf(e engine.Entry) []cell {
+	title := cell{text: cmp.Or(e.Title, e.What)}
+	switch {
+	case e.Call == nil:
+		return []cell{title}
+	case e.Call.Mark == "":
+		return []cell{{text: kindOf(e.Call.Kind, "", e.Call.Unmarked()) + ": "}, title}
+	}
+	return []cell{{text: e.Call.Kind + ", "}, {text: onlyYou, colour: magenta}, {text: ": "}, title}
 }
 
 func schedulesOf(schedules []engine.Scheduled, now time.Time, width int) (rows []string) {
@@ -617,7 +647,7 @@ func counts(views []engine.View, to func(string) string, width int) string {
 			if i != 0 {
 				parts = append(parts, cell{text: gap})
 			}
-			parts = append(parts, cell{names[i] + " " + sizeOf(v), to(cloud.ViewAt(v.Kind, v.Name))})
+			parts = append(parts, cell{text: names[i] + " " + sizeOf(v), to: to(cloud.ViewAt(v.Kind, v.Name))})
 		}
 		for _, p := range parts {
 			wide += cells(p.text)

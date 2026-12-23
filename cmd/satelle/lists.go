@@ -16,6 +16,42 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const (
+	onlyYou     = "only you"
+	unmarkedYet = "waits for the orchestrator"
+)
+
+type detail struct {
+	text   string
+	marked bool
+}
+
+func plainly(texts ...string) (lines []detail) {
+	for _, text := range texts {
+		lines = append(lines, detail{text: text})
+	}
+	return lines
+}
+
+func kindOf(kind, mark string, unmarked bool) string {
+	switch {
+	case mark != "":
+		return kind + ", " + onlyYou
+	case unmarked:
+		return kind + ", " + unmarkedYet
+	}
+	return kind
+}
+
+func proposed(only string) string { return "proposed as what " + onlyYou + " have: " + only }
+
+func (c call) coloured(text string, marked bool) string {
+	if !c.colours || !marked {
+		return text
+	}
+	return strings.Replace(text, onlyYou, magenta+onlyYou+usual, 1)
+}
+
 func (c call) encode(v any) error {
 	e := json.NewEncoder(c.out)
 	e.SetIndent("", "  ")
@@ -413,7 +449,7 @@ func (c call) views(s host.Status) {
 		if v.Kind == engine.InQueue {
 			for _, l := range s.Queues {
 				if l.Queue == v.Name {
-					c.under(l.What, l.Do)
+					c.under(plainly(l.What, l.Do)...)
 				}
 			}
 		}
@@ -421,9 +457,7 @@ func (c call) views(s host.Status) {
 			c.say("%s", lines[i])
 			for _, a := range s.Actions {
 				if a.Item == e.ID {
-					for _, line := range asked(a) {
-						c.say("    %s", plain(line))
-					}
+					c.under(asked(a)...)
 				}
 			}
 			c.under(details(s, e)...)
@@ -433,10 +467,10 @@ func (c call) views(s host.Status) {
 	c.apart(s, placed)
 }
 
-func (c call) under(lines ...string) {
+func (c call) under(lines ...detail) {
 	for _, line := range lines {
-		if line != "" {
-			c.say("%s", "    "+plain(line))
+		if line.text != "" {
+			c.say("%s", "    "+c.coloured(plain(line.text), line.marked))
 		}
 	}
 }
@@ -460,11 +494,11 @@ func (c call) apart(s host.Status, placed map[string]bool) {
 
 func onlyHere(l host.Line) bool { return strings.HasPrefix(l.Do, "seen ") }
 
-func details(s host.Status, e engine.Entry) (lines []string) {
+func details(s host.Status, e engine.Entry) (lines []detail) {
 	if e.ID == "" {
 		for _, l := range slices.Concat(s.Person, s.Orchestrator) {
 			if l.Queue == e.Queue {
-				lines = append(lines, l.Do)
+				lines = append(lines, plainly(l.Do)...)
 			}
 		}
 		return lines
@@ -475,24 +509,24 @@ func details(s host.Status, e engine.Entry) (lines []string) {
 			runs = append(runs, engine.WorkOf(l.Gate))
 		}
 	}
-	lines = append(lines, strings.Join(runs, ", "))
+	lines = append(lines, plainly(strings.Join(runs, ", "))...)
 	for _, l := range slices.Concat(s.Person, s.Orchestrator, s.OnHold, s.Places, s.Waits, s.Others) {
 		switch {
 		case l.Item != e.ID || onlyHere(l):
 		case l.Action != nil:
-			lines = append(append(append(lines, l.What), textOf(*l.Action)...), "satelle "+l.Do)
+			lines = slices.Concat(lines, plainly(l.What), textOf(*l.Action), plainly("satelle "+l.Do))
 		default:
-			lines = append(lines, l.What, l.Do)
+			lines = append(lines, plainly(l.What, l.Do)...)
 		}
 	}
 	for _, h := range s.Held {
 		if h.ID == e.ID {
-			lines = append(append(lines, holds(h)...), moves(h)...)
+			lines = append(append(lines, plainly(holds(h)...)...), plainly(moves(h)...)...)
 		}
 	}
 	for _, w := range s.Waiting {
 		if w.ID == e.ID {
-			lines = append(lines, looked(w))
+			lines = append(lines, plainly(looked(w))...)
 		}
 	}
 	if s.Next == nil {
@@ -500,12 +534,12 @@ func details(s host.Status, e engine.Entry) (lines []string) {
 	}
 	for _, b := range s.Next.Stories {
 		if b.ID == e.ID {
-			lines = append(lines, fmt.Sprintf("holds %d back", b.Holds))
+			lines = append(lines, plainly(fmt.Sprintf("holds %d back", b.Holds))...)
 		}
 	}
 	for _, a := range s.Next.Above {
 		if a.ID == e.ID {
-			lines = append(lines, fmt.Sprintf("let in above the limit %s ago: %s", age(time.Since(a.At)), a.Reason))
+			lines = append(lines, plainly(fmt.Sprintf("let in above the limit %s ago: %s", age(time.Since(a.At)), a.Reason))...)
 		}
 	}
 	return lines
@@ -582,12 +616,26 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
-func asked(a host.Action) []string {
-	return append(textOf(a), fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))
+func asked(a host.Action) []detail {
+	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
+	if a.Unmarked {
+		lines = append(lines, plainly(fmt.Sprintf("satelle action pass %d WHAT-ONLY-THE-OPERATOR-HAS", a.ID))...)
+	}
+	return lines
 }
 
-func textOf(a host.Action) []string {
-	under := []string{fmt.Sprintf("action %d, %s: %s", a.ID, a.Kind, a.Title), a.Reason}
+func textOf(a host.Action) []detail {
+	first := detail{fmt.Sprintf("action %d, %s: %s", a.ID, kindOf(a.Kind, a.Mark, a.Unmarked), a.Title), a.Mark != ""}
+	under := []string{a.Reason}
+	switch {
+	case a.Mark != "":
+		under = append(under, onlyYou+" have: "+a.Mark)
+	case a.Only != "":
+		under = append(under, proposed(a.Only))
+	}
+	if a.Review != "" {
+		under = append(under, "it was reviewed: "+a.Review)
+	}
 	for i, step := range a.Steps {
 		under = append(under, fmt.Sprintf("%d. %s", i+1, step))
 	}
@@ -605,7 +653,7 @@ func textOf(a host.Action) []string {
 		}
 		under = append(under, line)
 	}
-	return under
+	return append([]detail{first}, plainly(under...)...)
 }
 
 func equipment(s host.Status) []section {
@@ -867,6 +915,7 @@ type words struct {
 	item   string
 	did    string
 	reason string
+	marked bool
 
 	name, to, verdict string
 }
@@ -905,7 +954,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Brought                                                                     engine.Brought
 		Call                                                                        engine.Call
 		ID, Reply                                                                   uint64
-		Note                                                                        string
+		Note, Kind, Only                                                            string
+		First                                                                       bool
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -930,10 +980,14 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	if e.Did == "tried" {
 		what = append(what, "commit", said.Set.Source)
 	}
+	marked := false
 	switch e.Did {
 	case "asked":
-		what = append(what, said.Call.Kind, "by", said.Call.By+":", said.Call.Title)
+		what = append(what, kindOf(said.Call.Kind, "", said.First), "by", said.Call.By+":", said.Call.Title)
 		said.Reason = said.Call.Reason
+		if said.Call.Only != "" {
+			said.Reason += "; " + proposed(said.Call.Only)
+		}
 	case "replied":
 		what = append(what, answerOf(answers[e.Sequence]))
 		said.Reason = said.Note
@@ -945,13 +999,17 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
+		if marked = said.Only != ""; marked {
+			what = append(what, kindOf(said.Kind, said.Only, false))
+			said.Reason = onlyYou + " have: " + said.Only
+		}
 	}
 	item := e.Item
 	if e.Did == "applied" {
 		item = ""
 		what = append(what, "commit", said.Set.Source+",", said.Brought.String())
 	}
-	return words{at, item, strings.Join(what, " "), said.Reason, cmp.Or(said.Gate, e.Step), said.To, said.Verdict}
+	return words{at, item, strings.Join(what, " "), said.Reason, marked, cmp.Or(said.Gate, e.Step), said.To, said.Verdict}
 }
 
 func (w words) happened(e entry) string {
@@ -971,10 +1029,19 @@ func (w words) happened(e entry) string {
 func (c call) entries(list []entry, known []cloud.Host) {
 	known = named(list, known)
 	answers := answersIn(list)
-	var rows [][]string
+	var all []words
 	for _, e := range list {
-		said := wordsOf(e, known, answers)
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.Actor, said.item, e.Step, said.did, said.reason})
+		all = append(all, wordsOf(e, known, answers))
+	}
+	evens := c.colours && slices.ContainsFunc(all, func(w words) bool { return w.marked })
+	var rows [][]string
+	for i, e := range list {
+		said := all[i]
+		did := c.coloured(said.did, said.marked)
+		if evens && !said.marked {
+			did += magenta + usual
+		}
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.Actor, said.item, e.Step, did, said.reason})
 	}
 	c.table(rows)
 }

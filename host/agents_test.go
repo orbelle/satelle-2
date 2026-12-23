@@ -173,34 +173,36 @@ func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 
 func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 	w := newTrial(t)
-	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
+	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
 	for _, program := range []string{"claude", "grok", "agy"} {
 		for name, c := range map[string]struct {
 			action  string
 			offered bool
+			first   bool
 			verdict engine.Verdict
 			reason  string
 		}{
-			"beside a verdict":    {sound, true, "", "s is done"},
-			"with an unknown key": {`{"kind":"do","urgent":true}`, true, engine.Failed, "the action cannot be read"},
-			"when it is no field": {sound, false, engine.Passed, "s is done"},
-			"with nothing to ask": {"null", true, engine.Passed, "s is done"},
+			"beside a verdict":    {sound, true, false, "", "s is done"},
+			"with a proposal":     {sound, true, true, "", "s is done"},
+			"with an unknown key": {`{"kind":"do","urgent":true}`, true, false, engine.Failed, "the action cannot be read"},
+			"when it is no field": {sound, false, false, engine.Passed, "s is done"},
+			"with nothing to ask": {"null", true, false, engine.Passed, "s is done"},
 		} {
 			t.Run(program+" "+name, func(t *testing.T) {
 				t.Parallel()
-				s := session{id: newUUID(), dir: t.TempDir(), actions: c.offered, prompt: "asks-s " + c.action + "\n- item: x\n- step: s\n"}
+				s := session{id: newUUID(), dir: t.TempDir(), actions: c.offered, proposes: c.first, prompt: "asks-s " + c.action + "\n- item: x\n- step: s\n"}
 				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
 				if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) || (r.Call != nil) != (c.verdict == "") || r.Limit != nil {
 					t.Fatalf("%+v", r)
 				}
-				if r.Call != nil && (r.Call.Title != "Approve it" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
+				if r.Call != nil && (r.Call.Title != "Approve it" || r.Call.Only != "the account at the bank" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
 					t.Errorf("%+v", r.Call)
 				}
 				told := strings.Join(adapters[program].args(s), " ")
 				if program == "grok" {
 					told = read(t, w.sessionDir(s.id), "prompt.md")
 				}
-				if strings.Contains(told, actionSchema) != c.offered {
+				if strings.Contains(told, s.actionSchema()) != c.offered || strings.Contains(told, "it is a proposal") != c.first {
 					t.Errorf("offered %v, it is told %s", c.offered, told)
 				}
 			})
@@ -213,7 +215,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 			t.Errorf("%s is read as %+v", text, a)
 		}
 	}
-	for _, s := range []session{{actions: true}, {actions: true, branches: true}} {
+	for _, s := range []session{{actions: true}, {actions: true, branches: true}, {actions: true, proposes: true}} {
 		var schema struct {
 			Properties map[string]any
 			Required   []string

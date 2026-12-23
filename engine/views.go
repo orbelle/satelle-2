@@ -36,6 +36,7 @@ type Entry struct {
 	Asks  string    `json:",omitempty"`
 	Runs  []Working `json:",omitempty"`
 	Since time.Time `json:",omitzero"`
+	Call  *OpenCall `json:"-"`
 
 	Origin  Origin   `json:",omitzero"`
 	From    []string `json:",omitempty"`
@@ -102,6 +103,7 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		switch view.Kind {
 		case InActions, InStopped:
 			view.Entries = append(view.Entries, offers[view.Kind]...)
+			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return a.Call.after() - b.Call.after() })
 		case InBefore, InStart, InQueue, InWaiting:
 			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return back[b.ID] - back[a.ID] })
 		}
@@ -110,6 +112,13 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		}
 	}
 	return views
+}
+
+func (c *OpenCall) after() int {
+	if c != nil && c.Mark != "" {
+		return 0
+	}
+	return 1
 }
 
 func listed(of string) string {
@@ -160,6 +169,9 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered}
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
+	}
+	if it.Call != nil && it.Call.First && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
+		e.Call = it.Call
 	}
 	var asks []string
 	var began time.Time

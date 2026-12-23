@@ -256,10 +256,6 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
-	case c.Kind == ledger.KindAgent && act == "reply":
-		return fmt.Errorf("%s is refused: this is a session of %s, and only the operator answers an action", act, c.Name)
-	case c.Kind == ledger.KindAgent && act == "take-back":
-		return fmt.Errorf("%s is refused: this is a session of %s, and only the operator takes an answer back", act, c.Name)
 	}
 	return nil
 }

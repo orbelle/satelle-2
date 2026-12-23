@@ -122,7 +122,11 @@ func reviewing(open engine.OpenCall, events []ledger.Event, n int) (said []strin
 		if r.Note != "" {
 			text += "\nnote: " + r.Note
 		}
-		facts = append(facts, fact{"action that the operator dealt with", indented(text)})
+		who := "operator"
+		if r.Orchestrator {
+			who = "orchestrator"
+		}
+		facts = append(facts, fact{"action that the " + who + " dealt with", indented(text)})
 	}
 	return said, facts, nil
 }

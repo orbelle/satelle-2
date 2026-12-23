@@ -112,7 +112,7 @@ func TestAnOperatorTakesAnAnswerBackAndAnswersAgain(t *testing.T) {
 	}
 	env := w.env
 	w.env = append(slices.Clone(env), "CLAUDECODE=1")
-	w.refused("take-back is refused: this is a session of claude", "take-back", named[1])
+	w.refused("an answer is taken back by the operator, who is a person of this factory, and claude is not one", "take-back", named[1])
 	w.env = env
 	w.refused("satelle COMMAND", "take-back", "x")
 	if said := w.ok("take-back", named[1], "a", "wrong", "click"); !strings.Contains(said, "waits for the operator, action "+action+": Which part") {
@@ -137,7 +137,7 @@ func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) 
 	w := newWorld(t)
 	id := w.story("Part held", part("held", "2", "2"))
 	file, bad := filepath.Join(w.stage, "action.toml"), filepath.Join(w.stage, "bad.toml")
-	w.write(file, toCopy)
+	w.write(file, toCopy+"only = \"the account at the printer\"\n")
 	w.write(bad, "kind = \"do\"\ntitle = \"t\"\nreason = \"r\"\n")
 	env := w.env
 	for who, marks := range map[string][]string{"an agent's session": {"SATELLE_SESSION=x"}, "the script of a gate": {"SATELLE_ITEM=" + id, "SATELLE_GATE=unit"}, "a script that Satelle runs": {"SATELLE_ITEM=" + id}} {
@@ -151,12 +151,16 @@ func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) 
 		t.Fatalf("%d actions are in the ledger", n)
 	}
 	action := w.ok("ask", id, file)
-	w.refused("reply is refused: this is a session of claude", "reply", action, "done", "7")
+	w.refused("is answered by the operator", "reply", action, "done", "7")
 	w.env = env
 	said := w.ok("status")
-	want := "    it needs a hand\n    1. Copy it\n    2. Look at it\n    https://example.com/pull/7\n    to copy:\n    make one\n    make two\n    give back in the note: the number\n    satelle reply " + action + " done|cannot|back NOTE"
+	want := "    action " + action + ", do: Run the script\n    it needs a hand\n    proposed as what only you have: the account at the printer\n    1. Copy it\n    2. Look at it\n    https://example.com/pull/7\n    to copy:\n    make one\n    make two\n    give back in the note: the number\n    satelle reply " + action + " done|cannot|back NOTE"
 	if !strings.Contains(said, want) {
 		t.Errorf("status does not say\n%s\nbut\n%s", want, said)
+	}
+	log := w.ok("log", id)
+	if !strings.Contains(log, "asked do by ") || !strings.Contains(log, "it needs a hand; proposed as what only you have: the account at the printer") {
+		t.Errorf("the log says\n%s", log)
 	}
 	w.refused("asks for a value", "reply", action, "done")
 	w.refused("satelle COMMAND", "reply", "x", "done")
@@ -196,6 +200,7 @@ END
 kind = "do"
 title = "Open an account"
 reason = "only a person can sign"
+only = "the signature of the owner"
 steps = ["Sign the form"]
 value = "the number of the account"
 END
@@ -225,7 +230,9 @@ esac
 		return open
 	}
 	f.ok("reply", fmt.Sprint(reads("Which colour").ID), "2", "the calm one")
-	account := fmt.Sprint(reads("Open an account").ID)
+	form := reads("Open an account")
+	f.tells(f.ok("status"), ", do: Open an account\n", "\n    proposed as what only you have: the signature of the owner\n")
+	account := fmt.Sprint(form.ID)
 	f.refused("the number of the account", "reply", account, "done")
 	f.ok("reply", account, "done", "7731")
 	f.end(id)
@@ -233,19 +240,24 @@ esac
 		t.Errorf("the script was given %q", got)
 	}
 	var did []string
+	kept := ""
 	f.until("the server holds the ledger", func() bool {
 		server.mu.Lock()
 		defer server.mu.Unlock()
-		did = nil
+		did, kept = nil, ""
 		for _, e := range server.events["small"] {
 			if e.Subject == id && (e.Operation == "engine.asked" || e.Operation == "engine.replied") {
 				did = append(did, e.Operation+" "+e.Actor)
+				kept += e.Evidence
 			}
 		}
 		return len(did) == 4
 	})
 	if want := []string{"engine.asked satelle", "engine.replied " + u.Username, "engine.asked satelle", "engine.replied " + u.Username}; !slices.Equal(did, want) {
 		t.Errorf("the server holds %q", did)
+	}
+	if strings.Count(kept, `"Only":"the signature of the owner"`) != 1 {
+		t.Errorf("the server holds %s", kept)
 	}
 	f.stop()
 }
@@ -393,5 +405,67 @@ func TestTheOperatorIsGivenNoMoreActionsThanTheFactoryAllows(t *testing.T) {
 	}
 	w.ok("reply", actions[2], "done", "7")
 	w.at("done", ids[0], ids[2])
+	w.stop()
+}
+
+const orchestrated = "items = 1\n\n[actions]\nfirst = \"orchestrator\""
+
+func (w *world) contains(text string, want ...string) {
+	w.t.Helper()
+	for _, part := range want {
+		if !strings.Contains(text, part) {
+			w.t.Errorf("it does not say %q:\n%s", part, text)
+		}
+	}
+}
+
+func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	proposes := strings.Replace(asking, `"reason":"both cost money"`, `"reason":"both cost money","only":"the card of the owner"`, 1)
+	first := w.story("Part first", part("first", "2", "2")+"\n"+proposes)
+	w.serve()
+	answered := fmt.Sprint(w.action(first).ID)
+	w.contains(w.ok("status"), "\n    action "+answered+", decide, waits for the orchestrator: Which part\n", "\n    proposed as what only you have: the card of the owner\n",
+		"\n    satelle reply "+answered+" 1|2|none|back NOTE\n", "\n    satelle action pass "+answered+" WHAT-ONLY-THE-OPERATOR-HAS\n")
+	env := w.env
+	session := func(do func()) {
+		w.env = append(slices.Clone(env), "CLAUDECODE=1")
+		do()
+		w.env = env
+	}
+	session(func() {
+		w.refused("with its reason", "reply", answered, "2")
+		w.ok("reply", answered, "2", "the", "slow", "one", "is", "enough")
+	})
+	w.at("done", first)
+	w.refused("claude answered it first, with 2: the blue one", "reply", answered, "1")
+	if n := w.prompts("- item: "+first, "- step: plan", "- answer of the operator: 2: the blue one\n", "- note of the operator: the slow one is enough\n", "- answered by: the orchestrator, claude\n"); n != 1 {
+		t.Errorf("%d sessions were told the answer and who gave it", n)
+	}
+	if replied := w.entries(first, "replied"); len(replied) != 1 || replied[0].Actor != "claude" || !strings.Contains(string(replied[0].Evidence), "the slow one is enough") {
+		t.Errorf("the ledger holds %+v", replied)
+	}
+	w.logs(first, "asked decide, waits for the orchestrator by planner: Which part", "proposed as what only you have: the card of the owner", "replied "+answered+" 2", "the slow one is enough")
+
+	second, third := w.story("Part second", part("second", "2", "2")+"\n"+asking), w.story("Part third", part("third", "2", "2")+"\n"+proposes)
+	w.action(second)
+	passed := fmt.Sprint(w.action(third).ID)
+	session(func() {
+		w.refused("say in one line what only the operator has for it", "action", "pass", passed, "")
+		w.ok("action", "pass", passed, "the account at the bank")
+		w.refused("is only for the operator", "reply", passed, "2", "I know")
+	})
+	said, log := w.ok("status"), w.ok("log", third)
+	w.contains(said, "\n    action "+passed+", decide, only you: Which part\n", "\n    only you have: the account at the bank\n")
+	w.contains(log, "released "+passed+" decide, only you", "only you have: the account at the bank")
+	if s := w.status(); len(s.Actions) != 2 || s.Actions[0].Item != third || s.Actions[0].Mark != "the account at the bank" || !s.Actions[1].Unmarked || strings.Index(said, third) > strings.Index(said, second) {
+		t.Errorf("the marked action is not first: %+v\n%s", s.Actions, said)
+	}
+	if strings.Contains(said, "satelle action pass "+passed) || strings.Contains(said+log, "\x1b") {
+		t.Errorf("status and log say\n%q\n%q", said, log)
+	}
+	w.ok("reply", passed, "2")
+	w.at("done", third)
 	w.stop()
 }

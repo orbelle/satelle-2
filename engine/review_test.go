@@ -267,3 +267,50 @@ func TestTheAgentThatReviewsActionsIsNeededWhileAStepCanAsk(t *testing.T) {
 		t.Errorf("the step that applies the change needs %q", got)
 	}
 }
+
+func TestAReviewComesBeforeTheOrchestratorAndOnlyMarkedActionsTakeRoom(t *testing.T) {
+	t.Parallel()
+	for name, verdict := range map[string]Verdict{"passed": Passed, "failed": Failed, "cannot": Cannot} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, firstly(judging(startingAt(t, "code"), 1)))
+			w.create("sto_1", Created{})
+			w.asks("sto_1", toDo())
+			w.isFor("sto_1", ForReview)
+			w.refused(w.book.Reply(w.called("sto_1").ID, "done", "I know", orchestrator), "is reviewed")
+			w.refused(w.book.Release(w.called("sto_1").ID, "the account", orchestrator), "is reviewed")
+			w.judges("judge-do", verdict)
+			w.settle()
+			id := w.unmarked("sto_1")
+			if r := w.called("sto_1").Review; verdict != Passed && (r.Verdict != verdict || r.Reason != "it is "+name) || verdict == Passed && r.Verdict != "" {
+				t.Errorf("the review is kept as %+v", r)
+			}
+			w.must(w.book.Release(id, "the account", orchestrator))
+			w.isFor("sto_1", ForPerson)
+			w.replies("sto_1", "done", "")
+		})
+	}
+
+	w := newWorld(t, allowing(firstly(startingAt(t, "code")), 1))
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.create(id, Created{})
+		w.asks(id, toDo())
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.unmarked(id)
+	}
+	w.must(w.book.Release(w.called("sto_2").ID, "the account", orchestrator))
+	w.must(w.book.Release(w.called("sto_3").ID, "the key", orchestrator))
+	w.unmarked("sto_1")
+	w.opened("sto_1", "sto_2")
+	_, err := w.book.Apply(allowing(startingAt(t, "code"), 1), owner)
+	w.must(err)
+	w.create("sto_4", Created{})
+	w.asks("sto_4", toDo())
+	w.unmarked("sto_1")
+	w.opened("sto_1", "sto_2")
+	w.replies("sto_2", "done", "")
+	w.opened("sto_1", "sto_3")
+	w.replies("sto_3", "done", "")
+	w.opened("sto_1", "sto_4")
+}

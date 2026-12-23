@@ -461,6 +461,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	made.writes = a.Writes
 	made.actions = a.Kind == engine.KindAgent
 	made.raises = a.Raises
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
+	})
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 	}
@@ -526,6 +529,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		}
 		facts = append(facts, fact{"action that the operator was asked for", indented(asked)}, fact{"answer of the operator", indented(r.Says())},
 			fact{"note of the operator", indented(r.Note)})
+		if r.Orchestrator {
+			facts = append(facts, fact{"answered by", "the orchestrator, " + r.By})
+		}
 	}
 	if r := toldOf(s.item.Refused, a); r != nil {
 		refused, err := written(r.Call)

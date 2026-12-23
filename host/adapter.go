@@ -51,6 +51,7 @@ type session struct {
 	branches bool
 	actions  bool
 	raises   *engine.Raises
+	proposes bool
 }
 
 type answer struct {
@@ -132,6 +133,15 @@ const (
 	joinsSchema = `{"type":"array","description":"with the verdict passed: the IDs of open stories that already do what is asked, or left out","items":{"type":"string"}}`
 )
 
+const proposalSchema = `"only":{"type":"string","description":"left out unless nobody but the operator can deal with it: what only they have for it, in one line; it is a proposal"},`
+
+func (s session) actionSchema() string {
+	if !s.proposes {
+		return actionSchema
+	}
+	return strings.Replace(actionSchema, `"steps":`, proposalSchema+`"steps":`, 1)
+}
+
 func (s session) schema() string {
 	schema := s.verdictSchema()
 	if s.raises != nil {
@@ -140,7 +150,7 @@ func (s session) schema() string {
 	if !s.actions {
 		return schema
 	}
-	return strings.NewReplacer(`"reason":{"type":"string"}`, `"reason":{"type":"string"},"action":`+actionSchema, `"required":["verdict",`, `"required":[`).Replace(schema)
+	return strings.NewReplacer(`"reason":{"type":"string"}`, `"reason":{"type":"string"},"action":`+s.actionSchema(), `"required":["verdict",`, `"required":[`).Replace(schema)
 }
 
 func (s session) verdictSchema() string {
@@ -170,7 +180,7 @@ func (s session) inWords() string {
 	if !s.actions {
 		return words
 	} else {
-		return strings.TrimSuffix(words, "\n") + `; in place of "verdict" the object can hold "action", which fits this JSON schema: ` + actionSchema + "\n"
+		return strings.TrimSuffix(words, "\n") + `; in place of "verdict" the object can hold "action", which fits this JSON schema: ` + s.actionSchema() + "\n"
 	}
 }
 

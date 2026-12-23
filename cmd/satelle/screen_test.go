@@ -194,6 +194,33 @@ func TestTheLogNamesMachines(t *testing.T) {
 	}
 }
 
+func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
+	t.Parallel()
+	events := []ledger.Event{
+		{Sequence: 1, Operation: "engine.asked", Subject: "sto_a", Station: "code", Evidence: `{"First":true,"Call":{"Kind":"do","Title":"Ask only you","Reason":"it costs money","Only":"the card","By":"coder"}}`},
+		{Sequence: 2, Operation: "engine.released", Subject: "sto_a", Station: "code", Evidence: `{"ID":1,"Kind":"do","Only":"the account"}`},
+		{Sequence: 3, Operation: "engine.released", Subject: "sto_b", Station: "code", Evidence: `{"ID":9,"Reason":"it needs a key"}`},
+	}
+	said := func(colours bool) string {
+		var out bytes.Buffer
+		call{out: &out, colours: colours}.entries(entries(events), nil)
+		return out.String()
+	}
+	bare, coloured := said(false), said(true)
+	for _, want := range []string{"asked do, waits for the orchestrator by coder: Ask only you ", "it costs money; proposed as what only you have: the card\n", "released 1 do, only you ", "  only you have: the account\n", "released 9 "} {
+		if !strings.Contains(bare, want) {
+			t.Errorf("the log does not say %q:\n%s", want, bare)
+		}
+	}
+	marked := regexp.MustCompile(`\x1b\[35m([^\x1b]+)\x1b\[39m`).FindAllStringSubmatch(coloured, -1)
+	if len(marked) != 1 || marked[0][1] != "only you" || !strings.Contains(coloured, "released 1 do, "+marked[0][0]) {
+		t.Errorf("the coloured parts are %q in\n%q", marked, coloured)
+	}
+	if got := strings.NewReplacer(magenta, "", usual, "").Replace(coloured); got != bare {
+		t.Errorf("with colours the log is\n%s\nand without\n%s", got, bare)
+	}
+}
+
 func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	t.Parallel()
 	s := busy()
