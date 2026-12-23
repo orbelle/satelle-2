@@ -108,6 +108,9 @@ type call struct {
 }
 
 func main() {
+	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
+		os.Exit(host.Keep(os.Args[2:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
@@ -156,7 +159,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if name == "version" && slices.Equal(args, []string{host.Takes}) {
-		_, err := fmt.Fprintln(out, host.Form)
+		_, err := fmt.Fprintln(out, host.Before, host.Form)
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {

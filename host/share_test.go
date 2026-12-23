@@ -268,6 +268,58 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 	}
 }
 
+const leaves = "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hold
+
+const parks = "[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"parked\"\n"
+
+func (s *site) leaving() (fl *fleet, left map[string][]int) {
+	s.t.Helper()
+	fl = s.fleet(2, "", map[string]string{"small.toml": twoSteps + parks, "rules.toml": seen}, map[string]string{"hold": leaves, "look": "test -e made-$SATELLE_ITEM\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	left = map[string][]int{}
+	for i, id := range []string{"sto_1", "sto_2"} {
+		a.raise(id)
+		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+		if who := a.runs(id); who != fmt.Sprintf("host %d", i+1) {
+			s.t.Fatalf("%s is with %s", id, who)
+		}
+		left[id] = pidsIn(s.t, filepath.Join(fl.stage, "left-"+id+"-1"))
+	}
+	return fl, left
+}
+
+func TestAC2ALapsedLeaseEndsWhatTheStepStartedOnItsHost(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, left := s.leaving()
+	a, b := fl.hosts[0], fl.hosts[1]
+	b.cut.Store(true)
+	a.until("the lease has ended", func() bool {
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp() WHERE host = 2", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+		return len(a.did("sto_2", engine.OpLapsed)) == 1
+	})
+	b.cut.Store(false)
+	b.until("what the step started has ended", func() bool { return allDead(left["sto_2"]) })
+	if slices.ContainsFunc(left["sto_1"], dead) {
+		t.Error("AC6: a program of another step was ended")
+	}
+}
+
+func TestAC3AMoveEndsWhatTheStepStarted(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, left := s.leaving()
+	a := fl.hosts[0]
+	for _, id := range []string{"sto_2", "sto_1"} {
+		must(t, a.Book.Move(id, "parked", "", "it waits", ann))
+		a.until("what "+id+" started has ended", func() bool { return allDead(left[id]) })
+		if id == "sto_2" && slices.ContainsFunc(left["sto_1"], dead) {
+			t.Error("AC6: a program of another step was ended")
+		}
+	}
+}
+
 func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

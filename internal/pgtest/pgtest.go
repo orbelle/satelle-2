@@ -26,6 +26,8 @@ const Env = "SATELLE_TEST_POSTGRES_URL"
 // Image is the container image started when Env is unset.
 const Image = "postgres:17-alpine"
 
+const tied = `docker-entrypoint.sh "$@" & cat >/dev/null`
+
 const DataMount = "/var/lib/postgresql/data:size=1g"
 
 var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off"}
@@ -122,7 +124,8 @@ func Start(ctx context.Context) (string, func(), error) {
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
 		id, stop, err = Run(ctx, name, append([]string{"--rm", "--label", "satelle-test-postgres=1",
-			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image}, Settings...)...)
+			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port),
+			"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
 		if err == nil {
 			break
 		}

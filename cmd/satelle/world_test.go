@@ -111,7 +111,7 @@ branch = "main"
 			data, _ := os.ReadFile(file)
 			id, _, _ := strings.Cut(string(data), "\n")
 			if group, err := strconv.Atoi(id); err == nil && group > 1 {
-				syscall.Kill(-group, syscall.SIGKILL)
+				syscall.Kill(-group, syscall.SIGTERM)
 			}
 		}
 	})

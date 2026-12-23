@@ -92,7 +92,7 @@ func TestAC3UnreachablePublishedPortStopsWithTheReason(t *testing.T) {
 	script := fmt.Sprintf(`#!/bin/sh
 echo "$*" >> %[1]q/calls
 case "$1" in
-run) echo fakecontainer0123456789 ;;
+create) echo fakecontainer0123456789 ;;
 logs) printf 'PostgreSQL init process complete; ready for start up.\ndatabase system is ready to accept connections\n' >&2 ;;
 context) if [ "$2" = show ]; then echo fake-rootless; else echo unix:///fake/docker.sock; fi ;;
 esac

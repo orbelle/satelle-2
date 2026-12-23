@@ -177,6 +177,7 @@ say() {
 	exit
 }
 test -n "$item" || say ok
+echo $PPID >> STAGE/$item.step
 echo $$ >> STAGE/$item
 case $prompt in
 *"until it is opened"*)
@@ -196,7 +197,7 @@ say "it is done"
 if test "$1" = serve; then
 	at=FACTORY/.satelle/runtime/handed.json
 	cp "$at" STAGE/NAME.json
-	sed "s/\"ID\": $(cat STAGE/SECOND),/\"ID\": 268435456,/" STAGE/NAME.json > "$at"
+	sed "s/\"ID\": $(cat STAGE/SECOND.step),/\"ID\": 268435456,/" STAGE/NAME.json > "$at"
 fi
 exec REAL "$@"
 `
@@ -345,7 +346,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		}
 		for _, w := range handed.Work {
 			if !slices.Contains([]string{goes[name], lost[name], ends[name]}, w.Item) || w.Visit != 1 || w.Attempt != 1 || w.Process == nil ||
-				ran(t, stage, w.Item)[0] != strconv.Itoa(w.Process.ID) || w.Process.Output == "" || (w.Lease == nil) != (name == "prime") {
+				ran(t, stage, w.Item+".step")[0] != strconv.Itoa(w.Process.ID) || w.Process.Output == "" || (w.Lease == nil) != (name == "prime") {
 				t.Errorf("AC3: %s handed over %+v", name, w)
 			}
 		}

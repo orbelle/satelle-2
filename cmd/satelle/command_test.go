@@ -295,7 +295,7 @@ func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
 
 func TestAC5TheProgramSaysWhichHandoversItTakes(t *testing.T) {
 	t.Parallel()
-	for args, want := range map[string]string{"version --takes": "1\n", "version": "satelle dev dev\n"} {
+	for args, want := range map[string]string{"version --takes": "1 2\n", "version": "satelle dev dev\n"} {
 		out, err := exec.Command(program, strings.Fields(args)...).Output()
 		if err != nil || string(out) != want {
 			t.Errorf("%s says %q, %v", args, out, err)

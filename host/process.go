@@ -23,26 +23,29 @@ const (
 	ofAgent  = "agent"
 )
 
-const register = `(umask 077; exec > "$0.part"; echo $$; LC_ALL=C ps -o lstart= -p $$) && mv "$0.part" "$0" || exit 75; exec "$@"`
-
 func (f *Factory) registered(kind string) (file string, through []string, err error) {
 	if err := os.MkdirAll(f.runtime("running"), 0o700); err != nil {
 		return "", nil, err
 	}
-	file = f.runtime("running", kind+"-"+newUUID())
-	return file, []string{"/bin/sh", "-c", register, file}, nil
+	program, err := itself()
+	if err != nil {
+		return "", nil, err
+	}
+	file = f.runtime("running", kind+"-"+newUUID()+byKeeper)
+	return file, []string{program, Keeping, file}, nil
 }
 
 type group struct {
 	id    int
 	began string
+	kept  bool
 }
 
 func groupIn(file string) group {
 	data, _ := os.ReadFile(file)
 	id, began, _ := strings.Cut(string(data), "\n")
 	n, _ := strconv.Atoi(id)
-	return group{n, strings.TrimSpace(began)}
+	return group{n, strings.TrimSpace(began), isKept(file)}
 }
 
 func (g group) ours() (same, known bool) {
@@ -57,8 +60,15 @@ func (g group) ours() (same, known bool) {
 
 func (g group) alive() bool { return g.id > 1 && syscall.Kill(-g.id, 0) == nil }
 
+func (g group) signal() error {
+	if g.kept {
+		return syscall.Kill(-g.id, syscall.SIGTERM)
+	}
+	return syscall.Kill(-g.id, syscall.SIGKILL)
+}
+
 func (g group) kill() {
-	syscall.Kill(-g.id, syscall.SIGKILL)
+	g.signal()
 	for i := 0; i < 100 && g.alive(); i++ {
 		time.Sleep(10 * time.Millisecond)
 	}

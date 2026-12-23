@@ -14,7 +14,10 @@ const guard = `
 trap '' HUP INT TERM PIPE
 name=$1
 shift
-docker run -d --name "$name" "$@" </dev/null && echo started
+docker create -i --name "$name" "$@" </dev/null && docker start "$name" </dev/null >/dev/null && echo started && {
+	exec >/dev/null 2>&1
+	docker attach "$name"
+}
 exec >/dev/null 2>&1
 cat
 docker rm -f -v "$name"

@@ -314,7 +314,11 @@ satelle update
 - A `satelle serve` that runs sees that its program was replaced, by this
   command or any other way. Within seconds it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
-  go on, their results count, and free places are filled again.
+  go on, their results count, and free places are filled again. So does every
+  program that they started.
+- What a step started ends with the step: when its work has finished, when its
+  lease has lapsed, and when the story is moved away. On Linux that holds also
+  for a program in a session of its own; elsewhere only the process group ends.
 - A terminal screen that is open goes on as the new program within seconds, in
   the same terminal. When it cannot, it keeps working, and its last line says
   that a newer version is installed and how to go on with it. When `serve` on
@@ -330,7 +334,8 @@ satelle update
   | From | To | What happens |
   |---|---|---|
   | a release that has no `--takes` | any other | It starts nothing new, waits until what runs has ended, and then changes. |
-  | this release | one that names form 1 | The new program takes over what runs. |
+  | a release that names only form 1 | this release | The new program takes over what runs. |
+  | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
 - With several machines, each changes its program by itself, whether it is prime
@@ -445,7 +450,8 @@ go test -tags perf -count=1 -v ./engine
   `postgres:17-alpine` container. The container keeps its data in memory, on
   a tmpfs of at most 1 GB.
   A guard process in a session of its own removes the container when the run
-  ends, also when the run is killed with SIGKILL.
+  ends, also when the run is killed with SIGKILL. When the guard is killed too,
+  the container ends by itself.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`

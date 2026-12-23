@@ -17,6 +17,9 @@ var ann = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"ow
 const stage = "../cmd/satelle/testdata"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 3 && os.Args[1] == Keeping {
+		os.Exit(Keep(os.Args[2:]))
+	}
 	for name := range adapters {
 		for _, marker := range adapters[name].markers {
 			os.Unsetenv(marker)
