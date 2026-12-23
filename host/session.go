@@ -90,6 +90,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		if a.branch.Name != "" {
 			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
 		}
+		if s.raises != nil {
+			if r.Stories, err = f.answeredStories(a.stories, a.joins); err != nil && r.Verdict == engine.Passed {
+				r.Verdict, r.Reason = engine.Failed, err.Error()
+			}
+		}
 	}
 	if a.limited && a.verdict == "" && r.Call == nil {
 		now := time.Now()

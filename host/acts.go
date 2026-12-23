@@ -18,6 +18,8 @@ type Story struct {
 	Category   string
 	Tags       []string
 	Repository string
+	Source     string
+	SourceName string `toml:"source_name" json:"source_name"`
 }
 
 func (f *Factory) wording(ctx context.Context, file string) (c Config, s Story, err error) {
@@ -40,14 +42,14 @@ func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, e
 }
 
 func (s Story) judged(c Config) (engine.Created, error) {
-	if s.Title == "" {
-		return engine.Created{}, engine.Refusal("title is missing")
-	}
-	if _, ok := c.Repositories[s.Repository]; s.Repository != "" && !ok {
-		return engine.Created{}, engine.Refusal(fmt.Sprintf("repository %q is not in %s", s.Repository, configFile))
-	}
+	created := s.created()
+	return created, created.Fault(func(name string) bool { _, ok := c.Repositories[name]; return ok })
+}
+
+func (s Story) created() engine.Created {
 	v := s.veiled()
-	return engine.Created{Title: v.Title, Text: v.Text, Category: v.Category, Tags: v.Tags, Repository: v.Repository}, nil
+	return engine.Created{Title: v.Title, Text: v.Text, Category: v.Category, Tags: v.Tags, Repository: v.Repository,
+		Origin: engine.Origin{Source: v.Source, Name: v.SourceName}}
 }
 
 func (s Story) veiled() Story {
@@ -55,7 +57,8 @@ func (s Story) veiled() Story {
 	for _, tag := range s.Tags {
 		tags = append(tags, veil(tag))
 	}
-	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}
+	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository,
+		Source: veil(s.Source), SourceName: veil(s.SourceName)}
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {

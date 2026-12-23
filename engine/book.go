@@ -105,6 +105,13 @@ func (b *Book) on(id string, by Actor, build func(view) (entry, error)) error {
 }
 
 func (b *Book) record(by Actor, build func() (entry, error)) error {
+	return b.recordAll(by, func() ([]entry, error) {
+		n, err := build()
+		return []entry{n}, err
+	})
+}
+
+func (b *Book) recordAll(by Actor, build func() ([]entry, error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if by.Name == "" || !ledger.ValidKind(by.Kind) {
@@ -117,24 +124,33 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		if _, done := b.f.acts[by.Act]; by.Act != "" && done {
 			return ErrDone
 		}
-		n, err := build()
+		all, err := build()
 		if err != nil {
 			return err
 		}
-		evidence, err := json.Marshal(n.payload)
-		if err != nil {
-			return err
+		events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
+		for _, n := range all {
+			evidence, err := json.Marshal(n.payload)
+			if err != nil {
+				return err
+			}
+			events = ledger.Append(events, ledger.Event{At: at, Actor: by.Name, ActorKind: by.Kind,
+				Session: by.Act, Host: cmp.Or(by.Place, b.host), Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})
 		}
-		e := ledger.Append([]ledger.Event{b.f.head}, ledger.Event{At: b.now().UTC().Format(time.RFC3339Nano), Actor: by.Name, ActorKind: by.Kind,
-			Session: by.Act, Host: cmp.Or(by.Place, b.host), Operation: n.op, Subject: n.item, Station: n.step, Evidence: string(evidence)})[1]
-		err = b.store.Append([]ledger.Event{e})
+		events = events[1:]
+		err = b.store.Append(events)
 		if errors.Is(err, ErrMoved) {
 			continue
 		}
 		if err != nil {
 			return err
 		}
-		return b.f.follow(e)
+		for _, e := range events {
+			if err := b.f.follow(e); err != nil {
+				return err
+			}
+		}
+		return nil
 	}
 }
 
@@ -348,24 +364,26 @@ func (b *Book) stands(rule *Applies, id string) (string, error) {
 }
 
 func (b *Book) Create(id string, c Created, by Actor) error {
-	return b.record(by, func() (entry, error) {
-		set := b.f.applied.set(b.f.applied.Current)
-		n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
-			Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
-			Title: c.Title, Text: c.Text, Repository: c.Repository}
-		flow, ok := set.Workflows[n.Workflow]
-		if !ok {
-			return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
+	return b.record(by, func() (entry, error) { return b.raise(id, c, 0) })
+}
+
+func (b *Book) raise(id string, c Created, ahead int) (entry, error) {
+	set := b.f.applied.set(b.f.applied.Current)
+	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
+		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
+		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From}
+	flow, ok := set.Workflows[n.Workflow]
+	if !ok {
+		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
+	}
+	if flow.Place() == flow.Start {
+		note, err := deciding(b.f.applied, b.f.state, b.now()).room("no new story is taken", c.Category, c.Tags, ahead)
+		if err != nil {
+			return entry{}, err
 		}
-		if flow.Place() == flow.Start {
-			note, err := deciding(b.f.applied, b.f.state, b.now()).room("no new story is taken", c.Category, c.Tags)
-			if err != nil {
-				return entry{}, err
-			}
-			n.Reason = noted(c.Reason, note)
-		}
-		return b.create(id, flow.Start, n)
-	})
+		n.Reason = noted(c.Reason, note)
+	}
+	return b.create(id, flow.Start, n)
 }
 
 func (b *Book) create(id, step string, c Created) (entry, error) {
@@ -423,7 +441,7 @@ func (v view) reword(c Created) (entry, error) {
 	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
 		return entry{}, refuse("%s is on workflow %q and cannot be moved to workflow %q", it.ID, it.Workflow, to)
 	}
-	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Withdrawn: it.Request != nil}
+	n := Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Withdrawn: it.Request != nil, Origin: c.Origin}
 	if !v.letIn() {
 		return entry{OpReworded, it.ID, it.Step, n}, nil
 	}
@@ -452,7 +470,7 @@ func (v view) rehome(c Created) (entry, error) {
 		return entry{}, err
 	}
 	return entry{OpReworded, it.ID, flow.Start, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Reason: note,
-		Repository: c.Repository, Workflow: to, Version: it.Version}}, nil
+		Repository: c.Repository, Workflow: to, Version: it.Version, Origin: c.Origin}}, nil
 }
 
 func (b *Book) Revise(id string, r Revision, by Actor) error {
@@ -544,89 +562,107 @@ func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 }
 
 func (b *Book) Finish(r Result, by Actor) error {
-	return b.on(r.Item, by, func(v view) (entry, error) {
-		it, what := v.it, "the step's work"
-		if r.Gate != "" {
-			what = WorkOf(r.Gate)
+	return b.recordAll(by, func() ([]entry, error) {
+		v, err := b.view(r.Item)
+		if err != nil {
+			return nil, err
 		}
-		open, ok := it.Open[key(r.Gate, r.Part)]
-		switch {
-		case r.Visit != it.Visit:
-			return entry{}, refuse("the result is for an earlier stay at a step, and %s is now at %s", it.ID, it.Step)
-		case r.Revision != it.Revision.ID:
-			return entry{}, refuse("the result is for revision %s, and %s is now at %s", r.Revision, it.ID, it.Revision.ID)
-		case !ok:
-			return entry{}, refuse("%s of %s is not under way", what, it.ID)
-		case r.Attempt != open.Attempt:
-			return entry{}, refuse("attempt %d at %s was superseded by attempt %d", r.Attempt, what, open.Attempt)
-		case r.Call == nil && r.Verdict != Passed && r.Verdict != Failed && r.Verdict != Cannot:
-			return entry{}, refuse("%q is not a result", r.Verdict)
-		}
-		if open.Kind == KindPerson {
-			if !open.asks(by) {
-				return entry{}, refuse("%s is for the person %s to answer, and %s is not", what, open.Person, by.Name)
-			}
-		} else if by.Kind != ledger.KindSatelle {
-			return entry{}, refuse("%s cannot report the result of %s, which Satelle runs", by.Name, what)
-		}
-		if g := v.set.Gates[r.Gate]; open.Kind == KindCold && r.Verdict != Cannot {
-			switch {
-			case r.Session == "":
-				return entry{}, refuse("%s was judged by a session that is not named", what)
-			case slices.Contains(it.Sessions, r.Session):
-				return entry{}, refuse("%s was judged by session %s, which took part in the work", what, r.Session)
-			case g.OtherFamily && (r.Family == "" || slices.Contains(it.Families, r.Family)):
-				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
-			}
-		}
-		if r.Wording != nil && !it.IsTask() {
-			return entry{}, refuse("%s cannot be given a title by its script: only a task can", it.ID)
-		}
-		if r.Call != nil {
-			call, err := open.calls(r)
-			if err != nil {
-				return entry{}, err
-			}
-			r.Call, r.Back, r.Along, r.Branch, r.Verdict = call, nil, nil, nil, ""
-			if err := call.fault(); err == nil {
-				return entry{OpAsked, it.ID, it.Step, r}, nil
-			} else {
-				r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()
-			}
-		}
-		if r.Verdict != Passed {
-			r.Wording = nil
-		}
-		if open.Look != nil && r.Verdict != Cannot {
-			if err := v.answered(open.Look, r.Report); err != nil {
-				return entry{}, refuse("%s answered %q, and that does not count: %v; its reason was: %s", what, r.Answer, err, r.Reason)
-			}
-		}
-		if open.Backlog != nil && r.Verdict != Cannot && !slices.Contains(roomWords[r.Verdict], r.Answer) {
-			return entry{}, refuse("%s %s with the answer %q, and that does not count; its reason was: %s", what, r.Verdict, r.Answer, r.Reason)
-		}
-		if r.Verdict == Passed && r.Answer != "" && len(open.Words) != 0 && !slices.Contains(open.Words, r.Answer) {
-			return entry{}, refuse("%s passed with the answer %q, and that does not count: the answers are %s; its reason was: %s", what, r.Answer, strings.Join(open.Words, " and "), r.Reason)
-		}
-		if r.Verdict != Passed && len(r.Back) != 0 {
-			r.Back = nil
-			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
-		}
-		if r.Verdict != Passed && len(r.Along) != 0 {
-			r.Along = nil
-			r.Reason = strings.TrimPrefix(r.Reason+"; what it named to take along is ignored, because it did not pass", "; ")
-		}
-		for _, back := range r.Back {
-			if r.Gate != "" || !slices.ContainsFunc(it.Carries, func(c Carried) bool { return c.Item == back.Item }) {
-				return entry{}, refuse("%s cannot send back %s, which it does not carry", it.ID, back.Item)
-			}
-		}
-		r.Along = slices.Clone(r.Along)
-		for i, a := range r.Along {
-			r.Along[i].Refused = v.staysBehind(r, i, a.Item)
-		}
-		return entry{OpFinished, it.ID, it.Step, r}, nil
+		n, raised, err := b.finish(v, r, by)
+		return append([]entry{n}, raised...), err
 	})
+}
+
+func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err error) {
+	it, what := v.it, "the step's work"
+	if r.Gate != "" {
+		what = WorkOf(r.Gate)
+	}
+	open, ok := it.Open[key(r.Gate, r.Part)]
+	switch {
+	case r.Visit != it.Visit:
+		return entry{}, nil, refuse("the result is for an earlier stay at a step, and %s is now at %s", it.ID, it.Step)
+	case r.Revision != it.Revision.ID:
+		return entry{}, nil, refuse("the result is for revision %s, and %s is now at %s", r.Revision, it.ID, it.Revision.ID)
+	case !ok:
+		return entry{}, nil, refuse("%s of %s is not under way", what, it.ID)
+	case r.Attempt != open.Attempt:
+		return entry{}, nil, refuse("attempt %d at %s was superseded by attempt %d", r.Attempt, what, open.Attempt)
+	case r.Call == nil && r.Verdict != Passed && r.Verdict != Failed && r.Verdict != Cannot:
+		return entry{}, nil, refuse("%q is not a result", r.Verdict)
+	}
+	if open.Kind == KindPerson {
+		if !open.asks(by) {
+			return entry{}, nil, refuse("%s is for the person %s to answer, and %s is not", what, open.Person, by.Name)
+		}
+	} else if by.Kind != ledger.KindSatelle {
+		return entry{}, nil, refuse("%s cannot report the result of %s, which Satelle runs", by.Name, what)
+	}
+	if g := v.set.Gates[r.Gate]; open.Kind == KindCold && r.Verdict != Cannot {
+		switch {
+		case r.Session == "":
+			return entry{}, nil, refuse("%s was judged by a session that is not named", what)
+		case slices.Contains(it.Sessions, r.Session):
+			return entry{}, nil, refuse("%s was judged by session %s, which took part in the work", what, r.Session)
+		case g.OtherFamily && (r.Family == "" || slices.Contains(it.Families, r.Family)):
+			return entry{}, nil, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
+		}
+	}
+	if r.Wording != nil && !it.IsTask() {
+		return entry{}, nil, refuse("%s cannot be given a title by its script: only a task can", it.ID)
+	}
+	if r.Call != nil {
+		call, err := open.calls(r)
+		if err != nil {
+			return entry{}, nil, err
+		}
+		r.Call, r.Back, r.Along, r.Branch, r.Stories, r.Verdict = call, nil, nil, nil, nil, ""
+		if err := call.fault(); err == nil {
+			return entry{OpAsked, it.ID, it.Step, r}, nil, nil
+		} else {
+			r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()
+		}
+	}
+	if r.Verdict != Passed && r.Stories != nil {
+		r.Stories = nil
+		r.Reason = strings.TrimPrefix(r.Reason+"; the stories that it gave are ignored, because it did not pass", "; ")
+	}
+	if r.Stories != nil {
+		if raised, err = b.raises(v, r); err != nil {
+			r.Stories, r.Verdict, r.Reason = nil, Failed, err.Error()
+		}
+	}
+	if r.Verdict != Passed {
+		r.Wording = nil
+	}
+	if open.Look != nil && r.Verdict != Cannot {
+		if err := v.answered(open.Look, r.Report); err != nil {
+			return entry{}, nil, refuse("%s answered %q, and that does not count: %v; its reason was: %s", what, r.Answer, err, r.Reason)
+		}
+	}
+	if open.Backlog != nil && r.Verdict != Cannot && !slices.Contains(roomWords[r.Verdict], r.Answer) {
+		return entry{}, nil, refuse("%s %s with the answer %q, and that does not count; its reason was: %s", what, r.Verdict, r.Answer, r.Reason)
+	}
+	if r.Verdict == Passed && r.Answer != "" && len(open.Words) != 0 && !slices.Contains(open.Words, r.Answer) {
+		return entry{}, nil, refuse("%s passed with the answer %q, and that does not count: the answers are %s; its reason was: %s", what, r.Answer, strings.Join(open.Words, " and "), r.Reason)
+	}
+	if r.Verdict != Passed && len(r.Back) != 0 {
+		r.Back = nil
+		r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
+	}
+	if r.Verdict != Passed && len(r.Along) != 0 {
+		r.Along = nil
+		r.Reason = strings.TrimPrefix(r.Reason+"; what it named to take along is ignored, because it did not pass", "; ")
+	}
+	for _, back := range r.Back {
+		if r.Gate != "" || !slices.ContainsFunc(it.Carries, func(c Carried) bool { return c.Item == back.Item }) {
+			return entry{}, nil, refuse("%s cannot send back %s, which it does not carry", it.ID, back.Item)
+		}
+	}
+	r.Along = slices.Clone(r.Along)
+	for i, a := range r.Along {
+		r.Along[i].Refused = v.staysBehind(r, i, a.Item)
+	}
+	return entry{OpFinished, it.ID, it.Step, r}, raised, nil
 }
 
 func (v view) staysBehind(r Result, line int, id string) string {

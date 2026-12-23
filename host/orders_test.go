@@ -103,6 +103,13 @@ func TestAScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
 		if it, _ := a.item(id); it.Title != "two" {
 			t.Errorf("AC1: from %s the story is revised to %q", name, it.Title)
 		}
+		const said = "title = \"three\"\ncategory = \"note\"\nrepository = \"child\"\nsource = \"slack\"\nsource_name = \"#shop\"\n"
+		id, err = m.runNew("sto_of_"+m.Root, wordsIn(t, said))
+		must(t, err)
+		must(t, m.runRevise("sto_of_"+m.Root, id, two))
+		if it, _ := a.item(id); it.Title != "two" || it.Origin != (engine.Origin{Source: "slack", Name: "#shop"}) {
+			t.Errorf("from %s the revised story is %q and came from %+v", name, it.Title, it.Origin)
+		}
 	}
 }
 

@@ -50,6 +50,7 @@ type session struct {
 	answers  []string
 	branches bool
 	actions  bool
+	raises   *engine.Raises
 }
 
 type answer struct {
@@ -66,6 +67,8 @@ type answer struct {
 	ran     string
 	branch  engine.Chosen
 	action  json.RawMessage
+	stories json.RawMessage
+	joins   json.RawMessage
 	did     string
 }
 
@@ -84,6 +87,8 @@ func (a *answer) judged(raw json.RawMessage) {
 		Branch  string
 		Why     string `json:"branch_reason"`
 		Action  json.RawMessage
+		Stories json.RawMessage
+		Joins   json.RawMessage
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
@@ -95,6 +100,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
 		a.word, a.because = v.Answer, v.Because
+		a.stories, a.joins = v.Stories, v.Joins
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
 	}
 }
@@ -118,8 +124,19 @@ const actionSchema = `{"type":"object","description":"takes the place of the ver
 	`"follows":{"type":"string","description":"what follows from it"},"recommended":{"type":"boolean"}},"required":["title","follows"],"additionalProperties":false}}},` +
 	`"required":["kind","title","reason"],"additionalProperties":false}`
 
+const (
+	storiesSchema = `{"type":"array","description":"with the verdict passed: the new stories that this step raises, or left out",` +
+		`"items":{"type":"object","properties":{"title":{"type":"string","description":"one line that names the story"},"text":{"type":"string","description":"what it asks for, with its criteria"},` +
+		`"category":{"type":"string"},"tags":{"type":"array","items":{"type":"string"}},"repository":{"type":"string"},"source":{"type":"string"},"source_name":{"type":"string"}},` +
+		`"required":["title"],"additionalProperties":false}}`
+	joinsSchema = `{"type":"array","description":"with the verdict passed: the IDs of open stories that already do what is asked, or left out","items":{"type":"string"}}`
+)
+
 func (s session) schema() string {
 	schema := s.verdictSchema()
+	if s.raises != nil {
+		schema = strings.Replace(schema, `"reason":{"type":"string"}`, `"reason":{"type":"string"},"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
+	}
 	if !s.actions {
 		return schema
 	}
@@ -146,7 +163,11 @@ func (s session) verdictSchema() string {
 }
 
 func (s session) inWords() string {
-	if words := s.verdictWords(); !s.actions {
+	words := s.verdictWords()
+	if s.raises != nil {
+		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "stories", which fits this JSON schema: ` + storiesSchema + `, and "joins", which fits this one: ` + joinsSchema + "\n"
+	}
+	if !s.actions {
 		return words
 	} else {
 		return strings.TrimSuffix(words, "\n") + `; in place of "verdict" the object can hold "action", which fits this JSON schema: ` + actionSchema + "\n"

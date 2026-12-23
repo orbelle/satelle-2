@@ -36,6 +36,10 @@ type Entry struct {
 	Asks  string    `json:",omitempty"`
 	Runs  []Working `json:",omitempty"`
 	Since time.Time `json:",omitzero"`
+
+	Origin  Origin   `json:",omitzero"`
+	From    []string `json:",omitempty"`
+	Stories []Linked `json:",omitempty"`
 }
 
 type Working struct {

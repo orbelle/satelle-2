@@ -117,6 +117,18 @@ type Step struct {
 	Park       bool
 	For        string `json:",omitempty"`
 	Carried    string
+	Raises     *Raises  `json:",omitempty"`
+	Stories    *Awaited `json:",omitempty"`
+}
+
+type Raises struct {
+	Workflows []string
+	Most      int
+}
+
+type Awaited struct {
+	Done      []string
+	Cancelled string
 }
 
 type Hold struct {
@@ -376,6 +388,9 @@ func (w Workflow) reach(from, but string) map[string]bool {
 		reach(s.Fail)
 		if s.Hold != nil {
 			reach(s.Hold.To)
+		}
+		if s.Stories != nil {
+			reach(s.Stories.Cancelled)
 		}
 		if !s.End && !s.Park {
 			reach(cmp.Or(s.Stuck, w.Stuck))

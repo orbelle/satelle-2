@@ -94,6 +94,9 @@ func (s *Set) fits(w Workflow, ends, secrets []string) error {
 		if step.Hold != nil {
 			reach(step.Hold.To)
 		}
+		if step.Stories != nil {
+			reach(step.Stories.Cancelled)
+		}
 		if !step.End && !step.Park {
 			reach(cmp.Or(step.Stuck, w.Stuck))
 		}
