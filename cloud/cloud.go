@@ -173,6 +173,12 @@ func (h Host) Cannot() string {
 	return said.Cannot
 }
 
+func (h Host) Stopped() bool {
+	var said struct{ Stops bool }
+	json.Unmarshal(h.Offer, &said)
+	return said.Stops
+}
+
 func (h Host) Remote() string {
 	var said struct{ Remote string }
 	json.Unmarshal(h.Offer, &said)
@@ -284,6 +290,8 @@ func (h Host) can() (c can) {
 	}
 	return c
 }
+
+func (h Host) Full() string { return h.can().Full }
 
 func (h Host) Places() int {
 	if h.Gone || !h.Serves {

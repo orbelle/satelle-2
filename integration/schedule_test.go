@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"net/url"
 	"regexp"
 	"slices"
@@ -38,6 +39,22 @@ func (m *machine) lastRuns(name string) (items []string) {
 		}
 	}
 	return items
+}
+
+func (m *machine) shownAs() string {
+	m.w.t.Helper()
+	for _, h := range m.status().Joined.Hosts {
+		if h.This {
+			return fmt.Sprintf("machine-%d", h.ID)
+		}
+	}
+	m.w.t.Fatalf("%s is not among the machines", m.name)
+	return ""
+}
+
+func (m *machine) issue() string {
+	m.w.t.Helper()
+	return `<tr class="row" id="` + strings.Replace(m.shownAs(), "machine", "issue-away", 1) + `"`
 }
 
 func (r record) slots(schedule string) (made map[string]time.Time) {
@@ -99,11 +116,22 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	}
 	w.await("what was started by hand ends", func() bool { return killed.ended(by...) })
 	before := len(killed.log().slots("dust"))
+	one, two := killed.issue(), next.issue()
+	w.await("while both machines work Now says that of neither", func() bool {
+		body := w.open("/f/trial/")
+		return !strings.Contains(body, one) && !strings.Contains(body, two)
+	})
 
 	w.await("the server knows all", func() bool { return killed.status().Joined.Unsent == 0 })
 	w.kill(killed.serving)
 	testutil.KillUnder(t, killed.home)
 	w.await("the other machine is prime", func() bool { return next.status().prime() })
+	w.await("Now says that the first does not answer, and that the work goes on", func() bool {
+		body := w.open("/f/trial/")
+		_, row, found := strings.Cut(body, one)
+		row, _, _ = strings.Cut(row, "</tr>")
+		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
+	})
 	taken := len(next.log().slots("audit"))
 	w.await("the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 })
 	log := next.log()
@@ -124,5 +152,13 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		if n := log.times(id, "finished", "sweep"); n > 1 {
 			t.Errorf("the task %s was done %d times", id, n)
 		}
+	}
+	second := next.shownAs()
+	w.stop(next.serving)
+	w.await("the page Machines shows that the second is gone", func() bool {
+		return strings.Contains(w.opened("machines", second), "State gone")
+	})
+	if body := w.open("/f/trial/"); strings.Contains(body, two) || !strings.Contains(body, one) {
+		t.Errorf("once the second was stopped in order Now is\n%s", body)
 	}
 }

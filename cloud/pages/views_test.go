@@ -580,12 +580,32 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		}
 		w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
 		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]) + 1)
-		for _, l := range viewsOf(w.page(home)) {
+		asks := func(path string) int {
+			t.Helper()
 			s := w.source
 			s.listed, s.calls, s.asked, s.about, s.read = 0, 0, 0, 0, 0
-			w.page(l.href)
+			w.page(path)
 			if s.listed != 1 || s.calls != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
-				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the events, %d for the hosts and %d for the acts, and reads %d events", n, l.href, s.listed, s.calls, s.asked, s.about, s.read)
+				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the events, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.calls, s.asked, s.about, s.read)
+			}
+			return s.about
+		}
+		for _, l := range viewsOf(w.page(home)) {
+			asks(l.href)
+		}
+		calm := asks(home)
+		full, away := working(7, "attic"), working(9, "shed")
+		full.Offer, away.Gone = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool quill":"it is away"}`), true
+		full.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in"}}
+		w.source.hosts = append(w.source.hosts, full, away)
+		issues := issuesOf(w.page(home))
+		w.equal("the issues of Now", issues, "issue-lacks-7", "issue-busy-7", "issue-fails-scribe", "issue-away-9")
+		for _, path := range append([]string{home}, issues...) {
+			if path != home {
+				path = opens(home, path)
+			}
+			if got := asks(path); got != calm {
+				t.Errorf("with issues %s asks %d times for the acts, and without %d", path, got, calm)
 			}
 		}
 	}

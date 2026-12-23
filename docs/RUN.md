@@ -334,8 +334,9 @@ these that holds:
 7. A view for each queue.
 8. Waiting: the rest.
 
-Now shows Actions, Stopped and Running. A view with nothing in it is left out,
-except Now and Running. Machines starts with the applied commit, the limit of
+Now shows Actions, Stopped and Running, and above them the group Issues while a
+machine or an agent is in trouble. See "Issues on Now". A view with nothing in it
+is left out, except Now and Running. Machines starts with the applied commit, the limit of
 stories and the load of the groups. It also lists each schedule with its last
 run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
@@ -365,6 +366,23 @@ A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
+
+### Issues on Now
+
+Issues has a row for each machine that does not answer, cannot work, does not
+serve, lacks a program or a sign-in, or takes less work because it is too busy. It
+also has one for each agent that is at its limit or cannot be reached, with every
+machine where that is so. A row says what follows from it, as which fallback takes
+over, and since when or until when, where that is known. It opens to the whole
+reason, and links to the machine or the agent.
+
+A row in the colour of a fault stops work: no other machine or agent can do it. A
+row in the colour of waiting only slows it. The row goes at the next refresh once
+the trouble is over. An issue asks for no answer, and is not counted among what
+needs a person. A machine whose serve was stopped in order, or that was signed
+out, is no issue.
+
+### Raising a story
 
 A story is raised by an agent session, at the command line or by an AI client,
 and not on a page. It is changed on its own page.

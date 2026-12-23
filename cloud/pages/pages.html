@@ -56,7 +56,9 @@
 {{define "now"}}{{template "open" .}}{{template "find" .}}
 <h1>Now</h1>{{$page := .}}
 {{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
-{{end}}{{range .Content.Groups}}<section class="group"><h2><a href="{{.Href}}">{{.Label}} <span class="count">{{.Size}}</span></a></h2>
+{{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>
+{{template "list" .}}</section>
+{{end}}{{end}}{{range .Content.Groups}}<section class="group"><h2><a href="{{.Href}}">{{.Label}} <span class="count">{{.Size}}</span></a></h2>
 {{template "list" ($page.Entries .)}}</section>
 {{end}}{{template "close" .}}{{end}}
 

@@ -87,7 +87,7 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 	return true
 }
 
-func mark(seen Seen, all bool, now time.Time) string {
+func mark(seen Seen, all, less bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
@@ -96,6 +96,9 @@ func mark(seen Seen, all bool, now time.Time) string {
 		}
 		if h.Prime {
 			said = append(said, h.Waits())
+		}
+		if less {
+			said = append(said, h.Stopped(), h.TakesLess())
 		}
 		if all {
 			said = append(said, h.TakesLess())
@@ -127,7 +130,7 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	json.NewEncoder(w).Encode(struct {
 		Mark string               `json:"mark"`
 		Seen map[string]time.Time `json:"seen"`
-	}{mark(seen, r.URL.Query().Has("all"), time.Now()), at})
+	}{mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), time.Now()), at})
 }
 
 func (p page) opensMachine() bool {

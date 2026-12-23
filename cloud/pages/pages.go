@@ -273,11 +273,11 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, err := k.page(h, f, template, build, r, func(all bool) string {
+		body, tag, err := k.page(h, f, template, build, r, func(all, less bool) string {
 			if unseen != nil {
 				return ""
 			}
-			return mark(seen, all, time.Now())
+			return mark(seen, all, less, time.Now())
 		})
 		if err != nil {
 			h.site.Fault(w, r, err)
@@ -287,7 +287,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.Request, mark func(all bool) string) (body []byte, tag string, err error) {
+func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.Request, mark func(all, less bool) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
@@ -344,9 +344,12 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	if template == "act" && p.waits() {
 		p.Layout.Again = again
 	}
-	all := template == "machines" && p.opensMachine()
-	if p.Mark, p.Ask = mark(all), p.Base+"changes"; all {
+	all, less := template == "machines" && p.opensMachine(), template == "now"
+	switch p.Mark, p.Ask = mark(all, less), p.Base+"changes"; {
+	case all:
 		p.Ask += "?all=1"
+	case less:
+		p.Ask += "?less=1"
 	}
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {

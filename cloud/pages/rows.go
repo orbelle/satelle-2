@@ -272,15 +272,12 @@ func (p page) machine(h machine) []field {
 	for _, l := range h.Runs {
 		works = append(works, point{p.Story(l.Item), cmp.Or(l.Title, l.Item), l.Step})
 	}
-	version, load := []point{{Text: runs.Program}}, "not reported"
+	version := []point{{Text: runs.Program}}
 	if runs.Differs {
 		version = append(version, point{Text: "differs from the prime"})
 	}
 	if runs.Stays != "" {
 		version = append(version, point{Text: runs.Stays})
-	}
-	if l := h.Load(); l != nil {
-		load = l.Measured()
 	}
 	if len(works) == 0 {
 		works = []point{{Text: "nothing"}}
@@ -289,20 +286,30 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}...)
-	var less []point
-	for _, why := range append([]string{runs.Unread}, h.TakesLess()...) {
-		if why != "" {
-			less = append(less, point{Text: why})
-		}
-	}
-	if len(less) != 0 {
+	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: h.measured()}, {Label: "Works on", List: works}}...)
+	if less := h.less(); len(less) != 0 {
 		fields = append(fields, field{Label: "Takes less", List: less})
 	}
 	if h.HandedBack {
 		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
 	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
+}
+
+func (m machine) measured() string {
+	if l := m.Load(); l != nil {
+		return l.Measured()
+	}
+	return "not reported"
+}
+
+func (m machine) less() (all []point) {
+	for _, why := range append([]string{m.Program.Unread}, m.TakesLess()...) {
+		if why != "" {
+			all = append(all, point{Text: why})
+		}
+	}
+	return all
 }
 
 func (p page) Agents() table {
