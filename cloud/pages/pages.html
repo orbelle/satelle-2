@@ -35,6 +35,7 @@
 {{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Stands in">{{or .Fallback "nothing"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No agent is known yet.</p>{{end}}</section>
 <section class="panel"><h2>Load</h2>
+{{with .Status.Parallel}}<p class="meta">{{.}}</p>{{end}}
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>

@@ -97,6 +97,22 @@ func TestAC7TheDocumentsSayThatJoinSetsUpTheService(t *testing.T) {
 	}
 }
 
+func TestAC7TheSpecSaysHowLoadHistoryAndTheHardLimitWorkTogether(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md":      {"\n- A factory can set one hard limit of stories at work", "the smallest of the hard limit, what the load of the machines allows together, and what the history allows", "parked at the end of its step"},
+		"SUBSTRATE.md": {"\n### How many stories a factory runs\n", "Without it `7d`", "Without it 5", "Without it `parallel.limit`", "`cpu = 85`, `memory = 10`, `down = \"1m\"`"},
+		"RUN.md":       {"The same goes for the table `parallel`"},
+	} {
+		text := mustRead(t, filepath.Join(repoRoot(t), "docs", name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("AC7: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
 	t.Parallel()
 	raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "RUN.md"))

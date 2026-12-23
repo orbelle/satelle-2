@@ -3,11 +3,13 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -421,6 +423,64 @@ func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
 	want := Limits{CPU: 80, Memory: 10, Pressure: Pressure{1, 2, 3}, Down: engine.Duration(time.Minute), Up: engine.Duration(2 * time.Minute)}
 	if err != nil || *c.Machine.Load != want {
 		t.Errorf("%+v %v", c.Machine.Load, err)
+	}
+}
+
+func config(t *testing.T, text string) (Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, configFile), "name = \"trial\"\n"+text)
+	return configIn(dir)
+}
+
+func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
+	for text, want := range map[string]string{
+		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
+		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
+		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
+		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
+		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
+		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is missing",
+	} {
+		_, err := config(t, text)
+		holds(t, err, want)
+	}
+	day := engine.Duration(24 * time.Hour)
+	for text, want := range map[string]engine.Parallel{
+		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Waiting: 6},
+		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Waiting: 1},
+	} {
+		if c, err := config(t, text); err != nil || *c.Parallel != want {
+			t.Errorf("AC7: %+v %v", c.Parallel, err)
+		}
+	}
+}
+
+func TestAC2TheHardLimitStandsInForItems(t *testing.T) {
+	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+	for _, c := range []struct {
+		text  string
+		items int
+		load  *Limits
+	}{
+		{"[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 2\n[parallel]\nlimit = 6\n", 2, assumed},
+		{"[machine]\nitems = 9\n[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 9\n", 9, nil},
+		{"[machine.pressure]\ncpu = 30\n[parallel]\nlimit = 6\n", 6, nil},
+		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n[parallel]\nlimit = 6\n", 6, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
+	} {
+		got, err := config(t, c.text)
+		if err != nil || got.Machine.Items != c.items || !reflect.DeepEqual(got.Machine.Load, c.load) {
+			t.Errorf("AC2: %q gives %d items and %+v: %v", c.text, got.Machine.Items, got.Machine.Load, err)
+		}
+	}
+	unread := cloud.Measure{Name: cpuUse, Fault: "gone"}
+	if why := assumed.past(unread); why != "" {
+		t.Errorf("AC2: a measure that cannot be read counts against the default: %s", why)
+	}
+	if why := (Limits{CPU: 50}).past(unread); why == "" {
+		t.Error("AC2: a measure with a limit that is written and that cannot be read does not count")
 	}
 }
 

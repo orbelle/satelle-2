@@ -239,15 +239,16 @@ func (k *kept) workflow(it *engine.Item) engine.Workflow {
 }
 
 type status struct {
-	Applied string
-	Held    []engine.Held
-	Runs    []line
-	Waits   []line
-	Person  []line
-	Queues  []line
-	Early   []line
-	Load    []load
-	Intake  *engine.Intake
+	Applied  string
+	Held     []engine.Held
+	Runs     []line
+	Waits    []line
+	Person   []line
+	Queues   []line
+	Early    []line
+	Load     []load
+	Intake   *engine.Intake
+	Parallel string
 }
 
 func (s status) Needs() int {
@@ -300,6 +301,9 @@ type load struct {
 
 func (k *kept) summary(due []engine.Action) status {
 	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now())}
+	if pace := k.state.Pace; pace.Limit != 0 {
+		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
+	}
 	shown, held := map[string]bool{}, map[string]bool{}
 	for _, h := range s.Held {
 		held[h.ID] = true

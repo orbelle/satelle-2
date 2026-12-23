@@ -86,6 +86,7 @@ type State struct {
 	Items  map[string]*Item
 	Order  []string
 	Limits map[Account]Limit
+	Pace   Pace
 }
 
 type Account struct {
@@ -147,6 +148,10 @@ type Item struct {
 	Task    string
 	Ended   bool
 	Carries []Carried
+
+	Place  string
+	worked time.Duration
+	crowd  time.Duration
 }
 
 type Raised struct {
@@ -257,10 +262,12 @@ type folder struct {
 	state   State
 	head    ledger.Event
 	acts    map[string]bool
+	placed  map[string]*Item
+	at      time.Time
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}}, acts: map[string]bool{}, placed: map[string]*Item{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -272,9 +279,21 @@ func (f *folder) follow(e ledger.Event) error {
 		if it := f.state.Items[e.Subject]; err == nil && it != nil {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
+			} else {
+				f.places(it, e.Operation)
 			}
 		}
 		if err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if e.Operation == OpParallel {
+		if err := with(e, func(v Pace) { f.state.Pace = v }); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
+	if e.Operation == OpLeft {
+		if err := f.left(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -299,6 +318,7 @@ func (f *folder) fold(e ledger.Event) error {
 	if err != nil {
 		return err
 	}
+	f.elapses(at)
 	switch e.Operation {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
@@ -361,6 +381,7 @@ func (f *folder) fold(e ledger.Event) error {
 			delete(it.Waiting, k)
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at}
+			it.Place = cmp.Or(v.Worker, it.Place)
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
@@ -433,6 +454,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Stay = ""
 	it.Stayed = false
 	it.Counted = false
+	it.Place = ""
 }
 
 func (it *Item) judged(at time.Time) {

@@ -93,7 +93,7 @@ func (l Limits) fault() string {
 func (l Limits) past(m cloud.Measure) string {
 	limit := l.all()[m.Name]
 	switch {
-	case limit == 0:
+	case limit == 0 || m.Fault != "" && l.Assumed:
 		return ""
 	case m.Fault != "":
 		return fmt.Sprintf("%s has a limit and cannot be read (%s)", m.Name, m.Fault)

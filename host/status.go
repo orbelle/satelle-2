@@ -16,28 +16,42 @@ import (
 )
 
 type Status struct {
-	Name    string
-	Version string
-	Serves  string `json:",omitempty"`
-	Applied string
-	Newer   string `json:",omitempty"`
-	Serving bool
-	Change  *Change `json:",omitempty"`
-	Items   int
-	Held    []engine.Held `json:",omitempty"`
-	Runs    []Line
-	Places  []Line
-	Waits   []Line
-	Person  []Line
-	Queues  []Line
-	Load    []Load
-	Agents  []cloud.Agent
-	Machine *cloud.Load    `json:",omitempty"`
-	Intake  *engine.Intake `json:",omitempty"`
-	Joined  *Joined        `json:",omitempty"`
-	Service *Service       `json:",omitempty"`
-	Unread  string         `json:",omitempty"`
-	Lacks   []cloud.Lack   `json:",omitempty"`
+	Name     string
+	Version  string
+	Serves   string `json:",omitempty"`
+	Applied  string
+	Newer    string `json:",omitempty"`
+	Serving  bool
+	Change   *Change `json:",omitempty"`
+	Items    int
+	Held     []engine.Held `json:",omitempty"`
+	Runs     []Line
+	Places   []Line
+	Waits    []Line
+	Person   []Line
+	Queues   []Line
+	Load     []Load
+	Agents   []cloud.Agent
+	Machine  *cloud.Load    `json:",omitempty"`
+	Intake   *engine.Intake `json:",omitempty"`
+	Joined   *Joined        `json:",omitempty"`
+	Service  *Service       `json:",omitempty"`
+	Unread   string         `json:",omitempty"`
+	Lacks    []cloud.Lack   `json:",omitempty"`
+	Parallel *Parallel      `json:",omitempty"`
+}
+
+type Parallel struct {
+	Runs   int
+	Parked int
+	Number int
+	Limit  int
+	By     string
+	Reason string
+}
+
+func (p Parallel) String() string {
+	return engine.Pace{Number: p.Number, Limit: p.Limit, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
 }
 
 type Line struct {
@@ -156,6 +170,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.Intake = applied.Intake(state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
+		if c.Parallel != nil {
+			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
+			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
+		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
 	for _, a := range due {
@@ -219,6 +237,13 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return waits.Error(), false
 		}
 		a.Agent = who.Agent
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	if why := f.paced(c, a); why != "" {
+		return why, true
 	}
 	return f.room(ctx, a)
 }

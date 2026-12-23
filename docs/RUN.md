@@ -32,7 +32,7 @@ SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
 without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
-  and the table `machine`. What is not committed there is not taken.
+  and the tables `machine` and `parallel`. What is not committed there is not taken.
 - The name, repositories, people, secrets and server of the source are not
   taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
@@ -272,6 +272,7 @@ satelle update
   older one, nor to a build that is no release.
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
+  The same goes for the table `parallel`.
 - `satelle status` and the factory's page show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of

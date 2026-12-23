@@ -185,11 +185,14 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
-	if s.Items == 0 {
+	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
 	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
 	lines = append(append(lines, versions(s)...), newer)
+	if s.Parallel != nil {
+		lines = append(lines, s.Parallel.String())
+	}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())

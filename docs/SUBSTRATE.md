@@ -19,7 +19,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that has waited longest. |
+| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that has waited longest. |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -32,6 +32,10 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
+| `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
+| `parallel.history` | How far back the stories that ended count. Without it `7d`. |
+| `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
+| `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -61,6 +65,38 @@ pressure = { cpu = 40, io = 20 }
 down = "1m"
 up = "3m"
 ```
+
+### How many stories a factory runs
+
+```toml
+[parallel]
+limit = 6
+```
+
+With this table satelle works out how many items the factory works on at once. The number is the smallest of three:
+
+- The hard limit, `parallel.limit`. It is never exceeded, also when a machine joins, comes back or becomes prime.
+- The load: the numbers of all machines that serve, together. Each comes from the load of that whole machine, as above.
+  With neither `machine.load` nor `machine.pressure`, these limits apply: `cpu = 85`, `memory = 10`, `down = "1m"`,
+  `up = "3m"`. Of these, a measure that cannot be read does not count.
+- The history. For each story that ended within `parallel.history`, the ledger tells how long it was at work and how many
+  were at work with it. A number finishes as many stories an hour as it is itself, divided by the median time of its
+  stories. A story that ended without passing counts as one that took for ever. When a higher number finished no more
+  than a lower one, the history allows one less than the higher. It needs `parallel.least` stories at both, and it must
+  hold with any single story left out, so one more than that at both. When the stories that say so are too old, the number
+  rises again.
+
+An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
+answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
+example because a secret is missing, keeps its place for a minute, also when another machine becomes prime, and then gives
+it up: `satelle log` has that as `parallel.left`, with what is in the way. A task counts as one item.
+When the number falls, or the limit is lowered, what is at work goes on to the end of its step and is parked there.
+Parked stories go on before new ones start. Of the stories that have left the step at which they wait to start and are
+not at work, each one above `parallel.waiting` lowers the number for new ones by one; one new story can always start
+when nothing runs. Those that are set aside do not count.
+
+`satelle status` and the page of the factory show how many run and are parked, the number, the hard limit, and what decided
+the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
 
 ## agents.toml
 

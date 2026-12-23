@@ -213,17 +213,22 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Ends:  f.ends.Load,
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
-			f.waits.Store(a.Item, obstacle{why, len(full) != 0})
+			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
+				tell(err.Error())
+			}
 			return who, full
 		},
+		Keeps: f.keeps,
 		Goes:  f.goes,
 		Leave: func(jobs []engine.Action) bool { return s.leave(ctx, jobs) },
 		Tell:  tell,
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
-			if errors.As(err, &waits) {
-				f.waits.Store(a.Item, obstacle{why: waits.Error()})
+			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
+				if err := f.meets(a.Item, err.Error(), false); err != nil {
+					tell(err.Error())
+				}
 			}
 			return who, err
 		}, Runners: spreads}
@@ -264,7 +269,11 @@ func sessions(held map[string][]engine.Action, agent string) (n int) {
 }
 
 func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full bool) {
-	held := f.held()[f.me()]
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	held := f.busy(c)[f.me()]
 	busy := map[string][]engine.Action{}
 	maps.Copy(busy, held)
 	f.mu.Lock()
@@ -272,10 +281,6 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		busy[id] = held[id]
 	}
 	f.mu.Unlock()
-	c, err := f.Config(ctx)
-	if err != nil {
-		return err.Error(), false
-	}
 	why, full = f.crowded(ctx, a, busy, "this machine", f.number(c))
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
 		return why, false
