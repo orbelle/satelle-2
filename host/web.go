@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"errors"
+	"fmt"
 	"maps"
 	"slices"
 	"time"
@@ -83,6 +84,12 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.Book.Finish(asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason)), by)
 	case cloud.ActReply:
 		return f.Reply(a.For, a.Answer, a.Reason, by)
+	case cloud.ActTakeBack:
+		if !f.holds(a.About, a.For) {
+			return engine.Refusal(fmt.Sprintf("%s has no answer %d", a.About, a.For))
+		}
+		_, err := f.TakeBackAnswer(a.For, a.Reason, by)
+		return err
 	case cloud.ActStart:
 		_, err := f.Start(a.About, by)
 		return err

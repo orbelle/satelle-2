@@ -65,6 +65,7 @@ const (
 	ActMove     = "move"
 	ActAnswer   = "answer"
 	ActReply    = "reply"
+	ActTakeBack = "take-back"
 	ActStart    = "start"
 	ActNew      = "new"
 	ActChange   = "change"
@@ -510,6 +511,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
 	case ActReply:
 		return a.About != "" && a.For != 0 && a.Answer != ""
+	case ActTakeBack:
+		return a.About != "" && a.For != 0
 	case ActStart, ActUnhold:
 		return a.About != ""
 	case ActHold:

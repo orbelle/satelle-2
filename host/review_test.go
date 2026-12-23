@@ -64,6 +64,13 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 			must(t, err)
 			must(t, w.Reply(id, before[1], before[2], ann))
 		}
+		w.story("sto_5", "child")
+		id, err := w.Book.Ask("sto_5", engine.Call{Kind: "decide", Title: "Taken back", Reason: "it was a wrong click",
+			Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
+		must(t, err)
+		must(t, w.Reply(id, "1", "", ann))
+		_, err = w.TakeBackAnswer(w.Answered(id).Event, "", ann)
+		must(t, err)
 		w.reported("sto_1", engine.Report{Reason: "the plan needs a yes", Call: toDo})
 		review := w.nextOf("sto_1")
 		want := "Judge whether the plan answers the story.\n\n# a story\n\na text\n\n# Evidence\n\n- step plan ended with the action on revision " + at.ID + ": the plan needs a yes\n\n# Facts\n\n" +

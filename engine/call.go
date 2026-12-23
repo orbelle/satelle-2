@@ -68,6 +68,25 @@ type Replied struct {
 	By     string
 }
 
+type Given struct {
+	Event uint64
+	At    time.Time
+	Replied
+	Over   string
+	OverAt time.Time
+
+	call    *OpenCall
+	replied *Replied
+	refused *Replied
+	work    *Outcome
+}
+
+type takenBack struct {
+	ID     uint64
+	Reply  uint64
+	Reason string `json:",omitempty"`
+}
+
 type reply struct {
 	ID     uint64
 	Answer string
@@ -226,8 +245,8 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 	return b.record(by, func() (entry, error) {
-		if _, named := b.f.applied.Person(by.Name); !named || by.Kind != ledger.KindPerson {
-			return entry{}, refuse("an action is answered by the operator, who is a person of this factory, and %s is not one", by.Name)
+		if err := b.f.operator("an action is answered", by); err != nil {
+			return entry{}, err
 		}
 		it, err := b.f.calls(action, ForPerson)
 		if err != nil {
@@ -243,6 +262,70 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 		}
 		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
 	})
+}
+
+func (f *folder) operator(what string, by Actor) error {
+	if _, named := f.applied.Person(by.Name); !named || by.Kind != ledger.KindPerson {
+		return refuse("%s by the operator, who is a person of this factory, and %s is not one", what, by.Name)
+	}
+	return nil
+}
+
+func (b *Book) TakeBack(answer uint64, reason string, by Actor) (item string, err error) {
+	err = b.record(by, func() (entry, error) {
+		if err := b.f.operator("an answer is taken back", by); err != nil {
+			return entry{}, err
+		}
+		for _, it := range b.f.state.Items {
+			i := it.given(answer)
+			if i < 0 {
+				continue
+			}
+			g := it.Given[i]
+			if g.Over != "" {
+				return entry{}, refuse("answer %d cannot be taken back: %s at %s", answer, g.Over, g.OverAt.UTC().Format(time.RFC3339))
+			}
+			item = it.ID
+			return entry{OpTakenBack, it.ID, it.Step, takenBack{g.ID, answer, reason}}, nil
+		}
+		return entry{}, refuse("there is no answer %d", answer)
+	})
+	return item, err
+}
+
+func (it *Item) given(answer uint64) int {
+	return slices.IndexFunc(it.Given, func(g Given) bool { return g.Event == answer })
+}
+
+func (it *Item) changesLast(change func(*Given)) {
+	if len(it.Given) == 0 {
+		return
+	}
+	it.Given = slices.Clone(it.Given)
+	change(&it.Given[len(it.Given)-1])
+}
+
+func (it *Item) settlesAnswer(what string, at time.Time) {
+	it.changesLast(func(g *Given) {
+		if g.Over == "" {
+			g.Over, g.OverAt = what, at
+		}
+	})
+}
+
+func (it *Item) dropsWork() { it.changesLast(func(g *Given) { g.work = nil }) }
+
+func (it *Item) takenBack(e ledger.Event, at time.Time, answer uint64) error {
+	i := it.given(answer)
+	if i < 0 || it.Given[i].Over != "" {
+		return fmt.Errorf("%s has no answer %d that can be taken back", it.ID, answer)
+	}
+	g := it.Given[i]
+	it.resume(at)
+	it.again(e.Sequence, at)
+	it.Call, it.Replied, it.Refused, it.Work = g.call, g.replied, g.refused, g.work
+	it.settlesAnswer(e.Actor+" took it back", at)
+	return nil
 }
 
 func (f *folder) calls(action uint64, of string) (*Item, error) {
@@ -286,18 +369,27 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 }
 
 func Dealt(events []ledger.Event, n int) (dealt []Replied, err error) {
-	asked := map[uint64]Call{}
+	var said []uint64
+	asked, back := map[uint64]Call{}, map[uint64]bool{}
 	for _, e := range events {
 		switch e.Operation {
 		case OpAsked:
 			err = with(e, func(v Result) { asked[e.Sequence] = *v.Call })
 		case OpReplied:
 			err = with(e, func(v reply) {
+				said = append(said, e.Sequence)
 				dealt = append(dealt, Replied{Call: asked[v.ID], ID: v.ID, Step: e.Station, Answer: v.Answer, Note: v.Note, By: e.Actor})
 			})
+		case OpTakenBack:
+			err = with(e, func(v takenBack) { back[v.Reply] = true })
 		}
 		if err != nil {
 			return nil, err
+		}
+	}
+	for i, answer := range slices.Backward(said) {
+		if back[answer] {
+			dealt = slices.Delete(dealt, i, i+1)
 		}
 	}
 	slices.Reverse(dealt)
@@ -314,6 +406,7 @@ func (open Attempt) calls(r Result) (*Call, error) {
 }
 
 func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
+	it.settlesAnswer(fmt.Sprintf("action %d was asked", e.Sequence), at)
 	if v.Attempt != 0 {
 		f.finished(it, e.Sequence, at, v)
 		it.Work = nil
@@ -386,7 +479,9 @@ func (it *Item) again(seq uint64, at time.Time) {
 }
 
 func (it *Item) replied(e ledger.Event, at time.Time, v reply) {
-	it.Replied = &Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor}
+	said := Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor}
+	it.Given = append(slices.Clone(it.Given), Given{Event: e.Sequence, At: at, Replied: said, call: it.Call, replied: it.Replied, refused: it.Refused, work: it.Work})
+	it.Replied = &said
 	it.Refused = nil
 	it.again(e.Sequence, at)
 }

@@ -24,7 +24,7 @@ func toDecide() *Call {
 const redOne = "[[options]]\ntitle = \"red\"\nfollows = \"dear\"\n"
 
 func manned(set *Set) *Set {
-	set.People = map[string][]string{owner.Name: owner.Roles}
+	set.People = map[string][]string{owner.Name: owner.Roles, bystander.Name: nil}
 	return set
 }
 

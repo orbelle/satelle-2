@@ -86,11 +86,49 @@ func TestAnAgentAsksAndGoesOnWithTheAnswerOfTheOperator(t *testing.T) {
 		t.Errorf("the ledger holds %s and %+v by %s", asked[0].Evidence, did, replied[0].Actor)
 	}
 	log := w.ok("log", id)
-	for _, want := range []string{"asked decide by planner: Which part", fmt.Sprintf("replied %d 2", open.ID), "take the slow one"} {
+	for _, want := range []string{"asked decide by planner: Which part", fmt.Sprintf("replied %d 2: the blue one (Which part)", open.ID), "take the slow one"} {
 		if !strings.Contains(log, want) {
 			t.Errorf("the log does not say %q:\n%s", want, log)
 		}
 	}
+	w.stop()
+}
+
+func TestAnOperatorTakesAnAnswerBackAndAnswersAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part asked", part("asked", "2", "2"))
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, "kind = \"decide\"\ntitle = \"Which part\"\nreason = \"both cost money\"\n[[options]]\ntitle = \"the red one\"\nfollows = \"it is dear\"\n[[options]]\ntitle = \"the blue one\"\nfollows = \"it is slow\"\nrecommended = true\n")
+	action := w.ok("ask", id, file)
+	before := w.action(id)
+	said := w.ok("reply", action, "1")
+	named := regexp.MustCompile(`satelle take-back (\d+)`).FindStringSubmatch(said)
+	if named == nil || !strings.Contains(said, "Which part: 1: the red one") {
+		t.Fatalf("reply says %q", said)
+	}
+	if len(w.status().Actions) != 0 {
+		t.Error("the answered action is still listed")
+	}
+	env := w.env
+	w.env = append(slices.Clone(env), "CLAUDECODE=1")
+	w.refused("take-back is refused: this is a session of claude", "take-back", named[1])
+	w.env = env
+	w.refused("satelle COMMAND", "take-back", "x")
+	if said := w.ok("take-back", named[1], "a", "wrong", "click"); !strings.Contains(said, "waits for the operator, action "+action+": Which part") {
+		t.Errorf("take-back says %q", said)
+	}
+	if after := w.action(id); after.ID != before.ID || after.Title != before.Title {
+		t.Errorf("status lists %+v, and before %+v", after, before)
+	}
+	second := regexp.MustCompile(`satelle take-back (\d+)`).FindStringSubmatch(w.ok("reply", action, "2"))
+	w.serve()
+	w.at("done", id)
+	w.refused("answer "+second[1]+" cannot be taken back: gate story-shape began at 2", "take-back", second[1])
+	if n := w.prompts("- item: "+id, "- answer of the operator: 1: the red one\n"); n != 0 {
+		t.Errorf("%d sessions were told the answer that was taken back", n)
+	}
+	w.logs(id, "replied "+action+" 1: the red one (Which part)", "taken-back "+action+" 1: the red one (Which part)", "a wrong click", "replied "+action+" 2: the blue one (Which part)")
 	w.stop()
 }
 

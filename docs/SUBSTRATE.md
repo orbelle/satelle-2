@@ -1142,8 +1142,8 @@ follows = "Cheaper, and one more account to look after."
   wrong. With one option it is no decision, and the work goes on with that option.
 - The answer reaches the script in `SATELLE_ASKED`, `SATELLE_REPLY` and `SATELLE_REPLY_NOTE`, and an agent among its
   facts. It is given at each run of the step until the item leaves the step because it passed, also when a gate sent
-  the item back. Only the last answer is given. One that was given at a step without work, such as a parked one, goes
-  along to the step that the item moves to.
+  the item back. Only the last answer is given, and none that was taken back. One that was given at a step
+  without work, such as a parked one, goes along to the step that the item moves to.
 
 ### A review of an action
 

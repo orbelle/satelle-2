@@ -422,7 +422,30 @@ func (c call) reply(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	return f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor)
+	if err := f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor); err != nil {
+		return err
+	}
+	given := f.Answered(action)
+	c.say("answered %s: %s", given.Call.Title, given.Says())
+	c.say("satelle take-back %d takes it back, until work on the item goes on", given.Event)
+	return nil
+}
+
+func (c call) takeBack(f *host.Factory) error {
+	answer, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "take-back")
+	if err != nil {
+		return err
+	}
+	item, err := f.TakeBackAnswer(answer, strings.Join(c.args[1:], " "), by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s %s", item, f.Awaits(item))
+	return nil
 }
 
 func (c call) actionPass(f *host.Factory) error {

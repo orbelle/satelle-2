@@ -857,15 +857,41 @@ type words struct {
 	name, to, verdict string
 }
 
-func wordsOf(e entry, known []cloud.Host) words {
+func answersIn(list []entry) map[uint64]engine.Replied {
+	asked, answers := map[uint64]engine.Call{}, map[uint64]engine.Replied{}
+	for _, e := range list {
+		var said struct{ Call engine.Call }
+		if e.Did == "asked" && json.Unmarshal(e.Evidence, &said) == nil {
+			asked[e.Sequence] = said.Call
+		}
+	}
+	for _, e := range list {
+		var said engine.Replied
+		if e.Did == "replied" && json.Unmarshal(e.Evidence, &said) == nil {
+			said.Call = asked[said.ID]
+			answers[e.Sequence] = said
+		}
+	}
+	return answers
+}
+
+func answerOf(r engine.Replied) string {
+	said := fmt.Sprintf("%d %s", r.ID, r.Says())
+	if r.Call.Title != "" {
+		said += " (" + r.Call.Title + ")"
+	}
+	return said
+}
+
+func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) words {
 	at, _ := time.Parse(time.RFC3339Nano, e.At)
 	var said struct {
 		Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
 		Set                                                                         struct{ Source string }
 		Brought                                                                     engine.Brought
 		Call                                                                        engine.Call
-		ID                                                                          uint64
-		Answer, Note                                                                string
+		ID, Reply                                                                   uint64
+		Note                                                                        string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -895,8 +921,14 @@ func wordsOf(e entry, known []cloud.Host) words {
 		what = append(what, said.Call.Kind, "by", said.Call.By+":", said.Call.Title)
 		said.Reason = said.Call.Reason
 	case "replied":
-		what = append(what, fmt.Sprint(said.ID), said.Answer)
+		what = append(what, answerOf(answers[e.Sequence]))
 		said.Reason = said.Note
+	case "taken-back":
+		if r, ok := answers[said.Reply]; ok {
+			what = append(what, answerOf(r))
+		} else {
+			what = append(what, "answer", fmt.Sprint(said.Reply))
+		}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
 	}
@@ -924,9 +956,10 @@ func (w words) happened(e entry) string {
 
 func (c call) entries(list []entry, known []cloud.Host) {
 	known = named(list, known)
+	answers := answersIn(list)
 	var rows [][]string
 	for _, e := range list {
-		said := wordsOf(e, known)
+		said := wordsOf(e, known, answers)
 		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.Actor, said.item, e.Step, said.did, said.reason})
 	}
 	c.table(rows)

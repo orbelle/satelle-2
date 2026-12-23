@@ -38,6 +38,7 @@ const (
 	OpUnpaused  = "engine.unpaused"
 	OpAsked     = "engine.asked"
 	OpReplied   = "engine.replied"
+	OpTakenBack = "engine.taken-back"
 	OpReleased  = "engine.released"
 	OpWithdrawn = "engine.withdrawn"
 )
@@ -200,6 +201,7 @@ type Item struct {
 	Call    *OpenCall
 	Replied *Replied
 	Refused *Replied
+	Given   []Given
 	Rested  time.Duration
 	Trial   *Trial
 	Run     *Run
@@ -554,6 +556,7 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
 			it.Prior, it.Last, it.Past, it.Failures, it.Above = "", Action{}, false, map[string]int{}, nil
+			it.settlesAnswer(it.ID+" was sent to "+e.Station, at)
 			it.enter(e.Station, e.Sequence, at)
 		})
 	case OpRevised:
@@ -588,6 +591,12 @@ func (f *folder) fold(e ledger.Event) error {
 			return with(e, func(v ruling) { it.refused(e, at, v.Reason) })
 		}
 		return with(e, func(v reply) { it.replied(e, at, v) })
+	case OpTakenBack:
+		var v takenBack
+		if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil {
+			return err
+		}
+		return it.takenBack(e, at, v.Reply)
 	}
 	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
@@ -622,6 +631,9 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			delete(it.Waiting, k)
 			it.bound = it.bound || flow.begins(it, v)
+			if v.Works() {
+				it.settlesAnswer(WorkOf(v.Gate)+" began", at)
+			}
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
 			it.Place = cmp.Or(v.Worker, it.Place)
@@ -674,8 +686,13 @@ func (f *folder) fold(e ledger.Event) error {
 				return
 			}
 			it.Ended, it.Entered = true, at
+			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
+			if v.To != v.Step {
+				it.settlesAnswer(it.ID+" was adopted at "+v.To, at)
+			}
+			it.dropsWork()
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
@@ -717,7 +734,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	homeless := false
 	for _, c := range v.Carries {
 		if story := f.state.Items[c.Item]; story != nil {
-			story.carriedBy(it)
+			story.carriedBy(it, at)
 			homes = include(homes, story.Repository)
 			homeless = homeless || story.Repository == ""
 			branch := ""
@@ -737,7 +754,10 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	}
 }
 
-func (it *Item) carriedBy(task *Item) { it.Task, it.Queued = task.ID, nil }
+func (it *Item) carriedBy(task *Item, at time.Time) {
+	it.Task, it.Queued = task.ID, nil
+	it.settlesAnswer(task.ID+" took it along", at)
+}
 
 func (it *Item) carried() Carried {
 	return Carried{it.ID, Revision{ID: it.Revision.ID, Change: it.Revision.Change}}
@@ -932,6 +952,7 @@ func include(list []string, name string) []string {
 func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	k := key(v.Gate, v.Part)
 	open := it.Open[k]
+	it.settlesAnswer(WorkOf(v.Gate)+" had its result", at)
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
 	}
@@ -987,7 +1008,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	for _, a := range v.Along {
 		if story := f.state.Items[a.Item]; story != nil && a.Refused == "" {
 			it.Carries = append(slices.Clone(it.Carries), story.carried())
-			story.carriedBy(it)
+			story.carriedBy(it, at)
 		}
 	}
 }
@@ -1104,6 +1125,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	}
 	above := it.above(was, v.Cause, at)
 	it.takesAlong(was, v)
+	it.settlesAnswer(it.ID+" moved to "+v.To, at)
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
