@@ -1,0 +1,270 @@
+package engine
+
+import (
+	"bytes"
+	"cmp"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/pelletier/go-toml/v2"
+
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	CallDo     = "do"
+	CallDecide = "decide"
+
+	ReplyDone   = "done"
+	ReplyCannot = "cannot"
+	ReplyNone   = "none"
+	ReplyBack   = "back"
+)
+
+type Call struct {
+	Kind    string   `toml:"kind"`
+	Title   string   `toml:"title"`
+	Reason  string   `toml:"reason"`
+	Steps   []string `toml:"steps,omitempty" json:",omitempty"`
+	Links   []string `toml:"links,omitempty" json:",omitempty"`
+	Command string   `toml:"command,omitempty,multiline" json:",omitempty"`
+	Value   string   `toml:"value,omitempty" json:",omitempty"`
+	Options []Option `toml:"options,omitempty" json:",omitempty"`
+	By      string   `toml:"-" json:",omitempty"`
+}
+
+type Option struct {
+	Title       string `toml:"title"`
+	Follows     string `toml:"follows"`
+	Recommended bool   `toml:"recommended,omitempty" json:",omitempty"`
+}
+
+type OpenCall struct {
+	Call
+	ID   uint64
+	At   time.Time
+	Step string
+}
+
+type Replied struct {
+	Call   Call
+	ID     uint64
+	Step   string
+	Answer string
+	Note   string
+	By     string
+}
+
+type reply struct {
+	ID     uint64
+	Answer string
+	Note   string `json:",omitempty"`
+}
+
+func ReadCall(data []byte) (*Call, error) {
+	var c Call
+	err := toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(&c)
+	var strict *toml.StrictMissingError
+	if errors.As(err, &strict) {
+		err = fmt.Errorf("unknown key %s", strings.Join(strict.Errors[0].Key(), "."))
+	}
+	return read(c, err)
+}
+
+func CallOf(data []byte) (*Call, error) {
+	var c Call
+	d := json.NewDecoder(bytes.NewReader(data))
+	d.DisallowUnknownFields()
+	err := d.Decode(&c)
+	if err == nil && c.By != "" {
+		err = errors.New("unknown key by")
+	}
+	return read(c, err)
+}
+
+func read(c Call, err error) (*Call, error) {
+	if err != nil {
+		return nil, fmt.Errorf("the action cannot be read: %w", err)
+	}
+	return &c, nil
+}
+
+func (c Call) TOML() (string, error) {
+	text, err := toml.Marshal(c)
+	return string(text), err
+}
+
+func (c Call) Changed(change func(string) string) *Call {
+	each := func(texts []string) []string {
+		texts = slices.Clone(texts)
+		for i := range texts {
+			texts[i] = change(texts[i])
+		}
+		return texts
+	}
+	c.Kind, c.Title, c.Reason, c.Command, c.Value = change(c.Kind), change(c.Title), change(c.Reason), change(c.Command), change(c.Value)
+	c.Steps, c.Links, c.Options = each(c.Steps), each(c.Links), slices.Clone(c.Options)
+	for i, o := range c.Options {
+		c.Options[i].Title, c.Options[i].Follows = change(o.Title), change(o.Follows)
+	}
+	return &c
+}
+
+func (c Call) fault() error {
+	blank := func(text string) bool { return strings.TrimSpace(text) == "" }
+	wrong := func(format string, args ...any) error {
+		return refuse("the action does not fit: "+format, args...)
+	}
+	switch {
+	case c.Kind != CallDo && c.Kind != CallDecide:
+		return wrong("its kind is %q, and not %s or %s", c.Kind, CallDo, CallDecide)
+	case blank(c.Title):
+		return wrong("it has no title")
+	case blank(c.Reason):
+		return wrong("it has no reason")
+	case c.Kind == CallDo && (len(c.Steps) == 0 || slices.ContainsFunc(c.Steps, blank)):
+		return wrong("a %s has steps, and none of them is empty", CallDo)
+	case c.Kind == CallDo && len(c.Options) != 0:
+		return wrong("a %s has no options", CallDo)
+	case c.Kind == CallDo:
+		return nil
+	case len(c.Steps)+len(c.Links) != 0 || c.Command != "" || c.Value != "":
+		return wrong("a %s has no steps, links, command or value", CallDecide)
+	case len(c.Options) == 0:
+		return wrong("a %s has two options or more, and this has none", CallDecide)
+	}
+	recommended := 0
+	for i, o := range c.Options {
+		if blank(o.Title) || blank(o.Follows) {
+			return wrong("option %d does not have both a title and what follows from it", i+1)
+		}
+		if o.Recommended {
+			recommended++
+		}
+	}
+	switch {
+	case len(c.Options) == 1:
+		return wrong("with one option this is no decision, and the work goes on with that option: %s", c.Options[0].Title)
+	case recommended != 1:
+		return wrong("exactly one option is recommended, and here %d are", recommended)
+	}
+	return nil
+}
+
+func (c Call) Answers() (answers []string) {
+	if c.Kind == CallDo {
+		return []string{ReplyDone, ReplyCannot, ReplyBack}
+	}
+	for i := range c.Options {
+		answers = append(answers, strconv.Itoa(i+1))
+	}
+	return append(answers, ReplyNone, ReplyBack)
+}
+
+func (r Replied) Says() string {
+	if n, err := strconv.Atoi(r.Answer); err == nil && n > 0 && n <= len(r.Call.Options) {
+		return r.Answer + ": " + r.Call.Options[n-1].Title
+	}
+	return r.Answer
+}
+
+func (c OpenCall) awaits() string {
+	return fmt.Sprintf("waits for the operator, action %d: %s", c.ID, c.Title)
+}
+
+func EndsWork(e ledger.Event) bool {
+	if e.Operation != OpAsked {
+		return e.Operation == OpFinished
+	}
+	var r Result
+	return json.Unmarshal([]byte(e.Evidence), &r) == nil && r.Attempt != 0
+}
+
+func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
+	err = b.on(id, by, func(v view) (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("an action is added by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		if open := v.it.Call; open != nil {
+			return entry{}, refuse("%s has an open action already, %d: %s", id, open.ID, open.Title)
+		}
+		if err := c.fault(); err != nil {
+			return entry{}, err
+		}
+		c.By = by.Name
+		action = b.f.head.Sequence + 1
+		return entry{OpAsked, id, v.it.Step, Result{Visit: v.it.Visit, Revision: v.it.Revision.ID, Report: Report{Call: &c}}}, nil
+	})
+	return action, err
+}
+
+func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
+	return b.record(by, func() (entry, error) {
+		if _, named := b.f.applied.Person(by.Name); !named || by.Kind != ledger.KindPerson {
+			return entry{}, refuse("an action is answered by the operator, who is a person of this factory, and %s is not one", by.Name)
+		}
+		i := slices.IndexFunc(b.f.state.Order, func(id string) bool {
+			open := b.f.state.Items[id].Call
+			return open != nil && open.ID == action
+		})
+		if i < 0 {
+			return entry{}, refuse("there is no open action %d", action)
+		}
+		it := b.f.state.Items[b.f.state.Order[i]]
+		switch blank := strings.TrimSpace(note) == ""; {
+		case !slices.Contains(it.Call.Answers(), answer):
+			return entry{}, refuse("%q does not answer action %d: the answers are %s", answer, action, strings.Join(it.Call.Answers(), ", "))
+		case answer == ReplyBack && blank:
+			return entry{}, refuse("an action is sent back with a note that says what is asked")
+		case answer == ReplyDone && it.Call.Value != "" && blank:
+			return entry{}, refuse("action %d asks for a value, %s, and the note holds it", action, it.Call.Value)
+		}
+		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
+	})
+}
+
+func (open Attempt) calls(r Result) (*Call, error) {
+	if r.Gate != "" || open.Kind != KindAgent && open.Kind != KindCommand {
+		return nil, refuse("only the agent or the script of a step ends its work with an action")
+	}
+	c := *r.Call
+	c.By = cmp.Or(open.Agent, open.Command)
+	return &c, nil
+}
+
+func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
+	if v.Attempt != 0 {
+		f.finished(it, e.Sequence, at, v)
+		it.Work = nil
+	} else {
+		it.tally(at, f.applied.set(it.Version).Workflows[it.Workflow].asks(it))
+		f.leave(it, at)
+		it.resume(at)
+		it.Open = map[string]Attempt{}
+	}
+	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step}
+}
+
+func (it *Item) replied(e ledger.Event, at time.Time, v reply) {
+	it.Replied = &Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor}
+	request, requested, asked := it.Request, it.Requested, it.Asked
+	it.enter(it.Step, e.Sequence, at)
+	it.Request, it.Requested, it.Asked = request, requested, asked
+}
+
+func (it *Item) takesAlong(was Step, v Action) {
+	switch r := it.Replied; {
+	case r == nil || r.Step != v.Step:
+	case !was.works() || v.Cause == CauseSkip:
+		along := *r
+		along.Step = v.To
+		it.Replied = &along
+	case v.Cause == CausePass:
+		it.Replied = nil
+	}
+}

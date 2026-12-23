@@ -95,7 +95,7 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
-- `satelle answer` is for what `satelle status` lists as needing a person, and
+- `satelle answer` is for a gate or a step that `satelle status` lists as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
 
 ## Try a commit before it is applied
@@ -278,6 +278,37 @@ stories and the load of the groups. The search looks through all views, and each
 category and tag under them opens it. A story is raised by an agent session, at
 the command line or by an AI client, and not on a page. It is changed on its own
 page.
+
+## Actions for the operator
+
+An item can need something that no agent can do, or a decision. `satelle status` then lists an action under "actions
+for the operator", with its ID, item, kind and title, and all that is needed to deal with it.
+
+```sh
+satelle reply 412 done
+satelle reply 412 done "the account is 7731"
+satelle reply 412 cannot "I have no access"
+satelle reply 415 2 "the cheaper one"
+satelle reply 415 none "neither, use what is there"
+satelle reply 415 back "what does the second one cost?"
+satelle ask sto_1 action.toml
+```
+
+- The item stays at its step while its action is open, and takes no place on a machine. The time does not use up the
+  limit of the step.
+- Each answer closes the action, and the step runs again with the action, the answer and the note. `back` does so too:
+  the step answers the question, with a new action if it still needs one.
+- `back` needs a note, and so does `done` when the action names a value to give back.
+- Only a person under `people` in `satelle.toml` replies, and no session of an agent does.
+- The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
+  the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
+  [The files of a factory](SUBSTRATE.md).
+- A move of the item takes its open action away, and so does the wish for one that gates judge first.
+- The ledger keeps the action, who asked, who answered, the answer and the note. So a note never holds a secret: say
+  where it is kept instead.
+
+Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
+program refuses a ledger with a record that it does not know.
 
 ## Finish what holds the most back
 

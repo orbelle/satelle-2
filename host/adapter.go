@@ -48,6 +48,7 @@ type session struct {
 	trusted  []string
 	answers  []string
 	branches bool
+	actions  bool
 }
 
 type answer struct {
@@ -63,6 +64,7 @@ type answer struct {
 	because []string
 	ran     string
 	branch  engine.Chosen
+	action  json.RawMessage
 }
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
@@ -79,8 +81,15 @@ func (a *answer) judged(raw json.RawMessage) {
 		Because []string
 		Branch  string
 		Why     string `json:"branch_reason"`
+		Action  json.RawMessage
 	}
-	if json.Unmarshal(raw, &v) == nil && slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
+	if json.Unmarshal(raw, &v) != nil {
+		return
+	}
+	if string(v.Action) != "null" {
+		a.action = v.Action
+	}
+	if slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
 		a.word, a.because = v.Answer, v.Because
@@ -97,7 +106,23 @@ const (
 
 const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
 
+const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do or to decide, before the step runs again with the answer",` +
+	`"properties":{"kind":{"type":"string","enum":["do","decide"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it"},` +
+	`"steps":{"type":"array","items":{"type":"string"},"description":"for do: at least one"},"links":{"type":"array","items":{"type":"string"},"description":"for do, or left out"},` +
+	`"command":{"type":"string","description":"for do, or left out: what to copy and run"},"value":{"type":"string","description":"for do, or left out: the name of the value to give back"},` +
+	`"options":{"type":"array","description":"for decide: at least two, and exactly one is recommended","items":{"type":"object","properties":{"title":{"type":"string"},` +
+	`"follows":{"type":"string","description":"what follows from it"},"recommended":{"type":"boolean"}},"required":["title","follows"],"additionalProperties":false}}},` +
+	`"required":["kind","title","reason"],"additionalProperties":false}`
+
 func (s session) schema() string {
+	schema := s.verdictSchema()
+	if !s.actions {
+		return schema
+	}
+	return strings.NewReplacer(`"reason":{"type":"string"}`, `"reason":{"type":"string"},"action":`+actionSchema, `"required":["verdict",`, `"required":[`).Replace(schema)
+}
+
+func (s session) verdictSchema() string {
 	if s.branches {
 		return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"branch":{"type":"string","description":"`+branchOf+
 			`"},"branch_reason":{"type":"string","description":"`+branchReasonOf+`"}}`,
@@ -113,6 +138,14 @@ func (s session) schema() string {
 }
 
 func (s session) inWords() string {
+	if words := s.verdictWords(); !s.actions {
+		return words
+	} else {
+		return strings.TrimSuffix(words, "\n") + `; in place of "verdict" the object can hold "action", which fits this JSON schema: ` + actionSchema + "\n"
+	}
+}
+
+func (s session) verdictWords() string {
 	if s.branches {
 		return strings.Replace(verdictInWords, `"why"}`, `"why", "branch": "`+branchOf+`", "branch_reason": "`+branchReasonOf+`"}`, 1)
 	}

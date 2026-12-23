@@ -179,6 +179,8 @@ func (v view) next() []Action {
 		return nil
 	case it.Paused != nil:
 		return v.paused()
+	case it.Call != nil:
+		return v.wait("%s", it.Call.awaits())
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -303,7 +305,7 @@ func outwaited(agent string, limit Duration) string {
 }
 
 func (v view) timed() bool {
-	if v.it.Ended || v.it.Paused != nil {
+	if v.it.Ended || v.it.Paused != nil || v.it.Call != nil {
 		return false
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != ""

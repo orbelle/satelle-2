@@ -109,6 +109,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
 	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
+	if r.Call != nil {
+		r.Call = r.Call.Changed(veil)
+	}
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
@@ -210,6 +213,11 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE_TAGS=" + strings.Join(s.item.Tags, " "),
 		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
 	}
+	replied, err := f.replied(s.item, a)
+	if err != nil {
+		return s, err
+	}
+	s.env = append(s.env, replied...)
 	if s.hasCommits() {
 		if s.item.Branch != nil {
 			if _, err := s.tip(ctx); err != nil {
@@ -224,6 +232,31 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 			"SATELLE_BASE_COMMIT="+s.commit(ctx, base), "SATELLE_BRANCH="+s.branch())
 	}
 	return s, nil
+}
+
+func repliedTo(it engine.Item, a engine.Action) *engine.Replied {
+	if r := it.Replied; r != nil && a.Gate == "" && r.Step == a.Step {
+		return r
+	}
+	return nil
+}
+
+func (f *Factory) replied(it engine.Item, a engine.Action) ([]string, error) {
+	file := ""
+	r := repliedTo(it, a)
+	if r == nil {
+		r = &engine.Replied{}
+	} else {
+		text, err := r.Call.TOML()
+		if err != nil {
+			return nil, err
+		}
+		file = f.runtime("stories", it.ID+".action.toml")
+		if err := writeFile(file, veil(text)); err != nil {
+			return nil, err
+		}
+	}
+	return []string{"SATELLE_ASKED=" + file, "SATELLE_REPLY=" + r.Answer, "SATELLE_REPLY_NOTE=" + veil(r.Note)}, nil
 }
 
 func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done func(), barred bool, err error) {
@@ -402,6 +435,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	made.dir = s.dir
 	made.config = s.config
 	made.writes = a.Writes
+	made.actions = a.Kind == engine.KindAgent
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 	}
@@ -437,6 +471,14 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	}
 	if made.branches = s.offers(a); made.branches {
 		facts = append(facts, s.choice(a)...)
+	}
+	if r := repliedTo(s.item, a); r != nil {
+		asked, err := r.Call.TOML()
+		if err != nil {
+			return s, agent, made, err
+		}
+		facts = append(facts, fact{"action that the operator was asked for", indented(asked)}, fact{"answer of the operator", indented(r.Says())},
+			fact{"note of the operator", indented(r.Note)})
 	}
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
@@ -524,7 +566,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	var agent Agent
-	var made session
+	made := session{actions: true}
 	var env []string
 	var s setting
 	var err error
@@ -569,8 +611,8 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 		undone = "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
 	}
 	if undone != "" {
-		if r.Verdict == engine.Passed {
-			r.Verdict = engine.Failed
+		if r.Verdict == engine.Passed || r.Call != nil {
+			r.Verdict, r.Call = engine.Failed, nil
 			r.Reason = undone
 		} else {
 			r.Reason += "; " + undone

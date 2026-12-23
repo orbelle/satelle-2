@@ -91,6 +91,22 @@ func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Act
 	return fmt.Errorf("%s asks nobody about %s now", id, gate)
 }
 
+func (f *Factory) Ask(id, file string, by engine.Actor) (uint64, error) {
+	data, err := os.ReadFile(file)
+	if err != nil {
+		return 0, err
+	}
+	call, err := engine.ReadCall([]byte(veil(string(data))))
+	if err != nil {
+		return 0, fmt.Errorf("%s: %w", filepath.Base(file), err)
+	}
+	return f.Book.Ask(id, *call, by)
+}
+
+func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) error {
+	return f.Book.Reply(action, answer, veil(note), by)
+}
+
 func verdict(yes bool) engine.Verdict {
 	if yes {
 		return engine.Passed
@@ -196,6 +212,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
+	case c.Kind == ledger.KindAgent && act == "reply":
+		return fmt.Errorf("%s is refused: this is a session of %s, and only the operator answers an action", act, c.Name)
 	}
 	return nil
 }

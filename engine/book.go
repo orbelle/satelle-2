@@ -553,7 +553,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 			return entry{}, refuse("%s of %s is not under way", what, it.ID)
 		case r.Attempt != open.Attempt:
 			return entry{}, refuse("attempt %d at %s was superseded by attempt %d", r.Attempt, what, open.Attempt)
-		case r.Verdict != Passed && r.Verdict != Failed && r.Verdict != Cannot:
+		case r.Call == nil && r.Verdict != Passed && r.Verdict != Failed && r.Verdict != Cannot:
 			return entry{}, refuse("%q is not a result", r.Verdict)
 		}
 		if open.Kind == KindPerson {
@@ -571,6 +571,18 @@ func (b *Book) Finish(r Result, by Actor) error {
 				return entry{}, refuse("%s was judged by session %s, which took part in the work", what, r.Session)
 			case g.OtherFamily && (r.Family == "" || slices.Contains(it.Families, r.Family)):
 				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
+			}
+		}
+		if r.Call != nil {
+			call, err := open.calls(r)
+			if err != nil {
+				return entry{}, err
+			}
+			r.Call, r.Back, r.Branch, r.Verdict, r.Reason = call, nil, nil, "", ""
+			if err := call.fault(); err == nil {
+				return entry{OpAsked, it.ID, it.Step, r}, nil
+			} else {
+				r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()
 			}
 		}
 		if open.Look != nil && r.Verdict != Cannot {

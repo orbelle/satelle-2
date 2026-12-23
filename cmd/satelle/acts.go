@@ -400,6 +400,31 @@ func (c call) answer(f *host.Factory) error {
 	return f.Answer(c.args[0], c.args[1], c.args[2] == "yes", strings.Join(c.args[3:], " "), by.Actor)
 }
 
+func (c call) ask(f *host.Factory) error {
+	by, err := c.change(f, "ask")
+	if err != nil {
+		return err
+	}
+	action, err := f.Ask(c.args[0], c.args[1], by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%d", action)
+	return nil
+}
+
+func (c call) reply(f *host.Factory) error {
+	action, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "reply")
+	if err != nil {
+		return err
+	}
+	return f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor)
+}
+
 func (c call) start(f *host.Factory) error {
 	by, err := c.change(f, "start")
 	if err != nil {

@@ -288,7 +288,7 @@ func (f *Factory) drains() (items []string) {
 	if j, err := f.joined(); !may && j != nil && err == nil {
 		events, _ := f.store.Read(j.Sent)
 		for _, e := range events {
-			if e.Operation == engine.OpFinished {
+			if engine.EndsWork(e) {
 				add(e.Subject)
 			}
 		}

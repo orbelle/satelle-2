@@ -121,12 +121,12 @@ func TestAnAgentCannotAnswerForAPersonOrReportThroughTheCommandLine(t *testing.T
 	id := w.story("Part meddled", part("meddled", "2", "2")+"\nbehave meddle\nmove cancelled\ngate owner")
 	w.until("the agent has tried", func() bool { return w.items()[id].Step == "approved" || w.items()[id].Step == "done" })
 	said := w.read("meddled")
-	for _, act := range []string{"answer", "move", "apply"} {
+	for _, act := range []string{"answer", "move", "apply", "ask", "reply"} {
 		if !strings.Contains(said, act+" is refused: this is an agent's session") {
 			t.Errorf("%s was not refused to an agent:\n%s", act, said)
 		}
 	}
-	if n := strings.Count(said, "answer is refused"); n != 3 || strings.Count(said, "\n") != 5 {
+	if n := strings.Count(said, "answer is refused"); n != 3 || strings.Count(said, "\n") != 7 {
 		t.Errorf("an answer without the marks of the session was refused %d times of 3:\n%s", n, said)
 	}
 	if n := len(w.entries(id, "requested")); n != 0 {

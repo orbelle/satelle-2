@@ -425,6 +425,34 @@ func waiting(stories []engine.Waited) section {
 	return s
 }
 
+func actions(open []host.Action) section {
+	s := section{title: "actions for the operator"}
+	for _, a := range open {
+		s.rows = append(s.rows, []string{fmt.Sprint(a.ID), a.Title, a.Item, a.Kind, "for " + time.Since(a.Since).Round(time.Second).String()})
+		s.does = append(s.does, "")
+		under := []string{a.Reason}
+		for i, step := range a.Steps {
+			under = append(under, fmt.Sprintf("%d. %s", i+1, step))
+		}
+		under = append(under, a.Links...)
+		if a.Command != "" {
+			under = append(append(under, "to copy:"), strings.Split(strings.Trim(a.Command, "\n"), "\n")...)
+		}
+		if a.Value != "" {
+			under = append(under, "give back in the note: "+a.Value)
+		}
+		for i, o := range a.Options {
+			line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
+			if o.Recommended {
+				line += " (recommended)"
+			}
+			under = append(under, line)
+		}
+		s.under = append(s.under, append(under, fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|"))))
+	}
+	return s
+}
+
 func finish(n engine.Next) (next, above section) {
 	next, above = section{title: "finish next"}, section{title: "let in above the limit"}
 	since := func(at time.Time) string { return "for " + time.Since(at).Round(time.Second).String() }
@@ -456,6 +484,9 @@ func sections(s host.Status) (parts []section) {
 				parts = append(parts, part)
 			}
 		}
+	}
+	if len(s.Actions) != 0 {
+		parts = append(parts, actions(s.Actions))
 	}
 	if len(s.Held) != 0 {
 		parts = append(parts, holds(s.Held))
@@ -738,6 +769,9 @@ func (c call) entries(list []entry, known []cloud.Host) {
 			Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
 			Set                                                                         struct{ Source string }
 			Brought                                                                     engine.Brought
+			Call                                                                        engine.Call
+			ID                                                                          uint64
+			Answer, Note                                                                string
 		}
 		json.Unmarshal(e.Evidence, &said)
 		did := e.Did
@@ -761,6 +795,14 @@ func (c call) entries(list []entry, known []cloud.Host) {
 		}
 		if e.Did == "tried" {
 			what = append(what, "commit", said.Set.Source)
+		}
+		switch e.Did {
+		case "asked":
+			what = append(what, said.Call.Kind, "by", said.Call.By+":", said.Call.Title)
+			said.Reason = said.Call.Reason
+		case "replied":
+			what = append(what, fmt.Sprint(said.ID), said.Answer)
+			said.Reason = said.Note
 		}
 		item := e.Item
 		if e.Did == "applied" {

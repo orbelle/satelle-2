@@ -433,7 +433,7 @@ func (f *Factory) elsewhere(p place, at string) (bool, error) {
 	}
 	workers := map[int]string{}
 	for _, e := range events {
-		if e.Subject != p.id || e.Operation != engine.OpStarted && e.Operation != engine.OpFinished {
+		if e.Subject != p.id || e.Operation != engine.OpStarted && !engine.EndsWork(e) {
 			continue
 		}
 		var said struct {

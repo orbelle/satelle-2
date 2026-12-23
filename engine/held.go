@@ -35,6 +35,8 @@ func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	switch {
 	case it.Paused != nil:
 		return Aside{ForHold, it.Paused.At, true}, true
+	case it.Call != nil:
+		return Aside{For: ForPerson, Since: it.Call.At}, true
 	case step.For != "":
 		return Aside{For: step.For, Since: it.Entered}, true
 	}
@@ -88,6 +90,8 @@ func (v view) awaits() (what string, asks bool) {
 		return "", false
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
+	case v.it.Call != nil:
+		return v.it.Call.awaits(), true
 	case v.queues():
 		return "waits for " + v.roomFor(), false
 	case v.it.Request != nil:

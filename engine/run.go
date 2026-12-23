@@ -31,6 +31,7 @@ const (
 	outFile     = "out"
 	backFile    = "back"
 	answerFile  = "answer"
+	actionFile  = "action"
 )
 
 type Waits string
@@ -95,6 +96,9 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	cmd.Env = append(append(inherited, c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+filepath.Join(scratch, backFile))
+	if a.Gate == "" {
+		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile))
+	}
 	if l := a.Look; l != nil {
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
 			"SATELLE_FINISHED="+strings.Join(l.Finished, " "), "SATELLE_BESIDE="+strings.Join(l.Beside, " "), "SATELLE_DEPENDENTS="+strings.Join(l.Dependents, " "))
@@ -137,6 +141,19 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 		}
 		word, because, _ := strings.Cut(c.hide(string(data)), "\n")
 		r.Answer, r.Because = strings.TrimSpace(word), strings.Fields(because)
+	}
+	if a.Gate == "" && code == 0 {
+		data, err := os.ReadFile(filepath.Join(scratch, actionFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Report{Verdict: Cannot, Reason: err.Error()}
+		}
+		if text := c.hide(string(data)); strings.TrimSpace(text) != "" {
+			call, err := ReadCall([]byte(text))
+			if err != nil {
+				return Report{Verdict: Failed, Reason: err.Error()}
+			}
+			return Report{Call: call}
+		}
 	}
 	data, err := os.ReadFile(filepath.Join(scratch, backFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -623,7 +640,7 @@ func (s *session) count(ctx context.Context, a Action, report Report) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		report.Verdict = Cannot
+		report.Verdict, report.Call = Cannot, nil
 		report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(report)

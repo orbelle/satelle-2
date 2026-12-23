@@ -71,7 +71,7 @@ func (v view) look() []Action {
 
 func (v view) stale() bool {
 	it, l := v.it, v.flow.Look
-	if l == nil || !v.applied.waits(it) || len(it.Open) != 0 || it.Task != "" || it.Request != nil || it.Revision.ID == "" {
+	if l == nil || !v.applied.waits(it) || len(it.Open) != 0 || it.Call != nil || it.Task != "" || it.Request != nil || it.Revision.ID == "" {
 		return false
 	}
 	if !it.Began.IsZero() && it.Stay == "" && v.step.Pass != "" {
