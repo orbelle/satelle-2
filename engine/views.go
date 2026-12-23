@@ -52,7 +52,7 @@ type viewing struct {
 	queued  map[string]string
 }
 
-func Views(applied Applied, state State, due []Action, now time.Time) []View {
+func Views(applied Applied, state State, due []Action, now time.Time, gone []string) []View {
 	v := viewing{applied, state, map[string]bool{}, map[string]Aside{}, map[string]string{}}
 	for _, h := range Holding(applied, state, now) {
 		v.held[h.ID] = h.Asks
@@ -91,6 +91,9 @@ func Views(applied Applied, state State, due []Action, now time.Time) []View {
 	for i := range views {
 		view := &views[i]
 		view.Entries = entries[[2]string{view.Kind, view.Name}]
+		if view.Kind == InStopped {
+			view.Entries = append(view.Entries, Failures(applied, state, gone)...)
+		}
 		switch view.Kind {
 		case InActions, InStopped:
 			view.Entries = append(view.Entries, offers[view.Kind]...)
@@ -132,6 +135,8 @@ func (v viewing) place(it *Item) (kind, name string) {
 		return InStopped, ""
 	case it.Paused != nil:
 		return InHold, ""
+	case it.Run != nil:
+		return InWaiting, ""
 	case flow.Before(it.Step):
 		return InBefore, it.Step
 	case it.Step == flow.Place():
@@ -187,7 +192,9 @@ func (v viewing) empty(used map[string][]string) []View {
 					before = append(before, step)
 				}
 			}
-			start = append(start, flow.Place())
+			if !set.onlyScheduled(name) {
+				start = append(start, flow.Place())
+			}
 		}
 	}
 	add := func(kind string, names []string) {

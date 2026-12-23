@@ -209,10 +209,11 @@ type ReleasesAnswer struct {
 }
 
 type MachinesAnswer struct {
-	Machines List[MachineAnswer] `json:"machines"`
-	Agents   List[AgentAnswer]   `json:"agents"`
-	Remotes  string              `json:"remotes,omitempty"`
-	More     more                `json:"more,omitempty"`
+	Machines  List[MachineAnswer]  `json:"machines"`
+	Agents    List[AgentAnswer]    `json:"agents"`
+	Remotes   string               `json:"remotes,omitempty"`
+	Schedules List[ScheduleAnswer] `json:"schedules"`
+	More      more                 `json:"more,omitempty"`
 }
 
 type MachineAnswer struct {
@@ -358,9 +359,11 @@ func (h *Pages) read(ctx context.Context, factory string, do func(f Factory, k *
 func (h *Pages) named(ctx context.Context, factory, story string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (a Answer, err error) {
 		if story == "" || k.worked(story) {
-			if k.hosts, err = h.source.Hosts(ctx, f.ID); err != nil {
+			hosts, err := h.source.Hosts(ctx, f.ID)
+			if err != nil {
 				return Answer{}, err
 			}
+			k.meet(hosts)
 		}
 		return do(f, k)
 	})
@@ -736,7 +739,7 @@ func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
 
 func (s stateOn) of() string { return fmt.Sprintf("agent %s %d", s.Name, s.host) }
 
-func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) (Answer, error) {
+func (h *Pages) Machines(ctx context.Context, factory string, page, agents, schedules int) (Answer, error) {
 	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
 		a := MachinesAnswer{
 			Machines: pick(machines(k.hosts, k.status.Runs, k.state), perList, page, func(m machine) MachineAnswer {
@@ -771,6 +774,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 				return a
 			}),
 		}
+		a.Schedules = pick(k.schedules(), perList, schedules, k.scheduleOf)
 		a.Agents.Page = h.site.Base + Address(f.ID) + atAgents
 		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
 		return Answer{atMachines, a}, nil

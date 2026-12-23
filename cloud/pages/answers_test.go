@@ -157,7 +157,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	task, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "tsk_1", 1, 1, 1))
 	same("what the task carries", keys(task.Carried, func(c pages.CarriedAnswer) string { return c.Story + " " + c.Title }), "sto_4 Ballad")
 
-	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1))
+	m, page := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
 	same("the machines", keys(m.Machines, func(m pages.MachineAnswer) string {
 		return fmt.Sprintf("%s (machine %d) %s %s %s %v", m.Machine, m.ID, m.Role, m.SignedIn, m.Program, m.Works)
 	}), "nuc (machine 4) orchestrates and works ann (person) satelle v2.4.0 []", "attic (machine 7) stands by ann (device) does not say which satelle it runs [sto_6]")
@@ -384,11 +384,11 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 		return r.Carried, at
 	})
 	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf(`id="machine-%d"`, m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
-		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1))
+		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1, 1))
 		return m.Machines, at
 	})
 	walk(w, "the agents", func(a pages.AgentAnswer) string { return a.Agent + fmt.Sprint(a.Machine) }, func(a pages.AgentAnswer) string { return a.Agent }, func(page int) (pages.List[pages.AgentAnswer], string) {
-		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, page))
+		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, page, 1))
 		return m.Agents, at
 	})
 
@@ -399,7 +399,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 1, 1) },
 		func() (pages.Answer, error) { return p.Story(ctx, "fac_1", "sto_00000000", 1, 13, 1) },
 		func() (pages.Answer, error) { return p.Releases(ctx, "fac_1", 1, 1, 1) },
-		func() (pages.Answer, error) { return p.Machines(ctx, "fac_1", 1, 1) },
+		func() (pages.Answer, error) { return p.Machines(ctx, "fac_1", 1, 1, 1) },
 	} {
 		a, err := ask()
 		w.must(err)
@@ -474,7 +474,7 @@ func TestAC6TheAnswersAddTheShortName(t *testing.T) {
 			t.Errorf("AC6: %+v waits, and somebody works on it", l)
 		}
 	}
-	m, _ := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1))
+	m, _ := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1, 1))
 	if got := m.Machines.Items[0]; got.Short != "nuc" || got.Machine != "ann-nuc" {
 		t.Errorf("AC6: the machine is %+v", got)
 	}

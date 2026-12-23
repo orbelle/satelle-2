@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"slices"
 	"strings"
+	"time"
 )
 
 type lines []string
@@ -28,6 +29,9 @@ func Check(s *Set) (notes []string, err error) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Queues)) {
 		c.queue(name, s.Queues[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Schedules)) {
+		c.schedule(name, s.Schedules[name])
 	}
 	c.rules()
 	if len(c.faults) != 0 {
@@ -349,6 +353,52 @@ func (c *checker) queue(name string, q Queue) {
 	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
 		if s := w.Steps[step]; s.End && s.Carried == "" {
 			c.faults.add("workflow %s, step %s: queue %s starts this workflow, and this end does not say what becomes of the items carried", q.Workflow, step, name)
+		}
+	}
+}
+
+func (c *checker) schedule(name string, s Schedule) {
+	at := "schedule " + name
+	if name == "" {
+		c.faults.add("%s: it has no name", at)
+	}
+	if (s.Every == 0) == (s.At == "") {
+		c.faults.add("%s: it needs either every, which is above 0, or at", at)
+	}
+	if s.At == "" && s.Zone != "" {
+		c.faults.add("%s: it has zone, and only a time of day has one", at)
+	}
+	if s.At != "" {
+		if _, err := time.Parse(timeOfDay, s.At); err != nil || len(s.At) != len(timeOfDay) {
+			c.faults.add("%s: at is %q, which is not a time of day such as 03:30", at, s.At)
+		}
+		if _, err := time.LoadLocation(s.Zone); err != nil || s.Zone == "" || s.Zone == "Local" {
+			c.faults.add("%s: zone is %q, which is not a time zone such as Europe/Berlin", at, s.Zone)
+		}
+	}
+	if s.On != OnFactory && s.On != OnMachine {
+		c.faults.add("%s: on is %q, not factory or machine", at, s.On)
+	}
+	if known := c.set.Repositories; s.Repository == "" || len(known) != 0 && !slices.Contains(known, s.Repository) {
+		c.faults.add("%s: repository is %q, which is not one of this factory", at, s.Repository)
+	}
+	w, ok := c.set.Workflows[s.Workflow]
+	if !ok {
+		c.faults.add("%s: workflow %q does not exist", at, s.Workflow)
+		return
+	}
+	if a := c.set.Applies; a != nil && a.Workflow == s.Workflow {
+		c.faults.add("%s: workflow %s applies commits of the factory, and only a story does that", at, s.Workflow)
+	}
+	if w.Waits != "" || w.Look != nil {
+		c.faults.add("%s: workflow %s has waits or look, and only stories wait and are looked at", at, s.Workflow)
+	}
+	for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
+		switch step := w.Steps[name]; {
+		case step.Queue != "" || len(step.Branches) != 0:
+			c.faults.add("%s: workflow %s, step %s: it has queue or branches, and only a story has those", at, s.Workflow, name)
+		case step.Prime && s.On == OnMachine:
+			c.faults.add("%s: workflow %s, step %s: it has prime, and the task of a machine stays on that machine", at, s.Workflow, name)
 		}
 	}
 }

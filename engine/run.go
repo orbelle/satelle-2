@@ -103,6 +103,9 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
 			"SATELLE_FINISHED="+strings.Join(l.Finished, " "), "SATELLE_BESIDE="+strings.Join(l.Beside, " "), "SATELLE_DEPENDENTS="+strings.Join(l.Dependents, " "))
 	}
+	if len(a.Words) != 0 {
+		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile))
+	}
 	if b := a.Backlog; b != nil {
 		var holds []string
 		for _, id := range slices.Sorted(maps.Keys(b.HoldsBack)) {
@@ -134,13 +137,16 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 		last = cmp.Or(last, a.Command+": "+err.Error())
 		r.Reason = cmp.Or(r.Reason, last)
 	}
-	if (a.Look != nil || a.Backlog != nil) && code == 0 {
+	if (a.Look != nil || a.Backlog != nil || len(a.Words) != 0) && code == 0 {
 		data, err := os.ReadFile(filepath.Join(scratch, answerFile))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return Report{Verdict: Cannot, Reason: err.Error()}
 		}
 		word, because, _ := strings.Cut(c.hide(string(data)), "\n")
 		r.Answer, r.Because = strings.TrimSpace(word), strings.Fields(because)
+	}
+	if a.Schedule != "" && code == 0 && r.Answer != FoundNothing {
+		r.Reason = tail(lines)
 	}
 	if a.Gate == "" && code == 0 {
 		data, err := os.ReadFile(filepath.Join(scratch, actionFile))
@@ -213,6 +219,7 @@ type Loop struct {
 	Author    func(Action) (Author, error)
 	Code      func(Action) (string, error)
 	Had       func(Action) (r *Report, start Action, waits bool)
+	Machines  func() (serving, kept []string, known bool)
 	looked    map[string]time.Time
 }
 
@@ -384,12 +391,17 @@ func (l *Loop) mark(id string) (unmoved func(*Item) bool) {
 }
 
 func (s *session) round(ctx context.Context) (bool, error) {
+	ends := s.ends()
+	changed, err := false, error(nil)
+	if !ends {
+		if changed, err = s.schedules(); err != nil {
+			return changed, err
+		}
+	}
 	due, err := s.Book.Due()
 	if err != nil {
-		return false, err
+		return changed, err
 	}
-	changed := false
-	ends := s.ends()
 	var works []Action
 	for _, a := range due {
 		if took, waits, err := s.had(ctx, a); err != nil {

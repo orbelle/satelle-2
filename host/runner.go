@@ -454,6 +454,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		paths = nil
 		made.answers = slices.Sorted(maps.Keys(a.Look.To))
 	}
+	if len(a.Words) != 0 {
+		made.answers = a.Words
+	}
 	if a.Backlog != nil {
 		paths = nil
 		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}

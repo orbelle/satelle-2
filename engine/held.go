@@ -40,6 +40,9 @@ func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	case step.For != "":
 		return Aside{For: step.For, Since: it.Entered}, true
 	}
+	if it.Run != nil {
+		return Aside{For: ForOrchestrator}, step.Park || it.Stay != ""
+	}
 	return Aside{For: ForPerson}, step.Park || it.Stay != ""
 }
 

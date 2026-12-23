@@ -280,7 +280,7 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 ## The workflow files
 
-A file with `name` describes one workflow. Gates, queues and groups can be in any file; `workflows`, `depends`
+A file with `name` describes one workflow. Gates, queues, groups and schedules can be in any file; `workflows`, `depends`
 and `waiting` are each written once.
 
 | Key | What it says |
@@ -324,7 +324,7 @@ and `waiting` are each written once.
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -379,6 +379,89 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `queues.NAME.max` | The most that one task carries. |
 | `queues.NAME.at_once` | How many of its tasks may be open. |
 | `queues.NAME.wait` | How long to wait for more items. |
+
+### Schedules
+
+A schedule starts a task because time has passed, and not because a story was raised. Satelle has none of its own.
+
+| Key | What it says |
+|---|---|
+| `schedules.NAME.workflow` | The workflow that the task takes. |
+| `schedules.NAME.every` | How often, as in `6h` or `30m`. A schedule has either this key or `at`. |
+| `schedules.NAME.at` | The time of day, as in `03:30`. The task then runs once a day. |
+| `schedules.NAME.zone` | The time zone of `at`, as in `Europe/Berlin` or `UTC`. It is required with `at`, and refused with `every`. |
+| `schedules.NAME.on` | `factory`: the task is done once for the factory, on a machine that the prime chooses. `machine`: each machine that serves has a task of its own, which is done there and on no other machine. |
+| `schedules.NAME.repository` | The repository in which the task works. |
+
+`workflow`, `on` and `repository` are required. A program from before this key cannot read the file: set it only when
+every machine runs a release that knows it. The server needs that release too.
+
+```toml
+name = "tidy"
+start = "clean"
+
+[steps.clean]
+command = "clean"
+pass = "cleaned"
+
+[steps.cleaned]
+end = true
+
+[schedules.tidy]
+workflow = "tidy"
+every = "6h"
+on = "machine"
+repository = "child"
+```
+
+Each run is a task with an ID, steps, gates, a lease, secrets and a worktree, like any other. It waits for a place like
+other work, and no story that runs is stopped for it. It does not count as a story: not against the limit of stories,
+not as one that waits, and not in the history of `parallel`. The workflow of a schedule has no `look` and no `waits`,
+no step with `queue` or `branches`, and is not the one that applies the substrate. With `on = "machine"` it has no
+step with `prime` either. `satelle check` and `satelle apply` refuse what does not fit.
+
+When a run is due:
+
+- With `every`, that long after the last run began, and the first time that long after the commit was applied that
+  brought the schedule or changed it.
+- With `at`, once each day at that time in its zone. On a day on which a change of the clock skips that time, the run
+  comes earlier or later by what the clock skips. A time that comes twice on a day counts once.
+- A run that falls due while the one before still goes is left out, also when that one is parked. The next one comes at
+  the next time after its end.
+- When no machine served for a while, one run is made for all that were missed.
+- A machine that serves for the first time has its first run as soon as one is due.
+- A machine that has not served for longer than `machine.work_grace` has its open run left out, once nothing of it is
+  under way. That is not a failure. The machine has a run again when it serves again.
+
+With a server, a run begins only when the server holds the record that it was made. So a machine that is cut off starts
+none that the next prime would make again.
+
+**Nothing to do.** The script of the first step writes `nothing` on the first line of the file `SATELLE_ANSWER` and
+ends with 0. The task then ends there: no gate is asked, no other step is taken, and its reason is the last line that
+the script wrote. An agent gives the same word as `answer` in its verdict. The lists of the web and `satelle story ls`
+leave such a task out. Its address, `satelle story show` and the ledger still have it. An empty file, or `done`, goes on
+as usual. Any other word means that the step could not be done.
+
+```sh
+#!/bin/sh
+set -eu
+left=$(find "$HOME/.cache/trial" -mindepth 1 -maxdepth 1 -mtime +1)
+if [ -z "$left" ]; then
+	echo "no folder is older than a day"
+	echo nothing > "$SATELLE_ANSWER"
+	exit 0
+fi
+echo "$left"
+echo "$left" | xargs -d '\n' rm -rf
+```
+
+**A run that fails.** The task has failed when a step fails or cannot be done and names no step for that, or when it comes
+to an end with `carried = "fail"`. The schedule is then listed under Stopped, for the orchestrator, until a later run
+passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
+only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
+
+`satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the
+next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### Which workflow, which order, which load
 
@@ -852,7 +935,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
-| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. It counts only when the script passes. |
+| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. For the command of the first step of a task that a schedule started: a file for `nothing` or `done`, which can be left empty. See "Schedules". It counts only when the script passes. |
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
 | `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |

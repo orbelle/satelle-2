@@ -507,6 +507,39 @@ func (c call) remoteOn(f *host.Factory) error {
 	return nil
 }
 
+func (c call) scheduleStart(f *host.Factory) error {
+	machine, args, err := option(c.args, "--machine")
+	if err != nil || len(args) != 1 {
+		return errUsage
+	}
+	by, err := c.change(f, "schedule start")
+	if err != nil {
+		return err
+	}
+	ids, err := f.StartSchedule(args[0], machine, by.Actor)
+	if err != nil {
+		return err
+	}
+	c.say("%s", strings.Join(ids, "\n"))
+	return nil
+}
+
+func (c call) scheduleHold(f *host.Factory) error {
+	by, err := c.change(f, "schedule hold")
+	if err != nil {
+		return err
+	}
+	return f.HoldSchedule(c.args[0], strings.Join(c.args[1:], " "), by.Actor)
+}
+
+func (c call) scheduleUnhold(f *host.Factory) error {
+	by, err := c.change(f, "schedule unhold")
+	if err != nil {
+		return err
+	}
+	return f.UnholdSchedule(c.args[0], by.Actor)
+}
+
 func (c call) login(here string) error {
 	from, args, err := option(c.args, "--key-from")
 	if err != nil {

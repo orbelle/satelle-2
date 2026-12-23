@@ -294,6 +294,25 @@ satelle unhold sto_1
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
 
+## Start a schedule now or put it on hold
+
+```sh
+satelle schedule start tidy
+satelle schedule start tidy --machine nuc
+satelle schedule hold tidy "the disk of nuc is replaced"
+satelle schedule unhold tidy
+```
+
+- A person of the factory or the orchestrator does this. The page Machines has
+  the same acts, and so does an AI client. "Schedules" in
+  [The files of a factory](SUBSTRATE.md) says how one is written.
+- `start` prints the ID of each task that it starts. For a schedule with a task
+  on each machine that is one for each machine that serves and has none going;
+  `--machine` starts it on that one alone. It is refused while the run before
+  still goes, and can be used while the schedule is on hold.
+- A hold does not end the task that goes on. It only keeps the next ones back,
+  and after `unhold` none is made for the times that passed meanwhile.
+
 ## The pages of a factory
 
 A factory opens on Now, and the views of its work stand on the left, each with a
@@ -303,7 +322,7 @@ these that holds:
 
 1. Running: a machine works on it.
 2. Actions: only a person can decide.
-3. Stopped: it waits for the orchestrator.
+3. Stopped: it waits for the orchestrator. A schedule whose last task failed is here too.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place. The first shows how many wait and how many may.
@@ -312,7 +331,10 @@ these that holds:
 
 Now shows Actions, Stopped and Running. A view with nothing in it is left out,
 except Now and Running. Machines starts with the applied commit, the limit of
-stories and the load of the groups. The search looks through all views, and each
+stories and the load of the groups. It also lists each schedule with its last
+run, how that ended, when the next is due, and the forms to start it, put it
+on hold and take it off. A task that found nothing to do is in no view: the last run links to
+it. The search looks through all views, and each
 category and tag under them opens it.
 
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
@@ -418,6 +440,9 @@ it. A change is on it within three seconds.
   entry: ID, step, who works on it and where, title, and for how long. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
+- Schedules, in a factory that has some, has a line for each one for the factory
+  and each one that this machine has a task of: how often it runs, the run that
+  goes on, when the next is due or who put it on hold, and how the last one ended.
 - Latest has the newest events of the ledger, as many as fit.
 - The last line has the number in each other view.
 
@@ -665,7 +690,7 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `stories` | its stories, by the filters of the page Stories |
 | `story` | one story with its text, gates, reasons and ledger |
 | `releases` | its queues, what they carry, and the tasks that took it |
-| `machines` | its machines and agents |
+| `machines` | its machines, agents and schedules |
 | `text` | the rest of a text that another answer cut |
 | `form` | what a story of a factory takes, with one that passed its first gates |
 | `act` | what became of an act: it waits, was carried out, or was refused and why |
@@ -677,6 +702,7 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `move` | moves a story by a route of its workflow, such as to stop or resume it |
 | `answer` | proposes the answer to what a person is asked, which you confirm |
 | `start` | starts a queue |
+| `schedule` | starts the task of a schedule now, puts the schedule on hold or takes it off |
 | `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
@@ -862,6 +888,7 @@ these paths and no other:
 8. The service works for the factories of a machine after it is installed.
 9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
+11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 
 Anything smaller is a unit test, beside the code.
 

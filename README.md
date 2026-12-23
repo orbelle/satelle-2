@@ -33,6 +33,17 @@ The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.
 
+A workflow file can name a schedule, for work that recurs. `satelle status`
+shows each one, and these act on it:
+
+```sh
+satelle schedule start tidy
+satelle schedule hold tidy "the disk is replaced"
+satelle schedule unhold tidy
+```
+
+[The files of a factory](docs/SUBSTRATE.md#schedules) says how one is written.
+
 A factory needs no server. To see it from anywhere, and to work for it on several
 machines, sign each machine in to one:
 [Sign a machine in](docs/RUN.md#sign-a-machine-in).
@@ -113,7 +124,7 @@ A test package that runs Git calls `testutil.RunWithoutGitFsync` (or
 `testutil.DisableGitFsync`) from its `TestMain`, which puts `core.fsync=none` in
 the environment through `GIT_CONFIG_COUNT`, never in a Git configuration file.
 Put unit tests beside the code and integration tests under `integration/`.
-An integration test is one of the ten paths of a user in [RUN](docs/RUN.md#the-paths-of-a-user).
+An integration test is one of the eleven paths of a user in [RUN](docs/RUN.md#the-paths-of-a-user).
 The test of a detail belongs to its package.
 An integration test starts a command with `commandEnv` (`integration/env_test.go`):
 an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and

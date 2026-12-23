@@ -159,7 +159,7 @@ func (k *kept) sort(due []engine.Action) {
 	}
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
-	for _, v := range engine.Views(k.applied, k.state, due, time.Now()) {
+	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.gone) {
 		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, at: cloud.ViewAt(v.Kind, v.Name), room: v.Room}
 		for _, e := range v.Entries {
 			if e.ID == "" {
@@ -330,6 +330,11 @@ func plants(k *kept, r *http.Request) (string, any, bool) {
 	}
 	if len(p.Remotes)+len(p.Open) != 0 {
 		p.names = append(p.names, cloud.Remotes)
+	}
+	for _, s := range k.schedules() {
+		if !slices.Contains(p.names, s.Name) {
+			p.names = append(p.names, s.Name)
+		}
 	}
 	return "Machines", p, true
 }

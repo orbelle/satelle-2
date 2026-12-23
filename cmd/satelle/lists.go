@@ -78,6 +78,9 @@ func (c call) storyList(f *host.Factory) error {
 	rows := []row{}
 	var lines [][]string
 	for _, it := range f.Items() {
+		if it.Run.Nothing() {
+			continue
+		}
 		r := rowOf(f, it)
 		if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
 			continue
@@ -180,6 +183,10 @@ func (c call) print(s host.Status) {
 	}
 	if s.Remotes != nil {
 		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
+	}
+	if len(s.Schedules) != 0 {
+		c.say("\nschedules")
+		c.table(timetable(s.Schedules, time.Now()))
 	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
@@ -748,6 +755,31 @@ func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
 		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
 	}
 	c.table(rows)
+}
+
+func timetable(schedules []engine.Scheduled, now time.Time) (rows [][]string) {
+	for _, s := range schedules {
+		goes, next, last := "", "", "never ran"
+		if s.Running != nil {
+			goes = s.Running.Item + " goes on"
+		}
+		if s.Last != nil {
+			last = "last " + clock(s.Last.Ended) + " " + s.Last.Item + " " + s.Last.Result()
+			if s.Last.Reason != "" {
+				last += ": " + s.Last.Reason
+			}
+		}
+		switch {
+		case s.Held != nil:
+			next = "on hold by " + s.Held.By + ": " + s.Held.Reason
+		case s.Due(now):
+			next = "due now"
+		case !s.Next.IsZero():
+			next = "next " + clock(s.Next)
+		}
+		rows = append(rows, []string{s.Name, s.Machine, s.When, goes, next, last})
+	}
+	return rows
 }
 
 func agentsOf(h cloud.Host) string {

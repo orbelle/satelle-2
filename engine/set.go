@@ -29,6 +29,7 @@ type Set struct {
 	Applies      *Applies            `json:",omitempty"`
 	Commit       Commit              `json:"-"`
 	Remotes      map[string]Remote   `json:",omitempty"`
+	Schedules    map[string]Schedule `json:",omitempty"`
 	From         map[string]string   `json:"-"`
 }
 
@@ -147,6 +148,15 @@ type Queue struct {
 	Wait     Duration
 }
 
+type Schedule struct {
+	Workflow   string
+	Every      Duration `json:",omitempty"`
+	At         string   `json:",omitempty"`
+	Zone       string   `json:",omitempty"`
+	On         string
+	Repository string
+}
+
 type Rules struct {
 	Default string
 	Urgent  int `json:",omitempty"`
@@ -203,6 +213,11 @@ const (
 	ForOrchestrator = "orchestrator"
 	ForHold         = "hold"
 	ForReview       = "reviewing"
+)
+
+const (
+	OnFactory = "factory"
+	OnMachine = "machine"
 )
 
 type Duration time.Duration

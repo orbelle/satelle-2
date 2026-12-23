@@ -731,6 +731,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		if err != nil {
 			return "", err.Error(), nil
 		}
+		if why := f.unknownRun(a.Item); why != "" {
+			return "", why, nil
+		}
 		if why := f.paced(c, a); why != "" {
 			full = []string{f.me()}
 			for _, h := range f.role.known() {
@@ -740,6 +743,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 	}
 	if !f.role.many() {
+		if why := f.bound(a.Item, f.me()); why != "" {
+			return "", why, nil
+		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil
@@ -805,6 +811,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
 	if a.Prime && !h.This {
 		return onlyPrime, false
+	}
+	if why := f.bound(a.Item, h.Worker()); why != "" {
+		return why, false
 	}
 	o, ok := f.offerOf(h)
 	var needs []string

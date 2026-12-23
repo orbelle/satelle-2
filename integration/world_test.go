@@ -319,9 +319,9 @@ type standing struct {
 		Unsent int
 		Until  *time.Time
 		Hosts  []struct {
-			ID          int
-			Version     string
-			Prime, This bool
+			ID                  int
+			Version             string
+			Prime, This, Serves bool
 		}
 	}
 }
@@ -350,8 +350,9 @@ func (m *machine) status() (s standing) {
 }
 
 type entry struct {
+	At                     time.Time
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To string }
+	Evidence               struct{ Gate, To, Schedule string }
 }
 
 type record []entry

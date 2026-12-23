@@ -203,6 +203,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 			Verdict                                engine.Verdict
 			Attempt                                int
 			Gate, Workflow, Queue, Step, To, Cause string
+			Schedule                               string
 		}
 		switch e.Operation {
 		case engine.OpCreated, engine.OpTried, engine.OpReworded, engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted:
@@ -215,7 +216,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 		}
 		switch e.Operation {
 		case engine.OpCreated, engine.OpTried:
-			if said.Queue == "" {
+			if said.Queue == "" && said.Schedule == "" {
 				first = e.Station
 			}
 		case engine.OpReworded:

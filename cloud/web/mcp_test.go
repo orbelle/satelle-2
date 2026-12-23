@@ -23,6 +23,7 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
@@ -198,6 +199,7 @@ var changesOf = map[string]map[string]any{
 	"move":      {"story": "sto_1", "for": 3, "to": "binned"},
 	"answer":    {"story": "sto_1", "for": 3, "answer": "yes"},
 	"start":     {"queue": "monday"},
+	"schedule":  {"schedule": "dust", "do": "start"},
 	"take_back": {"act": "act_" + strings.Repeat("0", 32)},
 }
 
@@ -825,5 +827,68 @@ func TestAC2TheOverviewToolTakesThePagesOfTheNewLists(t *testing.T) {
 	o := got.Data
 	if o.Person.Total != 0 || o.Orchestrator.Total != 7 || o.Orchestrator.Number != 2 || len(o.Orchestrator.Items) != 2 || o.OnHold.Total != 7 || o.OnHold.Number != 2 || len(o.OnHold.Items) != 2 {
 		t.Errorf("AC2: %s", text)
+	}
+}
+
+func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
+	t.Parallel()
+	c := newCaller(t)
+	set, err := engine.Load("../pages/testdata/factory")
+	c.factory.must(err)
+	set.People = map[string][]string{"ann": {"patron"}}
+	set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+	set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnFactory, Repository: "attic"}}
+	_, err = c.factory.book.Apply(set, patron)
+	c.factory.must(err)
+	_, err = c.factory.book.StartSchedule("dust", "", nil, func() (string, error) { return "tsk_1", nil }, engine.Client("ann"))
+	c.factory.must(err)
+	goesOn := func() engine.Action {
+		due, err := c.factory.book.Due()
+		c.factory.must(err)
+		a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "tsk_1" })]
+		c.factory.must(c.factory.book.Do(a, machine, "nuc"))
+		return a
+	}
+	c.factory.must(c.factory.book.Finish(goesOn().Answer(engine.Failed, "the broom broke"), machine))
+	goesOn()
+	c.factory.send()
+
+	_, data := c.does("machines", map[string]any{"factory": "north"})
+	schedules, _ := data["schedules"].(map[string]any)
+	items, _ := schedules["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("the client reads the schedules %v", data)
+	}
+	got := items[0].(map[string]any)
+	for key, want := range map[string]any{"schedule": "dust", "when": "every 6h0m0s", "workflow": "sweeping", "last_run": "tsk_1", "last_result": "failed", "last_reason": "the broom broke"} {
+		if got[key] != want {
+			t.Errorf("%s is %v, and not %v", key, got[key], want)
+		}
+	}
+	if next, _ := got["next"].(string); next == "" {
+		t.Errorf("the client is not told when the next is due: %v", got)
+	}
+	for i, call := range []struct {
+		args map[string]any
+		want cloud.Act
+	}{
+		{map[string]any{"do": "start"}, cloud.Act{To: cloud.ScheduleStart}},
+		{map[string]any{"do": "hold", "reason": "the broom is away"}, cloud.Act{To: cloud.ScheduleHold, Reason: "the broom is away"}},
+		{map[string]any{"do": "unhold"}, cloud.Act{To: cloud.ScheduleUnhold}},
+	} {
+		call.args["factory"], call.args["schedule"], call.args["key"] = "north", "dust", call.want.To
+		_, said := c.does("schedule", call.args)
+		rows := c.rows("acts")
+		if len(rows) != i+1 {
+			t.Fatalf("after %s %d acts are stored", call.want.To, len(rows))
+		}
+		call.want.ID, call.want.What, call.want.About = said["act"].(string), cloud.ActSchedule, "dust"
+		if act := rows[i].Act; act != call.want {
+			t.Errorf("%s stores %+v", call.want.To, act)
+		}
+	}
+	for name, args := range map[string]map[string]any{"a hold with no reason": {"do": "hold"}, "what no schedule knows": {"do": "pause"}} {
+		args["factory"], args["schedule"], args["key"] = "north", "dust", name
+		c.refused("schedule", args)
 	}
 }

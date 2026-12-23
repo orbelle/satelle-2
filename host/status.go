@@ -55,6 +55,8 @@ type Status struct {
 	Parallel     *Parallel       `json:",omitempty"`
 	Remotes      *Remotes        `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
+
+	Schedules []engine.Scheduled `json:",omitempty"`
 }
 
 type Remotes struct {
@@ -203,6 +205,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	titles := map[string]string{}
 	asides, listed := map[string]engine.Aside{}, map[string]bool{}
 	lost := map[string]engine.Item{}
+	hosts, here := f.machines(c, joined)
+	there, gone := f.fleet(joined)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
 			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
@@ -245,13 +249,17 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Waiting = engine.WaitingStories(applied, state)
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
-		s.Views = engine.Views(applied, state, due, time.Now())
+		s.Views = engine.Views(applied, state, due, time.Now(), gone)
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
+		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
+		for _, e := range engine.Failures(applied, state, gone) {
+			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
+		}
 	})
 	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
 		s.Commit = f.about(ctx, source)
@@ -307,7 +315,6 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
 	}
-	hosts, here := f.machines(c, joined)
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)

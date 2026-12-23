@@ -38,6 +38,8 @@ type kept struct {
 	placed  map[string]placed
 	groups  []labels
 	hosts   []cloud.Host
+	gone    []string
+	due     []engine.Action
 	waits   map[string]string
 	led     bool
 	sent    map[[32]byte]string
@@ -107,6 +109,12 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 		return err
 	}
 	k.at, k.told = at, k.head
+	k.lists(due)
+	return nil
+}
+
+func (k *kept) lists(due []engine.Action) {
+	k.due = due
 	k.status = k.summary(due)
 	k.known = k.offers()
 	k.now = map[string][]line{}
@@ -117,7 +125,6 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	}
 	k.sort(due)
 	k.sent = map[[32]byte]string{}
-	return nil
 }
 
 func (k *kept) follow(grow func(int64)) error {
@@ -341,6 +348,10 @@ func (l line) Says() string {
 func (k *kept) meet(hosts []cloud.Host) {
 	prime, led := cloud.PrimeOf(hosts)
 	k.hosts, k.waits, k.led = hosts, prime.Waits(), led
+	if gone := goneOf(hosts); !slices.Equal(gone, k.gone) {
+		k.gone = gone
+		k.lists(k.due)
+	}
 }
 
 func (k *kept) says(l line) string {
@@ -429,6 +440,9 @@ func (k *kept) summary(due []engine.Action) status {
 		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:
 			s.Waits = append(s.Waits, l)
 		}
+	}
+	for _, e := range engine.Failures(k.applied, k.state, k.gone) {
+		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit

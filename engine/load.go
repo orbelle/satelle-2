@@ -28,6 +28,7 @@ type file struct {
 	}
 	Gates     map[string]Gate
 	Queues    map[string]Queue
+	Schedules map[string]Schedule
 	Workflows *Rules
 	Depends   *Depends
 	Groups    []Group
@@ -88,6 +89,13 @@ func (s *Set) add(name string) error {
 	for k, q := range f.Queues {
 		once("queue " + k)
 		s.Queues[k] = q
+	}
+	for k, d := range f.Schedules {
+		once("schedule " + k)
+		if s.Schedules == nil {
+			s.Schedules = map[string]Schedule{}
+		}
+		s.Schedules[k] = d
 	}
 	if f.Workflows != nil {
 		once("table workflows")

@@ -1,0 +1,128 @@
+package integration
+
+import (
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+const (
+	sweeping = "name = \"sweeping\"\nstart = \"sweep\"\n[steps.sweep]\ncommand = \"look\"\npass = \"swept\"\n[steps.swept]\nend = true\n"
+	dusted   = "[schedules.dust]\nworkflow = \"sweeping\"\nevery = \"3s\"\non = \"machine\"\nrepository = \"trial\"\n"
+	audited  = "[schedules.audit]\nworkflow = \"sweeping\"\nevery = \"3s\"\non = \"factory\"\nrepository = \"trial\"\n"
+)
+
+type planned struct {
+	Name, Machine string
+	Running, Last *struct{ Item string }
+	Held          *struct{ By, Reason string }
+}
+
+func (m *machine) schedules() []planned {
+	m.w.t.Helper()
+	var s struct{ Schedules []planned }
+	m.reads(&s, "status")
+	return s.Schedules
+}
+
+func (m *machine) lastRuns(name string) (items []string) {
+	m.w.t.Helper()
+	for _, s := range m.schedules() {
+		if s.Name == name && s.Last != nil {
+			items = append(items, s.Last.Item)
+		}
+	}
+	return items
+}
+
+func (r record) slots(schedule string) (made map[string]time.Time) {
+	made = map[string]time.Time{}
+	for _, e := range r {
+		if e.Did == "created" && e.Evidence.Schedule == schedule {
+			made[e.Item] = e.At
+		}
+	}
+	return made
+}
+
+func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	killed := w.machine("one", w.newer)
+	killed.makeFactory("trial", map[string]string{"workflows/sweeping.toml": sweeping + dusted + audited})
+	killed.works()
+	w.await("the first machine is prime", func() bool { return killed.status().prime() })
+	next := w.machine("two", w.newer)
+	next.clones("trial")
+	next.works()
+
+	w.await("each machine has done its own, and one of them that of the factory", func() bool {
+		return len(killed.lastRuns("dust")) == 2 && len(killed.lastRuns("audit")) == 1
+	})
+	w.await("the page shows the last run of each", func() bool {
+		body := w.open("/f/trial/machines")
+		return strings.Contains(body, "<h2>Schedules</h2>") && strings.Count(body, "the last run <a href=") == 3
+	})
+
+	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>Hold schedule dust</button>`)
+	page := w.browser.Open(w.server + "/f/trial/machines")
+	action := form.FindStringSubmatch(page.Body)
+	if action == nil {
+		t.Fatalf("the page offers no hold:\n%s", page.Body)
+	}
+	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"reason": {"the broom is away"}}))
+	held := func(m *machine) bool {
+		return slices.ContainsFunc(m.schedules(), func(s planned) bool {
+			return s.Name == "dust" && s.Held != nil && s.Held.By == "ann" && s.Held.Reason == "the broom is away"
+		})
+	}
+	w.await("both machines say who holds it and why", func() bool { return held(killed) && held(next) })
+	w.await("nothing of it goes on, and both machines serve", func() bool {
+		goes := slices.ContainsFunc(killed.schedules(), func(s planned) bool { return s.Name == "dust" && s.Running != nil })
+		serving := 0
+		for _, h := range killed.status().Joined.Hosts {
+			if h.This || h.Serves {
+				serving++
+			}
+		}
+		return !goes && serving == 2
+	})
+	by := strings.Fields(killed.ok("schedule", "start", "dust"))
+	if len(by) != 2 {
+		t.Fatalf("two machines serve, and the start answers %v", by)
+	}
+	w.await("what was started by hand ends", func() bool { return killed.ended(by...) })
+	before := len(killed.log().slots("dust"))
+
+	w.await("the server knows all", func() bool { return killed.status().Joined.Unsent == 0 })
+	w.kill(killed.serving)
+	testutil.KillUnder(t, killed.home)
+	w.await("the other machine is prime", func() bool { return next.status().prime() })
+	taken := len(next.log().slots("audit"))
+	w.await("the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 })
+	log := next.log()
+	if n := len(log.slots("dust")); n != before {
+		t.Errorf("the schedule on hold made %d tasks more", n-before)
+	}
+	var at []time.Time
+	for _, made := range log.slots("audit") {
+		at = append(at, made)
+	}
+	slices.SortFunc(at, time.Time.Compare)
+	for i := 1; i < len(at); i++ {
+		if at[i].Sub(at[i-1]) < 3*time.Second {
+			t.Errorf("two tasks of the factory were made for one time: %s and %s", at[i-1], at[i])
+		}
+	}
+	for id := range log.slots("audit") {
+		if n := log.times(id, "finished", "sweep"); n > 1 {
+			t.Errorf("the task %s was done %d times", id, n)
+		}
+	}
+}

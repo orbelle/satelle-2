@@ -115,7 +115,7 @@ func (a Applied) Pace(state State, now time.Time, p Parallel, load int, why stri
 }
 
 func (it *Item) counts() bool {
-	return it.Ended && it.Queue == "" && it.Trial == nil && it.worked > 0
+	return it.Ended && !it.IsTask() && it.Trial == nil && it.worked > 0
 }
 
 func (s State) endedAfter(at time.Time) (n int) {
@@ -201,7 +201,7 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
 				f.Parked++
 			}
-			if it.Queue == "" && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
+			if !it.IsTask() && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
 				f.Waiting++
 			}
 		}

@@ -63,6 +63,11 @@ var usage = `satelle COMMAND
   remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
   remote off [REASON]               start no more of them, and stop each once it has no work
   remote on                         let Satelle start them again
+  schedule start NAME [--machine MACHINE]
+                                    start the task of a schedule now: on each machine that serves when it has one for
+                                    each machine, and with --machine only on that one
+  schedule hold NAME REASON         start no more tasks of that schedule; one that goes on is finished
+  schedule unhold NAME              let that schedule go on; what fell due meanwhile is left out
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]
@@ -183,7 +188,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -307,6 +312,9 @@ var commands = map[string]command{
 	"remote stop":     {1, -1, call.remoteStop},
 	"remote off":      {0, -1, call.remoteOff},
 	"remote on":       {0, 0, call.remoteOn},
+	"schedule start":  {1, 3, call.scheduleStart},
+	"schedule hold":   {2, -1, call.scheduleHold},
+	"schedule unhold": {1, 1, call.scheduleUnhold},
 	"join":            {0, 2, call.join},
 	"hand-back":       {0, 0, call.handBack},
 	"serve":           {0, 0, call.serve},

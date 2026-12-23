@@ -379,3 +379,22 @@ func TestAChangeIsShownWithinThreeSecondsWhileTheServerIsSilent(t *testing.T) {
 		}
 	})
 }
+
+func TestTheScreenShowsTheSchedules(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Schedules = []engine.Scheduled{
+		{Name: "tidy", When: "every 1h0m0s", On: engine.OnMachine, Machine: "host 1", Next: noon.Add(time.Hour),
+			Last: &engine.Run{Item: "tsk_tidy", Schedule: "tidy", Ended: before(time.Minute), Cause: engine.CauseNothing, Reason: "all is clean"}},
+		{Name: "audit", When: "at 02:30 Europe/Berlin", On: engine.OnFactory, Held: &engine.Pause{By: "ann", Reason: "the disk is replaced"}},
+		{Name: "watch", When: "every 5m0s", On: engine.OnFactory, Next: noon},
+	}
+	_, text := shownAt(t, s, 200, 30)
+	for _, want := range []string{"\nSchedules 3\n", `\n  tidy +every 1h0m0s +next 2026-12-23 13:00:00 +last 2026-12-23 11:59:00 tsk_tidy found nothing to do: all is clean\n`,
+		`\n  audit +at 02:30 Europe/Berlin +on hold by ann: the disk is replaced +never ran\n`, `\n  watch +every 5m0s +due now +never ran\n`} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			t.Errorf("the screen does not say %q:\n%s", want, text)
+		}
+	}
+	shownAt(t, s, 60, 12)
+}

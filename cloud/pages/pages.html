@@ -84,6 +84,12 @@
 {{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>
 {{end}}{{range .Content.Open}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.RemoteStops .)}}{{end}}{{range .Content.Remotes}}<p>{{.}}</p>
 {{template "sent" ($page.Sent .Name)}}{{template "forms" ($page.RemoteStarts .Name)}}{{end}}{{template "sent" ($page.Sent "remotes")}}{{template "forms" .RemoteSwitch}}</section>
+{{end}}{{with .Schedules}}<section class="panel"><h2>Schedules</h2>
+{{range .}}<h3>{{.Name}}</h3>
+<p class="meta">{{.When}}, workflow {{.Workflow}}, once for {{if eq .On "machine"}}each machine{{else}}the factory{{end}}</p>
+{{with .Held}}<p class="tone-waiting">on hold by {{.By}} since {{template "time" .At}}: {{.Reason}}</p>
+{{end}}{{range .Rows}}<p>{{with .Machine}}{{$page.On .}}: {{end}}{{with .Running}}<a href="{{$page.Story .Item}}">{{.Item}}</a> goes since {{template "time" .Began}}; {{end}}{{with .Last}}the last run <a href="{{$page.Story .Item}}">{{.Item}}</a> ended at {{template "time" .Ended}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}{{else}}no run has ended{{end}}{{if .Due}}; the next is due{{else if not .Next.IsZero}}; the next at {{template "time" .Next}}{{end}}</p>
+{{template "forms" .Do}}{{end}}{{template "sent" .Sent}}{{template "forms" .Do}}{{end}}</section>
 {{end}}{{with .Status.Next.Above}}<section class="group"><h2>Let in above the limit <span class="count">{{len .}}</span></h2>
 {{template "list" $page.LetIn}}</section>
 {{end}}{{template "close" .}}{{end}}
@@ -96,10 +102,11 @@
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}
 
-{{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
+{{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{if eq .To "hold"}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
+{{end}}{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
 {{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 {{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
-{{end}}{{if eq .What "remote"}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{if or (eq .What "remote") (eq .What "schedule")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
@@ -201,6 +208,7 @@
 {{end}}{{with .Item.Repository}}<dt>Repository</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
 {{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
+{{end}}{{with .Item.Run}}<dt>Schedule</dt><dd>{{.Schedule}}{{with .Machine}} on {{$page.On .}}{{end}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}</dd>
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>

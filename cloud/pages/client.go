@@ -274,7 +274,7 @@ func known(all []string) List[string] {
 func (k *kept) example(set *engine.Set) *ExampleAnswer {
 	for _, id := range slices.Backward(k.state.Order) {
 		it := k.state.Items[id]
-		if it.Queue != "" || set.Choose(it.Category, it.Tags, it.Repository) != it.Workflow || !k.passed(it, set) {
+		if it.IsTask() || set.Choose(it.Category, it.Tags, it.Repository) != it.Workflow || !k.passed(it, set) {
 			continue
 		}
 		a := &ExampleAnswer{Story: id, Category: it.Category, Repository: it.Repository}

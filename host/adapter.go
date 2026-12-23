@@ -98,6 +98,8 @@ func (a *answer) judged(raw json.RawMessage) {
 	}
 }
 
+const wordOf = "nothing when there was nothing to do, and the task then ends at this step"
+
 const becauseOf = "the ID of each story that made it so"
 
 const (
@@ -133,6 +135,10 @@ func (s session) verdictSchema() string {
 		return verdictSchema
 	}
 	words, _ := json.Marshal(s.answers)
+	if s.actions {
+		return strings.Replace(verdictSchema, `"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+			`,"description":"`+wordOf+`"}}`, 1)
+	}
 	return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
 		`},"because":{"type":"array","items":{"type":"string"},"description":"`+becauseOf+`"}}`,
 		`"required":["verdict","reason"]`, `"required":["verdict","reason","answer","because"]`).Replace(verdictSchema)
@@ -157,6 +163,9 @@ func (s session) verdictWords() string {
 	for i, word := range s.answers {
 		quoted, _ := json.Marshal(word)
 		words[i] = string(quoted)
+	}
+	if s.actions {
+		return strings.Replace(verdictInWords, `"why"}`, `"why", "answer": `+strings.Join(words, " or ")+`, `+wordOf+`}`, 1)
 	}
 	return strings.Replace(verdictInWords, `"why"}`, `"why", "answer": `+strings.Join(words, " or ")+`, "because": [`+becauseOf+`]}`, 1)
 }

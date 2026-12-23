@@ -326,7 +326,7 @@ func (b *Book) applier(rule *Applies, id string) (view, error) {
 		return v, err
 	case v.it.Trial != nil:
 		return v, refuse("%s is a trial, and a trial puts nothing in force", id)
-	case v.it.Queue != "":
+	case v.it.IsTask():
 		return v, refuse("%s is a task, and only a story applies a commit of the factory", id)
 	case v.it.Workflow != rule.Workflow:
 		return v, refuse("%s is in workflow %s, and only workflow %s applies commits of the factory", id, v.it.Workflow, rule.Workflow)
@@ -417,7 +417,7 @@ func (v view) reword(c Created) (entry, error) {
 	if err := v.rewordable(); err != nil {
 		return entry{}, err
 	}
-	if c.Repository != it.Repository && (it.Queue == "" || c.Repository != "") {
+	if c.Repository != it.Repository && (!it.IsTask() || c.Repository != "") {
 		return v.rehome(c)
 	}
 	if to := v.set.Choose(c.Category, c.Tags, it.Repository); to != it.Workflow && to != v.set.Choose(it.Category, it.Tags, it.Repository) {
@@ -433,7 +433,7 @@ func (v view) reword(c Created) (entry, error) {
 
 func (v view) rehome(c Created) (entry, error) {
 	it := v.it
-	if c.Repository == "" || it.Queue != "" || v.left() {
+	if c.Repository == "" || it.IsTask() || v.left() {
 		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story that has not left step %s is given another", it.ID, it.Repository, c.Repository, v.flow.Place())
 	}
 	set := v.set
@@ -599,6 +599,9 @@ func (b *Book) Finish(r Result, by Actor) error {
 		if open.Backlog != nil && r.Verdict != Cannot && !slices.Contains(roomWords[r.Verdict], r.Answer) {
 			return entry{}, refuse("%s %s with the answer %q, and that does not count; its reason was: %s", what, r.Verdict, r.Answer, r.Reason)
 		}
+		if r.Verdict == Passed && r.Answer != "" && len(open.Words) != 0 && !slices.Contains(open.Words, r.Answer) {
+			return entry{}, refuse("%s passed with the answer %q, and that does not count: the answers are %s; its reason was: %s", what, r.Answer, strings.Join(open.Words, " and "), r.Reason)
+		}
 		if r.Verdict != Passed && len(r.Back) != 0 {
 			r.Back = nil
 			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
@@ -691,6 +694,9 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	it, id := v.it, v.it.ID
 	if err := v.resting(); err != nil {
 		return entry{}, err
+	}
+	if it.Ended && it.Run != nil {
+		return entry{}, refuse("%s is a run of schedule %s that ended, and goes no further", id, it.Run.Schedule)
 	}
 	if it.Ended && !v.step.End {
 		return entry{}, refuse("%s is a trial that ended at %s, and goes no further", id, it.Step)
@@ -814,7 +820,7 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 			return entry{}, refuse("a story is put on hold by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		case reason == "":
 			return entry{}, refuse("a hold needs a reason")
-		case v.it.Queue != "":
+		case v.it.IsTask():
 			return entry{}, refuse("%s is a task, and only a story is put on hold", id)
 		case v.it.Paused != nil:
 			return entry{}, refuse("%s is already on hold", id)
