@@ -320,10 +320,10 @@ satelle schedule unhold tidy
 
 ## The pages of a factory
 
-A factory opens on Now, and the views of its work stand on the left, each with a
-count and an address of its own. Every open story and task, and each queue that
-waits for a person or the orchestrator, is in exactly one view, by the first of
-these that holds:
+A factory opens on Now. On a wide screen the views of its work stand on the left,
+each with a count and an address of its own. Every open story and task, and each
+queue that waits for a person or the orchestrator, is in exactly one view, by the
+first of these that holds:
 
 1. Running: a machine works on it.
 2. Actions: only a person can decide.
@@ -341,6 +341,10 @@ run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
 it. The search looks through all views, and each
 category and tag under them opens it.
+
+On a screen narrower than 820 pixels the page of a factory shows only Now, without
+the menu, the search and the labels. Every other address still opens there, and has
+a link to Now.
 
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
 view, the ID, the step, who works on it at which machine, the title with why it

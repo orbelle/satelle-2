@@ -503,35 +503,198 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 	}
 }
 
-func TestAC13Under820TheViewsAreARow(t *testing.T) {
-	c, _ := layout(t).chromium(home)
-	for _, width := range []int{400, 819, 820, 1440} {
-		c.Look(width, 900, "light", "reduce")
-		var at struct {
-			Tops, Lefts                    int
-			Above, Beside, Moves, Sideways bool
+const menuShown = `(() => {
+	const shown = e => e.checkVisibility();
+	return [...document.querySelectorAll('.views, .labels, .find')].flatMap(e => [e, ...e.querySelectorAll('*')])
+		.filter(e => shown(e) && ![...e.children].some(shown)).map(e => e.localName + ' ' + e.textContent.trim());
+})()`
+
+func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
+	t.Parallel()
+	full := layout(t)
+	full.raise("sto_tagged", "mood:wet")
+	for _, s := range []struct {
+		w            *world
+		story, agent string
+	}{
+		{full, "sto_runs", "agent-scribe"},
+		{wordy(t), "sto_41c29c84", "agent-scribe-of-the-northern-abbey-and-its-daughter-houses"},
+	} {
+		act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: s.story, To: "inking", For: 1, Made: time.Now()}
+		s.w.source.acts = []cloud.Act{act}
+		c, _ := s.w.chromium(home)
+		base := originOf(c)
+		open := func(path string) {
+			t.Helper()
+			c.Open(base + path)
+			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
-		c.Run(`(() => {
-			const views = document.querySelector('.views'), list = document.querySelector('.entries').getBoundingClientRect(), box = views.getBoundingClientRect();
-			const links = [...views.querySelectorAll('a')].map(a => a.getBoundingClientRect());
-			const moving = [views, ...views.querySelectorAll('*')].find(e => /auto|scroll/.test(getComputedStyle(e).overflowX) && e.scrollWidth > e.clientWidth);
-			if (moving) moving.scrollLeft = 50;
-			return {Tops: new Set(links.map(r => Math.round(r.top))).size, Lefts: new Set(links.map(r => Math.round(r.left))).size, Above: box.bottom <= list.top, Beside: box.right <= list.left,
-				Moves: !!moving && moving.scrollLeft === 50, Sideways: document.documentElement.scrollWidth > innerWidth};
-		})()`, &at)
-		if at.Sideways {
-			t.Errorf("AC13: at %d pixels the page scrolls sideways", width)
+		for _, path := range []string{home, opens(home+"running", "s-"+s.story), home + "start/idea", listed + "?tag=mood:wet",
+			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
+			open(path)
+			menu := []string{"a Now"}
+			if path == home {
+				menu = nil
+			}
+			for _, width := range []int{360, 819} {
+				for _, scheme := range []string{"light", "dark"} {
+					c.Look(width, 900, scheme, "reduce")
+					c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+					at := fmt.Sprintf("%s at %d pixels, %s", path, width, scheme)
+					var shown []string
+					if c.Run(menuShown, &shown); !slices.Equal(shown, menu) {
+						t.Errorf("%s: of the menu, the labels and the search %q is shown, and not %q", at, shown, menu)
+					}
+					var over []string
+					c.Run(`[document.documentElement, ...document.querySelectorAll('.table-scroll')].filter(e => e.scrollWidth > e.clientWidth)
+						.concat([...document.querySelectorAll('.opened')].filter(e => e.getBoundingClientRect().right > innerWidth)).map(e => e.localName + '.' + e.className)`, &over)
+					if len(over) != 0 {
+						t.Errorf("%s: wider than the screen: %q", at, over)
+					}
+					var opened int
+					if c.Run("document.querySelectorAll('.opened').length", &opened); (opened == 1) != strings.Contains(path, "open=") {
+						t.Errorf("%s: %d rows are open", at, opened)
+					}
+					if path != home {
+						continue
+					}
+					var now struct {
+						Title     string
+						Groups    []string
+						Below     bool
+						Age, Asks bool
+					}
+					c.Run(`(() => {
+						const groups = [...document.querySelectorAll('.group')], box = e => e.getBoundingClientRect(), bar = document.querySelector('#refresh');
+						return {Title: document.querySelector('h1').innerText, Groups: groups.map(e => e.querySelector('h2 a').firstChild.data.trim()),
+							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
+							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
+					})()`, &now)
+					if now.Title != "Now" || !slices.Equal(now.Groups, []string{"Actions", "Stopped", "Running"}) || !now.Below || !now.Age || !now.Asks {
+						t.Errorf("%s: it shows %+v", at, now)
+					}
+				}
+				c.Run("window.passed = new Set()", nil)
+				reached, refresh := []string(nil), false
+				for {
+					c.Press("Tab")
+					var at struct {
+						End, Refresh bool
+						Menu         string
+					}
+					c.Run(`(() => {
+						const e = document.activeElement, end = e === document.body || passed.has(e);
+						passed.add(e);
+						return {End: end, Refresh: e.matches('#refresh button'), Menu: !end && e.closest('.views, .labels, .find') ? e.localName + ' ' + e.textContent.trim() : ''};
+					})()`, &at)
+					if at.End {
+						break
+					}
+					refresh = refresh || at.Refresh
+					if at.Menu != "" {
+						reached = append(reached, at.Menu)
+					}
+				}
+				if !refresh || !slices.Equal(reached, menu) {
+					t.Errorf("%s at %d pixels: the keyboard reaches the refresh %t, and of the menu, the labels and the search %q, and not %q", path, width, refresh, reached, menu)
+				}
+			}
 		}
-		if row := at.Tops == 1 && at.Above && !at.Beside; row != (width < 820) {
-			t.Errorf("AC13: at %d pixels the views stand as %+v", width, at)
+		open(home + "machines")
+		c.Click(".views a")
+		c.Wait("location.pathname === '" + home + "' && document.querySelector('h1').innerText === 'Now'")
+	}
+}
+
+func TestAWindowThatIsMadeNarrowerOrWiderFollowsWithoutAReload(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.raise("sto_tagged", "mood:wet")
+	c, asked := w.chromium(home)
+	base := originOf(c)
+	for path, narrow := range map[string][]string{home: nil, home + "machines": {"a Now"}} {
+		c.Look(1440, 900, "light", "reduce")
+		c.Open(base + path)
+		c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
+		c.Run("window.stays = true", nil)
+		before := asked.Load()
+		for _, width := range []int{1440, 819, 820, 1440} {
+			c.Look(width, 900, "light", "reduce")
+			var shown []string
+			c.Run(menuShown, &shown)
+			if width < 820 {
+				if !slices.Equal(shown, narrow) {
+					t.Errorf("%s at %d pixels: of the menu, the labels and the search %q is shown, and not %q", path, width, shown, narrow)
+				}
+				continue
+			}
+			var left bool
+			c.Run(`(() => {
+				const box = e => e.getBoundingClientRect(), links = [...document.querySelectorAll('.views a')], edge = box(document.querySelector('.entries')).left;
+				return links.length > 5 && links.every(e => e.checkVisibility()) && new Set(links.map(e => Math.round(box(e).left))).size === 1
+					&& ['.views', '.labels'].every(s => document.querySelector(s).checkVisibility() && box(document.querySelector(s)).right <= edge)
+					&& document.querySelector('.labels a').checkVisibility() && document.querySelector('.find input').checkVisibility() && document.documentElement.scrollWidth <= innerWidth;
+			})()`, &left)
+			if !left {
+				t.Errorf("%s at %d pixels: the menu and the labels are not on the left with the search beside them: %q", path, width, shown)
+			}
 		}
-		if width == 400 && !at.Moves {
-			t.Errorf("AC13: at %d pixels the row of views does not move sideways", width)
-		}
-		if width >= 820 && (at.Lefts != 1 || !at.Beside) {
-			t.Errorf("AC13: at %d pixels the views are not on the left: %+v", width, at)
+		var stays bool
+		if c.Run("window.stays === true", &stays); !stays || asked.Load() != before {
+			t.Errorf("%s: the page is the same one %t, and the server was asked %d times", path, stays, asked.Load()-before)
 		}
 	}
+}
+
+func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	doing, deciding := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + home)
+	for _, s := range []struct {
+		id, option, button, answer string
+		action                     uint64
+		says                       []string
+	}{
+		{"sto_1", "", "Done", "done", doing, append([]string{errand.Reason}, errand.Steps...)},
+		{"sto_2", "3", "Choose", "3", deciding, []string{choosing.Reason, "Black", "It is dear.", "Blue", "It fades.", "Red", "It shouts."}},
+	} {
+		w.source.acts = nil
+		c.Wait("location.pathname === '" + home + "' && document.querySelector('#s-" + s.id + "') && document.querySelector('#refresh button:not([hidden])')")
+		c.Click("#s-" + s.id + " td:last-child")
+		c.Wait("document.querySelector('#s-" + s.id + " + tr.detail .reply')")
+		var at struct{ Path, Text string }
+		c.Run("({Path: location.pathname, Text: document.querySelector('.opened').innerText})", &at)
+		if at.Path != home {
+			t.Errorf("%s opens at %s, and not in its place", s.id, at.Path)
+		}
+		for _, want := range append(s.says, s.button) {
+			if !strings.Contains(at.Text, want) {
+				t.Errorf("%s does not show %q when it is open: %s", s.id, want, at.Text)
+			}
+		}
+		if s.option != "" {
+			c.Click(".reply input[value='" + s.option + "']")
+		}
+		c.Run(fmt.Sprintf("[...document.querySelectorAll('.reply button')].find(e => e.textContent === %q).id = 'chosen'", s.button), nil)
+		c.Click("#chosen")
+		c.Wait("location.pathname.includes('/acts/') && document.querySelector('.views')")
+		if len(w.source.acts) != 1 {
+			t.Fatalf("%s of %s sent %+v", s.button, s.id, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != cloud.ActReply || a.About != s.id || a.For != s.action || a.Answer != s.answer {
+			t.Errorf("%s of %s sent %+v", s.button, s.id, a)
+		}
+		var shown []string
+		if c.Run(menuShown, &shown); !slices.Equal(shown, []string{"a Now"}) {
+			t.Errorf("after the answer to %s the way on is %q, and not Now alone", s.id, shown)
+		}
+		c.Click(".views a")
+	}
+	c.Wait("location.pathname === '" + home + "'")
 }
 
 func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
