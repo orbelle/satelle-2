@@ -16,6 +16,7 @@ const patient = time.Minute
 func assume(p *engine.Parallel) string {
 	p.History = cmp.Or(p.History, engine.Duration(7*24*time.Hour))
 	p.Least = cmp.Or(p.Least, 5)
+	p.Raise = cmp.Or(p.Raise, engine.Duration(6*time.Hour))
 	p.Waiting = cmp.Or(p.Waiting, p.Limit)
 	switch {
 	case p.Limit < 1:
