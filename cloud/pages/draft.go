@@ -13,7 +13,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -146,23 +145,26 @@ func written(r *http.Request) (*draft, error) {
 	if err != nil {
 		entered = 0
 	}
-	line := func(name string) string { return strings.TrimSpace(r.PostFormValue(name)) }
 	d := &draft{About: r.PathValue("item"), For: entered, Seed: r.PostFormValue("seed"), Posted: true,
-		Story: cloud.Story{Title: line("title"), Category: line("category"), Repository: r.PostFormValue("repository"),
-			Text: strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(r.PostFormValue("text"))}}
-	for _, tag := range r.PostForm["tag"] {
-		if tag = strings.TrimSpace(tag); tag != "" {
-			d.Tags = append(d.Tags, tag)
-		}
-	}
-	whole := (d.About == "") == (d.For == 0)
-	for _, text := range append([]string{d.About, d.Title, d.Category, d.Repository, d.Text}, d.Tags...) {
-		whole = whole && utf8.ValidString(text) && !strings.Contains(text, "\x00")
-	}
-	if !whole {
+		Story: tidy(cloud.Story{Title: r.PostFormValue("title"), Category: r.PostFormValue("category"), Repository: r.PostFormValue("repository"),
+			Text: r.PostFormValue("text"), Tags: r.PostForm["tag"]})}
+	if a, err := d.act(""); err != nil || !a.Whole() {
 		return nil, errNotWhole
 	}
 	return d, nil
+}
+
+func tidy(s cloud.Story) cloud.Story {
+	s.Title, s.Category = strings.TrimSpace(s.Title), strings.TrimSpace(s.Category)
+	s.Text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s.Text)
+	var tags []string
+	for _, tag := range s.Tags {
+		if tag = strings.TrimSpace(tag); tag != "" {
+			tags = append(tags, tag)
+		}
+	}
+	s.Tags = tags
+	return s
 }
 
 func (d draft) act(who string) (cloud.Act, error) {
@@ -188,7 +190,7 @@ func typed(r *http.Request) *draft {
 	return d
 }
 
-func (h *handler) write(template string, build build) http.HandlerFunc {
+func (h *Pages) write(template string, build build) http.HandlerFunc {
 	show, send := h.page(template, build), h.change(h.propose)
 	return func(w http.ResponseWriter, r *http.Request) {
 		if _, err := written(r); err != nil {
@@ -203,7 +205,7 @@ func (h *handler) write(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *handler) propose(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) error {
 	d, err := written(r)
 	if err != nil {
 		return err

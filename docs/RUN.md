@@ -14,6 +14,10 @@ satelle serve         # does the work, until it is stopped
 satelle status
 ```
 
+In a factory, or in the worktree of one of its stories, `satelle check` also
+names each open item that would lose an agent or a repository it still needs,
+and fails.
+
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
@@ -28,7 +32,7 @@ SOURCE is a folder or a git address. REVISION is a commit, branch or tag of it;
 without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
-  and the table `machine`. What is not committed there is not taken.
+  and the tables `machine` and `parallel`. What is not committed there is not taken.
 - The name, repositories, people, secrets and server of the source are not
   taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
@@ -41,6 +45,44 @@ without one it is what the source has checked out.
 - The first line of `satelle.toml` names the source and its commit, to compare
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
+
+## Try a commit before it is applied
+
+A change of the substrate can be tried by a real story while every other story stays on the applied commit:
+
+```sh
+satelle story new story.toml --commit COMMIT    # raises a trial, and prints its ID
+satelle story ls --commit COMMIT --json         # lists the trials of that commit, with their results
+```
+
+- COMMIT is a commit of the factory's repository. It need not be merged or
+  applied. It is checked as `satelle apply` checks it, and refused with the
+  reason.
+- The applied `satelle.toml` must allow trials with the table `trial`, which
+  says where a trial ends and which secrets it may use. See
+  [The files of a factory](SUBSTRATE.md).
+- The workflows, gates, scripts, skills and agents come from COMMIT. The
+  machine, repositories, people, secrets, groups and limits are those that are
+  applied.
+- The kernel limits the steps, queues and factory secrets of a trial. Its
+  scripts still run as your user on this machine, as every script does: read
+  `.satelle/scripts` of COMMIT first.
+- A trial stays on COMMIT until it ends, also when it is stopped and resumed or
+  another commit is applied. `--adopt` is refused.
+- `Trial.Result` is empty while the trial runs. Then it is `passed` when the
+  trial came to its end, `failed` when a failure ended it, and `cannot` when it
+  was cancelled or could not be done. `Trial.Reason` says why.
+- Only a person, or an agent session that orchestrates, raises a trial. The
+  agent of a step, a gate and a script are refused, and the ledger keeps the
+  attempt.
+- With several machines each fetches COMMIT by itself. The prime pushes it to
+  the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
+  after the trial.
+- `satelle status` and the pages mark each story that is on another commit than
+  the applied one.
+- Set the table `trial` only when every machine and the server run a release
+  that knows it. A program from before cannot read the applied commit then, and
+  cannot follow a ledger that holds a trial.
 
 ## The service
 
@@ -92,6 +134,138 @@ satelle service remove              # takes the service away, and leaves the fac
   and the command that mends it. Its log is in `journalctl --user -u satelle`,
   or in `~/Library/Logs/satelle.log`.
 
+## Put a story on hold
+
+```sh
+satelle hold sto_1 --after sto_2 "it changes the same files"
+satelle hold sto_1 --until 2026-12-24T15:00 "the supplier is closed"
+satelle hold sto_1 "the price is not agreed"
+satelle unhold sto_1
+```
+
+- A person of the factory or the orchestrator puts a story on hold, at any step
+  that is not an end, and always with a reason.
+- The story stays at its step. What runs for it ends, and it takes no place on a
+  machine. Work that was under way starts again after the hold. What has passed
+  for its revision still stands.
+- With `--after` it goes on by itself when that story has ended, at whatever end.
+  With `--until` it goes on at that time, which is local unless it names a zone.
+  Without either it waits until it is taken off. `unhold` ends any hold.
+- The time on hold does not use up the limit of a step. A story on hold is
+  not moved: take it off first.
+- `satelle status`, the screen, Overview, Needs You and the AI clients list under
+  "on hold" what each one waits for and since when. "For the orchestrator" is
+  what a parked step or a queue leaves to the orchestrator. Only "needs a person"
+  is counted as needing a person. A parked step says with `for` in which list
+  its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
+
+Update every machine of the factory and its server before the first hold. An
+earlier program refuses a ledger with a record that it does not know.
+
+## Finish what holds the most back
+
+`satelle status`, the screen and Overview start with "finish next": the stories
+that others wait for, with how many each holds back, its step and for how long.
+One that is stopped or needs a person stands first. When a gate of the factory
+says that there is no more room, the list says so with the reason of the gate, and
+names the stories that wait for room. `satelle status --json` has all of it under
+`Next`.
+
+```sh
+satelle order sto_3 sto_1
+```
+
+- A person of the factory or the orchestrator puts the stories that are still
+  before the step where stories wait in an order. When there is room, the first of
+  them that is approved goes on. The others follow, the oldest first.
+- A new order takes the place of the last one.
+- "Let in above the limit" names each open story that the gate let in although
+  there was no room, and why.
+
+How a factory limits its waiting stories, and which it calls urgent, is in
+[SUBSTRATE.md](SUBSTRATE.md).
+
+## A worker in a container
+
+The image `satelle-worker.Dockerfile` starts as a worker of a factory with
+nobody present, and needs no volume:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN satelle-2-worker:COMMIT
+```
+
+| Variable | What it is |
+|---|---|
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. |
+| those of `agents.NAME.sign_in` | What each agent program signs in with. |
+
+- It signs in, clones the factory, joins and hands the role of prime back. Until
+  that works it tries again every 30 seconds.
+- Then it clones each repository that has `repositories.NAME.url`, installs the
+  [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once it
+  has checked its agents, tools, repositories and the hub, and only the work
+  that they allow.
+- `docker logs` and `docker exec CONTAINER satelle status` name what failed and
+  why. The page of the factory does too, as long as the hub can be reached.
+- `docker stop` hands back what runs and leaves the factory. What a killed
+  container did goes on elsewhere from the record. An item with no repository
+  is not worked on here, because its files would be lost.
+
+## Remotes
+
+A factory can start such workers by itself when work waits, and stop them when
+there is none. `remotes.NAME` in `satelle.toml` names three scripts and says how
+many and how long: see [Remotes](SUBSTRATE.md#remotes). Satelle knows no
+provider. These scripts use docker on the machine that is prime.
+
+`box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
+variable of `agents.NAME.sign_in`:
+
+```sh
+#!/bin/sh
+set -eu
+export CODER_KEY="$AGENT_KEY"
+docker run --detach --name "$SATELLE_REMOTE" --stop-timeout 30 --env SATELLE_REMOTE --env SATELLE_SERVER \
+  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY satelle-2-worker:COMMIT
+```
+
+`box-check`:
+
+```sh
+#!/bin/sh
+docker info > /dev/null 2>&1 || exit 75
+[ "$(docker inspect --format '{{.State.Running}}' "$SATELLE_REMOTE" 2> /dev/null)" = true ]
+```
+
+`box-stop`:
+
+```sh
+#!/bin/sh
+set -eu
+there=$(docker ps --all --quiet --filter "name=^$SATELLE_REMOTE\$")
+[ -n "$there" ] || exit 0
+docker stop -t 30 "$SATELLE_REMOTE"
+docker rm --volumes "$SATELLE_REMOTE"
+```
+
+- `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
+  stops one. `satelle remote off` starts no more and stops each once it has no
+  work; `satelle remote on` ends that. The page of the factory has the same acts.
+- `satelle status` and the page list them with why each was started, how long it
+  has run and what it does. `satelle log` keeps when each was started and ended.
+- A provider that pauses a quiet machine would pause it in the middle of a long
+  step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
+  for example by running a command in it, and `every` must be shorter than the
+  time after which it is paused. Try this with a step that is quiet for longer
+  than that before you rely on it.
+- While no host is prime nobody stops a remote. Where the provider can end a
+  machine by itself, let `start` tell it to after `SATELLE_REMOTE_LIFE` seconds.
+
 ## Make another machine a worker
 
 In the factory, on a machine that has joined, is signed in and serves it:
@@ -114,6 +288,89 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
+
+## When the server does not answer
+
+With several machines, one is prime by a lease of 20 seconds that the server
+renews. A factory of one machine works on without the server, unless that machine
+is a worker in a container: it keeps to its lease as if there were others.
+
+- What runs on any machine goes on to its end, and its result counts when the
+  server answers again. The time without a prime counts against no limit.
+- The prime starts new work until its lease ends. After that nothing new starts
+  until the server names a prime.
+- When the server answers again, the machine that was prime is waited for: one
+  minute, or `machine.prime_grace` in `satelle.toml`.
+- `satelle story new` and `satelle story revise` on the machine that was prime
+  are kept there, and carried out when it is prime again.
+- When another machine is prime all the same, it takes the results that the old
+  one set aside. `satelle status` names each that it cannot take under "needs a
+  person", until a person says `satelle seen N`.
+- `satelle status` says since when the server is away, whether new work starts,
+  and how many events wait to be sent.
+
+## Connect an AI client
+
+An AI client such as Claude reads the factories of a server over MCP, and
+changes those that you let it change. It needs only this address, where SERVER is
+the address of your server, such as `https://v2.satelle.dev`:
+
+```
+SERVER/mcp
+```
+
+- **Claude on the web:** add a custom connector in the settings, under
+  Connectors, and give it the address. Leave the OAuth fields empty.
+- **Claude on a phone:** a connector that was added on the web is there too.
+- **Claude Code in a terminal:** run the command, then type `/mcp` in Claude Code
+  and sign in.
+
+  ```sh
+  claude mcp add --transport http satelle SERVER/mcp
+  ```
+
+The browser opens the sign-in of the server. Then a page says which client asks,
+where its access goes and what it may do. Choose Allow only if you started this
+yourself. The client then reads every factory that you may see, and changes none.
+A token of a machine and a key are not taken.
+
+To let a client change a factory, open **Clients** on a page of the server and
+choose the factory beside the client, then Allow. A client that asks for a change
+without that access is told the address of the same page, and can give it to you.
+The access is for one factory. End beside its name takes it away at once.
+
+What the client does is recorded as made by the client for you, such as
+`Claude for ann`. An answer or a move that the workflow leaves to a person alone
+is not done by the client. It gets the address of a page where you find what it
+proposed, and there you change it, confirm it or decline it.
+
+To end the access of a client, open **Clients** on a page of the server and choose
+End. It ends at once. A client that has not asked for 30 days signs in again.
+
+| Tool | What it reads |
+|---|---|
+| `factories` | the factories that you may see |
+| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory |
+| `stories` | its stories, by the filters of the page Stories |
+| `story` | one story with its text, gates, reasons and ledger |
+| `releases` | its queues, what they carry, and the tasks that took it |
+| `machines` | its machines and agents |
+| `text` | the rest of a text that another answer cut |
+| `form` | what a story of a factory takes, with one that passed its first gates |
+| `act` | what became of an act: it waits, was carried out, or was refused and why |
+
+| Tool | What it changes |
+|---|---|
+| `raise` | raises a story |
+| `change` | replaces what a story says |
+| `move` | moves a story by a route of its workflow, such as to stop or resume it |
+| `answer` | proposes the answer to what a person is asked, which you confirm |
+| `start` | starts a queue |
+| `take_back` | takes back an act of the client that is not carried out yet |
+
+Lists come in pages, and each answer names the page of the server that shows the
+same. A client may ask 60 times at once and then once a second. When it asks more
+often it is told how long to wait.
 
 ## Install a release
 
@@ -168,7 +425,17 @@ satelle update
 - A `satelle serve` that runs sees that its program was replaced, by this
   command or any other way. Within seconds it goes on as the new program in the
   same process, terminal and environment. The agents, scripts and gates that run
-  go on, their results count, and free places are filled again.
+  go on, their results count, and free places are filled again. So does every
+  program that they started.
+- What a step started ends with the step: when its work has finished, when its
+  lease has lapsed, and when the story is moved away. On Linux that holds also
+  for a program in a session of its own; elsewhere only the process group ends.
+- A terminal screen that is open goes on as the new program within seconds, in
+  the same terminal. When it cannot, it keeps working, and its last line says
+  that a newer version is installed and how to go on with it. When `serve` on
+  this machine runs another version, the screen and `satelle status` name both.
+  A screen of a release from before this one does not follow: end it with `q`
+  and open it again once.
 - Before the change `serve` writes what the new program must know to
   `.satelle/runtime/handed.json`. The new program ends a session that it cannot
   take over, says why in its log, and starts the work again. When `serve` is
@@ -178,7 +445,8 @@ satelle update
   | From | To | What happens |
   |---|---|---|
   | a release that has no `--takes` | any other | It starts nothing new, waits until what runs has ended, and then changes. |
-  | this release | one that names form 1 | The new program takes over what runs. |
+  | a release that names only form 1 | this release | The new program takes over what runs. |
+  | this release | one that names form 2 | The new program takes over what runs. |
   | this release | one that does not | It starts nothing new and waits. `satelle status` says for what, and `machine.change_wait` in `satelle.toml` limits the wait. |
 
 - With several machines, each changes its program by itself, whether it is prime
@@ -189,6 +457,7 @@ satelle update
   older one, nor to a build that is no release.
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
+  The same goes for the table `parallel`.
 - `satelle status` and the factory's page show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of
@@ -228,7 +497,7 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
-   satelle-server, satelle-hub and satelle-site, and `release.json`: the
+   satelle-server, satelle-hub, satelle-site and the worker, and `release.json`: the
    commit, the version and each image's kind, archive and sha256. It needs go,
    docker, git and jq.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
@@ -292,7 +561,8 @@ go test -tags perf -count=1 -v ./engine
   `postgres:17-alpine` container. The container keeps its data in memory, on
   a tmpfs of at most 1 GB.
   A guard process in a session of its own removes the container when the run
-  ends, also when the run is killed with SIGKILL.
+  ends, also when the run is killed with SIGKILL. When the guard is killed too,
+  the container ends by itself.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
@@ -323,3 +593,8 @@ one of those, should take its environment through the command it runs
 (`commandEnv`), should write its files with `writeLocked` (a file written
 while another test forks can fail to run with "text file busy"), and
 should poll for a condition rather than sleep for a fixed time.
+A test waits with `testutil.Until`, which returns as soon as the condition
+holds and gives up only after `testutil.Patience`, so that a busy host fails
+no test. A package whose tests start programs runs them under
+`testutil.Main`: what a test started ends with the run, also when the run is
+stopped or killed.

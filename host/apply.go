@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -34,78 +35,133 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 	if a.Already {
 		return a, nil
 	}
-	if err := f.stranded(ctx, commit); err != nil {
+	c, err := f.configAt(ctx, commit)
+	if err != nil {
 		return a, err
 	}
-	if _, err := f.tree().git(ctx, "update-ref", "refs/satelle/applied/"+commit, commit); err != nil {
+	agents, err := f.agentsAt(ctx, commit)
+	if err != nil {
+		return a, err
+	}
+	if others, own := f.stranded(ctx, set, c, agents, os.Getenv("SATELLE_ITEM")); len(others)+len(own) != 0 {
+		return a, errors.New(strings.Join(append(others, own...), "\n"))
+	}
+	if err := f.keepCommit(ctx, commit); err != nil {
 		return a, err
 	}
 	_, err = f.Book.Apply(set, by)
 	return a, err
 }
 
-func (f *Factory) stranded(ctx context.Context, commit string) error {
-	c, err := f.configAt(ctx, commit)
+func (f *Factory) stranded(ctx context.Context, set *engine.Set, c Config, agents map[string]Agent, bringing string) (others, own []string) {
+	source, err := f.source()
 	if err != nil {
-		return err
+		return nil, nil
 	}
-	agents, err := f.agentsAt(ctx, commit)
-	if err != nil {
-		return err
+	was, unread := f.configAt(ctx, source)
+	had, err := f.agentsAt(ctx, source)
+	unknown := unread != nil || err != nil
+	queued := func(name string) bool {
+		_, ok := set.Queues[name]
+		return ok
 	}
 	uses := map[string][]string{}
+	var brought map[string]bool
 	f.Book.View(func(applied engine.Applied, state engine.State) {
+		brought = brings(state, bringing)
 		for _, id := range state.Order {
 			it := state.Items[id]
-			set := applied.Sets[it.Version]
-			if it.Ended || set.Workflows[it.Workflow].Steps[it.Step].Park {
+			if it.Ended || applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park {
 				continue
 			}
-			uses[id] = agentsOf(set, it.Workflow, map[string]bool{})
+			if uses[id] = nil; it.Trial == nil {
+				uses[id] = engine.Needs(applied, state, id, brought[id], queued)
+			}
 		}
 	})
-	var faults []string
 	for _, id := range slices.Sorted(maps.Keys(uses)) {
+		faults := &others
+		if brought[id] {
+			faults = &own
+		}
 		for _, name := range uses[id] {
-			if _, ok := agents[name]; !ok {
-				faults = append(faults, fmt.Sprintf("%s has not ended and still uses agent %s, which %s no longer holds", id, name, agentsFile))
+			_, before := had[name]
+			if _, ok := agents[name]; !ok && (before || unknown) {
+				*faults = append(*faults, fmt.Sprintf("%s has not ended and still uses agent %s, which %s no longer holds", id, name, agentsFile))
 			}
 		}
 		name, err := f.target(id)
-		if _, ok := c.Repositories[name]; err == nil && name != "" && !ok {
-			faults = append(faults, fmt.Sprintf("%s has not ended and still uses repository %s, which %s no longer holds", id, name, configFile))
+		_, before := was.Repositories[name]
+		if _, ok := c.Repositories[name]; err == nil && name != "" && !ok && (before || unknown) {
+			*faults = append(*faults, fmt.Sprintf("%s has not ended and still uses repository %s, which %s no longer holds", id, name, configFile))
 		}
 	}
-	if len(faults) != 0 {
-		return errors.New(strings.Join(faults, "\n"))
-	}
-	return nil
+	return others, own
 }
 
-func agentsOf(set *engine.Set, workflow string, seen map[string]bool) []string {
-	if seen[workflow] {
+func brings(state engine.State, id string) map[string]bool {
+	it := state.Items[id]
+	if it == nil {
 		return nil
 	}
-	seen[workflow] = true
-	flow := set.Workflows[workflow]
-	var names []string
-	judged := func(gates [][]string) {
-		for _, gate := range slices.Concat(gates...) {
-			names = append(names, set.Gates[gate].Agents...)
+	brought := map[string]bool{id: true}
+	for _, c := range it.Carries {
+		if other := state.Items[c.Item]; other != nil {
+			brought[c.Item] = slices.ContainsFunc(other.Revision.Paths, func(path string) bool { return strings.HasPrefix(path, folder+"/") })
 		}
 	}
-	for _, s := range flow.Steps {
-		names = append(names, s.Agent)
-		judged(append(slices.Clone(s.Gates), s.Needs))
-		if s.Queue != "" {
-			names = append(names, agentsOf(set, set.Queues[s.Queue].Workflow, seen)...)
-		}
+	return brought
+}
+
+func Strands(ctx context.Context, dir string) (notes []string, err error) {
+	if dir, err = filepath.Abs(dir); err != nil {
+		return nil, err
 	}
-	for _, r := range flow.Routes {
-		judged(r.Gates)
+	if dir, err = filepath.EvalSymlinks(dir); err != nil {
+		return nil, err
 	}
-	slices.Sort(names)
-	return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return name == "" })
+	root := dir
+	if within, err := (tree{dir: dir}).line(ctx, "rev-parse", "--show-prefix"); err == nil && within == "" {
+		root = mainCheckout(dir)
+	}
+	exports, err := os.MkdirTemp("", "satelle-")
+	if err != nil {
+		return nil, err
+	}
+	defer os.RemoveAll(exports)
+	f, err := Look(root, exports)
+	if errors.Is(err, errNothingApplied) {
+		return []string{"no ledger is here, so it was not checked whether an open item still uses what this change takes away"}, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	at := filepath.Join(dir, folder)
+	set, _, err := loadIn(at)
+	if err != nil {
+		return nil, err
+	}
+	c, err := configIn(at)
+	if err != nil {
+		return nil, err
+	}
+	agents, err := agentsIn(at)
+	if err != nil {
+		return nil, err
+	}
+	bringing := os.Getenv("SATELLE_ITEM")
+	if below, ok := strings.CutPrefix(dir, f.runtime("work")+string(filepath.Separator)); ok {
+		bringing, _, _ = strings.Cut(below, string(filepath.Separator))
+	}
+	others, own := f.stranded(ctx, set, c, agents, bringing)
+	for _, fault := range own {
+		notes = append(notes, fault+"; it brings this change, and can apply it only when no later step needs that")
+	}
+	if len(others) != 0 {
+		return notes, errors.New(strings.Join(others, "\n"))
+	}
+	return notes, nil
 }
 
 func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []string, error) {
@@ -116,8 +172,17 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 	set, notes, err := loadIn(dir)
 	if set != nil {
 		set.Source = commit
+		set.Commit = f.about(ctx, commit)
 	}
 	return set, notes, err
+}
+
+func (f *Factory) about(ctx context.Context, commit string) (c engine.Commit) {
+	said, _ := f.tree().line(ctx, "show", "--no-patch", "--no-show-signature", "--format=%cI%n%s", commit)
+	date, title, _ := strings.Cut(said, "\n")
+	c.Title = short(title)
+	c.Date, _ = time.Parse(time.RFC3339, date)
+	return c
 }
 
 func Check(root string) ([]string, error) {
@@ -134,11 +199,19 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, err
 	}
+	if _, err := toolsIn(dir); err != nil {
+		return nil, nil, err
+	}
 	set, err := engine.Load(filepath.Join(dir, "workflows"))
+	if errors.As(err, new(engine.UnknownKey)) {
+		return nil, nil, err
+	}
 	if err != nil {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
 	set.People = c.People
+	set.Trial = c.Trial
+	set.Remotes = c.Remotes
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	notes, err := engine.Check(set)
 	if err != nil {
@@ -194,6 +267,9 @@ func unfilled(set *engine.Set, c Config) []string {
 	for _, name := range slices.Sorted(maps.Keys(set.Queues)) {
 		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
 	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		person(configFile+": remotes."+name, c.Remotes[name].By...)
+	}
 	return notes
 }
 
@@ -237,6 +313,9 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
 		}
 	}
+	if c.Trial != nil {
+		secret(configFile+": trial", c.Trial.Secrets...)
+	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
 	}
@@ -249,6 +328,12 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		secret(fmt.Sprintf("%s: repositories.%s", configFile, name), c.Repositories[name].Secrets...)
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		r := c.Remotes[name]
+		at := fmt.Sprintf("%s: remotes.%s", configFile, name)
+		scripts(at, r.Check, r.Start, r.Stop)
+		secret(at, append(slices.Clone(r.Secrets), r.Key)...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

@@ -155,18 +155,34 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given 
 	if err := p.drop(ctx, "refs/satelle/start/"+p.id+"/"); err != nil {
 		return err
 	}
-	if err := f.leaves(ctx, p, to.ID); err != nil {
+	if err := f.resets(ctx, p, to.ID); err != nil {
 		return err
-	}
-	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"reset", "--quiet", "--hard", to.ID}, {"clean", "--quiet", "-d", "--force", "--force"}} {
-		if _, err := p.git(ctx, args...); err != nil {
-			return err
-		}
 	}
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
 	return p.rebase(ctx, to.Base)
+}
+
+func (f *Factory) resets(ctx context.Context, p place, to string) error {
+	if err := f.leaves(ctx, p, to); err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"symbolic-ref", "HEAD", "refs/heads/" + p.branch()}, {"reset", "--quiet", "--hard", to}, {"clean", "--quiet", "-d", "--force", "--force"}} {
+		if _, err := p.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (f *Factory) returns(ctx context.Context, p place, to string) error {
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	t.work.Lock()
+	defer t.work.Unlock()
+	f.seen.Delete(p.id)
+	return errors.Join(p.unlock(ctx), f.resets(ctx, p, to))
 }
 
 func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {
@@ -283,6 +299,10 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 			}
 		}
 	})
+	for id := range ended {
+		f.got.Delete(id)
+		f.pushed.Delete(id)
+	}
 	for _, it := range live {
 		if at, _ := f.got.Load(it.id); at == it.revision {
 			continue
@@ -315,10 +335,14 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 		f.pushed.Store(it.id, it.revision)
 		f.got.Store(it.id, it.revision)
 	}
+	f.shareTrials(ctx, tell)
 	if time.Since(f.swept) < swept {
 		return
 	}
 	f.swept = time.Now()
+	if err := f.sweepTrials(ctx); err != nil && ctx.Err() == nil {
+		tell("the commits of ended trials stay at the git remote: " + err.Error())
+	}
 	c, err := f.Config(ctx)
 	if err != nil {
 		return
@@ -335,9 +359,17 @@ func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
 	if err != nil || r.there(ctx) != nil {
 		return nil
 	}
+	return r.tree().dropShared(ctx, remote, func(ref string) bool {
+		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
+		last := ended[name[:max(0, strings.LastIndex(name, "."))]]
+		return last != "" && r.tree().commit(ctx, last) != ""
+	})
+}
+
+func (t tree) dropShared(ctx context.Context, remote string, gone func(ref string) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	list, err := r.tree().git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
+	list, err := t.git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
 	if err != nil {
 		return err
 	}
@@ -345,15 +377,13 @@ func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
 	none := len(push)
 	for line := range strings.Lines(list) {
 		_, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
-		id := name[:max(0, strings.LastIndex(name, "."))]
-		if last, ok := ended[id]; ok && last != "" && r.tree().commit(ctx, last) != "" {
+		if gone(ref) {
 			push = append(push, ref)
 		}
 	}
 	if len(push) == none {
 		return nil
 	}
-	_, err = r.tree().git(ctx, push...)
+	_, err = t.git(ctx, push...)
 	return err
 }

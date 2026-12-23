@@ -89,6 +89,9 @@ func (f *Factory) heard(name string, a Agent, r engine.Report) error {
 
 func (f *Factory) worked(name string, a Agent, r engine.Report) {
 	if r.Verdict == engine.Cannot && r.Limit == nil {
+		if f.distrusted(a.Program) {
+			f.heard(name, a, r)
+		}
 		return
 	}
 	r.Verdict = engine.Passed
@@ -158,7 +161,7 @@ func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
 	for {
-		if err := w.look(ctx); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
+		if err := w.look(ctx); err != nil && ctx.Err() == nil {
 			tell("the agents cannot be checked: " + err.Error())
 		}
 		select {
@@ -182,6 +185,9 @@ func (w *watch) look(ctx context.Context) error {
 	source, err := w.f.source()
 	if err != nil {
 		return err
+	}
+	if w.f.lacksAt(ctx, source) != nil {
+		return nil
 	}
 	c, err := w.f.configAt(ctx, source)
 	if err != nil {
@@ -219,6 +225,9 @@ func (w *watch) look(ctx context.Context) error {
 
 func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		s.trusted = append(s.trusted, c.Repositories[name].Path)
+	}
 	defer os.RemoveAll(f.sessionDir(s.id))
 	began := time.Now()
 	r := f.ask(ctx, a, s, nil)

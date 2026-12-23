@@ -11,7 +11,7 @@ import (
 )
 
 func TestThePagesOfALargeFactoryAnswerInTimeAC1(t *testing.T) {
-	l := newLarge(t)
+	l := newLarge(t, manyEvents, manyStories)
 	best := func(path string, before func()) time.Duration {
 		t.Helper()
 		least := time.Hour

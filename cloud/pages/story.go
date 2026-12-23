@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -48,7 +49,7 @@ func portion(lines []line, query url.Values, name string) (l listing) {
 	return l
 }
 
-func carried(lines []line, query url.Values) ([]line, part) {
+func carried(lines []line, query url.Values, name string) ([]line, part) {
 	type held struct {
 		line int
 		engine.Carried
@@ -61,42 +62,72 @@ func carried(lines []line, query url.Values) ([]line, part) {
 		}
 		lines[i].Carries = nil
 	}
-	shown, p := cut(all, some, query, "carried")
+	shown, p := cut(all, some, query, name)
 	for _, h := range shown {
 		lines[h.line].Carries = append(lines[h.line].Carries, h.Carried)
 	}
 	return lines, p
 }
 
-type glance struct {
-	Runs    listing
-	Waits   listing
-	Queues  []line
-	Carried part
+type work struct {
+	Page page
+	listing
 }
 
-func overview(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits")}
-	g.Queues, g.Carried = carried(k.status.Queues, q)
+type glance struct {
+	Line    []string
+	Remotes []engine.RemoteStanding
+	Open    []*engine.RemoteRun
+	Off     bool
+	names   []string
+}
+
+func (p page) Work(l listing) work { return work{p, l} }
+
+func (g glance) about() []string { return g.names }
+
+func overview(k *kept, _ *http.Request) (string, any, bool) {
+	g := glance{Remotes: k.applied.RemoteStandings(k.state), Open: k.state.OpenRemotes(), Off: k.state.Off}
+	if full := k.status.Next.Full; full != nil {
+		g.Line = full.Waits[:min(some, len(full.Waits))]
+	}
+	for _, r := range g.Remotes {
+		g.names = append(g.names, r.Name)
+	}
+	for _, r := range g.Open {
+		g.names = append(g.names, r.ID)
+	}
+	if len(g.names) != 0 {
+		g.names = append(g.names, cloud.Remotes)
+	}
 	return "Overview", g, true
 }
 
 type asks struct {
 	listing
-	Carried part
-	names   []string
+	Carried      part
+	Held         []engine.Held
+	Holds        part
+	Orchestrator listing
+	Taken        part
+	OnHold       listing
+	names        []string
 }
 
 func needs(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	a := asks{listing: portion(k.status.Person, q, "page")}
-	a.Lines, a.Carried = carried(a.Lines, q)
+	a := asks{listing: portion(k.status.Person, q, "page"), Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
+	a.Lines, a.Carried = carried(a.Lines, q, "carried")
+	a.Orchestrator.Lines, a.Taken = carried(a.Orchestrator.Lines, q, "taken")
+	a.Held, a.Holds = cut(k.status.Held, some, q, "held")
+	for _, h := range a.Held {
+		a.names = append(a.names, h.ID)
+	}
 	return "Needs You", a.on(k.status.Early), true
 }
 
 func (a asks) on(early []line) asks {
-	for _, l := range slices.Concat(a.Lines, early) {
+	for _, l := range slices.Concat(a.Lines, a.Orchestrator.Lines, a.OnHold.Lines, early) {
 		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
 	}
 	return a
@@ -108,6 +139,7 @@ func (t told) about() []string { return []string{t.Item.ID} }
 
 type told struct {
 	Item   *engine.Item
+	Mark   string
 	Steps  []string
 	Last   string
 	Now    []line
@@ -141,9 +173,9 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
+	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
-	for _, l := range slices.Concat(k.status.Runs, k.status.Waits) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold, k.status.waiting()) {
 		if mine(l) {
 			t.Now = append(t.Now, l)
 		}
@@ -188,8 +220,13 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 
 func steps(flow engine.Workflow, at string) []string {
 	var out []string
-	for step := flow.Start; step != "" && !slices.Contains(out, step); step = flow.Steps[step].Pass {
+	for step := flow.Start; step != "" && !slices.Contains(out, step); {
 		out = append(out, step)
+		next := flow.Steps[step].Pass
+		if next == "" && flow.Before(step) {
+			next = flow.Place()
+		}
+		step = next
 	}
 	if !slices.Contains(out, at) {
 		out = append(out, at)
@@ -199,7 +236,7 @@ func steps(flow engine.Workflow, at string) []string {
 
 func entryOf(e ledger.Event, open bool) entry {
 	s := read(e)
-	did := []string{strings.TrimPrefix(e.Operation, "engine.")}
+	did := []string{strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host.")}
 	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict} {
 		if v != "" {
 			did = append(did, v)

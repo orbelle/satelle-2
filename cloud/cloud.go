@@ -7,11 +7,14 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -35,8 +38,11 @@ const (
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
+	OrdersPath    = "/v1/orders"
 
 	signedFor = "satelle login --key\n"
+
+	LeaseLife = 20 * time.Second
 )
 
 const (
@@ -55,11 +61,34 @@ const (
 	ActStart  = "start"
 	ActNew    = "new"
 	ActChange = "change"
+	ActRemote = "remote"
 	Yes       = "yes"
 	No        = "no"
+
+	RemoteStart = "start"
+	RemoteStop  = "stop"
+	RemoteOff   = "off"
+	RemoteOn    = "on"
+	Remotes     = "remotes"
 )
 
+func Means(kind, host string) string {
+	switch {
+	case kind == ledger.KindAgent:
+		return "an AI client"
+	case host == Web:
+		return "the page"
+	case kind == ledger.KindSatelle:
+		return "a script"
+	}
+	return "the terminal"
+}
+
 var ErrNotFound = errors.New("not found")
+
+var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
+
+func ActID(id string) bool { return actID.MatchString(id) }
 
 type Factory struct {
 	Name   string
@@ -110,10 +139,28 @@ type Host struct {
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
 
+func NameOf(hosts []Host, id int64) string {
+	i := slices.IndexFunc(hosts, func(h Host) bool { return h.ID == id })
+	if i < 0 {
+		return fmt.Sprintf("machine %d", id)
+	}
+	name := hosts[i].Machine
+	if slices.ContainsFunc(hosts, func(h Host) bool { return h.ID != id && h.Machine == name }) {
+		return fmt.Sprintf("%s (machine %d)", name, id)
+	}
+	return name
+}
+
 func (h Host) Cannot() string {
 	var said struct{ Cannot string }
 	json.Unmarshal(h.Offer, &said)
 	return said.Cannot
+}
+
+func (h Host) Remote() string {
+	var said struct{ Remote string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Remote
 }
 
 type Load struct {
@@ -130,12 +177,82 @@ type Measure struct {
 	Fault string  `json:"fault,omitempty"`
 }
 
+const OfAgent = "agent "
+
+type Lack struct {
+	What string
+	Why  string
+}
+
+func Lacking(lacks map[string]string) (all []Lack) {
+	for _, what := range slices.Sorted(maps.Keys(lacks)) {
+		if !strings.HasPrefix(what, OfAgent) {
+			all = append(all, Lack{what, lacks[what]})
+		}
+	}
+	return all
+}
+
+func (h Host) Lacks() []Lack {
+	var offer struct{ Lacks map[string]string }
+	if h.Gone || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return Lacking(offer.Lacks)
+}
+
 func (h Host) Load() *Load {
 	var offer struct{ Load *Load }
-	if !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
 		return nil
 	}
 	return offer.Load
+}
+
+type can struct {
+	Items int
+	Full  string
+}
+
+func (h Host) can() (c can) {
+	if json.Unmarshal(h.Offer, &c) != nil {
+		return can{}
+	}
+	return c
+}
+
+func (h Host) Places() int {
+	if h.Gone || !h.Serves {
+		return 0
+	}
+	if l := h.Load(); l != nil {
+		return l.Most
+	}
+	return h.can().Items
+}
+
+func (h Host) TakesLess() (why []string) {
+	l, c := h.Load(), h.can()
+	switch cannot := h.Cannot(); {
+	case cannot != "" && !h.Gone:
+		why = append(why, "cannot work: "+cannot)
+	case h.Gone || !h.Serves:
+		why = append(why, "its serve does not run")
+	default:
+		if l != nil && l.Number < l.Most {
+			why = append(why, l.Takes())
+		}
+		if c.Full != "" {
+			why = append(why, c.Full)
+		}
+		if !h.Prime && c.Items == 0 {
+			why = append(why, "it does not say what it can do")
+		}
+	}
+	for _, lack := range h.Lacks() {
+		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
+	}
+	return why
 }
 
 func (l Load) Takes() string {
@@ -201,7 +318,7 @@ func PrimeOf(hosts []Host) (Host, bool) {
 func PrimeRuns(hosts []Host) string {
 	prime, found := PrimeOf(hosts)
 	if !found {
-		return "no host is prime now"
+		return "no machine is prime now"
 	}
 	if p := prime.Runs(); p != nil {
 		return "the prime runs " + p.String()
@@ -266,6 +383,37 @@ type Act struct {
 	Handed bool      `json:"handed,omitempty"`
 	Back   bool      `json:"back,omitempty"`
 	Event  uint64    `json:"event,omitempty"`
+
+	Person   string `json:"person,omitempty"`
+	BackBy   string `json:"back_by,omitempty"`
+	Proposed string `json:"proposed,omitempty"`
+}
+
+func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
+
+func (a Act) Whole() bool {
+	texts := []string{a.About, a.To, a.At, a.Reason}
+	if s := a.Story; s != nil {
+		texts = append(append(texts, s.Title, s.Text, s.Category, s.Repository), s.Tags...)
+	}
+	if !ActID(a.ID) || slices.ContainsFunc(texts, func(text string) bool { return !utf8.ValidString(text) || strings.Contains(text, "\x00") }) {
+		return false
+	}
+	switch a.What {
+	case ActMove:
+		return a.About != "" && a.For != 0 && a.To != ""
+	case ActAnswer:
+		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
+	case ActStart:
+		return a.About != ""
+	case ActRemote:
+		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
+	case ActNew:
+		return a.About == "" && a.For == 0 && a.Story != nil
+	case ActChange:
+		return a.About != "" && a.For != 0 && a.Story != nil
+	}
+	return false
 }
 
 type Story struct {
@@ -274,6 +422,19 @@ type Story struct {
 	Category   string   `json:"category,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	Repository string   `json:"repository,omitempty"`
+}
+
+type Order struct {
+	ID    string `json:"id"`
+	What  string `json:"what"`
+	About string `json:"about,omitempty"`
+	Story *Story `json:"story,omitempty"`
+}
+
+type Answer struct {
+	ID      string `json:"id"`
+	Story   string `json:"story,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
 
 type Beat struct {
@@ -288,6 +449,11 @@ type Beat struct {
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
 	Acts  bool            `json:"acts,omitempty"`
+	Grace *int64          `json:"grace,omitempty"`
+
+	Answers []Answer `json:"answers,omitempty"`
+
+	Clients bool `json:"clients,omitempty"`
 }
 
 type Naming struct {
@@ -300,6 +466,7 @@ type Naming struct {
 
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
+	Orders []Order `json:"orders,omitempty"`
 }
 
 type Reader interface {

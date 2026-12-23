@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"syscall"
 	"testing"
@@ -114,6 +115,66 @@ func TestAC1AC3AC4AKilledRunLosesItsContainerAndNoOther(t *testing.T) {
 	}
 }
 
+func attached(t *testing.T) (to func(container string)) {
+	t.Helper()
+	events := exec.Command("docker", "events", "--since", strconv.FormatInt(time.Now().Unix(), 10), "--filter", "event=attach", "--format", "{{.Actor.ID}}")
+	out, err := events.StdoutPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := events.Start(); err != nil {
+		t.Fatal(err)
+	}
+	limit := time.AfterFunc(time.Minute, func() { _ = events.Process.Kill() })
+	t.Cleanup(func() {
+		limit.Stop()
+		_ = events.Process.Kill()
+		_ = events.Wait()
+	})
+	said := bufio.NewScanner(out)
+	return func(container string) {
+		t.Helper()
+		for said.Scan() {
+			if said.Text() == container {
+				return
+			}
+		}
+		t.Fatalf("nothing holds container %.12s", container)
+	}
+}
+
+func below(t *testing.T, pid int) []int {
+	t.Helper()
+	out, err := exec.Command("ps", "-A", "-o", "pid=,ppid=").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	children := map[int][]int{}
+	for line := range strings.Lines(string(out)) {
+		var child, parent int
+		if n, _ := fmt.Sscan(line, &child, &parent); n == 2 {
+			children[parent] = append(children[parent], child)
+		}
+	}
+	all := []int{pid}
+	for i := 0; i < len(all); i++ {
+		all = append(all, children[all[i]]...)
+	}
+	return all
+}
+
+func TestARunEndedTogetherWithItsGuardLosesItsContainer(t *testing.T) {
+	to := attached(t)
+	c, _, container := startLive(t)
+	to(container)
+	for _, pid := range below(t, c.Process.Pid) {
+		_ = syscall.Kill(pid, syscall.SIGKILL)
+	}
+	if !within(time.Minute, func() bool { return !exists(t, container) }) {
+		t.Fatalf("container %.12s is there 60 seconds after its run and its guard were killed", container)
+	}
+}
+
 func TestAC1ARunKilledWhileItsContainerStartsLeavesNone(t *testing.T) {
 	for name, run := range map[string]string{
 		"before docker names it": "touch starting; sleep 1; touch container; echo fakecontainer0123456789",
@@ -124,7 +185,7 @@ func TestAC1ARunKilledWhileItsContainerStartsLeavesNone(t *testing.T) {
 			script := fmt.Sprintf(`#!/bin/sh
 cd %q
 case "$1" in
-run) %s ;;
+create) %s ;;
 rm) rm container && touch removed ;;
 esac
 `, dir, run)

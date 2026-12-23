@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -23,14 +25,20 @@ const (
 	folder     = ".satelle"
 	configFile = "satelle.toml"
 	agentsFile = "agents.toml"
+	graced     = time.Minute
 )
 
 type Config struct {
 	Name         string
 	Machine      Machine
+	Parallel     *engine.Parallel
 	Repositories map[string]Repository
 	People       map[string][]string
 	Secrets      map[string]Secret
+	Trial        *engine.Trials
+	Remotes      map[string]engine.Remote
+
+	source string `toml:"-"`
 }
 
 type Machine struct {
@@ -40,6 +48,15 @@ type Machine struct {
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
+
+	PrimeGrace *engine.Duration `toml:"prime_grace"`
+}
+
+func (m Machine) grace() time.Duration {
+	if m.PrimeGrace == nil {
+		return graced
+	}
+	return time.Duration(*m.PrimeGrace)
 }
 
 type Limits struct {
@@ -48,6 +65,7 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+	Assumed  bool `toml:"-"`
 }
 
 type Pressure struct {
@@ -59,6 +77,7 @@ type Pressure struct {
 type Repository struct {
 	Path    string
 	Branch  string
+	URL     string
 	Secrets []string
 }
 
@@ -99,6 +118,8 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	asides  asides
+	pending pendings
 
 	ends     atomic.Bool
 	share    share
@@ -115,8 +136,14 @@ type Factory struct {
 	paused   sync.Map
 	swept    time.Time
 	lent     *lent
+	remoteID string
+	remotes  remotes
 	took     bool
 	tell     func(string)
+
+	begun     begun
+	trusting  sync.Mutex
+	untrusted map[string]string
 }
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
@@ -179,8 +206,13 @@ func Open(root string) (*Factory, error) {
 func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.store = store
 	f.tell = func(string) {}
+	f.remoteID = os.Getenv("SATELLE_REMOTE")
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
+		f.store.Close()
+		return nil, err
+	}
+	if f.begun, f.role.started, err = f.started(); err != nil {
 		f.store.Close()
 		return nil, err
 	}
@@ -250,6 +282,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 		return Config{}, err
 	}
 	c, err := configIn(dir)
+	c.source = commit
 	for name, r := range c.Repositories {
 		if !filepath.IsAbs(r.Path) {
 			r.Path = filepath.Join(f.Root, r.Path)
@@ -272,8 +305,17 @@ func configIn(dir string) (Config, error) {
 	switch {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
-	case c.Machine.Items < 1:
+	case c.Machine.Items < 1 && (c.Parallel == nil || c.Machine.Items != 0):
 		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	if p := c.Parallel; p != nil {
+		if fault := assume(p); fault != "" {
+			return c, fmt.Errorf("%s: %s", configFile, fault)
+		}
+		c.Machine.Items = min(cmp.Or(c.Machine.Items, p.Limit), p.Limit)
+		if c.Machine.Load == nil && c.Machine.Pressure == (Pressure{}) {
+			c.Machine.Load = &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+		}
 	}
 	if l := c.Machine.Load; l != nil {
 		if c.Machine.Pressure != (Pressure{}) {
@@ -286,6 +328,14 @@ func configIn(dir string) (Config, error) {
 	for name, r := range c.Repositories {
 		if r.Path == "" || r.Branch == "" {
 			return c, fmt.Errorf("%s: repositories.%s needs both path and branch", configFile, name)
+		}
+		if err := plain("the repository", r.URL); err != nil {
+			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		if fault := wrong(c.Remotes[name]); fault != "" {
+			return c, fmt.Errorf("%s: remotes.%s%s", configFile, name, fault)
 		}
 	}
 	return c, nil
@@ -348,7 +398,7 @@ func decode(path string, into any) error {
 	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(into)
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		return fmt.Errorf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), "."))
+		return engine.UnknownKey(fmt.Sprintf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), ".")))
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)

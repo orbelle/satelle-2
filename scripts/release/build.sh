@@ -22,12 +22,16 @@ mkdir -p "$PART"
 say "building the program at $COMMIT"
 TAG=$(cd "$SRC" && go run ./cmd/dist -release -branch "$BRANCH" -out "$PART" 2>"$SCRATCH/log") || fail "building the program" "$(reason "$SCRATCH/log")"
 
-for kind in $KINDS; do
+mkdir "$SCRATCH/worker"
+cp "$PART/satelle-linux-amd64" "$SCRATCH/worker/"
+for kind in $IMAGES; do
+	context=$SRC
+	[ "$kind" != worker ] || context=$SCRATCH/worker
 	image=satelle-2-$kind:$COMMIT
 	archive=satelle-2-$kind-$COMMIT.oci.tar
 	say "building $image at $TAG"
 	BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --platform linux/amd64 -f "$SRC/satelle-$kind.Dockerfile" \
-		--build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$image" "$SRC" >"$SCRATCH/log" 2>&1 ||
+		--build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$image" "$context" >"$SCRATCH/log" 2>&1 ||
 		fail "building the $kind image" "$(reason "$SCRATCH/log")"
 	docker save -o "$PART/$archive" "$image" >"$SCRATCH/log" 2>&1 || fail "saving the $kind image" "$(reason "$SCRATCH/log")"
 	tar -tf "$PART/$archive" 2>/dev/null | grep -qx index.json || fail "saving the $kind image" "$archive is not an OCI archive"

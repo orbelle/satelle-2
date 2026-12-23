@@ -27,6 +27,8 @@ var leaseRights = append([]string{"leases DELETE", "leases INSERT", "leases SELE
 
 var actRights = append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE"}, leaseRights...)
 
+var orderRights = append([]string{"orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE"}, actRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -175,6 +177,58 @@ CREATE INDEX ON cloud.acts (factory, subject, made);
 ALTER TABLE cloud.hosts ADD COLUMN version text NOT NULL DEFAULT '', ADD COLUMN agents jsonb NOT NULL DEFAULT 'null';
 `}, {Lowest: 2, Rights: actRights, Tables: `
 ALTER TABLE cloud.keys ADD COLUMN work boolean NOT NULL DEFAULT false;
+`}, {Lowest: 2, Rights: actRights, Tables: `
+CREATE TABLE cloud.clients (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	name text NOT NULL,
+	client text NOT NULL,
+	redirect text NOT NULL,
+	challenge text NOT NULL,
+	code bytea UNIQUE,
+	token bytea UNIQUE,
+	refresh bytea UNIQUE,
+	spent bytea,
+	expires timestamptz NOT NULL,
+	until timestamptz NOT NULL,
+	made timestamptz NOT NULL DEFAULT now(),
+	renewed timestamptz NOT NULL DEFAULT now()
+);
+`}, {Lowest: 2, Rights: orderRights, Tables: `
+CREATE TABLE cloud.orders (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	until timestamptz NOT NULL,
+	asked jsonb NOT NULL,
+	answer jsonb,
+	PRIMARY KEY (factory, id)
+);
+`}, {Lowest: 2, Rights: orderRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN grace timestamptz;
+`}, {Lowest: 2, Rights: orderRights, Tables: `
+ALTER TABLE cloud.acts ADD COLUMN client bigint, ADD COLUMN person text NOT NULL DEFAULT '', ADD COLUMN back_by text NOT NULL DEFAULT '';
+CREATE TABLE cloud.proposals (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	client bigint NOT NULL,
+	principal text NOT NULL,
+	person text NOT NULL,
+	subject text NOT NULL,
+	act jsonb NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	back timestamptz,
+	back_by text NOT NULL DEFAULT '',
+	PRIMARY KEY (factory, id)
+);
+CREATE INDEX ON cloud.proposals (factory, subject);
+CREATE TABLE cloud.client_factories (
+	client bigint NOT NULL REFERENCES cloud.clients ON DELETE CASCADE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	made timestamptz NOT NULL DEFAULT now(),
+	PRIMARY KEY (client, factory)
+);
 `}}
 
 type plain string

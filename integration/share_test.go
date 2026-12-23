@@ -64,7 +64,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	for n := range 6 {
 		file := filepath.Join(first.home, "story.toml")
 		writeFile(t, file, fmt.Sprintf("title = \"story %d\"\ntext = \"a text\"\nrepository = \"trial\"\n", n))
-		ids = append(ids, first.ok("story", "new", file))
+		ids = append(ids, first.raise(file))
 	}
 	var runs []host.Line
 	first.until("each host is in the middle of a step", func() bool {
@@ -89,9 +89,12 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		t.Errorf("AC5: status does not say why the others wait:\n%s", out)
 	}
 	first.until("the page says which host does what", func() bool {
-		page := b.Open(server + "/f/trial/").Body
 		return !slices.ContainsFunc(runs, func(l host.Line) bool {
-			return !strings.Contains(page, `<td data-label="Works on"><a href="/f/trial/stories/`+l.Item+`">`)
+			key := "machine-" + strings.TrimPrefix(l.Worker, "host ")
+			_, opened, _ := strings.Cut(b.Open(server+"/f/trial/?open="+key).Body, `<tr class="row" id="`+key+`"`)
+			_, opened, _ = strings.Cut(opened, `<tr class="detail">`)
+			opened, _, _ = strings.Cut(opened, "</tr>")
+			return !strings.Contains(opened, `<a href="/f/trial/stories/`+l.Item+`">`)
 		})
 	})
 

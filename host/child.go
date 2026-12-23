@@ -85,9 +85,6 @@ func (c *child) hears(f *Factory, outs ...*os.File) (err error) {
 		func(line []byte) { use.out(line, &c.answer) },
 		func(line []byte) {
 			c.last = cmp.Or(strings.TrimSpace(string(line)), c.last)
-			if use.err != nil {
-				use.err(string(line), &c.answer)
-			}
 		},
 	} {
 		c.outs = append(c.outs, &stream{file: outs[i], over: outs[i] == nil, lines: &lines{mu: &c.saying, keep: c.log, each: each}})
@@ -157,7 +154,7 @@ func (c *child) watch() {
 
 func (c *child) kill() {
 	c.killed = true
-	syscall.Kill(-c.pid, syscall.SIGKILL)
+	group{id: c.pid, kept: isKept(c.file)}.signal()
 }
 
 func (c *child) stop() (left bool) {
