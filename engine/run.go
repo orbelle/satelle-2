@@ -32,6 +32,7 @@ const (
 	backFile    = "back"
 	answerFile  = "answer"
 	actionFile  = "action"
+	wordingFile = "wording"
 )
 
 type Waits string
@@ -97,7 +98,7 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+filepath.Join(scratch, backFile))
 	if a.Gate == "" {
-		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile))
+		cmd.Env = append(cmd.Env, "SATELLE_ACTION="+filepath.Join(scratch, actionFile), "SATELLE_WORDING="+filepath.Join(scratch, wordingFile))
 	}
 	if l := a.Look; l != nil {
 		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
@@ -149,7 +150,14 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 		r.Reason = tail(lines)
 	}
 	if a.Gate == "" && code == 0 {
-		data, err := os.ReadFile(filepath.Join(scratch, actionFile))
+		data, err := os.ReadFile(filepath.Join(scratch, wordingFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Report{Verdict: Cannot, Reason: err.Error()}
+		}
+		if title, text, _ := strings.Cut(strings.TrimSpace(c.hide(string(data))), "\n"); title != "" {
+			r.Wording = &Wording{strings.TrimSpace(title), strings.TrimSpace(text)}
+		}
+		data, err = os.ReadFile(filepath.Join(scratch, actionFile))
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
 			return Report{Verdict: Cannot, Reason: err.Error()}
 		}
@@ -158,7 +166,7 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 			if err != nil {
 				return Report{Verdict: Failed, Reason: err.Error()}
 			}
-			return Report{Call: call, Reason: last}
+			return Report{Call: call, Reason: last, Wording: r.Wording}
 		}
 	}
 	data, err := os.ReadFile(filepath.Join(scratch, backFile))

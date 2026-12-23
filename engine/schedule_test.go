@@ -288,6 +288,19 @@ func TestARunKeepsItsStepsResultAndOutput(t *testing.T) {
 	}
 }
 
+func TestARunTakesItsTitleAndTextFromItsScript(t *testing.T) {
+	t.Parallel()
+	w := newUpkept(t, upkeep+hourly)
+	w.script("clean", "printf 'Two folders removed\\n\\nThey were left by a test.\\n' > \"$SATELLE_WORDING\"")
+	w.later(time.Hour)
+	w.count(1, "after an hour")
+	it := w.made()[0]
+	w.went(it.ID, "clean pass report pass over")
+	if it.Title != "Two folders removed" || it.Text != "They were left by a test." || it.Run.Schedule != "tidy" {
+		t.Errorf("it is named %q with the text %q, of the schedule %q", it.Title, it.Text, it.Run.Schedule)
+	}
+}
+
 func TestARunThatFoundNothingEndsAtItsFirstStep(t *testing.T) {
 	t.Parallel()
 	w := newUpkept(t, upkeep+hourly)

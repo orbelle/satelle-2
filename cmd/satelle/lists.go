@@ -60,6 +60,14 @@ func rowOf(f *host.Factory, it engine.Item) row {
 	return r
 }
 
+func (r row) name() string {
+	carries := strings.Join(r.Carries, " ")
+	if r.Title == "" || carries == "" {
+		return r.Title + carries
+	}
+	return r.Title + " (" + carries + ")"
+}
+
 func (r row) trial() string {
 	if r.Trial == nil {
 		return ""
@@ -86,7 +94,7 @@ func (c call) storyList(f *host.Factory) error {
 			continue
 		}
 		rows = append(rows, r)
-		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.Title + strings.Join(r.Carries, " "), r.trial()})
+		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial()})
 	}
 	if c.json {
 		return c.encode(rows)

@@ -3,6 +3,7 @@ package main
 import (
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -83,6 +84,66 @@ func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
 	if got := w.onMain("parts/big"); got != "4" {
 		t.Fatalf("main holds %s", got)
 	}
+	w.stop()
+}
+
+func TestAReleaseNamedByItsScriptIsShownByNameAndToldToItsReviewer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t,
+		"scripts/merge-candidate", "set -- $SATELLE_CARRIED_REVISIONS", "printf 'The first release\\n\\nIt brings the part one.\\n' > \"$SATELLE_WORDING\"\nset -- $SATELLE_CARRIED_REVISIONS",
+		"workflows/release.toml", `gates = ["integration"]`, `gates = ["integration", "review"]`,
+		"workflows/release.toml", `command = "deploy"`, `person = "owner"`,
+		"workflows/release.toml", `gates = ["healthy"]`, "")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	task := ""
+	w.until("the release waits for its owner", func() bool {
+		for _, r := range w.items() {
+			if r.Queue != "" && r.Step == "deploy" {
+				task = r.ID
+			}
+		}
+		return task != "" && slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == task })
+	})
+	line := func(args ...string) string {
+		t.Helper()
+		out := w.ok(args...)
+		for l := range strings.Lines(out) {
+			if f := strings.Fields(l); len(f) != 0 && f[0] == task {
+				return l
+			}
+		}
+		t.Fatalf("%v has no line of %s:\n%s", args, task, out)
+		return ""
+	}
+	if got := line("story", "ls"); !strings.Contains(got, "The first release ("+id+")") {
+		t.Errorf("the list says %q", got)
+	}
+	if got := line("status"); !strings.Contains(got, "The first release") || strings.Contains(got, id) {
+		t.Errorf("status says %q", got)
+	}
+	shown := w.ok("story", "show", task)
+	if !strings.HasPrefix(shown, task+"  The first release\n") || !strings.Contains(shown, "\nIt brings the part one.\n") || !regexp.MustCompile(`(?m)^\s*carries\s+`+id+`$`).MatchString(shown) {
+		t.Errorf("the task is shown as\n%s", shown)
+	}
+	prompts, err := filepath.Glob(filepath.Join(w.stage, "sessions", "*.prompt"))
+	w.must(err)
+	told := 0
+	for _, file := range prompts {
+		text := w.read("sessions/" + filepath.Base(file))
+		if !strings.Contains(text, "- item: "+task+"\n") {
+			continue
+		}
+		told++
+		if !strings.Contains(text, "# The first release\n\nIt brings the part one.\n") {
+			t.Errorf("the reviewer of the release is told\n%s", text)
+		}
+	}
+	if told != 1 {
+		t.Errorf("%d agents judged the release", told)
+	}
+	w.ok("answer", task, "deploy", "yes", "it", "runs")
+	w.at("done", id, task)
 	w.stop()
 }
 

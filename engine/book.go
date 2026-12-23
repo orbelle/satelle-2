@@ -579,6 +579,9 @@ func (b *Book) Finish(r Result, by Actor) error {
 				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
 			}
 		}
+		if r.Wording != nil && !it.IsTask() {
+			return entry{}, refuse("%s cannot be given a title by its script: only a task can", it.ID)
+		}
 		if r.Call != nil {
 			call, err := open.calls(r)
 			if err != nil {
@@ -590,6 +593,9 @@ func (b *Book) Finish(r Result, by Actor) error {
 			} else {
 				r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()
 			}
+		}
+		if r.Verdict != Passed {
+			r.Wording = nil
 		}
 		if open.Look != nil && r.Verdict != Cannot {
 			if err := v.answered(open.Look, r.Report); err != nil {

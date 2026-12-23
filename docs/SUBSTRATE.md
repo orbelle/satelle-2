@@ -951,8 +951,8 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE` | The program itself. |
 | `SATELLE_FACTORY` | The root of the factory. |
 | `SATELLE_ITEM` | The ID of the story or task. |
-| `SATELLE_TITLE` | Its title. |
-| `SATELLE_STORY` | A file with its text. |
+| `SATELLE_TITLE` | Its title. Until a script names it, it is empty for a task that a queue started, and the name of the schedule for one that a schedule started. |
+| `SATELLE_STORY` | A file with its text. The text is empty for a task until a script gives it one. |
 | `SATELLE_CATEGORY` | Its category. |
 | `SATELLE_TAGS` | Its tags, with a space between them. |
 | `SATELLE_WORKFLOW` | Its workflow. |
@@ -970,6 +970,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
 | `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. For the command of the first step of a task that a schedule started: a file for `nothing` or `done`, which can be left empty. See "Schedules". It counts only when the script passes. |
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
+| `SATELLE_WORDING` | For the command of a task's step: a file for the title and the text of the task. It counts only when the script ends with 0. See "A title for a task". |
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
 | `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |
 | `SATELLE_REPLY_NOTE` | The note that came with the answer. |
@@ -1003,6 +1004,25 @@ the ID in the same way, says on standard error that it waits for the server, and
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.
+
+## A title for a task
+
+A task that a queue starts has no title and no text, and one that a schedule starts has the name of the schedule as its
+title and no text. The command of one of its steps can give it both, so that the lists, the pages and the agents of the
+task say what it is for. It writes them to the file that `SATELLE_WORDING` names:
+
+```sh
+printf '%s\n\n%s\n' "Release 1.4" "It brings the new search and mends the sign-in." > "$SATELLE_WORDING"
+```
+
+- The first line that is not blank is the title, and all after it is the text.
+- It counts only when the script ends with 0, also when it asks the operator for an action that fits. An empty file,
+  or none, changes nothing.
+- The file replaces both the title and the text, so a title alone leaves no text. A later step, or a later run of the
+  same one, can write them again, and the last that counts holds.
+- What the gates found stands: none judges again because of a new title.
+- Only a task is named in this way. When the script of a story's step writes the file, its work does not count, and the
+  step ends as `stuck` with that reason.
 
 ## An action for the operator
 
@@ -1051,7 +1071,8 @@ follows = "Cheaper, and one more account to look after."
 - An agent gives it as the field `action` of its answer, with the same keys in JSON. A verdict beside it does not count.
 - The reason that an agent gives beside its action, or the last line that a command printed, is kept with it, and is
   what a reviewer of the action is given as the result of the step.
-- What the agent committed or wrote is kept, as after any work. What a task sends back is ignored.
+- What the agent committed or wrote is kept, as after any work. The title and text that a script gives its task count.
+  What a task sends back is ignored.
 - An action that does not fit, or has a key that is not in this table, makes the step fail, and the reason says what is
   wrong. With one option it is no decision, and the work goes on with that option.
 - The answer reaches the script in `SATELLE_ASKED`, `SATELLE_REPLY` and `SATELLE_REPLY_NOTE`, and an agent among its
