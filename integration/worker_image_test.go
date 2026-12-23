@@ -23,12 +23,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -69,6 +72,15 @@ func dockerCommand(args ...string) *exec.Cmd {
 	return cmd
 }
 
+func detached(t *testing.T, named []string, args ...string) (id string, remove func()) {
+	t.Helper()
+	id, remove, err := pgtest.Run(t.Context(), append(dockerCommand().Env, named...), "satelle-worker-test-"+strings.ToLower(rand.Text()), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id, remove
+}
+
 func docker(t *testing.T, args ...string) (string, error) {
 	t.Helper()
 	out, err := dockerCommand(args...).CombinedOutput()
@@ -92,7 +104,7 @@ func workerImage(t *testing.T) (image string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	image = "satelle-worker-test:" + strings.ToLower(t.Name())
+	image = "satelle-worker-test:" + strings.ToLower(t.Name()+"-"+rand.Text())
 	dockerOK(t, "build", "--quiet", "--platform", "linux/amd64", "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
 	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
 	return image
@@ -108,6 +120,7 @@ type yard struct {
 	from    string
 	key     string
 	bare    string
+	trial   string
 }
 
 type container struct {
@@ -135,7 +148,7 @@ func packed(t *testing.T, name, text string) string {
 	return all.String()
 }
 
-func newYard(t *testing.T, grokSum string) (y *yard) {
+func newYard(t *testing.T, grokSum string, changes ...func(files map[string]string)) (y *yard) {
 	t.Helper()
 	y = &yard{installed: install(t), image: workerImage(t)}
 	y.server, y.browser = y.signInService()
@@ -170,7 +183,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(gits.Close)
-	y.from, y.bare = gits.URL+"/trial.git", filepath.Join(repositories, "child.git")
+	y.from, y.bare, y.trial = gits.URL+"/trial.git", filepath.Join(repositories, "child.git"), filepath.Join(repositories, "trial.git")
 
 	child := filepath.Join(t.TempDir(), "child")
 	writeFile(t, filepath.Join(child, "README"), "a child\n")
@@ -183,7 +196,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	flow := func(name, more string) string {
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, more)
 	}
-	for name, text := range map[string]string{
+	substrate := map[string]string{
 		".gitignore":   "/runtime/\n",
 		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gits.URL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"60s\"\nsign_in = [\"CODER_KEY\"]\n" +
@@ -197,7 +210,11 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"read\"\ncategory = \"read\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
 		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
-	} {
+	}
+	for _, change := range changes {
+		change(substrate)
+	}
+	for name, text := range substrate {
 		path := filepath.Join(y.factory, ".satelle", name)
 		writeFile(t, path, text)
 		if strings.HasPrefix(name, "scripts/") {
@@ -211,14 +228,14 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	git(t, y.factory, "commit", "-q", "-m", "Start")
 	git(t, filepath.Dir(y.factory), "clone", "-q", child, filepath.Join(filepath.Dir(y.factory), "child"))
 	y.ok("apply")
-	git(t, y.factory, "clone", "-q", "--bare", y.factory, filepath.Join(repositories, "trial.git"))
+	git(t, y.factory, "clone", "-q", "--bare", y.factory, y.trial)
 	y.login(y.server, y.browser)
 	y.ok("join")
 
 	given := filepath.Join(t.TempDir(), "key")
 	cmd := y.command("satelle", "VAULT="+given)("key", "new", "worker", "--work", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
 	p, _ := y.confirmed(y.server, y.browser, cmd)
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		t.Fatalf("%v\n%s", err, p.log.String())
 	}
 	y.key = strings.TrimSpace(string(readBytes(t, given)))
@@ -255,16 +272,7 @@ func (y *yard) connect(addresses ...string) {
 				if err != nil {
 					return
 				}
-				go func() {
-					defer from.Close()
-					on, err := net.Dial("tcp", to.Host)
-					if err != nil {
-						return
-					}
-					defer on.Close()
-					go func() { io.Copy(on, from); on.(*net.TCPConn).CloseWrite() }()
-					io.Copy(from, on)
-				}()
+				go pass(from, to.Host)
 			}
 		}()
 	}
@@ -274,27 +282,24 @@ func (y *yard) connect(addresses ...string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	y.relay = dockerOK(t, "run", "--detach", "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", y.image, "/sockets")
-	t.Cleanup(func() { docker(t, "rm", "--force", "--volumes", y.relay) })
+	id, remove := detached(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", y.image, "/sockets")
+	y.relay = id
+	t.Cleanup(remove)
 }
 
 func (y *yard) begin(named ...string) *container {
 	t := y.t
 	t.Helper()
-	run := dockerCommand("run", "--detach", "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
+	env := append([]string{"SATELLE_SERVER=" + y.server, "SATELLE_FACTORY_URL=" + y.from, "SATELLE_AGENT_SIGNIN_KEY=" + y.key, "SATELLE_GIT_TOKEN=" + gitToken,
+		"CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, named...)
+	id, remove := detached(t, env, "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 		"--env", "SATELLE_SERVER", "--env", "SATELLE_FACTORY_URL", "--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", y.image)
-	run.Env = append(append(run.Env, "SATELLE_SERVER="+y.server, "SATELLE_FACTORY_URL="+y.from, "SATELLE_AGENT_SIGNIN_KEY="+y.key, "SATELLE_GIT_TOKEN="+gitToken,
-		"CODER_KEY="+coderKey, "READER_KEY="+readerKey), named...)
-	out, err := run.Output()
-	if err != nil {
-		t.Fatalf("docker run: %v", err)
-	}
-	c := &container{y, strings.TrimSpace(string(out))}
+	c := &container{y, id}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the container says:\n%s", c.logs())
 		}
-		docker(t, "rm", "--force", "--volumes", c.id)
+		remove()
 	})
 	return c
 }
@@ -342,17 +347,32 @@ func (y *yard) raise(category string) (id string) {
 
 func (y *yard) comes(what string, done func() bool) {
 	y.t.Helper()
-	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	y.t.Fatalf("it never came to this: %s\n%s", what, y.page())
+	testutil.Until(y.t, 200*time.Millisecond, what, done, y.page)
 }
 
 func (y *yard) page() string {
 	y.t.Helper()
-	body := y.browser.Open(y.server + cloud.PageOf("trial")).Body
+	return shown(y.browser.Open(y.server + cloud.PageOf("trial")).Body)
+}
+
+func (y *yard) opened(key string) string {
+	y.t.Helper()
+	body := y.browser.Open(y.server + cloud.PageOf("trial") + "?open=" + key).Body
+	_, row, _ := strings.Cut(body, `<tr class="row" id="`+key+`"`)
+	head, detail, found := strings.Cut(row, `<tr class="detail">`)
+	if !found || strings.Contains(head, `<tr class="row"`) {
+		return ""
+	}
+	detail, _, _ = strings.Cut(detail, "</tr>")
+	return shown(detail)
+}
+
+func (y *yard) machine(who string) string {
+	y.t.Helper()
+	return y.opened("machine-" + strings.TrimPrefix(who, "host "))
+}
+
+func shown(body string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(body, " "))), " ")
 }
 
@@ -374,6 +394,21 @@ func (y *yard) ended(id string) bool {
 	}
 	it := state.Items[id]
 	return it != nil && it.Ended && it.Step == "last"
+}
+
+func (y *yard) pushed(files ...string) bool {
+	y.t.Helper()
+	for line := range strings.Lines(git(y.t, y.bare, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")) {
+		commit, ok := strings.CutPrefix(strings.TrimSpace(line), "commit ")
+		if !ok {
+			continue
+		}
+		held := strings.Fields(git(y.t, y.bare, "ls-tree", "--name-only", commit))
+		if !slices.ContainsFunc(files, func(name string) bool { return !slices.Contains(held, name) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func (y *yard) worker(id, step string) (who string) {
@@ -440,18 +475,14 @@ func TestAC2AC8AContainerJoinsAndDrivesAStoryWithNobodyPresent(t *testing.T) {
 	if len(gates) != 1 {
 		t.Errorf("AC8: the gate was asked %d times", len(gates))
 	}
-	var pushed []string
-	for line := range strings.Lines(git(t, y.bare, "for-each-ref", "--format=%(objectname)")) {
-		commit := strings.TrimSpace(line)
-		if files := git(t, y.bare, "ls-tree", "--name-only", commit); strings.Contains(files, "made-"+id) && strings.Contains(files, "written") {
-			pushed = append(pushed, commit)
-		}
+	if !y.pushed("made-"+id, "written") {
+		t.Error("AC8: the work of the agent and of the script did not reach the remote")
 	}
-	if len(pushed) == 0 {
-		t.Error("AC8: the work of the agent and of the script is not at the remote")
+	if machine := y.machine(y.worker(id, "first")); !strings.Contains(machine, "Works on") || strings.Contains(machine, "has not got") {
+		t.Errorf("AC4: the page says of the machine %s", machine)
 	}
-	if page := y.page(); strings.Contains(page, "has not got") || !strings.Contains(page, "working, checked") {
-		t.Errorf("AC4: the page says %s", page)
+	if coder := y.opened("agent-coder"); !strings.Contains(coder, "works, checked") {
+		t.Errorf("AC4: the page says of the agent %s", coder)
 	}
 	if status := c.status(); strings.Contains(status, "lack") || strings.Contains(status, "not working") {
 		t.Errorf("AC4: status says\n%s", status)
@@ -469,7 +500,7 @@ func TestAC4AC8AMissingAgentIsNamedOnThePageAndInStatus(t *testing.T) {
 	y.comes("the work of the other agent ends", func() bool { return y.ended(held) })
 	why := regexp.MustCompile(`grok is not installed on this machine: the sha256 of https://\S+/grok.tar.gz is [0-9a-f]{64}, and tools.toml says ` + wrong)
 	y.comes("the page names the agent and the cause", func() bool {
-		return regexp.MustCompile(`reader grok, two .*failing, checked \S+ \S+ UTC ` + why.String()).MatchString(y.page())
+		return regexp.MustCompile(`fails: ` + why.String() + `, checked `).MatchString(y.opened("agent-reader"))
 	})
 	if status := c.status(); !regexp.MustCompile(`agents not working.*\n +reader +failing +` + why.String()).MatchString(status) {
 		t.Errorf("AC4: status says\n%s", status)
@@ -486,16 +517,16 @@ func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
 	rand.Read(random)
 	stranger := y.begin("SATELLE_AGENT_SIGNIN_KEY=" + base64.StdEncoding.EncodeToString(random))
 	y.comes("the log names the step and the cause", func() bool { return strings.Contains(stranger.logs(), "start: sign in failed, and is tried again in ") })
-	if status := stranger.status(); !regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: \S+`).MatchString(status) {
-		t.Errorf("AC4: status says\n%s", status)
-	}
+	y.comes("status names the step and the cause", func() bool {
+		return regexp.MustCompile(`this machine still starts: sign in\nthat failed, and is tried again: \S+`).MatchString(stranger.status())
+	})
 	if running := dockerOK(t, "inspect", "--format", "{{.State.Running}}", stranger.id); running != "true" {
 		t.Error("AC4: the container with a wrong key for work cannot be reached")
 	}
 	c := y.begin("CODER_KEY=a-wrong-key-of-the-coder")
 	id := y.raise("small")
 	y.comes("the page names the agent and what it said", func() bool {
-		return regexp.MustCompile(`coder claude, one .*failing, checked \S+ \S+ UTC [^|]*Invalid API key`).MatchString(y.page())
+		return regexp.MustCompile(`fails: .*Invalid API key.*, checked `).MatchString(y.opened("agent-coder"))
 	})
 	y.comes("status names the agent, and why the story waits", func() bool {
 		status := c.status()
@@ -522,7 +553,7 @@ func TestAC5NoSecretIsInTheImageALogTheLedgerOrACommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page(),
+	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page() + y.machine(y.worker(id, "first")) + y.opened("agent-coder") + y.opened("agent-reader"),
 		"the image": dockerOK(t, "image", "inspect", y.image) + dockerOK(t, "history", "--no-trunc", y.image)} {
 		for name, secret := range map[string]string{"the key for work": y.key, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 			if strings.Contains(text, secret) {
@@ -551,8 +582,8 @@ func TestAC6AStoppedContainerHandsItsWorkBackAndLeaves(t *testing.T) {
 	if lapsed := y.of(id, engine.OpLapsed); len(lapsed) != 1 {
 		t.Errorf("AC6: the step was handed back %d times", len(lapsed))
 	}
-	if page := y.page(); !strings.Contains(page, "("+who+") stands by") && !strings.Contains(page, "("+who+") gone") {
-		t.Errorf("AC6: the page says %s", page)
+	if machine := y.machine(who); !strings.Contains(machine, "its serve does not run") {
+		t.Errorf("AC6: the page says of the machine %s", machine)
 	}
 	second := y.begin()
 	y.comes("the next takes the step", func() bool { now := y.worker(id, "second"); return now != who })
@@ -589,8 +620,8 @@ func TestAC6AC7TheWorkOfAKilledContainerEndsOnTheOther(t *testing.T) {
 		t.Errorf("AC6: the steps ended on %s and %s", one, two)
 	}
 	for _, id := range ids {
-		if !strings.Contains(git(t, y.bare, "log", "--all", "--name-only", "--format="), "made-"+id) {
-			t.Errorf("AC6: the work of %s is not at the remote", id)
+		if !y.pushed("made-" + id) {
+			t.Errorf("AC6: the work of %s did not reach the remote", id)
 		}
 	}
 }
@@ -631,5 +662,28 @@ func TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps(t *testing.T) {
 		if given := strings.Contains(string(out), "password=the-token\n"); given != c.given || given != (err == nil) {
 			t.Errorf("AC5: for the factory %s, %s://%s is given the token: %t (%v)\n%s", c.factory, c.protocol, c.host, given, err, out)
 		}
+	}
+}
+
+func TestARunThatIsToBeKilled(t *testing.T) {
+	if !testutil.ToBeKilled() {
+		return
+	}
+	id, _ := detached(t, nil, pgtest.Image, "sleep", "300")
+	testutil.Started(t, id)
+}
+
+func TestAC5AContainerOfAKilledRunIsRemoved(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			run := toolchainCommand(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
+			run.Env = append(dockerCommand().Env, "TMPDIR="+t.TempDir())
+			id := testutil.Killed(t, run, sig)
+			t.Cleanup(func() { docker(t, "rm", "--force", "--volumes", id) })
+			there := func() string { return dockerOK(t, "ps", "--all", "--quiet", "--no-trunc", "--filter", "id="+id) }
+			testutil.Until(t, 200*time.Millisecond, "AC5: the container "+id+" is removed with its run", func() bool { return there() == "" }, nil)
+		})
 	}
 }

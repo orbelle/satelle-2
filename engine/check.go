@@ -54,6 +54,7 @@ func (c *checker) workflow(name string, w Workflow) {
 	if len(c.faults) == 0 {
 		c.place(at, w)
 		c.look(at, name, w)
+		c.rooms(at, w)
 	}
 	if len(c.faults) == 0 {
 		c.judge(at, w)
@@ -120,6 +121,47 @@ func (c *checker) look(at, name string, w Workflow) {
 	}
 }
 
+func (c *checker) rooms(at string, w Workflow) {
+	isRoom := func(name string) bool { return c.set.Gates[name].Room != 0 }
+	last := func(at string, groups [][]string) bool {
+		n := 0
+		for _, name := range slices.Concat(groups...) {
+			if isRoom(name) {
+				n++
+			}
+		}
+		if n != 0 && (n != 1 || len(groups[len(groups)-1]) != 1 || !isRoom(groups[len(groups)-1][0])) {
+			c.faults.add("%s: a gate with room stands alone and last in gates", at)
+			return false
+		}
+		return n != 0
+	}
+	for _, name := range slices.Sorted(maps.Keys(w.Steps)) {
+		s, here := w.Steps[name], at+", step "+name
+		if slices.ContainsFunc(s.Needs, isRoom) {
+			c.faults.add("%s: needs names a gate with room, and only gates can", here)
+		}
+		if !last(here, s.Gates) {
+			continue
+		}
+		if !w.Before(name) || s.Pass != w.Place() {
+			c.faults.add("%s: it has a gate with room, and is not a step that leads by its pass to the one that waits names", here)
+		}
+		if s.Limit != 0 || s.Queue != "" {
+			c.faults.add("%s: it has a gate with room, for which a story waits without end, and so it has no limit and no queue", here)
+		}
+	}
+	for i, r := range w.Routes {
+		here := fmt.Sprintf("%s, route %d", at, i+1)
+		if last(here, r.Gates) && (r.To != w.Place() || slices.ContainsFunc(r.From, func(from string) bool { return !w.Before(from) })) {
+			c.faults.add("%s: it has a gate with room, and does not lead from named steps before the one that waits names to that one", here)
+		}
+	}
+	if w.Look != nil && isRoom(w.Look.Gate) {
+		c.faults.add("%s, look: gate %s has room, and a story that is looked at is let in already", at, w.Look.Gate)
+	}
+}
+
 func (c *checker) targets(w Workflow, at string, names ...string) {
 	for _, to := range names {
 		if _, ok := w.Steps[to]; to != "" && !ok {
@@ -145,6 +187,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	if s.Command == "" && len(s.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
+	}
+	if s.Prime && s.Agent == "" && s.Command == "" {
+		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
 	}
 	idle := s.End || s.Park
 	if s.End && s.Park || idle && (doers+count(s.Queue, s.Pass, s.Fail)+len(s.Gates)+len(s.Needs) != 0 || s.Hold != nil) {
@@ -226,6 +271,9 @@ func (c *checker) gate(name string, g Gate) {
 	if g.AgentWait != 0 && len(g.Agents) == 0 {
 		c.faults.add("%s: it has agent_wait, and it has no agents to wait for", at)
 	}
+	if g.Room != 0 && g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
+		c.faults.add("%s: it has room, and is neither a command nor a cold reader with one agent", at)
+	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
 	}
@@ -264,10 +312,19 @@ func (c *checker) rules() {
 			c.faults.add("workflows: rule %d names workflow %q, which does not exist", i+1, r.Workflow)
 		}
 	}
-	steps, ends := map[string]bool{}, map[string]bool{}
+	marked := slices.ContainsFunc(s.Rules.Rule, func(r Rule) bool { return r.Urgent }) ||
+		slices.ContainsFunc(slices.Collect(maps.Values(s.Workflows)), func(w Workflow) bool { return w.Urgent })
+	if s.Rules.Urgent < 0 || marked && s.Rules.Urgent == 0 {
+		c.faults.add("workflows: urgent is %d, and stories that are marked urgent need a number of at least 1", s.Rules.Urgent)
+	}
+	if n := s.Depends.Passes; n != nil && *n < 1 {
+		c.faults.add("depends: passes is %d, and the least is 1", *n)
+	}
+	steps, ends, idle := map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range s.Workflows {
 		for name, step := range w.Steps {
 			steps[name], ends[name] = true, ends[name] || step.End
+			idle[name] = idle[name] || step.End || step.Park
 		}
 	}
 	for _, name := range s.Depends.MetBy {
@@ -281,6 +338,19 @@ func (c *checker) rules() {
 	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
+	if s.Trial != nil {
+		if len(s.Trial.Ends) == 0 {
+			c.faults.add("trial: ends names no step")
+		}
+		for _, name := range s.Trial.Ends {
+			if !steps[name] || idle[name] {
+				c.faults.add("trial: ends names %q, which is not a step to work at in any workflow", name)
+			}
+		}
+	}
+	if s.Applies != nil {
+		c.applies(s.Applies)
+	}
 	for _, g := range s.Groups {
 		if g.AtOnce < 0 {
 			c.faults.add("group %s: at_once is %d, which is below 0", g.Name, g.AtOnce)
@@ -290,6 +360,23 @@ func (c *checker) rules() {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)
 			}
 		}
+	}
+}
+
+func (c *checker) applies(a *Applies) {
+	w, ok := c.set.Workflows[a.Workflow]
+	switch {
+	case !ok:
+		c.faults.add("the workflow that applies commits of the factory is %q, which does not exist", a.Workflow)
+	case !slices.ContainsFunc(slices.Collect(maps.Values(w.Steps)), func(s Step) bool { return s.Command != "" }):
+		c.faults.add("workflow %s has no step with a command, and only such a step applies a commit of the factory", a.Workflow)
+	case c.queued(a.Workflow):
+		c.faults.add("a queue starts workflow %s, and only a story applies a commit of the factory", a.Workflow)
+	case c.set.Rules.Default != a.Workflow && !slices.ContainsFunc(c.set.Rules.Rule, func(r Rule) bool { return r.Workflow == a.Workflow }):
+		c.faults.add("neither the default nor a rule of workflows leads a story to workflow %s, which applies commits of the factory", a.Workflow)
+	}
+	if len(a.By) == 0 {
+		c.faults.add("nobody is named who applies a commit of the factory in person")
 	}
 }
 

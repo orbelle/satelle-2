@@ -31,6 +31,7 @@ type adapter struct {
 
 type session struct {
 	id       string
+	item     string
 	model    string
 	dir      string
 	facts    string

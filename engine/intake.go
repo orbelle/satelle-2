@@ -37,7 +37,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 }
 
 func (a Applied) waits(it *Item) bool {
-	return it.Queue == "" && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
+	return it.Queue == "" && it.Trial == nil && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
 }
 
 type Waited struct {
@@ -95,10 +95,21 @@ func (d decider) room(refusal, category string, tags []string) (note string, err
 }
 
 func (v view) joins(flow Workflow, to, category string, tags []string) (note string, err error) {
-	if s := flow.Steps[to]; !v.held() && !v.step.End || s.End || s.Park || flow.Before(to) {
+	if s := flow.Steps[to]; !v.held() && !v.step.End || v.it.Trial != nil || s.End || s.Park || flow.Before(to) {
 		return "", nil
 	}
 	return v.room("no place at "+to, category, tags)
+}
+
+func (v view) judgesRoom(groups [][]string) string {
+	if len(groups) == 0 {
+		return ""
+	}
+	name := groups[len(groups)-1][0]
+	if g := v.set.Gates[name]; g.Room == 0 || v.unmet(g.When) != "" {
+		return ""
+	}
+	return name
 }
 
 func noted(reason, note string) string {

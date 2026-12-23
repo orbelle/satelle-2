@@ -215,7 +215,7 @@ func TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing
 	a.raise("sto_1")
 	a.until("the prime works on the first", a.started("sto_1"))
 	a.raise("sto_2")
-	a.lists("sto_2", func(s Status) []Line { return s.Places }, "(host 2): the applied commit "+commit+" is not in "+b.Root)
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, "(machine 2): the applied commit "+commit+" is not in "+b.Root)
 	var at []int
 	b.until("it tried three times", func() bool {
 		at = nil
@@ -257,7 +257,7 @@ func TestAC4AHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 	fl.ready()
 	fl.frozen(b)
 	commit := a.again()
-	reason := "the applied commit " + commit + " is not in " + b.Root + ", and this host cannot work until it is"
+	reason := "the applied commit " + commit + " is not in " + b.Root + ", and this machine cannot work until it is"
 	fl.knows(reason)
 	a.raise("sto_1")
 	a.raise("sto_2")

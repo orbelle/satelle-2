@@ -10,7 +10,6 @@ import (
 	"net/url"
 	"slices"
 	"strings"
-	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -113,19 +112,8 @@ type reached struct {
 	Signs []sign
 }
 
-type row struct {
-	ID    string
-	Title string
-	Step  chip
-	Moved time.Time
-	Chips []chip
-	More  int
-	Boxes []reached
-	Now   []line
-	Open  *detail
-}
-
 type detail struct {
+	ID      string
 	Now     []line
 	Chips   []chip
 	Text    string
@@ -158,9 +146,8 @@ type list struct {
 	Turn    string
 	Clear   string
 	Short   bool
-	Rows    []row
+	Table   table
 	Queues  []line
-	Carried part
 	part
 	query url.Values
 }
@@ -281,8 +268,7 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	}
 	at := maps.Clone(l.query)
 	if l.Show == viewQueues {
-		at.Set("carried", q.Get("carried"))
-		l.Queues, l.Carried = carried(queues, at, "carried")
+		l.Queues = queues
 		return "Stories", l, true
 	}
 	l.Hidden = len(ended)
@@ -295,18 +281,19 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
 	open, l.part = cut(open, rows, at, "page")
+	l.Table = table{Name: l.Show, Class: "stories", Heads: []string{"ID", "Title", "Status", "Progress", "Updated"}, Empty: "Nothing fits."}
 	for _, it := range open {
-		l.Rows = append(l.Rows, k.row(it, it.ID == opened))
+		l.Table.Rows = append(l.Table.Rows, k.row(it, it.ID == opened))
 	}
 	return "Stories", l, true
 }
 
-type unfolded struct {
-	Page page
-	Row  row
+func (l *list) shorten() {
+	l.Short = true
+	for i, r := range l.Table.Rows {
+		l.Table.Rows[i] = row{Cells: r.short}
+	}
 }
-
-func (p page) Detail(r row) unfolded { return unfolded{p, r} }
 
 func (k *kept) queues() []line {
 	held := map[string]line{}
@@ -327,26 +314,32 @@ func (k *kept) queues() []line {
 
 func (k *kept) row(it *engine.Item, open bool) row {
 	all := chips(it)
-	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Boxes: k.progress(it)}
-	out.Step.Class = k.stands(it)
+	step := all[0]
+	step.Class = k.stands(it)
 	all = all[1:]
+	title := cell{Turn: cmp.Or(it.Title, it.ID), Note: k.mark(it)}
 	size := 0
 	for i, c := range all {
 		if size += perChip + len(template.HTMLEscapeString(c.Value)); size > crowded {
-			out.More = len(all) - i
+			title.More = len(all) - i
 			break
 		}
-		out.Chips = append(out.Chips, c)
+		title.Chips = append(title.Chips, c)
 	}
+	progress := cell{Boxes: k.progress(it)}
 	for _, l := range k.now[it.ID] {
 		text, _ := shorten(strings.TrimSuffix(l.Says()+": "+l.Why, ": "), why)
-		out.Now = append(out.Now, line{What: text, Worker: l.Worker})
+		progress.Now = append(progress.Now, line{What: text, Worker: l.Worker})
 	}
+	moved := cell{Class: "updated", Ago: it.Entered}
+	out := row{Key: "s-" + it.ID, Value: it.ID, Open: open, Cells: []cell{{Class: "id", Copy: it.ID}, title, {Badge: &step}, progress, moved}}
+	short, _ := shorten(title.Turn, clipped)
+	out.short = []cell{{Class: "id", Text: it.ID}, {Class: "brief", Href: page{Base: Address(k.id)}.Story(it.ID), Text: short, Note: title.Note}, {Text: step.Text}, {}, moved}
 	if open {
-		d := &detail{Now: k.now[it.ID], Chips: all, Carries: it.Carries[:min(some, len(it.Carries))]}
+		d := &detail{ID: it.ID, Now: k.now[it.ID], Chips: all, Carries: it.Carries[:min(some, len(it.Carries))]}
 		d.Text, d.Cut = shorten(it.Text, passage)
 		d.More = len(it.Carries) - len(d.Carries)
-		out.Open = d
+		out.Story = d
 	}
 	return out
 }
@@ -373,11 +366,6 @@ func workers(it *engine.Item) []string {
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
-}
-
-func (r row) Brief() string {
-	text, _ := shorten(cmp.Or(r.Title, r.ID), clipped)
-	return text
 }
 
 func (k *kept) progress(it *engine.Item) []reached {

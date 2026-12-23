@@ -29,6 +29,7 @@ const (
 	KindDecline Kind = "decline"
 	KindGoOn    Kind = "go-on"
 	KindWait    Kind = "wait"
+	KindEnd     Kind = "end"
 )
 
 type Action struct {
@@ -37,6 +38,7 @@ type Action struct {
 	Workflow    string     `json:",omitempty"`
 	Version     string     `json:",omitempty"`
 	Source      string     `json:",omitempty"`
+	Commit      string     `json:",omitempty"`
 	Step        string     `json:",omitempty"`
 	Visit       int        `json:",omitempty"`
 	Revision    Revision   `json:",omitzero"`
@@ -46,6 +48,7 @@ type Action struct {
 	Attempt     int        `json:",omitempty"`
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
+	Prime       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
@@ -73,6 +76,8 @@ type Action struct {
 	Code        string     `json:",omitempty"`
 	Because     []string   `json:",omitempty"`
 	Look        *Looking   `json:",omitempty"`
+	Backlog     *Backlog   `json:",omitempty"`
+	Passes      []string   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
 	From        *time.Time `json:",omitempty"`
@@ -90,7 +95,7 @@ func (a Action) begins() bool {
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
 
 func Decide(applied Applied, state State, now time.Time) []Action {
-	items, queues := decider{applied, state, now}.due()
+	items, queues := deciding(applied, state, now).due()
 	return append(items, queues...)
 }
 
@@ -98,6 +103,11 @@ type decider struct {
 	applied Applied
 	state   State
 	now     time.Time
+	known   *known
+}
+
+func deciding(applied Applied, state State, now time.Time) decider {
+	return decider{applied, state, now, &known{}}
 }
 
 type view struct {
@@ -122,7 +132,7 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
 }
 
 func (v view) letIn() bool {
@@ -142,7 +152,7 @@ func (v view) rank() int {
 func (d decider) item(it *Item) []Action {
 	v := d.view(it)
 	switch {
-	case v.step.End:
+	case v.step.End || it.Ended:
 		return nil
 	case it.Paused != nil:
 		return v.paused()
@@ -161,7 +171,11 @@ func (d decider) item(it *Item) []Action {
 		return v.wait("%s", reason)
 	}
 	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
-		return v.move(v.step.Pass, CauseSkip, "the step is skipped, "+rule, rule, nil)
+		why := "the step is skipped, " + rule
+		if v.last() {
+			return []Action{v.base(KindEnd, why)}
+		}
+		return v.move(v.step.Pass, CauseSkip, why, rule, nil)
 	}
 	if it.Task != "" {
 		return v.wait("carried by %s", it.Task)
@@ -198,7 +212,7 @@ func (d decider) item(it *Item) []Action {
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
 	switch {
-	case verdict != Passed || v.step.Queue == "":
+	case verdict != Passed || v.step.Queue == "" || v.last():
 		return v.settle(verdict, reasons, due)
 	case returned:
 		return v.settle(Passed, []string{it.Queued.Reason}, nil)
@@ -307,6 +321,9 @@ func (v view) wait(format string, args ...any) []Action {
 }
 
 func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
+	if cause == CausePass && v.judgesRoom(v.step.Gates) != "" {
+		return v.goes(to, cause, reason, rule, evidence)
+	}
 	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
 	if err != nil {
 		return v.wait("%s", err)
@@ -332,6 +349,7 @@ func (v view) do() Action {
 	}
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
+	a.Prime = s.Prime
 	a.Skill = s.Skill
 	a.Writes = s.Writes
 	a.Commands = s.Commands
@@ -345,6 +363,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case "":
 		return due
 	case Passed:
+		if v.last() {
+			return []Action{v.base(KindEnd, cmp.Or(reason, "the step passed"))}
+		}
 		if v.step.Pass == "" {
 			return v.wait("the step passed and names no pass")
 		}
@@ -411,6 +432,9 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 	if v.it.Revision.ID == "" {
 		return "", "", v.wait("gate %s has no revision to judge", name)
 	}
+	if g.Room != 0 {
+		return v.roomed(name, g, since, fresh)
+	}
 	parts := max(1, len(g.Agents))
 	var due []Action
 	var reasons []string
@@ -457,7 +481,7 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 }
 
 func (v view) stands(name string, g Gate, r Outcome, since uint64, fresh bool) bool {
-	if r.Verdict == Skipped || fresh && r.Seq <= since {
+	if r.Verdict == Skipped || (fresh || g.Room != 0) && r.Seq <= since {
 		return false
 	}
 	if r.Verdict != Passed {
@@ -535,12 +559,12 @@ func (v view) request() []Action {
 			err = v.unsaid(to, r.Reason)
 		}
 		var note string
-		if err == nil {
+		if err == nil && v.judgesRoom(r.Gates) == "" {
 			note, err = v.joins(v.applied.set(onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
 		}
 		if err == nil {
 			due = v.goes(to, CauseRequest, noted(r.Reason, note), "", reasons)
-			due[0].Onto = onto
+			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
 			return due
@@ -566,7 +590,7 @@ func (v view) target(to, step string) (string, string, error) {
 }
 
 func (v view) resume(to, step string) (string, string, error) {
-	flow, ok := v.applied.set(v.applied.Current).Workflows[v.it.Workflow]
+	flow, ok := v.applied.set(v.onto()).Workflows[v.it.Workflow]
 	if !ok {
 		return "", "", refuse("the applied workflows no longer hold %s", v.it.Workflow)
 	}
@@ -582,7 +606,7 @@ func (v view) resume(to, step string) (string, string, error) {
 	case !has(to) && !has(step):
 		return "", "", refuse("the applied workflow has no step %s to work at", step)
 	}
-	return cmp.Or(step, to), v.applied.Current, nil
+	return cmp.Or(step, to), v.onto(), nil
 }
 
 func (v view) depends() string {
@@ -606,32 +630,62 @@ func (v view) depends() string {
 	return ""
 }
 
-func (d decider) due() (items, queues []Action) {
-	type row struct {
-		rank   int
-		waited time.Time
-		next   []Action
-	}
-	var rows []row
-	waiting := map[string][]*Item{}
+type row struct {
+	it     *Item
+	urgent bool
+	rank   int
+	over   bool
+	holds  int
+	next   []Action
+}
+
+func (d decider) rows() (rows []row) {
 	for _, id := range d.state.Order {
 		it := d.state.Items[id]
 		next := d.item(it)
 		if len(next) == 0 {
 			continue
 		}
-		rank := d.view(it).rank()
+		r := row{it: it, rank: d.view(it).rank(), next: next}
 		if next[0].Look != nil {
-			rank = 3
+			r.rank = 3
+		} else if slices.ContainsFunc(next, Action.Works) {
+			r.urgent = d.isUrgent(it)
+			if most := d.passes(); most != nil {
+				r.over, r.holds = it.PassedOver >= *most, d.holds(it)
+			}
 		}
-		rows = append(rows, row{rank, it.waited(), next})
-		if len(next) == 1 && next[0].Queue != "" {
-			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
+		rows = append(rows, r)
+	}
+	return rows
+}
+
+func (a row) before(b row) int {
+	yes := func(a, b bool) int {
+		switch {
+		case a == b:
+			return 0
+		case a:
+			return -1
+		}
+		return 1
+	}
+	order := cmp.Or(yes(a.urgent, b.urgent), cmp.Compare(a.rank, b.rank), yes(a.over, b.over))
+	if order == 0 && !a.over {
+		order = cmp.Compare(b.holds, a.holds)
+	}
+	return cmp.Or(order, a.it.waited().Compare(b.it.waited()))
+}
+
+func (d decider) due() (items, queues []Action) {
+	rows := d.rows()
+	waiting := map[string][]*Item{}
+	for _, r := range rows {
+		if len(r.next) == 1 && r.next[0].Queue != "" {
+			waiting[r.next[0].Queue] = append(waiting[r.next[0].Queue], r.it)
 		}
 	}
-	slices.SortStableFunc(rows, func(a, b row) int {
-		return cmp.Or(cmp.Compare(a.rank, b.rank), a.waited.Compare(b.waited))
-	})
+	slices.SortStableFunc(rows, row.before)
 	for _, r := range rows {
 		items = append(items, r.next...)
 	}

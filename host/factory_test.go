@@ -22,12 +22,12 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 	if head := git(t, w.Root, "rev-parse", "HEAD"); source != head {
 		t.Fatalf("the source is %s and not the commit %s", source, head)
 	}
-	a, err := w.Apply(t.Context(), ann)
+	a, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	if err != nil || !a.Already {
 		t.Fatalf("applying again: %+v %v", a, err)
 	}
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-	_, err = w.Apply(t.Context(), ann)
+	_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, "nowhere")
 	if now, _ := w.source(); now != source {
 		t.Fatal("what was refused is applied")
@@ -45,7 +45,7 @@ func TestAC3ApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 	_, err = w.Book.Apply(set, ann)
 	must(t, err)
 	for _, already := range []bool{false, true} {
-		a, err := w.Apply(t.Context(), ann)
+		a, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 		if err != nil || a.Already != already {
 			t.Errorf("AC3: %+v %v", a, err)
 		}
@@ -87,7 +87,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		_, err := Check(w.Root)
 		holds(t, err, want)
 		git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-		_, err = w.Apply(t.Context(), ann)
+		_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 		holds(t, err, want)
 		if _, err := w.source(); err == nil {
 			t.Fatalf("%s: it was applied all the same", want)
@@ -96,7 +96,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	w := newTrial(t)
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts/pr"), 0o644))
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, `script "pr", which is not executable`)
 }
 
@@ -143,7 +143,7 @@ func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 	w.edit("satelle.toml", "[repositories.child]", "[repositories.kid]")
 	w.edit("satelle.toml", "[repositories.factory]", "[repositories.works]")
 	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, "sto_1 has not ended and still uses agent coder, which agents.toml no longer holds")
 	holds(t, err, "sto_1 has not ended and still uses repository child, which satelle.toml no longer holds")
 	if strings.Contains(err.Error(), "sto_2") {
@@ -194,7 +194,7 @@ func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 		t.Errorf("AC1: a story that uses neither is named: %v", checked)
 	}
 	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
-	if _, err := w.Apply(t.Context(), ann); err == nil || err.Error() != checked.Error() {
+	if _, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{}); err == nil || err.Error() != checked.Error() {
 		t.Errorf("AC1: apply says %v and check says %v", err, checked)
 	}
 }
@@ -254,7 +254,7 @@ func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 		t.Fatalf("AC4: no story is open, and check says %q %v", notes, err)
 	}
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, losesCoder)
 }
 

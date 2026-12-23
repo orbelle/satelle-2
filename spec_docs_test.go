@@ -141,6 +141,25 @@ func TestAC2TheDocumentsSayHowAnAIClientMayChangeAFactory(t *testing.T) {
 	}
 }
 
+func TestAC10TheDocumentsDescribeTheSettingAndTheCommand(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md":      {"\nThe orchestrator or a person can start one story on a commit that is not applied. It is a trial:"},
+		"SUBSTRATE.md": {"\n### A trial of a commit\n", "\n[trial]\nends = ", "| `trial.ends` |", "| `trial.secrets` |", "by the rules of the version it is on"},
+		"RUN.md":       {"\n## Try a commit before it is applied\n", "\nsatelle story new story.toml --commit COMMIT ", "\nsatelle story ls --commit COMMIT --json "},
+	} {
+		raw, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", name))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, want := range wants {
+			if !strings.Contains(string(raw), want) {
+				t.Errorf("AC10: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
 	t.Parallel()
 	_, section, found := strings.Cut(mustRead(t, filepath.Join(repoRoot(t), "docs", "RUN.md")), "\n## Connect an AI client\n")
@@ -148,6 +167,22 @@ func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
 	for _, want := range []string{"SERVER/mcp", "claude mcp add --transport http satelle SERVER/mcp", "on the web", "on a phone", "**Clients**"} {
 		if !found || !strings.Contains(section, want) {
 			t.Errorf("AC9: docs/RUN.md does not say %q in its section on AI clients", want)
+		}
+	}
+}
+
+func TestAC1TheDocumentsSayWhoseTheLimitIsAndWhatIsFinishedNext(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md":      {"is the factory's, not the kernel's", "The kernel counts and orders.", "The limit is a consideration", "\n- Finishing comes before starting.", "what to finish next"},
+		"SUBSTRATE.md": {"\n### Which item is next\n", "\n#### A gate that judges the room\n", "Where such a gate judges a move, the table does not."},
+		"RUN.md":       {"\n## Finish what holds the most back\n", "\nsatelle order "},
+	} {
+		text := mustRead(t, filepath.Join(repoRoot(t), "docs", name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("AC1: docs/%s does not say %q", name, want)
+			}
 		}
 	}
 }

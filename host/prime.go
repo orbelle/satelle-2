@@ -30,6 +30,7 @@ type role struct {
 	started bool
 	stands  bool
 	others  bool
+	hires   bool
 	term    uint64
 	until   time.Time
 	hosts   []cloud.Host
@@ -48,7 +49,17 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return r.started || len(r.known()) > 1 }
+func (r *role) many() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started || r.hires || len(r.hosts) > 1
+}
+
+func (r *role) hiring() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hires
+}
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -252,7 +263,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.role.name)
+		f.share.told(b, n.Leases, func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
@@ -318,7 +329,7 @@ func (s *shift) take(ctx context.Context) error {
 		if s.answers, fault = f.orders(ctx, n.Orders); len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
 	}
 	who := "no host is prime now"
 	if named {
@@ -536,7 +547,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
 				return err
 			}
 		}

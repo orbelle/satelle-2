@@ -7,20 +7,23 @@ import (
 	"fmt"
 	"maps"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const (
-	takes = "#!/bin/sh\ntest \"$*\" = \"version --takes\" && echo 1 || echo satelle 2.9.2\n"
+	takes = "#!/bin/sh\ntest \"$*\" = \"version --takes\" && echo 1 2 || echo satelle 2.9.2\n"
 	works = "name = \"small\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n"
 	coder = "[agents.coder]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\n"
 )
@@ -85,6 +88,13 @@ func dead(pid int) bool {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	_, state, _ := strings.Cut(string(data), ") ")
 	return err != nil || strings.HasPrefix(state, "Z")
+}
+
+func keeperOf(pid int) (parent int) {
+	data, _ := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
+	_, said, _ := strings.Cut(string(data), ") ")
+	fmt.Sscanf(said, "%s %d", new(string), &parent)
+	return parent
 }
 
 func (m *member) atWork(id string) (pid int) {
@@ -159,7 +169,7 @@ func TestAC3WhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
 	if e.Item != "sto_disk2" || e.Visit != 1 || e.Attempt != 1 || e.Step != "first" || e.Lease == nil || fmt.Sprint(e.Lease.ID) != lease[0] || e.Process == nil {
 		t.Fatalf("%+v was handed over, and the lease is %v", e, lease)
 	}
-	if e.Process.ID != pid || dead(pid) || !exists(e.Process.File) || !exists(e.Process.Output) || e.Process.Deadline.IsZero() || !strings.Contains(e.Process.Output, e.Session) {
+	if e.Process.ID != keeperOf(pid) || dead(pid) || !exists(e.Process.File) || !exists(e.Process.Output) || e.Process.Deadline.IsZero() || !strings.Contains(e.Process.Output, e.Session) {
 		t.Errorf("the process %d is handed over as %+v", pid, e.Process)
 	}
 	b.serveNext(takes)
@@ -193,7 +203,7 @@ func TestAC3ASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
 			must(m.t, m.Book.Lapse(id, worker, "somebody else closed it", satelle))
 		}, "its attempt is no longer open"},
 		"unread": {func(m *member, _ string, _ handover) { write(m.t, m.runtime(handedFile), "{") }, "cannot be read"},
-		"form":   {func(m *member, _ string, r handover) { r.Form = 2; m.rewrite(r) }, "it is of form 2"},
+		"form":   {func(m *member, _ string, r handover) { r.Form = 3; m.rewrite(r) }, "it is of form 3"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -225,6 +235,37 @@ func TestAC3ASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
 	}
 }
 
+func TestAC5WorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
+	t.Parallel()
+	at := t.TempDir()
+	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\ntouch " + at + "/begun\nexec sleep 300\n"})
+	m.serveNext(takes)
+	m.raise("sto_form")
+	m.until("the step runs", func() bool { return exists(filepath.Join(at, "begun")) })
+	r := m.handsOver()
+	before := exec.Command("sh", "-c", "sleep 300 & echo $! > "+at+"/part; mv "+at+"/part "+at+"/child; wait")
+	before.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
+	must(t, before.Start())
+	pid := before.Process.Pid
+	t.Cleanup(func() { syscall.Kill(-pid, syscall.SIGKILL) })
+	m.until("it has started a program", func() bool { return exists(filepath.Join(at, "child")) })
+	child := pidsIn(t, filepath.Join(at, "child"))
+	p := r.Work[0].Process
+	p.ID, p.File = pid, m.runtime("running", ofScript+"-"+newUUID())
+	must(t, writeFile(p.File, fmt.Sprintf("%d\n%s\n", pid, beganAt(pid))))
+	r.Form = Before
+	m.rewrite(r)
+	m.serveNext(takes)
+	m.until("the record is taken", func() bool { return !exists(m.runtime(handedFile)) })
+	if strings.Contains(m.said.String(), "is not taken over") || dead(pid) || dead(child[0]) || m.starts("sto_form", "first") != 1 {
+		t.Fatalf("it is not taken over\n%s", m.said.String())
+	}
+	m.stop()
+	if !dead(pid) || !allDead(child) {
+		t.Error("something of its group is left")
+	}
+}
+
 func TestAC4TheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	t.Parallel()
 	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "8s", 1)))
@@ -233,11 +274,12 @@ func TestAC4TheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	m.serveNext(takes)
 	m.raise(id)
 	pid := m.atWork(id)
+	keeper := keeperOf(pid)
 	first := m.handsOver()
 	m.serveNext(takes)
 	second := m.handsOver()
 	m.serveNext(takes)
-	if a, b := first.Work[0].Process, second.Work[0].Process; !a.Deadline.Equal(b.Deadline) || a.ID != pid || b.ID != pid {
+	if a, b := first.Work[0].Process, second.Work[0].Process; !a.Deadline.Equal(b.Deadline) || a.ID != keeper || b.ID != keeper {
 		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
 	}
 	m.until("the session ends", func() bool { return m.trial.counts(id)[engine.OpFinished] != 0 })
@@ -520,7 +562,7 @@ func TestAC1AResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 		w.Factory.carry(t.Context(), cloud.Lease{ID: id + 1, Event: uint64(id) + 1}, engine.Action{Item: "sto_none", Visit: 1, Attempt: int(id) + 1, Kind: engine.KindCommand})
 	}
 	s.mu.Unlock()
-	for done, end := 0, time.Now().Add(patience); done != tasks; {
+	for done, end := 0, time.Now().Add(testutil.Patience); done != tasks; {
 		s.mu.Lock()
 		done = 0
 		for id, one := range s.tasks {

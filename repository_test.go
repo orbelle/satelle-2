@@ -18,6 +18,7 @@ var repositoryChecks = []string{
 	"TestAC3OnlyTheServicesHoldADatabaseCredential",
 	"TestAC3TheEnvironCheckFailsOnACommandBuiltFromOrInheritingTheHostEnvironment",
 	"TestAC3NoCommandOfTheIntegrationPackageIsBuiltFromTheHostEnvironment",
+	"TestAC1NoIntegrationTestChoosesThePortOfAServer",
 	"TestNoFlyConfigInRepo",
 	"TestVersionFileContract",
 	"TestNoImageWorkflow",

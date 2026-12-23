@@ -23,7 +23,8 @@ import (
 )
 
 const (
-	Form       = 1
+	Before     = 1
+	Form       = 2
 	handedFile = "handed.json"
 
 	toStart      = "to start"
@@ -551,13 +552,13 @@ func (f *Factory) handedOver() (r *handover, mine bool, err error) {
 	if err == nil {
 		err = json.Unmarshal(data, r)
 	}
-	if err == nil && r.Form != Form {
-		err = fmt.Errorf("it is of form %d, and this program reads form %d", r.Form, Form)
+	if err == nil && r.Form != Before && r.Form != Form {
+		err = fmt.Errorf("it is of form %d, and this program reads forms %d and %d", r.Form, Before, Form)
 	}
 	if err != nil {
 		return nil, false, err
 	}
-	same, _ := group{r.Serve, r.Began}.ours()
+	same, _ := group{id: r.Serve, began: r.Began}.ours()
 	return r, r.Serve == os.Getpid() && same, nil
 }
 

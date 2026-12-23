@@ -12,12 +12,13 @@ import (
 )
 
 type file struct {
-	Name  string
-	Start string
-	Stuck string
-	Waits string
-	Look  *Look
-	Steps map[string]struct {
+	Name   string
+	Start  string
+	Stuck  string
+	Waits  string
+	Urgent bool
+	Look   *Look
+	Steps  map[string]struct {
 		Step
 		Gates []any
 	}
@@ -32,6 +33,10 @@ type file struct {
 	Groups    []Group
 	Waiting   *Waiting
 }
+
+type UnknownKey string
+
+func (k UnknownKey) Error() string { return string(k) }
 
 func Load(dir string) (*Set, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.toml"))
@@ -57,7 +62,7 @@ func (s *Set) add(name string) error {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
 			line, _ := strict.Errors[0].Position()
-			return fmt.Errorf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line)
+			return UnknownKey(fmt.Sprintf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line))
 		}
 		return err
 	}
@@ -73,7 +78,7 @@ func (s *Set) add(name string) error {
 		if s.Workflows[f.Name], err = f.workflow(); err != nil {
 			return err
 		}
-	} else if f.Start != "" || f.Stuck != "" || f.Waits != "" || f.Look != nil || len(f.Steps) != 0 || len(f.Route) != 0 {
+	} else if f.Start != "" || f.Stuck != "" || f.Waits != "" || f.Urgent || f.Look != nil || len(f.Steps) != 0 || len(f.Route) != 0 {
 		return errors.New("it describes a workflow and gives it no name")
 	}
 	for k, g := range f.Gates {
@@ -101,7 +106,7 @@ func (s *Set) add(name string) error {
 }
 
 func (f file) workflow() (Workflow, error) {
-	w := Workflow{Name: f.Name, Start: f.Start, Stuck: f.Stuck, Waits: f.Waits, Look: f.Look, Steps: map[string]Step{}}
+	w := Workflow{Name: f.Name, Start: f.Start, Stuck: f.Stuck, Waits: f.Waits, Urgent: f.Urgent, Look: f.Look, Steps: map[string]Step{}}
 	var err error
 	for name, s := range f.Steps {
 		if s.Step.Gates, err = groups(s.Gates); err != nil {

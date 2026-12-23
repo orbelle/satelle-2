@@ -60,7 +60,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 ## One machine
 
 - A factory on one machine needs no hub, sign-in or network. The machine keeps the ledger and is both orchestrator and worker.
-- An agent session there acts as the orchestrator, in its own name. It sets up, applies, starts and runs the factory with nobody at the machine. It does not answer what a workflow asks of a person.
+- An agent session there acts as the orchestrator, in its own name. It sets up, applies, starts and runs the factory with nobody at the machine. It does not answer what a workflow asks of a person. When the factory names a workflow that applies its substrate, a story applies it and not the session, and the first apply is a person's.
 - It uses the same binary, workflows, gates and records as a factory on many machines. There is no second way of working to maintain.
 - It becomes a factory on many machines by moving its ledger to a hub once. Nothing recorded is lost.
 
@@ -87,7 +87,7 @@ The web is where a person sees and runs a factory, across all its machines. It n
 - Each act is a record in the ledger, made as the person signed in, or by an AI client in its own name for that person. A machine then carries it out. The web never runs work itself.
 - An AI client changes a factory only where the person has let it, for each factory, in the browser. What a workflow leaves to a person alone waits there for that person.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. The held stories are a list of their own there, with who raised each and how, and what its gates said. What waits for the orchestrator and what is on hold are lists of their own there, and are not in that count. When there is none, it says so.
-- Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
+- Overview is the factory at a glance: what to finish next, because other stories wait for it; running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
 - Stories can be filtered by words, status, category and any tag, and a filter can be shared as a link. A story shows its behaviour and criteria, its progress, every gate with who judged it and why, and its ledger.
 - The ledger is the record, and the story's page is built from it alone. An agent's session may be kept and linked to its record; nothing depends on it.
 - A page costs the server the same however large the ledger is, and does no work when nothing has changed.
@@ -119,9 +119,11 @@ A workflow is substrate. The kernel holds no workflow, step or gate name, and wo
 - A story that fails a step goes to the step the workflow names, with the evidence.
 - A result counts only for the exact revision it judged, so a workflow can require that what it releases is exactly what was tested and approved.
 
+A factory can name the workflow that applies its substrate. The kernel then takes a commit only from the command of a step of an open story in that workflow, and only the change that this story landed on the branch of the factory's repository. The applied setting counts, never the one in the commit. A person whom the factory names can apply without a story in two cases, with a reason that is recorded: the first apply, and a repair when that workflow cannot run. Whether the workflow has a review or an approval is the factory's to decide.
+
 A workflow is built from these and nothing else:
 
-- A step, done by an agent, a command or a person. A step or a gate can say how long it waits in all for an agent that is at its limit. After that it could not be done, which is no failure of the item.
+- A step, done by an agent, a command or a person. A step can say that only the prime does its work: it then waits for a place there, and no other machine is given it. A step or a gate can say how long it waits in all for an agent that is at its limit. After that it could not be done, which is no failure of the item.
 - A route between steps: where the work goes when it passes, and where it goes when it fails.
 - Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval. A gate that asks outside says how often it looks for the answer. While it waits, the item takes no place on the machine and no agent session.
 - A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself, or when the orchestrator or a person says so, and what becomes of its stories when it ends.
@@ -133,6 +135,8 @@ Stopping, resuming and cancelling a story are routes like any other. Whether a w
 A hold is not a route: the orchestrator or a person of the factory puts a story on hold at the step where it is, and it goes on there. A hold can end by itself, when a story ends or at a time. A parked step can say for whom its items wait: a person, the orchestrator, or nobody.
 
 A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
+
+The orchestrator or a person can start one story on a commit that is not applied. It is a trial: it stays on that commit, ends where the applied factory says, uses only the secrets that allows, enters no queue, and changes nothing for other stories.
 
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
 
@@ -155,7 +159,8 @@ The two workflows below are the ones this factory runs. They are an example, not
 - A rule, and the condition on a step, a route or a gate, can also name the repository of the story, so each child repository can have its own workflow. A story can be given another repository until it leaves the step at which its workflow lets it wait, and then takes the workflow that fits.
 - Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
 - A workflow can name the step at which its stories wait for a place and for each other. Without it that is the first step. Before that step a story is held: it takes no place there, and goes on when the workflow's own gates and routes let it. A story can be revised until it leaves that step, and a change after it was let in sends it back to the first step.
-- The factory can limit how many stories wait at that step, by the rate at which it finishes them. Above the limit no story comes in, unless the factory names its category or tag: a new one is refused, and a held one stays where it is, with the reason. A story that is there is never refused by it. A story on hold is not counted, and how many are on hold is shown beside the limit.
+- The limit of how many stories wait at that step is the factory's, not the kernel's: a gate of its own judges whether there is room, or a table follows the rate at which it finishes them. The kernel counts and orders. The limit is a consideration: the factory can let a story in above it, with the reason on the record. Above it a story that is held stays where it is, with the reason, and a new one with no step to wait at is refused.
+- Stories that wait for room are in a line. The orchestrator or a person of the factory can order it, and without an order the oldest is first. When the facts change the gate is asked again, so a story goes on by itself when there is room. A story that is there is never refused by it. A story on hold is not counted, and how many are on hold is shown beside the limit.
 - A workflow can have its waiting stories judged again, after a time or after a number of stories were finished in the repository. It names the gate and where each answer leads. The look comes after all other work and one at a time. In such a workflow a story that others wait for is not cancelled while the reason does not say what becomes of them. A route can bring an ended story back with its text as it was.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
@@ -171,6 +176,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - One worker holds a story or task at a time, by a lease.
 - A worker runs the story it holds at its own speed. Where there is a hub, what it records reaches the hub when the hub answers.
 - Work that was done in an outage of the server counts when the server answers again.
+- Finishing comes before starting. Of the work that a free place can go to, tasks come first, then what has begun, then what is new, and within each what holds the most other stories back. None waits without end for that: the factory says how often one can be passed over, and without that number the longest wait is first. The factory can mark stories as urgent, and says how many at once: these take the next free place before all others, and nothing that runs is stopped for them.
 - Each machine decides how many stories it runs from its own load, up to its limit. It takes no more while it is under pressure and takes more when that passes.
 - A factory can set one hard limit of stories at work, over all its machines, and it is never exceeded. Below it satelle works out the number: the smallest of the hard limit, what the load of the machines allows together, and what the history allows. The history is what the factory finished, from its ledger: the number is lowered when more stories at once finished no more, no single story decides it, and too little history lowers nothing.
 - When the number falls, a story is parked at the end of its step and never in the middle of one, and it goes on before a new one starts. While many stories wait that have left the step at which their workflow lets them wait, fewer new ones start.

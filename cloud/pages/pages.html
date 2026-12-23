@@ -8,49 +8,63 @@
 {{end}}</ul>{{else}}<p>There is no factory that you may see.</p>{{end}}
 {{template "bottom" .}}{{end}}
 
-{{define "work"}}{{$page := .Page}}{{if .Lines}}<table class="grid-table stack">
-<thead><tr><th scope="col">Item</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Since</th></tr></thead>
-<tbody>
-{{range .Lines}}<tr><td>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{if .Title}} <small>{{.Item}}</small>{{end}}{{else}}{{.Queue}}{{end}}</td><td data-label="Step">{{.Step}}</td><td>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}</td><td data-label="Since">{{template "time" .Since}}</td></tr>
-{{end}}</tbody></table>{{template "cut" .}}{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+{{define "cell"}}{{with .Copy}}<button type="button" class="copies" id="i-{{.}}" data-copy="i-{{.}}" title="Copy">{{.}}</button>{{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{if or .Chips .More}}
+<div class="chips">{{range .Chips}}{{template "chip" .}} {{end}}{{with .More}}<span class="quiet">+{{.}}</span>{{end}}</div>{{end}}{{with .Badge}}{{if .Name}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}">{{.Text}}</button>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
-{{define "queues"}}{{$page := .}}{{range .Content.Queues}}<div class="queue"><h3>{{.Queue}}</h3><p>{{.What}}</p>
-<ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul></div>
-{{else}}<p class="empty">No queue holds anything.</p>{{end}}{{template "cut" .Content.Carried}}{{end}}
+{{define "aged"}}<time data-ago datetime="{{.Ago.UTC.Format "2006-01-02T15:04:05Z"}}" title="{{.Ago.UTC.Format "2006-01-02 15:04"}} UTC">{{.Age}}</time>{{end}}
+
+{{define "boxes"}}{{$page := .Page}}{{$now := .Cell.Now}}<ol class="boxes">{{range .Cell.Boxes}}<li class="{{.Class}}"{{if .Here}} aria-current="step"{{if $now}} title="{{range $i, $line := $now}}{{if $i}}; {{end}}{{.What}}{{with .Worker}} on {{$page.On .}}{{end}}{{end}}"{{end}}{{end}}>{{.Step}}{{range .Signs}} <b class="{{.Class}}">{{.Sign}}<i> {{.Word}} </i>{{.Text}}</b>{{end}}</li>{{end}}</ol>{{end}}
+
+{{define "fields"}}<dl class="fields">{{range .}}<dt>{{.Label}}</dt><dd>{{.Text}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{template "time" .At}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}</dl>{{end}}
+
+{{define "rows"}}{{$page := .Page}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
+<thead><tr>{{range .Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
+<tbody>
+{{$wide := len .Heads}}{{range .Rows}}{{$row := .}}<tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{with .Turn}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" aria-expanded="{{$row.Open}}">{{.}}</button>{{end}}{{if .Boxes}}{{template "boxes" ($page.Boxed .)}}{{else}}{{template "cell" .}}{{end}}</td>
+{{end}}</tr>
+{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Story}}{{template "detail" ($page.Told .)}}{{else}}{{template "fields" .Fields}}{{end}}</div></td></tr>
+{{end}}{{end}}</tbody></table></div>
+{{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+
+{{define "list"}}<form class="list" method="get">{{range .Keeps}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+{{template "rows" .}}</form>{{template "cut" .}}{{end}}
 
 {{define "overview"}}{{template "top" .}}
 <h1>{{.Name}}</h1>{{$page := .}}
 <p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
-{{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}</p>{{end}}
-<section class="panel"><h2>Machines</h2>
-{{if .Hosts}}<table class="grid-table stack">
-<thead><tr><th scope="col">Machine</th><th scope="col">Role</th><th scope="col">Signed in by</th><th scope="col">Version</th><th scope="col">Last seen</th><th scope="col">Load</th><th scope="col">Works on</th></tr></thead>
-<tbody>
-{{range .Hosts}}<tr><td>{{.Name}}{{with .Lacks}}<ul class="plain">{{range .}}<li><span class="tone-held">has not got {{.What}}</span><br><small>{{.Why}}</small></li>{{end}}</ul>{{end}}</td><td data-label="Role">{{.Role}}{{if .HandedBack}}, handed the role back{{end}}</td><td data-label="Signed in by">{{with .Principal}}{{.}} {{end}}({{.Signed}})</td><td data-label="Version">{{with .Program}}{{.Program}}{{if .Differs}} <span class="tone-held">differs from the prime</span>{{end}}{{with .Unread}} <small>{{.}}</small>{{end}}{{with .Stays}} <small>{{.}}</small>{{end}}{{end}}</td><td data-label="Last seen">{{template "time" .Seen}}</td><td data-label="Load">{{with .Load}}{{.Takes}} <small>{{.Measured}}</small>{{else}}not reported{{end}}</td><td data-label="Works on">{{with .Cannot}}<span class="tone-held">cannot work: {{.}}</span> {{end}}{{range $i, $run := .Runs}}{{if $i}}, {{end}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a> <small>{{.Step}}</small>{{else}}{{if not .Cannot}}nothing{{end}}{{end}}</td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">No machine has been seen yet.</p>{{end}}</section>
+{{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
+<section class="panel"><h2>Finish next <span class="count">{{len .Status.Next.Stories}}</span></h2>
+{{with .Status.Next}}{{with .Full}}<p class="tone-held">{{.}}</p>
+<p class="meta">{{len .Waits}} waiting for room, the first in line first: {{range $i, $id := $page.Content.Line}}{{if $i}}, {{end}}<a href="{{$page.Story $id}}">{{$id}}</a>{{end}}</p>
+{{end}}{{with .String}}<p class="meta">{{.}}</p>{{end}}{{end}}
+{{template "list" (.Draw .FinishNext)}}</section>
+{{with .Status.Next.Above}}<section class="panel"><h2>Let in above the limit <span class="count">{{len .}}</span></h2>
+{{template "list" ($page.Draw $page.LetIn)}}</section>
+{{end}}<section class="panel"><h2>Machines</h2>
+{{template "list" (.Draw .Machines)}}
+{{if or .Content.Remotes .Content.Open}}<h3>Remotes</h3>
+{{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>
+{{end}}{{range .Content.Open}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.RemoteStops .)}}{{end}}{{range .Content.Remotes}}<p>{{.}}</p>
+{{template "sent" ($page.Sent .Name)}}{{template "forms" ($page.RemoteStarts .Name)}}{{end}}{{template "sent" ($page.Sent "remotes")}}{{template "forms" .RemoteSwitch}}{{end}}</section>
 <section class="panel"><h2>Agents</h2>
-{{if .Agents}}<table class="grid-table stack">
-<thead><tr><th scope="col">Agent</th><th scope="col">Program and model</th><th scope="col">Stands in</th><th scope="col">State on each machine</th></tr></thead>
-<tbody>
-{{range .Agents}}<tr><td>{{.Name}}</td><td data-label="Program and model">{{.Program}}, {{.Model}}</td><td data-label="Stands in">{{or .Fallback "nothing"}}</td><td data-label="State on each machine"><ul class="plain">{{range .On}}<li>{{.Machine}}: {{.State}}{{if not .Until.IsZero}} until {{template "time" .Until}}{{end}}{{if .Checked.IsZero}}, never checked{{else}}, checked {{template "time" .Checked}}{{end}}{{with .Reason}}<br><small>{{.}}</small>{{end}}</li>{{end}}</ul></td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">No agent is known yet.</p>{{end}}</section>
+{{template "list" (.Draw .Agents)}}</section>
 <section class="panel"><h2>Load</h2>
 {{with .Status.Parallel}}<p class="meta">{{.}}</p>{{end}}
 {{with .Status.Intake}}<p class="meta">{{.}}</p>{{end}}
-{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{if .Full}}<progress class="tone-{{.Tone}}" value="{{.Items}}" max="{{.Full}}" aria-label="{{.Group}}"></progress>{{end}}<span class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</span></div>
+{{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Meter}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span>{{end}}<small class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
-<section class="panel"><h2>Needs a person <span class="count">{{.Content.Person.Count}}</span></h2>
-{{template "work" .Work .Content.Person "No story or queue needs a person."}}</section>
-<section class="panel"><h2>For the orchestrator <span class="count">{{.Content.Orchestrator.Count}}</span></h2>
-{{template "work" .Work .Content.Orchestrator "Nothing waits for the orchestrator."}}</section>
-<section class="panel"><h2>On hold <span class="count">{{.Content.OnHold.Count}}</span></h2>
-{{template "work" .Work .Content.OnHold "Nothing is on hold."}}</section>
-<section class="panel"><h2>Runs <span class="count">{{.Content.Runs.Count}}</span></h2>
-{{template "work" .Work .Content.Runs "Nothing runs."}}</section>
+<section class="panel"><h2>Needs a person <span class="count">{{.Status.Needs}}</span></h2>
+{{template "list" (.Draw .Person)}}</section>
+<section class="panel"><h2>For the orchestrator <span class="count">{{len .Status.Orchestrator}}</span></h2>
+{{template "list" (.Draw .Orchestrator)}}</section>
+<section class="panel"><h2>On hold <span class="count">{{len .Status.OnHold}}</span></h2>
+{{template "list" (.Draw .OnHold)}}</section>
+<section class="panel"><h2>Runs <span class="count">{{len .Status.Runs}}</span></h2>
+{{template "list" (.Draw .Runs)}}</section>
 <section class="panel"><h2>Queues</h2>
-{{template "queues" .}}</section>
-<section class="panel"><h2>Waits <span class="count">{{.Content.Waits.Count}}</span></h2>
-{{template "work" .Work .Content.Waits "Nothing waits."}}</section>
+{{template "list" (.Draw .Queues)}}</section>
+<section class="panel"><h2>Waits <span class="count">{{len .Status.Waits}}</span></h2>
+{{template "list" (.Draw .Waits)}}</section>
 {{template "bottom" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
@@ -59,7 +73,7 @@
 {{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
 {{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 {{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
-{{end}}{{if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{if eq .What "remote"}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
 {{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}
@@ -120,9 +134,9 @@
 {{else}}{{if not .Status.Needs}}<p>Nothing needs a person.</p>{{end}}{{end}}
 {{template "cut" .Content.Carried}}{{template "cut" .Content}}
 {{with .Content.Orchestrator}}{{if .Lines}}<section class="panel" id="orchestrator"><h2>For the orchestrator <span class="count">{{.Count}}</span></h2>
-{{template "aside" $page.Work . ""}}{{template "cut" $page.Content.Taken}}{{template "cut" .}}</section>
+{{template "aside" $page.Work .}}{{template "cut" $page.Content.Taken}}{{template "cut" .}}</section>
 {{end}}{{end}}{{with .Content.OnHold}}{{if .Lines}}<section class="panel" id="hold"><h2>On hold <span class="count">{{.Count}}</span></h2>
-{{template "aside" $page.Work . ""}}{{template "cut" .}}</section>
+{{template "aside" $page.Work .}}{{template "cut" .}}</section>
 {{end}}{{end}}{{if .Content.Held}}<section class="panel" id="held"><h2>Held <span class="count">{{.Content.Holds.Count}}</span></h2>
 {{range .Content.Held}}<h3><a href="{{$page.Story .ID}}">{{or .Title .ID}}</a></h3>
 <p><span class="term">{{.Step}}</span> raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}; {{.Awaits}}</p>
@@ -141,11 +155,11 @@
 
 {{define "ago"}}<time data-ago datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}
 
-{{define "detail"}}{{$page := .Page}}{{with .Row.Open}}<a class="open-story" href="{{$page.Story $.Row.ID}}">Open story →</a>
+{{define "detail"}}{{$page := .Page}}{{with .Story}}{{$id := .ID}}<a class="open-story" href="{{$page.Story .ID}}">Open story →</a>
 {{range .Now}}<p>{{.Says}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}{{with .Why}}: {{.}}{{end}}</p>
 {{end}}<p class="chips">{{range .Chips}}{{template "chip" .}} {{end}}</p>
 {{with .Text}}<div class="md">{{$page.Markdown .}}</div>
-{{end}}{{if .Cut}}<p class="quiet">The rest is on the page of {{$.Row.ID}}.</p>
+{{end}}{{if .Cut}}<p class="quiet">The rest is on the page of {{$id}}.</p>
 {{end}}{{if .Carries}}<h3>Carries</h3><ul class="plain">{{range .Carries}}<li><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></li>{{end}}</ul>{{if .More}}<p class="quiet">and {{.More}} more</p>{{end}}
 {{end}}{{end}}{{end}}
 
@@ -153,7 +167,7 @@
 <h1>Stories</h1>
 {{if .Named}}<p><a href="{{.Base}}new">New story</a></p>
 {{end}}{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
-{{if eq .Show "queues"}}<section class="panel">{{template "queues" $page}}</section>
+{{if eq .Show "queues"}}<section class="panel">{{template "list" ($page.Draw ($page.Held .Queues))}}</section>
 {{else}}<form class="list" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">{{.Count}} / {{.All}}</span></div>
@@ -163,19 +177,7 @@
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div>
 {{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
-{{end}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Show}}"><table class="rows">
-<thead><tr><th scope="col">ID</th><th scope="col">Title</th><th scope="col">Status</th><th scope="col">Progress</th><th scope="col">Updated</th></tr></thead>
-<tbody>
-{{$short := .Short}}{{range .Rows}}{{if $short}}<tr><td class="id">{{.ID}}</td><td><a class="brief" href="{{$page.Story .ID}}">{{.Brief}}</a></td><td>{{.Step.Text}}</td><td></td><td class="updated">{{template "ago" .Moved}}</td></tr>
-{{else}}<tr class="row" id="s-{{.ID}}"><td class="id"><button type="button" class="copies" id="i-{{.ID}}" data-copy="i-{{.ID}}" title="Copy">{{.ID}}</button></td>
-<td><button class="turn" name="{{if .Open}}shut{{else}}open{{end}}" value="{{.ID}}" formaction="#s-{{.ID}}" aria-expanded="{{if .Open}}true{{else}}false{{end}}">{{or .Title .ID}}</button>
-<div class="chips">{{range .Chips}}{{template "chip" .}} {{end}}{{with .More}}<span class="quiet">+{{.}}</span>{{end}}</div></td>
-<td>{{with .Step}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}">{{.Text}}</button>{{end}}</td>
-<td><ol class="boxes">{{$now := .Now}}{{range .Boxes}}<li class="{{.Class}}"{{if .Here}} aria-current="step"{{if $now}} title="{{range $i, $line := $now}}{{if $i}}; {{end}}{{.What}}{{with .Worker}} on {{$page.On .}}{{end}}{{end}}"{{end}}{{end}}>{{.Step}}{{range .Signs}} <b class="{{.Class}}">{{.Sign}}<i> {{.Word}} </i>{{.Text}}</b>{{end}}</li>{{end}}</ol></td>
-<td class="updated">{{template "ago" .Moved}}</td></tr>
-{{if .Open}}<tr class="detail"><td colspan="5"><div class="opened">{{template "detail" $page.Detail .}}</div></td></tr>
-{{end}}{{end}}{{end}}</tbody></table></div>
-{{else}}<p>Nothing fits.</p>{{end}}</form>
+{{end}}{{template "rows" ($page.Draw .Table)}}</form>
 {{template "cut" .}}{{end}}{{end}}
 {{template "bottom" .}}{{end}}
 
@@ -183,14 +185,15 @@
 {{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
 <ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
 {{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
-{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{.What}}{{with .Worker}} <small>on {{.}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
+{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{.What}}{{with .Worker}} <small>on {{$page.On .}}</small>{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
 {{end}}{{with $page.Moves .Item.ID}}<section class="panel"><h2>You may move it</h2>
 {{template "forms" .}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
 <dt>ID</dt><dd>{{.Item.ID}}</dd>
 <dt>Workflow</dt><dd>{{.Item.Workflow}}</dd>
 <dt>Step</dt><dd>{{.Item.Step}}</dd>
-{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
+{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
+{{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
 {{end}}{{if .Item.Tags}}<dt>Tags</dt><dd>{{range .Item.Tags}}<a class="term" href="{{$page.Base}}stories?tag={{.}}">{{.}}</a> {{end}}</dd>
 {{end}}{{with .Item.Repository}}<dt>Repository</dt><dd>{{.}}</dd>
@@ -219,7 +222,7 @@
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
-{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Host</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
 {{template "bottom" .}}{{end}}

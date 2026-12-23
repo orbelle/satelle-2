@@ -423,7 +423,7 @@ func TestAC4WhatIsLeftIsTheSmallerOfStepAndGate(t *testing.T) {
 		if c.request {
 			it.Request = &Action{}
 		}
-		left, limit, ok := decider{Applied{Sets: map[string]*Set{"v": set}}, State{}, now}.view(it).patience(c.gate, 0, c.asked)
+		left, limit, ok := deciding(Applied{Sets: map[string]*Set{"v": set}}, State{}, now).view(it).patience(c.gate, 0, c.asked)
 		if left != minutes(c.left) || limit != Duration(minutes(c.limit)) || ok != c.set {
 			t.Errorf("%s: %s is left of %s, %t", c.name, left, limit, ok)
 		}

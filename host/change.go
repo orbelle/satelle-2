@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	saysVersion = 2 * time.Second
+	saysVersion = 20 * time.Second
 	letsGo      = 100 * time.Millisecond
 	programName = "satelle "
 	Takes       = "--takes"
@@ -201,7 +201,7 @@ func replies(ctx context.Context, program string, args ...string) (string, error
 	defer cancel()
 	ask := func() ([]byte, error) {
 		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.WaitDelay = letsGo
+		cmd.WaitDelay = drained
 		return cmd.Output()
 	}
 	out, err := ask()

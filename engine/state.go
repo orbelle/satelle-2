@@ -17,6 +17,8 @@ import (
 const (
 	OpApplied   = "engine.applied"
 	OpCreated   = "engine.created"
+	OpTried     = "engine.tried"
+	OpEnded     = "engine.ended"
 	OpDescribed = "engine.described"
 	OpReworded  = "engine.reworded"
 	OpRevised   = "engine.revised"
@@ -79,10 +81,18 @@ func (r Revision) equal(o Revision) bool {
 type Applied struct {
 	Current string
 	Sets    map[string]*Set
+	Brought map[string]Brought
 }
 
 func (a Applied) set(version string) *Set {
 	return cmp.Or(a.Sets[version], &Set{})
+}
+
+func (a Applied) add(version string, set *Set, head Commit) {
+	if set != nil {
+		set.Commit = head
+	}
+	a.Sets[version] = set
 }
 
 type State struct {
@@ -91,6 +101,10 @@ type State struct {
 	Limits   map[Account]Limit
 	Finished map[string]int
 	Pace     Pace
+	Remotes  map[string]*RemoteRun
+	Failures map[string]RemoteFailures
+	Off      bool
+	Line     []string
 }
 
 type Account struct {
@@ -163,6 +177,10 @@ type Item struct {
 	Carries []Carried
 	Paused  *Pause
 	Rested  time.Duration
+	Trial   *Trial
+
+	PassedOver int
+	Above      *Above
 
 	Place  string
 	worked time.Duration
@@ -223,6 +241,8 @@ type Outcome struct {
 	Version  string
 	Revision Revision
 	Seq      uint64
+	Backlog  *Backlog `json:",omitempty"`
+	Answer   string   `json:",omitempty"`
 }
 
 type Carried struct {
@@ -238,6 +258,35 @@ type Back struct {
 type appliedEvent struct {
 	Version string
 	Set     *Set
+	Head    Commit  `json:",omitzero"`
+	Brought Brought `json:",omitzero"`
+}
+
+const (
+	AsFirst  = "first"
+	AsRepair = "repair"
+)
+
+const NoneApplies = "no workflow is named that applies commits of the factory"
+
+type Brought struct {
+	Item     string `json:",omitempty"`
+	Revision string `json:",omitempty"`
+	As       string `json:",omitempty"`
+	Reason   string `json:",omitempty"`
+	Cannot   string `json:",omitempty"`
+}
+
+func (b Brought) String() string {
+	switch {
+	case b.As == AsFirst:
+		return "brought by no story, but in person as the first: " + b.Reason
+	case b.As == AsRepair:
+		return fmt.Sprintf("brought by no story, but in person as a repair: %s (%s)", b.Reason, b.Cannot)
+	case b.Item != "":
+		return "brought by " + b.Item
+	}
+	return "brought by no story"
 }
 
 type Created struct {
@@ -252,6 +301,7 @@ type Created struct {
 	Title      string    `json:",omitempty"`
 	Text       string    `json:",omitempty"`
 	Repository string    `json:",omitempty"`
+	Withdrawn  bool      `json:",omitempty"`
 }
 
 type Report struct {
@@ -319,10 +369,12 @@ type folder struct {
 	acts    map[string]made
 	placed  map[string]*Item
 	at      time.Time
+	hands   map[string]*RemoteRun
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}}, acts: map[string]made{}, placed: map[string]*Item{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, hands: map[string]*RemoteRun{},
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -330,7 +382,9 @@ func (f *folder) follow(e ledger.Event) error {
 		return fmt.Errorf("event %d does not follow event %d: the chain is broken", e.Sequence, f.head.Sequence)
 	}
 	if strings.HasPrefix(e.Operation, "engine.") {
+		before := f.holders(e.Subject)
 		err := f.fold(e)
+		f.worked(e, before)
 		if it := f.state.Items[e.Subject]; err == nil && it != nil {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
@@ -342,8 +396,18 @@ func (f *folder) follow(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
+	if strings.HasPrefix(e.Operation, "remote.") {
+		if err := f.remote(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
 	if e.Operation == OpParallel {
 		if err := with(e, func(v Pace) { f.state.Pace = v }); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
+	if e.Operation == OpOrdered {
+		if err := with(e, func(v ordered) { f.state.Line = v.Items }); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
@@ -378,10 +442,17 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
 			f.applied.Current = v.Version
-			f.applied.Sets[v.Version] = v.Set
+			f.applied.add(v.Version, v.Set, v.Head)
+			f.applied.Brought[v.Version] = v.Brought
 		})
 	case OpCreated:
 		return with(e, func(v Created) { f.created(e, at, v) })
+	case OpTried:
+		return with(e, func(v triedEvent) {
+			f.applied.add(v.Version, v.Set, v.Head)
+			f.created(e, at, v.Created)
+			f.state.Items[e.Subject].Trial = &Trial{Commit: f.applied.set(v.Version).Source, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
+		})
 	}
 	it := f.state.Items[e.Subject]
 	if it == nil {
@@ -398,6 +469,9 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
 			it.Leads = ""
+			if v.Withdrawn {
+				it.Request = nil
+			}
 			if v.Workflow == "" {
 				it.changed(e.Sequence, at)
 				return
@@ -407,7 +481,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
-			it.Prior, it.Last, it.Past, it.Failures = "", Action{}, false, map[string]int{}
+			it.Prior, it.Last, it.Past, it.Failures, it.Above = "", Action{}, false, map[string]int{}, nil
 			it.enter(e.Station, e.Sequence, at)
 		})
 	case OpRevised:
@@ -417,7 +491,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
@@ -454,6 +528,13 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Place = cmp.Or(v.Worker, it.Place)
 			if v.Look != nil {
 				it.Place = ""
+			} else {
+				it.PassedOver = 0
+			}
+			for _, id := range v.Passes {
+				if other := f.state.Items[id]; other != nil {
+					other.PassedOver++
+				}
 			}
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
@@ -481,6 +562,12 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Failures[it.Step]++
 				it.Counted = true
 			}
+		case OpEnded:
+			if it.Trial == nil {
+				return
+			}
+			it.Ended, it.Entered = true, at
+			it.ends(Passed, v.Reason)
 		case OpAdopted:
 			f.leave(it, at)
 			it.Version = v.Onto
@@ -548,6 +635,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Counted = false
 	it.Place = ""
 	it.Rested = 0
+	it.PassedOver = 0
 }
 
 func (it *Item) judged(at time.Time) {
@@ -557,7 +645,7 @@ func (it *Item) judged(at time.Time) {
 }
 
 func (it *Item) finished() bool {
-	return it.Ended && it.Queue == "" && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
+	return it.Ended && it.Queue == "" && it.Trial == nil && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
 }
 
 func (it *Item) waited() time.Time {
@@ -722,7 +810,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	}
 	it.judged(at)
 	if v.Gate != "" {
-		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog, Answer: v.Answer}
 		return
 	}
 	if v.After != nil {
@@ -802,6 +890,28 @@ func (f *folder) passes(it *Item) {
 	if s := flow.Steps[it.Step]; !s.End && !s.Park && it.Step != flow.Place() {
 		it.Past = !flow.Before(it.Step)
 	}
+	if flow.Before(it.Step) {
+		it.Above = nil
+	}
+}
+
+func (it *Item) above(was Step, cause string, at time.Time) *Above {
+	var groups [][]string
+	since := it.EnteredBy
+	switch {
+	case cause == CausePass:
+		groups = was.Gates
+	case cause == CauseRequest && it.Request != nil:
+		groups, since = it.Request.Gates, it.Request.seq
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	r := it.Results[key(groups[len(groups)-1][0], 0)]
+	if r.Backlog == nil || r.Verdict != Passed || r.Answer != RoomAbove || r.Seq <= since {
+		return nil
+	}
+	return &Above{At: at, Reason: r.Reason}
 }
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
@@ -816,12 +926,19 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	if was.Park && len(v.Evidence) == 0 {
 		v.Evidence = it.Last.Evidence
 	}
+	above := it.above(was, v.Cause, at)
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
-		it.Past, it.Failures = false, map[string]int{}
+		it.Past, it.Failures, it.Above = false, map[string]int{}, nil
+		if it.Trial != nil {
+			it.ends("", "")
+		}
 		it.Fresh = f.fresh(it.Repository, v.seq, at)
+	}
+	if above != nil {
+		it.Above = above
 	}
 	f.passes(it)
 	now := f.step(it)
@@ -839,6 +956,13 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	}
 	if it.finished() {
 		f.state.Finished[it.Repository]++
+	}
+	if it.Trial != nil {
+		result := Cannot
+		if v.Cause == CauseFail || v.Cause == CauseHold {
+			result = Failed
+		}
+		it.ends(result, v.Reason)
 	}
 	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]
 	for _, c := range slices.Clone(it.Carries) {

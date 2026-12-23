@@ -20,27 +20,22 @@ import (
 
 func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	i.t.Helper()
-	server, b, startHub := i.serviceOf()
-	startHub()
+	server, b, hub := i.serviceOf()
+	hub.start()
+	hub.healthy()
 	return server, b
 }
 
-func (i *installed) serviceOf() (server string, b *browsertest.Browser, startHub func() *program) {
+func (i *installed) serviceOf() (server string, b *browsertest.Browser, hub *hosted) {
 	i.t.Helper()
 	i.db = cloudtest.Empty(i.t)
 	issuer := oidctest.New(i.t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr := freeAddress(i.t), freeAddress(i.t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	hubProgram, serverProgram := i.services(server, hub, issuer)
-	i.start(serverProgram("serve", "--addr", serverAddr))
-	i.healthy(cloud.ServerName, server)
+	hub, serves := i.services(issuer)
+	serves.start()
+	serves.healthy()
 	b = browsertest.New(i.t, nil)
-	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
-	return server, b, func() *program {
-		p := i.start(hubProgram("serve", "--addr", hubAddr))
-		i.healthy(cloud.HubName, hub)
-		return p
-	}
+	cloudtest.SignIn(b, issuer, serves.url, cloudtest.Ann, "/")
+	return serves.url, b, hub
 }
 
 func (i *installed) serve() *program {
@@ -93,7 +88,8 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		t.Fatalf("status does not name the role of this machine and the page of the factory:\n%s", out)
 	}
 	i.until("the page shows it", func() bool {
-		return regexp.MustCompile(`<td data-label="Role">orchestrates and works</td><td data-label="Signed in by">[^<(]+ \(person\)</td><td data-label="Version">satelle dev [^<]*dev</td>`).MatchString(b.Open(page[1]).Body)
+		h, _ := i.prime()
+		return regexp.MustCompile(`(?s)<span class="badge tone-running">prime</span>.*<dt>Signed in by</dt><dd>[^<(]+ \(person\)</dd><dt>Version</dt><dd><ul class="plain"><li>satelle dev [^<]*dev</li>`).MatchString(b.Open(fmt.Sprintf("%s?open=machine-%d", page[1], h.ID)).Body)
 	})
 }
 
@@ -163,7 +159,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 
 	killed, _ := prime.prime()
 	serving[prime].cmd.Process.Kill()
-	serving[prime].cmd.Wait()
+	serving[prime].wait()
 	var next *installed
 	first.until("another takes over", func() bool { next = primeOf(others); return next != nil })
 	var renewed, named time.Time

@@ -27,15 +27,15 @@ func TestAC1TheFirstRuleThatFitsTheRepositoryIsTaken(t *testing.T) {
 
 func TestAC1AStoryAtItsFirstStepGetsTheWorkflowOfItsNewRepository(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, noFail(t))
+	set := loaded(t, edited(t, "factory.toml", "[[workflows.rule]]", byRepository))
+	w := newWorld(t, set)
 	w.exits("story-shape", 1)
 	w.create("sto_1", Created{Title: "one", Repository: "child"})
 	w.settle()
 	if it := w.item("sto_1"); it.Workflow != "delivery" || it.Stay == "" {
 		t.Fatalf("%+v", it)
 	}
-	set := loaded(t, edited(t, "factory.toml", "[[workflows.rule]]", byRepository))
-	_, err := w.book.Apply(set, owner)
+	_, err := w.book.Apply(noFail(t), owner)
 	w.must(err)
 	w.refused(w.book.Reword("sto_1", Created{Title: "two"}, owner), `cannot be moved to repository ""`)
 	w.must(w.book.Reword("sto_1", Created{Title: "two", Repository: "site"}, owner))
