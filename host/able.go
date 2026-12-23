@@ -275,18 +275,18 @@ func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWit
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
-	refused := f.refusals()
+	refused, missing := f.refusals(), f.missingNow()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused) == 0 {
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused) == 0 && len(missing) == 0 {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote = f.remoteID
+	o.Remote, o.Missing = f.remoteID, missing
 	o.Aside, o.Ends, o.Refused = aside, f.ends.Load(), refused
 	if f.role.draining() {
 		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {

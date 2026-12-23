@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -191,4 +193,86 @@ func TestAC4StatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
 	must(t, w.Book.Finish(due[i].Answer(engine.Passed, ""), satelle))
 	w.begin("sto_1", w.me())
 	says("the step names it")
+}
+
+func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"one\", \"two\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+		"workflows/rules.toml": "[gates.one]\ncommand = \"small\"\n[gates.two]\ncommand = \"small\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
+	})
+	now := time.Now()
+	var at time.Time
+	book, err := engine.Open(w.store, "nuc", func() time.Time { return at })
+	must(t, err)
+	revised := func(string) {}
+	ended := func(limited bool) func(string) {
+		return func(id string) {
+			due, err := book.Due()
+			must(t, err)
+			i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+			if i < 0 {
+				t.Fatalf("nothing is due for %s", id)
+			}
+			must(t, book.Do(due[i], satelle, "host 2"))
+			r := due[i].Answer(engine.Passed, "")
+			r.After = &engine.Revision{ID: id + "-made"}
+			if !limited {
+				must(t, book.Finish(r, satelle))
+				return
+			}
+			r.Verdict, r.Limit = engine.Cannot, &engine.Limit{Until: at}
+			must(t, book.Note(engine.OpLimited, id, r, satelle))
+		}
+	}
+	cases := []struct {
+		id      string
+		waited  time.Duration
+		does    func(id string)
+		machine string
+		there   bool
+	}{
+		{"sto_revised", 11 * time.Minute, revised, "nuc", false},
+		{"sto_finished", 11 * time.Minute, ended(false), "attic", false},
+		{"sto_limited", 11 * time.Minute, ended(true), "attic", false},
+		{"sto_recent", 9 * time.Minute, revised, "", false},
+		{"sto_there", 11 * time.Minute, revised, "", true},
+	}
+	var missing []string
+	for _, c := range cases {
+		at = now.Add(-c.waited)
+		must(t, book.Create(c.id, engine.Created{Title: c.id, Repository: "child"}, ann))
+		must(t, book.Revise(c.id, engine.Revision{ID: c.id + "-first"}, satelle))
+		c.does(c.id)
+		if !c.there {
+			missing = append(missing, c.id)
+		}
+	}
+	must(t, w.Book.Follow())
+	said, err := json.Marshal(offer{Items: 1, Missing: missing})
+	must(t, err)
+	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
+	must(t, err)
+	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
+	s, err := w.Status(t.Context())
+	must(t, err)
+	of := func(lines []Line, id string) []Line {
+		return slices.DeleteFunc(slices.Clone(lines), func(l Line) bool { return l.Item != id })
+	}
+	for _, c := range cases {
+		person, waits := of(s.Person, c.id), of(slices.Concat(s.Waits, s.Places), c.id)
+		if c.machine == "" {
+			if len(person) != 0 || len(waits) == 0 {
+				t.Errorf("%s needs a person for %+v, and waits for %+v", c.id, person, waits)
+			}
+			continue
+		}
+		it, err := w.item(c.id)
+		must(t, err)
+		commit := it.Revision.ID[:min(12, len(it.Revision.ID))]
+		if len(person) != 1 || len(waits) != 0 || !strings.Contains(person[0].What, "commit "+commit+",") || !strings.Contains(person[0].What, ": "+c.machine+" did the work") || !person[0].Since.Equal(it.Since) {
+			t.Errorf("%s needs a person for %+v, and waits for %+v", c.id, person, waits)
+		}
+	}
 }

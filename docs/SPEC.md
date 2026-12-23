@@ -184,6 +184,8 @@ The two workflows below are the ones this factory runs. They are an example, not
 - When the number falls, a story is parked at the end of its step and never in the middle of one, and it goes on before a new one starts. While many stories wait that have left the step at which their workflow lets them wait, fewer new ones start.
 - Each change of the number is recorded with what decided it: load, history or the hard limit.
 - When a worker stops, another continues from the record. Finished steps are not repeated.
+- A machine that holds the commit which the ledger names for an open item pushes it, prime or not, and tries again at least once a minute until the git remote has it.
+- An item that has waited ten minutes for a commit that is not at the git remote needs a person, and status names the machine that did the work.
 - What the ledger records is not changed or lost.
 - A secret never enters the ledger, a log or a prompt.
 
