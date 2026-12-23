@@ -411,6 +411,7 @@ func (w *world) endedOnce(r record, ids ...string) {
 type story struct {
 	ID, Workflow string
 	Ended        bool
+	Tags         []string
 }
 
 func (m *machine) stories() (all []story) {

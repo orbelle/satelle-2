@@ -34,6 +34,9 @@ var usage = `satelle COMMAND
   story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
                                     factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
+  story tag ID... [--add TAG]... [--remove TAG]...
+                                    give tags to stories and take tags away, open or ended, and nothing else of them
+                                    changes; a tag that the applied files act on is refused
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
@@ -298,6 +301,7 @@ var commands = map[string]command{
 	"apply":           {0, -1, call.apply},
 	"story new":       {1, 3, call.storyNew},
 	"story revise":    {2, 2, call.storyRevise},
+	"story tag":       {3, -1, call.storyTag},
 	"story ls":        {0, 2, call.storyList},
 	"story show":      {1, 1, call.storyShow},
 	"move":            {2, -1, call.move},

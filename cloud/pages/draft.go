@@ -106,11 +106,11 @@ func (p page) Change(t told) *draft {
 	if err := engine.Rewordable(p.applied, p.state, t.Item.ID); err != nil {
 		return &draft{Why: err.Error()}
 	}
-	return p.dress(p.wording(t.Item, p.form(cloud.Act{What: cloud.ActChange, About: t.Item.ID, For: t.Item.Worded}).ID))
+	return p.dress(p.wording(t.Item, p.form(cloud.Act{What: cloud.ActChange, About: t.Item.ID, For: t.Item.Said()}).ID))
 }
 
 func (page) wording(it *engine.Item, seed string) draft {
-	return draft{Story: cloud.Story{Title: it.Title, Text: it.Text, Category: it.Category, Tags: it.Tags, Repository: it.Repository}, About: it.ID, For: it.Worded, Seed: seed}
+	return draft{Story: cloud.Story{Title: it.Title, Text: it.Text, Category: it.Category, Tags: it.Tags, Repository: it.Repository}, About: it.ID, For: it.Said(), Seed: seed}
 }
 
 func (p page) Again(s sent) *draft {
@@ -119,7 +119,7 @@ func (p page) Again(s sent) *draft {
 	}
 	d := draft{Story: *s.Story, About: s.About, For: s.For, Seed: s.ID}
 	if it := p.state.Items[s.About]; it != nil {
-		d.For = it.Worded
+		d.For = it.Said()
 	}
 	return p.dress(d)
 }

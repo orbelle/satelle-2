@@ -41,6 +41,7 @@ const (
 	OpTakenBack = "engine.taken-back"
 	OpReleased  = "engine.released"
 	OpWithdrawn = "engine.withdrawn"
+	OpTagged    = "engine.tagged"
 )
 
 type Verdict string
@@ -156,6 +157,7 @@ type Item struct {
 	Repository string
 	Branch     *Chosen
 	Worded     uint64
+	Tagged     uint64
 	Raised     Raised
 	Origin     Origin
 	From       []string
@@ -361,6 +363,12 @@ type Created struct {
 	On         string    `json:",omitempty"`
 	Origin     Origin    `json:",omitzero"`
 	From       string    `json:",omitempty"`
+}
+
+type tagged struct {
+	Added   []string `json:",omitempty"`
+	Removed []string `json:",omitempty"`
+	Reason  string
 }
 
 type Wording struct {
@@ -581,6 +589,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Prior, it.Last, it.Past, it.Failures, it.Above = "", Action{}, false, map[string]int{}, nil
 			it.settlesAnswer(it.ID+" was sent to "+e.Station, at)
 			it.enter(e.Station, e.Sequence, at)
+		})
+	case OpTagged:
+		return with(e, func(v tagged) {
+			it.Tags = append(slices.DeleteFunc(slices.Clone(it.Tags), func(tag string) bool { return slices.Contains(v.Removed, tag) }), v.Added...)
+			it.Tagged = e.Sequence
 		})
 	case OpRevised:
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
@@ -843,6 +856,8 @@ func (it *Item) Finished() bool {
 func (it *Item) Begun() bool { return it.bound }
 
 func (it *Item) IsTask() bool { return it.Queue != "" || it.Run != nil }
+
+func (it *Item) Said() uint64 { return max(it.Worded, it.Tagged) }
 
 func (it *Item) waited() time.Time {
 	if it.Request != nil {

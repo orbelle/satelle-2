@@ -11,6 +11,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -125,7 +126,7 @@ func (b *Book) recordAll(by Actor, build func() ([]entry, error)) error {
 			return ErrDone
 		}
 		all, err := build()
-		if err != nil {
+		if err != nil || len(all) == 0 {
 			return err
 		}
 		events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
@@ -399,6 +400,69 @@ func (b *Book) Describe(id, category string, tags []string, by Actor) error {
 	})
 }
 
+func (b *Book) Tag(ids, add, remove []string, by Actor) (changed []string, err error) {
+	err = b.recordAll(by, func() (entries []entry, err error) {
+		changed = nil
+		if !by.is(Orchestrator) {
+			return nil, refuse("the tags of a story are changed by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		for _, tag := range add {
+			if tag == "" || strings.ContainsFunc(tag, unicode.IsSpace) {
+				return nil, refuse("%q is no tag to add: a tag is one word", tag)
+			}
+			if slices.Contains(remove, tag) {
+				return nil, refuse("tag %s is both added and removed", tag)
+			}
+		}
+		for i, id := range ids {
+			it := b.f.state.Items[id]
+			switch {
+			case it == nil:
+				return nil, refuse("there is no item %s", id)
+			case slices.Contains(ids[:i], id):
+				return nil, refuse("%s is named twice", id)
+			}
+			for _, tag := range slices.Concat(add, remove) {
+				names := b.f.applied.set(b.f.applied.Current).actsOn(tag)
+				if names == "" && !it.Ended {
+					names = b.f.applied.set(it.Version).actsOn(tag)
+				}
+				if names != "" {
+					return nil, refuse("tag %s of %s is not changed this way, because %s names it: satelle story revise changes it while the story is open", tag, id, names)
+				}
+			}
+			if v := it.retag(add, remove); v.Reason != "" {
+				changed = append(changed, id)
+				entries = append(entries, entry{OpTagged, id, it.Step, v})
+			}
+		}
+		return entries, nil
+	})
+	return changed, err
+}
+
+func (it *Item) retag(add, remove []string) (v tagged) {
+	for _, tag := range add {
+		if !slices.Contains(it.Tags, tag) {
+			v.Added = include(v.Added, tag)
+		}
+	}
+	for _, tag := range remove {
+		if slices.Contains(it.Tags, tag) {
+			v.Removed = include(v.Removed, tag)
+		}
+	}
+	var said []string
+	if len(v.Added) != 0 {
+		said = append(said, "added "+strings.Join(v.Added, ", "))
+	}
+	if len(v.Removed) != 0 {
+		said = append(said, "removed "+strings.Join(v.Removed, ", "))
+	}
+	v.Reason = strings.Join(said, "; ")
+	return v
+}
+
 func (v view) rewordable() error {
 	it, id := v.it, v.it.ID
 	for _, open := range it.Open {
@@ -421,9 +485,9 @@ func (b *Book) Reword(id string, c Created, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) { return v.reword(c) })
 }
 
-func (b *Book) RewordSince(id string, worded uint64, c Created, by Actor) error {
+func (b *Book) RewordSince(id string, said uint64, c Created, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
-		if v.it.Worded != worded {
+		if v.it.Said() != said {
 			return entry{}, refuse("%s was changed since this was asked", id)
 		}
 		return v.reword(c)

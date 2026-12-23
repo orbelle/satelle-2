@@ -1151,7 +1151,7 @@ has not begun, and goes on in the applied workflow.
 | `title` | One line that names the story. |
 | `text` | What it asks for, with its criteria. An agent and a cold reader are given all of it. |
 | `category` | One word, which the rules of `workflows` and every `when` can match. |
-| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. |
+| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be changed later, see "Tag stories" in [Running a factory](RUN.md). |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 | `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
 | `source_name` | The name there, such as the channel, the ticket or the person. |

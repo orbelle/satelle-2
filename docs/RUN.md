@@ -100,6 +100,25 @@ satelle start release
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
 
+## Tag stories
+
+An epic is a tag that its stories share. A story can get one at any time:
+
+```sh
+satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
+```
+
+- It works on every story, also on one that has ended. No step, revision or result of a gate changes.
+- When one of the stories or tags is refused, none is changed.
+- Refused are the tags that the process acts on: the one of `depends`, those of `waiting.tags`, and each that a rule, or
+  the `when` of a gate, a step or a route names. An open story is also held to the version that it goes by. For these
+  `satelle story revise` stays the way.
+- A tag that only a script reads is not refused, since Satelle cannot know what a script does with it.
+- With several machines it is run on the prime. It is not kept for later while the server is away.
+
+Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
+ledger with a record that it does not know.
+
 ## Try a commit before it is applied
 
 A change of the substrate can be tried by a real story while every other story stays on the applied commit:
