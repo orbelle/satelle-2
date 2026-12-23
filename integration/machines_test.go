@@ -105,6 +105,7 @@ func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 		})
 	}
 	w.await("the page of the story shows the tag", func() bool {
-		return strings.Contains(w.open("/f/trial/stories/"+tagged[0]), `stories?tag=epic%3aweb">epic:web</a>`)
+		link, found := w.browser.Open(w.server + "/f/trial/stories/" + tagged[0]).Link("epic:web")
+		return found && link.Path == "/f/trial/stories" && link.Query().Get("tag") == "epic:web"
 	})
 }
