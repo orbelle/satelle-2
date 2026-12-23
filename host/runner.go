@@ -36,17 +36,33 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	count(a.Item, 1)
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
-	let := t.work.RUnlock
 	if a.Kind == engine.KindAgent {
-		let = t.work.Unlock
 		t.work.Lock()
 	} else {
 		t.work.RLock()
+		t.files.RLock()
 	}
 	return func() {
-		let()
+		if a.Kind == engine.KindAgent {
+			t.work.Unlock()
+		} else {
+			t.files.RUnlock()
+			t.work.RUnlock()
+		}
 		count(a.Item, -1)
 	}
+}
+
+func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
+	if a.Kind != engine.KindAgent {
+		found, _ := f.turns.LoadOrStore(a.Item, &turn{})
+		t := found.(*turn)
+		t.files.RUnlock()
+		defer t.files.RLock()
+		t.files.Lock()
+		defer t.files.Unlock()
+	}
+	return f.newest(ctx, a)
 }
 
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
@@ -67,7 +83,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
 	if err == nil && a.Gate == "" && h.at() == nil {
-		if a, err = c.f.newest(ctx, a); err != nil {
+		if a, err = c.f.renew(ctx, a); err != nil {
 			why := veil(err.Error())
 			if !h.goes(after) {
 				why = errHanded.Error()
@@ -119,6 +135,7 @@ func (f *Factory) working(id string) bool {
 
 type turn struct {
 	work     sync.RWMutex
+	files    sync.RWMutex
 	mu       sync.Mutex
 	commands int
 }

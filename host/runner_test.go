@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -24,8 +25,12 @@ func TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether(t *testing.T) {
 		})
 		done := make(chan struct{})
 		for _, kind := range kinds {
+			a := engine.Action{Item: "sto_1", Kind: kind, Revision: engine.Revision{ID: "r"}}
+			if kind != engine.KindAgent {
+				a.Gate = "review"
+			}
 			go func() {
-				run.Run(context.Background(), engine.Action{Item: "sto_1", Kind: kind, Revision: engine.Revision{ID: "r"}})
+				run.Run(context.Background(), a)
 				done <- struct{}{}
 			}()
 		}
@@ -39,6 +44,74 @@ func TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether(t *testing.T) {
 	}
 	if n := most(engine.KindCommand, engine.KindCold); n != 2 {
 		t.Errorf("%d gates ran at once and not 2", n)
+	}
+}
+
+func TestAC1TheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
+	t.Parallel()
+	for _, first := range []string{"the gate", "the work"} {
+		t.Run(first+" is first", func(t *testing.T) {
+			t.Parallel()
+			w := newStepped(t, manySteps)
+			bare := w.upstream("origin", "main")
+			p := w.story("sto_1", "child")
+			landed := lands(t, bare, "main", "landed")
+			w.recorded("sto_1")
+			work := w.begin("sto_1", w.me())
+			work.Kind = engine.KindCommand
+			gate := work
+			gate.Gate = "review"
+			asked, answer := filepath.Join(t.TempDir(), "asked"), filepath.Join(t.TempDir(), "answer")
+			pack := filepath.Join(t.TempDir(), "pack")
+			must(t, os.WriteFile(pack, []byte("#!/bin/sh\n: > '"+asked+"'\nwhile [ ! -e '"+answer+"' ]; do sleep 0.02; done\nexec git-upload-pack \"$@\"\n"), 0o700))
+			git(t, w.child, "config", "remote.origin.uploadpack", pack)
+
+			head := func() string { return p.commit(t.Context(), "HEAD") }
+			judging := make(chan struct{})
+			judged, worked := make(chan engine.Report, 1), make(chan engine.Report, 1)
+			judge := func() {
+				judged <- w.runner(func(context.Context, engine.Action) (engine.Report, error) {
+					close(judging)
+					was := head()
+					for end := time.Now().Add(2 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
+						if now := head(); now != was {
+							return engine.Report{Verdict: engine.Failed, Reason: "the worktree went from " + was + " to " + now}, nil
+						}
+					}
+					return engine.Report{Verdict: engine.Passed}, nil
+				}).Run(t.Context(), gate)
+			}
+			do := func() {
+				worked <- w.runner(func(_ context.Context, a engine.Action) (engine.Report, error) {
+					return engine.Report{Verdict: engine.Passed, Reason: a.Revision.ID}, nil
+				}).Run(t.Context(), work)
+			}
+			if first == "the gate" {
+				write(t, answer, "")
+				go judge()
+				<-judging
+				go do()
+			} else {
+				go do()
+				for end := time.Now().Add(time.Minute); !exists(asked); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("the remote was not asked")
+					}
+				}
+				go judge()
+				select {
+				case <-judging:
+				case <-time.After(500 * time.Millisecond):
+				}
+				write(t, answer, "")
+			}
+			if r := <-judged; r.Verdict != engine.Passed {
+				t.Errorf("the gate: %s", r.Reason)
+			}
+			if r := <-worked; r.Verdict != engine.Passed || r.Reason != landed || head() != landed {
+				t.Errorf("the work ended %s at %s and not at %s: %s", r.Verdict, head(), landed, r.Reason)
+			}
+		})
 	}
 }
 
