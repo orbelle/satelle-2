@@ -115,6 +115,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
+	for i := range r.Along {
+		r.Along[i].Reason = veil(r.Along[i].Reason)
+	}
 	return r
 }
 

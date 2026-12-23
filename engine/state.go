@@ -272,6 +272,12 @@ type Back struct {
 	Reason string
 }
 
+type Along struct {
+	Item    string
+	Reason  string
+	Refused string `json:",omitempty"`
+}
+
 type appliedEvent struct {
 	Version string
 	Set     *Set
@@ -330,6 +336,7 @@ type Report struct {
 	Effort  string   `json:",omitempty"`
 	Ran     string   `json:",omitempty"`
 	Back    []Back   `json:",omitempty"`
+	Along   []Along  `json:",omitempty"`
 	Limit   *Limit   `json:",omitempty"`
 	Refused []string `json:",omitempty"`
 	Answer  string   `json:",omitempty"`
@@ -646,7 +653,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	homeless := false
 	for _, c := range v.Carries {
 		if story := f.state.Items[c.Item]; story != nil {
-			story.Task, story.Queued = it.ID, nil
+			story.carriedBy(it)
 			homes = include(homes, story.Repository)
 			homeless = homeless || story.Repository == ""
 			branch := ""
@@ -664,6 +671,12 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 			it.Branch = &Chosen{Name: branches[0], Reason: "the stories that it carries are on it"}
 		}
 	}
+}
+
+func (it *Item) carriedBy(task *Item) { it.Task, it.Queued = task.ID, nil }
+
+func (it *Item) carried() Carried {
+	return Carried{it.ID, Revision{ID: it.Revision.ID, Change: it.Revision.Change}}
 }
 
 func (f *folder) fresh(repository string, seq uint64, at time.Time) Fresh {
@@ -892,6 +905,12 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	}
 	for _, b := range v.Back {
 		f.release(it, b.Item, Failed, b.Reason, at)
+	}
+	for _, a := range v.Along {
+		if story := f.state.Items[a.Item]; story != nil && a.Refused == "" {
+			it.Carries = append(slices.Clone(it.Carries), story.carried())
+			story.carriedBy(it)
+		}
 	}
 }
 
