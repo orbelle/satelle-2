@@ -227,6 +227,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err != nil {
 		return engine.Revision{}, err
 	}
+	defer f.steady(id)()
 	it, err := f.item(id)
 	if err != nil {
 		return engine.Revision{}, err

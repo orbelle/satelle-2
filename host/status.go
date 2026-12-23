@@ -266,15 +266,18 @@ func (f *Factory) lapsed(id string) (why string, err error) {
 	events, err := f.Log(id)
 	for _, e := range events {
 		switch e.Operation {
-		case engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted, engine.OpReworded:
+		case engine.OpMoved, engine.OpAdopted, engine.OpReworded:
 			why = ""
-		case engine.OpLapsed:
-			var a engine.Action
+		case engine.OpStarted, engine.OpFinished, engine.OpLapsed:
+			var a struct{ Gate, Reason string }
 			if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {
 				return "", err
 			}
 			if a.Gate == "" {
-				why = a.Reason
+				why = ""
+				if e.Operation == engine.OpLapsed {
+					why = a.Reason
+				}
 			}
 		}
 	}

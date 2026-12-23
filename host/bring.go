@@ -115,14 +115,18 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	if p, err = f.made(ctx, a.Item); err != nil {
 		return a, ctx.Err()
 	}
+	fresh := "refs/satelle/new/" + p.id
+	if alone == nil {
+		err = p.repository.latest(ctx, remote, fresh)
+	}
+	defer f.steady(p.id)()
 	if alone != nil {
 		return a, p.drop(ctx, p.remoteTip())
 	}
 	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
 		return a, err
 	}
-	fresh := "refs/satelle/new/" + p.id
-	if err := p.repository.latest(ctx, remote, fresh); err != nil {
+	if err != nil {
 		return a, fmt.Errorf("the newest commit of branch %s of repository %s is not known, and its remote %s is asked again: %w", p.repository.Branch, p.name, remote, err)
 	}
 	tip := p.commit(ctx, fresh)
@@ -156,6 +160,13 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	f.seen.Delete(p.id)
 	a.Revision = engine.Revision{ID: tip, Base: tip}
 	return a, p.restore(ctx)
+}
+
+func (f *Factory) steady(id string) (free func()) {
+	found, _ := f.turns.LoadOrStore(id, &turn{})
+	t := found.(*turn)
+	t.refs.Lock()
+	return t.refs.Unlock
 }
 
 func (r Repository) latest(ctx context.Context, remote, to string) error {
@@ -239,6 +250,7 @@ func (f *Factory) caughtUp(ctx context.Context, a engine.Action) error {
 	if err != nil || !p.hasCommits() {
 		return err
 	}
+	defer f.steady(p.id)()
 	head := p.commit(ctx, "HEAD")
 	if head == "" || head == a.Revision.ID || head != p.ref(ctx, p.remoteTip()) {
 		return nil
@@ -341,6 +353,7 @@ func (f *Factory) returns(ctx context.Context, p place, to engine.Revision) erro
 	t := found.(*turn)
 	t.work.Lock()
 	defer t.work.Unlock()
+	defer f.steady(p.id)()
 	f.seen.Delete(p.id)
 	if err := errors.Join(p.unlock(ctx), f.resets(ctx, p, to.ID)); err != nil {
 		return err

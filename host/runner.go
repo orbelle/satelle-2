@@ -85,10 +85,10 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	if err == nil && a.Gate == "" && h.at() == nil {
 		if a, err = c.f.renew(ctx, a); err != nil {
-			why := veil(err.Error())
 			if !h.goes(after) {
-				why = errHanded.Error()
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
 			}
+			why := veil(err.Error())
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 		}
 	}
@@ -137,6 +137,7 @@ func (f *Factory) working(id string) bool {
 type turn struct {
 	work     sync.RWMutex
 	files    sync.RWMutex
+	refs     sync.Mutex
 	mu       sync.Mutex
 	commands int
 }

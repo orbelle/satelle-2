@@ -2,7 +2,9 @@ package host
 
 import (
 	"context"
+	"errors"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -231,4 +233,97 @@ func TestAC5EveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
 		}
 		return engine.Report{Verdict: engine.Passed}, nil
 	}).Run(t.Context(), engine.Action{Item: "sto_2", Kind: engine.KindAgent, Visit: 2, Source: git(t, w.Root, "rev-parse", "HEAD")})
+}
+
+func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
+	real, err := exec.LookPath("git")
+	must(t, err)
+	bin, stage := t.TempDir(), t.TempDir()
+	path := os.Getenv("PATH")
+	for what, c := range map[string]struct {
+		reads string
+		steps int
+	}{
+		"the story moves":              {"\"$real\" \"$@\" | sed 1q\n\tpause\n\t\"$real\" \"$@\" | sed 1d", 1},
+		"the step takes the newest in": {"\"$real\" \"$@\"\n\tpause", 3},
+	} {
+		t.Run(what, func(t *testing.T) {
+			write(t, filepath.Join(bin, "git"), "#!/bin/sh\nreal='"+real+"'\nstage='"+stage+"'\npause() {\n\t: > $stage/read\n\twhile [ -e $stage/held ]; do sleep 0.02; done\n}\n"+
+				"case \"$*\" in\n*\" rev-parse HEAD refs/satelle/tip/sto_1 \"*) if mv $stage/hold $stage/held 2> /dev/null; then\n\t"+c.reads+"\n\texit\nfi ;;\nesac\nexec \"$real\" \"$@\"\n")
+			must(t, os.Chmod(filepath.Join(bin, "git"), 0o755))
+			t.Setenv("PATH", bin+":"+path)
+			must(t, errors.Join(os.RemoveAll(filepath.Join(stage, "read")), os.RemoveAll(filepath.Join(stage, "held"))))
+			w := newStepped(t, manySteps)
+			bare := w.upstream("origin", "main")
+			p := w.story("sto_1", "child")
+			for range c.steps {
+				w.does("sto_1", verdictOf(engine.Passed))
+			}
+			w.recorded("sto_1")
+			tip := lands(t, bare, "main", "landed")
+			looked := make(chan error, 1)
+			looks := func() {
+				write(t, filepath.Join(stage, "hold"), "")
+				go func() {
+					_, err := w.Revision(context.Background(), "sto_1")
+					looked <- err
+				}()
+				for end := time.Now().Add(time.Minute); !exists(filepath.Join(stage, "read")); time.Sleep(10 * time.Millisecond) {
+					if time.Now().After(end) {
+						t.Fatal("nobody looks")
+					}
+				}
+			}
+			a := w.begin("sto_1", w.me())
+			if c.steps == 1 {
+				looks()
+			}
+			worked := make(chan engine.Report, 1)
+			started := make(chan struct{})
+			go func() {
+				worked <- w.runner(func(ctx context.Context, given engine.Action) (engine.Report, error) {
+					if c.steps != 1 {
+						if _, err := p.git(ctx, "reset", "--quiet", "--hard", p.remoteTip()); err != nil {
+							return engine.Report{}, err
+						}
+						looks()
+					}
+					close(started)
+					return engine.Report{Verdict: engine.Passed}, nil
+				}).Run(t.Context(), a)
+			}()
+			var r engine.Report
+			if c.steps != 1 {
+				<-started
+			}
+			select {
+			case r = <-worked:
+				must(t, os.Remove(filepath.Join(stage, "held")))
+			case <-time.After(2 * time.Second):
+				must(t, os.Remove(filepath.Join(stage, "held")))
+				r = <-worked
+			}
+			must(t, <-looked)
+			if r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			if got := w.revision("sto_1"); got.ID != tip || got.Base != tip || len(got.Paths) != 0 {
+				t.Errorf("the story is at %s with base %s and %v, and not at %s", got.ID, got.Base, got.Paths, tip)
+			}
+		})
+	}
+}
+
+func TestAC4AHandoverWhileTheRemoteIsAskedIsNoSilenceOfIt(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, manySteps)
+	git(t, w.child, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))
+	w.story("sto_1", "child")
+	w.recorded("sto_1")
+	a := w.begin("sto_1", w.me())
+	w.share.handed = true
+	r := w.runner(verdictOf(engine.Passed)).Run(t.Context(), a)
+	if r.Verdict != engine.Cannot || r.Reason != errHanded.Error() || r.Lost != "" {
+		t.Errorf("%+v", r)
+	}
 }
