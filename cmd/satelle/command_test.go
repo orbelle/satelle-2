@@ -48,6 +48,13 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	if got := w.ok("check"); !strings.HasSuffix(got, w.factory+" can be applied") {
 		t.Errorf("check says %q", got)
 	}
+	w.edit("workflows/factory.toml", "[gates.vet]", "[principles.simple]\ntext = \"Keep it simple.\"\n\n[gates.vet]")
+	if got := w.ok("check"); got != "note: principle simple: no step or gate lists it\n"+w.factory+" can be applied" {
+		t.Errorf("with a principle that nothing lists check says %q", got)
+	}
+	w.edit("workflows/delivery.toml", "[steps.plan]", "[steps.plan]\nprinciples = [\"simpel\"]")
+	w.refused(`workflow delivery, step plan names principle "simpel", which does not exist`, "check")
+	w.edit("workflows/delivery.toml", "simpel", "simple")
 	w.edit("workflows/delivery.toml", `command = "pr"`, `command = "gone"`)
 	w.refused(`step pr names script "gone"`, "check")
 	w.refused(`step pr names script "gone"`, "check", w.factory)

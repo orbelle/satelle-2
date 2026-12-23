@@ -258,3 +258,54 @@ func TestAListedGateGivesTheLatestResultOfEachOfItsAgents(t *testing.T) {
 		}
 	}
 }
+
+func TestAnAgentIsGivenThePrinciplesOfItsStepOrGateAndNoOther(t *testing.T) {
+	const defined = "[principles.honest]\ntext = \"Say what is so.\"\n[principles.simple]\ntext = \"\"\"\nKeep it simple.\n\nLeave out the rest.\n\"\"\"\n[principles.whole]\ntext = \"Finish it.\"\n"
+	for _, c := range []struct{ name, defined, step, gate, planner, reviewer string }{
+		{"both list some", defined, "principles = [\"simple\", \"honest\"]\n", "principles = [\"whole\"]\n",
+			"# Principles\n\nKeep it simple.\n\nLeave out the rest.\n\nSay what is so.\n\n", "# Principles\n\nFinish it.\n\n"},
+		{"only the gate lists one", defined, "", "principles = [\"honest\"]\n", "", "# Principles\n\nSay what is so.\n\n"},
+		{"neither lists one", defined, "", "", "", ""},
+		{"none is defined", "", "", "", "", ""},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newTrial(t)
+			w.edit("workflows/delivery.toml", "[steps.plan]\n", "[steps.plan]\n"+c.step)
+			w.edit("workflows/factory.toml", "[gates.plan-review]\n", c.defined+"[gates.plan-review]\n"+c.gate)
+			git(t, w.Root, "commit", "--quiet", "--allow-empty", "-am", "Name the principles")
+			w.apply()
+			w.story("sto_1", "child")
+			passes := func(context.Context, engine.Action) (engine.Report, error) {
+				return engine.Report{Verdict: engine.Passed, Reason: "fine", Session: newUUID()}, nil
+			}
+			w.does("sto_1", passes)
+			told := func(at string) (got string, a engine.Action, session string) {
+				t.Helper()
+				a = w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+					a.Family = "gemini"
+					_, _, made, err := w.session(ctx, a)
+					must(t, err)
+					got, session = made.prompt, made.id
+					return passes(ctx, a)
+				})
+				if a.Step+"/"+a.Gate != at {
+					t.Fatalf("%s/%s is due and not %s", a.Step, a.Gate, at)
+				}
+				return got, a, session
+			}
+			got, a, _ := told("plan/")
+			want := "Say how the story will be built.\n\n" + c.planner + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
+				": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- attempt: 1\n- revision: " + a.Revision.ID + "\n"
+			if got != want {
+				t.Errorf("the agent of the step was told\n%s\nand not\n%s", got, want)
+			}
+			got, a, session := told("plan/plan-review")
+			want = "Judge whether the plan answers the story.\n\n" + c.reviewer + "# a story\n\na text\n\n# Evidence\n\n- step backlog, gate story-shape passed on revision " + a.Revision.ID +
+				": fine\n- step plan passed on revision " + a.Revision.ID + ": fine\n\n# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: plan-review\n- attempt: 1\n- revision: " + a.Revision.ID +
+				"\n- the change: " + filepath.Join(w.sessionDir(session), "change", "change.diff") + "\n"
+			if got != want {
+				t.Errorf("the reviewer of the gate was told\n%s\nand not\n%s", got, want)
+			}
+		})
+	}
+}

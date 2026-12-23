@@ -90,7 +90,7 @@ func TestAScriptAndAReviewReadTheFacts(t *testing.T) {
 	}
 }
 
-func prompted(facts []fact) string { return prompt("", engine.Item{}, nil, facts) }
+func prompted(facts []fact) string { return prompt("", nil, engine.Item{}, nil, facts) }
 
 func ordered(t *testing.T, flow string, bring func(m *member)) []string {
 	t.Helper()

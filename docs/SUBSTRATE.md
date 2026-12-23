@@ -5,7 +5,7 @@ A factory's substrate is the `.satelle` folder of its repository:
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that a started machine installs
-    .satelle/workflows/*.toml  the workflows, gates, queues and rules, in as many files as wanted
+    .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
 
@@ -280,8 +280,8 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 
 ## The workflow files
 
-A file with `name` describes one workflow. Gates, queues, groups and schedules can be in any file; `workflows`, `depends`
-and `waiting` are each written once.
+A file with `name` describes one workflow. Gates, principles, queues, groups and schedules can be in any file;
+`workflows`, `depends` and `waiting` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -301,6 +301,7 @@ and `waiting` are each written once.
 |---|---|
 | `steps.NAME.agent` | The agent that does the step. A step has at most one of agent, command and person. |
 | `steps.NAME.skill` | The skill the agent is given. |
+| `steps.NAME.principles` | The principles that the agent is given, by name. See "Principles". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
 | `steps.NAME.writes` | The files the agent may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
@@ -350,6 +351,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 |---|---|
 | `gates.NAME.command` | The script that judges. |
 | `gates.NAME.review` | The skill of a cold reader. |
+| `gates.NAME.principles` | The principles that the reader is given, by name. See "Principles". Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
@@ -367,6 +369,36 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.when.tag` | The same for a tag. |
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
+
+### Principles
+
+A principle is a text that is written once and given to the agents of the steps and gates that list it.
+
+| Key | What it says |
+|---|---|
+| `principles.NAME.text` | The text of the principle. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+
+```toml
+[principles.simple]
+text = "The simplest change that meets the story is the best one."
+
+[steps.code]
+agent = "coder"
+skill = "coder"
+principles = ["simple"]
+
+[gates.review]
+review = "code-review"
+agents = ["reviewer"]
+principles = ["simple"]
+```
+
+The agent of a step, or the reader of a gate, is given the texts that its own list names, in that order, under the
+heading Principles after its skill. It is given no other principle. Without a list there is no such heading.
+
+`satelle check` and `satelle apply` refuse a name that is not defined, a principle without a text, a name that is
+defined twice, and a list on a step without `agent` or a gate without `review`. They note a principle that no step or
+gate lists, and do not refuse it.
 
 ### Queues
 

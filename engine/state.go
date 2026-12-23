@@ -94,6 +94,18 @@ func (a Applied) set(version string) *Set {
 	return cmp.Or(a.Sets[version], &Set{})
 }
 
+func (a Applied) Principles(of Action) (texts []string) {
+	set := a.set(of.Version)
+	names := set.Workflows[of.Workflow].Steps[of.Step].Principles
+	if of.Gate != "" {
+		names = set.Gates[of.Gate].Principles
+	}
+	for _, name := range names {
+		texts = append(texts, set.Principles[name].Text)
+	}
+	return texts
+}
+
 func (a Applied) add(version string, set *Set, head Commit) {
 	if set != nil {
 		set.Commit = head
