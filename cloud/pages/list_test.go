@@ -107,13 +107,13 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
 	for _, query := range []string{"", "?open=sto_1"} {
-		if body := w.page(listed + query); titled(w.rowOf(body, "sto_1")) != "gate critic on attic (host 7)" || query != "" && !strings.Contains(words(body), "on attic (host 7) , since") {
+		if body := w.page(listed + query); titled(w.rowOf(body, "sto_1")) != "gate critic on attic" || query != "" && !strings.Contains(words(body), "on attic , since") {
 			t.Errorf("AC1: %q does not show the name of the host: %s", query, words(body))
 		}
 	}
 	tag := w.get(listed).Header().Get("ETag")
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "cellar"}}
-	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || titled(w.rowOf(again.Body.String(), "sto_1")) != "gate critic on cellar (host 7)" {
+	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || titled(w.rowOf(again.Body.String(), "sto_1")) != "gate critic on cellar" {
 		t.Errorf("AC1: after the host has a new name the list answers %d", again.Code)
 	}
 	w.finish(critic, engine.Passed, "", machine)
@@ -437,7 +437,7 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 func TestStoriesTasksAndQueuesAreToldApartAC4(t *testing.T) {
 	w := filled(t)
 	w.shows(listed, "Stories 5", "Tasks 0", "Queues 1")
-	w.shows(listed+"?show=queues", "monday queue monday holds 1", "Ballad")
+	w.shows(listed+"?show=queues&open=queue-monday", "monday queue monday holds 1", "Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows(listed, "Stories 5", "Tasks 1", "Queues 1")
 	if got := ids(w.page(listed)); slices.Contains(got, "tsk_1") || len(got) != 5 {

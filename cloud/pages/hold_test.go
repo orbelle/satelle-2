@@ -1,0 +1,129 @@
+package pages_test
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+var keeper = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"patron", engine.Orchestrator}}
+
+func threefold(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	set, err := engine.Load("testdata/factory")
+	w.must(err)
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+	set.Workflows["essay"].Steps["limbo"] = engine.Step{Park: true, For: engine.ForOrchestrator}
+	monday := set.Queues["monday"]
+	monday.Start = "orchestrator"
+	set.Queues["monday"] = monday
+	_, err = w.book.Apply(set, patron)
+	w.must(err)
+	return w
+}
+
+func (w *world) toLimbo(id string) {
+	w.t.Helper()
+	w.toInking(id)
+	w.finish(w.start(id), engine.Failed, "the ink ran dry", machine)
+	w.must(w.book.Do(w.next(id), machine, ""))
+}
+
+func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.T) {
+	t.Parallel()
+	const home, needs = "/f/fac_1/", "/f/fac_1/needs"
+	w := threefold(t)
+	w.shows(home, "Nothing needs a person.", "For the orchestrator 0", "Nothing waits for the orchestrator.", "On hold 0", "Nothing is on hold.")
+	w.hides(needs, "For the orchestrator", "On hold")
+	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
+		w.create(id, engine.Created{Title: title})
+	}
+	w.toLimbo("sto_2")
+	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
+	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
+	w.must(w.book.Do(w.next("sto_4"), machine, ""))
+	w.shows(home, "Nothing needs a person.")
+	w.shows(needs, "Nothing needs a person.")
+	w.toPatron("sto_1")
+
+	w.shows(home, "What needs a person: 1",
+		"Needs a person 1 Story or queue ID Step What Since Ode sto_1 inking gate patron asks patron",
+		"For the orchestrator 2 Story or queue ID Step What Since Elegy sto_2 limbo set aside from inking: the ink ran dry",
+		"monday queue monday holds 1 and waits to be started by orchestrator",
+		"On hold 1 Story or queue ID Step What Since Haiku sto_3 idea on hold until it is taken off: no paper")
+	w.shows("/f/", "Scriptorium needs you: 1")
+	w.shows(needs, "Ode inking gate patron asks patron",
+		"For the orchestrator 2 Elegy limbo set aside from inking: the ink ran dry, since", "monday queue monday holds 1", "Start monday Ballad",
+		"On hold 1 Haiku idea on hold until it is taken off: no paper, since")
+	w.same("AC2: ann", w.offers(needs, "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
+	w.hides("/f/fac_1/stories/sto_3", "You may move it")
+	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
+	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 2 {
+		t.Errorf("AC2: the list does not mark what is parked and what is on hold:\n%s", page)
+	}
+
+	w.post(w.form(needs, "Move to inking"), "reason", "there is ink")
+	w.shows(needs, "ann asked: move to inking waits")
+}
+
+func TestAC2AnAIClientReadsThreeLists(t *testing.T) {
+	t.Parallel()
+	w := threefold(t)
+	for i := range 64 {
+		id := fmt.Sprintf("sto_%d", i)
+		w.create(id, engine.Created{Title: nasty(20)})
+		if i%2 == 0 {
+			w.toLimbo(id)
+		} else {
+			w.must(w.book.Pause(id, "", time.Time{}, nasty(30), keeper))
+		}
+	}
+	p, ctx := w.answers(), t.Context()
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+	if o.Person.Total != 0 || o.Orchestrator.Total != 32 || o.OnHold.Total != 32 || o.Waits.Total != 0 {
+		t.Errorf("AC2: %+v", o)
+	}
+	if l := o.OnHold.Items[0]; l.Since.IsZero() || !strings.HasPrefix(l.What, "on hold until it is taken off: ") {
+		t.Errorf("AC4: %+v", l)
+	}
+	w.rests(pages.Answer{Data: o}, map[string]string{})
+	id := func(l pages.LineAnswer) string { return l.Story }
+	link := func(l pages.LineAnswer) string { return "stories/" + l.Story + `"` }
+	walk(w, "what is for the orchestrator", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, page, 1, 1, 1))
+		return o.Orchestrator, at
+	})
+	walk(w, "what is on hold", id, link, func(page int) (pages.List[pages.LineAnswer], string) {
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, page, 1, 1))
+		return o.OnHold, at
+	})
+}
+
+func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
+	t.Parallel()
+	w := threefold(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.create("sto_3", engine.Created{Title: "Haiku"})
+	until := time.Now().Add(48 * time.Hour).UTC()
+	w.must(w.book.Pause("sto_1", "sto_3", time.Time{}, "the same ink", keeper))
+	w.must(w.book.Pause("sto_2", "", until, "the shop is closed", keeper))
+	day := time.Now().UTC().Format("2006-01-02")
+	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs"} {
+		w.shows(path, "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
+		if page := w.page(path); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 2 {
+			t.Errorf("AC4: %s does not say since when both are on hold:\n%s", path, page)
+		}
+	}
+	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
+	w.must(w.book.Do(w.next("sto_1"), machine, ""))
+	w.hides("/f/fac_1/", "the same ink")
+}

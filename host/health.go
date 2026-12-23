@@ -58,7 +58,7 @@ func (f *Factory) wanted(name string, a Agent, kept cloud.Agent, now time.Time) 
 }
 
 func resultOf(name string, a Agent, r engine.Report, now time.Time) cloud.Agent {
-	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, State: cloud.Failing, Reason: short(r.Reason), Checked: now}
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Effort: a.Effort, State: cloud.Failing, Reason: short(r.Reason), Checked: now}
 	switch {
 	case r.Limit != nil:
 		n.State, n.Until = cloud.AtLimit, r.Limit.Until
@@ -89,6 +89,9 @@ func (f *Factory) heard(name string, a Agent, r engine.Report) error {
 
 func (f *Factory) worked(name string, a Agent, r engine.Report) {
 	if r.Verdict == engine.Cannot && r.Limit == nil {
+		if f.distrusted(a.Program) {
+			f.heard(name, a, r)
+		}
 		return
 	}
 	r.Verdict = engine.Passed
@@ -105,9 +108,13 @@ func (a Agent) interval(state string) time.Duration {
 	return agentGood
 }
 
+func (a Agent) counts(kept cloud.Agent) bool {
+	return kept.Program == a.Program && kept.Model == a.Model && (kept.Effort == a.Effort || kept.State == cloud.AtLimit)
+}
+
 func stateOf(name string, a Agent, kept cloud.Agent, limit engine.Limit, now time.Time) cloud.Agent {
-	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Fallback: a.Fallback, State: cloud.Unchecked}
-	if kept.Program == a.Program && kept.Model == a.Model {
+	n := cloud.Agent{Name: name, Program: a.Program, Model: a.Model, Effort: a.Effort, Change: a.instead(), Fallback: a.Fallback, State: cloud.Unchecked}
+	if a.counts(kept) {
 		n.Checked = kept.Checked
 		fresh := kept.Until
 		if kept.State != cloud.AtLimit {
@@ -158,7 +165,7 @@ func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
 	for {
-		if err := w.look(ctx); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
+		if err := w.look(ctx); err != nil && ctx.Err() == nil {
 			tell("the agents cannot be checked: " + err.Error())
 		}
 		select {
@@ -182,6 +189,9 @@ func (w *watch) look(ctx context.Context) error {
 	source, err := w.f.source()
 	if err != nil {
 		return err
+	}
+	if w.f.lacksAt(ctx, source) != nil {
+		return nil
 	}
 	c, err := w.f.configAt(ctx, source)
 	if err != nil {
@@ -219,6 +229,9 @@ func (w *watch) look(ctx context.Context) error {
 
 func (f *Factory) question(ctx context.Context, name string, a Agent, c Config) (engine.Report, error) {
 	s := session{id: newUUID(), dir: f.Root, config: c, prompt: question}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		s.trusted = append(s.trusted, c.Repositories[name].Path)
+	}
 	defer os.RemoveAll(f.sessionDir(s.id))
 	began := time.Now()
 	r := f.ask(ctx, a, s, nil)

@@ -11,6 +11,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"sync"
 	"syscall"
 	"time"
@@ -65,9 +66,13 @@ func (l *lines) end() {
 func (f *Factory) sessionDir(id string) string { return f.runtime("sessions", id) }
 
 func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string) engine.Report {
-	r := engine.Report{Verdict: engine.Cannot, Session: s.id, Family: agent.Family, Model: agent.Model}
+	if c := handOf(ctx).at(); c != nil {
+		agent.Effort = c.agent.Effort
+	}
+	r := engine.Report{Verdict: engine.Cannot, Session: s.id, Family: agent.Family, Model: agent.Model, Effort: agent.Effort}
 	a, err := f.run(ctx, agent, s, env)
 	r.Session = cmp.Or(a.session, s.id)
+	r.Ran = veil(a.ran)
 	switch {
 	case err != nil:
 		r.Reason = err.Error()
@@ -76,6 +81,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
+		r.Answer, r.Because = a.word, a.because
 	}
 	if a.limited && a.verdict == "" {
 		now := time.Now()
@@ -85,10 +91,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		}
 		r.Limit = &engine.Limit{Account: engine.Account{Program: agent.Program, Model: agent.Model}, Until: a.until, Named: named}
 	}
-	if a.refused == "" || r.Verdict == engine.Passed {
+	r.Refused = a.refused
+	if len(a.refused) == 0 || r.Verdict == engine.Passed {
 		return r
 	}
-	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused)
+	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused[len(a.refused)-1])
 	if r.Verdict == engine.Cannot {
 		r.Reason = fmt.Sprintf("%s (%s)", refusal, r.Reason)
 	} else {
@@ -101,30 +108,41 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	use := adapters[agent.Program]
 	program, err := exec.LookPath(agent.Program)
 	if err != nil {
-		return nil, fmt.Errorf("%s is not installed on this machine", agent.Program)
+		fault := fmt.Errorf("%s is not installed on this machine", agent.Program)
+		if why := f.begun.Tools[agent.Program]; why != "" {
+			fault = fmt.Errorf("%w: %s", fault, why)
+		}
+		return nil, fault
+	}
+	if err := f.trusts(agent.Program, append(slices.Clone(s.trusted), s.dir)...); err != nil {
+		return nil, err
+	}
+	around, err := f.around(ctx, s.config, agent)
+	if err != nil {
+		return nil, err
 	}
 	h := handOf(ctx)
 	if !h.goes(beingStarted) {
 		return nil, errHanded
 	}
 	dir := f.sessionDir(s.id)
-	s.model = agent.Model
+	s.model, s.effort = agent.Model, agent.asks()
 	if use.inWords {
-		s.prompt += verdictInWords
+		s.prompt += s.inWords()
 	}
 	s.prompt = veil(s.prompt)
 	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return nil, err
 	}
-	file, through, err := f.registered(ofAgent)
+	file, through, err := f.registered(ofAgent, s.item)
 	if err != nil {
 		return nil, err
 	}
 	argv := append(append(through, program), use.args(s)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
-	cmd.Env = append(withoutMarkers(append(s.config.environ(agent.SignIn...), env...)), "SATELLE_SESSION="+s.id)
+	cmd.Env = append(without(withoutMarkers(append(around, env...)), use.outranks), "SATELLE_SESSION="+s.id)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if use.stdin != nil {
 		given := filepath.Join(dir, "stdin")
@@ -171,6 +189,35 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	return c, nil
 }
 
+func (f *Factory) trusts(program string, dirs ...string) error {
+	record := adapters[program].records
+	if !f.role.started || record == nil {
+		return nil
+	}
+	f.trusting.Lock()
+	defer f.trusting.Unlock()
+	if kept := f.untrusted[program]; kept != "" {
+		dirs = append([]string{kept}, dirs...)
+	}
+	for _, dir := range dirs {
+		if err := record(dir); err != nil {
+			if f.untrusted == nil {
+				f.untrusted = map[string]string{}
+			}
+			f.untrusted[program] = dir
+			return fmt.Errorf("the folder %s cannot be recorded as trusted: %w", dir, err)
+		}
+	}
+	delete(f.untrusted, program)
+	return nil
+}
+
+func (f *Factory) distrusted(program string) bool {
+	f.trusting.Lock()
+	defer f.trusting.Unlock()
+	return f.untrusted[program] != ""
+}
+
 func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string) (answer, error) {
 	c := handOf(ctx).at()
 	if c == nil {
@@ -184,22 +231,26 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	}
 	_, err := c.outcome()
 	a := c.answer
-	reach := func(said string) {
+	reach := func(said string) string {
 		until, reached := adapters[agent.Program].limit(said, time.Now())
 		a.limited = reached
 		if a.until.IsZero() {
 			a.until = until
 		}
+		if reached {
+			return said
+		}
+		return agent.unlevelled(said)
 	}
 	switch {
 	case c.late || errors.Is(ctx.Err(), context.DeadlineExceeded):
 		return a, fmt.Errorf("%s was stopped: the limit of %s for one session ran out", agent.Program, agent.Limit)
 	case a.fault != "":
-		reach(a.fault)
-		return a, fmt.Errorf("%s: %s", agent.Program, a.fault)
+		said := reach(a.fault)
+		return a, fmt.Errorf("%s: %s", agent.Program, said)
 	case err != nil:
-		reach(c.last)
-		return a, fmt.Errorf("%s ended with %v: %s", agent.Program, err, c.last)
+		said := reach(c.last)
+		return a, fmt.Errorf("%s ended with %v: %s", agent.Program, err, said)
 	}
 	return a, nil
 }

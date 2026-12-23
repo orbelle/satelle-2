@@ -1,0 +1,117 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	OpRefused = "host.refused"
+	atATime   = 20
+)
+
+type refusedAct struct {
+	ID     string `json:",omitempty"`
+	By     string
+	Kind   string `json:",omitempty"`
+	Act    string
+	Item   string `json:",omitempty"`
+	Reason string
+}
+
+func (f *Factory) May(ctx context.Context, by Caller, act string) error {
+	err := MayAct(by, act)
+	if err != nil && by.Inside != "" && slices.Contains([]string{"trial", "adopt", "move", "apply"}, act) {
+		return f.Refused(ctx, by, act, err)
+	}
+	return err
+}
+
+func (f *Factory) UnknownKey(ctx context.Context, by Caller, act string, err error) error {
+	var key engine.UnknownKey
+	if !errors.As(err, &key) {
+		return err
+	}
+	return f.Refused(ctx, by, act, err)
+}
+
+func (f *Factory) Refused(ctx context.Context, by Caller, act string, cause error) error {
+	if _, err := f.source(); err != nil {
+		return cause
+	}
+	r := refusedAct{newUUID(), by.Name, by.Kind, act, by.Item, short(cause.Error())}
+	if f.MayChange(ctx, act) == nil {
+		return errors.Join(cause, f.noteRefused(r, ""))
+	}
+	err := os.MkdirAll(f.runtime("refused"), 0o700)
+	if err == nil {
+		var data []byte
+		if data, err = json.Marshal(r); err == nil {
+			err = writeSynced(f.runtime("refused", r.ID+".json"), data)
+		}
+	}
+	return errors.Join(cause, err)
+}
+
+func (f *Factory) noteRefused(r refusedAct, place string) error {
+	if _, err := f.item(r.Item); err != nil {
+		r.Item = ""
+	}
+	by := engine.Actor{Name: r.By, Kind: r.Kind, Act: r.ID, Place: place}
+	if place != "" && r.Kind == ledger.KindPerson {
+		by.Name, by.Kind = satelle.Name, satelle.Kind
+	}
+	err := f.Book.Note(OpRefused, r.Item, refusedAct{By: r.By, Act: r.Act, Reason: veil(r.Reason)}, by)
+	if errors.Is(err, engine.ErrDone) {
+		return nil
+	}
+	return err
+}
+
+func (f *Factory) refusals() (found []refusedAct) {
+	files, _ := filepath.Glob(f.runtime("refused", "*.json"))
+	for _, file := range files {
+		if f.Book.Did(strings.TrimSuffix(filepath.Base(file), ".json")) {
+			os.Remove(file)
+			continue
+		}
+		var r refusedAct
+		if data, err := os.ReadFile(file); err == nil && json.Unmarshal(data, &r) == nil && len(found) < atATime {
+			found = append(found, r)
+		}
+	}
+	return found
+}
+
+func (f *Factory) noteRefusals(hosts []cloud.Host) error {
+	for _, h := range hosts {
+		var said struct {
+			Refused []refusedAct `json:"refused"`
+		}
+		if json.Unmarshal(h.Offer, &said) != nil {
+			continue
+		}
+		if h.This {
+			said.Refused = f.refusals()
+		}
+		for _, r := range said.Refused {
+			if r.ID == "" || f.Book.Did(r.ID) {
+				continue
+			}
+			var refused engine.Refusal
+			if err := f.noteRefused(r, cloud.NameOf(hosts, h.ID)); err != nil && !errors.As(err, &refused) {
+				return err
+			}
+		}
+	}
+	return nil
+}

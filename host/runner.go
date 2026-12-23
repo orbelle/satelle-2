@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -36,17 +37,33 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	count(a.Item, 1)
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
-	let := t.work.RUnlock
 	if a.Kind == engine.KindAgent {
-		let = t.work.Unlock
 		t.work.Lock()
 	} else {
 		t.work.RLock()
+		t.files.RLock()
 	}
 	return func() {
-		let()
+		if a.Kind == engine.KindAgent {
+			t.work.Unlock()
+		} else {
+			t.files.RUnlock()
+			t.work.RUnlock()
+		}
 		count(a.Item, -1)
 	}
+}
+
+func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
+	if a.Kind != engine.KindAgent {
+		found, _ := f.turns.LoadOrStore(a.Item, &turn{})
+		t := found.(*turn)
+		t.files.RUnlock()
+		defer t.files.RLock()
+		t.files.Lock()
+		defer t.files.Unlock()
+	}
+	return f.newest(ctx, a)
 }
 
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
@@ -66,6 +83,15 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
+	if err == nil && a.Gate == "" && h.at() == nil {
+		if a, err = c.f.renew(ctx, a); err != nil {
+			if !h.goes(after) {
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+			}
+			why := veil(err.Error())
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
 	var r engine.Report
 	if err == nil {
 		r, err = c.do(ctx, a)
@@ -73,13 +99,16 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if !h.goes(after) {
 		return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
 	}
+	if err == nil && a.Gate == "" {
+		err = c.f.caughtUp(ctx, a)
+	}
 	if err != nil {
-		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Barred: r.Barred}
+		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
 	}
 	if r.Verdict == engine.Cannot && a.Agent != "" {
-		c.f.able.forget(agentOf(a.Agent))
+		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
 	}
-	r.Reason = veil(r.Reason)
+	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
@@ -107,6 +136,8 @@ func (f *Factory) working(id string) bool {
 
 type turn struct {
 	work     sync.RWMutex
+	files    sync.RWMutex
+	refs     sync.Mutex
 	mu       sync.Mutex
 	commands int
 }
@@ -144,6 +175,9 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 	if s.place, err = f.made(ctx, a.Item); err != nil {
 		return s, err
 	}
+	if err = f.hold(ctx, a.Source); err != nil {
+		return s, err
+	}
 	if s.substrate, err = f.substrate(ctx, a.Source); err != nil {
 		return s, err
 	}
@@ -177,7 +211,12 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
 	}
 	if s.hasCommits() {
-		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch, "SATELLE_BRANCH="+s.branch())
+		base := s.base()
+		if a.Gate == "" {
+			base = s.onto(ctx)
+		}
+		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch,
+			"SATELLE_BASE_COMMIT="+s.commit(ctx, base), "SATELLE_BRANCH="+s.branch())
 	}
 	return s, nil
 }
@@ -224,7 +263,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if a.Gate != "" {
 		kind = ofGate
 	}
-	file, through, err := f.registered(kind)
+	file, through, err := f.registered(kind, a.Item)
 	if err != nil {
 		return nil, nil, false, err
 	}
@@ -276,8 +315,11 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	return engine.Commands{Hide: veil}.Read(a, c.scratch, code, err), nil
 }
 
-func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
-	source, err := f.source()
+func (f *Factory) agent(ctx context.Context, item, name string) (Agent, error) {
+	source, err := f.sourceOf(item)
+	if err == nil {
+		err = f.hold(ctx, source)
+	}
 	if err != nil {
 		return Agent{}, err
 	}
@@ -287,14 +329,14 @@ func (f *Factory) agent(ctx context.Context, name string) (Agent, error) {
 	}
 	agent, ok := agents[name]
 	if !ok {
-		return agent, fmt.Errorf("the applied %s holds no agent %s", agentsFile, name)
+		return agent, fmt.Errorf("%s of commit %.12s holds no agent %s", agentsFile, source, name)
 	}
 	return agent, nil
 }
 
 func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, error) {
-	agent, err := f.agent(ctx, a.Agent)
-	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model}
+	agent, err := f.agent(ctx, a.Item, a.Agent)
+	who := engine.Author{Session: newUUID(), Family: agent.Family, Agent: a.Agent, Model: agent.Model, Effort: agent.Effort}
 	if err != nil {
 		return who, err
 	}
@@ -306,7 +348,7 @@ func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, e
 	if agent.Fallback == "" {
 		return who, engine.Waits(why)
 	}
-	other, err := f.agent(ctx, agent.Fallback)
+	other, err := f.agent(ctx, a.Item, agent.Fallback)
 	if err != nil {
 		return who, err
 	}
@@ -316,7 +358,7 @@ func (f *Factory) author(ctx context.Context, a engine.Action) (engine.Author, e
 	if also, reached := f.limit(agent.Fallback, other); reached {
 		return who, engine.Waits(fmt.Sprintf("%s, and its fallback %s until %s", why, agent.Fallback, also.Until.Local().Format(time.RFC3339)))
 	}
-	who.Agent, who.Model, who.Family = agent.Fallback, other.Model, other.Family
+	who.Agent, who.Model, who.Effort, who.Family = agent.Fallback, other.Model, other.Effort, other.Family
 	who.For, who.Reason = a.Agent, why+": "+limit.Reason
 	return who, nil
 }
@@ -328,12 +370,12 @@ func (f *Factory) limit(name string, agent Agent) (limit engine.Limit, reached b
 }
 
 func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {
-	made := session{id: cmp.Or(a.Session, newUUID())}
+	made := session{id: cmp.Or(a.Session, newUUID()), item: a.Item}
 	s, err := f.setting(ctx, a)
 	if err != nil {
 		return s, Agent{}, made, err
 	}
-	agent, err := f.agent(ctx, a.Agent)
+	agent, err := f.agent(ctx, a.Item, a.Agent)
 	if err != nil {
 		return s, agent, made, err
 	}
@@ -362,6 +404,15 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	for _, c := range a.Carries {
 		carries = append(carries, c.Item+" at "+c.Revision.ID)
 	}
+	paths := s.item.Revision.Paths
+	if a.Look != nil {
+		paths = nil
+		made.answers = slices.Sorted(maps.Keys(a.Look.To))
+	}
+	if a.Backlog != nil {
+		paths = nil
+		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}
+	}
 	facts := []fact{
 		{"item", a.Item},
 		{"category", s.item.Category},
@@ -371,14 +422,35 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"gate", a.Gate},
 		{"attempt", strconv.Itoa(a.Attempt)},
 		{"revision", a.Revision.ID},
-		{"changed files", strings.Join(s.item.Revision.Paths, ", ")},
+		{"changed files", strings.Join(paths, ", ")},
 		{"files that may be written", strings.Join(a.Writes, ", ")},
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
-			fact{"reason for the move", strings.ReplaceAll(strings.TrimSpace(veil(r.Reason)), "\n", "\n  ")})
+			fact{"reason for the move", indented(r.Reason)})
+		var others []fact
+		f.Book.View(func(_ engine.Applied, state engine.State) { others, err = named(r.Reason, state, events) })
+		if err != nil {
+			return s, agent, made, err
+		}
+		facts = append(facts, others...)
+	}
+	if a.Look != nil {
+		f.Book.View(func(applied engine.Applied, state engine.State) {
+			facts = append(facts, looked(a, applied.Sets[a.Version].Workflows[a.Workflow], state)...)
+		})
+	}
+	if a.Backlog != nil {
+		f.Book.View(func(applied engine.Applied, state engine.State) {
+			facts = append(facts, room(*a.Backlog, applied.Sets[a.Version].Gates[a.Gate].Room, state)...)
+		})
+	}
+	if s.hasCommits() {
+		if made.git, err = s.shared(ctx); err != nil {
+			return s, agent, made, err
+		}
 	}
 	if a.Kind == engine.KindCold {
 		if facts, err = f.clean(ctx, a, s, &made, facts); err != nil {
@@ -391,10 +463,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 
 func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *session, facts []fact) ([]fact, error) {
 	made.dir = filepath.Join(f.sessionDir(made.id), "checkout")
-	if err := s.export(ctx, a.Revision.ID, made.dir); err != nil {
+	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err
 	}
-	if !s.hasCommits() {
+	if !s.hasCommits() || a.Look != nil || a.Backlog != nil {
 		return facts, nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)
@@ -429,7 +501,9 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 		return engine.Report{}, errHanded
 	}
 	os.RemoveAll(filepath.Join(f.sessionDir(made.id), "checkout"))
-	f.worked(a.Agent, agent, r)
+	if f.trialOf(a.Item) == "" {
+		f.worked(a.Agent, agent, r)
+	}
 	return r, nil
 }
 
@@ -463,19 +537,28 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if !handOf(ctx).goes(after) {
 		return engine.Report{}, errHanded
 	}
-	f.worked(a.Agent, agent, r)
-	outside, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
+	if f.trialOf(a.Item) == "" {
+		f.worked(a.Agent, agent, r)
+	}
+	outside, clashed, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)
 	}
-	if len(outside) != 0 {
+	undone := ""
+	if len(clashed) != 0 {
+		slices.Sort(clashed)
+		undone = "what came from the target branch conflicts in files that the step may not write: " + strings.Join(clashed, ", ") +
+			"; the branch is back at the revision the step started on, and what was written in the step is gone"
+	} else if len(outside) != 0 {
 		slices.Sort(outside)
-		wrote := "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
+		undone = "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
+	}
+	if undone != "" {
 		if r.Verdict == engine.Passed {
 			r.Verdict = engine.Failed
-			r.Reason = wrote
+			r.Reason = undone
 		} else {
-			r.Reason += "; " + wrote
+			r.Reason += "; " + undone
 		}
 	}
 	return r, nil

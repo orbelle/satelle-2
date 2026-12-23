@@ -51,7 +51,7 @@ func TestWaitingLimitIsSetByTheFactoryAC1(t *testing.T) {
 	w := newWorld(t, set)
 	w.create("sto_1", Created{})
 	w.create("art_1", Created{Workflow: "article"})
-	w.refused(w.book.Create("sto_3", Created{}, owner), "waiting at the first step: 2, limit: 2, finished in the last 168h0m0s: 0")
+	w.refused(w.book.Create("sto_3", Created{}, owner), "waiting to start: 2, limit: 2, finished in the last 168h0m0s: 0")
 	if i := w.intake(); i.Waiting != 2 || i.Limit != 2 {
 		t.Fatalf("%+v", i)
 	}
@@ -158,7 +158,7 @@ func TestWaitingLastPlaceIsNotTakenByTwoHostsAC3(t *testing.T) {
 	w := newWorld(t, limited(t, "min = 1", "max = 1", `last = "1d"`, `window = "1d"`))
 	book, err := Open(&overtaken{w.store, func() { w.create("sto_1", Created{}) }}, "host-2", w.now)
 	w.must(err)
-	w.refused(book.Create("sto_2", Created{}, owner), "waiting at the first step: 1, limit: 1")
+	w.refused(book.Create("sto_2", Created{}, owner), "waiting to start: 1, limit: 1")
 	if _, state := w.fold(); !slices.Equal(state.Order, []string{"sto_1"}) {
 		t.Fatalf("%v", state.Order)
 	}
@@ -173,8 +173,8 @@ func TestWaitingLimitLetsANamedCategoryOrTagInAndTheLedgerSaysSoAC4(t *testing.T
 	w.refused(w.book.Create("sto_4", Created{Category: "feature", Tags: []string{"small"}}, owner), "limit: 1")
 	for id, want := range map[string]string{
 		"sto_1": "",
-		"sto_2": "let in above the limit, category = bug; waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0",
-		"sto_3": "it is asked for; let in above the limit, tag = urgent; waiting at the first step: 2, limit: 1, finished in the last 24h0m0s: 0",
+		"sto_2": "let in above the limit, category = bug; waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0",
+		"sto_3": "it is asked for; let in above the limit, tag = urgent; waiting to start: 2, limit: 1, finished in the last 24h0m0s: 0",
 	} {
 		if got := w.reason(id); got != want {
 			t.Errorf("%s: the ledger says %q, want %q", id, got, want)
@@ -209,6 +209,25 @@ func TestWaitingLimitNeverRefusesAStoryThatIsThereAC5(t *testing.T) {
 		t.Fatalf("%+v\n%+v", one, two)
 	}
 	if i := w.intake(); i.Waiting != 2 {
+		t.Fatalf("%+v", i)
+	}
+}
+
+func TestAC7TrialsAreNotCountedAsWaitingOrFinished(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allows(limited(t, "min = 1", "max = 9", `last = "4d"`, `window = "2d"`), "aaa", "backlog"))
+	w.create("sto_1", Created{})
+	w.try("sto_2", onTrial(t, "bbb"), Created{})
+	if i := w.intake(); i.Waiting != 1 {
+		t.Fatalf("%+v", i)
+	}
+	w.refused(w.book.Create("sto_3", Created{}, owner), "no new story is taken")
+	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
+	w.settle()
+	if it := w.item("sto_2"); !it.Ended || it.Trial.Result != Passed {
+		t.Fatalf("%+v", it)
+	}
+	if i := w.intake(); i.Waiting != 0 || i.Finished != 0 {
 		t.Fatalf("%+v", i)
 	}
 }

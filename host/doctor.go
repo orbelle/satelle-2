@@ -30,6 +30,8 @@ type doctor struct {
 	findings []Finding
 	limits   map[engine.Account]engine.Limit
 	kept     map[string]cloud.Agent
+	rule     *engine.Applies
+	brought  engine.Brought
 }
 
 func (d *doctor) found(what string, err error, fix string) bool {
@@ -44,6 +46,7 @@ func (d *doctor) found(what string, err error, fix string) bool {
 
 func Doctor(ctx context.Context, root, version string, released bool) []Finding {
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
+	d.f.begun, d.f.role.started, _ = d.f.started()
 	d.findings = LookAtService(ctx, root).Parts
 	if released {
 		d.release(ctx, version)
@@ -64,6 +67,7 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 		source = head
 	} else {
 		d.applied(ctx, source, head)
+		d.brings()
 	}
 	d.substrate(ctx, source)
 	return d.findings
@@ -138,7 +142,9 @@ func (d *doctor) ledger() string {
 		return ""
 	}
 	d.limits = state.Limits
-	return applied.Sets[applied.Current].Source
+	set := applied.Sets[applied.Current]
+	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
+	return set.Source
 }
 
 func recorded(path string) (events []ledger.Event, applied engine.Applied, state engine.State, err error) {
@@ -163,10 +169,28 @@ func (d *doctor) applied(ctx context.Context, source, head string) {
 		return
 	}
 	changed, err := d.f.tree().differs(ctx, source, head)
+	fix := "satelle apply"
+	if d.rule != nil {
+		changed = changed && d.f.newer(ctx, source) != ""
+		fix = d.story()
+	}
 	if err == nil && changed {
 		err = errors.New("the committed " + folder + " differs from what is applied")
 	}
-	d.found("applied", err, "satelle apply")
+	d.found("applied", err, fix)
+}
+
+func (d *doctor) story() string {
+	return "satelle story new FILE, with a story that workflow " + d.rule.Workflow + " takes and that changes " + folder
+}
+
+func (d *doctor) brings() {
+	if d.brought.As != "" || d.brought.Item == "" {
+		d.findings = append(d.findings, Finding{What: "applied commit", Works: true, Note: veil(d.brought.String())})
+	}
+	if d.rule == nil {
+		d.findings = append(d.findings, Finding{What: "apply", Works: true, Note: engine.NoneApplies})
+	}
 }
 
 func (d *doctor) substrate(ctx context.Context, commit string) {
@@ -176,8 +200,12 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		return
 	}
 	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch}
+	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun}
+	f.role.started = d.f.role.started
 	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
+	if d.rule != nil {
+		edit = d.story() + "; or, when that workflow cannot run, " + edit + " --repair REASON"
+	}
 	c, err := f.configAt(ctx, commit)
 	if !d.found(configFile, err, edit) {
 		return
@@ -194,6 +222,11 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		if r.limit != 0 {
 			_, err := pressed(r.name)
 			d.found("pressure of "+r.name, err, edit)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(agents)) {
+		if change := agents[name].instead(); change != "" {
+			d.findings = append(d.findings, Finding{What: "level of agent " + name, Works: true, Note: "in " + agentsFile + " write " + change})
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {

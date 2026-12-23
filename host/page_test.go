@@ -15,8 +15,9 @@ import (
 func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var agents struct{ Agents map[string]Agent }
-	names := append(testutil.Keys(Config{}), testutil.Keys(agents)...)
-	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in"} {
+	var tools struct{ Tools map[string]Tool }
+	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(agents), testutil.Keys(tools))
+	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -33,6 +34,9 @@ func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 			}
 			names = append(names, m[1])
 		}
+	}
+	for _, m := range regexp.MustCompile(`"(SATELLE[A-Z_]*)=`).FindAllStringSubmatch(read(t, ".", "remotes.go"), -1) {
+		names = append(names, m[1])
 	}
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
@@ -107,4 +111,82 @@ esac
 	must(t, os.Remove(filepath.Join(stage, "down")))
 	write(t, filepath.Join(stage, "open"), "")
 	run("pr-answer", 1, "the pull request is not open")
+}
+
+func TestAC8TheExampleOfAStoryThatAppliesWorksAsThePageSays(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n## Only a story applies the substrate\n")
+	section, _, _ = strings.Cut(section, "\n## ")
+	blocks := regexp.MustCompile("(?s)```[a-z]+\n(.*?)```").FindAllStringSubmatch(section, -1)
+	if len(blocks) != 5 {
+		t.Fatalf("the example has %d parts", len(blocks))
+	}
+	root := t.TempDir()
+	at := func(name string) string { return filepath.Join(root, folder, name) }
+	write(t, at(configFile), "name = \"trial\"\n[machine]\nitems = 1\n"+blocks[0][1])
+	write(t, at("workflows/substrate.toml"), blocks[1][1])
+	write(t, at(agentsFile), "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"claude\"\nlimit = \"1h\"\n[agents.reviewer]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"grok\"\nlimit = \"1h\"\n")
+	for _, name := range []string{"substrate", "substrate-review"} {
+		write(t, at("skills/"+name+".md"), name+"\n")
+	}
+	for name, text := range map[string]string{"refresh": blocks[2][1], "land": blocks[3][1], "apply": blocks[4][1], "gh-token": "#!/bin/sh\n", "pr-ask": "#!/bin/sh\n", "pr-answer": "#!/bin/sh\n"} {
+		write(t, at("scripts/"+name), text)
+		must(t, os.Chmod(at("scripts/"+name), 0o755))
+	}
+	if notes, err := Check(root); err != nil || len(notes) != 0 {
+		t.Fatalf("AC8: %v %v", notes, err)
+	}
+
+	stage := t.TempDir()
+	origin, work, other := filepath.Join(stage, "origin"), filepath.Join(stage, "work"), filepath.Join(stage, "other")
+	git(t, stage, "init", "--quiet", "--bare", origin)
+	git(t, stage, "clone", "--quiet", origin, other)
+	commit := func(dir, name string) string {
+		write(t, filepath.Join(dir, name), name+"\n")
+		git(t, dir, "add", "--all")
+		git(t, dir, "commit", "--quiet", "-m", name)
+		return git(t, dir, "rev-parse", "HEAD")
+	}
+	commit(other, "start")
+	git(t, other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	git(t, stage, "clone", "--quiet", origin, work)
+	run := func(script string, want int, said string) {
+		t.Helper()
+		cmd := exec.Command(at("scripts/" + script))
+		cmd.Dir = work
+		cmd.Env = append(os.Environ(), "SATELLE=/bin/echo", "SATELLE_BASE=main", "SATELLE_REVISION="+git(t, work, "rev-parse", "HEAD"))
+		out, _ := cmd.CombinedOutput()
+		if got := cmd.ProcessState.ExitCode(); got != want || !strings.Contains(string(out), said) {
+			t.Fatalf("AC8: %s ended with %d and not %d, and said %s", script, got, want, out)
+		}
+	}
+	landed := func() string { return git(t, origin, "rev-parse", "refs/heads/main") }
+	mine := commit(work, "mine")
+	theirs := commit(other, "theirs")
+	git(t, other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	run("land", 1, "main has moved on")
+	if landed() != theirs {
+		t.Fatal("AC8: land pushed over what others landed")
+	}
+	run("refresh", 0, "")
+	run("land", 0, "")
+	head := git(t, work, "rev-parse", "HEAD")
+	if landed() != head || head == mine {
+		t.Fatalf("AC8: %s is landed and not %s", landed(), head)
+	}
+	run("land", 0, "is already on main")
+	run("apply", 0, "apply")
+	write(t, filepath.Join(work, "mine"), "one\n")
+	commit(work, "again")
+	git(t, other, "pull", "--quiet", "--no-rebase", "origin", "main")
+	write(t, filepath.Join(other, "mine"), "two\n")
+	commit(other, "against")
+	git(t, other, "push", "--quiet", "origin", "HEAD:refs/heads/main")
+	run("refresh", 75, "main does not merge into the story")
+	if left := git(t, work, "status", "--porcelain"); left != "" {
+		t.Errorf("AC8: refresh leaves %s", left)
+	}
+	must(t, os.Rename(origin, origin+".gone"))
+	run("refresh", 75, "")
+	run("land", 75, "")
 }

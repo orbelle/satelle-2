@@ -199,7 +199,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 func (s *Stage) SignIn(server string, who Person) *browsertest.Browser {
 	s.t.Helper()
 	b := browsertest.New(s.t, nil)
-	if page := SignIn(b, s.Issuer, server, who, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "Signed in as "+who.Principal) {
+	if page := SignIn(b, s.Issuer, server, who, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, `aria-label="Account of `+who.Principal+`"`) {
 		s.t.Fatalf("the sign-in ended at %s with %d:\n%s\n%s", page.URL, page.Status, page.Body, s.Log.String())
 	}
 	return b

@@ -6,6 +6,8 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/pelletier/go-toml/v2"
 )
 
 var (
@@ -13,11 +15,32 @@ var (
 	grokLimit   = regexp.MustCompile(`(?i)\byou(['’]ve)? (hit|reached) your [^.]*\b(limit|cap)\b|\b(hit|reached) the (rate|credit) limit for your\b|\brun out of credits\b|\bfree-usage-exhausted\b`)
 )
 
+func grokTrusts(dir string) error {
+	return inHome(".grok/trusted_folders.toml", func(data []byte) ([]byte, error) {
+		kept := map[string]any{}
+		if err := toml.Unmarshal(data, &kept); err != nil {
+			return nil, err
+		}
+		folders, err := table(kept, "folders")
+		if err != nil {
+			return nil, err
+		}
+		known, err := table(folders, dir)
+		if err != nil || known["trusted"] == true {
+			return data, err
+		}
+		known["trusted"], known["decided_at"] = true, time.Now().Unix()
+		return toml.Marshal(kept)
+	})
+}
+
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
+	levels:  []string{"low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
+	records: grokTrusts,
 	args: func(s session) []string {
 		tools := []string{"read_file", "grep", "list_dir"}
 		if len(s.writes) != 0 {
@@ -26,7 +49,7 @@ var grok = adapter{
 		if len(s.commands) != 0 {
 			tools = append(tools, "run_terminal_cmd")
 		}
-		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), []string{
+		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), s.option("--reasoning-effort", s.effort), []string{
 			"--output-format", "streaming-messages-json", "--permission-mode", s.mode("dontAsk", "dontAsk", "auto"),
 			"--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", strings.Join(tools, ","),
@@ -49,7 +72,7 @@ var grok = adapter{
 		if m.Type != "result" {
 			return
 		}
-		if m.IsError && grokRefusal.MatchString(a.fault) {
+		if m.IsError && len(a.refused) == 0 && grokRefusal.MatchString(a.fault) {
 			a.refuse(a.fault)
 		}
 		if !m.IsError {

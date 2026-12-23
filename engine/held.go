@@ -1,0 +1,212 @@
+package engine
+
+import (
+	"cmp"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+)
+
+type Held struct {
+	ID       string
+	Title    string
+	Step     string
+	Raised   Raised
+	Said     string
+	Awaits   string
+	Declined string   `json:",omitempty"`
+	To       []string `json:",omitempty"`
+	Asks     bool     `json:",omitempty"`
+}
+
+type Aside struct {
+	For    string
+	Since  time.Time
+	OnHold bool
+}
+
+func SetAside(applied Applied, state State, id string) (Aside, bool) {
+	it := state.Items[id]
+	if it == nil || it.Ended {
+		return Aside{}, false
+	}
+	step := deciding(applied, state, time.Time{}).view(it).step
+	switch {
+	case it.Paused != nil:
+		return Aside{ForHold, it.Paused.At, true}, true
+	case step.For != "":
+		return Aside{For: step.For, Since: it.Entered}, true
+	}
+	return Aside{For: ForPerson}, step.Park || it.Stay != ""
+}
+
+func Awaits(applied Applied, state State, now time.Time, id string) string {
+	it := state.Items[id]
+	if it == nil {
+		return ""
+	}
+	awaits, _ := deciding(applied, state, now).view(it).awaits()
+	return strings.TrimSuffix(fmt.Sprintf("%s is at %s and %s", id, it.Step, awaits), " and ")
+}
+
+func Holding(applied Applied, state State, now time.Time) (all []Held) {
+	d := deciding(applied, state, now)
+	for _, id := range state.Order {
+		v := d.view(state.Items[id])
+		if !v.held() || v.it.Paused != nil || v.step.For != "" {
+			continue
+		}
+		h := Held{ID: id, Title: v.it.Title, Step: v.it.Step, Raised: v.it.Raised, Said: v.said(), Declined: v.it.Declined}
+		h.Awaits, h.Asks = v.awaits()
+		for _, r := range v.routes() {
+			if to := v.leads(r); !slices.Contains(h.To, to) {
+				h.To = append(h.To, to)
+			}
+		}
+		all = append(all, h)
+	}
+	return all
+}
+
+func (v view) routes() []Route {
+	return slices.DeleteFunc(slices.Clone(v.flow.Routes), func(r Route) bool {
+		return !v.flow.covers(r, v.it.Step) || v.leads(r) == "" || v.unmet(r.When) != ""
+	})
+}
+
+func (v view) leads(r Route) string {
+	if r.To == Prior {
+		return v.it.Prior
+	}
+	return r.To
+}
+
+func (v view) awaits() (what string, asks bool) {
+	switch reason := v.depends(); {
+	case v.step.End || v.it.Ended:
+		return "", false
+	case v.it.Paused != nil:
+		return "is " + v.onHold(), false
+	case v.queues():
+		return "waits for " + v.roomFor(), false
+	case v.it.Request != nil:
+		return "waits for the gates of its move to " + v.it.Request.To, false
+	case v.it.Stay != "":
+		return "waits for a change", true
+	case reason != "":
+		return reason, false
+	}
+	var wants []string
+	judged := func(groups [][]string) {
+		for _, group := range groups {
+			var open []string
+			for _, name := range group {
+				g := v.set.Gates[name]
+				if verdict, _, _ := v.gate(name, v.it.EnteredBy, false); verdict != "" || v.unmet(g.When) != "" {
+					continue
+				}
+				if g.Room != 0 {
+					open = append(open, v.roomFor())
+					continue
+				}
+				if g.Person != "" {
+					name += ", which asks " + g.Person
+				}
+				open = append(open, "gate "+name)
+			}
+			if len(open) != 0 {
+				wants = append(wants, strings.Join(open, " and "))
+			}
+		}
+	}
+	for _, name := range v.step.Needs {
+		judged([][]string{{name}})
+	}
+	if v.step.works() && v.it.Work == nil {
+		wants = append(wants, "the work of the step")
+	}
+	judged(v.step.Gates)
+	if v.last() {
+		return "waits for " + strings.Join(append(wants, "the end of its trial"), ", then for "), false
+	}
+	if v.step.Queue != "" {
+		wants = append(wants, "queue "+v.step.Queue)
+	}
+	asks = len(wants) == 0 && v.step.Pass == ""
+	onward, moves := []string{v.step.Pass}, []string{}
+	if v.judgesRoom(v.step.Gates) != "" {
+		onward = nil
+	}
+	if v.step.Pass == "" {
+		onward = nil
+		for _, r := range v.routes() {
+			to := v.leads(r)
+			if s := v.flow.Steps[to]; s.End || s.Park {
+				continue
+			}
+			if v.judgesRoom(r.Gates) == "" {
+				onward = append(onward, to)
+			}
+			moves = append(moves, strings.TrimSuffix("a move to "+to+" by "+strings.Join(r.By, " or "), " by "))
+		}
+	}
+	for _, to := range onward {
+		if _, err := v.joins(v.flow, to, v.it.Category, v.it.Tags); err != nil {
+			wants = append(wants, "a "+strings.TrimPrefix(err.Error(), "no "))
+			break
+		}
+	}
+	if len(moves) != 0 {
+		wants = append(wants, strings.Join(moves, ", or "))
+	}
+	switch {
+	case len(wants) != 0:
+		return "waits for " + strings.Join(wants, ", then for "), asks
+	case v.step.Pass != "":
+		return "goes on to " + v.step.Pass, asks
+	}
+	return "waits for a move", asks
+}
+
+func (v view) said() string {
+	step, since := v.step, v.it.EnteredBy
+	if step.Park {
+		step, since = v.flow.Steps[v.it.Prior], 0
+	}
+	var bad, rest []string
+	add := func(what string, r Outcome) {
+		line := strings.TrimSuffix(fmt.Sprintf("%s %s: %s", what, r.Verdict, cmp.Or(r.Reason, r.Rule)), ": ")
+		if r.Verdict == Failed || r.Verdict == Cannot {
+			bad = append(bad, line)
+		} else {
+			rest = append(rest, line)
+		}
+	}
+	if v.it.Work != nil {
+		add("the work of the step", *v.it.Work)
+	}
+	for _, name := range slices.Concat(append([][]string{step.Needs}, step.Gates...)...) {
+		g := v.set.Gates[name]
+		if rule := v.unmet(g.When); rule != "" {
+			add(name, Outcome{Verdict: Skipped, Rule: rule})
+			continue
+		}
+		for part := range max(1, len(g.Agents)) {
+			_, open := v.it.Open[key(name, part)]
+			r, ok := v.it.Results[key(name, part)]
+			switch {
+			case open:
+				rest = append(rest, name+" is under way")
+			case !ok || r.Revision.ID != v.it.Revision.ID || !v.stands(name, g, r, since, false):
+				rest = append(rest, name+" has not judged it yet")
+			default:
+				add(name, r)
+			}
+		}
+	}
+	if len(bad) == 0 && v.it.Stay != "" {
+		bad = append(bad, v.it.Stay)
+	}
+	return strings.Join(append(bad, rest...), "; ")
+}
