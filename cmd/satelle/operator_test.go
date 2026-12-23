@@ -311,3 +311,49 @@ func TestTheOrchestratorPassesOrWithdrawsAnActionThatWasRefused(t *testing.T) {
 	w.logs(second, "released "+passed, "it needs a key")
 	w.stop()
 }
+
+func TestTheOperatorIsGivenNoMoreActionsThanTheFactoryAllows(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", "items = 1\n\n[actions]\nat_once = 1")
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	var ids, actions []string
+	for _, name := range []string{"first", "second", "third"} {
+		id := w.story("Part "+name, part(name, "2", "2"))
+		ids, actions = append(ids, id), append(actions, w.ok("ask", id, file))
+	}
+	const reason = "the limit of actions that are open to the operator at once is reached"
+	s, said := w.status(), w.ok("status")
+	if len(s.Actions) != 1 || fmt.Sprint(s.Actions[0].ID) != actions[0] || len(s.Orchestrator) != 2 {
+		t.Fatalf("status lists %+v and %+v", s.Actions, s.Orchestrator)
+	}
+	for i, l := range s.Orchestrator {
+		if l.Item != ids[i+1] || !strings.Contains(l.What, reason) || l.Do != "action withdraw "+actions[i+1]+" REASON" {
+			t.Errorf("status lists %+v", l)
+		}
+	}
+	for _, want := range []string{"\nActions 1\n", "\nStopped 2\n", "    action " + actions[1] + " waits: " + reason + "\n", "    satelle action withdraw " + actions[1] + " REASON"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+	w.refused(reason, "reply", actions[1], "done", "7")
+	w.serve()
+	other := w.story("Part other", part("other", "2", "2"))
+	w.at("done", other)
+	w.ok("action", "withdraw", actions[1], "run", "it", "yourself")
+	w.at("done", ids[1])
+	if n := w.prompts("- item: "+ids[1], "- step: plan", "- why it was refused: run it yourself\n"); n != 1 {
+		t.Errorf("the step was told %d times why its action was withdrawn", n)
+	}
+	if s := w.status(); len(s.Actions) != 1 || s.Actions[0].Item != ids[0] || len(s.Orchestrator) != 1 {
+		t.Errorf("after one that waited is withdrawn, status lists %+v and %+v", s.Actions, s.Orchestrator)
+	}
+	w.ok("reply", actions[0], "done", "7")
+	if s := w.status(); len(s.Actions) != 1 || fmt.Sprint(s.Actions[0].ID) != actions[2] || len(s.Orchestrator) != 0 {
+		t.Errorf("after the answer status lists %+v and %+v", s.Actions, s.Orchestrator)
+	}
+	w.ok("reply", actions[2], "done", "7")
+	w.at("done", ids[0], ids[2])
+	w.stop()
+}

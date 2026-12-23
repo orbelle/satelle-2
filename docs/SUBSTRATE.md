@@ -47,13 +47,14 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
-| `actions.do.agent` | The agent that reviews an action of the kind `do` before the operator sees it. Without the table `actions.do` such an action goes to the operator at once. See "A review of an action". A program from before the table `actions` cannot read the file: set it only when every machine runs a release that knows it. |
+| `actions.do.agent` | The agent that reviews an action of the kind `do` before the operator sees it. Without the table `actions.do` such an action goes to the operator without a review. See "A review of an action". A program from before the table `actions` cannot read the file: set it only when every machine runs a release that knows it. |
 | `actions.do.skill` | The skill that the agent reviews it by. |
 | `actions.do.refusals` | How often a step may be refused in one stay before its action waits for the orchestrator, at least 1. |
 | `actions.decide.agent` | The same for the kind `decide`. Each of the two tables needs all three keys. |
 | `actions.decide.skill` | The skill for that kind. |
 | `actions.decide.refusals` | The number for that kind. |
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
+| `actions.at_once` | The most actions, `do` and `decide` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
 | `remotes.NAME.start` | The script that starts the machine. |
 | `remotes.NAME.stop` | The script that ends it. |
@@ -229,8 +230,8 @@ that step, the trial ends there: it goes no further and enters no queue. Each na
 neither an end nor parked. Without `secrets` a trial uses none.
 
 The workflows, gates, scripts, skills and agents come from the commit, and so does the table `actions` of
-`satelle.toml`. The rest of that file, the groups and the limit of waiting stories stay those that are applied. What the
-commit itself says under `trial` does not count.
+`satelle.toml`, but for its `at_once`. The rest of that file, the groups and the limit of waiting stories stay those that
+are applied. What the commit itself says under `trial` does not count.
 
 A commit is refused when its workflow for the story reaches no step in `ends`, passes one by, enters a queue before
 one, or uses a secret that is not listed, and when one of its agents signs in with a variable that no applied agent
@@ -966,8 +967,9 @@ refusals = 2
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
   operator has dealt with, each with its title, options, answer and note. What was sent back is among them. No other
   agent is given what it said.
-- The settings, the agent and the skill are those of the commit that the item is on.
-- `passed` hands the action to the operator. Until then `satelle status` and the pages do not count it.
+- The settings of the review, the agent and the skill are those of the commit that the item is on.
+- `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`
+  and the pages do not count it.
 - `failed` ends the action of a step, and the step runs again with the action and the reason: a script in
   `SATELLE_REFUSED` and `SATELLE_REFUSED_REASON`, an agent among its facts. When the step has been refused as often as
   `refusals` says in one stay, its action waits for the orchestrator instead. A move begins a new stay, and an answer of
@@ -977,6 +979,27 @@ refusals = 2
 - When the agent is at its limit, its `fallback` reviews. Without one the review waits, and that time counts in the
   `agent_wait` of the step. When it runs out, the review could not be done.
 - The review is shown and recorded as the gate `@action`. No gate of a factory can have that name.
+
+### How many actions are open at once
+
+A factory can limit how many actions are before the operator at once:
+
+```toml
+[actions]
+at_once = 3
+```
+
+- Actions of both kinds and of every item count together, also those of a trial and of an item on hold. One that is
+  still reviewed, or that its review left to the orchestrator, does not count.
+- An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,
+  and one that `satelle action pass` let through. The operator does not see it and cannot answer it. Its item takes no
+  place on a machine. `satelle status` lists it under Stopped, with the reason that the limit is reached.
+- When an open action ends in any way, the one that has waited longest opens by itself. Its wait begins when it would
+  have gone to the operator, and not when it was asked for.
+- The orchestrator can withdraw one that waits, with `satelle action withdraw`. `satelle action pass` is refused for it.
+- The limit is the one that is applied, for every item. When it is lowered, the actions that are open stay open, and the
+  next opens once fewer are open than the new limit. When it is raised or removed, those that then have room open at
+  once.
 
 ## What an exit code means
 

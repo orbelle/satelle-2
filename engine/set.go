@@ -34,6 +34,7 @@ type Set struct {
 
 type Actions struct {
 	Dealt  int
+	AtOnce *int `toml:"at_once" json:",omitempty"`
 	Do     *ActionReview
 	Decide *ActionReview
 }
@@ -52,6 +53,10 @@ func (a *Actions) of(kind string) *ActionReview {
 		return a.Do
 	}
 	return a.Decide
+}
+
+func (a *Actions) room(open int) bool {
+	return a == nil || a.AtOnce == nil || open < *a.AtOnce
 }
 
 type Applies struct {

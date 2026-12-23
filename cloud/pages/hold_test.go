@@ -74,8 +74,11 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 	t.Parallel()
 	const needs, stopped = home + "needs", home + "stopped"
-	w := inboxed(t, func(set *engine.Set) {
-		set.Actions = &engine.Actions{Do: &engine.ActionReview{Agent: "grumbler", Skill: "criticism", Refusals: 1}}
+	var set *engine.Set
+	most := 1
+	w := inboxed(t, func(s *engine.Set) {
+		set = s
+		set.Actions = &engine.Actions{AtOnce: &most, Do: &engine.ActionReview{Agent: "grumbler", Skill: "criticism", Refusals: 1}}
 	})
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
@@ -102,9 +105,16 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 	}
 	unseen()
 	w.shows(stopped, "Stopped 2", "Buy ink for sto_1", "Buy ink for sto_2")
-	for _, action := range ids {
-		w.must(w.book.Release(action, "it is another ink", keeper))
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
+	w.shows(needs, "Actions 1", "Buy ink for sto_1")
+	w.hides(needs, "Buy ink for sto_2")
+	w.shows(stopped, "Stopped 1", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows("/f/", "needs you: 1")
+	set.Actions.AtOnce = nil
+	_, err := w.book.Apply(set, patron)
+	w.must(err)
 	w.shows(needs, "Actions 2", "Buy ink for sto_1", "Buy ink for sto_2")
 	w.shows("/f/", "needs you: 2")
 }

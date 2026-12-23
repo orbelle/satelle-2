@@ -328,8 +328,9 @@ satelle ask sto_1 action.toml
   the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
   [The files of a factory](SUBSTRATE.md).
 - A factory can have an agent review each action first: see "A review of an action" in
-  [The files of a factory](SUBSTRATE.md). The operator then sees an action once it has passed. Until then the item is
-  under Running while the agent reads, and before that in the view of its step or queue, or under Waiting.
+  [The files of a factory](SUBSTRATE.md). The operator then sees an action once it has passed and there is
+  room. Until then the item is under Running while the agent reads, and before that in the view of its step or queue, or
+  under Waiting.
 - An action that its review did not let through, and that does not go back to its step, is under Stopped in
   `satelle status`, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
   two things with it, and gives a reason:
@@ -339,8 +340,11 @@ satelle ask sto_1 action.toml
   satelle action withdraw 412 "use the account that is there"
   ```
 
-  `pass` lets it through to the operator without another review. `withdraw` ends it, and the step runs again with the
-  reason, also when the action was made with `satelle ask`.
+  `pass` lets it through to the operator without another review, when there is room. `withdraw` ends it, and the
+  step runs again with the reason, also when the action was made with `satelle ask`.
+- A factory can limit how many actions are open at once: see "How many actions are open at once" in
+  [The files of a factory](SUBSTRATE.md). One over the limit is under Stopped with that reason, takes no place on a
+  machine, and opens by itself in its turn. It can be withdrawn, but not passed.
 - The ledger has each review, pass and withdrawal with its reason, and `satelle log` shows them.
 - A move of the item takes its open action away, and so does the wish for one that gates judge first.
 - The ledger keeps the action, who asked, who answered, the answer and the note. So a note never holds a secret: say
