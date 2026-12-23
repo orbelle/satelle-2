@@ -46,9 +46,9 @@ type judge struct {
 }
 
 type said struct {
-	Kind                                                                             engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow string
-	Part                                                                             int
+	Kind                                                                                      engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version string
+	Part                                                                                      int
 }
 
 type box struct {
@@ -102,7 +102,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 	k.status = k.summary(due)
 	k.known = k.offers()
 	k.now = map[string][]line{}
-	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Waits) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Person, k.status.Orchestrator, k.status.OnHold, k.status.Waits, k.status.waiting()) {
 		if l.Item != "" {
 			k.now[l.Item] = append(k.now[l.Item], l)
 		}
@@ -141,7 +141,7 @@ func (k *kept) take(e ledger.Event) error {
 	var was engine.Item
 	if it := k.state.Items[e.Subject]; it != nil {
 		was = *it
-		if e.Operation == engine.OpMoved || e.Operation == engine.OpAdopted {
+		if slices.Contains([]string{engine.OpMoved, engine.OpAdopted, engine.OpEnded}, e.Operation) {
 			k.box(it.ID, it.Step).gates = k.book.Standing(it.ID)
 		}
 	}
@@ -166,7 +166,7 @@ func (k *kept) box(id, step string) *box {
 
 func (k *kept) trace(e ledger.Event, was engine.Item, it *engine.Item) {
 	switch e.Operation {
-	case engine.OpCreated:
+	case engine.OpCreated, engine.OpTried:
 	case engine.OpReworded:
 		if read(e).Workflow == "" {
 			return
@@ -238,15 +238,65 @@ func (k *kept) workflow(it *engine.Item) engine.Workflow {
 	return k.applied.Sets[it.Version].Workflows[it.Workflow]
 }
 
+func (k *kept) mark(it *engine.Item) string {
+	source := k.applied.Sets[it.Version].Source
+	switch {
+	case it.Trial != nil:
+		return fmt.Sprintf("trial of %.12s", it.Trial.Commit)
+	case !it.Ended && source != k.applied.Sets[k.applied.Current].Source:
+		return fmt.Sprintf("on commit %.12s", source)
+	}
+	return ""
+}
+
 type status struct {
-	Applied string
-	Runs    []line
-	Waits   []line
-	Person  []line
-	Queues  []line
-	Early   []line
-	Load    []load
-	Intake  *engine.Intake
+	Applied      string
+	Commit       engine.Commit
+	Held         []engine.Held
+	Runs         []line
+	Waits        []line
+	Person       []line
+	Orchestrator []line
+	OnHold       []line
+	Queues       []line
+	Early        []line
+	Load         []load
+	Intake       *engine.Intake
+	Parallel     string
+}
+
+func (s status) Needs() int { return len(s.needs()) }
+
+func (s status) needs() []line {
+	lines := slices.Clone(s.Person)
+	for _, h := range s.Held {
+		if h.Asks {
+			lines = append(lines, lineOf(h))
+		}
+	}
+	return lines
+}
+
+func (s status) waiting() (lines []line) {
+	for _, h := range s.Held {
+		lines = append(lines, lineOf(h))
+	}
+	return lines
+}
+
+func lineOf(h engine.Held) line {
+	return line{Item: h.ID, Title: h.Title, Step: h.Step, What: h.Awaits}
+}
+
+func (s *status) list(of string, l line) {
+	switch of {
+	case engine.ForOrchestrator:
+		s.Orchestrator = append(s.Orchestrator, l)
+	case engine.ForHold:
+		s.OnHold = append(s.OnHold, l)
+	default:
+		s.Person = append(s.Person, l)
+	}
 }
 
 type line struct {
@@ -281,8 +331,14 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Intake: k.applied.Intake(k.state, time.Now())}
-	shown := map[string]bool{}
+	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now())}
+	if pace := k.state.Pace; pace.Limit != 0 {
+		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
+	}
+	shown, held := map[string]bool{}, map[string]bool{}
+	for _, h := range s.Held {
+		held[h.ID] = true
+	}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
 		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
@@ -295,26 +351,27 @@ func (k *kept) summary(due []engine.Action) status {
 			s.Queues = append(s.Queues, l)
 			switch a.Kind {
 			case engine.KindOffer:
-				s.Person = append(s.Person, l)
+				s.list(a.Person, l)
 			case engine.KindEarly:
 				s.Early = append(s.Early, l)
 			}
 			continue
 		}
 		it := k.state.Items[a.Item]
+		aside, set := engine.SetAside(k.applied, k.state, a.Item)
 		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason, Due: a.Kind != engine.KindWait}
 		switch {
-		case a.Kind == engine.KindCheck:
-		case a.Kind == engine.KindWait && (k.workflow(it).Steps[it.Step].Park || it.Stay != ""):
-			l.Aside = true
-			s.Person = append(s.Person, l)
+		case a.Kind == engine.KindCheck, a.Kind == engine.KindWait && held[a.Item]:
+		case a.Kind == engine.KindWait && set:
+			l.Aside, l.Since = true, aside.Since
+			s.list(aside.For, l)
 			shown[a.Item] = true
 		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:
 			s.Waits = append(s.Waits, l)
 		}
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
-		s.Applied = cmp.Or(set.Source, k.applied.Current)
+		s.Applied, s.Commit = cmp.Or(set.Source, k.applied.Current), set.Commit
 		for _, g := range set.Groups {
 			s.Load = append(s.Load, k.load(g))
 		}
@@ -349,7 +406,7 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 func (k *kept) load(g engine.Group) load {
 	l := load{Group: g.Name, State: "normal", Tone: "running"}
 	for _, it := range k.state.Items {
-		if !it.Ended && slices.Contains(g.Steps, it.Step) {
+		if !it.Ended && it.Paused == nil && slices.Contains(g.Steps, it.Step) {
 			l.Items++
 		}
 	}

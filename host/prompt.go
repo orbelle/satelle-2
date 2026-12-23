@@ -1,14 +1,20 @@
 package host
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
+	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
+
+var words = regexp.MustCompile(`\w+`)
 
 type fact struct{ name, value string }
 
@@ -34,6 +40,68 @@ func prompt(skill string, it engine.Item, evidence []string, facts []fact) strin
 		}
 	}
 	return b.String()
+}
+
+func indented(text string) string {
+	return strings.ReplaceAll(strings.TrimSpace(veil(text)), "\n", "\n  ")
+}
+
+func named(reason string, state engine.State, events []ledger.Event) ([]fact, error) {
+	tasks := map[string]string{}
+	for _, e := range events {
+		if e.Operation != engine.OpCreated {
+			continue
+		}
+		var c engine.Created
+		if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
+			return nil, err
+		}
+		for _, carried := range c.Carries {
+			tasks[carried.Item] = e.Subject
+		}
+	}
+	var facts []fact
+	seen := map[string]bool{}
+	for _, id := range words.FindAllString(reason, -1) {
+		it := state.Items[id]
+		if it == nil || seen[id] {
+			continue
+		}
+		seen[id] = true
+		last := "not moved yet"
+		if it.Last.To != "" {
+			last = fmt.Sprintf("last moved from %s to %s: %s", it.Last.Step, it.Last.To, it.Last.Reason)
+		}
+		facts = append(facts, fact{"named in the reason", indented(fmt.Sprintf("%s, %s; at step %s; carried by %s; %s",
+			id, it.Title, it.Step, cmp.Or(tasks[id], "no task"), last))})
+	}
+	return facts, nil
+}
+
+func looked(a engine.Action, flow engine.Workflow, state engine.State) []fact {
+	facts := []fact{{"judged against", a.Code}}
+	list := func(name string, ids []string) {
+		for _, id := range ids {
+			if it := state.Items[id]; it != nil {
+				facts = append(facts, fact{name, indented(fmt.Sprintf("%s, %s; at step %s", id, it.Title, it.Step))})
+			}
+		}
+	}
+	list("finished since it was raised or last looked at", a.Look.Finished)
+	list("waits beside it", a.Look.Beside)
+	list("waits for this story, and is named in the reason of an answer that ends it", a.Look.Dependents)
+	for _, word := range slices.Sorted(maps.Keys(a.Look.To)) {
+		to := a.Look.To[word]
+		says := "the story goes to " + to
+		switch {
+		case to == flow.Place():
+			says = "the story stays at " + to
+		case flow.Steps[to].End:
+			says = "the story ends at " + to
+		}
+		facts = append(facts, fact{"answer " + word, says})
+	}
+	return facts
 }
 
 func skillText(dir, name string) (string, error) {

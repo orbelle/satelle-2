@@ -3,11 +3,13 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -151,19 +153,144 @@ func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 	w.apply()
 }
 
-func TestTheAgentsOfAnItemAreThoseOfItsStepsGatesRoutesAndQueue(t *testing.T) {
-	set := &engine.Set{
-		Workflows: map[string]engine.Workflow{
-			"one": {Steps: map[string]engine.Step{"a": {Agent: "step", Gates: [][]string{{"g"}}, Needs: []string{"n"}, Queue: "q"}}, Routes: []engine.Route{{Gates: [][]string{{"r"}}}}},
-			"two": {Steps: map[string]engine.Step{"b": {Agent: "queue", Queue: "q"}}},
-			"far": {Steps: map[string]engine.Step{"c": {Agent: "far"}}},
-		},
-		Gates:  map[string]engine.Gate{"g": {Agents: []string{"gate", "step"}}, "r": {Agents: []string{"route"}}, "n": {Agents: []string{"needed"}}},
-		Queues: map[string]engine.Queue{"q": {Workflow: "two"}},
+const (
+	losesCoder = "sto_1 has not ended and still uses agent coder, which agents.toml no longer holds"
+	losesChild = "sto_1 has not ended and still uses repository child, which satelle.toml no longer holds"
+)
+
+func renamed(t *testing.T, root string, pairs ...string) {
+	t.Helper()
+	files, err := filepath.Glob(filepath.Join(root, folder, "workflows", "*.toml"))
+	must(t, err)
+	for _, path := range append(files, filepath.Join(root, folder, agentsFile), filepath.Join(root, folder, configFile)) {
+		data, err := os.ReadFile(path)
+		must(t, err)
+		write(t, path, strings.NewReplacer(pairs...).Replace(string(data)))
 	}
-	if got := agentsOf(set, "one", map[string]bool{}); !slices.Equal(got, []string{"gate", "needed", "queue", "route", "step"}) {
-		t.Fatal(got)
+}
+
+func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	p := w.story("sto_2", "factory")
+	must(t, w.Book.Create("sto_3", engine.Created{Title: "a story", Repository: "factory", Workflow: "article"}, ann))
+	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("AC1: nothing is taken away, and it says %v %v", notes, err)
 	}
+	change := []string{`agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]", "[repositories.child]", "[repositories.kid]"}
+	renamed(t, p.dir, change...)
+	notes, err := Strands(t.Context(), p.dir)
+	if err == nil || err.Error() != losesCoder+"\n"+losesChild {
+		t.Errorf("AC1: in the worktree of a story it says %v", err)
+	}
+	if len(notes) != 1 || !strings.HasPrefix(notes[0], "sto_2 has not ended and still uses agent coder, which agents.toml no longer holds; it brings this change") {
+		t.Errorf("AC1: of the story that brings the change it says %q", notes)
+	}
+	renamed(t, w.Root, change...)
+	_, checked := Strands(t.Context(), w.Root)
+	holds(t, checked, losesCoder+"\n"+losesChild+"\nsto_2 has not ended and still uses agent coder")
+	if strings.Contains(checked.Error(), "sto_3") {
+		t.Errorf("AC1: a story that uses neither is named: %v", checked)
+	}
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
+	if _, err := w.Apply(t.Context(), ann); err == nil || err.Error() != checked.Error() {
+		t.Errorf("AC1: apply says %v and check says %v", err, checked)
+	}
+}
+
+func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	alone := t.TempDir()
+	must(t, os.CopyFS(filepath.Join(alone, folder, "workflows"), os.DirFS(filepath.Join(w.Root, folder, "workflows"))))
+	for _, name := range []string{agentsFile, configFile} {
+		data, err := os.ReadFile(filepath.Join(w.Root, folder, name))
+		must(t, err)
+		write(t, filepath.Join(alone, folder, name), string(data))
+	}
+	t.Setenv("SATELLE_FACTORY", w.Root)
+	notes, err := Strands(t.Context(), alone)
+	if err != nil || len(notes) != 1 || !strings.Contains(notes[0], "no ledger is here, so it was not checked") {
+		t.Fatalf("AC1: it says %q %v", notes, err)
+	}
+	if exists(filepath.Join(alone, folder, "runtime")) {
+		t.Error("AC1: the folder was changed")
+	}
+	write(t, filepath.Join(alone, folder, "runtime", "ledger.db"), "this is no ledger")
+	if notes, err := Strands(t.Context(), alone); err == nil {
+		t.Errorf("AC1: a ledger that cannot be read passes: %q", notes)
+	}
+}
+
+func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
+	t.Parallel()
+	state := engine.State{Items: map[string]*engine.Item{
+		"tsk_1": {Carries: []engine.Carried{{Item: "sto_1"}, {Item: "sto_2"}}},
+		"sto_1": {Revision: engine.Revision{Paths: []string{"README.md", ".satelle/agents.toml"}}},
+		"sto_2": {Revision: engine.Revision{Paths: []string{"docs/.satelle/agents.toml", ".satellet"}}},
+		"sto_3": {Revision: engine.Revision{Paths: []string{".satelle/agents.toml"}}},
+	}}
+	for id, want := range map[string][]string{"tsk_1": {"sto_1", "tsk_1"}, "sto_3": {"sto_3"}, "sto_9": nil, "": nil} {
+		var got []string
+		for name, is := range brings(state, id) {
+			if is {
+				got = append(got, name)
+			}
+		}
+		if slices.Sort(got); !slices.Equal(got, want) {
+			t.Errorf("AC3: the change of %q is brought by %v and not %v", id, got, want)
+		}
+	}
+}
+
+func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename it")
+	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("AC4: no story is open, and check says %q %v", notes, err)
+	}
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	_, err := w.Apply(t.Context(), ann)
+	holds(t, err, losesCoder)
+}
+
+func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Rename it")
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	w.edit("workflows/factory.toml", "max = 5", "max = 4")
+	if _, err := Strands(t.Context(), w.Root); err != nil {
+		t.Errorf("AC4: check says %v", err)
+	}
+	git(t, w.Root, "commit", "--quiet", "-am", "Change something else")
+	w.apply()
+}
+
+func TestAC4AnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
+	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
+	must(t, err)
+	set.Source = strings.Repeat("0", 40)
+	set.People = map[string][]string{"bo": nil}
+	_, err = w.Book.Apply(set, ann)
+	must(t, err)
+	w.edit("workflows/factory.toml", "max = 5", "max = 4")
+	must(t, func() error { _, err := Strands(t.Context(), w.Root); return err }())
+	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
+	_, err = Strands(t.Context(), w.Root)
+	holds(t, err, losesCoder)
 }
 
 func TestWhatRunsIsForItsOwnerAlone(t *testing.T) {
@@ -299,6 +426,64 @@ func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
 	}
 }
 
+func config(t *testing.T, text string) (Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, configFile), "name = \"trial\"\n"+text)
+	return configIn(dir)
+}
+
+func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
+	for text, want := range map[string]string{
+		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
+		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
+		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
+		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
+		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
+		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is missing",
+	} {
+		_, err := config(t, text)
+		holds(t, err, want)
+	}
+	day := engine.Duration(24 * time.Hour)
+	for text, want := range map[string]engine.Parallel{
+		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Waiting: 6},
+		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Waiting: 1},
+	} {
+		if c, err := config(t, text); err != nil || *c.Parallel != want {
+			t.Errorf("AC7: %+v %v", c.Parallel, err)
+		}
+	}
+}
+
+func TestAC2TheHardLimitStandsInForItems(t *testing.T) {
+	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+	for _, c := range []struct {
+		text  string
+		items int
+		load  *Limits
+	}{
+		{"[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 2\n[parallel]\nlimit = 6\n", 2, assumed},
+		{"[machine]\nitems = 9\n[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 9\n", 9, nil},
+		{"[machine.pressure]\ncpu = 30\n[parallel]\nlimit = 6\n", 6, nil},
+		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n[parallel]\nlimit = 6\n", 6, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
+	} {
+		got, err := config(t, c.text)
+		if err != nil || got.Machine.Items != c.items || !reflect.DeepEqual(got.Machine.Load, c.load) {
+			t.Errorf("AC2: %q gives %d items and %+v: %v", c.text, got.Machine.Items, got.Machine.Load, err)
+		}
+	}
+	unread := cloud.Measure{Name: cpuUse, Fault: "gone"}
+	if why := assumed.past(unread); why != "" {
+		t.Errorf("AC2: a measure that cannot be read counts against the default: %s", why)
+	}
+	if why := (Limits{CPU: 50}).past(unread); why == "" {
+		t.Error("AC2: a measure with a limit that is written and that cannot be read does not count")
+	}
+}
+
 func (w *trial) begin(id, worker string) engine.Action {
 	w.t.Helper()
 	due, err := w.Book.Due()
@@ -387,4 +572,21 @@ func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 			t.Errorf("AC1: the ledger names the repositories %v", got)
 		}
 	})
+}
+
+func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {
+		w := newTrial(t)
+		w.edit(configFile, "[machine]\n", "[machine]\n"+text)
+		git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Grace")
+		w.apply()
+		if c, err := w.Config(t.Context()); err != nil || c.Machine.grace() != want {
+			t.Errorf("AC2: with %q the grace is %s: %v", text, c.Machine.grace(), err)
+		}
+	}
+	w := newTrial(t)
+	w.edit(configFile, "[machine]\n", "[machine]\nprime_grace = \"-1m\"\n")
+	_, err := configIn(filepath.Join(w.Root, folder))
+	holds(t, err, "is not a length of time")
 }

@@ -45,7 +45,11 @@ func (f *Factory) missing(ctx context.Context, commit string, cause error) error
 	if cause != nil {
 		why = ": " + cause.Error()
 	}
-	text := fmt.Sprintf("the applied commit %s is not in %s, and this host cannot work until it is%s; this mends it: %s", commit, f.Root, why, f.mends(ctx))
+	what, cannot := "the applied commit", "work"
+	if source, _ := f.source(); source != commit {
+		what, cannot = "commit", "take what is on it"
+	}
+	text := fmt.Sprintf("%s %s is not in %s, and this host cannot %s until it is%s; this mends it: %s", what, commit, f.Root, cannot, why, f.mends(ctx))
 	return fmt.Errorf("%s", veil(strings.Join(strings.Fields(text), " ")))
 }
 
@@ -59,11 +63,11 @@ func (f *Factory) hold(ctx context.Context, commit string) error {
 		defer cancel()
 		_, err = f.tree().git(fetching, "fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", "--refmap=", remote, branches)
 		if f.tree().commit(ctx, commit) != "" {
-			f.tree().git(ctx, "update-ref", "refs/satelle/applied/"+commit, commit)
+			f.keepCommit(ctx, commit)
 			return nil
 		}
 		if err == nil {
-			err = fmt.Errorf("no branch of %s holds it, so push it from the host that applied it", remote)
+			err = fmt.Errorf("no branch of %s holds it, so push it from the host that has it", remote)
 		}
 	}
 	return f.missing(ctx, commit, err)

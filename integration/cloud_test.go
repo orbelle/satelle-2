@@ -29,6 +29,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -130,6 +131,12 @@ func (i *installed) ok(args ...string) string {
 	return out
 }
 
+func (i *installed) raise(args ...string) string {
+	i.t.Helper()
+	id, _, _ := strings.Cut(i.ok(append([]string{"story", "new"}, args...)...), "\n")
+	return id
+}
+
 func (i *installed) status() (s host.Status) {
 	i.t.Helper()
 	if err := json.Unmarshal([]byte(i.ok("status", "--json")), &s); err != nil {
@@ -140,12 +147,7 @@ func (i *installed) status() (s host.Status) {
 
 func (i *installed) until(what string, done func() bool) {
 	i.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	i.t.Fatalf("it never came to this: %s", what)
+	testutil.Until(i.t, 50*time.Millisecond, what, done, nil)
 }
 
 func freeAddress(t *testing.T) string {
@@ -206,7 +208,7 @@ func (i *installed) story(title string) {
 	i.t.Helper()
 	file := filepath.Join(i.home, "story.toml")
 	writeFile(i.t, file, fmt.Sprintf("title = %q\ntext = \"a text\"\n", title))
-	id := i.ok("story", "new", file)
+	id := i.raise(file)
 	i.until(title+" ends", func() bool { return regexp.MustCompile(id + `\s+small\s+last`).MatchString(i.ok("story", "ls")) })
 }
 
@@ -258,7 +260,7 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 	i.t.Helper()
 	file := filepath.Join(i.home, "letter.toml")
 	writeFile(i.t, file, "title = \"A letter\"\ntext = \"Dear reader\"\ncategory = \"letter\"\n")
-	id := i.ok("story", "new", file)
+	id := i.raise(file)
 	i.until("the letter waits for a person", func() bool { return strings.Contains(i.ok("status"), "answer "+id+" liked") })
 	i.until("the letter is sent", sent)
 	b := browsertest.New(i.t, nil)

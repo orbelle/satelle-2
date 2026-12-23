@@ -4,13 +4,13 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"maps"
 	"net/http"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
-	"unicode/utf8"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -21,11 +21,10 @@ const (
 	stateRefused = "refused"
 	stateBack    = "back"
 	stateMade    = "made"
+	statePerson  = "person"
 
 	again = "2"
 )
-
-var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
 
 var errNotWhole = cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
 
@@ -87,6 +86,10 @@ func (p page) form(a cloud.Act, ways ...string) form {
 
 func (p page) Known(id string) bool { return p.state.Items[id] != nil }
 
+func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state, time.Now(), id) }
+
+func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
+
 func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
 
 func (p page) Answers(l line) (forms []form) {
@@ -122,7 +125,7 @@ func (p page) Starts(l line) []form {
 func (p page) Sent(about string) (shown []sent) {
 	of := p.of(about)
 	for i, a := range of {
-		if s := p.sent(a); s.State == stateWaits || i == len(of)-1 {
+		if s := p.sent(a); s.State == stateWaits || s.State == statePerson || i == len(of)-1 {
 			shown = append(shown, s)
 		}
 	}
@@ -134,7 +137,13 @@ func (p page) Asked() sent { return p.sent(p.acts[0]) }
 func (p page) sent(a cloud.Act) sent {
 	s := sent{Act: a, Href: p.address(a.ID), State: stateWaits}
 	e, settled := p.settled[a.ID]
-	switch {
+	switch left := p.left(a); {
+	case a.Waiting() && a.Back:
+		s.State = stateBack
+	case a.Waiting() && left != nil:
+		s.State, s.Why = stateRefused, left.Error()
+	case a.Waiting():
+		s.State = statePerson
 	case settled && e.Operation == cloud.OpRefused:
 		s.State, s.Why = stateRefused, read(e).Reason
 	case settled && e.Operation == cloud.OpTakenBack, !settled && a.Back && !a.Handed:
@@ -148,6 +157,31 @@ func (p page) sent(a cloud.Act) sent {
 		s.Item = e.Subject
 	}
 	return s
+}
+
+func (p page) left(a cloud.Act) error {
+	it := p.state.Items[a.About]
+	switch {
+	case it == nil:
+	case a.What == cloud.ActMove && it.EnteredBy != a.For:
+		return it.Left()
+	case a.What == cloud.ActAnswer && !slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(open engine.Attempt) bool { return open.Event() == a.For }):
+		return it.Left()
+	}
+	return nil
+}
+
+func (p page) Confirms(s sent) []form {
+	if !p.named || s.State != statePerson {
+		return nil
+	}
+	f := form{Act: s.Act, Action: s.Href, Token: p.Account.Form}
+	for _, w := range engine.Routes(p.applied, p.state, s.About, p.who) {
+		if s.What == cloud.ActMove && w.To == s.To {
+			f.Ways = w.At
+		}
+	}
+	return []form{f}
 }
 
 func (p page) waits() bool {
@@ -164,7 +198,7 @@ func (a asked) about() []string { return []string{a.id} }
 
 func act(_ *kept, r *http.Request) (string, any, bool) {
 	id := r.PathValue("act")
-	return "An act", asked{id}, actID.MatchString(id)
+	return "An act", asked{id}, cloud.ActID(id)
 }
 
 func posted(r *http.Request) (cloud.Act, error) {
@@ -174,28 +208,15 @@ func posted(r *http.Request) (cloud.Act, error) {
 	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
 		At: r.PostFormValue("at"), For: entered, Answer: r.PostFormValue("answer"), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
-	whole := actID.MatchString(a.ID) && a.About != ""
-	for _, text := range []string{a.About, a.To, a.At, a.Reason} {
-		whole = whole && utf8.ValidString(text) && !strings.Contains(text, "\x00")
-	}
-	switch a.What {
-	case cloud.ActMove:
-		whole = whole && a.For != 0 && a.To != ""
-	case cloud.ActAnswer:
-		whole = whole && a.For != 0 && (a.Answer == cloud.Yes || a.Answer == cloud.No)
-	case cloud.ActStart:
-	default:
-		whole = false
-	}
-	if !whole {
+	if !a.Whole() {
 		return a, errNotWhole
 	}
 	return a, nil
 }
 
-func (h *handler) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
+func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, err := h.find(r)
+		f, err := h.find(r.Context(), r.PathValue("factory"))
 		if err == nil {
 			err = do(r.Context(), f.ID, r)
 		}
@@ -207,7 +228,7 @@ func (h *handler) change(do func(ctx context.Context, factory string, r *http.Re
 	}
 }
 
-func (h *handler) send(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) send(ctx context.Context, factory string, r *http.Request) error {
 	a, err := posted(r)
 	if err != nil {
 		return err
@@ -215,6 +236,6 @@ func (h *handler) send(ctx context.Context, factory string, r *http.Request) err
 	return h.source.Send(ctx, factory, a)
 }
 
-func (h *handler) takeBack(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) error {
 	return h.source.TakeBack(ctx, factory, r.PathValue("act"))
 }

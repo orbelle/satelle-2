@@ -93,16 +93,16 @@ func lived(t *testing.T, events, reason, end int) []ledger.Event {
 	return f.kept
 }
 
-func many(t *testing.T) (events []ledger.Event) {
+func many(t *testing.T, size, stories int) (events []ledger.Event) {
 	t.Helper()
-	const each = (manyEvents - 1) / manyStories
+	each := (size - 1) / stories
 	var lives [][]ledger.Event
 	for end := range 4 {
 		lives = append(lives, lived(t, each, 900, end))
 	}
-	long := lived(t, manyEvents-1-each*(manyStories-1), 3800, 0)
+	long := lived(t, size-1-each*(stories-1), 3800, 0)
 	events = ledger.Append(nil, lives[0][0])
-	for i := range manyStories {
+	for i := range stories {
 		life := lives[i%4]
 		if i == 0 {
 			life = long
@@ -125,9 +125,9 @@ type large struct {
 	events  []ledger.Event
 }
 
-func newLarge(t *testing.T) *large {
+func newLarge(t *testing.T, size, stories int) *large {
 	t.Helper()
-	l := &large{Stage: cloudtest.New(t), t: t, events: many(t)}
+	l := &large{Stage: cloudtest.New(t), t: t, events: many(t, size, stories)}
 	l.server = l.StartServer(cloudtest.Ann, "https://hub.example").URL
 	l.browser = l.SignIn(l.server, cloudtest.Ann)
 	cloudtest.Exec(t, l.Server, "INSERT INTO cloud.factories (account, name) SELECT id, 'north' FROM cloud.accounts")
@@ -207,11 +207,12 @@ var routes = map[string]string{
 	"/f/north/":                     "GET /f/{factory}/{$}",
 	"/f/north/needs":                "GET /f/{factory}/needs",
 	"/f/north/stories":              "GET /f/{factory}/stories",
+	"/f/north/new":                  "GET /f/{factory}/new",
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
 }
 
 func TestThePagesOfALargeFactory(t *testing.T) {
-	l := newLarge(t)
+	l := newLarge(t, manyEvents, manyStories)
 	const home = "/f/north/"
 
 	first := l.ask(home, routes[home], "")

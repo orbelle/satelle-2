@@ -196,6 +196,11 @@ func (s SignIn) HandBack(ctx context.Context, factory string) (hosts []cloud.Hos
 	return hosts, err
 }
 
+func (s SignIn) Order(ctx context.Context, factory string, o cloud.Order) (a cloud.Answer, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.OrdersPath, of(factory), o, &a)
+	return a, err
+}
+
 func Answers(ctx context.Context, name, address string) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, address+cloud.HealthPath, nil)
 	if err != nil {

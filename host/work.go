@@ -46,7 +46,7 @@ func (f *Factory) target(id string) (string, error) {
 	}
 	var targets []string
 	for _, e := range events {
-		if e.Subject != id || e.Operation != engine.OpCreated {
+		if e.Subject != id || e.Operation != engine.OpCreated && e.Operation != engine.OpTried {
 			continue
 		}
 		var c engine.Created
@@ -153,9 +153,9 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		return p, err
 	}
 	child := p.repository.tree()
-	tip := child.commit(ctx, "refs/heads/"+p.repository.Branch)
-	if tip == "" {
-		return p, fmt.Errorf("%s has no branch %s to start from", p.repository.Path, p.repository.Branch)
+	tip, err := p.tip(ctx)
+	if err != nil {
+		return p, err
 	}
 	if child.ref(ctx, p.base()) == "" {
 		if _, err := child.git(ctx, "update-ref", p.base(), tip); err != nil {
@@ -171,6 +171,22 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		return p, err
 	}
 	return p, writeFile(ready, p.name+"\n")
+}
+
+func (p place) tip(ctx context.Context) (string, error) {
+	tip := p.repository.tree().commit(ctx, "refs/heads/"+p.repository.Branch)
+	if tip == "" {
+		return "", fmt.Errorf("%s has no branch %s to start from", p.repository.Path, p.repository.Branch)
+	}
+	return tip, nil
+}
+
+func (f *Factory) code(ctx context.Context, a engine.Action) (string, error) {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return a.Revision.ID, err
+	}
+	return p.tip(ctx)
 }
 
 func (p place) settled(ctx context.Context) (bool, error) {

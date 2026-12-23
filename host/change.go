@@ -18,7 +18,7 @@ import (
 )
 
 const (
-	saysVersion = 2 * time.Second
+	saysVersion = 20 * time.Second
 	letsGo      = 100 * time.Millisecond
 	programName = "satelle "
 	Takes       = "--takes"
@@ -138,6 +138,29 @@ func (w *programWatch) next(ctx context.Context) (said string, bad os.FileInfo, 
 	return said, w.bad, err
 }
 
+type Own struct{ watch *programWatch }
+
+func OwnProgram() (*Own, error) {
+	program, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	watch, err := watching(program)
+	return &Own{watch}, err
+}
+
+func (o *Own) Next(ctx context.Context) (said string, fault error) {
+	said, _, fault = o.watch.next(ctx)
+	return said, fault
+}
+
+func (o *Own) GoOn(args, environment []string) {
+	err := GoOn(Replaced{o.watch.program}, args, environment, nil)
+	o.watch.mu.Lock()
+	defer o.watch.mu.Unlock()
+	o.watch.good, o.watch.bad, o.watch.fault = nil, o.watch.good, err
+}
+
 func (w *programWatch) same() bool {
 	w.mu.Lock()
 	defer w.mu.Unlock()
@@ -178,7 +201,7 @@ func replies(ctx context.Context, program string, args ...string) (string, error
 	defer cancel()
 	ask := func() ([]byte, error) {
 		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.WaitDelay = letsGo
+		cmd.WaitDelay = drained
 		return cmd.Output()
 	}
 	out, err := ask()

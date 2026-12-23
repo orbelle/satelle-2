@@ -2,13 +2,13 @@ package host
 
 import (
 	"bytes"
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
 	"os"
-	"path/filepath"
 	"slices"
 	"strings"
 	"sync"
@@ -26,12 +26,14 @@ const (
 )
 
 type role struct {
-	mu     sync.Mutex
-	stands bool
-	others bool
-	term   uint64
-	until  time.Time
-	hosts  []cloud.Host
+	mu      sync.Mutex
+	started bool
+	stands  bool
+	others  bool
+	term    uint64
+	until   time.Time
+	hosts   []cloud.Host
+	drains  bool
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -46,7 +48,7 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return len(r.known()) > 1 }
+func (r *role) many() bool { return r.started || len(r.known()) > 1 }
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -69,7 +71,19 @@ func (r *role) name(id int64) string {
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until = stands, others, term, until
+	r.stands, r.others, r.term, r.until, r.drains = stands, others || r.started, term, until, false
+}
+
+func (r *role) drain(term uint64) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.stands, r.others, r.term, r.until, r.drains = true, true, term, time.Time{}, true
+}
+
+func (r *role) draining() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.drains
 }
 
 func (r *role) may() (term uint64, may bool) {
@@ -92,6 +106,7 @@ type shift struct {
 	stop context.CancelFunc
 	done chan error
 	*change
+	answers []cloud.Answer
 }
 
 func (s *shift) run(ctx context.Context) error {
@@ -119,6 +134,10 @@ func (s *shift) run(ctx context.Context) error {
 			}
 			if err != nil {
 				return err
+			}
+			if s.f.role.draining() {
+				s.next = time.Time{}
+				continue
 			}
 			if s.f.share.over() || s.canTake() {
 				continue
@@ -175,41 +194,53 @@ func (s *shift) turn(ctx context.Context) {
 func (s *shift) take(ctx context.Context) error {
 	f := s.f
 	j, err := f.joined()
+	if j == nil && f.role.started {
+		return cmp.Or(err, errors.New("this machine has not joined its factory"))
+	}
 	if j == nil {
 		s.begin(ctx)
 		if err != nil {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false)
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.notePace(ctx))
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil, Offer: f.offer(ctx), Acts: true}
-	if s.done != nil {
+	drains := s.done != nil && f.role.draining()
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains, Acts: true, Clients: true}
+	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
 				return err
 			}
 		}
 	}
+	if b.Term != 0 {
+		b.Answers, s.answers = s.answers, nil
+	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
+	if ctx.Err() == nil {
+		f.able.heard(err)
+		if fault := f.noteLacks(); fault != nil {
+			s.tell("what this host lacks cannot be written: " + fault.Error())
+		}
+	}
 	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
 		term, _ := f.role.may()
 		f.role.set(true, true, term, time.Time{})
 		s.halt()
-		f.take(s.ctx, nil)
-		return errors.Join(err, f.amend(j, func(now *joined) { now.Until = time.Time{} }))
+		return errors.Join(err, f.take(s.ctx, nil), f.amend(j, func(now *joined) { now.Until = time.Time{} }))
 	}
 	if err != nil {
-		if !j.others() {
+		if f.alone(j) {
 			term, _ := f.role.may()
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.notePace(ctx))
 			}
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
@@ -227,10 +258,18 @@ func (s *shift) take(ctx context.Context) error {
 	others := len(n.Hosts) > 1
 	term, _ := f.role.may()
 	leads := n.Yield || n.Prime && s.done != nil && term == n.Term
-	f.role.set(!leads, others, n.Term, until)
+	prime, named := cloud.PrimeOf(n.Hosts)
+	if drains = named && !n.Prime && s.done != nil; drains {
+		f.role.drain(n.Term)
+	} else {
+		f.role.set(!leads, others, n.Term, until)
+	}
 	if err := f.amend(j, func(now *joined) {
 		if now.Hosts = n.Hosts; !n.Prime || n.Yield {
 			now.Until = time.Time{}
+		}
+		if named && !n.Prime {
+			now.Unled = time.Time{}
 		}
 	}); err != nil {
 		return err
@@ -250,7 +289,7 @@ func (s *shift) take(ctx context.Context) error {
 		if f.share.over() {
 			return nil
 		}
-		_, _, err := f.beat(ctx, j, f.leaving(ctx))
+		_, _, err := f.beat(ctx, j, f.leaving())
 		return err
 	case n.Prime:
 		err := f.follow(ctx, at, j, n.Head, true, s.halt)
@@ -258,56 +297,105 @@ func (s *shift) take(ctx context.Context) error {
 		if err == nil && !behind {
 			err = f.amend(j, func(now *joined) { now.Until = until })
 		}
+		if err == nil && !behind {
+			err = f.leadsAgain(j)
+		}
 		if err != nil || behind {
 			s.halt()
 			f.role.set(true, others, n.Term, time.Time{})
 			if f.share.over() {
 				return err
 			}
-			_, _, left := f.beat(ctx, j, f.leaving(ctx))
+			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
+		noted := errors.Join(f.record(n.Hosts), f.settleAsides())
 		f.role.set(false, others, n.Term, until)
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
-		f.take(s.ctx, n.Leases)
-		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
+		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
+		var fault error
+		if s.answers, fault = f.orders(ctx, n.Orders); len(s.answers) != 0 {
+			f.share.hurry.Store(true)
+		}
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
+	}
+	who := "no host is prime now"
+	if named {
+		who = fmt.Sprintf("%s is prime under number %d", prime.Name(), n.Term)
+	}
+	if drains {
+		s.tell(who + ", and what runs here goes on to its end")
+		return nil
 	}
 	s.halt()
-	who := "no host is prime now"
-	if i := slices.IndexFunc(n.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
-		who = fmt.Sprintf("%s is prime under number %d", n.Hosts[i].Name(), n.Term)
-	}
 	s.tell(who + ", and this host stands by for work")
 	err = f.follow(ctx, at, j, n.Head, false, s.halt)
-	f.take(s.ctx, n.Leases)
+	err = errors.Join(err, f.take(s.ctx, n.Leases))
 	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
-		_, _, left := f.beat(ctx, j, f.leaving(ctx))
+		_, _, left := f.beat(ctx, j, f.leaving())
 		return errors.Join(err, left)
 	}
 	return err
 }
 
-func (f *Factory) leaving(ctx context.Context) cloud.Beat {
-	b := cloud.Beat{Leaves: true, Offer: f.offer(ctx)}
+func (f *Factory) leaving() cloud.Beat {
+	b := cloud.Beat{Leaves: true}
 	f.share.beat(&b)
 	return b
 }
 
-func (f *Factory) beat(ctx context.Context, j *joined, b cloud.Beat) (client.SignIn, cloud.Naming, error) {
-	ctx, cancel := context.WithTimeout(ctx, answering)
+func (f *Factory) leadsAgain(j *joined) error {
+	if _, err := f.pended(); err != nil || j.Unled.IsZero() {
+		return err
+	}
+	if from := j.Unled.Add(silence); time.Now().After(from) {
+		if err := f.Book.Away(from, satelle); err != nil {
+			return err
+		}
+	}
+	return f.amend(j, func(now *joined) { now.Unled = time.Time{} })
+}
+
+func (f *Factory) beat(whole context.Context, j *joined, b cloud.Beat) (client.SignIn, cloud.Naming, error) {
+	asked := time.Now()
+	ctx, cancel := context.WithTimeout(whole, answering)
 	defer cancel()
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		return s, cloud.Naming{}, err
 	}
-	if b.Aside, err = f.asides(); err != nil {
+	if b.Aside, b.Offer, err = f.offering(ctx); err != nil {
 		return s, cloud.Naming{}, err
+	}
+	if !j.Away.IsZero() {
+		c, _ := f.Config(ctx)
+		grace := c.Machine.grace().Milliseconds()
+		b.Grace = &grace
 	}
 	b.Version = f.Version
 	b.Agents, _ = f.agentsNow(ctx)
 	n, err := s.Beat(ctx, j.Name, b)
-	return s, n, err
+	if errors.Is(whole.Err(), context.Canceled) {
+		return s, n, err
+	}
+	err = answered(whole, err)
+	return s, n, errors.Join(err, f.heardOf(j, asked, err))
+}
+
+func (f *Factory) heardOf(j *joined, asked time.Time, err error) error {
+	if unanswered(err) != j.Away.IsZero() {
+		return nil
+	}
+	if !unanswered(err) {
+		asked = time.Time{}
+	}
+	j.Away = asked
+	return f.amend(j, func(now *joined) {
+		if now.Away = asked; !asked.IsZero() && now.Unled.IsZero() && !f.alone(now) {
+			now.Unled = asked
+		}
+	})
 }
 
 func (f *Factory) leave(tell func(string)) {
@@ -321,7 +409,7 @@ func (f *Factory) leave(tell func(string)) {
 		err = f.send(ctx)
 	}
 	if err == nil {
-		_, _, err = f.beat(ctx, j, f.leaving(ctx))
+		_, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {
 		tell("the hub is not told that this host leaves: " + err.Error())
@@ -373,6 +461,8 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 			return err
 		}
 		f.told = told{}
+		f.noted.Clear()
+		f.pending.forget()
 		err = f.Book.Restart()
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
@@ -408,44 +498,13 @@ func (f *Factory) setAside(events []ledger.Event) error {
 	return os.Rename(part.Name(), f.runtime(name))
 }
 
-func (f *Factory) asides() ([]cloud.Aside, error) {
-	files, err := filepath.Glob(f.runtime(asideFile + "*"))
-	if err != nil {
-		return nil, err
-	}
-	var found []cloud.Aside
-	for _, file := range files {
-		known, err := f.recorded(file)
-		if err != nil {
-			return nil, err
-		}
-		if known {
-			continue
-		}
-		data, err := os.ReadFile(file)
-		if err != nil {
-			return nil, err
-		}
-		n := 0
-		var last ledger.Event
-		for lines := json.NewDecoder(bytes.NewReader(data)); lines.More(); n++ {
-			last = ledger.Event{}
-			if err := lines.Decode(&last); err != nil {
-				return nil, fmt.Errorf("%s: %w", file, err)
-			}
-		}
-		if _, err := f.store.after(cloud.Head{Sequence: last.Sequence, Hash: last.Hash}); err != nil {
-			found = append(found, cloud.Aside{File: file, Events: n})
-		}
-	}
-	return found, nil
-}
-
 type setAside struct {
 	Host   string
 	File   string
 	Events int
 	Reason string
+
+	Results []outcome `json:",omitempty"`
 }
 
 func (f *Factory) recorded(file string) (bool, error) {
@@ -477,7 +536,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
 				return err
 			}
 		}
@@ -485,24 +544,38 @@ func (f *Factory) record(hosts []cloud.Host) error {
 	return nil
 }
 
-func (f *Factory) askHosts(ctx context.Context, server, name string) ([]cloud.Host, error) {
-	ctx, cancel := context.WithTimeout(ctx, answering)
+func (f *Factory) askHosts(whole context.Context, server, name string) ([]cloud.Host, error) {
+	ctx, cancel := context.WithTimeout(whole, answering)
 	defer cancel()
 	s, err := client.SignedIn(server)
 	if err != nil {
 		return nil, err
 	}
-	return s.Hosts(ctx, name)
+	hosts, err := s.Hosts(ctx, name)
+	return hosts, answered(whole, err)
 }
 
 func (f *Factory) MayChange(ctx context.Context, act string) error {
 	j, err := f.joined()
-	if j == nil || err != nil || before(j.Until) {
+	if j == nil || err != nil {
 		return err
 	}
+	keeps := (act == "story new" || act == "story revise") && !f.alone(j) && j.led()
+	if keeps && !j.Away.IsZero() && f.Serving() {
+		return Away{j.Away}
+	}
+	if before(j.Until) {
+		return nil
+	}
+	asked := time.Now()
 	hosts, err := f.askHosts(ctx, j.Server, j.Name)
 	prime := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
 	switch {
+	case keeps && unanswered(err):
+		if !j.Away.IsZero() {
+			asked = j.Away
+		}
+		return Away{asked}
 	case err != nil && !j.others():
 		return nil
 	case err != nil:

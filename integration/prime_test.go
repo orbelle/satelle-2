@@ -20,6 +20,13 @@ import (
 
 func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	i.t.Helper()
+	server, b, startHub := i.serviceOf()
+	startHub()
+	return server, b
+}
+
+func (i *installed) serviceOf() (server string, b *browsertest.Browser, startHub func() *program) {
+	i.t.Helper()
 	i.db = cloudtest.Empty(i.t)
 	issuer := oidctest.New(i.t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr := freeAddress(i.t), freeAddress(i.t)
@@ -27,11 +34,13 @@ func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	hubProgram, serverProgram := i.services(server, hub, issuer)
 	i.start(serverProgram("serve", "--addr", serverAddr))
 	i.healthy(cloud.ServerName, server)
-	i.start(hubProgram("serve", "--addr", hubAddr))
-	i.healthy(cloud.HubName, hub)
 	b = browsertest.New(i.t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
-	return server, b
+	return server, b, func() *program {
+		p := i.start(hubProgram("serve", "--addr", hubAddr))
+		i.healthy(cloud.HubName, hub)
+		return p
+	}
 }
 
 func (i *installed) serve() *program {
@@ -128,7 +137,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 	others := slices.DeleteFunc(slices.Clone(hosts), func(h *installed) bool { return h == prime })
 	file := filepath.Join(t.TempDir(), "story.toml")
 	writeFile(t, file, "title = \"held\"\ntext = \"a text\"\n")
-	id := prime.ok("story", "new", file)
+	id := prime.raise(file)
 	at := func(h *installed, step string) func() bool {
 		return func() bool { return regexp.MustCompile(id + `\s+small\s+` + step).MatchString(h.ok("story", "ls")) }
 	}
@@ -233,7 +242,7 @@ func TestAMachineThatWasAwayBringsItsFactoryUpToDateAndDoesAStoryAC5(t *testing.
 	for n := range 2 {
 		file := filepath.Join(first.home, "story.toml")
 		writeFile(t, file, fmt.Sprintf("title = \"story %d\"\ntext = \"a text\"\nrepository = \"trial\"\n", n))
-		ids = append(ids, first.ok("story", "new", file))
+		ids = append(ids, first.raise(file))
 	}
 	first.until("each machine does one", func() bool {
 		var by []string

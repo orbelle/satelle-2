@@ -43,6 +43,7 @@ type source struct {
 	acts      []cloud.Act
 	settles   func()
 	stop      func()
+	person    string
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
@@ -95,7 +96,30 @@ func (s *source) Acts(_ context.Context, _ string, about ...string) (found []clo
 	return found, nil
 }
 
+func (s *source) Who(context.Context) (client, person string) {
+	return "Claude for " + cmp.Or(s.person, "ann"), cmp.Or(s.person, "ann")
+}
+
+func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bool) error {
+	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
+		a.By, a.Person = s.Who(ctx)
+		if a.Made = time.Now(); proposed {
+			a.Proposed = a.By
+		}
+		s.acts = append(s.acts, a)
+	}
+	return nil
+}
+
+func (s *source) TakeBackFor(ctx context.Context, factory, act string) error {
+	return s.TakeBack(ctx, factory, act)
+}
+
 func (s *source) Send(_ context.Context, _ string, a cloud.Act) error {
+	if i := slices.IndexFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID && o.Waiting() }); i >= 0 {
+		a.Proposed = s.acts[i].Proposed
+		s.acts = slices.Delete(s.acts, i, i+1)
+	}
 	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
 		a.By, a.Made = "ann", time.Now()
 		s.acts = append(s.acts, a)
@@ -596,7 +620,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -734,6 +758,17 @@ func TestAC6AMachineThatIsGoneShowsNoCurrentResult(t *testing.T) {
 	w.hides("/f/fac_1/", "no ink", "failing", "until")
 }
 
+func TestAC4TheOverviewNamesWhatAMachineLacksAndWhy(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	offer := json.RawMessage(`{"items":2,"lacks":{"tool quill":"no <ink>","a git remote of repository trial":"it takes no push","agent scribe":"shown elsewhere"}}`)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Serves: true, Seen: beaten, Offer: offer}, {ID: 7, Machine: "attic", Serves: true, Seen: beaten}, {ID: 9, Machine: "shed", Seen: beaten, Gone: true, Offer: offer}}
+	w.says("Machines", "nuc (host 4) has not got a git remote of repository trial it takes no push has not got tool quill no <ink>")
+	if part := w.part("Machines"); strings.Count(part, "has not got") != 2 || strings.Contains(part, "scribe") {
+		t.Errorf("AC4: a machine that lacks nothing or is gone, or an agent, is named:\n%s", part)
+	}
+}
+
 func TestTheOverviewShowsTheLoadOfEachHostAndWhy(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
@@ -777,20 +812,67 @@ func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	}
 }
 
+func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.hides("/f/fac_1/", "hard limit")
+	for _, c := range []struct {
+		pace engine.Pace
+		want string
+	}{
+		{engine.Pace{Number: 6, Limit: 6, History: 6, By: engine.ByLimit, Reason: "nothing asks for fewer"}, "at most 6 now of the hard limit 6, by the hard limit: nothing asks for fewer"},
+		{engine.Pace{Number: 2, Limit: 6, History: 6, By: engine.ByLoad, Reason: "the machine is hot"}, "at most 2 now of the hard limit 6, by load: the machine is hot"},
+		{engine.Pace{Number: 4, Limit: 6, History: 4, By: engine.ByHistory, Reason: "5 at once finished no more"}, "at most 4 now of the hard limit 6, by history: 5 at once finished no more"},
+	} {
+		w.must(w.book.Note(engine.OpParallel, "", c.pace, machine))
+		w.shows("/f/fac_1/", "Load 1 run and 0 are parked, "+c.want)
+	}
+	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Reason: "parallel is not set any more"}, machine))
+	w.hides("/f/fac_1/", "hard limit")
+}
+
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "waiting at the first step")
+	w.hides("/f/fac_1/", "waiting to start")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 1, finished in the last 24h0m0s: 0")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "waiting at the first step: 1, limit: 3, finished in the last 24h0m0s: 1")
+	w.shows("/f/fac_1/", "waiting to start: 1, limit: 3, finished in the last 24h0m0s: 1")
+}
+
+func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
+	w := newWorld(t)
+	apply := func(source, title string) *engine.Set {
+		set, err := engine.Load("testdata/factory")
+		w.must(err)
+		set.Source, set.Trial = source, &engine.Trials{Ends: []string{"inking"}}
+		set.Commit = engine.Commit{Title: title, Date: time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC)}
+		if title != "" {
+			_, err = w.book.Apply(set, patron)
+			w.must(err)
+		}
+		return set
+	}
+	apply(strings.Repeat("a", 40), "The first one")
+	w.create("sto_1", engine.Created{Title: "Ode to rain"})
+	w.must(w.book.Try("sto_2", engine.Created{Title: "Sonnet of dust", Revision: engine.Revision{ID: "rev-2"}}, apply(strings.Repeat("b", 40), ""), patron))
+	w.shows("/f/fac_1/", "applied aaaaaaaaaaaa of ", ": The first one")
+	w.hides("/f/fac_1/stories", "on aaaaaaaaaaaa", "on commit aaaaaaaaaaaa")
+	apply(strings.Repeat("c", 40), "The next one")
+	w.create("sto_3", engine.Created{Title: "Ballad"})
+	w.shows("/f/fac_1/", "applied cccccccccccc of ", ": The next one", "2026")
+	w.shows("/f/fac_1/stories", "Ode to rain on commit aaaaaaaaaaaa", "Sonnet of dust trial of bbbbbbbbbbbb")
+	w.hides("/f/fac_1/stories", "commit cccccccccccc")
+	w.shows("/f/fac_1/stories/sto_1", "Factory on commit aaaaaaaaaaaa")
+	w.shows("/f/fac_1/stories/sto_2", "Factory trial of bbbbbbbbbbbb by ann")
+	w.hides("/f/fac_1/stories/sto_3", "on commit")
 }

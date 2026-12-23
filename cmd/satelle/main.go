@@ -22,16 +22,25 @@ const usage = `satelle COMMAND
   init [--from SOURCE [--revision REVISION]]
                                     make this git repository a factory; --from starts it with the committed
                                     .satelle folder of another one, a folder or a git address
-  check [DIR]                       check the .satelle folder of DIR, and change nothing
+  check [DIR]                       check the .satelle folder of DIR, and change nothing;
+                                    in a factory or the worktree of a story it also names each open item that would
+                                    lose an agent or repository it still needs
   apply                             apply the committed .satelle folder
-  story new FILE                    raise a story from a TOML file
+  story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
+                                    factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
-  story ls                          list the stories and tasks
+  story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
+                                    their results
   story show ID                     show one of them
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
+  hold ID [--after STORY | --until TIME] REASON
+                                    put a story on hold where it is; it goes on by itself when STORY has ended or at
+                                    TIME, such as 2026-12-24T15:00, and else when it is taken off
+  unhold ID [REASON]                take a story off hold; it goes on at the same step
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
@@ -49,6 +58,9 @@ const usage = `satelle COMMAND
                                     program, factory, repositories, sign-in, join and service, and a check of each
                                     agent; --trust lets an agent program there trust the folder of the factory
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
+  worker --start                    start as a worker of a factory with nobody present: bring the factory, its
+                                    repositories and its tools, join, and serve; the image runs this, and
+                                    RUN.md names the variables that it reads
   join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it
   hand-back                         be prime only when no other host can be, until join is run again
@@ -61,11 +73,12 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what runs, what waits, what needs a person
+  status                            what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
-                                    beside it; a serve that runs goes on as the new one, and so does what it runs
+                                    beside it; a serve that runs goes on as the new one, and so does what it runs;
+                                    an open screen goes on as the new one too
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
@@ -78,7 +91,10 @@ var (
 	Build   = "dev"
 )
 
-const released = "release"
+const (
+	released = "release"
+	notNow   = 75
+)
 
 var errUsage = errors.New("usage")
 
@@ -99,12 +115,23 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
-	if err != nil {
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	var later host.NotNow
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		return 2
+	case errors.As(err, &later):
+		return notNow
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -180,6 +207,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
 		return errUsage
 	}
+	if s, is := host.StillStarting(); is && name == "status" {
+		return c.starting(s)
+	}
 	root, err := host.Find(here)
 	if err != nil {
 		return err
@@ -214,12 +244,15 @@ type command struct {
 
 var commands = map[string]command{
 	"apply":        {0, 0, call.apply},
-	"story new":    {1, 1, call.storyNew},
+	"story new":    {1, 3, call.storyNew},
 	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 0, call.storyList},
+	"story ls":     {0, 2, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
+	"hold":         {2, -1, call.hold},
+	"unhold":       {1, -1, call.unhold},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
 	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},

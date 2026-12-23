@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"maps"
@@ -33,13 +34,17 @@ func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
 func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	var by engine.Actor
 	var named bool
-	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(a.By) })
+	person := cmp.Or(a.Person, a.By)
+	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(person) })
+	if a.Person != "" {
+		by = engine.Client(a.By)
+	}
 	by.Place, by.Act = cloud.Web, a.ID
-	op, err := cloud.OpTakenBack, error(engine.Refusal(a.By+" took it back"))
+	op, err := cloud.OpTakenBack, error(engine.Refusal(cmp.Or(a.BackBy, a.By)+" took it back"))
 	switch {
 	case a.Back:
 	case !named:
-		op, err = cloud.OpRefused, engine.Refusal(a.By+" is not one of the people of this factory")
+		op, err = cloud.OpRefused, engine.Refusal(person+" is not one of the people of this factory")
 	default:
 		op, err = cloud.OpRefused, f.act(ctx, a, by)
 	}

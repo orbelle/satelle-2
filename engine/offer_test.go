@@ -111,6 +111,18 @@ func TestAC1WhatIsOfferedIsWhatTheBookTakes(t *testing.T) {
 		t.Errorf("AC1: a story whose step is gone is offered %+v", ways)
 	}
 	gone.agrees("the step of a story is gone")
+
+	back := newWorld(t, loaded(t, lookedAt(t)))
+	back.waiting("sto_1")
+	back.must(back.book.Move("sto_1", "cancelled", "", "no more", owner))
+	if moves, _, _ := back.agrees("a route leaves the end"); moves == 0 {
+		t.Error("AC5: the way back from an end is not offered")
+	}
+	_, err = back.book.Apply(loaded(t, lookedAt(t, "delivery.toml", "start = \"backlog\"", "start = \"first\"", "delivery.toml", "[steps.backlog]", "[steps.first]",
+		"delivery.toml", "keep = \"backlog\"", "keep = \"first\"", "delivery.toml", "\"cancelled\"]\nto = \"backlog\"", "\"cancelled\"]\nto = \"first\"",
+		"delivery.toml", "from = [\"backlog\"]", "from = [\"first\"]")), owner)
+	back.must(err)
+	back.agrees("the step to come back to is gone")
 }
 
 func TestAC3ThePeopleAreThoseOfTheAppliedSet(t *testing.T) {
@@ -181,5 +193,45 @@ func TestAC3AWordingThatWasChangedSinceIsNotOverwritten(t *testing.T) {
 	}
 	if applied, state := w.fold(); Rewordable(applied, state, "sto_9") == nil {
 		t.Error("AC3: a story that does not exist can be changed")
+	}
+}
+
+func TestAC4AClientHasNoRoleOfThePerson(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, edited(t, "factory.toml", `start = "auto"`, `start = "person"`, "delivery.toml", `by = ["owner", "orchestrator"]`, `by = ["owner"]`)))
+	w.create("sto_1", Created{Tags: []string{"risk:high"}})
+	w.create("sto_2", Created{})
+	client := Client("owner for ann")
+	if client.Kind != ledger.KindAgent || client.is("owner") || client.is("ann") || !slices.Equal(client.Roles, []string{Orchestrator}) {
+		t.Errorf("AC4: a client that is named like a role is %+v", client)
+	}
+	w.settle()
+	applied, state := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	asked, started := 0, 0
+	for _, id := range state.Order {
+		it := state.Items[id]
+		asked += len(Asks(it, owner))
+		if open := Asks(it, client); len(open) != 0 {
+			t.Errorf("AC4: a client is asked %+v", open)
+		}
+		for _, open := range Asks(it, owner) {
+			w.refused(w.copied().Finish(open.Answer(Passed, ""), client), "is for the person")
+		}
+		if way := func(o Way) bool { return o.To == "cancelled" }; !it.Ended && slices.ContainsFunc(Routes(applied, state, id, owner), way) == slices.ContainsFunc(Routes(applied, state, id, client), way) {
+			t.Errorf("AC4: the route of the owner is open to a client as it is to the owner")
+		}
+	}
+	for _, a := range due {
+		if a.Item == "" && MayStart(applied, a, owner) {
+			started++
+			if MayStart(applied, a, client) {
+				t.Errorf("AC4: a client may start %s", a.Queue)
+			}
+		}
+	}
+	if asked == 0 || started == 0 {
+		t.Errorf("AC4: the owner is asked %d times and may start %d queues", asked, started)
 	}
 }

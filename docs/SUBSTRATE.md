@@ -4,20 +4,22 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/agents.toml       the agents
+    .satelle/tools.toml        the tools that a started machine installs
     .satelle/workflows/*.toml  the workflows, gates, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
 
-`satelle check` judges the folder as it is. `satelle apply` puts the committed folder in force. Both refuse a key
-that is not on this page. A length of time is written `90s`, `15m`, `2h` or `5d`. NAME stands for a name the factory
-chooses.
+`satelle check` judges the folder as it is. In a factory, or in the worktree of one of its stories, it also names each
+open item that would lose an agent or a repository it still needs, and fails. `satelle apply` puts the committed folder
+in force, and checks this again. Both refuse a key that is not on this page. A length of time is written `90s`, `15m`,
+`2h` or `5d`. NAME stands for a name the factory chooses.
 
 ## satelle.toml
 
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left its first step, then to a new one, and within each to the one that has waited longest. |
+| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that has waited longest. |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -30,11 +32,19 @@ chooses.
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
+| `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
+| `parallel.history` | How far back the stories that ended count. Without it `7d`. |
+| `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
+| `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from. |
+| `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
+| `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
+| `trial.secrets` | The secrets that a trial may use. |
 
 ### How many items a machine takes
 
@@ -59,6 +69,64 @@ down = "1m"
 up = "3m"
 ```
 
+### How many stories a factory runs
+
+```toml
+[parallel]
+limit = 6
+```
+
+With this table satelle works out how many items the factory works on at once. The number is the smallest of three:
+
+- The hard limit, `parallel.limit`. It is never exceeded, also when a machine joins, comes back or becomes prime.
+- The load: the numbers of all machines that serve, together. Each comes from the load of that whole machine, as above.
+  With neither `machine.load` nor `machine.pressure`, these limits apply: `cpu = 85`, `memory = 10`, `down = "1m"`,
+  `up = "3m"`. Of these, a measure that cannot be read does not count.
+- The history. For each story that ended within `parallel.history`, the ledger tells how long it was at work and how many
+  were at work with it. A number finishes as many stories an hour as it is itself, divided by the median time of its
+  stories. A story that ended without passing counts as one that took for ever. When a higher number finished no more
+  than a lower one, the history allows one less than the higher. It needs `parallel.least` stories at both, and it must
+  hold with any single story left out, so one more than that at both. When the stories that say so are too old, the number
+  rises again.
+
+An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
+answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
+example because a secret is missing, keeps its place for a minute, also when another machine becomes prime, and then gives
+it up: `satelle log` has that as `parallel.left`, with what is in the way. A task counts as one item.
+When the number falls, or the limit is lowered, what is at work goes on to the end of its step and is parked there.
+Parked stories go on before new ones start. Of the stories that have left the step at which they wait to start and are
+not at work, each one above `parallel.waiting` lowers the number for new ones by one; one new story can always start
+when nothing runs. Those that are set aside do not count.
+
+`satelle status` and the page of the factory show how many run and are parked, the number, the hard limit, and what decided
+the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
+
+### A trial of a commit
+
+A trial is one story that runs on a commit of the factory that need not be applied. It is raised with
+`satelle story new FILE --commit COMMIT`: see "Try a commit before it is applied" in RUN.md. The applied
+`satelle.toml` says how far it goes:
+
+```toml
+[trial]
+ends = ["approved"]
+secrets = ["GH_TOKEN"]
+```
+
+Without this table a trial is refused. When the work, needs and gates of a step in `ends` have passed, or `when` skips
+that step, the trial ends there: it goes no further and enters no queue. Each name is a step of some workflow, and
+neither an end nor parked. Without `secrets` a trial uses none.
+
+The workflows, gates, scripts, skills and agents come from the commit. `satelle.toml`, the groups and the limit of
+waiting stories stay those that are applied. What the commit itself says under `trial` does not count.
+
+A commit is refused when its workflow for the story reaches no step in `ends`, passes one by, enters a queue before
+one, or uses a secret that is not listed, and when one of its agents signs in with a variable that no applied agent
+signs in with. `ends` and `secrets` are fixed when the trial is raised: a later apply does not change them.
+
+A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
+it is at work it takes a place like any other story.
+
 ## agents.toml
 
 | Key | What it says |
@@ -71,7 +139,30 @@ up = "3m"
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
-| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. |
+| `agents.NAME.sign_in` | The variables the program signs in with, which are kept in its environment. On a machine started with `satelle worker --start` the program gets no other variable that looks like a secret, and none that only another agent names. |
+
+## tools.toml
+
+A machine started with `satelle worker --start` installs these programs, the agent programs among them, before it takes work,
+and finds them first on its PATH. On other machines the owner installs them. A list that is applied later comes with the next start.
+A script, or an agent that may run scripts, is not given to a machine that could not install one of them. For a tool with the name of an
+agent program that `agents.toml` uses, only the work of those agents is kept away.
+
+| Key | What it says |
+|---|---|
+| `tools.NAME.version` | The version, which the check must print. |
+| `tools.NAME.url` | The https address of the file. It holds no sign-in and no query. |
+| `tools.NAME.sha256` | The sha256 of that file, 64 hex digits in small letters. A file with another sum is deleted and never unpacked or run. |
+| `tools.NAME.bin` | The paths of its programs, when the file is a tar archive. The check runs the first. Without it the file itself is the program NAME. |
+| `tools.NAME.check` | The arguments of the check. Without it, `--version`. |
+
+```toml
+[tools.gh]
+version = "2.83.1"
+url = "https://github.com/cli/cli/releases/download/v2.83.1/gh_2.83.1_linux_amd64.tar.gz"
+sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
+bin = ["gh_2.83.1_linux_amd64/bin/gh"]
+```
 
 ## The workflow files
 
@@ -82,7 +173,12 @@ and `waiting` are each written once.
 |---|---|
 | `name` | The name of the workflow. |
 | `start` | Its first step. |
+| `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
+| `look.gate` | The gate that judges a waiting story again. It is a `command`, or a `review` with one agent, and no step or route of the workflow names it. See "Waiting stories are looked at again". |
+| `look.after` | A story is due this long after it was raised or last looked at. |
+| `look.finished` | It is due when this many stories of its repository have finished since then. With both keys the first to come true counts. |
+| `look.to.NAME` | NAME is an answer of the gate, and this is the step it leads to: the one where stories wait, one before it, a parked step or an end. |
 
 ### Steps
 
@@ -104,12 +200,14 @@ and `waiting` are each written once.
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
 | `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. |
+| `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates` is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
 | `steps.NAME.end` | An item that comes here has ended. |
-| `steps.NAME.park` | An item that comes here is set aside, until it is moved. |
+| `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it, and only `person` is counted as needing a person. Without it they are listed under a person. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -118,7 +216,7 @@ A `[[route]]` is a move that is asked for with `satelle move`.
 
 | Key | What it says |
 |---|---|
-| `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. |
+| `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. An end that is named here can be left: see "Waiting stories are looked at again". |
 | `route.to` | The step it goes to. `@prior` is the step that a parked item came from. |
 | `route.by` | The people and roles that may take it. Without it anybody may. |
 | `route.gates` | Gates on the move, as for a step. |
@@ -143,6 +241,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.answer` | The script that looks for the answer. |
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
+| `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
@@ -171,7 +270,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `workflows.rule.tag` | The tag. |
 | `workflows.rule.repository` | The repository. |
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
-| `depends.tag` | With `after`, a story tagged `after:ID` waits at its first step for that story. |
+| `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
@@ -181,7 +280,8 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 
 ### How many stories may wait
 
-The table `waiting` limits the stories at the first step of their workflows. Without it there is no limit.
+The table `waiting` limits the stories at the step where they wait: the one that `waits` of their workflow names, or
+else its first. Without it there is no limit.
 
 | Key | What it says |
 |---|---|
@@ -192,16 +292,160 @@ The table `waiting` limits the stories at the first step of their workflows. Wit
 | `waiting.categories` | Stories of these categories are let in above the limit, on the record. |
 | `waiting.tags` | The same for stories with one of these tags. |
 
-A story waits while it is at the first step of its workflow. It has finished when the `pass` of a step brought it to an
+A story waits while it is at that step. It has finished when the `pass` of a step brought it to an
 end; one that a route or a failure brought there does not count. Tasks count as neither. The limit is the number that
 finished in `window`, times `last` divided by `window`, rounded down and held between `min` and `max`. When that many
-wait, `satelle story new` is refused and says when to try again. Nothing else is refused by the limit: a story that is
-there can be stopped, resumed, revised and sent back.
+wait, no story comes in: `satelle story new` is refused and says when to try again, or, with `waits`, the story stays
+at the step before with that reason. Nothing else is refused by the limit: a story that is there can be stopped,
+resumed, revised and sent back.
+
+A story on hold is not counted, whether `satelle hold` put it there or it is at a parked step with `for = "hold"`. How
+many are on hold is shown beside the limit. A story that goes on at the step where stories wait is not refused, so more
+than the limit can then wait there. See [Put a story on hold](RUN.md#put-a-story-on-hold).
 
 ### Another repository for a story
 
-`satelle story revise` can give a story another repository while the story is still at its first step. The story then
-starts afresh there, in the workflow that fits by the applied rules. Its branch in the earlier repository is kept.
+`satelle story revise` can give a story another repository while the story is still at its first step, or, with
+`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits
+by the rules of the version it is on. Its branch in the earlier repository is kept. A held story that would come
+straight to the step where stories wait needs a place there.
+
+### An inbox before the backlog
+
+A workflow with `waits` holds its stories at the steps before that one. A held story takes no place, is not counted by
+`waiting`, and raising one is never refused for the number there. The limit is applied when it moves to the step that
+`waits` names: a move that is asked for is refused, and one by `pass` is made as soon as there is room.
+
+In this example anyone raises a story into `inbox`. The script `story-shape` judges it there, and the owner lets it
+into `backlog` or sends it back:
+
+```toml
+name = "delivery"
+start = "inbox"
+waits = "backlog"
+
+[steps.inbox]
+gates = ["story-shape"]
+
+[steps.returned]
+park = true
+
+[steps.backlog]
+pass = "build"
+
+[steps.build]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[[route]]
+from = ["inbox"]
+to = "backlog"
+by = ["owner"]
+gates = ["story-shape"]
+
+[[route]]
+from = ["inbox"]
+to = "returned"
+by = ["owner"]
+
+[[route]]
+from = ["returned"]
+to = "inbox"
+
+[gates.story-shape]
+command = "story-shape"
+
+[workflows]
+default = "delivery"
+
+[waiting]
+min = 3
+max = 20
+last = "14d"
+window = "7d"
+```
+
+The step `inbox` has no `pass`, so only the route leads on. The gate on the route is judged when the move is asked for,
+so a story that is not sound cannot be let in. `satelle status` and Needs You list the held stories: who raised each,
+by what, how long ago, what its gates said, and what it waits for.
+
+Until a story leaves `backlog` it can be revised. One that is revised after it was let in goes back to `start`, to be
+judged and let in again. A story that later work sent back to `backlog` has left it, and stays there when it is revised.
+
+`satelle check` refuses a workflow in which a step can be reached both around the step that `waits` names and from it.
+So held stories need a parked step of their own when another one has a route straight into later work, and with several
+steps before the backlog a story is sent back from there to the first of them.
+
+### Waiting stories are looked at again
+
+With the table `look`, the stories at the step where they wait are judged again as the work goes on. Without it nothing
+is looked at. Set it only when every machine and the server run a release that knows it: an older one cannot read it.
+
+```toml
+name = "delivery"
+start = "backlog"
+
+[look]
+gate = "still-wanted"
+after = "14d"
+finished = 20
+to = { keep = "backlog", rewrite = "returned", stale = "cancelled" }
+
+[steps.backlog]
+pass = "build"
+
+[steps.returned]
+park = true
+
+[steps.build]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["returned", "cancelled"]
+to = "backlog"
+
+[[route]]
+from = ["backlog", "returned"]
+to = "cancelled"
+
+[gates.still-wanted]
+command = "still-wanted"
+
+[workflows]
+default = "delivery"
+
+[depends]
+tag = "after"
+met_by = ["done"]
+```
+
+A story is looked at while its work at that step has not begun, or while it stays there until it changes. A finished
+story is one that `waiting` counts. The look comes after all other work, one story at a time, and the one that has waited
+longest for it is first. A story that is due starts no work before its look.
+
+The gate judges against the branch of the repository as it is then, and not against the story's own branch. It is told
+which stories finished since the last look, which wait beside this one, and which wait for it. It gives one of the
+answers in `look.to`, a reason, and the IDs of the stories that made it so. An answer that keeps the story where it is
+changes nothing else. A look that could not be done, or that gave another answer, keeps the story too, and says why.
+`satelle status` shows the age and the last look of each waiting story, and the page of a story shows the whole of it.
+
+In a workflow with `look`, a story that others wait for is not cancelled in silence. While a story waits for this one by
+the tag of `depends` and has not begun, no answer and no move brings this one to an end outside `met_by` unless the
+reason names it. The story that waits then shows that reason.
+
+A route whose `from` names an end brings a story back with its title, text, category and tags as they were. It leads to a
+step to work at, has no gates, and is not for a workflow that a queue starts. The story needs a place, counts as one that
+has not begun, and goes on in the applied workflow.
 
 ## What a script is given
 
@@ -218,7 +462,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CATEGORY` | Its category. |
 | `SATELLE_TAGS` | Its tags, with a space between them. |
 | `SATELLE_WORKFLOW` | Its workflow. |
-| `SATELLE_VERSION` | The version of the applied workflows it is on. |
+| `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |
 | `SATELLE_GATE` | The gate, when the script is one of a gate. |
 | `SATELLE_ATTEMPT` | The number of the attempt. |
@@ -229,6 +473,11 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
+| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. It counts only when the script passes. |
+| `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
+| `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. |
+| `SATELLE_BESIDE` | The same for the stories that wait there too. |
+| `SATELLE_DEPENDENTS` | The same for the stories that wait for this one. |
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
@@ -238,6 +487,16 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+
+The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, and `"$SATELLE" story revise ID FILE`.
+Both work in the same way on every machine: the prime makes the record, and the command waits for its answer. When no
+prime answers within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the
+script passes that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
+On the machine that was prime when the server went away the act is kept until it is prime again: the command prints
+the ID in the same way, says on standard error that it waits for the server, and ends with 0.
+
+Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
+nothing is changed, also when the story was changed in between. Another text is another act.
 
 ## What an exit code means
 
