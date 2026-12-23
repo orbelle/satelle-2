@@ -141,6 +141,7 @@ func New(source Source, site Site, most int64) *Pages {
 	}
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))

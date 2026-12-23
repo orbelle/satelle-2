@@ -292,7 +292,7 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 ## The workflow files
 
 A file with `name` describes one workflow. Gates, principles, queues, groups and schedules can be in any file;
-`workflows`, `depends` and `waiting` are each written once.
+`workflows`, `depends`, `epics` and `waiting` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -568,11 +568,46 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
+| `epics.tag` | With `epic`, a story tagged `epic:NAME` belongs to the epic NAME. A word without a colon or white space, and not the one of `depends`. It is needed in the table. See "Epics". |
+| `epics.titles.NAME` | The title of the epic NAME, on one line. Without it the epic is shown by its name. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
+
+### Epics
+
+An epic is a larger aim that many stories serve. The factory names the tag whose values are its epics, and can give each
+a title:
+
+```toml
+[epics]
+tag = "epic"
+
+[epics.titles]
+web = "Web pages"
+"platform/vault" = "The vault"
+```
+
+The pages of the factory then have the view Epics, with how much of each epic is done. Without the table there is no
+such view. A `/` in a name puts one epic below another: a story tagged `epic:platform/vault` counts in `platform/vault`
+and in `platform`. Stories without the tag are counted together as No epic.
+
+A story is in one of four parts:
+
+| Part | Which stories |
+|---|---|
+| done | The `pass` of a step, or a skip, brought it to an end. |
+| waits for a release | A queue holds it, or a task of a queue carries it. |
+| not started | Its work has not begun, as "Which version an item goes by" says. |
+| in work | Every other open story, also one that is stopped or on hold. |
+
+A story that came to an end in another way is not counted, and neither is a task or a trial. The share that is done is
+rounded down, so 100% means that nothing is open.
+
+A program from before the table `epics` cannot read the file: set it only when every machine and the server run a
+release that knows it.
 
 ### Which item is next
 

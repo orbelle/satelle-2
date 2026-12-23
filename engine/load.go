@@ -32,6 +32,7 @@ type file struct {
 	Schedules  map[string]Schedule
 	Workflows  *Rules
 	Depends    *Depends
+	Epics      *Epics
 	Groups     []Group
 	Waiting    *Waiting
 }
@@ -109,6 +110,10 @@ func (s *Set) add(name string) error {
 	if f.Depends != nil {
 		once("table depends")
 		s.Depends = *f.Depends
+	}
+	if f.Epics != nil {
+		once("table epics")
+		s.Epics = f.Epics
 	}
 	if f.Waiting != nil {
 		once("table waiting")
