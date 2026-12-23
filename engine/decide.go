@@ -87,6 +87,8 @@ type Action struct {
 	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
+	Labels      []string   `json:"-"`
+	LabelWait   Duration   `json:"-"`
 	seq         uint64
 }
 
@@ -103,6 +105,24 @@ func (a Action) Allows(branch string) bool {
 }
 
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
+
+func Fits(wants, has []string, late bool) bool {
+	if len(has) == 0 {
+		return len(wants) == 0 || late
+	}
+	return slices.ContainsFunc(wants, func(label string) bool { return slices.Contains(has, label) })
+}
+
+func (a Action) Awaits() string {
+	if len(a.Labels) == 0 {
+		return ""
+	}
+	awaits := "a machine with the label " + strings.Join(a.Labels, " or ")
+	if a.LabelWait != 0 {
+		awaits += fmt.Sprintf(", or one without a label once %s are over", a.LabelWait)
+	}
+	return awaits
+}
 
 func Decide(applied Applied, state State, now time.Time) []Action {
 	items, queues := deciding(applied, state, now).due()
@@ -547,7 +567,15 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Evidence = v.it.Last.Evidence
 	}
 	a.Request = v.requested()
+	a.Labels, a.LabelWait = v.labels(g)
 	return a
+}
+
+func (v view) labels(g Gate) ([]string, Duration) {
+	if len(g.Labels) != 0 {
+		return g.Labels, g.LabelWait
+	}
+	return v.step.Labels, v.step.LabelWait
 }
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
@@ -560,6 +588,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a.Command = g.Answer
 		a.Every = g.Every
 		a.Secrets = g.Secrets
+		a.Labels, a.LabelWait = v.labels(g)
 		if r := v.it.Request; r != nil && open.seq > r.seq {
 			a.Request = v.requested()
 		}

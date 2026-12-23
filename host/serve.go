@@ -245,7 +245,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			if err != nil {
-				f.remotes.sought.Delete(a.Item)
+				f.remotes.sought.Delete(pieceOf(a))
 			}
 			var waits engine.Waits
 			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {

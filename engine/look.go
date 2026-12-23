@@ -66,6 +66,7 @@ func (v view) look() []Action {
 	}
 	a.Reason = "it waits since " + v.it.Fresh.At.UTC().Format("2006-01-02 15:04") + " UTC and is looked at again"
 	a.Look = v.looking()
+	a.Labels, a.LabelWait = nil, 0
 	return []Action{a}
 }
 

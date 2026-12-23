@@ -802,6 +802,8 @@ func (it *Item) Has(a Action, since uint64, asks bool) bool {
 	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
 }
 
+func (it *Item) AwaitsAgent(a Action) bool { return it.Waiting[key(a.Gate, a.Part)] }
+
 func (it *Item) held(worker string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })
 }

@@ -144,6 +144,77 @@ func TestAC1CheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	}
 }
 
+func TestCheckFailsForALabelThatNoRemoteOfTheSubstrateHas(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + labelled(farAway, "heavy")}
+	for name, text := range farScripts() {
+		files["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(files)
+	const step = "command = \"small\"\n"
+	w.edit("workflows/small.toml", step, step+"labels = [\"heavy\"]\n")
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a label that a remote has: %v", err)
+	}
+	w.edit("workflows/small.toml", "heavy", "havy")
+	if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), `step first: it names label "havy", which no remote has`) {
+		t.Errorf("a label that no remote has: %v", err)
+	}
+}
+
+func labelled(remote string, labels ...string) string {
+	return strings.Replace(remote, "most = ", fmt.Sprintf("labels = [\"%s\"]\nmost = ", strings.Join(labels, "\", \"")), 1)
+}
+
+func TestAStepWithALabelIsDoneByTheRemoteThatIsStartedForIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(1, strings.Replace(labelled(farAway, "heavy"), `idle = "4s"`, `idle = "1h"`, 1)+"[people]\nann = []\n", map[string]string{
+		"small.toml": strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nlabels = [\"heavy\"]\ngates = [\"seen\"]\n", 1),
+		"plain.toml": strings.Replace(twoSteps, "name = \"small\"", "name = \"plain\"", 1), "rules.toml": seen}, farScripts())
+	a := fl.hosts[0]
+	const waits = "waits for a machine with the label heavy: "
+	a.raise("sto_1")
+	a.waits("sto_1", waits, noLabel)
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	if r.Name != "far" || !strings.Contains(r.Reason, "sto_1 waits since") || !strings.Contains(r.Reason, waits) {
+		t.Errorf("it is started because %q", r.Reason)
+	}
+	fl.comesAs(r.ID)
+	a.until("the first step is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first story ends", func() bool { return a.ended("sto_1") })
+	did := func(id string) (all []string) {
+		for _, d := range a.did(id, engine.OpStarted) {
+			all = append(all, strings.TrimSpace(d.Step+" "+d.Gate)+" on "+d.Worker)
+		}
+		return all
+	}
+	if got, want := did("sto_1"), []string{"first on host 2", "first seen on host 2", "second on host 1"}; !slices.Equal(got, want) {
+		t.Errorf("the story was done by %q, and not by %q", got, want)
+	}
+	for _, id := range []string{"sto_2", "sto_3"} {
+		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "plain"}, ann))
+	}
+	a.until("one of two stories without a label waits beside a free machine that has one", func() bool {
+		return slices.ContainsFunc([]string{"sto_2", "sto_3"}, func(id string) bool {
+			found, ok := a.obstacleOf(id)
+			return ok && strings.Contains(found.why, onlyLabel)
+		})
+	})
+	for _, id := range []string{"sto_2", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+		a.until(id+" ends", func() bool { return a.ended(id) })
+		if got := strings.Join(did(id), ", "); strings.Contains(got, "host 2") {
+			t.Errorf("work without a label was given to the machine with one: %s", got)
+		}
+	}
+	if all := a.remotesNow(); len(all) != 1 {
+		t.Errorf("a remote was started for work that it may not take: %+v", all)
+	}
+}
+
 func TestAC2ARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -210,7 +281,7 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 		a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_4" })]
 		a.Agent = agent
 		sh.loop.Take(a)
-		if _, sought := w.remotes.sought.Load("sto_4"); sought != want {
+		if _, sought := w.remotes.sought.Load(piece{item: "sto_4"}); sought != want {
 			t.Errorf("AC2: %s: a machine more is sought: %v", name, sought)
 		}
 		return a
@@ -226,17 +297,17 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	if _, err := sh.loop.Author(engine.Action{Item: "sto_4", Kind: engine.KindAgent, Agent: "nobody"}); err == nil {
 		t.Fatal("an agent that is not there is an author")
 	}
-	if _, sought := w.remotes.sought.Load("sto_4"); sought {
+	if _, sought := w.remotes.sought.Load(piece{item: "sto_4"}); sought {
 		t.Error("AC2: what its agent holds back seeks a machine")
 	}
 	a.Look = &engine.Looking{}
 	sh.loop.Take(a)
-	if _, sought := w.remotes.sought.Load("sto_4"); sought {
+	if _, sought := w.remotes.sought.Load(piece{item: "sto_4"}); sought {
 		t.Error("AC2: a look, which stays on the prime, seeks a machine")
 	}
 	a.Look, a.Prime = nil, true
 	sh.loop.Take(a)
-	if _, sought := w.remotes.sought.Load("sto_4"); sought {
+	if _, sought := w.remotes.sought.Load(piece{item: "sto_4"}); sought {
 		t.Error("AC2: a step that only the prime does seeks a machine")
 	}
 
@@ -343,7 +414,7 @@ func newLater(t *testing.T, change func(*engine.Remote)) *later {
 
 func (l *later) waiting(ids ...string) {
 	for _, id := range ids {
-		l.waits = append(l.waits, awaited{id, 0, "all is full", l.now})
+		l.waits = append(l.waits, awaited{item: id, why: "all is full", since: l.now})
 	}
 }
 
@@ -431,6 +502,60 @@ func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *test
 	l.decides("AC2: `stop` is over before its life is", "end rem_1")
 	r.Did = false
 	l.decides("AC3: a life with no step done", "end rem_1 failed")
+}
+
+func TestARemoteIsStartedOnlyForWorkThatItMayTake(t *testing.T) {
+	t.Parallel()
+	heavy := []string{"heavy"}
+	begin := func(waits ...awaited) *later {
+		l := newLater(t, func(r *engine.Remote) { r.Labels = heavy })
+		remotes := l.applied.Sets["one"].Remotes
+		plain, other := remotes["far"], remotes["far"]
+		plain.Labels, other.Labels = nil, []string{"other"}
+		remotes["near"], remotes["third"] = plain, other
+		for _, w := range waits {
+			w.since = l.now.Add(-time.Minute)
+			l.waits = append(l.waits, w)
+		}
+		return l
+	}
+	starts := func(l *later, what string, want ...string) {
+		t.Helper()
+		var got []string
+		for _, d := range l.decide() {
+			if d.does == willStart {
+				got = append(got, d.name)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s: %q are started, and not %q", what, got, want)
+		}
+	}
+	labelled, plain, late := awaited{item: "a", labels: heavy}, awaited{item: "b"}, awaited{item: "c", labels: heavy, late: true}
+	starts(begin(labelled), "work with a label", "far")
+	starts(begin(plain), "work without one", "near")
+	starts(begin(labelled, plain), "one of each", "far", "near")
+
+	l := begin(labelled, plain)
+	l.runs("rem_1", time.Second, nil)
+	starts(l, "a machine with the label comes", "near")
+	l = begin(labelled, plain)
+	l.runs("rem_1", time.Second, func(r *engine.RemoteRun) { r.Name = "near" })
+	starts(l, "a machine without one comes", "far")
+
+	l = begin(labelled, awaited{item: "d", labels: []string{"other"}}, plain)
+	l.state.Failures["far"] = engine.RemoteFailures{Row: 3}
+	starts(l, "the remote with the label rests", "near", "third")
+	l = begin(late)
+	l.state.Failures["far"] = engine.RemoteFailures{Row: 3}
+	starts(l, "the time of the label is over", "near")
+	starts(begin(late), "one machine is enough also then", "far")
+
+	l = begin(plain)
+	l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) { r.Host, r.Joined = "host 5", l.now.Add(-time.Hour) })
+	l.host(5, "rem_1", true)
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now.Add(-looking)}
+	l.decides("one that is idle beside work that it may not take has not failed", "end rem_1", "start")
 }
 
 func TestAC5ARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {

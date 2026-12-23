@@ -61,6 +61,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.limit` | How long one of these scripts may take. |
 | `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
 | `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+| `remotes.NAME.labels` | The labels that each machine started from it carries. Such a machine is given only work that names one of them. May be left out. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 | `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -81,7 +82,7 @@ no agent does it. MACHINE is the short name of the machine:
 A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
 machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
 `remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
-factory runs a release that knows them. All keys but `secrets` and `by` are needed.
+factory runs a release that knows them. All keys but `secrets`, `by` and `labels` are needed.
 
 ```toml
 [remotes.box]
@@ -140,6 +141,8 @@ the factory and are given, besides their secrets:
 - One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
   step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
   starts one, or switches remotes on, begins the count again.
+- One is started only for work that it may take: one with labels for work that names one of them, and one without for work
+  that names none, or whose `label_wait` is over.
 - What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
 - With the table `parallel` one is started only while more machines let the factory work on more items. While the hard
   limit or the history holds the number down, none is.
@@ -300,6 +303,8 @@ and `waiting` are each written once.
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote in `satelle.toml` has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to one without a label. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |
@@ -354,11 +359,54 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
 | `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
+| `gates.NAME.labels` | The gate is given only to a machine that carries one of these labels. Without it the gate follows its step. Not for a gate with `person`, nor for the one that `look.gate` names. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `gates.NAME.label_wait` | The same as `steps.NAME.label_wait`, for the `labels` of the gate itself. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
 | `gates.NAME.when.tag` | The same for a tag. |
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
+
+### Which machine a step goes to
+
+A label is a name that a remote carries. With labels a heavy step runs in a sandbox, and what needs the sign-ins of a
+person stays on that person's machines.
+
+```toml
+[remotes.box]
+labels = ["heavy"]
+```
+
+```toml
+[steps.build]
+command = "build"
+gates = ["test", "signed"]
+labels = ["heavy"]
+label_wait = "30m"
+
+[gates.signed]
+command = "signed"
+labels = ["signer"]
+```
+
+Here `build` and its gate `test` go to a machine from `box`, and after half an hour also to one without a label. The gate
+`signed` waits for a machine with the label `signer`, which another remote must have.
+
+- A machine carries the labels that its remote had when it was started. Applying other labels does not change a machine
+  that is there. A machine that was not started from a remote has none.
+- A machine with labels takes only work that names one of them, also when it is prime. A machine without takes work that
+  names none, or whose `label_wait` is over. No work ever goes to a machine that has only other labels.
+- A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
+  gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`
+  are gates like any other.
+- `label_wait` counts from when the prime first looks for a machine for this one attempt and no machine with the label
+  takes it. Time in which `parallel` holds the item back before that does not count. The prime keeps it in memory: with a
+  new prime, or when `serve` is started again, it begins anew.
+- The work of a step with `prime`, the gate of `look`, and the command that applies the substrate never leave the prime, and
+  so take no labels. A gate of a step with `prime` may name them.
+- `satelle status` says for work that waits which label it waits for. `satelle check` fails for a label that no remote has.
+- The `answer` of a gate with `ask` needs such a machine at each look. While a person takes days to answer, a remote can be
+  started for it again and again. Put such a gate at a step of its own, without labels.
 
 ### Queues
 
