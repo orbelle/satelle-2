@@ -269,6 +269,77 @@ func TestAResultNamesAllThatWasRefusedAndASessionIsStartedOnce(t *testing.T) {
 	}
 }
 
+func TestASessionOnGrokReadsIgnoredFilesWhateverThePersonHasSet(t *testing.T) {
+	const name, settings = "GROK_RESPECT_GITIGNORE", "[tools]\nrespect_gitignore = true\n"
+	w := newTrial(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write(t, filepath.Join(home, ".grok", "config.toml"), settings)
+	standIns(t, map[string]string{"grok": `respect=$GROK_RESPECT_GITIGNORE
+if [ -z "$respect" ] && grep -q 'respect_gitignore = true' "$HOME/.grok/config.toml"; then respect=1; fi
+if [ "$respect" = 1 ]; then
+	echo '{"type":"result","result":"{\"verdict\":\"cannot\",\"reason\":\"change.diff is ignored\"}"}'
+else
+	echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"change.diff was read\"}"}'
+fi`})
+	for _, c := range []struct {
+		how     string
+		service string
+		given   []string
+	}{
+		{"set nowhere", "", nil},
+		{"set for the service", "1", nil},
+		{"given to the session", "", []string{name + "=1"}},
+		{"set in both", "1", []string{name + "=1"}},
+	} {
+		t.Run(c.how, func(t *testing.T) {
+			t.Setenv(name, c.service)
+			if c.service == "" {
+				must(t, os.Unsetenv(name))
+			}
+			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, c.given)
+			if r.Verdict != engine.Passed || len(r.Refused) != 0 {
+				t.Errorf("%+v", r)
+			}
+			out, err := exec.Command("grok").Output()
+			must(t, err)
+			if !strings.Contains(string(out), "change.diff is ignored") {
+				t.Errorf("grok started by the person says %s", out)
+			}
+		})
+	}
+	files, err := os.ReadDir(filepath.Join(home, ".grok"))
+	must(t, err)
+	if len(files) != 1 || read(t, home, ".grok/config.toml") != settings {
+		t.Errorf("the settings of the person were changed: %v", files)
+	}
+}
+
+func TestAReadThatGrokRefusesBecauseOfGitCountsAsRefused(t *testing.T) {
+	w := newTrial(t)
+	const path = "/factory/change/change.diff"
+	const refused = "grok refused what the agent asked to do: read_file " + path
+	for _, c := range []struct {
+		result  string
+		verdict engine.Verdict
+		reason  string
+	}{
+		{`{\"verdict\":\"passed\",\"reason\":\"it is fine\"}`, engine.Passed, "it is fine"},
+		{`{\"verdict\":\"failed\",\"reason\":\"a test fails\"}`, engine.Failed, "a test fails; " + refused},
+		{"no more to say", engine.Cannot, refused + " (grok ended with no verdict that can be read)"},
+	} {
+		standIns(t, map[string]string{"grok": `cat <<'END'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"read_file","input":{"target_file":"` + path + `"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","is_error":true,"content":"Error: ` + path + ` is ignored by .gitignore and cannot be read."}]}}
+{"type":"result","result":"` + c.result + `"}
+END`})
+		r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+		if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, []string{"read_file " + path}) {
+			t.Errorf("%s: %+v", c.verdict, r)
+		}
+	}
+}
+
 func TestAgyMayReadTheGitDataOfTheRepositoryAndNotWhatTheOwnerKeepsOutOfIt(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
