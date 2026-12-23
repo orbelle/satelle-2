@@ -603,6 +603,19 @@ func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
 	holds(t, err, "is not a length of time")
 }
 
+func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "quiet_after = \"10m\"\n": 10 * time.Minute} {
+		if c, err := config(t, "[machine]\nitems = 1\n"+text); err != nil || c.Machine.quietAfter() != want {
+			t.Errorf("with %q a standstill is said after %s: %v", text, c.Machine.quietAfter(), err)
+		}
+	}
+	for text, want := range map[string]string{"0s": "machine.quiet_after is 0", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nitems = 1\nquiet_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestAPermitIsOnePlainSentence(t *testing.T) {
 	const machine = "[machine]\nitems = 1\n[permits]\n"
 	for text, want := range map[string]string{

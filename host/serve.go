@@ -173,6 +173,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	})
 	often(every, func() {
+		if err := f.noteDoing(); err != nil {
+			tell("what runs here cannot be written for the screen: " + err.Error())
+		}
+	})
+	often(every, func() {
 		if err := f.prepareAsides(tidying); err != nil && tidying.Err() == nil {
 			tell("what was set aside cannot be offered: " + err.Error())
 		}

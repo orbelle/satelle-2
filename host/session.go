@@ -176,7 +176,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &child{file: file, agent: agent, session: s.id, answer: answer{calls: map[string]string{}}}
+	c := &child{file: file, agent: agent, session: s.id, answer: answer{calls: map[string]string{}}, doing: activity{Heard: time.Now()}}
 	if err = c.hears(f, out, faults); err == nil {
 		err = ctx.Err()
 	}

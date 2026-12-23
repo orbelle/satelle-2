@@ -29,7 +29,7 @@ type block struct {
 	Content   json.RawMessage
 }
 
-func readMessages(line []byte, a *answer) (m message, blocks []block) {
+func readMessages(line []byte, a *answer, verbs map[string]string) (m message, blocks []block) {
 	if json.Unmarshal(line, &m) != nil {
 		return m, nil
 	}
@@ -44,6 +44,9 @@ func readMessages(line []byte, a *answer) (m message, blocks []block) {
 	for _, b := range body.Content {
 		if b.Type == "tool_use" {
 			a.calls[b.ID] = describe(b)
+		}
+		if m.Type == "assistant" {
+			a.does(b, verbs)
 		}
 	}
 	a.session = cmp.Or(m.SessionID, a.session)
@@ -63,12 +66,24 @@ func readMessages(line []byte, a *answer) (m message, blocks []block) {
 	return m, body.Content
 }
 
+func (a *answer) does(b block, verbs map[string]string) {
+	switch b.Type {
+	case "text":
+		a.did = writing
+	case "tool_use":
+		a.did = b.Name
+		if verb := verbs[b.Name]; verb != "" {
+			a.did = strings.TrimSpace(verb + " " + target(b.Input))
+		}
+	}
+}
+
 func describe(b block) string {
 	return strings.TrimSpace(b.Name + " " + target(b.Input))
 }
 
 func target(input map[string]any) string {
-	for _, key := range []string{"command", "commandline", "file_path", "path", "target_file", "pattern", "url"} {
+	for _, key := range []string{"command", "commandline", "file_path", "path", "target_file", "targetfile", "pattern", "url"} {
 		for name, value := range input {
 			if v, ok := value.(string); ok && strings.EqualFold(name, key) {
 				return v

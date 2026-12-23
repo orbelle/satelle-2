@@ -339,6 +339,7 @@ type process struct {
 	Status   uint32    `json:",omitempty"`
 	Pipes    []int     `json:",omitempty"`
 	Rests    [][]int   `json:",omitempty"`
+	Activity *activity `json:",omitempty"`
 }
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
@@ -352,6 +353,8 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 	for id, call := range a.calls {
 		calls[id] = veil(call)
 	}
+	doing := c.doing
+	p.Activity = &doing
 	p.Agent, p.Output = &c.agent, filepath.Join(f.sessionDir(c.session), "output.log")
 	p.Said = &spoken{a.verdict, veil(a.reason), a.session, a.refused, veil(a.fault), calls, a.limited, a.until, veil(c.last), veil(a.word), veiled(a.because), veil(a.ran), engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}, json.RawMessage(veil(string(a.action)))}
 	for _, o := range c.outs {
@@ -376,11 +379,14 @@ func (p *process) child(f *Factory) (*child, error) {
 	if p.Agent == nil {
 		return c, nil
 	}
-	c.agent = *p.Agent
+	c.agent, c.doing = *p.Agent, activity{Heard: time.Now()}
+	if p.Activity != nil {
+		c.doing = *p.Activity
+	}
 	if p.Said != nil {
 		a := p.Said
 		c.last = a.Last
-		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action}
+		c.answer = answer{a.Verdict, a.Reason, a.Session, a.Refusals, a.Fault, a.Calls, a.Limited, a.Until, a.Answer, a.Because, a.Ran, a.Branch, a.Action, ""}
 	}
 	if c.answer.calls == nil {
 		c.answer.calls = map[string]string{}

@@ -349,6 +349,17 @@ it. A change is on it within three seconds.
   entry: ID, step, who works on it and where, title, and for how long. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
+- Under an entry of Running stands what is done there and how long ago: the file
+  that an agent reads or edits, the command that it runs, `writes` when it writes
+  text, or the name of another tool. For a script it is the last line that it
+  ended. When several run at once, each has a line that begins with who it is.
+  What Satelle hides in a log is hidden here too.
+- When nothing at all has come for 5 minutes, or `machine.quiet_after` in
+  [SUBSTRATE.md](SUBSTRATE.md), the line says `quiet for`, in yellow. What an agent
+  program reports while a long command runs counts as a sign of life.
+- What runs on another machine is as old as the last beat of that machine. A
+  machine with an older release sends none of this. When there is no room for all
+  stories, these lines are left out first.
 - Latest has the newest events of the ledger, as many as fit.
 - The last line has the number in each other view.
 

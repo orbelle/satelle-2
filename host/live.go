@@ -30,6 +30,9 @@ type Live struct {
 	Agents  []AgentAt
 	Lacks   []LackAt
 	Differs []RunsAt
+
+	Does  map[uint64]Did
+	Quiet time.Duration
 }
 
 type Taken struct {
@@ -160,7 +163,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	if err != nil {
 		return Live{}, err
 	}
-	l := Live{Name: c.Name, Serving: f.Serving()}
+	l := Live{Name: c.Name, Serving: f.Serving(), Does: map[uint64]Did{}, Quiet: c.Machine.quietAfter()}
 	if now, err := f.served(); l.Serving && err == nil {
 		l.Serves = now.Version
 	}
@@ -199,6 +202,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 			}
 		}
 		l.Machines = append(l.Machines, f.takes(at, h, l.Views))
+		f.sees(l, h, h.ID == this)
 		l.faults(h, at.Machine, lacks)
 	}
 	if !l.Serving && l.Away.IsZero() {
