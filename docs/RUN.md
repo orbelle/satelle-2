@@ -1058,8 +1058,13 @@ and end programs through `testutil.Start`, which fails the test at once when a
 program that it needs has ended, and lets no program outlive the test. A server
 gets its address from `testutil.Hold`: the test holds the address until it ends,
 and the program takes a free port itself and says which. A path waits with
-`testutil.Await`, which ends when the state is seen and has no limit but that of
-the run. A detail belongs to the tests of its package. A package test that must
+`testutil.Await`, which ends when the state is seen and gives up after 5 minutes
+(`testutil.Patience`), or a minute before the run ends when that is earlier. It
+then fails its own test with what it waited for, how long, and what the machines
+of the test said, and the other tests go on. A wait that needs longer gives its
+limit at that place with `testutil.AwaitFor`: the one for the work of a killed
+machine has 10 minutes, because `machine.work_grace` is 5 minutes when it is not
+set. A detail belongs to the tests of its package. A package test that must
 change the process environment (`t.Setenv`) or that measures a wall-clock budget
 runs before the parallel ones, on its own. An integration test takes its
 environment through the command it runs (`commandEnv`) and writes its files with

@@ -124,7 +124,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 
 	w.await("the server knows all", func() bool { return killed.status().Joined.Unsent == 0 })
 	w.kill(killed.serving)
-	testutil.KillUnder(t, killed.home)
+	testutil.KillUnder(t, killed.home, w.said)
 	w.await("the other machine is prime", func() bool { return next.status().prime() })
 	w.await("Now says that the first does not answer, and that the work goes on", func() bool {
 		body := w.open("/f/trial/")
@@ -133,7 +133,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
 	})
 	taken := len(next.log().slots("audit"))
-	w.await("the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 })
+	testutil.AwaitFor(t, 10*time.Minute, "the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 }, w.said, w.runs...)
 	log := next.log()
 	if n := len(log.slots("dust")); n != before {
 		t.Errorf("the schedule on hold made %d tasks more", n-before)

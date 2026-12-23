@@ -63,7 +63,7 @@ func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 	}
 
 	w.kill(killed.serving)
-	testutil.KillUnder(t, killed.home)
+	testutil.KillUnder(t, killed.home, w.said)
 	next := second
 	w.await("another machine is prime", func() bool {
 		if third.status().prime() {

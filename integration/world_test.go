@@ -202,7 +202,7 @@ func (w *world) confirmed(cmd *exec.Cmd) {
 	testutil.Await(w.t, "satelle shows a code", func() bool {
 		word = regexp.MustCompile(`\b[A-Z]{4}-[A-Z]{4}\b`).FindString(p.Said())
 		return word != ""
-	}, nil, append(w.runs, p)...)
+	}, func() string { return fmt.Sprintf("%s%v says:\n%s", w.said(), cmd.Args, p.Said()) }, append(w.runs, p)...)
 	if _, done := cloudtest.Confirm(w.browser, w.server, word, "approve"); done.Status != http.StatusOK {
 		w.t.Fatalf("the page answers %d:\n%s", done.Status, done.Body)
 	}
