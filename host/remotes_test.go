@@ -271,17 +271,23 @@ func TestAC2ARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *test
 		t.Errorf("AC2: it is started because %s", r.Reason)
 	}
 	fl.comesAs(r.ID)
-	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
+	taken, waits := "sto_2", "sto_3"
+	a.until("the remote works", func() bool {
+		if a.runs("sto_3") != "" {
+			taken, waits = "sto_3", "sto_2"
+		}
+		return exists(filepath.Join(fl.stage, taken))
+	})
+	a.lists(waits, func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
 	time.Sleep(3 * looking)
-	if all := a.remotesNow(); len(all) != 1 || a.runs("sto_2") != "host 2" {
+	if all := a.remotesNow(); len(all) != 1 || a.runs(taken) != "host 2" {
 		t.Errorf("AC2: the hard limit is reached, and %+v were started", all)
 	}
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
 	}
 	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
-	if !a.ended("sto_3") || mostAtWork(t, a.events0()) != 2 || len(a.remotesNow()) != 1 {
+	if !a.ended(waits) || mostAtWork(t, a.events0()) != 2 || len(a.remotesNow()) != 1 {
 		t.Errorf("AC2: %+v", a.remotesNow())
 	}
 }
@@ -377,6 +383,16 @@ func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *test
 	l.runs("rem_1", time.Second, nil)
 	l.decides("AC2: one comes for the one that waits")
 
+	l = newLater(t, func(r *engine.Remote) { r.Idle = engine.Duration(time.Second) })
+	l.waiting("a")
+	l.now = l.now.Add(time.Minute)
+	joined := l.runs("rem_1", time.Minute, func(r *engine.RemoteRun) { r.Host, r.Joined = "host 5", l.now.Add(time.Second-settling) })
+	l.host(5, "rem_1", true)
+	l.minds["rem_1"] = mind{begun: true, looked: l.now}
+	l.decides("AC2: one that has just joined gets time for its first work, also when `idle` is shorter")
+	joined.Joined = l.now.Add(-settling)
+	l.decides("AC2: it got none in that time", "hold rem_1", "start")
+
 	l = newLater(t, nil)
 	r := l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) {
 		r.Host, r.Joined, r.Worked = "host 5", l.now.Add(-time.Hour), l.now.Add(-9*time.Minute)
@@ -385,7 +401,9 @@ func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *test
 	l.decides("AC2: idle for less than `idle`")
 	r.Worked = l.now.Add(-10 * time.Minute)
 	l.decides("AC2: idle", "hold rem_1")
-	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: true}
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now}
+	l.decides("AC2: held back in this same look", "hold rem_1")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now.Add(-looking)}
 	l.decides("AC2: still idle at the next look", "end rem_1")
 	l.leased["host 5"] = true
 	l.decides("AC2: it was given work in between", "release rem_1")
@@ -534,7 +552,7 @@ func TestAC3ARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(
 	l.waiting("a")
 	l.now = l.now.Add(time.Minute)
 	l.state.Failures["far"] = engine.RemoteFailures{Row: 3}
-	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: true}
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now.Add(-looking)}
 	l.decides("AC3: it can do nothing of what waits", "end rem_1 failed")
 
 	s := newSite(t, cloudtest.Migrated(t))

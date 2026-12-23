@@ -117,7 +117,8 @@ the factory and are given, besides their secrets:
   `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
   the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
   machine that was paused all the same loses its step to another one.
-- A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended.
+- A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
+  just joined has 10 seconds to get its first work, also when `idle` is shorter.
 - One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
   step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
   starts one, or switches remotes on, begins the count again.

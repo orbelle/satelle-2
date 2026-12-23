@@ -35,7 +35,7 @@ type mind struct {
 	busy   bool
 	begun  bool
 	gone   string
-	held   bool
+	held   time.Time
 	away   time.Time
 	looked time.Time
 	tried  time.Time
@@ -177,6 +177,8 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	ends := func(failed bool, format string, args ...any) (deed, bool) {
 		return deed{does: willEnd, ending: engine.Ending{Failed: failed, Reason: fmt.Sprintf(format, args...)}}, false
 	}
+	kept := !m.held.IsZero() && m.held.Before(s.now)
+	fresh := !r.Comes() && !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
 	places := false
 	if serves {
 		o, ok := offered(s.hosts[i])
@@ -193,7 +195,7 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 		return ends(true, "it did not answer for %s", def.Silent)
 	case m.gone != "" && !serves:
 		return ends(true, "it is not there any more: %s", m.gone)
-	case s.state.Off && !works && (r.Comes() || m.held):
+	case s.state.Off && !works && (r.Comes() || kept):
 		d, comes = ends(false, "remotes are switched off")
 		d.ending.Idle = true
 		return d, comes
@@ -202,18 +204,18 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	if r.Worked.After(since) {
 		since = r.Worked
 	}
-	idle := !r.Comes() && !works && (s.state.Off || past(def.Idle, since))
+	idle := !r.Comes() && !works && (s.state.Off || !fresh && past(def.Idle, since))
 	switch {
-	case idle && m.held:
+	case idle && kept:
 		d, comes = ends(!r.Did && len(s.waited(def)) != 0, "it had no work for %s", def.Idle)
 		d.ending.Idle = true
 		return d, comes
 	case idle:
 		return deed{does: willHold}, false
-	case m.held:
+	case !m.held.IsZero():
 		return deed{does: willRelease}, false
 	}
-	return deed{}, r.Comes() || !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
+	return deed{}, r.Comes() || fresh
 }
 
 func (f *Factory) hires() bool {
@@ -234,7 +236,7 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 	if id == "" {
 		return "", false
 	}
-	held := f.remotes.mind(id).held
+	held := !f.remotes.mind(id).held.IsZero()
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		r := state.Remotes[id]
 		switch {
@@ -368,17 +370,18 @@ func (f *Factory) tend(ctx context.Context, tell func(string), beside func(func(
 	if !hires || f.lacks(ctx) != nil {
 		return
 	}
-	f.noteAway(time.Now())
+	now := time.Now()
+	f.noteAway(now)
 	for more := true; more && ctx.Err() == nil; {
 		more = false
 		var deeds []deed
-		s := f.scene(ctx, time.Now())
+		s := f.scene(ctx, now)
 		f.Book.View(func(applied engine.Applied, state engine.State) {
 			s.applied, s.state = applied, state
 			deeds = s.decide()
 		})
 		for _, d := range deeds {
-			changed, err := f.fulfil(ctx, d, tell, beside)
+			changed, err := f.fulfil(ctx, d, now, tell, beside)
 			if err != nil {
 				tell(err.Error())
 			}
@@ -387,7 +390,7 @@ func (f *Factory) tend(ctx context.Context, tell func(string), beside func(func(
 	}
 }
 
-func (f *Factory) fulfil(ctx context.Context, d deed, tell func(string), beside func(func())) (changed bool, err error) {
+func (f *Factory) fulfil(ctx context.Context, d deed, now time.Time, tell func(string), beside func(func())) (changed bool, err error) {
 	switch d.does {
 	case willStart:
 		_, err = f.startRemote(d.name, d.ending.Reason, satelle)
@@ -398,8 +401,11 @@ func (f *Factory) fulfil(ctx context.Context, d deed, tell func(string), beside 
 	case willEnd:
 		err = f.Book.EndRemote(d.id, d.ending, satelle)
 		return err == nil, err
-	case willHold, willRelease:
-		f.remotes.keep(d.id, func(m *mind) { m.held = d.does == willHold })
+	case willHold:
+		f.remotes.keep(d.id, func(m *mind) { m.held = now })
+		return false, nil
+	case willRelease:
+		f.remotes.keep(d.id, func(m *mind) { m.held = time.Time{} })
 		return false, nil
 	}
 	f.remotes.keep(d.id, func(m *mind) { m.busy = true })
