@@ -34,15 +34,17 @@ func TestAC4NeedsYouListsTheHeldStoriesWithTheirMoves(t *testing.T) {
 	t.Parallel()
 	const needs = "/f/fac_1/needs"
 	w := inboxed(t)
-	w.shows(needs, "Needs You: none", "Nothing needs a person.")
+	w.shows("/f/fac_1/", "Nothing needs a person.")
+	w.shows(needs, "Nothing needs a person.")
 	w.hides(needs, "Held")
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	w.shows(needs, "Needs You: none", "Held 1", "Ode", "tray raised by ann through the terminal,", "waits for gate worthy, then for a move to idea by patron", "worthy has not judged it yet")
+	w.shows("/f/fac_1/", "Nothing needs a person.")
+	w.shows(needs, "Held 1", "Ode", "tray raised by ann through the terminal,", "waits for gate worthy, then for a move to idea by patron", "worthy has not judged it yet")
 	w.finish(w.start("sto_1"), engine.Passed, "it is worth it", machine)
 	w.must(w.book.Create("sto_2", engine.Created{Title: "Elegy", Revision: engine.Revision{ID: "rev-2"}}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web}))
 	w.finish(w.start("sto_2"), engine.Failed, "it is no elegy", machine)
 	w.must(w.book.Do(w.next("sto_2"), machine, ""))
-	w.shows(needs, "Needs You: 2", "Held 2", "worthy passed: it is worth it", "raised by ann through the page,", "worthy failed: it is no elegy", "waits for a change")
+	w.shows(needs, "Held 2", "worthy passed: it is worth it", "raised by ann through the page,", "worthy failed: it is no elegy", "waits for a change")
 	w.hides(needs, "Nothing needs a person.")
 	w.shows("/f/fac_1/", "What needs a person: 2", "Nothing waits.")
 	w.shows("/f/", "needs you: 2")
@@ -51,7 +53,8 @@ func TestAC4NeedsYouListsTheHeldStoriesWithTheirMoves(t *testing.T) {
 	w.same("AC4: bo", w.offers(needs, "bo"))
 
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
-	w.shows(needs, "Needs You: 1", "Held 1", "Elegy")
+	w.shows("/f/fac_1/", "What needs a person: 1")
+	w.shows(needs, "Held 1", "Elegy")
 	w.hides(needs, "Ode")
 	f := w.form(needs, "Move to idea")
 	w.post(f, "reason", "this too")
@@ -73,7 +76,7 @@ func TestAC4AnAIClientReadsTheHeldStories(t *testing.T) {
 	}
 	w.finish(w.start("sto_0"), engine.Failed, nasty(90), machine)
 	w.must(w.book.Do(w.next("sto_0"), machine, ""))
-	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1))
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	h := o.Held.Items[0]
 	if h.Story != "sto_0" || h.Step != "tray" || h.By != "ann" || h.Through != "the terminal" || h.At.IsZero() || h.Awaits != "waits for a change" || !strings.HasPrefix(h.Said, "worthy failed: ") {
 		t.Errorf("AC4: %+v", h)
@@ -82,7 +85,7 @@ func TestAC4AnAIClientReadsTheHeldStories(t *testing.T) {
 		t.Errorf("AC4: a held story is told twice: %+v", o)
 	}
 	walk(w, "the held stories", func(h pages.HeldAnswer) string { return h.Story }, func(h pages.HeldAnswer) string { return "stories/" + h.Story + `"` }, func(page int) (pages.List[pages.HeldAnswer], string) {
-		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, page, 1, 1, 1, 1))
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, page, 1, 1, 1, 1, 1, 1))
 		return o.Held, at
 	})
 	known := map[string]string{}

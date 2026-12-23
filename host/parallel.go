@@ -82,24 +82,38 @@ func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 	return busy
 }
 
-func (f *Factory) paced(c Config, a engine.Action) (why string) {
-	if c.Parallel == nil {
-		return ""
-	}
+func (f *Factory) atWork(c Config) map[string]bool {
 	working := map[string]bool{}
 	for _, items := range f.busy(c) {
 		for id := range items {
 			working[id] = true
 		}
 	}
-	if working[a.Item] {
-		return ""
-	}
 	f.mu.Lock()
 	for id := range f.live {
-		working[id] = id != a.Item
+		working[id] = true
 	}
 	f.mu.Unlock()
+	for _, h := range f.role.known() {
+		if o, _ := offered(h); !h.This && !h.Gone {
+			for _, id := range o.Drains {
+				working[id] = true
+			}
+		}
+	}
+	return working
+}
+
+func (f *Factory) paced(c Config, a engine.Action) (why string) {
+	if c.Parallel == nil {
+		return ""
+	}
+	for _, items := range f.busy(c) {
+		if _, ok := items[a.Item]; ok {
+			return ""
+		}
+	}
+	working := f.atWork(c)
 	delete(working, a.Item)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		most := c.Parallel.Now(state.Pace).Number
@@ -108,10 +122,11 @@ func (f *Factory) paced(c Config, a engine.Action) (why string) {
 			return
 		}
 		it := state.Items[a.Item]
-		if it == nil || !applied.New(it) {
+		now := time.Now()
+		if it == nil || !applied.New(it) || applied.Urgent(state, now, a.Item) {
 			return
 		}
-		waiting := applied.Flow(state, time.Now()).Waiting
+		waiting := applied.Flow(state, now).Waiting
 		if fewer := max(1, most-max(0, waiting-c.Parallel.Waiting)); len(working) >= fewer {
 			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d begun ones wait", len(working), fewer, waiting)
 		}

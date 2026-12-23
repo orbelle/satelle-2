@@ -791,7 +791,7 @@ func (w *newWorker) agents(ctx context.Context) error {
 
 func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool) {
 	what, use := "agent "+name, adapters[a.Program]
-	if kept.Program != a.Program || kept.Model != a.Model || kept.Checked.IsZero() {
+	if !a.counts(kept) || kept.Checked.IsZero() {
 		w.fault(what, errors.New("it is not checked yet: the service did not ask it in "+toAnswer.String()), w.again())
 		return
 	}

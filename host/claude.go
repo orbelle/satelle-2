@@ -61,11 +61,13 @@ func claudeTrusts(dir string) error {
 }
 
 var claude = adapter{
-	stdin:   func(s session) string { return s.prompt },
-	markers: []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
-	install: "curl -fsSL https://claude.ai/install.sh | bash",
-	signIn:  "claude auth login",
-	records: claudeTrusts,
+	stdin:    func(s session) string { return s.prompt },
+	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
+	levels:   []string{"low", "medium", "high", "xhigh", "max"},
+	outranks: []string{"CLAUDE_CODE_EFFORT_LEVEL"},
+	install:  "curl -fsSL https://claude.ai/install.sh | bash",
+	signIn:   "claude auth login",
+	records:  claudeTrusts,
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
@@ -74,7 +76,7 @@ var claude = adapter{
 		if len(s.commands) != 0 {
 			tools = append(tools, "Bash")
 		}
-		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), []string{
+		args := slices.Concat([]string{"--print", "--session-id", s.id}, s.option("--model", s.model), s.option("--effort", s.effort), []string{
 			"--output-format", "stream-json", "--verbose",
 			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",

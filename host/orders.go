@@ -14,9 +14,14 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-const outlast = 2 * time.Minute
+const (
+	outlast = 2 * time.Minute
+	orderOf = "run_"
+)
 
 type NotNow struct{ Why error }
+
+type Kept struct{ Away }
 
 func (n NotNow) Error() string { return n.Why.Error() }
 
@@ -45,7 +50,7 @@ func (f *Factory) fromScript(ctx context.Context, item, act, about, file string,
 	if err != nil {
 		return "", err
 	}
-	o.ID = fmt.Sprintf("run_%x", sha256.Sum256(key))
+	o.ID = fmt.Sprintf("%s%x", orderOf, sha256.Sum256(key))
 	waits, cancel := context.WithTimeout(ctx, limit)
 	defer cancel()
 	var why error
@@ -56,6 +61,14 @@ func (f *Factory) fromScript(ctx context.Context, item, act, about, file string,
 		}
 		if err = f.MayChange(waits, act); j == nil || err == nil {
 			id, _, err = f.do(ctx, o)
+			return id, err
+		}
+		var away Away
+		if errors.As(err, &away) {
+			id, kept, err := f.keepOrder(ctx, o)
+			if kept {
+				err = Kept{away}
+			}
 			return id, err
 		}
 		a, fault := j.order(waits, o)
@@ -89,7 +102,25 @@ func (f *Factory) do(ctx context.Context, o cloud.Order) (id string, sequence ui
 	if o.What != cloud.ActNew && o.What != cloud.ActChange || o.Story == nil {
 		return "", 0, engine.Refusal(fmt.Sprintf("a script may not order the act %q, or it holds no story", o.What))
 	}
-	id, sequence, done, err := f.Book.Made(o.ID)
+	err = f.keeping(func() error {
+		if err := f.carryKept(); err != nil {
+			return err
+		}
+		id, sequence, err = f.doOnce(ctx, o)
+		return err
+	})
+	return id, sequence, err
+}
+
+func (f *Factory) ordered(o cloud.Order) (id string, sequence uint64, done bool, err error) {
+	if _, _, late, err := f.Book.Made(tooLate + o.ID); late || err != nil {
+		return "", 0, false, cmp.Or(err, error(engine.Refusal(o.About+" was changed since this was asked")))
+	}
+	return f.Book.Made(o.ID)
+}
+
+func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequence uint64, err error) {
+	id, sequence, done, err := f.ordered(o)
 	if done || err != nil {
 		return id, sequence, err
 	}

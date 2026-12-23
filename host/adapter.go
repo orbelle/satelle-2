@@ -17,21 +17,25 @@ import (
 )
 
 type adapter struct {
-	args    func(session) []string
-	stdin   func(session) string
-	inWords bool
-	out     func([]byte, *answer)
-	limit   func(said string, now time.Time) (until time.Time, reached bool)
-	markers []string
-	install string
-	signIn  string
-	trust   *trust
-	records func(dir string) error
+	args     func(session) []string
+	stdin    func(session) string
+	inWords  bool
+	out      func([]byte, *answer)
+	limit    func(said string, now time.Time) (until time.Time, reached bool)
+	markers  []string
+	levels   []string
+	outranks []string
+	install  string
+	signIn   string
+	trust    *trust
+	records  func(dir string) error
 }
 
 type session struct {
 	id       string
+	item     string
 	model    string
+	effort   string
 	dir      string
 	facts    string
 	git      string
@@ -55,6 +59,7 @@ type answer struct {
 	until   time.Time
 	word    string
 	because []string
+	ran     string
 }
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
@@ -209,13 +214,15 @@ func agentAround() string {
 }
 
 func withoutMarkers(env []string) []string {
+	for _, a := range adapters {
+		env = without(env, a.markers)
+	}
+	return env
+}
+
+func without(env, names []string) []string {
 	return slices.DeleteFunc(env, func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
-		for _, a := range adapters {
-			if slices.Contains(a.markers, name) {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(names, name)
 	})
 }

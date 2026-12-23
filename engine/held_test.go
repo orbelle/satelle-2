@@ -92,6 +92,8 @@ func TestAC1AWaitsThatCannotWorkIsRefused(t *testing.T) {
 			"[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\nby = [\"owner\"]\n\n", ""},
 		"workflow delivery: step plan can be reached from inbox without going through backlog, where its stories wait, and from backlog too": {
 			"[[route]]\nfrom = [\"plan\"]", "[[route]]\nfrom = [\"blocked\"]\nto = \"plan\"\n\n[[route]]\nfrom = [\"plan\"]"},
+		"workflow delivery: step code can be reached from inbox without going through backlog, where its stories wait, and from backlog too": {
+			"[[route]]\nfrom = [\"plan\"]", "[[route]]\nfrom = [\"*\"]\nto = \"code\"\n\n[[route]]\nfrom = [\"plan\"]"},
 	} {
 		if _, err := Check(holding(t, append([]string{"delivery.toml"}, changes...)...)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%v, want %q", err, want)

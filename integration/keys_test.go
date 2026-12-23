@@ -23,15 +23,12 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	i := install(t)
 	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr := freeAddress(t), freeAddress(t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	i.start(i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)("serve", "--addr", serverAddr))
-	i.healthy("satelle-server", server)
-	i.start(i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)("serve", "--addr", hubAddr))
-	i.healthy("satelle-hub", hub)
+	hub, serves := i.services(issuer)
+	server := serves.url
+	for _, h := range []*hosted{serves, hub} {
+		h.start()
+		h.healthy()
+	}
 
 	b := browsertest.New(t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
@@ -63,7 +60,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 		if mark == "" || !strings.Contains(asked.Body, strings.ReplaceAll(mark, "+", "&#43;")) || !strings.Contains(asked.Body, name) || !strings.Contains(asked.Body, machine) {
 			t.Errorf("AC1: the page does not show the key %s, %q and %s:\n%s", name, mark, machine, asked.Body)
 		}
-		if err := cmd.Wait(); err != nil {
+		if err := p.wait(); err != nil {
 			t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 		}
 		private = strings.TrimSpace(string(readBytes(t, filepath.Join(vault, name))))
@@ -131,7 +128,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(said, fmt.Sprintf("requests listening on %s", serverAddr)) {
+	if !strings.Contains(said, "requests listening on 127.0.0.1:") {
 		t.Error("the test kept nothing of what the programs said")
 	}
 }
@@ -170,7 +167,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	vault := filepath.Join(t.TempDir(), "remotes")
 	cmd := first.command("satelle")("key", "new", "remotes", "--to", "umask 077; cat > "+vault, "--work", "--factory", "trial")
 	p, asked := first.confirmed(server, b, cmd)
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 	}
 	if !strings.Contains(asked.Body, "They may join the factory trial, take its work, record what they did and leave.") {
@@ -237,17 +234,14 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		return ran(first.home, before, "step") && ran(remotes[0].home, before, "step") && ran(remotes[1].home, before, "step") && len(first.status().Runs) == 3
 	})
 	hosts := first.status().Joined.Hosts
-	page := b.Open(server + "/f/trial/").Body
 	if len(hosts) != 3 {
 		t.Fatalf("AC3: the hosts are %+v", hosts)
 	}
 	for _, h := range hosts[1:] {
-		if !strings.Contains(page, h.Name()) || h.Signed != cloud.ByDevice {
+		page := b.Open(fmt.Sprintf("%s/f/trial/?open=machine-%d", server, h.ID)).Body
+		if !strings.Contains(page, ">"+cloud.NameOf(hosts, h.ID)+"</button>") || !strings.Contains(page, "<dd>ann (device)</dd>") || h.Signed != cloud.ByDevice {
 			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Name(), h.Signed)
 		}
-	}
-	if n := strings.Count(page, "ann (device)"); n != 2 {
-		t.Errorf("AC3: the page shows %d devices:\n%s", n, page)
 	}
 	writeFile(t, filepath.Join(stage, "open"), "")
 	first.until("the stories end", ended(before))

@@ -168,8 +168,8 @@ func (r *remote) worker(confirm bool, in string, more ...string) (string, error)
 	} else {
 		p = r.start(cmd)
 	}
-	done, late := make(chan error, 1), time.After(2*time.Minute)
-	go func() { done <- cmd.Wait() }()
+	done, late := make(chan error, 1), time.After(testutil.Patience)
+	go func() { done <- p.wait() }()
 	for {
 		select {
 		case err := <-done:
@@ -407,6 +407,7 @@ func TestAC7ThePageAndStatusShowTheWorkerWithItsAgents(t *testing.T) {
 	})
 	name := r.host().Name()
 	r.says("AC7", r.ok("status"), name, "its agents: steady working")
-	page := r.browser.Open(r.server + "/f/trial/")
-	r.says("AC7", page.Body, "<tr><td>"+name+"</td>", "<td>steady</td>", "<li>"+name+": working")
+	shown := cloud.NameOf(r.status().Joined.Hosts, r.host().ID)
+	page := r.browser.Open(r.server + "/f/trial/?open=agent-steady")
+	r.says("AC7", page.Body, `aria-expanded="false">`+shown+"</button>", `aria-expanded="true">steady</button>`, "<dt>"+shown+"</dt><dd>works, checked")
 }

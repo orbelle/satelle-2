@@ -16,7 +16,7 @@ import (
 func TestAC1ASessionThatDidRealWorkCountsAsACheck(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	began := time.Now()
 	is := func(want bool, state string) {
@@ -50,7 +50,7 @@ func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	w.edit(agentsFile, "[agents.coder]", "[agents.coder]\ncheck = \"1m\"")
 	git(t, w.Root, "commit", "--quiet", "-am", "Check")
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	var want []health
 	is := func(state, reason string, until time.Time) {
@@ -103,7 +103,7 @@ func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	is := func(state string) time.Time {
 		t.Helper()
@@ -130,7 +130,7 @@ func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T
 func TestAC1AnAgentThatNoStepUsesIsAskedBeforeItsResultIsOld(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	if coder.Check != 0 {
 		t.Fatal("the agent has an interval of its own")
@@ -229,7 +229,7 @@ func (w *trial) keptOf(name string) cloud.Agent {
 func TestAC3AnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	began := time.Now()
 	w.round(began)
@@ -265,7 +265,7 @@ func TestAC3AnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
 func TestAC3ALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
-	coder, err := w.agent(t.Context(), "coder")
+	coder, err := w.agent(t.Context(), "", "coder")
 	must(t, err)
 	began := time.Now()
 	limit := engine.Limit{Account: engine.Account{Agent: "coder", Program: coder.Program, Model: coder.Model}, Until: time.Now().Add(time.Hour), Reason: "enough"}

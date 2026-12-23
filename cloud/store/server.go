@@ -81,12 +81,13 @@ func (s *Server) SignIn(ctx context.Context, subject string) (string, error) {
 type Account struct {
 	ID        int64
 	Principal string
+	Email     string
 }
 
 func (s *Server) Session(ctx context.Context, session string) (Account, error) {
 	var a Account
-	err := s.pool.QueryRow(ctx, `SELECT a.id, a.principal FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(session), s.owner.Email).Scan(&a.ID, &a.Principal)
+	err := s.pool.QueryRow(ctx, `SELECT a.id, a.principal, a.email FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+		WHERE s.hash = $1 AND s.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email)
 	return a, missing(err)
 }
 

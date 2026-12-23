@@ -60,6 +60,11 @@ type FactoryAnswer struct {
 type OverviewAnswer struct {
 	Applied      string            `json:"applied,omitempty"`
 	Intake       string            `json:"intake,omitempty"`
+	Ready        int               `json:"ready_to_start"`
+	Dependent    int               `json:"waiting_for_another_story"`
+	Full         *FullAnswer       `json:"full,omitempty"`
+	Next         List[NextAnswer]  `json:"finish_next"`
+	Above        List[AboveAnswer] `json:"let_in_above_the_limit"`
 	Runs         List[LineAnswer]  `json:"runs"`
 	Waits        List[LineAnswer]  `json:"waits"`
 	Person       List[LineAnswer]  `json:"needs_a_person"`
@@ -68,6 +73,29 @@ type OverviewAnswer struct {
 	Held         List[HeldAnswer]  `json:"held"`
 	Queues       List[QueueAnswer] `json:"queues"`
 	Groups       List[GroupAnswer] `json:"groups"`
+}
+
+type FullAnswer struct {
+	Step   string `json:"step"`
+	Gate   string `json:"gate"`
+	Reason string `json:"reason"`
+	Waits  int    `json:"wait_for_room"`
+	More   more   `json:"more,omitempty"`
+}
+
+type NextAnswer struct {
+	Story   string    `json:"story"`
+	Step    string    `json:"step"`
+	Holds   int       `json:"holds_back"`
+	Since   time.Time `json:"since,omitzero"`
+	Stopped bool      `json:"stopped_or_needs_a_person,omitempty"`
+	More    more      `json:"more,omitempty"`
+}
+
+type AboveAnswer struct {
+	Story  string `json:"story"`
+	Reason string `json:"reason"`
+	More   more   `json:"more,omitempty"`
 }
 
 type LineAnswer struct {
@@ -140,6 +168,12 @@ type StoryAnswer struct {
 	Gates    List[GateAnswer]    `json:"gates"`
 	Ledger   List[EventAnswer]   `json:"ledger"`
 	Carried  List[CarriedAnswer] `json:"carried"`
+
+	Moves     []MoveAnswer `json:"moves,omitempty"`
+	MovesLeft int          `json:"moves_left_out,omitempty"`
+	Asks      []AskAnswer  `json:"asks,omitempty"`
+	ChangeFor uint64       `json:"change_for,omitempty"`
+	NoChange  string       `json:"no_change,omitempty"`
 }
 
 type GateAnswer struct {
@@ -176,6 +210,8 @@ type ReleasesAnswer struct {
 type MachinesAnswer struct {
 	Machines List[MachineAnswer] `json:"machines"`
 	Agents   List[AgentAnswer]   `json:"agents"`
+	Remotes  string              `json:"remotes,omitempty"`
+	More     more                `json:"more,omitempty"`
 }
 
 type MachineAnswer struct {
@@ -187,6 +223,7 @@ type MachineAnswer struct {
 	Differs    bool      `json:"differs_from_the_prime,omitempty"`
 	Fault      string    `json:"fault,omitempty"`
 	Load       string    `json:"load,omitempty"`
+	Remote     string    `json:"remote,omitempty"`
 	Seen       time.Time `json:"seen,omitzero"`
 	Works      []string  `json:"works_on"`
 	WorksTotal int       `json:"works_on_total"`
@@ -363,6 +400,29 @@ func heldOf(h engine.Held) HeldAnswer {
 	return a
 }
 
+func fullOf(f *engine.Full) *FullAnswer {
+	if f == nil {
+		return nil
+	}
+	a := FullAnswer{Waits: len(f.Waits)}
+	a.Step = a.More.part(f.Step, sizeName, "full")
+	a.Gate = a.More.part(f.Gate, sizeName, "full")
+	a.Reason = a.More.part(f.Reason, sizeBrief, "full")
+	return &a
+}
+
+func nextOf(b engine.Blocker) NextAnswer {
+	a := NextAnswer{Story: b.ID, Holds: b.Holds, Since: b.Since.UTC(), Stopped: b.Stopped}
+	a.Step = a.More.cut(b.Step, sizeName, facets[0].name())
+	return a
+}
+
+func aboveOf(e engine.Above) AboveAnswer {
+	a := AboveAnswer{Story: e.ID}
+	a.Reason = a.More.cut(e.Reason, sizeBrief, "above")
+	return a
+}
+
 func queueOf(l line) QueueAnswer {
 	a := QueueAnswer{Carries: len(l.Carries)}
 	of := "queue " + l.Queue
@@ -371,10 +431,16 @@ func queueOf(l line) QueueAnswer {
 	return a
 }
 
-func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold int) (Answer, error) {
+func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above int) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied:      k.status.Applied,
+			Intake:       k.status.Intake,
+			Ready:        k.status.Next.Ready,
+			Dependent:    k.status.Next.Dependent,
+			Full:         fullOf(k.status.Next.Full),
+			Next:         pick(k.status.Next.Stories, perList, next, nextOf),
+			Above:        pick(k.status.Next.Above, perList, above, aboveOf),
 			Runs:         pick(k.status.Runs, perList, runs, k.lineOf),
 			Waits:        pick(k.status.Waits, perList, waits, k.lineOf),
 			Person:       pick(k.status.Person, perList, person, k.lineOf),
@@ -386,14 +452,12 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
 			}),
 		}
-		if k.status.Intake != nil {
-			o.Intake = k.status.Intake.String()
-		}
 		o.Person.Page = h.site.Base + Address(f.ID) + "needs?page=" + outer(o.Person.Number, perList, some)
 		o.Orchestrator.Page = h.site.Base + Address(f.ID) + "needs?orchestrator=" + outer(o.Orchestrator.Number, perList, some)
 		o.OnHold.Page = h.site.Base + Address(f.ID) + "needs?hold=" + outer(o.OnHold.Number, perList, some)
 		o.Held.Page = h.site.Base + Address(f.ID) + "needs?held=" + outer(o.Held.Number, perList, some)
-		q := url.Values{"runs": {outer(o.Runs.Number, perList, some)}, "waits": {outer(o.Waits.Number, perList, some)}}
+		q := url.Values{"runs": {outer(o.Runs.Number, perList, some)}, "waits": {outer(o.Waits.Number, perList, some)},
+			"next": {outer(o.Next.Number, perList, some)}, "above": {outer(o.Above.Number, perList, some)}}
 		return Answer{"?" + q.Encode(), o}, nil
 	})
 }
@@ -456,7 +520,7 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 	q.Set("page", outer(asked, size, rows))
 	_, content, _ := stories(k, asking(ctx, "", q))
 	l := content.(*list)
-	return l, inside(l.Rows, l.part, rows, size, asked, func(r row) RowAnswer { return k.rowOf(k.state.Items[r.ID]) })
+	return l, inside(l.Table.Rows, l.part, rows, size, asked, func(r row) RowAnswer { return k.rowOf(k.state.Items[r.Value]) })
 }
 
 func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int) (Answer, error) {
@@ -510,6 +574,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 			return a
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
+		k.may(&a, t.Item, h.actors(ctx, k))
 		return Answer{"stories/" + url.PathEscape(id) + t.To(t.Number), a}, nil
 	})
 }
@@ -524,26 +589,48 @@ func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) 
 
 func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, tasks int) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
-		_, content, _ := stories(k, asking(ctx, "", url.Values{"show": {viewQueues}, "carried": {outer(carries, perList, some)}}))
-		l := content.(*list)
-		var a ReleasesAnswer
-		var held []CarriedAnswer
-		for _, line := range l.Queues {
-			for _, c := range line.Carries {
-				held = append(held, k.carriedOf(line.Queue, c.Item))
+		type held struct {
+			queue, item string
+			page        int
+		}
+		var all []held
+		for _, line := range k.queues() {
+			for i, c := range line.Carries {
+				all = append(all, held{line.Queue, c.Item, i/some + 1})
 			}
 		}
+		var a ReleasesAnswer
 		a.Queues = pick(k.queues(), perList, queues, queueOf)
-		a.Carried = inside(held, l.Carried, some, perList, carries, func(c CarriedAnswer) CarriedAnswer { return c })
+		a.Carried = pick(all, perList, carries, func(h held) CarriedAnswer { return k.carriedOf(h.queue, h.item) })
 		done, shown := k.listed(ctx, url.Values{"show": {viewTasks}, "ended": {"1"}}, perList, tasks)
 		a.Tasks = shown
 		a.Tasks.Page = h.site.Base + Address(f.ID) + "stories" + done.To(done.Number)
-		return Answer{"stories" + l.Carried.To(l.Carried.Number), a}, nil
+		q := url.Values{"show": {viewQueues}}
+		if len(all) != 0 {
+			first := all[(a.Carried.Number-1)*perList]
+			q.Set("open", "queue-"+first.queue)
+			q.Set("carried", strconv.Itoa(first.page))
+		}
+		return Answer{"stories?" + q.Encode(), a}, nil
 	})
 }
 
 func lines(said ...string) string {
 	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), "\n")
+}
+
+func (m machine) role() string {
+	switch {
+	case m.ID == 0:
+		return "remote"
+	case m.Gone:
+		return "gone"
+	case m.Prime:
+		return "orchestrates and works"
+	case m.Serves && m.Cannot() == "":
+		return "works"
+	}
+	return "stands by"
 }
 
 func (m machine) signedInAs() string { return fmt.Sprintf("%s (%s)", m.Principal, m.Signed) }
@@ -563,8 +650,28 @@ func (m machine) load() string {
 	return ""
 }
 
+func (m machine) remote() string {
+	r := m.Remote
+	if r == nil {
+		return ""
+	}
+	return fmt.Sprintf("remote %s of %s %s, started %s by %s, runs for %s: %s", r.ID, r.Name, r.Says(), r.Started.UTC().Format(time.RFC3339), r.By, r.Ran(time.Now()), r.Reason)
+}
+
+func (m machine) of() string {
+	if m.ID == 0 {
+		return "machine " + m.Remote.ID
+	}
+	return fmt.Sprintf("machine %d", m.ID)
+}
+
+func (m machine) key() string { return strings.Replace(m.of(), " ", "-", 1) }
+
 func (m machine) whole() string {
-	said := []string{m.Name(), m.Role, m.signedInAs(), m.Program.Program, m.fault(), m.load()}
+	if m.ID == 0 {
+		return lines(m.Name(), m.role(), m.remote())
+	}
+	said := []string{m.Name(), m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load(), m.remote()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -580,7 +687,7 @@ type stateOn struct {
 func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
 	for _, a := range agents(hosts, now) {
 		for i, on := range a.On {
-			all = append(all, stateOn{a, hosts[i].ID, on.Agent})
+			all = append(all, stateOn{a, hosts[i].ID, on})
 		}
 	}
 	return all
@@ -594,10 +701,15 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 		if err != nil {
 			return Answer{}, err
 		}
-		return Answer{"", MachinesAnswer{
-			Machines: pick(machines(hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
-				of := fmt.Sprintf("machine %d", m.ID)
-				a := MachineAnswer{ID: m.ID, Role: m.Role, Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
+		a := MachinesAnswer{
+			Machines: pick(machines(hosts, k.status.Runs, k.state), perList, page, func(m machine) MachineAnswer {
+				of := m.of()
+				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
+				a.Remote = a.More.part(m.remote(), sizeReason, of)
+				if m.ID == 0 {
+					a.Machine = m.Name()
+					return a
+				}
 				a.Machine = a.More.part(m.Machine, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
 				a.Program = a.More.part(m.Program.Program, sizeName, of)
@@ -620,8 +732,21 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 				a.Reason = a.More.part(s.on.Reason, sizeBrief, s.of())
 				return a
 			}),
-		}}, nil
+		}
+		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
+		return Answer{"", a}, nil
 	})
+}
+
+func (k *kept) remotes() string {
+	var said []string
+	if k.state.Off {
+		said = append(said, "remotes are switched off")
+	}
+	for _, r := range k.applied.RemoteStandings(k.state) {
+		said = append(said, r.String())
+	}
+	return lines(said...)
 }
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
@@ -647,7 +772,17 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 	switch kind + " " {
 	case "queue ":
 		if i := slices.IndexFunc(k.queues(), func(l line) bool { return l.Queue == name }); i >= 0 {
-			return "stories?show=" + viewQueues, k.queues()[i].What, nil
+			return "stories?" + url.Values{"show": {viewQueues}, "open": {"queue-" + name}}.Encode(), k.queues()[i].What, nil
+		}
+		return "", "", missing
+	case cloud.Remotes + " ":
+		if said := k.remotes(); said != "" {
+			return "", said, nil
+		}
+		return "", "", missing
+	case "full ":
+		if full := k.status.Next.Full; full != nil {
+			return "", lines(full.Step, full.Gate, full.Reason), nil
 		}
 		return "", "", missing
 	case "machine ", "agent ":
@@ -655,14 +790,14 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 		if err != nil {
 			return "", "", err
 		}
-		for _, m := range machines(hosts, k.status.Runs) {
-			if of == fmt.Sprintf("machine %d", m.ID) {
-				return "", m.whole(), nil
+		for _, m := range machines(hosts, k.status.Runs, k.state) {
+			if of == m.of() {
+				return "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
 			}
 		}
 		for _, s := range statesOf(hosts, time.Now()) {
 			if of == s.of() {
-				return "", lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
+				return "?" + url.Values{"open": {"agent-" + s.Name}}.Encode(), lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
 			}
 		}
 		return "", "", missing
@@ -682,6 +817,10 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 		return page, strings.Join(it.Tags, "\n"), nil
 	case "last":
 		return page, t.Last, nil
+	case "above":
+		if t.Item.Above != nil {
+			return page, t.Item.Above.Reason, nil
+		}
 	case "now":
 		return page, k.nowOf(id), nil
 	case "held":

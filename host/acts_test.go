@@ -11,17 +11,18 @@ import (
 )
 
 func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
-	acts := []string{"apply", "story new", "story revise", "move", "adopt", "answer", "start", "serve"}
+	acts := []string{"trial", "apply", "story new", "story revise", "move", "adopt", "answer", "seen", "start", "serve"}
 	for _, c := range []struct {
 		who  string
 		call Caller
 		may  []string
 	}{
-		{"a person", Caller{engine.Actor{Name: "ann", Kind: ledger.KindPerson}, ""}, acts},
-		{"an orchestrator's agent", Caller{engine.Actor{Name: "claude", Kind: ledger.KindAgent}, ""}, []string{"apply", "story new", "story revise", "move", "adopt", "start", "serve"}},
-		{"a script of a step", Caller{satelle, ofScript}, []string{"apply", "story new", "story revise"}},
-		{"a script of a gate", Caller{satelle, ofGate}, nil},
-		{"an agent of a step", Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, ofAgent}, nil},
+		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
+		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"trial", "apply", "story new", "story revise", "move", "adopt", "start", "serve"}},
+		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "story revise"}},
+		{"a script of a trial", Caller{Actor: satelle, Inside: ofScript, OfTrial: true}, []string{"story new", "story revise"}},
+		{"a script of a gate", Caller{Actor: satelle, Inside: ofGate}, nil},
+		{"an agent of a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent}, nil},
 	} {
 		for _, act := range acts {
 			if err := MayAct(c.call, act); (err == nil) != slices.Contains(c.may, act) {
@@ -45,6 +46,22 @@ func TestAConfigurationThatCannotBeReadIsNoMissingRole(t *testing.T) {
 	}
 }
 
+func TestTheItemOfACallerIsReadFromWhatItsKeeperRegistered(t *testing.T) {
+	f := &Factory{Root: t.TempDir()}
+	for _, name := range []string{"SATELLE_ITEM", "SATELLE_GATE", "SATELLE_SESSION"} {
+		t.Setenv(name, "")
+	}
+	for _, item := range []string{"sto_1", ""} {
+		file, _, err := f.registered(ofScript, item)
+		must(t, err)
+		must(t, register(file))
+		if inside, got, _, err := f.inside(); err != nil || inside != ofScript || got != item {
+			t.Errorf("it is inside %q of %q, and not of %q: %v", inside, got, item, err)
+		}
+		must(t, os.Remove(file))
+	}
+}
+
 func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 	f := &Factory{Root: t.TempDir()}
 	for _, c := range []struct{ item, gate, session, want string }{
@@ -53,7 +70,7 @@ func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 		t.Setenv("SATELLE_ITEM", c.item)
 		t.Setenv("SATELLE_GATE", c.gate)
 		t.Setenv("SATELLE_SESSION", c.session)
-		if got, err := f.inside(); err != nil || got != c.want {
+		if got, item, proven, err := f.inside(); err != nil || proven || got != c.want || item != c.item {
 			t.Errorf("item %q and session %q are inside %q, and not %q", c.item, c.session, got, c.want)
 		}
 	}

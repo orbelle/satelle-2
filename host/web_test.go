@@ -364,3 +364,159 @@ func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
 		t.Errorf("AC3: the story is for %q", now.Repository)
 	}
 }
+
+func TestAC6ThePrimeStartsStopsAndSwitchesRemotesForThePersonOnTheWeb(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit(configFile, people, strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"editor\"]\n", 1)+people)
+	for name, text := range farScripts() {
+		write(t, filepath.Join(d.a.Root, folder, "scripts", name), "#!/bin/sh\nstage="+t.TempDir()+"\n"+text)
+		must(t, os.Chmod(filepath.Join(d.a.Root, folder, "scripts", name), 0o755))
+	}
+	git(t, d.a.Root, "add", "--all")
+	git(t, d.a.Root, "commit", "--quiet", "-m", "Far")
+	d.a.apply()
+	d.a.serve()
+	asks := func(by, id, to, about string) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActRemote, About: about, To: to})
+	}
+	is := func(id, operation string) ledger.Event {
+		t.Helper()
+		e := d.settled(id)
+		if e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != operation {
+			t.Errorf("AC6: the event is %+v", e)
+		}
+		return e
+	}
+	asks("bo", "act_bo", cloud.RemoteStart, "far")
+	d.refused("act_bo", "remote far is started and stopped by editor, and bo is not one")
+	asks("bo", "act_bo_off", cloud.RemoteOff, cloud.Remotes)
+	d.refused("act_bo_off", "bo is not one")
+	asks("ann", "act_start", cloud.RemoteStart, "far")
+	id := is("act_start", engine.OpRemoteStarted).Subject
+	asks("ann", "act_more", cloud.RemoteStart, "far")
+	d.refused("act_more", "has 1 of 1 machines")
+	asks("bo", "act_bo_stop", cloud.RemoteStop, id)
+	d.refused("act_bo_stop", "bo is not one")
+	asks("ann", "act_stop", cloud.RemoteStop, id)
+	is("act_stop", engine.OpRemoteEnding)
+	d.a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	asks("ann", "act_two", cloud.RemoteStart, "far")
+	is("act_two", engine.OpRemoteStarted)
+	asks("ann", "act_off", cloud.RemoteOff, cloud.Remotes)
+	is("act_off", engine.OpRemoteSwitched)
+	d.a.until("all are stopped", func() bool {
+		all := d.a.remotesNow()
+		return len(all) == 2 && !all[1].Ended.IsZero()
+	})
+	asks("ann", "act_none", cloud.RemoteStart, "far")
+	d.refused("act_none", "remotes are switched off")
+	asks("ann", "act_on", cloud.RemoteOn, cloud.Remotes)
+	is("act_on", engine.OpRemoteSwitched)
+	asks("ann", "act_three", cloud.RemoteStart, "far")
+	is("act_three", engine.OpRemoteStarted)
+	asks("ann", "act_odd", "polish", "far")
+	d.refused("act_odd", "cannot polish a remote")
+}
+
+func (d *desk) client() (send func(cloud.Act), takeBack func(id string)) {
+	d.t.Helper()
+	ctx, ann := d.t.Context(), store.Account{ID: d.account, Principal: "ann"}
+	code, err := d.held.Allow(ctx, d.account, "Claude", "client", "https://client.example/back", "challenge")
+	must(d.t, err)
+	tokens, err := d.held.RedeemCode(ctx, code, "client", "https://client.example/back", "challenge")
+	must(d.t, err)
+	c, _, err := d.held.Client(ctx, tokens.Access)
+	must(d.t, err)
+	must(d.t, d.held.LetChange(ctx, d.account, c.ID, "trial", true))
+	return func(a cloud.Act) {
+			d.t.Helper()
+			must(d.t, d.held.SendFor(ctx, c.ID, ann, "Claude for ann", "trial", a, false))
+			d.a.share.hurry.Store(true)
+		}, func(id string) {
+			d.t.Helper()
+			must(d.t, d.held.TakeBackFor(ctx, c.ID, ann, "Claude for ann", "trial", id))
+		}
+}
+
+func ofClient(t *testing.T, e ledger.Event, operation string) {
+	t.Helper()
+	if e.Actor != "Claude for ann" || e.ActorKind != ledger.KindAgent || e.Host != cloud.Web || e.Operation != operation {
+		t.Errorf("AC3: the event is %+v", e)
+	}
+}
+
+func TestAC1AClientsActMeetsTheRulesOfThePages(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	send, takeBack := d.client()
+	d.a.edit("workflows/letters.toml", `start = "person"`, `start = "orchestrator"`)
+	git(t, d.a.Root, "commit", "--quiet", "-am", "The orchestrator starts it")
+	d.a.apply()
+	d.a.raise("sto_1")
+	must(t, d.a.Book.Move("sto_1", "aside", "", "stop", ann))
+	send(cloud.Act{ID: "act_early", What: cloud.ActNew, Story: &cloud.Story{Title: "Never"}})
+	takeBack("act_early")
+	d.a.serve()
+	it, _ := d.a.item("sto_1")
+	send(cloud.Act{ID: "act_change", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: &cloud.Story{Title: "Another", Repository: "child"}})
+	ofClient(t, d.settled("act_change"), engine.OpReworded)
+	send(cloud.Act{ID: "act_late", What: cloud.ActChange, About: "sto_1", For: it.Worded, Story: &cloud.Story{Title: "Late", Repository: "child"}})
+	d.refused("act_late", "sto_1 was changed since this was asked")
+	send(cloud.Act{ID: "act_on", What: cloud.ActMove, About: "sto_1", To: "draft", For: it.EnteredBy})
+	ofClient(t, d.settled("act_on"), engine.OpMoved)
+	it, asked := d.a.asks("sto_1")
+	send(cloud.Act{ID: "act_wrong", What: cloud.ActMove, About: "sto_1", To: "sent", For: it.EnteredBy})
+	d.refused("act_wrong", "the workflow has no route for sto_1 from draft to sent")
+	send(cloud.Act{ID: "act_burn", What: cloud.ActMove, About: "sto_1", To: "burnt", For: it.EnteredBy})
+	d.refused("act_burn", "is for editor, and Claude for ann is not one")
+	send(cloud.Act{ID: "act_yes", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.Yes})
+	d.refused("act_yes", "is for the person reader to answer, and Claude for ann is not")
+	send(cloud.Act{ID: "act_new", What: cloud.ActNew, Story: &cloud.Story{Title: "Fresh", Repository: "child"}})
+	made := d.settled("act_new")
+	ofClient(t, made, engine.OpCreated)
+	if fresh, err := d.a.item(made.Subject); err != nil || fresh.Title != "Fresh" {
+		t.Errorf("AC1: the story is %+v %v", fresh, err)
+	}
+	send(cloud.Act{ID: "act_moon", What: cloud.ActNew, Story: &cloud.Story{Title: "Far", Repository: "moon"}})
+	d.refused("act_moon", `repository "moon" is not in satelle.toml`)
+	send(cloud.Act{ID: "act_none", What: cloud.ActStart, About: "post"})
+	d.refused("act_none", "queue post holds nothing that waits")
+	d.send("ann", cloud.Act{ID: "act_like", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.Yes})
+	d.a.until("the letter waits in its queue", func() bool { it, _ := d.a.item("sto_1"); return it.Step == "bag" })
+	send(cloud.Act{ID: "act_start", What: cloud.ActStart, About: "post"})
+	ofClient(t, d.settled("act_start"), engine.OpCreated)
+	if slices.ContainsFunc(d.a.events0(), func(e ledger.Event) bool { return e.Session == "act_early" }) {
+		t.Error("AC1: an act that was taken back before a machine took it is in the ledger")
+	}
+}
+
+func TestAC3AnActOfAClientIsRecordedAsTheClientForThePerson(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	it, err := w.item("sto_1")
+	must(t, err)
+	act := func(id string) cloud.Act {
+		return cloud.Act{ID: id, By: "Claude for ann", Person: "ann", What: cloud.ActMove, About: "sto_1", To: "aside", For: it.EnteredBy}
+	}
+	back, theirs, stranger, wrong := act("act_back"), act("act_theirs"), act("act_eve"), act("act_wrong")
+	back.Back, back.BackBy = true, "Claude for ann"
+	theirs.Back, theirs.BackBy = true, "ann"
+	stranger.By, stranger.Person = "Claude for eve", "eve"
+	wrong.To = "sent"
+	must(t, w.obey(t.Context(), []cloud.Act{back, theirs, wrong, act("act_move"), stranger}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	last := events[len(events)-5:]
+	for i, want := range []struct{ operation, reason string }{{cloud.OpTakenBack, "Claude for ann took it back"}, {cloud.OpTakenBack, "ann took it back"},
+		{cloud.OpRefused, "has no route"}, {engine.OpMoved, ""}} {
+		ofClient(t, last[i], want.operation)
+		if !strings.Contains(last[i].Evidence, want.reason) {
+			t.Errorf("AC3: the ledger does not say %q: %s", want.reason, last[i].Evidence)
+		}
+	}
+	if e := last[4]; e.Actor != "Claude for eve" || e.ActorKind != ledger.KindAgent || e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "eve is not one of the people of this factory") {
+		t.Errorf("AC1: a client of somebody whom the factory does not name: %+v", e)
+	}
+}

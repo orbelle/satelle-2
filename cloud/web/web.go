@@ -29,7 +29,9 @@ const (
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
+	settingsPath = "/settings"
 	clientsPath  = "/clients"
+	changePath   = "/clients/change"
 
 	flowLife = 10 * time.Minute
 	every    = 1
@@ -75,10 +77,13 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
-	page("GET "+keysPath, w.signedIn(w.keys))
+	page("GET "+settingsPath, w.signedIn(w.settings))
+	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
+	page("GET "+changePath, w.signedIn(w.askChange))
+	page("POST "+changePath, w.signedIn(w.letChange))
 	page("GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
 	page("POST "+authorizePath, w.signedIn(w.allow))
 	factory := w.signedIn(w.factory)
@@ -147,7 +152,10 @@ func local(to string) string {
 type session struct {
 	store.Account
 	secret string
+	client store.Client
 }
+
+func (s session) maker() string { return cmp.Or(s.client.Name, "An AI client") + " for " + s.Principal }
 
 func (s session) form() string { return derived(s.secret, "form") }
 
@@ -157,7 +165,7 @@ func (w *web) session(r *http.Request) (session, error) {
 		return session{}, cloud.ErrNotFound
 	}
 	account, err := w.store.Session(r.Context(), secret)
-	return session{account, secret}, err
+	return session{Account: account, secret: secret}, err
 }
 
 func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) error) service.Do {
