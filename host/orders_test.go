@@ -162,7 +162,7 @@ func TestAC3ARefusalOfThePrimeReachesTheScriptWithItsReason(t *testing.T) {
 	refused("story revise", "", same, "there is no item")
 	refused("story revise", "sto_ended", same, "sto_ended ended at burnt")
 	refused("story revise", "sto_asked", same, "sto_asked cannot be revised while gate liked is under way")
-	refused("story revise", "sto_aside", "title = \"moved\"\nrepository = \"factory\"\n", "only a story still at its first step is given another")
+	refused("story revise", "sto_aside", "title = \"moved\"\nrepository = \"factory\"\n", "only a story that has not left step draft is given another")
 	must(t, a.Book.Move("sto_asked", "aside", "", "stop", ann))
 	if err := b.runRevise("sto_caller", "sto_asked", wordsIn(t, same)); err != nil || len(byScripts(a.events0())) != 1 {
 		t.Errorf("AC3: once the cause is gone the same order is refused: %v", err)

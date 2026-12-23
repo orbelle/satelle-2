@@ -62,7 +62,7 @@ func TestAStepOnAMachineThatStandsByRaisesAStoryAC7(t *testing.T) {
 	raise := func(title string) string {
 		file := filepath.Join(first.home, "story.toml")
 		writeFile(t, file, "title = \""+title+"\"\nrepository = \"trial\"\n")
-		return first.ok("story", "new", file)
+		return first.raise(file)
 	}
 	raise("holds")
 	first.until("the prime is busy", func() bool { return len(first.status().Runs) == 1 })
