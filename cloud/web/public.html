@@ -1,0 +1,136 @@
+{{template "top" .}}
+{{if eq .Page "/about"}}<section class="hero">
+<div>
+<p class="eyebrow">A software factory in your own repository</p>
+<h1>You raise the story. <span class="wordmark"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</span> holds the gates.</h1>
+<p class="lede">Satelle runs a software factory from your own git repository. You write the workflow: its steps, the agents or scripts that do them, and the gates that judge the result. A story moves on only when its gates have passed. Every move, result and reason is in a ledger. Claude, Grok and Agy can do the work. One machine needs no server.</p>
+<p class="label">Install the program on Linux or macOS</p>
+<div class="command"><pre><code id="install">{{.Install}}</code></pre><button class="copy" type="button" data-copy="install" hidden>Copy</button></div>
+<p class="label">Or connect an AI client to the factories of this server. It signs in through your browser.</p>
+<div class="command"><pre><code id="client">{{.Client}}</code></pre><button class="copy" type="button" data-copy="client" hidden>Copy</button></div>
+<div class="actions"><a class="button primary" href="{{.InstallPage}}">Install Satelle</a> <a class="button" href="{{.Repository}}">GitHub</a></div>
+</div>
+<figure class="terminal">
+<div class="bar" aria-hidden="true"><i></i><i></i><i></i> one story, from raised to done</div>
+<pre><span class="typed">$ satelle story new story.toml</span>
+<span>sto_e1e59aed</span>
+<span>sto_e1e59aed is at write and waits for the work of the step, then for gate check</span>
+<span class="typed">$ satelle serve</span>
+<span class="typed">$ satelle log</span>
+<span>write  created</span>
+<span>write  revised</span>
+<span>write  started write  the step names it</span>
+<span>write  finished passed</span>
+<span>write  started check check  gate check has no result that stands for this revision</span>
+<span class="failed">write  finished check failed  hello.txt needs two lines</span>
+<span>write  moved to write  check failed: hello.txt needs two lines</span>
+<span>write  started write  the step names it</span>
+<span>write  finished passed</span>
+<span>write  started check check  gate check has no result that stands for this revision</span>
+<span class="passed">write  finished check passed</span>
+<span class="passed">write  moved to done  check passed</span></pre>
+<figcaption>The story of the <a href="{{.InstallPage}}#first">install page</a>. The gate fails with its reason, the step is done again, and then the gate passes. The columns of the ledger for number, time, actor and ID are left out here.</figcaption>
+</figure>
+</section>
+<section class="closer">
+<h2>Get started</h2>
+<div class="actions"><a class="button primary" href="{{.InstallPage}}#first">Take a first story to done</a></div>
+</section>
+{{else if eq .Page "/install"}}<div class="guide">
+<h1>Install Satelle</h1>
+<p class="lede">Satelle is one program, <code>satelle</code>, for Linux and macOS on amd64 and arm64. It needs git 2.39 or later.</p>
+
+<h2 id="release">The release</h2>
+<p>This takes the newest release for your machine, checks it against its SHA-256 sum and installs it. With no <code>satelle</code> on your PATH it goes into <code>~/.local/bin</code>. A <code>satelle</code> 1.x on your PATH is left alone. The new program is then called <code>satelle-2</code>, and you type that in place of <code>satelle</code> below.</p>
+<div class="command"><pre><code id="install">{{.Install}}</code></pre><button class="copy" type="button" data-copy="install" hidden>Copy</button></div>
+
+<h2 id="from-source">From source</h2>
+<p>With Go 1.25 or later, git and make, this builds <code>bin/satelle</code>.</p>
+<div class="command"><pre><code id="source">git clone {{.Repository}}
+cd satelle-2
+make build
+bin/satelle version</code></pre><button class="copy" type="button" data-copy="source" hidden>Copy</button></div>
+
+<h2 id="new-release">Take a new release</h2>
+<p>This puts the newest release in the place of the program that you run, and keeps the one before beside it. A <code>satelle serve</code> that is running goes on as the new program.</p>
+<div class="command"><pre><code id="update">satelle update</code></pre><button class="copy" type="button" data-copy="update" hidden>Copy</button></div>
+
+<h2 id="ai-client">Connect an AI client</h2>
+<p>Give your AI client this address as an MCP server.</p>
+<div class="command"><pre><code id="client">{{.Client}}</code></pre><button class="copy" type="button" data-copy="client" hidden>Copy</button></div>
+<p>The sign-in opens in your browser, and a page then says which client asks and what it may do. The client reads the factories that you may see, and changes one only after you let it. This server lets only its owner sign in. <a href="{{.Repository}}/blob/main/docs/RUN.md#connect-an-ai-client">Connect an AI client</a> has the steps for each client, and <a href="{{.Repository}}/blob/main/docs/HOSTING.md">Hosting</a> says how to run a server of your own.</p>
+
+<h2 id="first">A first story</h2>
+<p>A new factory has no workflow: you write it. This example has one step that a script does, and one gate that a script judges. It needs no agent, no account and no server. Paste each block into a shell, one after the other.</p>
+<p>Make a repository, and a factory in it:</p>
+<div class="command"><pre><code id="init">mkdir hello
+cd hello
+git init
+satelle init</code></pre><button class="copy" type="button" data-copy="init" hidden>Copy</button></div>
+<p>Write the workflow. When the gate <code>check</code> fails, the story goes back to <code>write</code>:</p>
+<div class="command"><pre><code id="workflow">mkdir -p .satelle/workflows .satelle/scripts
+cat &gt; .satelle/workflows/delivery.toml &lt;&lt;'EOF'
+name = "delivery"
+start = "write"
+
+[steps.write]
+command = "write"
+gates = ["check"]
+pass = "done"
+fail = "write"
+
+[steps.done]
+end = true
+
+[gates.check]
+command = "check"
+
+[workflows]
+default = "delivery"
+EOF</code></pre><button class="copy" type="button" data-copy="workflow" hidden>Copy</button></div>
+<p>Write the two scripts, and the story:</p>
+<div class="command"><pre><code id="scripts">cat &gt; .satelle/scripts/write &lt;&lt;'EOF'
+#!/bin/sh
+echo "hello" &gt;&gt; hello.txt
+EOF
+cat &gt; .satelle/scripts/check &lt;&lt;'EOF'
+#!/bin/sh
+[ "$(wc -l &lt; hello.txt)" -ge 2 ] || { echo "hello.txt needs two lines"; exit 1; }
+EOF
+chmod +x .satelle/scripts/write .satelle/scripts/check
+cat &gt; story.toml &lt;&lt;'EOF'
+title = "Say hello twice"
+text = "The file hello.txt says hello on two lines."
+EOF</code></pre><button class="copy" type="button" data-copy="scripts" hidden>Copy</button></div>
+<p>Check the factory, commit it and apply it. Git must know your name and email for the commit:</p>
+<div class="command"><pre><code id="apply">satelle check
+git add .
+git commit -m "Start the factory"
+satelle apply</code></pre><button class="copy" type="button" data-copy="apply" hidden>Copy</button></div>
+<p>Raise the story:</p>
+<div class="command"><pre><code id="raise">satelle story new story.toml</code></pre><button class="copy" type="button" data-copy="raise" hidden>Copy</button></div>
+<p>Start the work. It goes on until you stop it with Ctrl+C:</p>
+<div class="command"><pre><code id="serve">satelle serve</code></pre><button class="copy" type="button" data-copy="serve" hidden>Copy</button></div>
+<p>In a second terminal, in the same folder, see what runs, where the story is and what the ledger holds:</p>
+<div class="command"><pre><code id="status">satelle status
+satelle story ls
+satelle log</code></pre><button class="copy" type="button" data-copy="status" hidden>Copy</button></div>
+<p>The first time the gate fails, because <code>hello.txt</code> has one line. The step runs again, and then the gate passes. <a href="{{.Repository}}/blob/main/docs/SUBSTRATE.md">The files of a factory</a> says how to have an agent do a step or judge a gate.</p>
+</div>
+{{else}}<div class="guide">
+<h1>Satelle documentation</h1>
+<p class="lede">Where to read about Satelle.</p>
+<h2>Get started</h2>
+<p><a href="{{.InstallPage}}">Install Satelle</a> has the release, building from source, updating, connecting an AI client and a first story.</p>
+<h2>In the program</h2>
+<p><code>satelle help</code> lists every command and what it is for.</p>
+<h2>In the repository</h2>
+<dl>
+<dt><a href="{{.Repository}}/blob/main/docs/RUN.md">RUN.md</a></dt><dd>How to run a factory: on one machine and on many, day by day, with AI clients, and how releases are installed and published.</dd>
+<dt><a href="{{.Repository}}/blob/main/docs/SUBSTRATE.md">SUBSTRATE.md</a></dt><dd>The files that a factory is made of: every key for workflows, steps, gates, agents and machines.</dd>
+<dt><a href="{{.Repository}}/blob/main/docs/HOSTING.md">HOSTING.md</a></dt><dd>How to host a server and a hub: their images, settings, network and sign-in service.</dd>
+<dt><a href="{{.Repository}}/blob/main/docs/PLATFORMS.md">PLATFORMS.md</a></dt><dd>Linux and macOS: which file a machine needs, the storage that a factory needs, and building and testing from source.</dd>
+<dt><a href="{{.Repository}}/blob/main/docs/SPEC.md">SPEC.md</a></dt><dd>The specification: what Satelle must do, and what it leaves to the factory.</dd>
+</dl>
+</div>
+{{end}}{{template "bottom" .}}

@@ -65,10 +65,7 @@ func (view) Time(at time.Time) string {
 }
 
 var templates = assets.Page("page", `{{template "top" .}}
-{{if eq .Page "out"}}<h1>Satelle</h1>
-<p>Sign in to see your factories.</p>
-<p><a class="button primary" href="{{.SignIn}}">Sign in</a></p>
-{{else if eq .Page "fault"}}<h1>That did not work</h1>
+{{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
 {{else if eq .Page "factories"}}<h1>Factories</h1>
@@ -127,14 +124,16 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>You can close this page.</p>
 {{end}}{{template "bottom" .}}`)
 
+var visitorNav = []assets.Link{{Href: installPath, Label: "Install"}, {Href: docsPath, Label: "Docs"}}
+
 func (w *web) layout(s *session) assets.Layout {
-	l := assets.Layout{Title: "Satelle", Home: "/", Nav: []assets.Link{{Href: w.Site, Label: "About"}}, Version: w.Version, Styles: []string{"css/pages.css"}}
+	l := assets.Layout{Title: "Satelle", Home: "/", Version: w.Version, Styles: []string{"css/pages.css"}}
 	if s == nil {
-		l.Nav = append(l.Nav, assets.Link{Href: signInPath, Label: "Sign in"})
+		l.Nav, l.GitHub, l.Last = visitorNav, true, assets.Link{Href: signInPath, Label: "Sign in"}
 		return l
 	}
 	l.Home = pages.Root
-	l.Nav = slices.Insert(l.Nav, 0, assets.Link{Href: clientsPath, Label: "Clients"})
+	l.Nav = []assets.Link{{Href: clientsPath, Label: "Clients"}, {Href: aboutPath, Label: "About"}}
 	l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, SignOut: signOutPath, Form: s.form()}
 	return l
 }
@@ -151,16 +150,22 @@ func (w *web) show(out http.ResponseWriter, status int, v view) error {
 	if err := templates.Execute(&body, v); err != nil {
 		return err
 	}
+	w.send(out, status, v.Asking.origin(), "no-store", body.Bytes())
+	return nil
+}
+
+func (w *web) send(out http.ResponseWriter, status int, target, cache string, body ...[]byte) {
 	h := out.Header()
 	h.Set("Content-Type", "text/html; charset=utf-8")
-	h.Set("Content-Security-Policy", assets.CSP+"; form-action 'self'"+v.Asking.origin())
+	h.Set("Content-Security-Policy", assets.CSP+"; form-action 'self'"+target)
 	h.Set("Referrer-Policy", "same-origin")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "no-store")
+	h.Set("Cache-Control", cache)
 	w.strict(out)
 	out.WriteHeader(status)
-	out.Write(body.Bytes())
-	return nil
+	for _, part := range body {
+		out.Write(part)
+	}
 }
 
 func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {

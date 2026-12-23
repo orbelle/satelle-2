@@ -349,7 +349,7 @@ func (i *installed) services(issuer *oidctest.Issuer) (hub, server *hosted) {
 	i.t.Helper()
 	hub, server = i.hold(cloud.HubName), i.hold(cloud.ServerName)
 	hub.command = i.command(cloud.HubName, "SATELLE_HUB_BASE_URL="+hub.url, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)
-	server.command = i.command(cloud.ServerName, "SATELLE_SERVER_BASE_URL="+server.url, "SATELLE_SERVER_HUB_URL="+hub.url, "SATELLE_SERVER_SITE_URL=https://site.example",
+	server.command = i.command(cloud.ServerName, "SATELLE_SERVER_BASE_URL="+server.url, "SATELLE_SERVER_HUB_URL="+hub.url,
 		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
 		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
 		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)

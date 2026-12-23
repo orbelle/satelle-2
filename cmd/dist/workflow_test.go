@@ -88,7 +88,7 @@ func TestAC6TheCheckFindsEachBreach(t *testing.T) {
 		{"Makefile", "\tsh scripts/release/deploy.sh"},
 		{"cmd/x/main.go", `exec.Command("flyctl", "deploy")`},
 		{"cmd/x/main.go", `args = append(args, "--config", path)`},
-		{"site/fly.toml", ""},
+		{"cloud/fly.toml", ""},
 		{deployWorkflow, "run: go build ./..."},
 		{deployWorkflow, "run: go test ./..."},
 		{deployWorkflow, "run: make check"},
@@ -142,7 +142,7 @@ func TestAC6NothingHereChangesSettingsOrRunsFlyctlElsewhere(t *testing.T) {
 	}
 }
 
-func TestAC5AC8DeployIsTheOnlyWorkflowAndSwapsTheServerThenTheHubThenTheSite(t *testing.T) {
+func TestAC5AC8DeployIsTheOnlyWorkflowAndSwapsTheServerThenTheHub(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(repository, ".github", "workflows"))
 	if err != nil || len(entries) != 1 || entries[0].Name() != "deploy.yml" {
 		t.Fatalf("AC8: the workflows are %v (%v)", entries, err)
@@ -160,11 +160,11 @@ func TestAC5AC8DeployIsTheOnlyWorkflowAndSwapsTheServerThenTheHubThenTheSite(t *
 	}
 	parts := regexp.MustCompile(`(?m)^  (\w+):\n`).Split(jobs, -1)[1:]
 	kinds := regexp.MustCompile(`(?m)^  (\w+):\n`).FindAllStringSubmatch(jobs, -1)
-	if len(kinds) != 3 {
+	if len(kinds) != 2 {
 		t.Fatalf("AC5: the jobs are %v", kinds)
 	}
 	needs := ""
-	for i, kind := range []string{"server", "hub", "site"} {
+	for i, kind := range []string{"server", "hub"} {
 		if kinds[i][1] != kind {
 			t.Fatalf("AC5: job %d is %s, not %s", i, kinds[i][1], kind)
 		}

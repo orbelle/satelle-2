@@ -1,5 +1,5 @@
 /* Page styles on top of tokens.css: the body, the content column, prose,
-   commands, cards and forms. Shared by the site's pages and the server's. */
+   commands, cards and forms. Shared by every page of the server. */
 html { background: var(--bg); }
 body {
   margin: 0;

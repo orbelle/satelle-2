@@ -1,12 +1,3 @@
-// Package assets is the look shared by satelle-site and satelle-server (SPEC
-// 17.4.2, Appendix J): the 1.x design tokens (fonts, colours, light and
-// dark), the CSS, a little same-origin script and the layout partials
-// (head, header, footer). Both binaries embed it and serve its files under
-// /static/ with content-hashed names and long cache lifetimes, so the site
-// and the server's pages look the same and change in one commit.
-//
-// It holds no handler but the static one, no session and no secret, and it
-// imports only the standard library.
 package assets
 
 import (
@@ -45,6 +36,7 @@ const Repository = "https://github.com/orbelle/satelle-2"
 var types = map[string]string{
 	".css":   "text/css; charset=utf-8",
 	".js":    "text/javascript; charset=utf-8",
+	".png":   "image/png",
 	".svg":   "image/svg+xml",
 	".woff2": "font/woff2",
 }
@@ -194,6 +186,12 @@ type Layout struct {
 	Styles  []string
 	Factory Link
 	Account *Account
+
+	Description string
+	Canonical   string
+	Picture     string
+	GitHub      bool
+	Last        Link
 }
 
 // Page parses text as a page template that may use the partials and the

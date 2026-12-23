@@ -78,10 +78,7 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 ```
 
 `make build` and `make dist` produce only the CLI. `make build-server` builds
-`satelle-hub` and `satelle-server`, `make dist-server` packages the hub, and
-`make build-site` builds `satelle-site`, the public site (landing, product and
-docs pages; set `SATELLE_SITE_SERVER_URL` to the server's origin and run
-`satelle-site serve`).
+`satelle-hub` and `satelle-server`, and `make dist-server` packages the hub.
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
 its release on the factory's machine with `scripts/release/`: `build.sh`,
@@ -89,7 +86,7 @@ its release on the factory's machine with `scripts/release/`: `build.sh`,
 ([Publish a release](docs/RUN.md#publish-a-release)). The release's tag starts
 `.github/workflows/deploy.yml`, the one GitHub workflow, which only swaps the
 images in: the server first, which sets up its database when it starts, then the
-hub, then the site. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
+hub. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
 in the factory's stations; GitHub runs no tests.
 
 ## Local checks

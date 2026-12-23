@@ -11,7 +11,7 @@ import (
 
 var oldProgram = []string{"cmd/perf", "driver", "gate", "judge", "hook", "tui", "migrate", "agentcheck", "replica", "worktree", "gitx",
 	"acceptance", "blobstore", "factory", "frame", "help", "hub", "intake", "kernel", "observe", "policy", "pool", "server",
-	"cmd/check-goals", "cmd/regression", "internal/flowfixture", "internal/hostfs", "internal/perf", "internal/reqtrace", "internal/serverload", "internal/v1x"}
+	"cmd/check-goals", "cmd/regression", "internal/flowfixture", "internal/hostfs", "internal/perf", "internal/reqtrace", "internal/serverload", "internal/v1x", "site", "cmd/satelle-" + "site"}
 
 func TestAC1TheOldProgramAndItsPackagesAreGone(t *testing.T) {
 	t.Parallel()
@@ -23,7 +23,7 @@ func TestAC1TheOldProgramAndItsPackagesAreGone(t *testing.T) {
 }
 
 var (
-	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub", "cmd/satelle-site"}
+	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub"}
 	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres"}
 )
 
@@ -168,7 +168,7 @@ func TestAC4TheCheckFindsWhatIsGoneAndSparesWhatIsThere(t *testing.T) {
 func TestNoFileCarriesANameThatIsGone(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
-	gone := []string{"satelle-" + "next", "test" + "registry"}
+	gone := []string{"satelle-" + "next", "test" + "registry", "satelle-" + "site", "satelle-2-" + "site"}
 	files, err := toolchainCommand("git", "-C", root, "ls-files", "-z", "--cached", "--others", "--exclude-standard").Output()
 	if err != nil {
 		t.Fatal(err)

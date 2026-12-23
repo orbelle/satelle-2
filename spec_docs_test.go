@@ -202,3 +202,30 @@ func TestAC7TheDocumentsDescribeAHoldAndWhomAParkedStepIsFor(t *testing.T) {
 		}
 	}
 }
+
+func TestTheDocumentsNameTwoServicesAC10(t *testing.T) {
+	t.Parallel()
+	flat := func(name string) string {
+		return strings.Join(strings.Fields(mustRead(t, filepath.Join(repoRoot(t), filepath.FromSlash(name)))), " ")
+	}
+	for name, wants := range map[string][]string{
+		"docs/SPEC.md": {"Two services, each one binary and one app: server (public pages, sign-in, MCP and factory pages) and hub (the workers' protocol).",
+			"Workers keep working while the server deploys.", "A release swaps the server first, then the hub. When it starts,", "Both services report through one shared component."},
+		"docs/HOSTING.md": {"defines the container images of two services:", "Start the server first, then the hub; nothing is done to the database before.", "## The public pages",
+			"`SATELLE_SERVER_SITE_URL` is no longer read."},
+	} {
+		for _, want := range wants {
+			if !strings.Contains(flat(name), want) {
+				t.Errorf("AC10: %s does not say %q", name, want)
+			}
+		}
+	}
+	for _, name := range []string{"docs/HOSTING.md", "docs/SPEC.md", "docs/RUN.md", "README.md"} {
+		text := strings.ToLower(flat(name))
+		for _, gone := range []string{"three services", "then web", "then the site", "web or server", "builds the four"} {
+			if strings.Contains(text, gone) {
+				t.Errorf("AC10: %s still says %q", name, gone)
+			}
+		}
+	}
+}

@@ -42,9 +42,7 @@ var repositoryChecks = []string{
 	"TestSatelleServerImageContract",
 	"TestSatelleDevImageContract",
 	"TestAC5DocsNameSatelleServer",
-	"TestSiteImportBoundary",
-	"TestSatelleSiteImageContract",
-	"TestReleaseAC5TheSiteIsStampedWithTheReleaseVersionAndNeedsNoSiteTag",
+	"TestTheDocumentsNameTwoServicesAC10",
 	"TestAC3NoMarkdownLinkPointsAtAMissingFile",
 	"TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes",
 }

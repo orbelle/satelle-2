@@ -208,7 +208,7 @@ func TestHostingContractNamesTheOwnerOfEachPart(t *testing.T) {
 	}
 	for _, want := range []string{
 		"`satelle-2-server:<commit>`",
-		"`satelle-2-site:<commit>`",
+		"`satelle-2-hub:<commit>`",
 		"satelle-2 builds and publishes the images",
 		"A rollout is a swap of the image and nothing else",
 		"satelle-2-infra owns apps, settings, secrets and tokens",
