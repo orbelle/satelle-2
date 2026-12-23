@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -200,5 +201,35 @@ func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	}
 	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nprime = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.prime") {
 		t.Errorf("a gate: %v", err)
+	}
+}
+
+func TestCheckRefusesEvidenceThatAReviewCannotBeGiven(t *testing.T) {
+	const (
+		form   = "gate plan-review: evidence holds %q, which is not steps.NAME or gates.NAME"
+		absent = "gate %s: evidence names %s, which workflow %s does not have"
+		kind   = "gate %s: it has evidence, and only a cold reader is given results"
+	)
+	for _, c := range []struct{ gate, list, want string }{
+		{"plan-review", `["steps.plan", "gates.story-shape", "gates.plan-review", "gates.cancel-review"]`, ""},
+		{"plan-review", `[]`, ""},
+		{"plan-review", `["steps.plans"]`, fmt.Sprintf(absent, "plan-review", "steps.plans", "delivery")},
+		{"plan-review", `["gates.shape"]`, fmt.Sprintf(absent, "plan-review", "gates.shape", "delivery")},
+		{"plan-review", `["gates.validate"]`, fmt.Sprintf(absent, "plan-review", "gates.validate", "delivery")},
+		{"plan-review", `["plan"]`, fmt.Sprintf(form, "plan")},
+		{"plan-review", `["steps."]`, fmt.Sprintf(form, "steps.")},
+		{"plan-review", `["queues.release"]`, fmt.Sprintf(form, "queues.release")},
+		{"review", `["steps.plan"]`, fmt.Sprintf(absent, "review", "steps.plan", "substrate")},
+		{"vet", `["steps.plan"]`, fmt.Sprintf(kind, "vet")},
+		{"vet", `[]`, fmt.Sprintf(kind, "vet")},
+		{"owner", `[]`, fmt.Sprintf(kind, "owner")},
+	} {
+		at, got := "[gates."+c.gate+"]\n", ""
+		if _, err := Check(loaded(t, edited(t, "factory.toml", at, at+"evidence = "+c.list+"\n"))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("gate %s with %s: %q, want %q", c.gate, c.list, got, c.want)
+		}
 	}
 }

@@ -220,7 +220,7 @@ func (w *trial) does(id string, do runner) (given engine.Action) {
 			w.t.Fatal(report.Lost)
 		}
 		r := a.Answer(report.Verdict, report.Reason)
-		r.Branch = report.Branch
+		r.Branch, r.Session, r.Family = report.Branch, report.Session, report.Family
 		if a.Gate == "" {
 			now, err := w.after(w.t.Context(), a, report)
 			must(w.t, err)

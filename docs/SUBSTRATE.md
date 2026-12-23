@@ -342,6 +342,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.command` | The script that judges. |
 | `gates.NAME.review` | The skill of a cold reader. |
 | `gates.NAME.agents` | The agents that read. |
+| `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
