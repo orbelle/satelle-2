@@ -164,7 +164,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	first.ok("apply")
 	first.login(server, b)
 	first.ok("join")
-	first.serve()
+	prime := first.serve()
 	first.until("the owner's host is prime", func() bool { h, found := first.prime(); return found && h.This })
 
 	vault := filepath.Join(t.TempDir(), "remotes")
@@ -269,6 +269,9 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		t.Errorf("AC4: a revoked key signs in: %v\n%s", err, out)
 	}
 
+	for _, p := range append(logs, prime) {
+		first.stop(p)
+	}
 	said := first.said.String()
 	for _, r := range remotes {
 		said += r.said.String()

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -28,7 +29,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
-	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -152,11 +152,12 @@ func (i *installed) until(what string, done func() bool) {
 
 func freeAddress(t *testing.T) string {
 	t.Helper()
-	port, err := pgtest.FreePort()
+	ln, err := net.Listen("tcp4", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	return fmt.Sprintf("127.0.0.1:%d", port)
+	defer ln.Close()
+	return ln.Addr().String()
 }
 
 func (i *installed) healthy(name, address string) cloud.Health {

@@ -701,7 +701,8 @@ func (k *kept) remotes() string {
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
 	story := id
-	if strings.HasPrefix(of, "event ") {
+	switch kind, _, _ := strings.Cut(of, " "); kind {
+	case "event", "machine", "agent":
 		story = ""
 	}
 	return h.named(ctx, factory, story, func(f Factory, k *kept) (Answer, error) {

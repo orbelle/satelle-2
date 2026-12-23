@@ -190,10 +190,10 @@ func TestAC1AServeThatStartsAgainWithAnOldAttemptFollowsTheOtherPrime(t *testing
 	i := slices.IndexFunc(due, func(d engine.Action) bool { return d.Item == "sto_old" && d.Works() })
 	must(t, a.Book.Do(due[i], satelle, "host 1"))
 	a.serve()
-	a.until("it holds the common ledger, without the old attempt", func() bool {
-		_, err := a.item("sto_old")
-		return err != nil && slices.Equal(a.events0(), b.events0())
-	})
+	a.until("it holds the common ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+	if _, err := a.item("sto_old"); err == nil {
+		t.Error("AC1: the old attempt is still in the ledger")
+	}
 }
 
 func TestAC1OnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
