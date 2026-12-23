@@ -355,6 +355,14 @@ The opened part holds:
 - a link to the story, and the forms for a move, a hold, an answer or the
   start of a queue
 
+Now also has the address `/f/FACTORY/now`. After an answer, a move, a hold, taking
+off a hold or the start of a queue the person is there. A line at its top says what was
+sent and for which item, links to the page of what was sent, and says that it waits for a
+machine to take it, that it was refused and why, or that the person has to confirm it.
+Until a machine took it, its entry on Now has no form. Only the browser that sent it shows
+the line, and only to the person who did. The line goes when Now is opened or loaded
+again after a machine took it. The line of a refusal goes once its page was opened.
+
 An item with an action that is with the operator has a row of its action in Actions
 instead: the ID of the action, `do` or `decide`, who asked and at which machine, the
 title with the option that is recommended or the reason, and how long it has been
@@ -392,7 +400,8 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   Send back always needs a note.
 - Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
   followed. Read a command before you run it.
-- The answer goes to the machine that is prime, and the action leaves the list once it is carried out. When somebody
+- The answer goes to the machine that is prime, and the action leaves the list once it is carried out. You are back at
+  Now at once, and there the action has no form while the answer waits. When somebody
   else was first, the page says who and what they answered, and nothing is changed.
 - Whoever is not under `people` sees the action without buttons.
 

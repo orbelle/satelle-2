@@ -296,31 +296,38 @@ func posted(r *http.Request) (cloud.Act, error) {
 	return a, nil
 }
 
-func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) error) http.HandlerFunc {
+func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) (home bool, err error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		home := false
 		f, err := h.find(r.Context(), r.PathValue("factory"))
 		if err == nil {
-			err = do(r.Context(), f.ID, r)
+			home, err = do(r.Context(), f.ID, r)
 		}
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
 		}
-		http.Redirect(w, r, page{Base: Address(f.ID)}.address(r.PathValue("act")), http.StatusSeeOther)
+		act := r.PathValue("act")
+		if home {
+			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
+			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
+			return
+		}
+		http.Redirect(w, r, page{Base: Address(f.ID)}.address(act), http.StatusSeeOther)
 	}
 }
 
-func (h *Pages) send(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
 	a, err := posted(r)
 	if err != nil {
-		return err
+		return false, err
 	}
 	if a.What == cloud.ActHold || a.What == cloud.ActUnhold {
 		if err := h.names(ctx, factory); err != nil {
-			return err
+			return false, err
 		}
 	}
-	return h.source.Send(ctx, factory, a)
+	return homeward(a.What), h.source.Send(ctx, factory, a)
 }
 
 func (h *Pages) names(ctx context.Context, factory string) error {
@@ -333,6 +340,6 @@ func (h *Pages) names(ctx context.Context, factory string) error {
 	return err
 }
 
-func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) error {
-	return h.source.TakeBack(ctx, factory, r.PathValue("act"))
+func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
+	return false, h.source.TakeBack(ctx, factory, r.PathValue("act"))
 }

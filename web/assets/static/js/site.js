@@ -352,7 +352,7 @@
     function get(address) {
       var stop = new AbortController();
       var late = setTimeout(function () { stop.abort(); }, patience);
-      return fetch(address, { redirect: 'manual', signal: stop.signal }).then(function (answer) {
+      return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
         if (answer.type === 'opaqueredirect') {
           throw new Error('out');
         }

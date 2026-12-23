@@ -275,7 +275,8 @@ func TestAC4WhatIsForAPersonWaitsOnItsPage(t *testing.T) {
 		}
 	}
 	path := "/f/north/acts/" + id
-	done := c.browser.Follow(c.browser.Submit(page, path, url.Values{"reason": {"it is old"}}))
+	c.browser.Submit(page, path, url.Values{"reason": {"it is old"}})
+	done := c.browser.Open(at)
 	if !strings.Contains(done.Body, "ann asked this at") || !strings.Contains(done.Body, "Made-up client for ann proposed it.") {
 		t.Errorf("AC3: after it was confirmed the page is\n%s", done.Body)
 	}

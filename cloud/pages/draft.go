@@ -182,10 +182,10 @@ func (h *Pages) write(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) error {
+func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
 	d, err := written(r)
 	if err != nil {
-		return err
+		return false, err
 	}
 	who := ""
 	if account := h.layout(r, "").Account; account != nil {
@@ -193,8 +193,8 @@ func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) er
 	}
 	a, err := d.act(who)
 	if err != nil {
-		return err
+		return false, err
 	}
 	r.SetPathValue("act", a.ID)
-	return h.source.Send(ctx, factory, a)
+	return false, h.source.Send(ctx, factory, a)
 }
