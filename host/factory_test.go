@@ -35,7 +35,7 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 	}
 }
 
-func TestAC3ApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
+func TestApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.edit("satelle.toml", "items = 2", "items = 2\n[people]\nann = [\"owner\"]\nbo = []")
@@ -80,8 +80,15 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`delivery.toml: workflow delivery, step pr, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nwhen = { repository = \"moon\" }"},
 		`delivery.toml: workflow delivery, route 1, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", "to = \"blocked\"\n\n", "to = \"blocked\"\nwhen = { repository = \"moon\" }\n\n"},
 		`factory.toml: gate vet, when names repository "moon", and satelle.toml`:                     {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nwhen = { repository = \"moon\" }"},
-		`gate facts names skill "gone"`: {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
-		`gate facts names agent "gone"`: {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		`gate facts names skill "gone"`:                                                      {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
+		`gate facts names agent "gone"`:                                                      {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		"actions.do: it needs an agent, a skill, and refusals of at least 1":                 {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nskill = \"plan\"\nrefusals = 1"},
+		"actions.decide: it needs an agent, a skill, and refusals of at least 1":             {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1"},
+		"actions.decide: it needs an agent, a skill, and refusals of":                        {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\""},
+		"actions.do: it needs an agent, a skill, and refusals of at least":                   {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0"},
+		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
+		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
+		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = -1"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
@@ -95,13 +102,17 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 	w := newTrial(t)
+	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = 3\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2")
+	if _, err := Check(w.Root); err != nil {
+		t.Fatalf("sound settings are refused: %v", err)
+	}
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts/pr"), 0o644))
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
 	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, `script "pr", which is not executable`)
 }
 
-func TestAC2CheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
+func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.edit("satelle.toml", "[repositories.child]", "[people]\nann = [\"owner\", \"editor\"]\n[secrets.TOKEN]\ncommand = \"vet\"\n[repositories.child]\nsecrets = [\"TOKEN\"]")
@@ -170,7 +181,7 @@ func renamed(t *testing.T, root string, pairs ...string) {
 	}
 }
 
-func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
+func TestCheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -200,7 +211,7 @@ func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 	}
 }
 
-func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
+func TestCheckSaysWhenThereIsNoLedger(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -225,7 +236,7 @@ func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
 	}
 }
 
-func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
+func TestATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
 	t.Parallel()
 	state := engine.State{Items: map[string]*engine.Item{
 		"tsk_1": {Carries: []engine.Carried{{Item: "sto_1"}, {Item: "sto_2"}}},
@@ -246,7 +257,7 @@ func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
 	}
 }
 
-func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
+func TestApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
@@ -259,7 +270,7 @@ func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 	holds(t, err, losesCoder)
 }
 
-func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
+func TestWhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -277,7 +288,7 @@ func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
 	w.apply()
 }
 
-func TestAC4AnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
+func TestAnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -434,7 +445,7 @@ func config(t *testing.T, text string) (Config, error) {
 	return configIn(dir)
 }
 
-func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
+func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
 		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
 		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
@@ -457,7 +468,7 @@ func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	}
 }
 
-func TestAC2TheHardLimitStandsInForItems(t *testing.T) {
+func TestTheHardLimitStandsInForItems(t *testing.T) {
 	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
 	for _, c := range []struct {
 		text  string
@@ -564,7 +575,7 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	}
 }
 
-func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
+func TestApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.apply()
@@ -575,7 +586,7 @@ func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 	})
 }
 
-func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
+func TestTheGraceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {
 		w := newTrial(t)
@@ -621,7 +632,7 @@ func TestAPermitIsOnePlainSentence(t *testing.T) {
 	}
 }
 
-func TestAC4AMachineIsGivenAShortName(t *testing.T) {
+func TestAMachineIsGivenAShortName(t *testing.T) {
 	w := newTrial(t)
 	name, err := os.Hostname()
 	must(t, err)
@@ -649,7 +660,7 @@ func TestAC4AMachineIsGivenAShortName(t *testing.T) {
 	}
 }
 
-func TestAC5CheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
+func TestCheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
 	for text, want := range map[string]string{
 		"b = \"home\"\na = \"home\"": `satelle.toml: machines.a and machines.b have the same short name "home"`,
 		`a = ""`:                     "machines.a is \"\"",

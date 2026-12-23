@@ -93,7 +93,7 @@ func (w *trial) brought(id, commit string) {
 	})
 }
 
-func TestAC1TheSettingNeedsTheFactorysOwnRepositoryAndSomebodyInBy(t *testing.T) {
+func TestTheSettingNeedsTheFactorysOwnRepositoryAndSomebodyInBy(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.config(smallApplies)
@@ -112,7 +112,7 @@ func TestAC1TheSettingNeedsTheFactorysOwnRepositoryAndSomebodyInBy(t *testing.T)
 	}
 }
 
-func TestAC2OnlyTheChangeThatTheStoryLandedIsApplied(t *testing.T) {
+func TestOnlyTheChangeThatTheStoryLandedIsApplied(t *testing.T) {
 	t.Parallel()
 	for name, land := range map[string][]string{
 		"a merge":  {"merge", "--quiet", "--no-ff", "-m", "Merge", "satelle/sto_1"},
@@ -202,7 +202,7 @@ func TestAC2OnlyTheChangeThatTheStoryLandedIsApplied(t *testing.T) {
 	})
 }
 
-func TestAC3AStoryThatTakesTheSettingAwayIsDoneOnce(t *testing.T) {
+func TestAStoryThatTakesTheSettingAwayIsDoneOnce(t *testing.T) {
 	t.Parallel()
 	w := newRuled(t)
 	first, _ := w.source()
@@ -221,7 +221,7 @@ func TestAC3AStoryThatTakesTheSettingAwayIsDoneOnce(t *testing.T) {
 	w.apply()
 }
 
-func TestAC4ARepairWorksWhenTheAppliedCommitCannotBeLoaded(t *testing.T) {
+func TestARepairWorksWhenTheAppliedCommitCannotBeLoaded(t *testing.T) {
 	t.Parallel()
 	w := newRuled(t)
 	source, _ := w.source()
@@ -242,7 +242,7 @@ func TestAC4ARepairWorksWhenTheAppliedCommitCannotBeLoaded(t *testing.T) {
 	})
 }
 
-func TestAC5TheCommitIsOnTheNamedBranchAtTheRemote(t *testing.T) {
+func TestTheCommitIsOnTheNamedBranchAtTheRemote(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	bare := filepath.Join(t.TempDir(), "factory.git")

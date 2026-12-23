@@ -89,6 +89,38 @@ func named(reason, untold string, state engine.State, events []ledger.Event) ([]
 	return facts, nil
 }
 
+func written(c engine.Call) (string, error) { return c.Changed(veil).TOML() }
+
+func reviewing(open engine.OpenCall, events []ledger.Event, n int) (said []string, facts []fact, err error) {
+	text, err := written(open.Call)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !open.Added {
+		said = []string{strings.TrimSuffix(fmt.Sprintf("step %s ended with the action on revision %s: %s", open.Step, open.Revision, veil(open.Said)), ": ")}
+	}
+	facts = []fact{{"action to judge", indented(text)}, {"action asked for by", open.By}}
+	dealt, err := engine.Dealt(events, n)
+	if err != nil {
+		return nil, nil, err
+	}
+	for _, r := range dealt {
+		text := "title: " + r.Call.Title
+		for i, o := range r.Call.Options {
+			text += fmt.Sprintf("\noption %d: %s: %s", i+1, o.Title, o.Follows)
+			if o.Recommended {
+				text += " (recommended)"
+			}
+		}
+		text += "\nanswer: " + r.Says()
+		if r.Note != "" {
+			text += "\nnote: " + r.Note
+		}
+		facts = append(facts, fact{"action that the operator dealt with", indented(text)})
+	}
+	return said, facts, nil
+}
+
 func eachOf(name string, ids []string, state engine.State) (facts []fact) {
 	for _, id := range ids {
 		if it := state.Items[id]; it != nil {
@@ -150,6 +182,9 @@ func evidence(events []ledger.Event, id string, returned, sees []string) ([]stri
 		var r engine.Result
 		if err := json.Unmarshal([]byte(e.Evidence), &r); err != nil {
 			return nil, err
+		}
+		if r.Gate == engine.ReviewGate {
+			continue
 		}
 		at := spot{e.Station, r.Gate, r.Part}
 		if sees != nil {

@@ -47,6 +47,13 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
+| `actions.do.agent` | The agent that reviews an action of the kind `do` before the operator sees it. Without the table `actions.do` such an action goes to the operator at once. See "A review of an action". A program from before the table `actions` cannot read the file: set it only when every machine runs a release that knows it. |
+| `actions.do.skill` | The skill that the agent reviews it by. |
+| `actions.do.refusals` | How often a step may be refused in one stay before its action waits for the orchestrator, at least 1. |
+| `actions.decide.agent` | The same for the kind `decide`. Each of the two tables needs all three keys. |
+| `actions.decide.skill` | The skill for that kind. |
+| `actions.decide.refusals` | The number for that kind. |
+| `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
 | `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
 | `remotes.NAME.start` | The script that starts the machine. |
 | `remotes.NAME.stop` | The script that ends it. |
@@ -221,8 +228,9 @@ Without this table a trial is refused. When the work, needs and gates of a step 
 that step, the trial ends there: it goes no further and enters no queue. Each name is a step of some workflow, and
 neither an end nor parked. Without `secrets` a trial uses none.
 
-The workflows, gates, scripts, skills and agents come from the commit. `satelle.toml`, the groups and the limit of
-waiting stories stay those that are applied. What the commit itself says under `trial` does not count.
+The workflows, gates, scripts, skills and agents come from the commit, and so does the table `actions` of
+`satelle.toml`. The rest of that file, the groups and the limit of waiting stories stay those that are applied. What the
+commit itself says under `trial` does not count.
 
 A commit is refused when its workflow for the story reaches no step in `ends`, passes one by, enters a queue before
 one, or uses a secret that is not listed, and when one of its agents signs in with a variable that no applied agent
@@ -236,7 +244,7 @@ another story in the line for room, and is not urgent.
 
 | Key | What it says |
 |---|---|
-| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. |
+| `agents.NAME.program` | The agent program: `claude`, `grok` or `agy`. A session on `grok` also reads files that git ignores, whatever the person has set in grok: Satelle sets this for its own sessions only, and leaves the settings of the person as they are. |
 | `agents.NAME.model` | The model it is started with. |
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
@@ -309,7 +317,7 @@ and `waiting` are each written once.
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
 | `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. |
-| `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates` is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
+| `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates`, or the one that reviews its action, is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
@@ -850,6 +858,8 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
 | `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |
 | `SATELLE_REPLY_NOTE` | The note that came with the answer. |
+| `SATELLE_REFUSED` | For the work of a step whose action was refused by its review or withdrawn by the orchestrator: a file with that action. |
+| `SATELLE_REFUSED_REASON` | Why it was. |
 | `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
 | `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. For a gate with `room`: the stories of the factory that finished within that time. |
 | `SATELLE_BESIDE` | The same for the stories that wait there too. |
@@ -924,6 +934,8 @@ follows = "Cheaper, and one more account to look after."
 - A command writes the action to the file that `SATELLE_ACTION` names, and ends with 0. With any other exit code the
   file is ignored. An empty file is no action.
 - An agent gives it as the field `action` of its answer, with the same keys in JSON. A verdict beside it does not count.
+- The reason that an agent gives beside its action, or the last line that a command printed, is kept with it, and is
+  what a reviewer of the action is given as the result of the step.
 - What the agent committed or wrote is kept, as after any work. What a task sends back or names to take along is ignored.
 - An action that does not fit, or has a key that is not in this table, makes the step fail, and the reason says what is
   wrong. With one option it is no decision, and the work goes on with that option.
@@ -931,6 +943,41 @@ follows = "Cheaper, and one more account to look after."
   facts. It is given at each run of the step until the item leaves the step because it passed, also when a gate sent
   the item back. Only the last answer is given. One that was given at a step without work, such as a parked one, goes
   along to the step that the item moves to.
+
+### A review of an action
+
+A factory can have an agent look at each action before the operator sees it:
+
+```toml
+[actions]
+dealt = 10
+
+[actions.do]
+agent = "reviewer"
+skill = "action-review"
+refusals = 2
+
+[actions.decide]
+agent = "reviewer"
+skill = "decision-review"
+refusals = 2
+```
+
+- The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
+  text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
+  operator has dealt with, each with its title, options, answer and note. What was sent back is among them. No other
+  agent is given what it said.
+- The settings, the agent and the skill are those of the commit that the item is on.
+- `passed` hands the action to the operator. Until then `satelle status` and the pages do not count it.
+- `failed` ends the action of a step, and the step runs again with the action and the reason: a script in
+  `SATELLE_REFUSED` and `SATELLE_REFUSED_REASON`, an agent among its facts. When the step has been refused as often as
+  `refusals` says in one stay, its action waits for the orchestrator instead. A move begins a new stay, and an answer of
+  the operator does not. Refusals of both kinds count together.
+- `failed` for an action that `satelle ask` made, and `cannot` for any, let it wait for the orchestrator at once. What
+  the orchestrator does then is in "Actions for the operator" in [Running a factory](RUN.md).
+- When the agent is at its limit, its `fallback` reviews. Without one the review waits, and that time counts in the
+  `agent_wait` of the step. When it runs out, the review could not be done.
+- The review is shown and recorded as the gate `@action`. No gate of a factory can have that name.
 
 ## What an exit code means
 

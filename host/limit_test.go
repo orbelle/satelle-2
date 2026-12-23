@@ -11,7 +11,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestAC1CheckRefusesAFallbackThatCannotStandIn(t *testing.T) {
+func TestCheckRefusesAFallbackThatCannotStandIn(t *testing.T) {
 	for _, c := range []struct{ coder, writer, want string }{
 		{"writer", "", ""},
 		{"coder", "", "agents.coder.fallback names the agent itself"},
@@ -30,7 +30,7 @@ func TestAC1CheckRefusesAFallbackThatCannotStandIn(t *testing.T) {
 	}
 }
 
-func TestAC5EachAdapterKnowsTheLimitOfItsProgram(t *testing.T) {
+func TestEachAdapterKnowsTheLimitOfItsProgram(t *testing.T) {
 	sydney, err := time.LoadLocation("Australia/Sydney")
 	must(t, err)
 	now := time.Date(2026, 11, 25, 17, 44, 21, 0, sydney)
@@ -73,7 +73,7 @@ func TestAC5EachAdapterKnowsTheLimitOfItsProgram(t *testing.T) {
 	}
 }
 
-func TestAC3And4OnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
+func TestOnlyASessionThatEndedAtALimitReportsOne(t *testing.T) {
 	w := newTrial(t)
 	path := os.Getenv("PATH")
 	hour, minute := engine.Duration(time.Hour), engine.Duration(time.Minute)

@@ -41,6 +41,12 @@
     });
   }
 
+  function copies() {
+    if (navigator.clipboard) {
+      document.querySelectorAll('[data-copy]').forEach(function (button) { button.hidden = false; });
+    }
+  }
+
   function age(seconds) {
     var m = Math.floor(seconds / 60);
     var h = Math.floor(m / 60);
@@ -106,6 +112,9 @@
         var first = Math.max(0, Array.from(field.options).findLastIndex(function (o) { return o.defaultSelected; }));
         return field === document.activeElement || field.selectedIndex !== first;
       }
+      if (field.type === 'radio') {
+        return field === document.activeElement || field.checked !== field.defaultChecked;
+      }
       return (field.tagName === 'TEXTAREA' || field.tagName === 'INPUT' && !/^(hidden|submit|button)$/.test(field.type)) &&
         (field === document.activeElement || field.value !== '');
     });
@@ -160,7 +169,7 @@
     }
     var changed = false;
     function set(name, value) {
-      if (old.getAttribute(name) === value || name === 'open' && old.tagName === 'DETAILS') {
+      if (old.getAttribute(name) === value || name === 'open' && old.tagName === 'DETAILS' || name === 'hidden' && old.hasAttribute('data-copy')) {
         return;
       }
       if (value === null) {
@@ -319,6 +328,7 @@
         if (focus && focus !== document.activeElement) {
           focus.focus({ preventScroll: true });
         }
+        copies();
         shown();
       });
       document.title = now.title;
@@ -482,8 +492,8 @@
       toggle.hidden = false;
       toggle.addEventListener('click', toggleTheme);
     }
+    copies();
     if (navigator.clipboard) {
-      document.querySelectorAll('[data-copy]').forEach(function (button) { button.hidden = false; });
       document.addEventListener('click', function (event) {
         var button = event.target.closest('[data-copy]');
         if (button) {

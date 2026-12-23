@@ -65,7 +65,7 @@ func (w *trial) carry(id string, kinds ...engine.Kind) {
 	}
 }
 
-func TestAC4StatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
+func TestStatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
 	w := withAgents(t)
 	flows := filepath.Join(w.Root, folder, "workflows")
 	must(t, os.RemoveAll(flows))
@@ -103,7 +103,7 @@ func TestAC4StatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
 	}
 }
 
-func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewerAC1(t *testing.T) {
+func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.apply()
@@ -162,7 +162,7 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	}
 }
 
-func TestAC4StatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
+func TestStatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, strings.Replace(manySteps, "to = \"plan\"\n", "to = \"plan\"\ngates = [\"review\"]\n", 1))
 	w.story("sto_1", "child")
@@ -240,7 +240,7 @@ func TestStatusSaysThatTheAppliedWorkflowsLackTheStepOfAStory(t *testing.T) {
 	}
 }
 
-func TestAC1StatusNamesWhoRunsAndWhere(t *testing.T) {
+func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 	w := withAgents(t)
 	name, err := os.Hostname()
 	must(t, err)

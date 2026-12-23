@@ -2,7 +2,7 @@ package main
 
 import "testing"
 
-func TestAC2AC3CheckAndApplyRefuseALevelInANameAndAWrongLevel(t *testing.T) {
+func TestCheckAndApplyRefuseALevelInANameAndAWrongLevel(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const model = `model = "coder-model"`

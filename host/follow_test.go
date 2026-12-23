@@ -197,7 +197,7 @@ func (fl *fleet) bothWork() {
 	}
 }
 
-func TestAC1EachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
+func TestEachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -218,7 +218,7 @@ func TestAC1EachHostTellsTheHubWhichProgramItRuns(t *testing.T) {
 	}
 }
 
-func TestAC2WithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
+func TestWithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	shelf.ship("9.2", says(shelf.newer))
@@ -244,7 +244,7 @@ func TestAC2WithoutTheKeyNothingIsFetchedOrChanged(t *testing.T) {
 	holding(t, path, shelf.newer, shelf.older)
 }
 
-func TestAC2TheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
+func TestTheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.followKey()
@@ -267,7 +267,7 @@ func TestAC2TheKeyIsReadFromAFileWithAnUnknownKey(t *testing.T) {
 	}
 }
 
-func TestAC3WorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
+func TestWorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	shelf.ship("9.2", says(shelf.newer))
@@ -301,7 +301,7 @@ func TestAC3WorkUnderWayEndsOnceBeforeTheHostGoesOn(t *testing.T) {
 	}
 }
 
-func TestAC3AnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T) {
+func TestAnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)
@@ -345,7 +345,7 @@ func TestAC3AnOlderReleaseABuildThatIsNoneAndAnotherCommitAreNotTaken(t *testing
 	holding(t, ahead, shelf.line("9.3 commit 0123abcd release"), "")
 }
 
-func TestAC4AHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
+func TestAHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)
@@ -408,7 +408,7 @@ func TestAC4AHostThatCannotFollowSaysWhyAndTriesOnce(t *testing.T) {
 	holding(t, path, shelf.line("9.6 release"), shelf.older)
 }
 
-func TestAC4AProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *testing.T) {
+func TestAProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)
@@ -437,7 +437,7 @@ func TestAC4AProgramThatWasPutInPlaceAndDoesNotRunIsNamedAndNotFetchedAgain(t *t
 	}
 }
 
-func TestAC4AnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T) {
+func TestAnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)
@@ -487,7 +487,7 @@ func TestAC4AnotherFileThatDoesNotRunIsNotNamedAsTheReleaseOfThePrime(t *testing
 	}
 }
 
-func TestAC4AHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
+func TestAHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -512,7 +512,7 @@ func TestAC4AHostThatCannotFollowGoesOnWithItsWork(t *testing.T) {
 	holding(t, path, shelf.older, "")
 }
 
-func TestAC5StatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
+func TestStatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -548,7 +548,7 @@ func TestAC5StatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testin
 	}
 }
 
-func TestAC5AHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
+func TestAHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)
@@ -560,7 +560,7 @@ func TestAC5AHostThatSaysNothingIsNamedWithTheProgramOfThePrime(t *testing.T) {
 	}
 }
 
-func TestAC6AHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
+func TestAHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 	t.Parallel()
 	for name, before := range map[string]int64{"as the prime": 1, "as a worker": 2} {
 		t.Run(name, func(t *testing.T) {
@@ -593,7 +593,7 @@ func TestAC6AHostOfTheReleaseBeforeIsGivenWorkAndIsNotFollowed(t *testing.T) {
 	}
 }
 
-func TestAC6TheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
+func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	var before struct {
@@ -623,7 +623,7 @@ func TestAC6TheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	}
 }
 
-func TestAC5StatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testing.T) {
+func TestStatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	_, b := s.pairOf(withAgents(t))
@@ -639,7 +639,7 @@ func TestAC5StatusStillAnswersWhenTheAgentsOfTheAppliedCommitCannotBeRead(t *tes
 	}
 }
 
-func TestAC6APrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T) {
+func TestAPrimeThatTellsOnlyItsVersionIsComparedByItAndNotFollowed(t *testing.T) {
 	t.Parallel()
 	shelf := newShelf()
 	w := newTrial(t)

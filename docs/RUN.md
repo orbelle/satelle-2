@@ -295,6 +295,12 @@ The opened part holds:
 - the stories that a task or a queue carries
 - a link to the story, and the forms for a move, an answer or the start of a queue
 
+An item with an action that is with the operator has a row of its action in Actions
+instead: the ID of the action, `do` or `decide`, who asked and at which machine, the
+title with the option that is recommended or the reason, and how long it has been
+with the operator. The opened part holds what the action says, its form, and a link
+to the story that waits. See "Actions for the operator".
+
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
@@ -318,6 +324,20 @@ satelle reply 415 back "what does the second one cost?"
 satelle ask sto_1 action.toml
 ```
 
+Or answer it on the page of the factory, in the view Actions, where a click opens it:
+
+- Something to be done has the buttons Done, Cannot do it and Send back. A decision has its options, with the
+  recommended one chosen, and the buttons Choose, None of these and Send back.
+- The field under it takes a note. When the action asks for a value, the field has its name, and Done needs it.
+  Send back always needs a note.
+- Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
+  followed. Read a command before you run it.
+- The answer goes to the machine that is prime, and the action leaves the list once it is carried out. When somebody
+  else was first, the page says who and what they answered, and nothing is changed.
+- Whoever is not under `people` sees the action without buttons.
+
+For both ways:
+
 - The item stays at its step while its action is open, and takes no place on a machine. The time does not use up the
   limit of the step.
 - Each answer closes the action, and the step runs again with the action, the answer and the note. `back` does so too:
@@ -327,12 +347,29 @@ satelle ask sto_1 action.toml
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
   the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
   [The files of a factory](SUBSTRATE.md).
+- A factory can have an agent review each action first: see "A review of an action" in
+  [The files of a factory](SUBSTRATE.md). The operator then sees an action once it has passed. Until then the item is
+  under Running while the agent reads, and before that in the view of its step or queue, or under Waiting.
+- An action that its review did not let through, and that does not go back to its step, is under Stopped in
+  `satelle status`, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
+  two things with it, and gives a reason:
+
+  ```sh
+  satelle action pass 412 "the review missed that it needs a key"
+  satelle action withdraw 412 "use the account that is there"
+  ```
+
+  `pass` lets it through to the operator without another review. `withdraw` ends it, and the step runs again with the
+  reason, also when the action was made with `satelle ask`.
+- The ledger has each review, pass and withdrawal with its reason, and `satelle log` shows them.
 - A move of the item takes its open action away, and so does the wish for one that gates judge first.
 - The ledger keeps the action, who asked, who answered, the answer and the note. So a note never holds a secret: say
   where it is kept instead.
 
 Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
-program refuses a ledger with a record that it does not know.
+program refuses a ledger with a record that it does not know. The same holds for the review of actions: update every
+machine and the server before the first one. An answer on the page needs a prime of a release that knows it: an earlier
+one refuses it, and the page shows that reason.
 
 ## The factory on one screen
 
@@ -754,7 +791,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    as not deployed yet and is not a failure. It needs `gh` and `curl`.
 
 The tag starts `.github/workflows/deploy.yml`, the one workflow. For the server
-and then the hub it runs `scripts/release/deploy.sh` in the GitHub
+and then the hub, which is still made and swapped until its app is
+retired, it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-server`,
 `satelle-2-hub`), which holds that app's `FLY_API_TOKEN`. An app without a
 token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.
@@ -790,8 +828,43 @@ these paths and no other:
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
+9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
+10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 
 Anything smaller is a unit test, beside the code.
+
+### Which tests cover the same
+
+`make overlap` runs each test alone and prints a table, one row for each test,
+with tabs between the columns:
+
+- `package` and `test`;
+- `seconds`: how long the test takes alone;
+- `statements`, and `covers` with their number in each package;
+- `only here`: the statements that no other test in the table covers;
+- `covered by`: the tests that cover everything this one does. When there is
+  none, it is the one that comes nearest, with its share;
+- `paths`: the paths of `./integration` that go through what the test covers,
+  each with its share.
+
+```sh
+make overlap > overlap.tsv
+make overlap PACKAGES="./engine ./cmd/satelle" > overlap.tsv
+go run ./cmd/with-postgres go run ./cmd/overlap -to profiles -at-once 4 ./engine > overlap.tsv
+```
+
+The paths are always measured too. With `-to` the coverage profile of each test
+stays in a folder, and `go tool cover -html` shows its lines. `-at-once` says how
+many tests run at once. A run over all packages takes long. A test that fails
+alone is named, is not in the table, and makes the command fail.
+
+The programs that a test starts count as well. A program that a test kills, or
+that goes on as another one, loses what it counted until then, so a number can
+be too low and never too high.
+
+Overlap finds the tests to look at, and is no reason to remove one. A test can
+go when another test or a path fails for the same fault: put the fault in the
+code, and see both fail.
 
 ## Cost and timing tests
 
@@ -845,7 +918,7 @@ go test -tags perf -count=1 -v ./engine
 The train may use `make check` as is.
 
 The 15 minute timeout leaves room for a busy machine. The integration package
-takes about a minute on a 16-thread machine. It is the eight
+takes about a minute on a 16-thread machine. It is the ten
 [paths of a user](#the-paths-of-a-user). They all run in parallel
 (`t.Parallel()`), and at most two of them start containers. They start, watch
 and end programs through `testutil.Start`, which fails the test at once when a

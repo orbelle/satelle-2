@@ -276,6 +276,9 @@ func (c *checker) back(name string, w Workflow, r Route) bool {
 
 func (c *checker) gate(name string, g Gate) {
 	at := "gate " + name
+	if name == ReviewGate {
+		c.faults.add("%s: that name is taken by the kernel, for actions that are reviewed", at)
+	}
 	if count(g.Command, g.Review, g.Person, g.Ask) != 1 || (g.Ask == "") != (g.Answer == "") || (g.Review == "") != (len(g.Agents) == 0) {
 		c.faults.add("%s: it must be one of a command, a cold reader with its agents, a person, or an ask with its answer", at)
 	}
@@ -399,6 +402,9 @@ func (c *checker) rules() {
 	if s.Applies != nil {
 		c.applies(s.Applies)
 	}
+	if s.Actions != nil {
+		c.actions(s.Actions)
+	}
 	for _, g := range s.Groups {
 		if g.AtOnce < 0 {
 			c.faults.add("group %s: at_once is %d, which is below 0", g.Name, g.AtOnce)
@@ -407,6 +413,17 @@ func (c *checker) rules() {
 			if !steps[name] {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)
 			}
+		}
+	}
+}
+
+func (c *checker) actions(a *Actions) {
+	if a.Dealt < 0 {
+		c.faults.add("actions: dealt is %d, which is below 0", a.Dealt)
+	}
+	for _, kind := range []string{CallDo, CallDecide} {
+		if r := a.of(kind); r != nil && (r.Agent == "" || r.Skill == "" || r.Refusals < 1) {
+			c.faults.add("actions.%s: it needs an agent, a skill, and refusals of at least 1", kind)
 		}
 	}
 }

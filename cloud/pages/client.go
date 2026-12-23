@@ -206,7 +206,7 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	if err != nil {
 		return Answer{}, err
 	}
-	p := page{Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts}
+	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts}
 	return Answer{"acts/" + url.PathEscape(id), p.sent(acts[0]).told()}, nil
 }
 

@@ -58,7 +58,7 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAC1CheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
+func TestCheckFailsForAnOpenItemAndSaysWhenItCannotLook(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("A story", "a text")
@@ -276,12 +276,15 @@ func TestAReleaseSaysItsVersionCommitAndKindAnywhere(t *testing.T) {
 			t.Errorf("version says %q, %v, not %q", out, err, want)
 		}
 	}
+	if out, err := exec.Command(released, "version", "--takes").Output(); err != nil || string(out) != "1 2\n" {
+		t.Errorf("version --takes says %q, %v", out, err)
+	}
 	if err := exec.Command(released, "version", "more").Run(); err == nil {
 		t.Error("version takes an argument")
 	}
 }
 
-func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
+func TestAnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.refused("https", "login", "http://server.example")
@@ -290,15 +293,5 @@ func TestAC4AnAgentThatDoesAStepNeitherSignsTheMachineInNorOut(t *testing.T) {
 	w.env = append(w.env, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
 	for _, args := range [][]string{{"login", "https://server.example"}, {"logout"}, {"join"}} {
 		w.refused(args[0]+" is refused: this is an agent's session", args...)
-	}
-}
-
-func TestAC5TheProgramSaysWhichHandoversItTakes(t *testing.T) {
-	t.Parallel()
-	for args, want := range map[string]string{"version --takes": "1 2\n", "version": "satelle dev dev\n"} {
-		out, err := exec.Command(program, strings.Fields(args)...).Output()
-		if err != nil || string(out) != want {
-			t.Errorf("%s says %q, %v", args, out, err)
-		}
 	}
 }

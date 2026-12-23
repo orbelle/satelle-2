@@ -349,7 +349,7 @@ func (k *kept) says(l line) string {
 	case l.Worker != "" && l.Command != "":
 		return l.Command
 	case l.Worker != "" && l.Gate != "":
-		return "gate " + l.Gate
+		return engine.WorkOf(l.Gate)
 	case l.Worker != "":
 		return "step " + l.Step
 	case l.Outside && waits != "":
@@ -440,10 +440,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
-	if open.Gate != "" {
-		l.What = "gate " + open.Gate
-	}
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
 	switch {
 	case open.Kind == engine.KindPerson:
 		l.What += " asks " + open.Person

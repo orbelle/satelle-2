@@ -237,29 +237,35 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 	return s, nil
 }
 
-func repliedTo(it engine.Item, a engine.Action) *engine.Replied {
-	if r := it.Replied; r != nil && a.Gate == "" && r.Step == a.Step {
+func toldOf(r *engine.Replied, a engine.Action) *engine.Replied {
+	if r != nil && a.Gate == "" && r.Step == a.Step {
 		return r
 	}
 	return nil
 }
 
 func (f *Factory) replied(it engine.Item, a engine.Action) ([]string, error) {
-	file := ""
-	r := repliedTo(it, a)
-	if r == nil {
-		r = &engine.Replied{}
-	} else {
-		text, err := r.Call.TOML()
-		if err != nil {
-			return nil, err
+	keep := func(r *engine.Replied, name string) (engine.Replied, string, error) {
+		if r = toldOf(r, a); r == nil {
+			return engine.Replied{}, "", nil
 		}
-		file = f.runtime("stories", it.ID+".action.toml")
-		if err := writeFile(file, veil(text)); err != nil {
-			return nil, err
+		file := f.runtime("stories", it.ID+name)
+		text, err := written(r.Call)
+		if err == nil {
+			err = writeFile(file, text)
 		}
+		return *r, file, err
 	}
-	return []string{"SATELLE_ASKED=" + file, "SATELLE_REPLY=" + r.Answer, "SATELLE_REPLY_NOTE=" + veil(r.Note)}, nil
+	r, asked, err := keep(it.Replied, ".action.toml")
+	if err != nil {
+		return nil, err
+	}
+	no, refused, err := keep(it.Refused, ".refused.toml")
+	if err != nil {
+		return nil, err
+	}
+	return []string{"SATELLE_ASKED=" + asked, "SATELLE_REPLY=" + r.Answer, "SATELLE_REPLY_NOTE=" + veil(r.Note),
+		"SATELLE_REFUSED=" + refused, "SATELLE_REFUSED_REASON=" + veil(no.Note)}, nil
 }
 
 func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done func(), barred bool, err error) {
@@ -455,6 +461,18 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		paths = nil
 		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}
 	}
+	var review []fact
+	if a.Gate == engine.ReviewGate {
+		paths = nil
+		if s.item.Call == nil {
+			return s, agent, made, fmt.Errorf("%s has no open action", a.Item)
+		}
+		dealt := 0
+		f.Book.View(func(applied engine.Applied, _ engine.State) { dealt = applied.Sets[a.Version].Actions.Dealt })
+		if said, review, err = reviewing(*s.item.Call, events, dealt); err != nil {
+			return s, agent, made, err
+		}
+	}
 	facts := []fact{
 		{"item", a.Item},
 		{"category", s.item.Category},
@@ -469,19 +487,27 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
 	}
+	facts = append(facts, review...)
 	if b := s.item.Branch; b != nil {
 		facts = append(facts, fact{"branch", fmt.Sprintf("%s, and not the default %s: %s", b.Name, s.repository.preferred(), indented(b.Reason))})
 	}
 	if made.branches = s.offers(a); made.branches {
 		facts = append(facts, s.choice(a)...)
 	}
-	if r := repliedTo(s.item, a); r != nil {
-		asked, err := r.Call.TOML()
+	if r := toldOf(s.item.Replied, a); r != nil {
+		asked, err := written(r.Call)
 		if err != nil {
 			return s, agent, made, err
 		}
 		facts = append(facts, fact{"action that the operator was asked for", indented(asked)}, fact{"answer of the operator", indented(r.Says())},
 			fact{"note of the operator", indented(r.Note)})
+	}
+	if r := toldOf(s.item.Refused, a); r != nil {
+		refused, err := written(r.Call)
+		if err != nil {
+			return s, agent, made, err
+		}
+		facts = append(facts, fact{"action that was refused before the operator saw it", indented(refused)}, fact{"why it was refused", indented(r.Note)})
 	}
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
@@ -526,7 +552,7 @@ func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *s
 	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err
 	}
-	if !s.hasCommits() || a.Look != nil || a.Backlog != nil {
+	if !s.hasCommits() || a.Look != nil || a.Backlog != nil || a.Gate == engine.ReviewGate {
 		return facts, nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)

@@ -36,7 +36,7 @@ func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	case it.Paused != nil:
 		return Aside{ForHold, it.Paused.At, true}, true
 	case it.Call != nil:
-		return Aside{For: ForPerson, Since: it.Call.At}, true
+		return Aside{For: it.Call.For, Since: it.Call.At}, it.Call.For != ForReview
 	case step.For != "":
 		return Aside{For: step.For, Since: it.Entered}, true
 	}
@@ -56,7 +56,7 @@ func Holding(applied Applied, state State, now time.Time) (all []Held) {
 	d := deciding(applied, state, now)
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
-		if !v.held() || v.it.Paused != nil || v.step.For != "" {
+		if !v.held() || v.it.Paused != nil || v.step.For != "" || v.it.Call != nil && v.it.Call.For == ForOrchestrator {
 			continue
 		}
 		h := Held{ID: id, Title: v.it.Title, Step: v.it.Step, Raised: v.it.Raised, Said: v.said(), Declined: v.it.Declined}
@@ -91,7 +91,7 @@ func (v view) awaits() (what string, asks bool) {
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
 	case v.it.Call != nil:
-		return v.it.Call.awaits(), true
+		return v.it.Call.awaits(), v.it.Call.For == ForPerson
 	case v.queues():
 		return "waits for " + v.roomFor(), false
 	case v.it.Request != nil:

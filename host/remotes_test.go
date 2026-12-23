@@ -101,7 +101,7 @@ func (fl *fleet) comesAs(id string) *member {
 	return m
 }
 
-func TestAC1CheckRefusesARemoteThatIsNotWhole(t *testing.T) {
+func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	path := filepath.Join(w.Root, folder, configFile)
@@ -144,7 +144,7 @@ func TestAC1CheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	}
 }
 
-func TestAC2ARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
+func TestARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(1, strings.Replace(farAway, `after = "1s"`, `after = "4s"`, 1))
@@ -169,7 +169,7 @@ func TestAC2ARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	}
 }
 
-func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
+func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
 	w.apply()
@@ -273,7 +273,7 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	}
 }
 
-func TestAC2ARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing.T) {
+func TestARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(1, "[parallel]\nlimit = 2\n"+strings.Replace(farAway, "most = 1", "most = 2", 1))
@@ -378,7 +378,7 @@ func (l *later) decides(what string, want ...string) (deeds []deed) {
 	return deeds
 }
 
-func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *testing.T) {
+func TestAnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *testing.T) {
 	t.Parallel()
 	l := newLater(t, nil)
 	l.waiting("a", "b", "c")
@@ -433,7 +433,7 @@ func TestAC2AnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *test
 	l.decides("AC3: a life with no step done", "end rem_1 failed")
 }
 
-func TestAC5ARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {
+func TestARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {
 	t.Parallel()
 	l := newLater(t, nil)
 	r := l.runs("rem_1", 2*time.Hour, func(r *engine.RemoteRun) {
@@ -458,7 +458,7 @@ func TestAC5ARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {
 	l.decides("AC5: it is", "hold rem_1")
 }
 
-func TestAC5ARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *testing.T) {
+func TestARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(1, farAway)
@@ -488,7 +488,7 @@ func TestAC5ARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *te
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 }
 
-func TestAC2OnlyThePrimeRunsTheScripts(t *testing.T) {
+func TestOnlyThePrimeRunsTheScripts(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(2, farAway)
@@ -515,7 +515,7 @@ func TestAC2OnlyThePrimeRunsTheScripts(t *testing.T) {
 	}
 }
 
-func TestAC3TheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
+func TestTheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(2, strings.Replace(farAway, `silent = "1h"`, `silent = "12s"`, 1), "far-start",
@@ -557,7 +557,7 @@ func TestAScriptOfARemoteThatIsCutShortLeavesNothingRunning(t *testing.T) {
 	a.until("what the start left has ended", func() bool { return allDead(left) })
 }
 
-func TestAC3ARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *testing.T) {
+func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *testing.T) {
 	t.Parallel()
 	l := newLater(t, nil)
 	l.runs("rem_1", 5*time.Minute, nil)
@@ -632,7 +632,7 @@ func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {
 	}
 }
 
-func TestAC3AStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
+func TestAStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.far(1, farAway, "far-stop", "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\ntest -e $stage/mended || { echo \"the provider is down $(date +%N)\"; exit 1; }\nrm -f $stage/there-$SATELLE_REMOTE\n")
@@ -659,7 +659,7 @@ func TestAC3AStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
 	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
 }
 
-func TestAC4TheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
+func TestTheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	keeps := "env > $stage/env-NAME\necho \"$0 $*\" > $stage/args-NAME\nps -eo args > $stage/ps-NAME\n"
@@ -698,7 +698,7 @@ func TestAC4TheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
 	}
 }
 
-func TestAC6WithoutAServerNoRemoteIsStartedAndStatusSaysWhy(t *testing.T) {
+func TestWithoutAServerNoRemoteIsStartedAndStatusSaysWhy(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	config := read(t, w.Root, filepath.Join(folder, configFile))

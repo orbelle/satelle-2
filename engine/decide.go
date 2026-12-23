@@ -102,6 +102,16 @@ func (a Action) Allows(branch string) bool {
 	return branchName(branch) && touches(a.Branches, []string{branch})
 }
 
+func WorkOf(gate string) string {
+	switch gate {
+	case "":
+		return "the work of the step"
+	case ReviewGate:
+		return "reviewing the action"
+	}
+	return "gate " + gate
+}
+
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
 
 func Decide(applied Applied, state State, now time.Time) []Action {
@@ -180,7 +190,7 @@ func (v view) next() []Action {
 	case it.Paused != nil:
 		return v.paused()
 	case it.Call != nil:
-		return v.wait("%s", it.Call.awaits())
+		return v.called()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -249,6 +259,25 @@ func (v view) next() []Action {
 	return due
 }
 
+func (v view) called() []Action {
+	open := v.it.Call
+	if open.For != ForReview || v.it.Revision.ID == "" {
+		return v.wait("%s", open.awaits())
+	}
+	if under, ok := v.it.Open[key(ReviewGate, 0)]; ok {
+		return []Action{v.pending(ReviewGate, 0, Gate{}, under)}
+	}
+	by := v.set.Actions.of(open.Kind)
+	a := v.ask(ReviewGate, 0, Gate{Review: by.Skill, Agents: []string{by.Agent}, Evidence: []string{}})
+	if left, limit, set := v.patience(ReviewGate, 0, false); set && left <= 0 {
+		out := v.base(KindExpire, outwaited(by.Agent, limit))
+		out.Gate, out.Attempt = ReviewGate, a.Attempt
+		return []Action{out}
+	}
+	a.Reason = fmt.Sprintf("action %d is reviewed before the operator sees it", open.ID)
+	return []Action{a}
+}
+
 func (v view) paused() []Action {
 	p := v.it.Paused
 	if other := v.state.Items[p.After]; other != nil && other.Ended {
@@ -305,8 +334,11 @@ func outwaited(agent string, limit Duration) string {
 }
 
 func (v view) timed() bool {
-	if v.it.Ended || v.it.Paused != nil || v.it.Call != nil {
+	if v.it.Ended || v.it.Paused != nil {
 		return false
+	}
+	if v.it.Call != nil {
+		return v.step.AgentWait != 0 && len(v.it.Waiting) != 0
 	}
 	timed := v.step.Limit != 0 || v.step.Queue != ""
 	for _, open := range v.it.Open {
@@ -551,7 +583,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 }
 
 func (v view) pending(name string, part int, g Gate, open Attempt) Action {
-	a := v.base(KindWait, fmt.Sprintf("gate %s is under way, attempt %d", name, open.Attempt))
+	a := v.base(KindWait, fmt.Sprintf("%s is under way, attempt %d", WorkOf(name), open.Attempt))
 	if v.over(g.Limit, open.Started) {
 		a = v.base(KindExpire, fmt.Sprintf("the limit of %s ran out", g.Limit))
 	} else if open.Asked {
@@ -569,7 +601,7 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 }
 
 func (v view) requested() *Action {
-	if v.it.Request == nil {
+	if v.it.Request == nil || v.it.Call != nil {
 		return nil
 	}
 	r := *v.it.Request

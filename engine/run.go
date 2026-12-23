@@ -153,7 +153,7 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 			if err != nil {
 				return Report{Verdict: Failed, Reason: err.Error()}
 			}
-			return Report{Call: call}
+			return Report{Call: call, Reason: last}
 		}
 	}
 	if err := c.names(filepath.Join(scratch, backFile), last, func(item, reason string) { r.Back = append(r.Back, Back{item, reason}) }); err != nil {
