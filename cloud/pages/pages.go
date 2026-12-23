@@ -117,7 +117,7 @@ func (p page) Who(l line) string { return l.on(p.Hosts) }
 
 func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Worker, hosts) }
 
-func (page) Markdown(text string) template.HTML { return markdown(text) }
+func (page) Markdown(text string) template.HTML { return Markdown(text) }
 
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 

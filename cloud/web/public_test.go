@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/blog"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -23,7 +24,17 @@ import (
 
 const homeLine = `<h1>You raise the story. <span class="wordmark">`
 
-var publicPaths = []string{"/", "/about", "/install", "/docs"}
+var (
+	posts, postsFault = blog.Posts()
+	publicPaths       = append([]string{"/", "/about", "/install", "/docs", "/blog"}, postPaths()...)
+)
+
+func postPaths() (paths []string) {
+	for _, p := range posts {
+		paths = append(paths, "/blog/"+p.Slug)
+	}
+	return paths
+}
 
 func public(t *testing.T) (*cloudtest.Stage, string) {
 	t.Helper()
@@ -151,18 +162,18 @@ func TestTheHeaderOfThePublicPagesAC4(t *testing.T) {
 		}
 		return found
 	}
-	for _, path := range []string{"/", "/about", "/install", "/docs", "/nothing"} {
+	for _, path := range append([]string{"/nothing"}, publicPaths...) {
 		header := headerOf(visitor.Open(server + path))
-		if got, want := in(header), []string{"/", "/install", "/docs", assets.Repository, "theme-toggle", "/auth/login"}; !slices.Equal(got, want) {
+		if got, want := in(header), []string{"/", "/install", "/docs", "/blog", assets.Repository, "theme-toggle", "/auth/login"}; !slices.Equal(got, want) {
 			t.Errorf("AC4: the header of %s for a visitor holds %q", path, got)
 		}
-		if !strings.Contains(header, `aria-label="GitHub"`) || !strings.Contains(header, ">Sign in</a>") || strings.Contains(header, "Blog") {
+		if !strings.Contains(header, `aria-label="GitHub"`) || !strings.Contains(header, ">Sign in</a>") {
 			t.Errorf("AC4: the header of %s for a visitor:\n%s", path, header)
 		}
 	}
-	for _, path := range []string{"/about", "/install", "/docs"} {
+	for _, path := range publicPaths[1:] {
 		header := headerOf(ann.Open(server + path))
-		if got, want := in(header), []string{"/f/", "/install", "/docs", assets.Repository, "theme-toggle", "/f/", "account", "/settings"}; !slices.Equal(got, want) {
+		if got, want := in(header), []string{"/f/", "/install", "/docs", "/blog", assets.Repository, "theme-toggle", "/f/", "account", "/settings"}; !slices.Equal(got, want) {
 			t.Errorf("AC4: the header of %s for ann holds %q", path, got)
 		}
 		if !strings.Contains(header, `aria-label="Account of ann"`) || !strings.Contains(header, ">Factories</a>") || strings.Contains(header, "Sign in") {
@@ -242,7 +253,7 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 			t.Errorf("AC7: %s is not the same twice", path)
 		}
 	}
-	for _, path := range []string{"/robots.txt", "/sitemap.xml"} {
+	for _, path := range []string{"/robots.txt", "/sitemap.xml", "/blog/feed.xml"} {
 		if page := visitor.Open(server + path); page.Status != http.StatusOK || page.Header.Get("Set-Cookie") != "" {
 			t.Errorf("AC7: %s answers %d %v", path, page.Status, page.Header)
 		}
@@ -255,7 +266,11 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 		s.Report.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 		return rec.Body.String()
 	}
-	for route, times := range map[string]int{"{$}": 2, "about": 2, "install": 2, "docs": 2, "robots.txt": 1, "sitemap.xml": 1} {
+	routes := map[string]int{"{$}": 2, "robots.txt": 1, "sitemap.xml": 1, "blog/feed.xml": 1}
+	for _, path := range publicPaths[1:] {
+		routes[path[1:]] = 2
+	}
+	for route, times := range routes {
 		label := `{service="satelle-server",route="GET /` + route + `"`
 		testutil.Until(t, 10*time.Millisecond, "the requests of /"+route+" are counted", func() bool {
 			return strings.Contains(metrics(), fmt.Sprintf("satelle_requests_total%s,status=\"200\"} %d\n", label, times))
@@ -291,7 +306,7 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 		}
 	}
 	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.sessions RENAME TO away")
-	for _, path := range []string{"/about", "/install", "/docs"} {
+	for _, path := range publicPaths[1:] {
 		page := ann.Open(server + path)
 		check("ann without a database", path, "no-store", page)
 		if page.Body != kept[path].Body {
@@ -313,11 +328,11 @@ func TestThePublicPagesInABrowserAC8(t *testing.T) {
 		for _, width := range []int{360, 1200} {
 			for scheme, ground := range map[string]string{"light": "rgb(251, 251, 250)", "dark": "rgb(14, 16, 19)"} {
 				c.Look(width, 900, scheme, "reduce")
-				for _, path := range []string{"/about", "/install", "/docs"} {
+				for _, path := range publicPaths[1:] {
 					c.Open(server + path)
 					c.Wait("location.pathname === '" + path + "'")
 					var wide []string
-					c.Run(`[...document.querySelectorAll('body *')].filter(e => !e.closest('.skip, [popover]') && e.checkVisibility() && (e.getBoundingClientRect().right > innerWidth + 1 || e.matches('pre') && e.scrollWidth > e.clientWidth + 1)).map(e => e.outerHTML.slice(0, 80))`, &wide)
+					c.Run(`[...document.querySelectorAll('body *')].filter(e => !e.closest('.skip, [popover], .md table *') && e.checkVisibility() && (e.getBoundingClientRect().right > innerWidth + 1 || e.matches('pre') && e.scrollWidth > e.clientWidth + 1)).map(e => e.outerHTML.slice(0, 80))`, &wide)
 					if len(wide) != 0 {
 						t.Errorf("AC8: %s at %d, scripts %t, is wider than the screen: %q", path, width, scripts, wide)
 					}
@@ -325,7 +340,7 @@ func TestThePublicPagesInABrowserAC8(t *testing.T) {
 					c.Wait("[...document.querySelectorAll('pre code, .terminal span')].every(e => e.checkVisibility({opacityProperty: true}) && e.textContent)")
 					c.Wait("document.getAnimations().length === 0")
 					if shots != "" && scripts {
-						c.Shoot(filepath.Join(shots, strings.Trim(path, "/")+"-"+scheme+"-"+map[int]string{360: "narrow", 1200: "wide"}[width]+".png"))
+						c.Shoot(filepath.Join(shots, strings.ReplaceAll(path[1:], "/", "-")+"-"+scheme+"-"+map[int]string{360: "narrow", 1200: "wide"}[width]+".png"))
 					}
 				}
 			}
@@ -372,7 +387,7 @@ func TestThePublicPagesCanBeFoundAndLinkedAC8(t *testing.T) {
 			t.Errorf("AC8: %s holds the email %s", path, address)
 		}
 	}
-	if len(titles) != 3 {
+	if len(titles) != len(canonical) {
 		t.Errorf("AC8: the pages have the titles %v", titles)
 	}
 	var listed struct {
@@ -388,5 +403,94 @@ func TestThePublicPagesCanBeFoundAndLinkedAC8(t *testing.T) {
 	}
 	if robots := b.Open(server + "/robots.txt").Body; !strings.HasPrefix(robots, "User-agent: *\nAllow: /\n") || !strings.Contains(robots, "\nSitemap: "+server+"/sitemap.xml\n") {
 		t.Errorf("AC8: robots.txt says\n%s", robots)
+	}
+}
+
+func TestTheBlogListsItsPostsAndShowsEach(t *testing.T) {
+	t.Parallel()
+	if postsFault != nil {
+		t.Fatal(postsFault)
+	}
+	_, server := public(t)
+	b := browsertest.New(t, nil)
+	list := b.Open(server + "/blog")
+	_, rest, _ := strings.Cut(list.Body, "<main")
+	for _, p := range posts {
+		at := -1
+		for _, want := range []string{`<a href="/blog/` + p.Slug + `">` + html.EscapeString(p.Title) + "</a>", `<time datetime="` + p.Date + `">` + p.Date + "</time>", "<p>" + html.EscapeString(p.Summary) + "</p>"} {
+			if at = strings.Index(rest, want); at < 0 {
+				t.Fatalf("the list lacks %q, or has it in another place:\n%s", want, list.Body)
+			}
+			rest = rest[at+len(want):]
+		}
+		page := b.Open(server + "/blog/" + p.Slug)
+		if page.Status != http.StatusOK || !strings.Contains(page.Body, "<h1>"+html.EscapeString(p.Title)+"</h1>") ||
+			!strings.Contains(page.Body, `<time datetime="`+p.Date+`">`) || !regexp.MustCompile(`<div class="md"><\w`).MatchString(page.Body) {
+			t.Errorf("the post %s is shown with %d:\n%s", p.Slug, page.Status, page.Body)
+		}
+	}
+	for slug, date := range map[string]string{
+		"a-factory-is-a-repository":                   "2026-11-29",
+		"moving-satelle-server-under-satelle-factory": "2026-11-29",
+		"a-harness-not-an-opinion":                    "2026-10-28",
+		"coding-with-opus-through-pi-on-cursor":       "2026-10-28",
+		"harness-and-models-on-cursor":                "2026-10-28",
+		"reviewers-as-the-backbone":                   "2026-10-28",
+	} {
+		if page := b.Open(server + "/blog/" + slug); page.Status != http.StatusOK || !strings.Contains(page.Body, `<time datetime="`+date+`">`) {
+			t.Errorf("the address /blog/%s of version 1 answers %d without the date %s", slug, page.Status, date)
+		}
+	}
+	if page := b.Open(server + "/blog/nothing"); page.Status != http.StatusNotFound {
+		t.Errorf("a post that is not there answers %d", page.Status)
+	}
+}
+
+func TestTheFeedHoldsEachPost(t *testing.T) {
+	t.Parallel()
+	_, server := public(t)
+	b := browsertest.New(t, nil)
+	page := b.Open(server + "/blog/feed.xml")
+	type link struct {
+		Rel  string `xml:"rel,attr"`
+		Href string `xml:"href,attr"`
+	}
+	var feed struct {
+		XMLName xml.Name `xml:"http://www.w3.org/2005/Atom feed"`
+		Title   string   `xml:"title"`
+		ID      string   `xml:"id"`
+		Links   []link   `xml:"link"`
+		Author  string   `xml:"author>name"`
+		Updated string   `xml:"updated"`
+		Entries []struct {
+			Title   string `xml:"title"`
+			ID      string `xml:"id"`
+			Link    link   `xml:"link"`
+			Updated string `xml:"updated"`
+			Summary string `xml:"summary"`
+		} `xml:"entry"`
+	}
+	if err := xml.Unmarshal([]byte(page.Body), &feed); err != nil || page.Header.Get("Content-Type") != "application/atom+xml; charset=utf-8" {
+		t.Fatalf("the feed is sent as %s: %v\n%s", page.Header.Get("Content-Type"), err, page.Body)
+	}
+	if feed.Title == "" || feed.ID != server+"/blog" || feed.Author == "" || !slices.Contains(feed.Links, link{"self", server + "/blog/feed.xml"}) || len(feed.Entries) != len(posts) {
+		t.Fatalf("the feed of %d posts is\n%s", len(posts), page.Body)
+	}
+	for i, p := range posts {
+		at, e := server+"/blog/"+p.Slug, feed.Entries[i]
+		if e.Title != p.Title || e.Summary != p.Summary || e.ID != at || e.Link.Href != at || e.Updated != p.Date+"T00:00:00Z" {
+			t.Errorf("the entry of %s is %+v", p.Slug, e)
+		}
+		if b.Open(e.Link.Href).Status != http.StatusOK {
+			t.Errorf("the feed leads to %s, which does not answer", e.Link.Href)
+		}
+	}
+	if feed.Updated != posts[0].Date+"T00:00:00Z" {
+		t.Errorf("the feed says that it changed at %s", feed.Updated)
+	}
+	for _, path := range append([]string{"/blog"}, postPaths()...) {
+		if !regexp.MustCompile(`<link rel="alternate" type="application/atom\+xml"[^>]* href="` + regexp.QuoteMeta(server+"/blog/feed.xml") + `">`).MatchString(b.Open(server + path).Body) {
+			t.Errorf("%s does not name the feed", path)
+		}
 	}
 }

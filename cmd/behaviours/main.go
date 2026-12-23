@@ -23,7 +23,7 @@ var areas = []area{
 	{"Workflows and stories", []string{"engine"}},
 	{"Machines and agents", []string{"host"}},
 	{"Commands and the screen", []string{"cmd/satelle"}},
-	{"The public site", []string{"cloud/web/public_test.go", "web/assets"}},
+	{"The public site", []string{"cloud/blog", "cloud/web/public_test.go", "web/assets"}},
 	{"Pages and AI clients", []string{"cloud/pages", "cloud/web"}},
 	{"Server, hub and sign-in", []string{"cloud", "cloud/client", "cloud/service", "cloud/store", "cmd/satelle-server", "cmd/satelle-hub"}},
 	{"The ledger", []string{"ledger"}},

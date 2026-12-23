@@ -8,6 +8,7 @@ import (
 
 	"github.com/yuin/goldmark"
 	"github.com/yuin/goldmark/ast"
+	"github.com/yuin/goldmark/extension"
 	"github.com/yuin/goldmark/renderer"
 	"github.com/yuin/goldmark/renderer/html"
 	"github.com/yuin/goldmark/util"
@@ -15,9 +16,12 @@ import (
 
 type tame struct{}
 
-var reader = goldmark.New(goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(tame{}, 1))))
+var reader = goldmark.New(
+	goldmark.WithExtensions(extension.NewTable(extension.WithTableCellAlignMethod(extension.TableCellAlignNone))),
+	goldmark.WithRendererOptions(renderer.WithNodeRenderers(util.Prioritized(tame{}, 1))),
+)
 
-func markdown(text string) template.HTML {
+func Markdown(text string) template.HTML {
 	var b bytes.Buffer
 	if err := reader.Convert([]byte(text), &b); err != nil {
 		return template.HTML(`<p class="text">` + template.HTMLEscapeString(text) + "</p>")

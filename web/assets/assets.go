@@ -190,6 +190,7 @@ type Layout struct {
 
 	Description string
 	Canonical   string
+	Feed        string
 	Picture     string
 	GitHub      bool
 	Last        Link

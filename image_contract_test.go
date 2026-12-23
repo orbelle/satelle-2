@@ -315,7 +315,7 @@ func TestTheDocumentsNameTwoServicesAC10(t *testing.T) {
 	_, public, _ := strings.Cut(hosting, "\n## The public pages\n")
 	public, _, _ = strings.Cut(public, "\n## ")
 	served := allOf(`(?m)^\t[a-z]+Path\s+= "(/[^"]+)"$`, mustRead(t, filepath.Join(root, "cloud", "web", "public.go")))
-	if got := allOf("`(/[a-z.]+)`", public); len(served) == 0 || !slices.Equal(slices.Compact(got), served) {
+	if got := allOf("`(/[a-z./]+)`", public); len(served) == 0 || !slices.Equal(slices.Compact(got), served) {
 		t.Errorf("AC10: docs/HOSTING.md names the public pages %q, and the server has %q", slices.Compact(got), served)
 	}
 

@@ -117,6 +117,21 @@ satelle story ls
 satelle log</code></pre><button class="copy" type="button" data-copy="status" hidden>Copy</button></div>
 <p>The first time the gate fails, because <code>hello.txt</code> has one line. The step runs again, and then the gate passes. <a href="{{.Repository}}/blob/main/docs/SUBSTRATE.md">The files of a factory</a> says how to have an agent do a step or judge a gate.</p>
 </div>
+{{else if eq .Page .BlogPage}}<div class="guide">
+<h1>Blog</h1>
+<p class="lede">What the makers of Satelle learned. <a href="{{.FeedPage}}">Atom feed</a></p>
+{{range .Posts}}<article class="post">
+<h2><a href="{{$.BlogPage}}/{{.Slug}}">{{.Title}}</a></h2>
+<p class="date"><time datetime="{{.Date}}">{{.Date}}</time></p>
+<p>{{.Summary}}</p>
+</article>
+{{end}}</div>
+{{else if .Post.Slug}}<article class="guide post">
+<p><a href="{{.BlogPage}}">All posts</a></p>
+<h1>{{.Post.Title}}</h1>
+<p class="date"><time datetime="{{.Post.Date}}">{{.Post.Date}}</time></p>
+<div class="md">{{.Text}}</div>
+</article>
 {{else}}<div class="guide">
 <h1>Satelle documentation</h1>
 <p class="lede">Where to read about Satelle.</p>
