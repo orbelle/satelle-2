@@ -165,6 +165,60 @@ func TestAC2EachProgramCanNameABranch(t *testing.T) {
 	}
 }
 
+func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
+	w := newTrial(t)
+	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
+	for _, program := range []string{"claude", "grok", "agy"} {
+		for name, c := range map[string]struct {
+			action  string
+			offered bool
+			verdict engine.Verdict
+			reason  string
+		}{
+			"beside a verdict":    {sound, true, "", ""},
+			"with an unknown key": {`{"kind":"do","urgent":true}`, true, engine.Failed, "the action cannot be read"},
+			"when it is no field": {sound, false, engine.Passed, "s is done"},
+			"with nothing to ask": {"null", true, engine.Passed, "s is done"},
+		} {
+			t.Run(program+" "+name, func(t *testing.T) {
+				t.Parallel()
+				s := session{id: newUUID(), dir: t.TempDir(), actions: c.offered, prompt: "asks-s " + c.action + "\n- item: x\n- step: s\n"}
+				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+				if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) || (r.Call != nil) != (c.verdict == "") || r.Limit != nil {
+					t.Fatalf("%+v", r)
+				}
+				if r.Call != nil && (r.Call.Title != "Approve it" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
+					t.Errorf("%+v", r.Call)
+				}
+				told := strings.Join(adapters[program].args(s), " ")
+				if program == "grok" {
+					told = read(t, w.sessionDir(s.id), "prompt.md")
+				}
+				if strings.Contains(told, actionSchema) != c.offered {
+					t.Errorf("offered %v, it is told %s", c.offered, told)
+				}
+			})
+		}
+	}
+	for text, asks := range map[string]bool{`{"reason":"","action":` + sound + `}`: true, `{"action":null}`: false} {
+		a := answer{}
+		a.judged(json.RawMessage(text))
+		if (a.action != nil) != asks || a.verdict != "" {
+			t.Errorf("%s is read as %+v", text, a)
+		}
+	}
+	for _, s := range []session{{actions: true}, {actions: true, branches: true}} {
+		var schema struct {
+			Properties map[string]any
+			Required   []string
+		}
+		must(t, json.Unmarshal([]byte(s.schema()), &schema))
+		if schema.Properties["action"] == nil || slices.Contains(schema.Required, "verdict") || slices.Contains(schema.Required, "action") {
+			t.Errorf("%+v", schema)
+		}
+	}
+}
+
 func TestAgyMayWriteInTheFolderThatAPatternBeginsWith(t *testing.T) {
 	for pattern, want := range map[string]string{"**": "/work", "*.md": "/work", "a/b*/c": "/work/a", "a/b/**": "/work/a/b", "a/b.go": "/work/a/b.go"} {
 		got := strings.Join(agy.args(session{dir: "/work", file: "/session/prompt.md", writes: []string{pattern}}), " ")
@@ -505,12 +559,12 @@ func TestAC3ASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *te
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}}}
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`)}}
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
 	text, err := json.Marshal(p)
 	must(t, err)
-	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) {
+	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` {
 		t.Errorf("the record says %s", text)
 	}
 	if c.answer.because[1] != secret {
@@ -520,7 +574,7 @@ func TestAC3ASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *te
 
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}}}
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`)}}
 	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
@@ -531,7 +585,7 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	again, err := read.child(w.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) {
+	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` {
 		t.Errorf("%+v", again.answer)
 	}
 }

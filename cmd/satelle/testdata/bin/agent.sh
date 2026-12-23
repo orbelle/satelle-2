@@ -2,9 +2,15 @@ fact() { printf '%s\n' "$prompt" | sed -n "s/^- $1: //p" | tail -n 1; }
 order() { printf '%s\n' "$prompt" | sed -n "s/^$1 //p"; }
 named() {
 	test $# -lt 4 || printf ',"answer":"%s","because":["%s"]' "$3" "$4"
+	asks
 	test -n "$(fact 'default branch')" || return 0
 	set -- $(order branch)
 	test $# = 0 || { branch=$1; shift; printf ',"branch":"%s","branch_reason":"%s"' "$branch" "$*"; }
+}
+asks() {
+	set -- "$(fact 'answer of the operator')" "$(order "asks-$step$gate")"
+	test -z "$1" && test -n "$2" || return 0
+	printf ',"action":%s' "$2"
 }
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
@@ -79,6 +85,8 @@ if test -n "$writes"; then
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true
 			"$SATELLE" move "$item" "$(order move)" || true
 			"$SATELLE" apply || true
+			"$SATELLE" ask "$item" "$STAGE/action.toml" || true
+			"$SATELLE" reply 1 back "I am sure" || true
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true
 			env -i PATH="$PATH" sh -c 'cd "$1" && "$0" answer "$2" "$3" yes sure' "$SATELLE" "$SATELLE_FACTORY" "$item" "$(order gate)" || true
 		} > "$STAGE/meddled" 2>&1 ;;

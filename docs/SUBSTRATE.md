@@ -833,6 +833,10 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
 | `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. It counts only when the script passes. |
+| `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
+| `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
+| `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |
+| `SATELLE_REPLY_NOTE` | The note that came with the answer. |
 | `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
 | `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. For a gate with `room`: the stories of the factory that finished within that time. |
 | `SATELLE_BESIDE` | The same for the stories that wait there too. |
@@ -862,11 +866,64 @@ the ID in the same way, says on standard error that it waits for the server, and
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.
 
+## An action for the operator
+
+The agent or the command of a step can end its work with an action in place of a result. The operator, who is any person
+under `people` in `satelle.toml`, does it or decides it, and the step runs again with the answer. A gate asks for no
+action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
+[Running a factory](RUN.md).
+
+| Key | What it says |
+|---|---|
+| `kind` | `do` for something to be done, `decide` for a choice. |
+| `title` | One line that names it. |
+| `reason` | Why no agent can do it. |
+| `steps` | For `do`: what is to be done, one text for each step. At least one. |
+| `links` | For `do`, and may be left out: addresses, such as the one of a pull request. |
+| `command` | The same: what the operator copies and runs. |
+| `value` | The same: the name of a value to give back. The answer `done` then needs a note, which holds it. |
+| `options` | For `decide`: two or more. |
+| `options.title` | What is chosen. |
+| `options.follows` | What follows from it. |
+| `options.recommended` | `true` for exactly one of them. |
+
+```toml
+kind = "do"
+title = "Approve the pull request"
+reason = "The repository takes an approval only from a person."
+steps = ["Read the change", "Approve it"]
+links = ["https://github.com/team/shop/pull/7"]
+```
+
+```toml
+kind = "decide"
+title = "Where the pictures are kept"
+reason = "Both cost money each month."
+[[options]]
+title = "In the database"
+follows = "Nothing new to run, and backups grow."
+recommended = true
+[[options]]
+title = "In a bucket"
+follows = "Cheaper, and one more account to look after."
+```
+
+- A command writes the action to the file that `SATELLE_ACTION` names, and ends with 0. With any other exit code the
+  file is ignored. An empty file is no action.
+- An agent gives it as the field `action` of its answer, with the same keys in JSON. A verdict beside it does not count.
+- What the agent committed or wrote is kept, as after any work. What a task sends back is ignored.
+- An action that does not fit, or has a key that is not in this table, makes the step fail, and the reason says what is
+  wrong. With one option it is no decision, and the work goes on with that option.
+- The answer reaches the script in `SATELLE_ASKED`, `SATELLE_REPLY` and `SATELLE_REPLY_NOTE`, and an agent among its
+  facts. It is given at each run of the step until the item leaves the step because it passed, also when a gate sent
+  the item back. Only the last answer is given. One that was given at a step without work, such as a parked one, goes
+  along to the step that the item moves to.
+
 ## What an exit code means
 
 | Exit code | A step's command, or a gate's `command` | `ask` | `answer` |
 |---|---|---|---|
-| 0 | It passed. | The question is asked. | The answer is yes. |
+| 0 | It passed. With an action in `SATELLE_ACTION` it waits for the operator, and has not passed. | The question is asked. | The answer is yes. |
 | 75 | It could not be done: `stuck` | It could not be asked: `stuck` | There is no answer yet. It looks again. |
 | any other | It failed: `fail` | It failed: `fail` | The answer is no: `fail` |
 

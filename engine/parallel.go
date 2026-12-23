@@ -201,7 +201,7 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
 				f.Parked++
 			}
-			if it.Queue == "" && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && !v.step.Park {
+			if it.Queue == "" && it.Place == "" && it.Task == "" && it.Stay == "" && it.Paused == nil && it.Call == nil && !v.step.Park {
 				f.Waiting++
 			}
 		}

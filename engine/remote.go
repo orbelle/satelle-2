@@ -303,7 +303,7 @@ func (f *folder) worked(e ledger.Event, before []string) {
 	for _, host := range slices.Concat(before, after) {
 		r := f.hands[host]
 		r.Worked, _ = time.Parse(time.RFC3339Nano, e.At)
-		r.Did = r.Did || e.Operation == OpFinished && !slices.Contains(after, host)
+		r.Did = r.Did || EndsWork(e) && !slices.Contains(after, host)
 	}
 }
 

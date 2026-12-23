@@ -48,6 +48,11 @@ var usage = `satelle COMMAND
                                     there is room, the first of them that lacks nothing else goes on; a new order takes
                                     the place of the last one, and the stories that are not named come last
   answer ID GATE yes|no REASON      answer what a person is asked
+  ask ITEM FILE                     ask the operator for the action in a TOML file, for an open item that has none; it
+                                    prints the ID of the action, and the item waits at its step
+  reply ACTION done|cannot|NUMBER|none|back [NOTE]
+                                    for the operator: answer an open action, by its ID; done and cannot are for a do,
+                                    NUMBER is the option of a decide, none refuses them all, and back asks a question
   seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
@@ -282,6 +287,8 @@ var commands = map[string]command{
 	"unhold":       {1, -1, call.unhold},
 	"order":        {1, -1, call.order},
 	"answer":       {4, -1, call.answer},
+	"ask":          {2, 2, call.ask},
+	"reply":        {2, -1, call.reply},
 	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
 	"remote start": {1, 1, call.remoteStart},

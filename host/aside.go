@@ -240,7 +240,11 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 		aside := e.Sequence >= lost[0].Sequence
 		o := outcome{Item: e.Subject, Step: e.Station, Event: e.Hash, Act: fmt.Sprintf("what %s did (%s)", e.Actor, op)}
 		acts := e.ActorKind != ledger.KindSatelle
-		switch e.Operation {
+		does := e.Operation
+		if engine.EndsWork(e) {
+			does = engine.OpFinished
+		}
+		switch does {
 		case engine.OpApplied:
 			o.Item = ""
 		case engine.OpCreated:
@@ -363,7 +367,11 @@ func (p *pendings) follow(events []ledger.Event) error {
 	}
 	for _, e := range events {
 		p.last = e.Sequence
-		switch e.Operation {
+		does := e.Operation
+		if engine.EndsWork(e) {
+			does = engine.OpFinished
+		}
+		switch does {
 		case OpAside:
 			var said setAside
 			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {

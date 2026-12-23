@@ -36,6 +36,8 @@ const (
 	OpResumed   = "engine.resumed"
 	OpPaused    = "engine.paused"
 	OpUnpaused  = "engine.unpaused"
+	OpAsked     = "engine.asked"
+	OpReplied   = "engine.replied"
 )
 
 type Verdict string
@@ -179,6 +181,8 @@ type Item struct {
 	Ended   bool
 	Carries []Carried
 	Paused  *Pause
+	Call    *OpenCall
+	Replied *Replied
 	Rested  time.Duration
 	Trial   *Trial
 
@@ -331,6 +335,7 @@ type Report struct {
 	Answer  string   `json:",omitempty"`
 	Because []string `json:",omitempty"`
 	Branch  *Chosen  `json:",omitempty"`
+	Call    *Call    `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -510,6 +515,18 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Result) { f.finished(it, e.Sequence, at, v) })
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
+	case OpAsked:
+		var v Result
+		if err := json.Unmarshal([]byte(e.Evidence), &v); err != nil || v.Call == nil {
+			return cmp.Or(err, errors.New("it holds no action"))
+		}
+		f.asked(it, e, at, v)
+		return nil
+	case OpReplied:
+		if it.Call == nil {
+			return fmt.Errorf("%s has no open action", it.ID)
+		}
+		return with(e, func(v reply) { it.replied(e, at, v) })
 	}
 	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
@@ -570,7 +587,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
 			it.resume(at)
-			it.Request, it.Requested, it.Declined = &v, at, ""
+			it.Request, it.Requested, it.Declined, it.Call = &v, at, "", nil
 			maps.DeleteFunc(it.Asked, func(of string, _ time.Duration) bool { return flow.Look == nil || of != key(flow.Look.Gate, 0) })
 		case OpDeclined:
 			it.resume(at)
@@ -594,6 +611,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
+			if r := it.Replied; r != nil && r.Step == v.Step {
+				renamed := *r
+				renamed.Step = v.To
+				it.Replied = &renamed
+			}
 			since, over := it.Since, it.PassedOver
 			it.enter(v.To, v.seq, at)
 			if v.By == "" {
@@ -663,6 +685,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
+	it.Call = nil
 	it.Declined = ""
 	it.Stay = ""
 	it.Leads = ""
@@ -773,7 +796,7 @@ func (it *Item) Has(a Action, since uint64, asks bool) bool {
 		return true
 	}
 	if a.Gate == "" {
-		return it.Work != nil
+		return it.Work != nil || it.Call != nil
 	}
 	r, ok := it.Results[k]
 	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
@@ -788,9 +811,9 @@ func (it *Item) changed(seq uint64, at time.Time) {
 		return
 	}
 	it.tally(at, true)
-	work, asked := it.Work, it.Asked
+	work, asked, call := it.Work, it.Asked, it.Call
 	it.enter(it.Step, seq, at)
-	it.Asked = asked
+	it.Asked, it.Call = asked, call
 	if work != nil && work.Verdict == Passed {
 		it.Work = work
 	}
@@ -977,6 +1000,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 		v.Evidence = it.Last.Evidence
 	}
 	above := it.above(was, v.Cause, at)
+	it.takesAlong(was, v)
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()

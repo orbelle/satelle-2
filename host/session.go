@@ -76,6 +76,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	switch {
 	case err != nil:
 		r.Reason = err.Error()
+	case s.actions && a.action != nil:
+		call, err := engine.CallOf(a.action)
+		if r.Verdict, r.Call = "", call; err != nil {
+			r.Verdict, r.Reason = engine.Failed, err.Error()
+		}
 	case a.verdict == "":
 		r.Reason = fmt.Sprintf("%s ended with no verdict that can be read", agent.Program)
 	default:
@@ -86,7 +91,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 			r.Branch = &engine.Chosen{Name: veil(a.branch.Name), Reason: veil(a.branch.Reason)}
 		}
 	}
-	if a.limited && a.verdict == "" {
+	if a.limited && a.verdict == "" && r.Call == nil {
 		now := time.Now()
 		named := a.until.After(now)
 		if !named {
@@ -95,7 +100,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Limit = &engine.Limit{Account: engine.Account{Program: agent.Program, Model: agent.Model}, Until: a.until, Named: named}
 	}
 	r.Refused = a.refused
-	if len(a.refused) == 0 || r.Verdict == engine.Passed {
+	if len(a.refused) == 0 || r.Verdict == engine.Passed || r.Call != nil {
 		return r
 	}
 	refusal := fmt.Sprintf("%s refused what the agent asked to do: %s", agent.Program, a.refused[len(a.refused)-1])

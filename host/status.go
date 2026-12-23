@@ -32,6 +32,7 @@ type Status struct {
 	Runs         []Line
 	Places       []Line
 	Waits        []Line
+	Actions      []Action `json:",omitempty"`
 	Person       []Line
 	Orchestrator []Line
 	OnHold       []Line
@@ -83,6 +84,14 @@ type Line struct {
 	Host   string     `json:",omitempty"`
 	Commit string     `json:",omitempty"`
 	Trial  bool       `json:",omitempty"`
+}
+
+type Action struct {
+	ID    uint64
+	Item  string
+	Step  string
+	Since time.Time
+	engine.Call
 }
 
 type Load struct {
@@ -198,6 +207,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				}
 				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: what, Commit: commit, Trial: it.Trial != nil})
 			}
+			if c := it.Call; c != nil {
+				s.Actions = append(s.Actions, Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call})
+			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
 			}
@@ -228,6 +240,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
 				continue
 			}
+		}
+		if a.Kind == engine.KindWait && !rests && slices.ContainsFunc(s.Actions, func(o Action) bool { return o.Item == a.Item }) {
+			continue
 		}
 		var room string
 		var full bool

@@ -561,3 +561,56 @@ func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
 		t.Errorf("what lapsed is %+v", lapsed)
 	}
 }
+
+func TestAnActionAskedOnAnotherMachineReachesTheOperator(t *testing.T) {
+	t.Parallel()
+	const asks = "[ $SATELLE_ITEM = $asking ] || exit 0\nif [ -z \"$SATELLE_REPLY\" ]; then\n\tprintf 'kind = \"do\"\\ntitle = \"Approve it\"\\nreason = \"r\"\\nsteps = [\"a\"]\\n' > \"$SATELLE_ACTION\"\n\texit 0\nfi\n" +
+		"grep -q 'Approve it' \"$SATELLE_ASKED\"\necho \"$SATELLE_REPLY $SATELLE_REPLY_NOTE\" >> $stage/given-$SATELLE_ITEM\n"
+	for name, handed := range map[string]bool{"a machine that stands by": false, "the prime of before": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			on, id := "host 2", "sto_2"
+			if handed {
+				on, id = "host 1", "sto_1"
+			}
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := s.fleet(2, "[people]\nann = []\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": "asking=" + id + "\n" + heldOpen + asks, "look": "true\n"})
+			prime := fl.hosts[0]
+			fl.ready()
+			prime.raise("sto_1")
+			prime.until("the first is begun", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+			if handed {
+				_, prime = fl.handsBack()
+			} else {
+				prime.raise(id)
+				prime.until("the second is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+			}
+			if who := prime.runs(id); who != on {
+				t.Fatalf("it runs on %s and not on %s", who, on)
+			}
+			write(t, filepath.Join(fl.stage, "open-"+id), "")
+			var open *engine.OpenCall
+			prime.until("the operator is asked", func() bool {
+				it, err := prime.item(id)
+				must(t, err)
+				open = it.Call
+				return open != nil
+			})
+			n := 0
+			for _, e := range prime.events0() {
+				if e.Subject == id && e.Operation == engine.OpAsked {
+					n++
+				}
+			}
+			if n != 1 || open.By != "hold" || open.Step != "first" {
+				t.Errorf("it was asked %d times, as %+v", n, open)
+			}
+			must(t, prime.Reply(open.ID, engine.ReplyDone, "with pleasure", ann))
+			prime.until("the item ends", func() bool { return prime.ended(id) })
+			if got := read(t, fl.stage, "given-"+id); got != "done with pleasure\n" {
+				t.Errorf("the step was given %q", got)
+			}
+			fl.open("sto_1")
+		})
+	}
+}
