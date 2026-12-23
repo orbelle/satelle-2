@@ -2,6 +2,8 @@
 
 ## One machine
 
+Satelle needs git 2.39 or later.
+
 `make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
 

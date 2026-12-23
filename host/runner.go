@@ -505,18 +505,25 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}
-	outside, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
+	outside, clashed, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)
 	}
-	if len(outside) != 0 {
+	undone := ""
+	if len(clashed) != 0 {
+		slices.Sort(clashed)
+		undone = "what came from the target branch conflicts in files that the step may not write: " + strings.Join(clashed, ", ") +
+			"; the branch is back at the revision the step started on, and what was written in the step is gone"
+	} else if len(outside) != 0 {
 		slices.Sort(outside)
-		wrote := "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
+		undone = "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
+	}
+	if undone != "" {
 		if r.Verdict == engine.Passed {
 			r.Verdict = engine.Failed
-			r.Reason = wrote
+			r.Reason = undone
 		} else {
-			r.Reason += "; " + wrote
+			r.Reason += "; " + undone
 		}
 	}
 	return r, nil

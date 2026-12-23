@@ -140,7 +140,11 @@ func TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	p := w.story("sto_1", "child")
+	w.commitChild(map[string]string{"parts/base": "1\n1\n"})
+	git(t, p.dir, "merge", "--quiet", "main")
 	begun := w.revision("sto_1").ID
+	was := read(t, p.dir, "check.sh")
+	w.commitChild(map[string]string{"check.sh": was + "true\n"})
 	start := p.start(1)
 	must(t, p.begin(t.Context(), start, begun))
 	write(t, filepath.Join(p.dir, "parts/one"), "2\n")
@@ -150,8 +154,11 @@ func TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted(t *testing.T) {
 	must(t, os.Remove(filepath.Join(p.dir, "check.sh")))
 	write(t, filepath.Join(p.dir, "parts/two"), "3\n")
 	must(t, p.begin(t.Context(), start, git(t, p.dir, "rev-parse", "HEAD")))
-	outside, err := p.keep(t.Context(), start, []string{"parts"}, "A story\n")
+	outside, clashed, err := p.keep(t.Context(), start, []string{"parts"}, "A story\n")
 	must(t, err)
+	if len(clashed) != 0 || read(t, p.dir, "check.sh") != was || p.within(t.Context(), "main", "HEAD") {
+		t.Fatalf("a commit of the target branch that was not taken in counts: %v", clashed)
+	}
 	if slices.Sort(outside); !slices.Equal(outside, []string{"check.sh", "locked/file"}) {
 		t.Fatalf("outside: %v", outside)
 	}
@@ -163,6 +170,164 @@ func TestWhatAnAgentWroteOutsideIsUndoneAndTheRestIsCommitted(t *testing.T) {
 	}
 	if got := git(t, p.dir, "log", "-1", "--format=%an %s"); got != "Satelle A story" {
 		t.Fatalf("the commit is by %s", got)
+	}
+}
+
+func (w *trial) commitChild(files map[string]string) {
+	w.t.Helper()
+	for name, text := range files {
+		write(w.t, filepath.Join(w.child, name), text)
+	}
+	git(w.t, w.child, "add", "--all")
+	git(w.t, w.child, "commit", "--quiet", "-m", "Another story")
+}
+
+func (w *trial) judged(at engine.Revision) engine.Report {
+	w.t.Helper()
+	r, err := w.perform(w.t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Agent: "coder", Family: "claude", Skill: "coder", Step: "code", Visit: 1,
+		Attempt: 1, Revision: at, Writes: []string{"parts"}, Source: git(w.t, w.Root, "rev-parse", "HEAD")})
+	must(w.t, err)
+	return r
+}
+
+func (w *trial) stepBegun(files map[string]string) (place, engine.Revision) {
+	w.t.Helper()
+	w.apply()
+	w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nlast\n", "alone": "x\n", "dropped": "x\n", "parts/both": "x\n"})
+	p := w.story("sto_1", "child")
+	if len(files) != 0 {
+		for name, text := range files {
+			write(w.t, filepath.Join(p.dir, name), text)
+		}
+		git(w.t, p.dir, "add", "--all")
+		git(w.t, p.dir, "commit", "--quiet", "-m", "An earlier step")
+	}
+	at := w.revision("sto_1")
+	must(w.t, p.begin(w.t.Context(), p.start(1), at.ID))
+	return p, at
+}
+
+func TestWhatCameFromTheTargetBranchDuringAStepStaysAsGitMergedIt(t *testing.T) {
+	const story, both = "story\n2\n3\n4\n5\nlast\n", "story\n2\n3\n4\n5\nmain\n"
+	for what, c := range map[string]struct {
+		files map[string]string
+		takes func(t *testing.T, p place)
+		own   []string
+	}{
+		"merged and committed": {map[string]string{"shared": story}, func(t *testing.T, p place) {
+			git(t, p.dir, "merge", "--quiet", "--no-edit", "main")
+		}, []string{"shared"}},
+		"merged and not committed": {map[string]string{"shared": story}, func(t *testing.T, p place) {
+			git(t, p.dir, "merge", "--quiet", "--no-commit", "main")
+		}, []string{"shared"}},
+		"rebased": {map[string]string{"shared": story}, func(t *testing.T, p place) {
+			git(t, p.dir, "rebase", "--quiet", "main")
+		}, []string{"shared"}},
+		"a story with no change": {nil, func(t *testing.T, p place) {
+			git(t, p.dir, "merge", "--quiet", "--ff-only", "main")
+		}, nil},
+		"a conflict that the agent may resolve": {map[string]string{"shared": story, "parts/both": "story\n"}, func(t *testing.T, p place) {
+			if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
+				t.Fatal("there is no conflict")
+			}
+			write(t, filepath.Join(p.dir, "parts/both"), "resolved\n")
+		}, []string{"parts/both", "shared"}},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newTrial(t)
+			p, at := w.stepBegun(c.files)
+			must(t, os.Remove(filepath.Join(w.child, "dropped")))
+			w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "alone": "main\n", "added": "main\n", "parts/both": "main\n"})
+			c.takes(t, p)
+			if r := w.judged(at); r.Verdict != engine.Passed {
+				t.Fatalf("%+v", r)
+			}
+			if !p.within(t.Context(), "main", "HEAD") {
+				t.Fatal("the branch does not hold the target branch")
+			}
+			list, err := p.git(t.Context(), "diff", "-z", "--name-only", "--no-renames", "main", "HEAD")
+			must(t, err)
+			if got := names(list); !slices.Equal(got, c.own) {
+				t.Errorf("the branch differs from the target branch in %q and not in %q", got, c.own)
+			}
+			if slices.Contains(c.own, "shared") && read(t, p.dir, "shared") != both {
+				t.Errorf("shared holds %q", read(t, p.dir, "shared"))
+			}
+			if slices.Contains(c.own, "parts/both") && read(t, p.dir, "parts/both") != "resolved\n" {
+				t.Errorf("parts/both holds %q", read(t, p.dir, "parts/both"))
+			}
+			if got := git(t, p.dir, "status", "--porcelain"); got != "" {
+				t.Errorf("this is left over: %s", got)
+			}
+		})
+	}
+}
+
+func TestWhatAnAgentWroteOutsideIsUndoneToTheMergeWithoutIt(t *testing.T) {
+	w := newTrial(t)
+	p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
+	w.commitChild(map[string]string{"shared": "first\n2\n3\n4\n5\nmain\n", "added": "main\n", "parts/both": "main\n"})
+	write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nagent\n")
+	git(t, p.dir, "commit", "--quiet", "-am", "The agent's own")
+	if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
+		t.Fatal("there is no conflict")
+	}
+	write(t, filepath.Join(p.dir, "shared"), "story\n2\n3\n4\n5\nresolved\n")
+	git(t, p.dir, "add", "--all")
+	git(t, p.dir, "commit", "--quiet", "-m", "Merge")
+	write(t, filepath.Join(p.dir, "alone"), "agent\n")
+	must(t, os.Remove(filepath.Join(p.dir, "added")))
+	write(t, filepath.Join(p.dir, "parts/both"), "x\n")
+	r := w.judged(at)
+	if r.Verdict != engine.Failed || r.Reason != "the agent wrote outside what the step lets it write, and that was undone: added, alone, shared" {
+		t.Fatalf("%+v", r)
+	}
+	for name, want := range map[string]string{"shared": "story\n2\n3\n4\n5\nmain\n", "alone": "x\n", "added": "main\n", "parts/both": "x\n"} {
+		if got := read(t, p.dir, name); got != want {
+			t.Errorf("%s holds %q and not %q", name, got, want)
+		}
+	}
+	if !p.within(t.Context(), "main", "HEAD") || git(t, p.dir, "status", "--porcelain") != "" {
+		t.Error("the branch does not hold the target branch, or something is left over")
+	}
+}
+
+func TestAStepGoesBackToItsStartWhenGitCannotMergeAFileItMayNotWrite(t *testing.T) {
+	for what, resolved := range map[string]bool{"the agent resolved it": true, "the agent left it": false} {
+		t.Run(what, func(t *testing.T) {
+			w := newTrial(t)
+			p, at := w.stepBegun(map[string]string{"shared": "story\n2\n3\n4\n5\nlast\n"})
+			base := p.ref(t.Context(), p.base())
+			w.commitChild(map[string]string{"shared": "main\n2\n3\n4\n5\nlast\n", "added": "main\n"})
+			if _, err := p.git(t.Context(), "merge", "--quiet", "--no-edit", "main"); err == nil {
+				t.Fatal("there is no conflict")
+			}
+			if resolved {
+				write(t, filepath.Join(p.dir, "shared"), "both\n2\n3\n4\n5\nlast\n")
+				git(t, p.dir, "add", "--all")
+				git(t, p.dir, "commit", "--quiet", "-m", "Merge")
+				w.revision("sto_1")
+				if p.ref(t.Context(), p.base()) == base {
+					t.Fatal("the base has not moved")
+				}
+			}
+			write(t, filepath.Join(p.dir, "parts/both"), "agent\n")
+			write(t, filepath.Join(p.dir, "parts/new"), "agent\n")
+			r := w.judged(at)
+			if r.Verdict != engine.Failed || r.Reason != "what came from the target branch conflicts in files that the step may not write: shared; "+
+				"the branch is back at the revision the step started on, and what was written in the step is gone" {
+				t.Fatalf("%+v", r)
+			}
+			if git(t, p.dir, "rev-parse", "HEAD") != at.ID || git(t, p.dir, "symbolic-ref", "HEAD") != "refs/heads/"+p.branch() {
+				t.Error("the branch is not at the revision that the step started on")
+			}
+			if got := git(t, p.dir, "status", "--porcelain"); got != "" || exists(filepath.Join(p.dir, "parts/new")) || read(t, p.dir, "parts/both") != "x\n" {
+				t.Errorf("this is left over: %s", got)
+			}
+			if got := w.revision("sto_1"); p.ref(t.Context(), p.base()) != base || got.Change != at.Change || !slices.Equal(got.Paths, at.Paths) {
+				t.Errorf("the change of the story is %+v and was %+v", got, at)
+			}
+		})
 	}
 }
 
@@ -249,7 +414,7 @@ func TestAnItemWithNoRepositoryHasFilesAndTheirHash(t *testing.T) {
 	must(t, p.begin(t.Context(), p.start(1), empty.ID))
 	write(t, filepath.Join(p.dir, "attachments/a.txt"), "x\n")
 	write(t, filepath.Join(p.dir, "other.txt"), "x\n")
-	outside, err := p.keep(t.Context(), p.start(1), []string{"attachments"}, "A story\n")
+	outside, _, err := p.keep(t.Context(), p.start(1), []string{"attachments"}, "A story\n")
 	if err != nil || !slices.Equal(outside, []string{"other.txt"}) {
 		t.Fatalf("%v %v", outside, err)
 	}
