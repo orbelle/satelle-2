@@ -73,6 +73,7 @@ default = "line"
 [depends]
 tag = "after"
 met_by = ["over"]
+passes = 5
 `
 	byRoute = "gates = [\"shape\", \"room\"]\npass = \"yard\"\n"
 	asked   = "\n[[route]]\nfrom = [\"door\"]\nto = \"yard\"\ngates = [\"shape\", \"room\"]\n\n"
@@ -254,7 +255,7 @@ func TestAC1ARoomGateThatCannotWorkIsRefused(t *testing.T) {
 		"neither a command nor a cold reader with one agent":     {"command = \"room\"", "person = \"ann\""},
 		"gate room: it has room, and is neither a command nor a": {"command = \"room\"", "review = \"room\"\nagents = [\"a\", \"b\"]\ncombine = \"any\""},
 		"from named steps before":                                append(route, "from = [\"door\"]", "from = [\"*\"]"),
-		"depends: passes is 0":                                   {"met_by", "passes = 0\nmet_by"},
+		"depends: passes is 0":                                   {"passes = 5", "passes = 0"},
 		"workflows: urgent is 0":                                 {"waits =", "urgent = true\nwaits ="},
 		"workflows: urgent is -1":                                {"default =", "urgent = -1\ndefault ="},
 		"workflows: urgent is 0, and":                            {"[depends]", "[[workflows.rule]]\ntag = \"now\"\nworkflow = \"line\"\nurgent = true\n\n[depends]"},
@@ -341,8 +342,8 @@ func TestAC2APlaceGoesToWhatHoldsTheMostBack(t *testing.T) {
 
 func TestAC2NoStoryIsPassedOverWithoutEnd(t *testing.T) {
 	t.Parallel()
-	for passes, keys := range map[int]string{5: "met_by", 2: "passes = 2\nmet_by"} {
-		y := newYard(t, 1000, "met_by", keys)
+	for _, passes := range []int{5, 2} {
+		y := newYard(t, 1000, "passes = 5", fmt.Sprintf("passes = %d", passes))
 		y.letIn("free")
 		for n := range 12 {
 			id := fmt.Sprintf("big%02d", n)
@@ -363,6 +364,23 @@ func TestAC2NoStoryIsPassedOverWithoutEnd(t *testing.T) {
 		if it := y.item("free"); it.Step != "over" || it.PassedOver != 0 {
 			t.Errorf("%s, passed over %d", it.Step, it.PassedOver)
 		}
+	}
+}
+
+func TestAC2WithoutTheNumberTheLongestWaitIsFirst(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, 1000, "passes = 5\n", "")
+	y.letIn("free")
+	y.letIn("later")
+	y.letIn("root")
+	y.letIn("leaf", "after:root")
+	y.same("the order", y.order(), of("free", "later", "root"))
+	y.once("root")
+	if n := y.item("free").PassedOver; n != 0 {
+		t.Errorf("passed over %d", n)
+	}
+	if n := y.next(); len(n.Stories) != 1 || n.Stories[0].ID != "root" || n.Stories[0].Holds != 1 {
+		t.Errorf("%+v", n.Stories)
 	}
 }
 

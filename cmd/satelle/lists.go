@@ -346,7 +346,7 @@ func finish(n engine.Next) (next, above section) {
 	since := func(at time.Time) string { return "for " + time.Since(at).Round(time.Second).String() }
 	if n.Full != nil {
 		next.rows = append(next.rows, []string{n.Full.Step, "", "", "is full", ""})
-		next.under = append(next.under, []string{fmt.Sprintf("gate %s says: %s", n.Full.Gate, n.Full.Reason),
+		next.under = append(next.under, []string{strings.TrimSuffix(fmt.Sprintf("gate %s says: %s", n.Full.Gate, n.Full.Reason), " says: "),
 			"waits for room, the first in line first: " + strings.Join(n.Full.Waits, ", ")})
 	}
 	for _, b := range n.Stories {

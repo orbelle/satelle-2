@@ -16,8 +16,6 @@ const (
 	RoomFull  = "full"
 )
 
-const passesUnsaid = 5
-
 var roomWords = map[Verdict][]string{Passed: {"", RoomFree, RoomAbove}, Failed: {"", RoomFull}}
 
 type ordered struct{ Items []string }
@@ -113,15 +111,13 @@ func (d decider) holds(it *Item) int {
 	return len(seen) - len(from)
 }
 
-func (d decider) passes() int {
-	if n := d.applied.set(d.applied.Current).Depends.Passes; n != nil {
-		return *n
-	}
-	return passesUnsaid
+func (d decider) passes() *int {
+	return d.applied.set(d.applied.Current).Depends.Passes
 }
 
 func (v view) passesOver(a Action) (ids []string) {
-	if !a.advances() || v.holds(v.it) == 0 || v.it.PassedOver >= v.passes() || v.isUrgent(v.it) {
+	most := v.passes()
+	if most == nil || !a.advances() || v.holds(v.it) == 0 || v.it.PassedOver >= *most || v.isUrgent(v.it) {
 		return nil
 	}
 	rows := v.rows()

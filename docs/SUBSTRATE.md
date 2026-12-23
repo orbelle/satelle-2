@@ -19,7 +19,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back. See "Which item is next". |
+| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -247,7 +247,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. |
-| `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it 5. |
+| `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
 | `groups.busy` | The number of items from which it is shown as busy. |
@@ -264,10 +264,11 @@ for a step and for a gate:
 3. An item that has left the step at which it waits.
 4. A new one.
 
-Within each, the item goes first that holds the most others back. It holds back every story that waits for it by the
-tag of `depends`, and every story that waits for one of those, through the whole chain. A task holds back what waits for
-the stories it carries. Of those that hold back as many, the one that has waited longest is first. An item that was
-passed over `depends.passes` times goes before those that hold more back, so none waits without end.
+Within each, with `depends.passes`, the item goes first that holds the most others back. It holds back every story that
+waits for it by the tag of `depends`, and every story that waits for one of those, through the whole chain. A task holds
+back what waits for the stories it carries. Of those that hold back as many, the one that has waited longest is first.
+An item that was passed over `depends.passes` times goes before those that hold more back, so none waits without end.
+The number is the factory's: without it, within each the item that has waited longest is first.
 
 A story is marked urgent by `urgent` in its workflow or in its rule. The first `workflows.urgent` of the marked stories
 count, in the order in which they were raised. One that is on hold, set aside, before the step where stories wait, or
@@ -275,8 +276,8 @@ waiting for another story does not count and takes none of that number. An urgen
 steps. Nothing that runs is stopped for it, and with `parallel.limit` it takes the next place that becomes free: a story
 that goes on to its next step keeps the place it has. Above the number a marked story goes in the ordinary order.
 
-Set `room` and `urgent` only when every machine and the server run a release that knows them: an older one cannot read
-them.
+Set `room`, `urgent` and `depends.passes` only when every machine and the server run a release that knows them: an older
+one cannot read them.
 
 ### How many stories may wait
 

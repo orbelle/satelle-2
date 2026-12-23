@@ -32,6 +32,7 @@ agents = ["coder"]
 [depends]
 tag = "after"
 met_by = ["last"]
+passes = 5
 [gates.space]
 room = "7d"
 `

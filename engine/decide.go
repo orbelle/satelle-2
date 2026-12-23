@@ -618,7 +618,10 @@ func (d decider) rows() (rows []row) {
 		if next[0].Look != nil {
 			r.rank = 3
 		} else if slices.ContainsFunc(next, Action.Works) {
-			r.urgent, r.over, r.holds = d.isUrgent(it), it.PassedOver >= d.passes(), d.holds(it)
+			r.urgent = d.isUrgent(it)
+			if most := d.passes(); most != nil {
+				r.over, r.holds = it.PassedOver >= *most, d.holds(it)
+			}
 		}
 		rows = append(rows, r)
 	}
