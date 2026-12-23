@@ -242,11 +242,11 @@ func (w *world) onATerminal(args ...string) string {
 
 func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
 	id := w.story("Part one", part("one", "2", "2"))
 	file := filepath.Join(w.stage, "action.toml")
-	w.write(file, toCopy+"only = \"the account at the printer\"\n")
-	w.ok("ask", id, file)
+	w.write(file, toCopy)
+	w.ok("action", "pass", w.ok("ask", id, file), "the account at the printer")
 	for _, name := range []string{"status", "log"} {
 		if text := w.onATerminal(name); strings.Count(text, "do, "+magenta+"only you"+usual) != 1 {
 			t.Errorf("%s does not colour the mark once:\n%q", name, text)

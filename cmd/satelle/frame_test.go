@@ -283,18 +283,25 @@ func TestLatestNamesAnActionByItsIDAndNotByWhatItAsks(t *testing.T) {
 
 func TestAnActionOnTheScreenBeginsWithItsKindAndSaysWhenItIsOnlyForYou(t *testing.T) {
 	t.Parallel()
-	only := "the account at the bank"
+	calls := map[string]*engine.OpenCall{"sto_plain": nil}
+	for _, kind := range []string{"do", "decide"} {
+		open := engine.OpenCall{Call: engine.Call{Kind: kind, Only: "the card"}, For: engine.ForPerson, First: true}
+		marked := open
+		marked.Mark = "the account at the bank"
+		calls["sto_"+kind], calls["un_"+kind] = &marked, &open
+	}
 	for _, width := range []int{80, 200} {
 		s := trialLive()
 		s.live.Views[0].Entries = nil
-		for id, call := range map[string]*engine.Call{"sto_do": {Kind: "do", Only: &only}, "sto_decide": {Kind: "decide", Only: &only}, "sto_plain": {Kind: "do"}} {
+		for id, call := range calls {
 			s.live.Views[0].Entries = append(s.live.Views[0].Entries, engine.Entry{ID: id, Title: "Say only you to the reader " + strings.Repeat("again ", 40),
 				Step: strings.Repeat("step", 9), Asks: strings.Repeat("coder", 9), Since: before(5 * time.Minute), Call: call})
 		}
 		rows := frame(s, noon, width, 24)
 		_, text := shownAt(t, s, width, 24)
-		for id, want := range map[string]string{"sto_do": "  do, " + magenta + "only you" + usual + ": S", "sto_decide": "  decide, " + magenta + "only you" + usual + ": S", "sto_plain": "  do: Say only you"} {
-			i := slices.IndexFunc(rows, func(row string) bool { return strings.Contains(row, id) })
+		for id, want := range map[string]string{"sto_do ": "  do, " + magenta + "only you" + usual + ": S", "sto_decide ": "  decide, " + magenta + "only you" + usual + ": S",
+			"un_do ": "  do, waits for the orchestrator: S", "un_decide ": "  decide, waits for the orchestrator: ", "sto_plain ": "  Say only you"} {
+			i := slices.IndexFunc(unlinked(rows), func(row string) bool { return strings.Contains(row, id) })
 			marks := strings.Count(want, magenta)
 			if i < 0 || !strings.Contains(rows[i], want) || strings.Count(rows[i], magenta) != marks || strings.Count(rows[i], usual) != marks || !strings.HasSuffix(rows[i], "  5m") || cells(unlinked(rows)[i]) != width {
 				t.Errorf("%s at %d columns does not say %q:\n%s", id, width, want, text)

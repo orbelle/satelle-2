@@ -102,6 +102,10 @@ type Action struct {
 	Step  string
 	Since time.Time
 	engine.Call
+
+	Unmarked bool   `json:",omitempty"`
+	Mark     string `json:",omitempty"`
+	Review   string `json:",omitempty"`
 }
 
 type Load struct {
@@ -229,7 +233,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 			if c := it.Call; c != nil && c.For != engine.ForReview {
 				listed[id] = true
-				a := Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call}
+				a := Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark}
+				if a.Unmarked && c.Review.Verdict != "" {
+					a.Review = fmt.Sprintf("%s: %s", c.Review.Verdict, c.Review.Reason)
+				}
 				if c.For == engine.ForPerson {
 					s.Actions = append(s.Actions, a)
 				} else {
@@ -245,6 +252,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.open(it, it.Open[k])
 			}
 		}
+		slices.SortStableFunc(s.Actions, func(a, b Action) int { return min(1, len(b.Mark)) - min(1, len(a.Mark)) })
 		for _, a := range due {
 			if it := state.Items[a.Item]; it != nil && it.AwaitsAgent(a) {
 				limited[pieceOf(a)] = true

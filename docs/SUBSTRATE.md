@@ -48,6 +48,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
+| `actions.first` | `"orchestrator"`: each new action is for the orchestrator first. Without it an action goes to the operator. Nothing else can be set. See "Actions for the orchestrator first". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `actions.do.agent` | The agent that reviews an action of the kind `do` before the operator sees it. Without the table `actions.do` such an action goes to the operator without a review. See "A review of an action". A program from before the table `actions` cannot read the file: set it only when every machine runs a release that knows it. |
 | `actions.do.skill` | The skill that the agent reviews it by. |
 | `actions.do.refusals` | How often a step may be refused in one stay before its action waits for the orchestrator, at least 1. |
@@ -1101,7 +1102,7 @@ action. The orchestrator adds one to an open item with a file of the same keys: 
 | `kind` | `do` for something to be done, `decide` for a choice. |
 | `title` | One line that names it. |
 | `reason` | Why no agent can do it. |
-| `only` | For both kinds, and may be left out: one line that says what only the operator has for it. An empty one is refused. |
+| `only` | For both kinds, and may be left out: one line that proposes what only the operator has for it. An empty one counts as none. |
 | `steps` | For `do`: what is to be done, one text for each step. At least one. |
 | `links` | For `do`, and may be left out: addresses, such as the one of a pull request. |
 | `command` | The same: what the operator copies and runs. |
@@ -1132,10 +1133,10 @@ title = "In a bucket"
 follows = "Cheaper, and one more account to look after."
 ```
 
-Set `only` when nobody but the operator, no agent and no other program, can deal with the action, because it needs
-something that only they have, such as an account, a signature or a payment. Leave it out when the action is only
-easier for a person. The action is then marked `only you` wherever `satelle` shows it. It changes nothing about who may
-answer.
+`only` proposes what only the operator has for the action, such as an account, a signature or a payment. Leave it out
+when the action is only easier for a person. It is a proposal and no mark, whoever writes it: `satelle status` and
+`satelle log` show it as `proposed as what only you have`, and it changes nothing about who may answer. The mark
+`only you` is set as "Actions for the orchestrator first" says.
 
 ```toml
 kind = "do"
@@ -1195,6 +1196,32 @@ refusals = 2
   `agent_wait` of the step. When it runs out, the review could not be done.
 - The review is shown and recorded as the gate `@action`. No gate of a factory can have that name.
 
+### Actions for the orchestrator first
+
+A factory can have the orchestrator look at each new action before it is left to the operator:
+
+```toml
+[actions]
+first = "orchestrator"
+```
+
+- The review of the action, where the factory has one, comes before that. An action that it passed is then for the
+  orchestrator, and so is one that it did not let through and that does not go back to its step.
+- The orchestrator does one of two things. It answers the action, with the same answers as the operator has and with its
+  reason. Or it passes the action on, and says in one line what only the operator has for it.
+- That line is the mark `only you`. It stays for good: from then on only a person under `people` in `satelle.toml`
+  answers, and an answer of the orchestrator or of an agent is refused. Nobody but the orchestrator or a person sets it.
+- An action that the orchestrator added with `satelle ask` it can only pass on.
+- While an action has no mark, a person can answer it or pass it on too. The first answer holds.
+- An agent is offered the key `only` for its action only with this setting. What it says there is a proposal.
+- An action without the mark does not count for `at_once`. One that is passed on does, and waits for room as any other.
+- The setting that is applied when an action is asked for holds for that action, for every item. A later change leaves
+  the open ones as they are.
+- After an answer of the orchestrator, an agent has the fact `answered by: the orchestrator, NAME` beside the answer. The
+  variables of a script are the same as after one of the operator.
+
+The commands are in "Actions for the operator" in [Running a factory](RUN.md).
+
 ### How many actions are open at once
 
 A factory can limit how many actions are before the operator at once:
@@ -1205,7 +1232,8 @@ at_once = 3
 ```
 
 - Actions of both kinds and of every item count together, also those of a trial and of an item on hold. One that is
-  still reviewed, or that its review left to the orchestrator, does not count.
+  still reviewed, that its review left to the orchestrator, or that waits for the orchestrator without the mark
+  `only you`, does not count.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,
   and one that `satelle action pass` let through. The operator does not see it and cannot answer it. Its item takes no
   place on a machine. `satelle status` lists it under Stopped, with the reason that the limit is reached.

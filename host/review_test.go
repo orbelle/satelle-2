@@ -6,11 +6,12 @@ import (
 	"testing"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 var conductor = engine.Actor{Name: ann.Name, Kind: ann.Kind, Roles: []string{engine.Orchestrator}}
 
-const judgedDo = "items = 2\n[people]\nann = []\n[actions]\ndealt = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 2\n"
+const judgedDo = "items = 2\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 2\n"
 
 func (w *trial) nextOf(id string) engine.Action {
 	w.t.Helper()
@@ -57,12 +58,16 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 		w.story("sto_1", "child")
 		at := w.revision("sto_1")
 		must(t, w.Book.Revise("sto_1", at, satelle))
-		for _, before := range [][3]string{{"sto_2", "none", "neither"}, {"sto_3", "2", ""}, {"sto_4", "back", "what does it cost?"}} {
+		for _, before := range [][3]string{{"sto_2", "none", "neither"}, {"sto_3", "2", "it is cheap"}, {"sto_4", "back", "what does it cost?"}} {
 			w.story(before[0], "child")
 			id, err := w.Book.Ask(before[0], engine.Call{Kind: "decide", Title: "Which for " + before[0], Reason: "it costs money",
 				Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
 			must(t, err)
-			must(t, w.Reply(id, before[1], before[2], ann))
+			by := ann
+			if before[0] == "sto_3" {
+				by = engine.Actor{Name: "claude", Kind: ledger.KindAgent, Roles: conductor.Roles}
+			}
+			must(t, w.Reply(id, before[1], before[2], by))
 		}
 		w.reported("sto_1", engine.Report{Reason: "the plan needs a yes", Call: toDo})
 		review := w.nextOf("sto_1")
@@ -72,7 +77,7 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 		if dealt {
 			options := "\n  option 1: red: it is dear\n  option 2: blue: it is slow (recommended)\n  answer: "
 			want += "- action that the operator dealt with: title: Which for sto_4" + options + "back\n  note: what does it cost?\n" +
-				"- action that the operator dealt with: title: Which for sto_3" + options + "2: blue\n"
+				"- action that the orchestrator dealt with: title: Which for sto_3" + options + "2: blue\n  note: it is cheap\n"
 		}
 		if got := w.given(review); got != want+verdictInWords {
 			t.Errorf("the reviewer was told\n%s\nand not\n%s", got, want)

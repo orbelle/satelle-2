@@ -39,6 +39,7 @@ type Principle struct {
 }
 
 type Actions struct {
+	First  string `json:",omitempty"`
 	Dealt  int
 	AtOnce *int `toml:"at_once" json:",omitempty"`
 	Do     *ActionReview
@@ -60,6 +61,8 @@ func (a *Actions) of(kind string) *ActionReview {
 	}
 	return a.Decide
 }
+
+func (a *Actions) OrchestratorFirst() bool { return a != nil && a.First == ForOrchestrator }
 
 func (a *Actions) room(open int) bool {
 	return a == nil || a.AtOnce == nil || open < *a.AtOnce

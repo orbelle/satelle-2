@@ -385,6 +385,7 @@ type Result struct {
 	Attempt  int
 	Revision string
 	After    *Revision `json:",omitempty"`
+	First    bool      `json:",omitempty"`
 	Report
 }
 
@@ -582,8 +583,11 @@ func (f *folder) fold(e ledger.Event) error {
 		}
 		switch e.Operation {
 		case OpReleased:
-			it.lineUp(e.Sequence, at)
-			return nil
+			return with(e, func(v ruling) {
+				if open := it.lineUp(e.Sequence, at); v.Only != "" {
+					open.Mark = v.Only
+				}
+			})
 		case OpWithdrawn:
 			return with(e, func(v ruling) { it.refused(e, at, v.Reason) })
 		}

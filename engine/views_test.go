@@ -103,3 +103,31 @@ func TestEachOpenItemIsInOneView(t *testing.T) {
 		t.Errorf("the views hold\n%v\nand not\n%v", got, places)
 	}
 }
+
+func TestActionsThatOnlyTheOperatorCanAnswerComeFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allowing(firstly(startingAt(t, "code")), 2))
+	for i := range 6 {
+		id := fmt.Sprintf("sto_%d", i)
+		w.create(id, Created{Title: id})
+		w.asks(id, toDo())
+	}
+	for _, id := range []string{"sto_4", "sto_2", "sto_3"} {
+		w.must(w.book.Release(w.called(id).ID, "the account", orchestrator))
+	}
+	applied, state := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	got := map[string][]string{}
+	for _, v := range Views(applied, state, due, w.now(), nil) {
+		for _, e := range v.Entries {
+			if e.Call == nil {
+				t.Fatalf("%s lists %s without its action", v.Label, e.ID)
+			}
+			got[v.Kind] = append(got[v.Kind], e.ID+" "+e.Call.Mark)
+		}
+	}
+	if want := []string{"sto_2 the account", "sto_4 the account", "sto_0 ", "sto_1 ", "sto_5 "}; !slices.Equal(got[InActions], want) || !slices.Equal(got[InStopped], []string{"sto_3 the account"}) {
+		t.Errorf("the views hold %q", got)
+	}
+}

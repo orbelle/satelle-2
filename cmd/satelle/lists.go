@@ -16,7 +16,10 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const onlyYou = "only you"
+const (
+	onlyYou     = "only you"
+	unmarkedYet = "waits for the orchestrator"
+)
 
 type detail struct {
 	text   string
@@ -30,12 +33,17 @@ func plainly(texts ...string) (lines []detail) {
 	return lines
 }
 
-func kindOf(a engine.Call) string {
-	if a.Only == nil {
-		return a.Kind
+func kindOf(kind, mark string, unmarked bool) string {
+	switch {
+	case mark != "":
+		return kind + ", " + onlyYou
+	case unmarked:
+		return kind + ", " + unmarkedYet
 	}
-	return a.Kind + ", " + onlyYou
+	return kind
 }
+
+func proposed(only string) string { return "proposed as what " + onlyYou + " have: " + only }
 
 func (c call) coloured(text string, marked bool) string {
 	if !c.colours || !marked {
@@ -595,14 +603,24 @@ func moves(h engine.Held) (lines []string) {
 }
 
 func asked(a host.Action) []detail {
-	return append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
+	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
+	if a.Unmarked {
+		lines = append(lines, plainly(fmt.Sprintf("satelle action pass %d WHAT-ONLY-THE-OPERATOR-HAS", a.ID))...)
+	}
+	return lines
 }
 
 func textOf(a host.Action) []detail {
-	first := detail{fmt.Sprintf("action %d, %s: %s", a.ID, kindOf(a.Call), a.Title), a.Only != nil}
+	first := detail{fmt.Sprintf("action %d, %s: %s", a.ID, kindOf(a.Kind, a.Mark, a.Unmarked), a.Title), a.Mark != ""}
 	under := []string{a.Reason}
-	if a.Only != nil {
-		under = append(under, onlyYou+" have: "+*a.Only)
+	switch {
+	case a.Mark != "":
+		under = append(under, onlyYou+" have: "+a.Mark)
+	case a.Only != "":
+		under = append(under, proposed(a.Only))
+	}
+	if a.Review != "" {
+		under = append(under, "it was reviewed: "+a.Review)
 	}
 	for i, step := range a.Steps {
 		under = append(under, fmt.Sprintf("%d. %s", i+1, step))
@@ -896,7 +914,8 @@ func wordsOf(e entry, known []cloud.Host) words {
 		Brought                                                                     engine.Brought
 		Call                                                                        engine.Call
 		ID                                                                          uint64
-		Answer, Note                                                                string
+		Answer, Note, Kind, Only                                                    string
+		First                                                                       bool
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -921,25 +940,30 @@ func wordsOf(e entry, known []cloud.Host) words {
 	if e.Did == "tried" {
 		what = append(what, "commit", said.Set.Source)
 	}
+	marked := false
 	switch e.Did {
 	case "asked":
-		what = append(what, kindOf(said.Call), "by", said.Call.By+":", said.Call.Title)
+		what = append(what, kindOf(said.Call.Kind, "", said.First), "by", said.Call.By+":", said.Call.Title)
 		said.Reason = said.Call.Reason
-		if said.Call.Only != nil {
-			said.Reason += "; " + onlyYou + " have: " + *said.Call.Only
+		if said.Call.Only != "" {
+			said.Reason += "; " + proposed(said.Call.Only)
 		}
 	case "replied":
 		what = append(what, fmt.Sprint(said.ID), said.Answer)
 		said.Reason = said.Note
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
+		if marked = said.Only != ""; marked {
+			what = append(what, kindOf(said.Kind, said.Only, false))
+			said.Reason = onlyYou + " have: " + said.Only
+		}
 	}
 	item := e.Item
 	if e.Did == "applied" {
 		item = ""
 		what = append(what, "commit", said.Set.Source+",", said.Brought.String())
 	}
-	return words{at, item, strings.Join(what, " "), said.Reason, said.Call.Only != nil, cmp.Or(said.Gate, e.Step), said.To, said.Verdict}
+	return words{at, item, strings.Join(what, " "), said.Reason, marked, cmp.Or(said.Gate, e.Step), said.To, said.Verdict}
 }
 
 func (w words) happened(e entry) string {

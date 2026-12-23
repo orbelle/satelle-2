@@ -49,12 +49,16 @@ var usage = `satelle COMMAND
                                     the place of the last one, and the stories that are not named come last
   answer ID GATE yes|no REASON      answer what a person is asked
   ask ITEM FILE                     ask the operator for the action in a TOML file, for an open item that has none; it
-                                    prints the ID of the action, and the item waits at its step
+                                    prints the ID of the action, and the item waits at its step; the key only
+                                    in the file proposes what only the operator has for it
   reply ACTION done|cannot|NUMBER|none|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
-                                    NUMBER is the option of a decide, none refuses them all, and back asks a question
+                                    NUMBER is the option of a decide, none refuses them all, and back asks a question;
+                                    where actions are for the orchestrator first, it answers too, with its reason in
+                                    NOTE, until the action is marked only you
   action pass ID REASON             for the orchestrator: let an action that was reviewed and did not pass through to
-                                    the operator
+                                    the operator; where actions are for the orchestrator first, REASON is one line that
+                                    says what only the operator has for it, and marks it only you for good
   action withdraw ID REASON         for the orchestrator: end such an action; its step runs again with the reason
   seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items

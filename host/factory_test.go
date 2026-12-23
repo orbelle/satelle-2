@@ -89,6 +89,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
 		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
 		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = -1"},
+		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"owner\""},
 		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = 0"},
 		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = -1"},
 	} {
@@ -104,7 +105,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 	w := newTrial(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = 3\nat_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2")
+	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"orchestrator\"\ndealt = 3\nat_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2")
 	if _, err := Check(w.Root); err != nil {
 		t.Fatalf("sound settings are refused: %v", err)
 	}

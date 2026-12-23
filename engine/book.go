@@ -589,6 +589,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 			}
 			r.Call, r.Back, r.Along, r.Branch, r.Verdict = call, nil, nil, nil, ""
 			if err := call.fault(); err == nil {
+				r.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
 				return entry{OpAsked, it.ID, it.Step, r}, nil
 			} else {
 				r.Call, r.Verdict, r.Reason = nil, Failed, err.Error()

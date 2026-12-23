@@ -83,7 +83,7 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	w := newTrial(t)
 	const action = "kind = \"do\"\ntitle = \"use s3cret-value-1234\"\nreason = \"s3cret-value-1234\"\nsteps = [\"s3cret-value-1234\"]\nlinks = [\"s3cret-value-1234\"]\ncommand = \"s3cret-value-1234\"\nvalue = \"s3cret-value-1234\"\n"
 	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; printf 's3cret-value-1234\\ns3cret-value-1234' > \"$SATELLE_WORDING\"; exit 0")
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []\n[actions]\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1")
+	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1")
 	git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 	w.apply()
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
@@ -94,6 +94,7 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	by.Roles = []string{engine.Orchestrator}
 	id, err := w.Ask("sto_1", file, by)
 	must(t, err)
+	must(t, w.ReleaseAction(id, "the key s3cret-value-1234", by))
 	must(t, w.Reply(id, engine.ReplyDone, "it is s3cret-value-1234", by))
 	source, err := w.source()
 	must(t, err)
@@ -114,13 +115,12 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 			t.Errorf("%s holds %s", what, text)
 		}
 	}
-	if !strings.Contains(kept, "it is [hidden]") {
-		t.Errorf("the note is not in the ledger: %s", kept)
+	if !strings.Contains(kept, "it is [hidden]") || !strings.Contains(kept, "the key [hidden]") {
+		t.Errorf("the note or the line is not in the ledger: %s", kept)
 	}
-	only := "s3cret-value-1234"
-	agent := engine.Report{Call: &engine.Call{Title: "s3cret-value-1234", Only: &only, Options: []engine.Option{{Title: "s3cret-value-1234", Follows: "s3cret-value-1234"}}}}
+	agent := engine.Report{Call: &engine.Call{Title: "s3cret-value-1234", Only: "s3cret-value-1234", Options: []engine.Option{{Title: "s3cret-value-1234", Follows: "s3cret-value-1234"}}}}
 	r = w.runner(func(context.Context, engine.Action) (engine.Report, error) { return agent, nil }).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Revision: w.revision("sto_1")})
-	if r.Call == nil || r.Call.Title != hidden || r.Call.Only == nil || *r.Call.Only != hidden || r.Call.Options[0] != (engine.Option{Title: hidden, Follows: hidden}) {
+	if r.Call == nil || r.Call.Title != hidden || r.Call.Only != hidden || r.Call.Options[0] != (engine.Option{Title: hidden, Follows: hidden}) {
 		t.Errorf("the action of an agent says %+v", r.Call)
 	}
 

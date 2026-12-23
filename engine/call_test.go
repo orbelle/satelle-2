@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -51,8 +52,7 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 		do + "steps = [\"a\"]\n":                                    "",
 		do + only + "steps = [\"a\"]\n":                             "",
 		decide + only + redOne + best + redOne:                      "",
-		do + "only = \"\"\nsteps = [\"a\"]\n":                       "what only the operator has for it is empty: say it, or leave out only",
-		decide + "only = \" \"\n" + redOne + best + redOne:          "what only the operator has for it is empty: say it, or leave out only",
+		do + "only = \" \"\nsteps = [\"a\"]\n":                      "",
 		do + "only = \"the account\\nand more\"\nsteps = [\"a\"]\n": "what only the operator has for it is one line",
 		do + "steps = [\"a\", \"b\"]\nlinks = [\"https://example.com\"]\ncommand = \"\"\"\nmake\nmake install\"\"\"\nvalue = \"the account\"\n": "",
 		decide + redOne + best + redOne:                            "",
@@ -91,13 +91,6 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 		if _, err := CallOf([]byte(text)); (err == nil) != fits {
 			t.Errorf("%s: %v", text, err)
 		}
-	}
-	call, err := CallOf([]byte(`{"kind":"do","title":"t","reason":"r","steps":["a"],"only":""}`))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := call.fault(); err == nil || !strings.Contains(err.Error(), "what only the operator has for it is empty") {
-		t.Errorf("an empty line in JSON: %v", err)
 	}
 }
 
@@ -295,16 +288,6 @@ func TestAnItemThatWaitsForTheOperatorHoldsNobodyUp(t *testing.T) {
 
 func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	t.Parallel()
-	account := "the account at the bank"
-	for name, only := range map[string]*string{"an action": nil, "one that only the operator can deal with": &account} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			whoMayAskAndReply(t, only)
-		})
-	}
-}
-
-func whoMayAskAndReply(t *testing.T, only *string) {
 	w := newWorld(t, manned(startingAt(t, "code")))
 	w.create("sto_1", Created{})
 	w.create("sto_2", Created{})
@@ -312,8 +295,8 @@ func whoMayAskAndReply(t *testing.T, only *string) {
 	w.refused(ask("sto_1", toDo(), Actor{Name: "agent", Kind: ledger.KindAgent}), "agent is neither")
 	w.refused(ask("sto_9", toDo(), keeper), "there is no item sto_9")
 	w.refused(ask("sto_1", &Call{Kind: "do", Title: "t", Reason: "r"}, keeper), "a do has steps")
-	value, choice := toDo(), toDecide()
-	value.Value, value.Only, choice.Only = "the account", only, only
+	value := toDo()
+	value.Value = "the account"
 	id, err := w.book.Ask("sto_1", *value, orchestrator)
 	w.must(err)
 	if open := w.called("sto_1"); open.ID != id || open.By != orchestrator.Name {
@@ -333,7 +316,7 @@ func whoMayAskAndReply(t *testing.T, only *string) {
 	w.refused(w.book.Reply(id, "back", "", owner), "with a note")
 	w.must(w.book.Reply(id, "done", "7731", owner))
 	w.refused(w.book.Reply(id, "done", "7731", owner), "there is no open action")
-	w.asks("sto_2", choice)
+	w.asks("sto_2", toDecide())
 	for _, answer := range []string{"done", "0", "3", "cannot"} {
 		w.refused(w.book.Reply(w.called("sto_2").ID, answer, "it", owner), "the answers are 1, 2, none, back")
 	}
@@ -460,4 +443,132 @@ func TestAnotherLimitClosesNoOpenActionAndOpensWhatHasRoom(t *testing.T) {
 	_, err = w.book.Apply(manned(startingAt(t, "code")), owner)
 	w.must(err)
 	w.opened("sto_3", "sto_4", "sto_5")
+}
+
+func firstly(set *Set) *Set {
+	if set.Actions == nil {
+		set.Actions = &Actions{}
+	}
+	set.Actions.First = ForOrchestrator
+	return manned(set)
+}
+
+func (w *world) unmarked(id string) uint64 {
+	w.t.Helper()
+	open := w.called(id)
+	if !open.Unmarked() || open.awaits() != "waits for the orchestrator, action "+strconv.FormatUint(open.ID, 10)+": "+open.Title {
+		w.t.Fatalf("%s %s, with the mark %q\n%s", id, open.awaits(), open.Mark, w.history(id))
+	}
+	w.isFor(id, ForPerson)
+	return open.ID
+}
+
+func TestTheOrchestratorAnswersAnActionOrPassesItOnForGood(t *testing.T) {
+	t.Parallel()
+	const account = "the account at the bank"
+	for answer, call := range map[string]*Call{"done": toDo(), "cannot": toDo(), "back": toDo(), "2": toDecide(), "none": toDecide()} {
+		t.Run(answer, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, firstly(startingAt(t, "code")))
+			w.create("sto_1", Created{})
+			call.Only = " " + account
+			w.reports["coder"] = []Report{{Call: call}}
+			w.settle()
+			id := w.unmarked("sto_1")
+			if open := w.called("sto_1"); open.Only != account {
+				t.Errorf("the proposal is kept as %q", open.Only)
+			}
+			w.refused(w.book.Reply(id, answer, " ", orchestrator), "with")
+			w.refused(w.book.Reply(id, "maybe", "I know", orchestrator), "the answers are")
+			w.must(w.book.Reply(id, answer, "I know", orchestrator))
+			if r := w.item("sto_1").Replied; r == nil || r.Answer != answer || r.Note != "I know" || r.By != orchestrator.Name || !r.Orchestrator {
+				t.Errorf("the step is given %+v", r)
+			}
+			w.until("sto_1", "done")
+		})
+	}
+
+	w := newWorld(t, allowing(firstly(startingAt(t, "code")), 1))
+	agent := Actor{Name: "agent", Kind: ledger.KindAgent}
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.create(id, Created{})
+		w.reports["coder"] = []Report{{Call: toDo()}}
+		w.settle()
+		action := w.unmarked(id)
+		w.refused(w.book.Reply(action, "done", "I know", agent), "is answered by the operator")
+		w.refused(w.book.Release(action, account, agent), "agent is neither")
+		w.refused(w.book.Release(action, " ", orchestrator), "say in one line what only the operator has for it")
+		w.refused(w.book.Release(action, "the account\nand more", orchestrator), "is one line")
+		w.refused(w.book.Withdraw(action, "do it yourself", orchestrator), "it is answered or passed on")
+		w.unmarked(id)
+	}
+	first, second := w.called("sto_1").ID, w.called("sto_2").ID
+	w.must(w.book.Release(first, account, orchestrator))
+	w.must(w.book.Release(second, "the key", keeper))
+	w.pause("sto_1")
+	for range 2 {
+		for action, has := range map[uint64]string{first: account, second: "the key"} {
+			want := "is only for the operator: only a person of this factory answers it, who has " + has
+			w.refused(w.book.Reply(action, "done", "I know", orchestrator), want)
+			w.refused(w.book.Withdraw(action, "do it yourself", orchestrator), want)
+			w.refused(w.book.Reply(action, "done", "I know", agent), "is answered by the operator")
+			if err := w.book.Release(action, "nothing", orchestrator); err == nil {
+				t.Errorf("action %d is marked again", action)
+			}
+		}
+		w.must(w.book.Restart())
+	}
+	w.refused(w.book.Reply(second, "done", "", owner), NoRoom)
+	w.must(w.book.Reply(first, "done", "", owner))
+	if open := w.called("sto_2"); open.For != ForPerson || open.Mark != "the key" {
+		t.Errorf("the one that waited for room is %+v", open)
+	}
+	w.must(w.book.Reply(second, "done", "", owner))
+	if r := w.item("sto_2").Replied; r == nil || r.Orchestrator {
+		t.Errorf("an answer of the owner is %+v", r)
+	}
+}
+
+func TestTheFirstAnswerHoldsAndTheOtherIsToldWhoWasFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, firstly(startingAt(t, "code")))
+	for id, by := range map[string][2]Actor{"sto_1": {owner, orchestrator}, "sto_2": {orchestrator, owner}} {
+		w.create(id, Created{})
+		w.reports["coder"] = []Report{{Call: toDecide()}}
+		w.settle()
+		action := w.unmarked(id)
+		w.must(w.book.Reply(action, "2", "it is slow", by[0]))
+		said := by[0].Name + " answered it first, with 2: the blue one"
+		w.refused(w.book.Reply(action, "1", "it is dear", by[1]), said)
+		w.until(id, "done")
+		w.refused(w.book.Reply(action, "1", "it is dear", by[1]), said)
+		w.refused(w.book.Release(action, "the account", orchestrator), said)
+		if n := strings.Count(w.history(id), OpReplied); n != 1 {
+			t.Errorf("%d answers of %s are in the ledger", n, id)
+		}
+	}
+}
+
+func TestTheOrchestratorCanOnlyPassOnWhatItAskedForItself(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, firstly(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	w.reports["coder"] = []Report{{Call: toDo()}}
+	w.settle()
+	namesake := Actor{Name: w.called("sto_1").By, Kind: ledger.KindAgent, Roles: []string{Orchestrator}}
+	w.must(w.book.Reply(w.unmarked("sto_1"), "done", "I know", namesake))
+
+	other := Actor{Name: "another program", Kind: ledger.KindAgent, Roles: []string{Orchestrator}}
+	for id, by := range map[string]Actor{"sto_2": orchestrator, "sto_3": keeper} {
+		w.create(id, Created{})
+		_, err := w.book.Ask(id, *toDo(), by)
+		w.must(err)
+	}
+	own := w.unmarked("sto_2")
+	for _, by := range []Actor{orchestrator, other} {
+		w.refused(w.book.Reply(own, "done", "I know", by), "can only pass it on")
+	}
+	w.must(w.book.Release(own, "the account", orchestrator))
+	w.must(w.book.Reply(own, "done", "", owner))
+	w.must(w.book.Reply(w.unmarked("sto_3"), "done", "I know", orchestrator))
 }

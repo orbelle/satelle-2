@@ -461,6 +461,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 	}
 	var lines [][]line
 	var id, step, who, ago int
+	room := least
 	for _, l := range lists {
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
@@ -472,6 +473,11 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 				n.age.text = age(now.Sub(e.Since))
 			}
 			id, step, who, ago = max(id, cells(plain(n.id.text))), max(step, cells(plain(n.step.text))), max(who, cells(plain(n.who.text))), max(ago, cells(n.age.text))
+			begins := 1
+			for _, c := range n.title[:len(n.title)-1] {
+				begins += cells(c.text)
+			}
+			room = max(room, min(begins, width/2))
 			of = append(of, n)
 		}
 		lines = append(lines, of)
@@ -485,7 +491,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		}
 		return left - 2
 	}
-	for title() < least {
+	for title() < room {
 		widest := &step
 		if who > step {
 			widest = &who
@@ -532,14 +538,14 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 }
 
 func titleOf(e engine.Entry) []cell {
-	title := cmp.Or(e.Title, e.What)
+	title := cell{text: cmp.Or(e.Title, e.What)}
 	switch {
 	case e.Call == nil:
-		return []cell{{text: title}}
-	case e.Call.Only == nil:
-		return []cell{{text: e.Call.Kind + ": " + title}}
+		return []cell{title}
+	case e.Call.Mark == "":
+		return []cell{{text: kindOf(e.Call.Kind, "", e.Call.Unmarked()) + ": "}, title}
 	}
-	return []cell{{text: e.Call.Kind + ", "}, {text: onlyYou, colour: magenta}, {text: ": " + title}}
+	return []cell{{text: e.Call.Kind + ", "}, {text: onlyYou, colour: magenta}, {text: ": "}, title}
 }
 
 func schedulesOf(schedules []engine.Scheduled, now time.Time, width int) (rows []string) {
