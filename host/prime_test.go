@@ -25,6 +25,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -103,12 +104,7 @@ func (m *member) serve() {
 
 func (m *member) until(what string, done func() bool) {
 	m.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(20 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	m.t.Fatalf("it never came to this: %s\n%s", what, m.said.String())
+	testutil.Until(m.t, 20*time.Millisecond, what, done, m.said.String)
 }
 
 func (m *member) says(what string) {

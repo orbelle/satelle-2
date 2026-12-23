@@ -17,9 +17,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const patience = 40 * time.Second
+const patience = testutil.Patience
 
 var program string
 
@@ -33,7 +34,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		os.Exit(1)
 	}
-	code := m.Run()
+	code := testutil.Main(m)
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
@@ -258,12 +259,7 @@ func (w *world) stop() {
 
 func (w *world) until(what string, done func() bool) {
 	w.t.Helper()
-	for end := time.Now().Add(patience); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	w.t.Fatalf("it never came to this: %s", what)
+	testutil.Until(w.t, 100*time.Millisecond, what, done, nil)
 }
 
 func (w *world) items() map[string]row {

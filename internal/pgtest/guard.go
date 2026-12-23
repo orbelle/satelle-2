@@ -5,9 +5,13 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const guard = `
@@ -20,8 +24,12 @@ cat
 docker rm -f -v "$name"
 `
 
-func Run(ctx context.Context, name string, args ...string) (id string, remove func(), err error) {
+func Run(ctx context.Context, env []string, name string, args ...string) (id string, remove func(), err error) {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", guard, "guard", name}, args...)...)
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = slices.DeleteFunc(slices.Clone(env), func(e string) bool { return strings.HasPrefix(e, testutil.ReapEnv+"=") })
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

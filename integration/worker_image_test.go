@@ -23,12 +23,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -67,6 +70,15 @@ func dockerCommand(args ...string) *exec.Cmd {
 		}
 	}
 	return cmd
+}
+
+func detached(t *testing.T, named []string, args ...string) (id string, remove func()) {
+	t.Helper()
+	id, remove, err := pgtest.Run(t.Context(), append(dockerCommand().Env, named...), "satelle-worker-test-"+strings.ToLower(rand.Text()), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return id, remove
 }
 
 func docker(t *testing.T, args ...string) (string, error) {
@@ -274,27 +286,24 @@ func (y *yard) connect(addresses ...string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	y.relay = dockerOK(t, "run", "--detach", "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", y.image, "/sockets")
-	t.Cleanup(func() { docker(t, "rm", "--force", "--volumes", y.relay) })
+	id, remove := detached(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", y.image, "/sockets")
+	y.relay = id
+	t.Cleanup(remove)
 }
 
 func (y *yard) begin(named ...string) *container {
 	t := y.t
 	t.Helper()
-	run := dockerCommand("run", "--detach", "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
+	env := append([]string{"SATELLE_SERVER=" + y.server, "SATELLE_FACTORY_URL=" + y.from, "SATELLE_AGENT_SIGNIN_KEY=" + y.key, "SATELLE_GIT_TOKEN=" + gitToken,
+		"CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, named...)
+	id, remove := detached(t, env, "--network", "container:"+y.relay, "--volume", y.ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 		"--env", "SATELLE_SERVER", "--env", "SATELLE_FACTORY_URL", "--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", y.image)
-	run.Env = append(append(run.Env, "SATELLE_SERVER="+y.server, "SATELLE_FACTORY_URL="+y.from, "SATELLE_AGENT_SIGNIN_KEY="+y.key, "SATELLE_GIT_TOKEN="+gitToken,
-		"CODER_KEY="+coderKey, "READER_KEY="+readerKey), named...)
-	out, err := run.Output()
-	if err != nil {
-		t.Fatalf("docker run: %v", err)
-	}
-	c := &container{y, strings.TrimSpace(string(out))}
+	c := &container{y, id}
 	t.Cleanup(func() {
 		if t.Failed() {
 			t.Logf("the container says:\n%s", c.logs())
 		}
-		docker(t, "rm", "--force", "--volumes", c.id)
+		remove()
 	})
 	return c
 }
@@ -342,12 +351,7 @@ func (y *yard) raise(category string) (id string) {
 
 func (y *yard) comes(what string, done func() bool) {
 	y.t.Helper()
-	for end := time.Now().Add(90 * time.Second); time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	y.t.Fatalf("it never came to this: %s\n%s", what, y.page())
+	testutil.Until(y.t, 200*time.Millisecond, what, done, y.page)
 }
 
 func (y *yard) page() string {
@@ -631,5 +635,28 @@ func TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps(t *testing.T) {
 		if given := strings.Contains(string(out), "password=the-token\n"); given != c.given || given != (err == nil) {
 			t.Errorf("AC5: for the factory %s, %s://%s is given the token: %t (%v)\n%s", c.factory, c.protocol, c.host, given, err, out)
 		}
+	}
+}
+
+func TestARunThatIsToBeKilled(t *testing.T) {
+	if !testutil.ToBeKilled() {
+		return
+	}
+	id, _ := detached(t, nil, pgtest.Image, "sleep", "300")
+	testutil.Started(t, id)
+}
+
+func TestAC5AContainerOfAKilledRunIsRemoved(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			run := toolchainCommand(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
+			run.Env = append(dockerCommand().Env, "TMPDIR="+t.TempDir())
+			id := testutil.Killed(t, run, sig)
+			t.Cleanup(func() { docker(t, "rm", "--force", "--volumes", id) })
+			there := func() string { return dockerOK(t, "ps", "--all", "--quiet", "--no-trunc", "--filter", "id="+id) }
+			testutil.Until(t, 200*time.Millisecond, "AC5: the container "+id+" is removed with its run", func() bool { return there() == "" }, nil)
+		})
 	}
 }

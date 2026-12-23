@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const (
@@ -520,7 +521,7 @@ func TestAC1AResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 		w.Factory.carry(t.Context(), cloud.Lease{ID: id + 1, Event: uint64(id) + 1}, engine.Action{Item: "sto_none", Visit: 1, Attempt: int(id) + 1, Kind: engine.KindCommand})
 	}
 	s.mu.Unlock()
-	for done, end := 0, time.Now().Add(patience); done != tasks; {
+	for done, end := 0, time.Now().Add(testutil.Patience); done != tasks; {
 		s.mu.Lock()
 		done = 0
 		for id, one := range s.tasks {
