@@ -2,7 +2,8 @@
      an assets.Layout: {{template "head" .Layout}} opens the document,
      {{template "header" .Layout}} and {{template "footer" .Layout}} frame the
      page's <main>. Every file is same-origin, under /static/ at its hashed
-     path; nothing is inline but the mark's SVG, and nothing needs script. */}}
+     path; nothing is inline but the mark's SVG, and nothing needs script.
+     A page with an Again loads itself again where no script runs. */}}
 {{define "head"}}<!doctype html>
 <html lang="en">
 <head>
@@ -16,7 +17,8 @@
 <link rel="stylesheet" href="{{asset "css/footer.css"}}">
 <link rel="stylesheet" href="{{asset "css/dash.css"}}">
 {{range .Styles}}<link rel="stylesheet" href="{{asset .}}">
-{{end}}<script src="{{asset "js/site.js"}}"></script>
+{{end}}<script src="{{asset "js/site.js"}}"></script>{{with .Again}}
+<noscript><meta http-equiv="refresh" content="{{.}}"></noscript>{{end}}
 </head>{{end}}
 
 {{define "header"}}<header class="site-header"><div class="site-header-inner">

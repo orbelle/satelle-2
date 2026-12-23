@@ -106,7 +106,7 @@ func TestAC5AClientIsToldWhatBecameOfItsAct(t *testing.T) {
 	is("an answer", w.ask(yes), "waits for the person", "Give them the address under page")
 	w.shows("/f/fac_1/stories/sto_1", "Claude for ann proposes: answer yes waits for a person , since")
 	w.shows("/f/fac_1/needs", "Claude for ann proposes: answer yes waits for a person , since")
-	if rec := w.get("/f/fac_1/acts/" + idOf(4)); rec.Header().Get("Refresh") != "" {
+	if strings.Contains(w.page("/f/fac_1/acts/"+idOf(4)), "http-equiv") {
 		t.Error("AC4: the page that a person fills in loads itself again")
 	}
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))

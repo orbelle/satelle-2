@@ -8,6 +8,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -24,6 +25,7 @@ type source struct {
 	reader cloud.Reader
 	store  *store.Server
 	base   string
+	report *service.Report
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
@@ -42,6 +44,22 @@ func (o source) Events(ctx context.Context, factory string, after uint64, each f
 
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
+}
+
+func (o source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
+	account := sessionOf(ctx).ID
+	return func(ctx context.Context) (seen pages.Seen, err error) {
+		err = o.report.Task(ctx, "look", func(ctx context.Context) error {
+			head, err := o.reader.Head(ctx, account, factory)
+			if err != nil {
+				return err
+			}
+			seen.Head = head.Sequence
+			seen.Hosts, err = o.reader.Hosts(ctx, account, factory)
+			return err
+		})
+		return seen, err
+	}
 }
 
 func (o source) Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error) {
@@ -79,7 +97,7 @@ func (o source) mayChange(s *session, factory string, err error) error {
 }
 
 func (w *web) newPages() *pages.Pages {
-	return pages.New(source{w.reader, w.store, w.Base}, pages.Site{
+	return pages.New(source{w.reader, w.store, w.Base, w.Report}, pages.Site{
 		Base:   w.Base,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context())) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {

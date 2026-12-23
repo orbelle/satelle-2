@@ -1,0 +1,61 @@
+package web_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+)
+
+const (
+	changes = "/f/north/changes"
+	asking  = "GET /f/{factory}/changes"
+)
+
+func markOf(t *testing.T, c cost) string {
+	t.Helper()
+	var said struct{ Mark string }
+	if err := json.Unmarshal([]byte(c.body), &said); err != nil || c.status != http.StatusOK || said.Mark == "" {
+		t.Fatalf("AC3: an asking answers %d %q: %v", c.status, c.body, err)
+	}
+	return said.Mark
+}
+
+func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
+	t.Parallel()
+	c := newCounter(t)
+	l := &large{Stage: c.Stage, t: t, server: c.server, browser: c.browser}
+	const statements = "satelle_database_statements_total"
+	before := l.metric(statements, "none")
+	page := l.ask("/f/north/", routes["/f/north/"], "")
+	first := l.ask(changes, asking, "")
+	if first.statements != 1 || first.rows != 1 {
+		t.Errorf("AC3: an asking makes %d statements and reads %d rows, and not only the sign-in", first.statements, first.rows)
+	}
+	mark := markOf(t, first)
+	if !strings.Contains(page.body, `data-mark="`+mark+`"`) {
+		t.Errorf("AC3: the page does not have the mark %s of an asking", mark)
+	}
+	c.factory.story("sto_2", "Sonnet of dust")
+	c.factory.send()
+	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
+		if markOf(t, l.fetch(changes, "")) != mark {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("AC3: an event is never seen")
+		}
+	}
+	if l.metric(statements, "look") == 0 || l.metric(statements, "none") != before {
+		t.Errorf("AC3: the metrics do not count what the server looks at by itself:\n%s", l.metrics())
+	}
+	if got := l.fetch("/f/absent/changes", ""); got.status != http.StatusNotFound {
+		t.Errorf("AC3: a factory of nobody answers %d", got.status)
+	}
+	if out := browsertest.New(t, nil).Open(c.server + changes); out.Status != http.StatusSeeOther {
+		t.Errorf("AC3: one who is not signed in gets %d", out.Status)
+	}
+}

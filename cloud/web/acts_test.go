@@ -72,7 +72,7 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 	page, action := c.story()
 	sent := c.browser.Submit(page, action, url.Values{"reason": {"no more"}})
 	waits := c.browser.Follow(sent)
-	if sent.Status != http.StatusSeeOther || waits.URL.Path != action || waits.Header.Get("Refresh") == "" ||
+	if sent.Status != http.StatusSeeOther || waits.URL.Path != action || !strings.Contains(waits.Body, `<noscript><meta http-equiv="refresh" content="2"></noscript>`) || waits.Header.Get("Refresh") != "" ||
 		!regexp.MustCompile(`waits</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(waits.Body) {
 		t.Fatalf("AC5: %d, and then %s with %v:\n%s", sent.Status, waits.URL, waits.Header, waits.Body)
 	}
@@ -90,14 +90,14 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 		t.Fatal(err)
 	}
 	answer.Body.Close()
-	if answer.StatusCode != http.StatusNotModified || answer.Header.Get("Refresh") == "" {
+	if answer.StatusCode != http.StatusNotModified {
 		t.Errorf("AC5: the page that waits and has not changed answers %d with %v", answer.StatusCode, answer.Header)
 	}
 	if story, _ := c.story(); !strings.Contains(story.Body, "No machine of the factory answers now") {
 		t.Errorf("AC5: the story does not say that the act waits:\n%s", story.Body)
 	}
 	back := c.browser.Follow(c.browser.Submit(waits, action+"/back", nil))
-	if !strings.Contains(back.Body, "It was taken back.") || strings.Contains(back.Body, "Take it back") || back.Header.Get("Refresh") != "" {
+	if !strings.Contains(back.Body, "It was taken back.") || strings.Contains(back.Body, "Take it back") || strings.Contains(back.Body, "http-equiv") {
 		t.Errorf("AC5: after it was taken back:\n%s", back.Body)
 	}
 }

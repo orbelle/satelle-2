@@ -59,6 +59,7 @@ type cell struct {
 	Now   []line
 	Ago   time.Time
 	Age   string
+	Seen  int64
 }
 
 type field struct {
@@ -66,6 +67,7 @@ type field struct {
 	Text  string
 	At    time.Time
 	Age   string
+	Seen  int64
 	List  []point
 	part
 }
@@ -335,7 +337,9 @@ func (p page) Machines() table {
 		if n := h.Places(); n != 0 {
 			places = fmt.Sprint(n)
 		}
-		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, p.age(h.Seen))
+		last := p.age(h.Seen)
+		last.Seen = h.ID
+		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, last)
 		if r.Open {
 			r.Fields = p.machine(h)
 		}
@@ -391,7 +395,7 @@ func (p page) machine(h machine) []field {
 	if h.HandedBack {
 		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
-	return append(fields, field{Label: "Last seen", At: h.Seen})
+	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
 }
 
 func (p page) Agents() table {

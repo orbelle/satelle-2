@@ -30,6 +30,14 @@ on GitHub.
   `satelle_database_rows_total` of the metrics give the time and the rows of
   each page, by its route. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
   Each program run with no arguments lists its settings.
+- An open page of a factory asks `GET /f/{factory}/changes` every 10 seconds
+  whether the ledger or the machines have changed, and fetches itself again only
+  then. A copy of `satelle-server` answers from memory: while somebody has a
+  factory open, it looks once every 5 seconds at the number of the last event and
+  at the machines, however many pages are open, and stops a minute after the last
+  one. An asking costs the database the check of the sign-in only. The metrics
+  count these looks as the route `look`. A hidden tab asks nothing, and while the
+  server does not answer the pauses grow to 5 minutes.
 - `satelle-server` also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome

@@ -496,6 +496,7 @@ type Naming struct {
 
 type Reader interface {
 	Factories(ctx context.Context, account int64) ([]Factory, error)
+	Head(ctx context.Context, account int64, factory string) (Head, error)
 	Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error)
 	Follow(ctx context.Context, account int64, factory string, after uint64, each func(ledger.Event) error) error
 	Hosts(ctx context.Context, account int64, factory string) ([]Host, error)
