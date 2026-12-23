@@ -188,6 +188,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Command == "" && len(s.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
 	}
+	if s.Prime && s.Agent == "" && s.Command == "" {
+		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
+	}
 	idle := s.End || s.Park
 	if s.End && s.Park || idle && (doers+count(s.Queue, s.Pass, s.Fail)+len(s.Gates)+len(s.Needs) != 0 || s.Hold != nil) {
 		c.faults.add("%s: it is an end or parked, so the rest of what it asks for would never run", at)
