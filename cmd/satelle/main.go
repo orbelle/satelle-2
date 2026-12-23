@@ -60,6 +60,11 @@ var usage = `satelle COMMAND
   remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
   remote off [REASON]               start no more of them, and stop each once it has no work
   remote on                         let Satelle start them again
+  schedule start NAME [--machine MACHINE]
+                                    start the task of a schedule now: on each machine that serves when it has one for
+                                    each machine, and with --machine only on that one
+  schedule hold NAME REASON         start no more tasks of that schedule; one that goes on is finished
+  schedule unhold NAME              let that schedule go on; what fell due meanwhile is left out
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]
@@ -177,7 +182,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "schedule") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -281,30 +286,33 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"apply":        {0, -1, call.apply},
-	"story new":    {1, 3, call.storyNew},
-	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 2, call.storyList},
-	"story show":   {1, 1, call.storyShow},
-	"move":         {2, -1, call.move},
-	"hold":         {2, -1, call.hold},
-	"unhold":       {1, -1, call.unhold},
-	"order":        {1, -1, call.order},
-	"answer":       {4, -1, call.answer},
-	"ask":          {2, 2, call.ask},
-	"reply":        {2, -1, call.reply},
-	"seen":         {1, 1, call.seen},
-	"start":        {1, 1, call.start},
-	"remote start": {1, 1, call.remoteStart},
-	"remote stop":  {1, -1, call.remoteStop},
-	"remote off":   {0, -1, call.remoteOff},
-	"remote on":    {0, 0, call.remoteOn},
-	"join":         {0, 2, call.join},
-	"hand-back":    {0, 0, call.handBack},
-	"serve":        {0, 0, call.serve},
-	"status":       {0, 0, call.status},
-	"log":          {0, 1, call.log},
-	"doctor":       {0, 0, nil},
+	"apply":           {0, -1, call.apply},
+	"story new":       {1, 3, call.storyNew},
+	"story revise":    {2, 2, call.storyRevise},
+	"story ls":        {0, 2, call.storyList},
+	"story show":      {1, 1, call.storyShow},
+	"move":            {2, -1, call.move},
+	"hold":            {2, -1, call.hold},
+	"unhold":          {1, -1, call.unhold},
+	"order":           {1, -1, call.order},
+	"answer":          {4, -1, call.answer},
+	"ask":             {2, 2, call.ask},
+	"reply":           {2, -1, call.reply},
+	"seen":            {1, 1, call.seen},
+	"start":           {1, 1, call.start},
+	"remote start":    {1, 1, call.remoteStart},
+	"remote stop":     {1, -1, call.remoteStop},
+	"remote off":      {0, -1, call.remoteOff},
+	"remote on":       {0, 0, call.remoteOn},
+	"schedule start":  {1, 3, call.scheduleStart},
+	"schedule hold":   {2, -1, call.scheduleHold},
+	"schedule unhold": {1, 1, call.scheduleUnhold},
+	"join":            {0, 2, call.join},
+	"hand-back":       {0, 0, call.handBack},
+	"serve":           {0, 0, call.serve},
+	"status":          {0, 0, call.status},
+	"log":             {0, 1, call.log},
+	"doctor":          {0, 0, nil},
 
 	installAutomode: {1, 1, call.installAutomode},
 }

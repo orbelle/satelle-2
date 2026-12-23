@@ -186,7 +186,7 @@ func (d decider) isUrgent(it *Item) bool {
 				break
 			}
 			v := d.view(d.state.Items[id])
-			if it := v.it; it.Queue == "" && it.Trial == nil && !it.Ended && it.Paused == nil && it.Call == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
+			if it := v.it; !it.IsTask() && it.Trial == nil && !it.Ended && it.Paused == nil && it.Call == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
 				d.known.urgent[id] = true
 			}
 		}
@@ -207,7 +207,7 @@ func (d decider) backlog(within Duration) *Backlog {
 	for _, id := range d.state.Order {
 		v := d.view(d.state.Items[id])
 		it := v.it
-		if it.Queue != "" {
+		if it.IsTask() {
 			continue
 		}
 		if it.finished() && d.now.Sub(it.Entered) < time.Duration(within) {
@@ -360,7 +360,7 @@ func WhatNext(applied Applied, state State, now time.Time) *Next {
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
 		it := v.it
-		if it.Ended || it.Queue != "" {
+		if it.Ended || it.IsTask() {
 			continue
 		}
 		if applied.waits(it) {

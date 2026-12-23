@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
@@ -325,8 +326,9 @@ func (m *machine) status() (s standing) {
 }
 
 type entry struct {
+	At                     time.Time
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To string }
+	Evidence               struct{ Gate, To, Schedule string }
 }
 
 type record []entry

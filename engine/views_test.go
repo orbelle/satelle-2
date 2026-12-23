@@ -13,7 +13,7 @@ func (y *yard) viewed() map[string][]string {
 	due, err := y.book.Due()
 	y.must(err)
 	all := map[string][]string{}
-	for _, v := range Views(applied, state, due, y.now()) {
+	for _, v := range Views(applied, state, due, y.now(), nil) {
 		for _, e := range v.Entries {
 			at := v.Kind + "/" + v.Name
 			all[at] = append(all[at], e.ID+e.Queue)

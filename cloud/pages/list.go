@@ -269,6 +269,9 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		viewQueues:  {Label: "Queues", Href: "?show=" + viewQueues, Count: len(queues)},
 	}
 	for _, it := range k.state.Items {
+		if it.Run.Nothing() {
+			continue
+		}
 		kind := kindOf(it)
 		if !it.Ended {
 			tabs[viewAll].Count++
@@ -299,12 +302,12 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		groups = append(groups, g)
 	}
 	for _, f := range k.views {
-		add(found{Label: f.Label, Href: k.to(f.at)}, f.entries)
+		add(found{Label: f.Label, Href: k.to(f.at)}, slices.DeleteFunc(slices.Clone(f.entries), func(e placed) bool { return e.it != nil && e.it.Ended }))
 	}
 	open := len(all)
 	var ended []placed
 	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; it.Ended {
+		if it := k.state.Items[id]; it.Ended && !it.Run.Nothing() {
 			ended = append(ended, placed{it: it, view: "Ended"})
 		}
 	}
@@ -334,7 +337,7 @@ type hit struct {
 }
 
 func kindOf(it *engine.Item) string {
-	if it.Queue != "" {
+	if it.IsTask() {
 		return viewTasks
 	}
 	return viewStories

@@ -58,20 +58,25 @@ const (
 	OpRefused   = "web.refused"
 	OpTakenBack = "web.taken-back"
 
-	ActMove   = "move"
-	ActAnswer = "answer"
-	ActStart  = "start"
-	ActNew    = "new"
-	ActChange = "change"
-	ActRemote = "remote"
-	Yes       = "yes"
-	No        = "no"
+	ActMove     = "move"
+	ActAnswer   = "answer"
+	ActStart    = "start"
+	ActNew      = "new"
+	ActChange   = "change"
+	ActRemote   = "remote"
+	ActSchedule = "schedule"
+	Yes         = "yes"
+	No          = "no"
 
 	RemoteStart = "start"
 	RemoteStop  = "stop"
 	RemoteOff   = "off"
 	RemoteOn    = "on"
 	Remotes     = "remotes"
+
+	ScheduleStart  = "start"
+	ScheduleHold   = "hold"
+	ScheduleUnhold = "unhold"
 )
 
 func Means(kind, host string) string {
@@ -500,6 +505,8 @@ func (a Act) Whole() bool {
 		return a.About != ""
 	case ActRemote:
 		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
+	case ActSchedule:
+		return a.About != "" && slices.Contains([]string{ScheduleStart, ScheduleHold, ScheduleUnhold}, a.To) && (a.To != ScheduleHold || a.Reason != "")
 	case ActNew:
 		return a.About == "" && a.For == 0 && a.Story != nil
 	case ActChange:

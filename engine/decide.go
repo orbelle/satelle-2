@@ -81,6 +81,8 @@ type Action struct {
 	Because     []string   `json:",omitempty"`
 	Look        *Looking   `json:",omitempty"`
 	Backlog     *Backlog   `json:",omitempty"`
+	Schedule    string     `json:",omitempty"`
+	Words       []string   `json:",omitempty"`
 	Passes      []string   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
@@ -142,11 +144,11 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return !v.it.Ended && v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && !v.it.IsTask() && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
 }
 
 func (v view) letIn() bool {
-	return v.flow.Place() != v.flow.Start && v.it.Queue == "" && !v.left() && !v.held()
+	return v.flow.Place() != v.flow.Start && !v.it.IsTask() && !v.left() && !v.held()
 }
 
 func (v view) rank() int {
@@ -204,6 +206,9 @@ func (v view) next() []Action {
 	}
 	if it.Task != "" {
 		return v.wait("carried by %s", it.Task)
+	}
+	if it.Work != nil && it.Work.Answer == FoundNothing {
+		return v.end(CauseNothing, it.Work.Reason)
 	}
 	began := it.Began
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
@@ -379,6 +384,12 @@ func (v view) do() Action {
 	a.Writes = s.Writes
 	a.Commands = s.Commands
 	a.Branches = s.Branches
+	if v.it.Run != nil {
+		a.Schedule = v.it.Run.Schedule
+		if v.it.Step == v.flow.Start {
+			a.Words = []string{FoundWork, FoundNothing}
+		}
+	}
 	return a
 }
 
@@ -391,6 +402,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case Passed:
 		if v.last() {
 			return []Action{v.base(KindEnd, cmp.Or(reason, "the step passed"))}
+		}
+		if v.step.Pass == "" && v.it.Run != nil {
+			return v.end(CausePass, cmp.Or(reason, "the step passed"))
 		}
 		if v.step.Pass == "" {
 			return v.wait("the step passed and names no pass")
@@ -409,6 +423,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 		if h := v.step.Hold; h != nil && n >= h.Rounds {
 			to, cause, reason = h.To, CauseHold, fmt.Sprintf("failure %d of the %d that hold allows: %s", n, h.Rounds, reason)
 		}
+	}
+	if to == "" && v.it.Run != nil {
+		return v.end(CauseFail, reason)
 	}
 	if to == "" {
 		a := v.base(KindStay, reason)

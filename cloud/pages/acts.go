@@ -56,6 +56,8 @@ func (s sent) Says() string {
 		return "change of the story"
 	case cloud.ActRemote:
 		return remoteAct(s.Act)
+	case cloud.ActSchedule:
+		return scheduleAct(s.Act)
 	}
 	return s.What + " " + s.About
 }
@@ -69,6 +71,9 @@ func remoteAct(a cloud.Act) string {
 
 func (f form) Says() string {
 	text := remoteAct(f.Act)
+	if f.What == cloud.ActSchedule {
+		text = scheduleAct(f.Act)
+	}
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
@@ -93,7 +98,7 @@ func (p page) form(a cloud.Act, ways ...string) form {
 	if of := p.of(a.About); len(of) != 0 {
 		last = of[len(of)-1].ID
 	}
-	sum := sha256.Sum256([]byte(strings.Join([]string{p.who.Name, a.What, a.About, a.To, strconv.FormatUint(a.For, 10), last}, "\x00")))
+	sum := sha256.Sum256([]byte(strings.Join([]string{p.who.Name, a.What, a.About, a.To + a.At, strconv.FormatUint(a.For, 10), last}, "\x00")))
 	a.ID = "act_" + hex.EncodeToString(sum[:16])
 	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form, Ways: ways}
 }

@@ -268,6 +268,9 @@ func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
 }
 
 func (f *Factory) short(ctx context.Context, a engine.Action) bool {
+	if run := f.runOf(a.Item); run != nil && run.Machine != "" {
+		return false
+	}
 	if a.Look != nil || a.Prime || f.applies(a) || !f.role.hiring() {
 		return false
 	}

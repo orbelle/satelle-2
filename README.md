@@ -33,6 +33,17 @@ The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.
 
+A workflow file can name a schedule, for work that recurs. `satelle status`
+shows each one, and these act on it:
+
+```sh
+satelle schedule start tidy
+satelle schedule hold tidy "the disk is replaced"
+satelle schedule unhold tidy
+```
+
+[The files of a factory](docs/SUBSTRATE.md#schedules) says how one is written.
+
 A factory needs no server. To see it from anywhere, and to work for it on several
 machines, sign each machine in to one:
 [Sign a machine in](docs/RUN.md#sign-a-machine-in).

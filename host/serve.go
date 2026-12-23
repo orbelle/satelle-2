@@ -220,9 +220,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") },
-		May:   func() bool { _, may := f.role.may(); return may },
-		Ends:  func() bool { return f.ends.Load() || f.role.draining() },
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(),
+		May:  func() bool { _, may := f.role.may(); return may },
+		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
 			f.seeks(ctx, a, who, why)

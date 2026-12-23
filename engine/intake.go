@@ -37,7 +37,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 }
 
 func (a Applied) waits(it *Item) bool {
-	return it.Queue == "" && it.Trial == nil && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
+	return !it.IsTask() && it.Trial == nil && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
 }
 
 type Waited struct {

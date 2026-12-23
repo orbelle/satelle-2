@@ -281,7 +281,7 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 	w.same("AC6: bo, who has no role", w.offers(home, "bo"), "Start remote near")
 	w.same("AC6: eve, whom the factory does not name", w.offers(home, "eve"))
 
-	said, _ := told[pages.MachinesAnswer](w)(w.answers().Machines(t.Context(), "fac_1", 1, 1))
+	said, _ := told[pages.MachinesAnswer](w)(w.answers().Machines(t.Context(), "fac_1", 1, 1, 1))
 	var remotes []string
 	for _, m := range said.Machines.Items {
 		remotes = append(remotes, m.Machine+": "+m.Remote)

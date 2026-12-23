@@ -721,3 +721,74 @@ func TestAC22TenLabelsAreShownAndTheOthersOpen(t *testing.T) {
 		t.Error("AC22: with fewer than ten there is something to open")
 	}
 }
+
+func (w *world) starts(name, machine string, serving ...string) (ids []string) {
+	w.t.Helper()
+	ids, err := w.book.StartSchedule(name, machine, serving, func() (string, error) {
+		return fmt.Sprintf("tsk_run%d", len(w.source.events["fac_1"])), nil
+	}, engine.Client("ann"))
+	w.must(err)
+	return ids
+}
+
+func (w *world) ends(id string, v engine.Verdict, answer, reason string) {
+	w.t.Helper()
+	r := w.start(id).Answer(v, reason)
+	r.Answer = answer
+	w.must(w.book.Finish(r, machine))
+	w.must(w.book.Do(w.next(id), machine, ""))
+}
+
+func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const home = "/f/fac_1/machines"
+	w.hides(home, "Schedules")
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "box", Serves: true}}
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{
+			"audit": {Workflow: "sweeping", At: "02:30", Zone: "Europe/Berlin", On: engine.OnFactory, Repository: "attic"},
+			"dust":  {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"},
+		}
+	})
+	w.shows(home, "Schedules audit at 02:30 Europe/Berlin, workflow sweeping, once for the factory", "dust every 6h0m0s, workflow sweeping, once for each machine", "box: no run has ended; the next at")
+	idle := w.starts("dust", "host 4", "host 4", "host 7")[0]
+	w.ends(idle, engine.Passed, engine.FoundNothing, "no dust")
+	fails := w.starts("dust", "host 7", "host 4", "host 7")[0]
+	w.ends(fails, engine.Failed, "", "the broom broke")
+	goes := w.starts("audit", "", "host 4", "host 7")[0]
+
+	w.shows(home, goes+" goes since", "nuc: the last run "+idle+" ended at", "found nothing to do: no dust; the next at", "box: the last run "+fails+" ended at", "failed: the broom broke")
+	w.shows("/f/fac_1/stopped", "the last run of schedule dust failed: the broom broke")
+	w.hides("/f/fac_1/stories?ended=1", idle)
+	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nuc: found nothing to do: no dust")
+	w.same("ann, whom the factory names", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
+	w.same("eve, whom it does not name", w.offers(home, "eve"))
+
+	for text, want := range map[string]cloud.Act{
+		"Start schedule dust on box": {About: "dust", To: cloud.ScheduleStart, At: "box"},
+		"Hold schedule dust":         {About: "dust", To: cloud.ScheduleHold, Reason: "the broom is away"},
+	} {
+		w.source.acts = nil
+		var more []string
+		if want.Reason != "" {
+			more = []string{"reason", want.Reason}
+		}
+		if sent := w.post(w.form(home, text), more...); sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+			t.Fatalf("%s is answered with %d, and sent %+v", text, sent.Code, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != cloud.ActSchedule || a.About != want.About || a.To != want.To || a.At != want.At || a.Reason != want.Reason {
+			t.Errorf("%s sent %+v", text, a)
+		}
+		w.shows(home, "ann asked: "+strings.ToLower(text[:1])+text[1:]+" waits")
+	}
+	w.source.acts = nil
+	if sent := w.post(w.form(home, "Hold schedule dust")); sent.Code == http.StatusSeeOther {
+		t.Error("a hold without a reason is sent")
+	}
+	w.must(w.book.HoldSchedule("dust", "the broom is away", engine.Client("ann")))
+	w.shows(home, "on hold by ann since", ": the broom is away")
+	w.same("a schedule on hold", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
+}

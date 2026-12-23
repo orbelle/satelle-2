@@ -240,7 +240,9 @@ func frame(s seen, now time.Time, width, height int) []string {
 		return s.live.Page + path
 	}
 	lists, others := listsOf(s.live.Views)
-	left := fit(lists, height-1-len(rows))
+	planned := schedulesOf(s.live.Schedules, now, width)
+	planned = planned[:min(len(planned), max(0, height-1-len(rows)))]
+	left := fit(lists, height-1-len(rows)-len(planned))
 	events, blanks := 0, 0
 	if len(s.live.Latest) != 0 && left >= 2 {
 		if left >= 4 {
@@ -253,7 +255,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 	if blanks != 0 {
 		rows = append(rows, "")
 	}
-	rows = append(rows, listed(lists, to, now, width)...)
+	rows = append(append(rows, listed(lists, to, now, width)...), planned...)
 	if events != 0 {
 		rows = append(append(rows, cut("Latest", width)), latest(s.live, events, to, width)...)
 	}
@@ -451,6 +453,21 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		if l.hidden() != 0 {
 			rows = append(rows, cut("  "+fmt.Sprintf(l.rest, l.hidden()), width))
 		}
+	}
+	return rows
+}
+
+func schedulesOf(schedules []engine.Scheduled, now time.Time, width int) (rows []string) {
+	if len(schedules) == 0 {
+		return nil
+	}
+	schedules = slices.Clone(schedules)
+	for i := range schedules {
+		schedules[i].Machine = ""
+	}
+	rows = append(rows, cut(fmt.Sprintf("Schedules %d", len(schedules)), width))
+	for _, line := range aligned(timetable(schedules, now)) {
+		rows = append(rows, cut("  "+strings.TrimSpace(line), width))
 	}
 	return rows
 }

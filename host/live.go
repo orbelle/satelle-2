@@ -30,6 +30,8 @@ type Live struct {
 	Agents  []AgentAt
 	Lacks   []LackAt
 	Differs []RunsAt
+
+	Schedules []engine.Scheduled
 }
 
 type Taken struct {
@@ -171,8 +173,10 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	}
 	hosts, here := f.machines(c, joined)
 	shorts, ended := cloud.Shorts(hosts), map[string]bool{}
+	there, gone := f.fleet(joined)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		l.Views = engine.Views(applied, state, due, time.Now())
+		l.Views = engine.Views(applied, state, due, time.Now(), gone)
+		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
 		for _, e := range events {
 			l.Latest = append(l.Latest, Event{e, state.Items[e.Subject] != nil})
 		}

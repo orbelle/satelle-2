@@ -85,6 +85,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return err
 	case cloud.ActRemote:
 		return f.actOnRemote(a, by)
+	case cloud.ActSchedule:
+		return f.actOnSchedule(a, by)
 	case cloud.ActNew, cloud.ActChange:
 		return f.word(ctx, a, by)
 	}

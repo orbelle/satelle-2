@@ -1,6 +1,8 @@
 package main
 
 import (
+	"fmt"
+	"os"
 	"regexp"
 	"strings"
 	"testing"
@@ -105,4 +107,52 @@ func TestStatusKeepsTheOrderOfTheViews(t *testing.T) {
 			t.Errorf("the order of %s is not kept:\n%s", v.Kind, text)
 		}
 	}
+}
+
+func TestStatusShowsEachScheduleWithItsLastRunAndTheNext(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const flow = "name = %q\nstart = \"look\"\n\n[steps.look]\ncommand = %[1]q\npass = \"over\"\n\n[steps.over]\nend = true\n\n[schedules.%[1]s]\nworkflow = %[1]q\n%s\nrepository = \"child\"\n"
+	w.write(w.path("workflows/tidy.toml"), fmt.Sprintf(flow, "tidy", "every = \"24h\"\non = \"factory\""))
+	w.write(w.path("workflows/watch.toml"), fmt.Sprintf(flow, "watch", "every = \"24h\"\non = \"machine\""))
+	w.script(w.path("scripts/tidy"), "echo 'all is clean'\necho nothing > \"$SATELLE_ANSWER\"")
+	w.script(w.path("scripts/watch"), "echo 'the disk is full'\nexit 1")
+	w.commit(w.factory, "Two schedules")
+	w.ok("apply")
+	machine, err := os.Hostname()
+	w.must(err)
+	if out := w.ok("status"); !regexp.MustCompile(`\nschedules\n +tidy +every 24h0m0s +next [-0-9]+ [:0-9]+ +never ran\n +watch +` + regexp.QuoteMeta(machine) + ` +every 24h0m0s +next [-0-9]+ [:0-9]+ +never ran\n`).MatchString(out) {
+		t.Fatalf("before the first run status is\n%s", out)
+	}
+	w.serve()
+	tidy, watch := strings.TrimSpace(w.ok("schedule", "start", "tidy")), strings.TrimSpace(w.ok("schedule", "start", "watch", "--machine", machine))
+	var rows []engine.Scheduled
+	w.until("both runs end", func() bool {
+		rows = w.status().Schedules
+		return len(rows) == 2 && rows[0].Last != nil && rows[1].Last != nil
+	})
+	if last := rows[0].Last; last.Item != tidy || !last.Nothing() || last.Reason != "all is clean" || !rows[0].Next.Equal(last.Began.Add(24*time.Hour)) {
+		t.Errorf("the schedule that found nothing is %+v, its last run %+v", rows[0], last)
+	}
+	if last := rows[1].Last; last.Item != watch || !last.Failed() || rows[1].Machine != machine {
+		t.Errorf("the schedule that failed is %+v, its last run %+v", rows[1], last)
+	}
+	w.ok("schedule", "hold", "tidy", "the", "disk", "is", "replaced")
+	out := w.ok("status")
+	for _, want := range []string{`\n +tidy .*on hold by \S+: the disk is replaced +last .* ` + tidy + ` found nothing to do: all is clean\n`, `\n +watch .*next .*last .* ` + watch + ` failed: `} {
+		if !regexp.MustCompile(want).MatchString(out) {
+			t.Errorf("status does not say %q:\n%s", want, out)
+		}
+	}
+	if items := w.items(); len(items) != 1 || items[watch].ID != watch {
+		t.Errorf("story ls has %v, and not only the run that did something", items)
+	}
+	if out := w.ok("story", "show", tidy); !strings.Contains(out, "all is clean") {
+		t.Errorf("the run that found nothing cannot be read:\n%s", out)
+	}
+	w.ok("schedule", "unhold", "tidy")
+	if rows := w.status().Schedules; rows[0].Held != nil || rows[0].Next.IsZero() {
+		t.Errorf("off hold the schedule is %+v", rows[0])
+	}
+	w.stop()
 }

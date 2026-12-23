@@ -109,6 +109,8 @@ type State struct {
 	Failures map[string]RemoteFailures
 	Off      bool
 	Line     []string
+
+	Schedules map[string]*Timetable
 }
 
 type Account struct {
@@ -185,6 +187,7 @@ type Item struct {
 	Replied *Replied
 	Rested  time.Duration
 	Trial   *Trial
+	Run     *Run
 
 	PassedOver int
 	Above      *Above
@@ -319,6 +322,8 @@ type Created struct {
 	Text       string    `json:",omitempty"`
 	Repository string    `json:",omitempty"`
 	Withdrawn  bool      `json:",omitempty"`
+	Schedule   string    `json:",omitempty"`
+	On         string    `json:",omitempty"`
 }
 
 type Report struct {
@@ -395,7 +400,7 @@ type folder struct {
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, hands: map[string]*RemoteRun{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Schedules: map[string]*Timetable{}}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -419,6 +424,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "remote.") {
 		if err := f.remote(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "schedule.") {
+		if err := f.scheduled(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -466,6 +476,7 @@ func (f *folder) fold(e ledger.Event) error {
 	switch e.Operation {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
+			f.stands(v.Set, at)
 			f.applied.Current = v.Version
 			f.applied.add(v.Version, v.Set, v.Head)
 			f.applied.Brought[v.Version] = v.Brought
@@ -601,11 +612,15 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Counted = true
 			}
 		case OpEnded:
-			if it.Trial == nil {
+			switch {
+			case it.Trial != nil:
+				it.ends(Passed, v.Reason)
+			case it.Run != nil:
+				f.ran(it, at, v.Cause, v.Reason)
+			default:
 				return
 			}
 			it.Ended, it.Entered = true, at
-			it.ends(Passed, v.Reason)
 		case OpAdopted:
 			f.leave(it, at)
 			it.Version = v.Onto
@@ -638,6 +653,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
 		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at},
 		Tries:  map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+	if v.Schedule != "" {
+		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
+	}
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
@@ -703,8 +721,10 @@ func (it *Item) judged(at time.Time) {
 }
 
 func (it *Item) finished() bool {
-	return it.Ended && it.Queue == "" && it.Trial == nil && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
+	return it.Ended && !it.IsTask() && it.Trial == nil && (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip)
 }
+
+func (it *Item) IsTask() bool { return it.Queue != "" || it.Run != nil }
 
 func (it *Item) waited() time.Time {
 	if it.Request != nil {
@@ -881,6 +901,9 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		it.Authors = nil
 	}
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
+	if v.Verdict == Passed && slices.Contains(open.Words, v.Answer) {
+		it.Work.Answer = v.Answer
+	}
 	if b := v.Branch; b != nil {
 		it.Work.Again = b.Refused
 		if v.Verdict == Passed {
@@ -1039,6 +1062,13 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 		it.ends(result, v.Reason)
 	}
 	verdict := map[string]Verdict{"pass": Passed, "fail": Failed}[now.Carried]
+	if it.Run != nil {
+		cause := CausePass
+		if verdict == Failed {
+			cause = CauseFail
+		}
+		f.ran(it, at, cause, v.Reason)
+	}
 	for _, c := range slices.Clone(it.Carries) {
 		f.release(it, c.Item, verdict, fmt.Sprintf("%s ended at %s", it.ID, v.To), at)
 	}
