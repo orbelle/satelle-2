@@ -86,7 +86,8 @@ var usage = `satelle COMMAND
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
-                                    RUN.md names the variables that it reads
+                                    RUN.md names the variables that it reads; without SATELLE_AGENT_SIGNIN_KEY
+                                    the pass that a remote is started with is a line on its standard input
   join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
                                     service that works for it; --no-service only registers it
   hand-back                         be prime only when no other machine can be, until join is run again

@@ -12,16 +12,35 @@ import (
 )
 
 func (c call) startWorker() error {
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY")}
+	host.Withhold("SATELLE_AGENT_SIGNIN_PASS")
+	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY")}
+	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
+	var lacks []string
+	if s.Key == "" {
+		var err error
+		if s.Pass, err = host.ReadPass(c.ctx, os.Stdin); c.ctx.Err() != nil {
+			return nil
+		} else if err != nil {
+			return fmt.Errorf("a worker cannot start: the pass on the standard input cannot be read: %w", err)
+		}
+		if s.Pass == "" {
+			lacks = append(lacks, "neither "+signInKey+" nor a pass on the standard input was given")
+		} else {
+			needs["SATELLE_REMOTE"] = s.Remote
+		}
+	}
 	var unset []string
-	for name, value := range map[string]string{"SATELLE_SERVER": s.Server, signInKey: s.Key, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root} {
+	for name, value := range needs {
 		if value == "" {
 			unset = append(unset, name)
 		}
 	}
 	if len(unset) != 0 {
 		slices.Sort(unset)
-		return fmt.Errorf("a worker cannot start: set %s", strings.Join(unset, ", "))
+		lacks = append(lacks, "set "+strings.Join(unset, ", "))
+	}
+	if len(lacks) != 0 {
+		return fmt.Errorf("a worker cannot start: %s", strings.Join(lacks, "; "))
 	}
 	program, err := os.Executable()
 	if err != nil {

@@ -29,6 +29,8 @@ var actRights = append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed
 
 var orderRights = append([]string{"orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE"}, actRights...)
 
+var passRights = append([]string{"credentials.expires SELECT"}, orderRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -229,6 +231,22 @@ CREATE TABLE cloud.client_factories (
 	made timestamptz NOT NULL DEFAULT now(),
 	PRIMARY KEY (client, factory)
 );
+`}, {Lowest: 2, Rights: passRights, Tables: `
+CREATE TABLE cloud.passes (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	hash bytea NOT NULL UNIQUE,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	remote text NOT NULL,
+	host bigint NOT NULL,
+	machine text NOT NULL,
+	made timestamptz NOT NULL DEFAULT now(),
+	expires timestamptz NOT NULL,
+	ends timestamptz NOT NULL,
+	used timestamptz,
+	ended timestamptz
+);
+CREATE INDEX ON cloud.passes (factory, remote);
+ALTER TABLE cloud.credentials ADD COLUMN pass bigint REFERENCES cloud.passes, ADD COLUMN expires timestamptz;
 `}}
 
 type plain string

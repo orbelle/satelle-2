@@ -114,6 +114,8 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"SELECT * FROM cloud.sessions",
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
+		"SELECT * FROM cloud.passes",
+		"UPDATE cloud.credentials SET expires = NULL",
 		"INSERT INTO cloud.credentials (hash, account, machine) VALUES ('', 1, '')",
 		"DELETE FROM cloud.credentials",
 		"INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES (1, 'x', 1, 'ann', 'x', '{}')",

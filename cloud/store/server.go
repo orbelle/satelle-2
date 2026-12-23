@@ -146,7 +146,7 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.devices WHERE code = $1", hash(code)); err != nil {
 			return err
 		}
-		if err := credit(ctx, tx, token, replaces, *account, machine, signed, nil, ""); err != nil {
+		if err := credit(ctx, tx, token, replaces, signing{account: *account, machine: machine, signed: signed}); err != nil {
 			return err
 		}
 		return tx.QueryRow(ctx, "SELECT principal FROM cloud.accounts WHERE id = $1", *account).Scan(&principal)
@@ -154,16 +154,29 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 	return token, principal, err
 }
 
-func credit(ctx context.Context, tx pgx.Tx, token, replaces string, account int64, machine, signed string, key *int64, factory string) error {
-	same, err := tx.Exec(ctx, "UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, made = now() WHERE hash = $7 AND account = $2",
-		hash(token), account, machine, signed, key, factory, hash(replaces))
+type signing struct {
+	account int64
+	machine string
+	signed  string
+	factory string
+	key     *int64
+	pass    *int64
+	expires *time.Time
+}
+
+const live = "(c.expires IS NULL OR c.expires > clock_timestamp())"
+
+func credit(ctx context.Context, tx pgx.Tx, token, replaces string, g signing) error {
+	same, err := tx.Exec(ctx, `UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, pass = $7, expires = $8, made = now()
+		WHERE hash = $9 AND account = $2`, hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires, hash(replaces))
 	if err != nil || same.RowsAffected() != 0 {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory) VALUES ($1, $2, $3, $4, $5, $6)", hash(token), account, machine, signed, key, factory)
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory, pass, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
+		hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires)
 	return err
 }
 

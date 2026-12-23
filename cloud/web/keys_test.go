@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type maker struct {
@@ -432,6 +433,12 @@ func TestAC2AKeyForWorkIsADeviceAndReachesNothingElse(t *testing.T) {
 	if _, err := m.at.Join(t.Context(), "trial", events[0]); err != nil {
 		t.Fatal(err)
 	}
+	m.onlyWorks(s, at, events)
+}
+
+func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.Event) {
+	t := m.t
+	t.Helper()
 	_, join := at.Join(t.Context(), "trial", events[0])
 	_, head := at.Head(t.Context(), "trial")
 	_, read := at.Events(t.Context(), "trial", 0)

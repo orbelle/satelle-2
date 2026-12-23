@@ -58,7 +58,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
 | `remotes.NAME.start` | The script that starts the machine. |
 | `remotes.NAME.stop` | The script that ends it. |
-| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. |
+| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. May be left out: then each machine gets a pass of its own, see "Remotes". A program from before that cannot read the file without it: leave it out only when every machine of the factory, the image of the remote, the server and the hub run a release that knows passes. |
 | `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
 | `remotes.NAME.most` | How many of these machines may be there at once, at least 1. |
 | `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
@@ -90,7 +90,7 @@ no agent does it. MACHINE is the short name of the machine:
 A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
 machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
 `remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
-factory runs a release that knows them. All keys but `secrets`, `by` and `labels` are needed.
+factory runs a release that knows them. All keys but `key`, `secrets`, `by` and `labels` are needed.
 
 ```toml
 [remotes.box]
@@ -127,6 +127,7 @@ the factory and are given, besides their secrets:
 | `SATELLE_REMOTE_LIFE` | `life` in seconds, so that the provider can also set an end of its own. |
 | `SATELLE_REMOTE_ITEMS` | The items that it works on now, with a space between them. Empty when it has none. |
 | `SATELLE_AGENT_SIGNIN_KEY` | For `start` alone: the value of `key`. |
+| `SATELLE_AGENT_SIGNIN_PASS` | For `start` alone, when there is no `key`: a pass that signs in this one machine. It is good once, and for ten minutes. |
 
 | Exit code | `check` | `start` | `stop` |
 |---|---|---|---|
@@ -136,7 +137,13 @@ the factory and are given, besides their secrets:
 
 - `start` runs again with the same `SATELLE_REMOTE` when a new prime cannot know whether it was carried out. It must
   not make a second machine. `stop` passes also when nothing is there.
-- Hand secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
+- **A pass.** Hand it as one line to the standard input of `satelle worker --start` on the new machine, never as an
+  argument and never in the environment of that machine. The machine names its `SATELLE_REMOTE` with it, and the server
+  refuses it from any other remote. The sign-in that it gives can do what one with a key for work can. It ends when
+  `life` is over, also when no machine is prime, and as soon as the prime has recorded that this remote is being stopped,
+  was lost or is given up. The other remotes keep theirs. While the server cannot be told, `stop` runs all the same, the
+  remote does not count as ended, and both are tried again.
+- Hand the other secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
   machine can read those. What a script prints is recorded, with the values of the secrets taken out.
 - A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
   `start` hand it on under the right one.

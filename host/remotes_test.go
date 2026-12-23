@@ -1,9 +1,11 @@
 package host
 
 import (
+	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -13,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -43,6 +46,8 @@ command = "far-key"
 [secrets.FAR_TOKEN]
 command = "far-token"
 `
+
+var passed = strings.NewReplacer("key = \"FAR_KEY\"\n", "", "[secrets.FAR_KEY]\ncommand = \"far-key\"\n", "").Replace(farAway)
 
 func farScripts(more ...string) map[string]string {
 	scripts := map[string]string{
@@ -113,6 +118,10 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	write(t, path, config+farAway)
 	_, err := Check(w.Root)
 	must(t, err)
+	write(t, path, config+passed)
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a remote without a key is refused: %v", err)
+	}
 	refuses := func(from, to, want string) {
 		t.Helper()
 		if !strings.Contains(farAway, from) {
@@ -124,7 +133,7 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 		}
 	}
 	for _, line := range strings.Split(strings.TrimSpace(farAway), "\n")[1:14] {
-		if key, _, _ := strings.Cut(line, " "); key != "secrets" {
+		if key, _, _ := strings.Cut(line, " "); key != "secrets" && key != "key" {
 			refuses(line+"\n", "", "."+key+" is missing")
 		}
 	}
@@ -784,12 +793,13 @@ func TestAStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
 	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
 }
 
-func TestTheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	keeps := "env > $stage/env-NAME\necho \"$0 $*\" > $stage/args-NAME\nps -eo args > $stage/ps-NAME\n"
-	fl := s.far(1, farAway, "far-check", strings.ReplaceAll(keeps, "NAME", "check")+"exit 1\n", "far-stop", strings.ReplaceAll(keeps, "NAME", "stop"),
-		"far-start", strings.ReplaceAll(keeps, "NAME", "start")+"echo it took $SATELLE_AGENT_SIGNIN_KEY and $FAR_TOKEN\nexit 1\n")
+const keeps = "env > $stage/env-NAME\necho \"$0 $*\" > $stage/args-NAME\nps -eo args > $stage/ps-NAME\n"
+
+func (s *site) startsAndFails(config, signIn string) (fl *fleet, id string) {
+	t := s.t
+	t.Helper()
+	fl = s.far(1, config, "far-check", strings.ReplaceAll(keeps, "NAME", "check")+"exit 1\n", "far-stop", strings.ReplaceAll(keeps, "NAME", "stop"),
+		"far-start", strings.ReplaceAll(keeps, "NAME", "start")+"echo it took $"+signIn+" and $FAR_TOKEN\nexit 1\n")
 	a := fl.hosts[0]
 	id, err := a.StartRemote("far", ann)
 	must(t, err)
@@ -797,29 +807,136 @@ func TestTheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
 	if r.Why != "it was not started: it took [hidden] and [hidden]" || !r.Failed {
 		t.Errorf("AC4: %+v", r)
 	}
-	given := read(t, fl.stage, "env-start")
-	for _, line := range []string{"SATELLE_AGENT_SIGNIN_KEY=" + farKey, "FAR_TOKEN=" + farToken, "SATELLE_REMOTE=" + id, "SATELLE_REMOTE_NAME=far", "SATELLE_SERVER=" + a.server, "SATELLE_REMOTE_LIFE=3600", "SATELLE_FACTORY_URL=", "SATELLE_REMOTE_ITEMS="} {
-		if !slices.Contains(strings.Split(given, "\n"), line) {
-			t.Errorf("AC4: the start is not given %s", strings.NewReplacer(farKey, hidden, farToken, hidden).Replace(line))
+	return fl, id
+}
+
+func (fl *fleet) givenOnlyToStart(id, signIn, value string) {
+	t, a := fl.t, fl.hosts[0]
+	t.Helper()
+	given := strings.Split(read(t, fl.stage, "env-start"), "\n")
+	for _, line := range []string{signIn + "=" + value, "FAR_TOKEN=" + farToken, "SATELLE_REMOTE=" + id, "SATELLE_REMOTE_NAME=far", "SATELLE_SERVER=" + a.server, "SATELLE_REMOTE_LIFE=3600", "SATELLE_FACTORY_URL=", "SATELLE_REMOTE_ITEMS="} {
+		if !slices.Contains(given, line) {
+			t.Errorf("AC4: the start is not given %s", strings.NewReplacer(value, hidden, farToken, hidden).Replace(line))
 		}
 	}
+	if n := len(slices.DeleteFunc(given, func(line string) bool { return !strings.HasPrefix(line, "SATELLE_AGENT_SIGNIN_") })); n != 1 {
+		t.Errorf("the start is given %d sign-ins", n)
+	}
 	for _, name := range []string{"check", "stop"} {
-		if env := read(t, fl.stage, "env-"+name); strings.Contains(env, farKey) || !strings.Contains(env, "FAR_TOKEN="+farToken) {
-			t.Errorf("AC4: %s is given the key, or not its secret", name)
+		if env := read(t, fl.stage, "env-"+name); strings.Contains(env, value) || strings.Contains(env, "SATELLE_AGENT_SIGNIN_") || !strings.Contains(env, "FAR_TOKEN="+farToken) {
+			t.Errorf("AC4: %s is given the sign-in, or not its secret", name)
 		}
 	}
 	events, err := json.Marshal(a.events0())
 	must(t, err)
-	hub := strings.Join(column(t, s.Owner, "SELECT event FROM cloud.events UNION ALL SELECT offer::text FROM cloud.hosts"), "\n")
-	where := map[string]string{"the ledger": string(events), "the log": a.said.String(), "the hub": hub}
+	hub := strings.Join(column(t, fl.Owner, "SELECT event FROM cloud.events UNION ALL SELECT offer::text FROM cloud.hosts"), "\n")
+	where := map[string]string{"the ledger": string(events), "the log": a.said.String(), "the hub": hub, "the log of the services": fl.Log.String()}
 	for _, name := range []string{"check", "start", "stop"} {
 		where["the arguments of "+name] = read(t, fl.stage, "args-"+name)
 		where["the command lines during "+name] = read(t, fl.stage, "ps-"+name)
 	}
 	for name, text := range where {
-		if strings.Contains(text, farKey) || strings.Contains(text, farToken) {
+		if strings.Contains(text, value) || strings.Contains(text, farToken) {
 			t.Errorf("AC4: %s holds a secret", name)
 		}
+	}
+}
+
+func TestTheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, id := s.startsAndFails(farAway, "SATELLE_AGENT_SIGNIN_KEY")
+	fl.givenOnlyToStart(id, "SATELLE_AGENT_SIGNIN_KEY", farKey)
+	if n := len(column(t, s.Owner, "SELECT remote FROM cloud.passes")); n != 0 {
+		t.Errorf("%d passes were given for a remote with a key", n)
+	}
+}
+
+func passIn(t *testing.T, env string) string {
+	t.Helper()
+	found := regexp.MustCompile(`(?m)^SATELLE_AGENT_SIGNIN_PASS=(\S{20,})$`).FindStringSubmatch(env)
+	if found == nil {
+		t.Fatal("the start is given no pass")
+	}
+	return found[1]
+}
+
+func (m *member) trades(pass, remote string) (at client.SignIn, status int) {
+	m.t.Helper()
+	body, err := json.Marshal(cloud.RedeemPass{Pass: pass, Remote: remote, Machine: "box"})
+	must(m.t, err)
+	resp, err := http.Post(m.server+cloud.PassTokenPath, "application/json", bytes.NewReader(body))
+	must(m.t, err)
+	defer resp.Body.Close()
+	var c cloud.Credential
+	must(m.t, json.NewDecoder(resp.Body).Decode(&c))
+	return client.SignIn{Server: m.server, Hub: c.Hub, Token: c.Token}, resp.StatusCode
+}
+
+func TestARemoteWithoutAKeyIsStartedWithAPassThatOnlyItsStartIsGiven(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, id := s.startsAndFails(passed, "SATELLE_AGENT_SIGNIN_PASS")
+	pass := passIn(t, read(t, fl.stage, "env-start"))
+	fl.givenOnlyToStart(id, "SATELLE_AGENT_SIGNIN_PASS", pass)
+	if got := column(t, s.Owner, "SELECT f.name || ' ' || p.remote FROM cloud.passes p JOIN cloud.factories f ON f.id = p.factory"); !slices.Equal(got, []string{"trial " + id}) {
+		t.Errorf("the server gave passes for %q", got)
+	}
+	if _, status := fl.hosts[0].trades(pass, id); status != http.StatusForbidden {
+		t.Errorf("the pass of a remote that has ended is answered %d", status)
+	}
+}
+
+func TestAStoppedRemoteIsShutOutBeforeItsStopRunsAndTheServerIsToldAgainWhenItFailed(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, passed, "far-start", "env > $stage/env-$SATELLE_REMOTE.part\nmv $stage/env-$SATELLE_REMOTE.part $stage/env-$SATELLE_REMOTE\ntouch $stage/there-$SATELLE_REMOTE\n",
+		"far-stop", "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\nwhile test ! -e $stage/may-stop; do sleep 0.1; done\nrm -f $stage/there-$SATELLE_REMOTE\n")
+	a := fl.hosts[0]
+	begin := func() (id string, at client.SignIn) {
+		t.Helper()
+		id, err := a.StartRemote("far", ann)
+		must(t, err)
+		a.until("its machine is there", func() bool { return exists(filepath.Join(fl.stage, "there-"+id)) })
+		at, status := a.trades(passIn(t, read(t, fl.stage, "env-"+id)), id)
+		if _, err := at.Head(t.Context(), "trial"); err != nil || status != http.StatusOK {
+			t.Fatalf("the pass does not sign in: %d %v", status, err)
+		}
+		return id, at
+	}
+	of := func(id string) engine.RemoteRun {
+		all := a.remotesNow()
+		return all[slices.IndexFunc(all, func(r engine.RemoteRun) bool { return r.ID == id })]
+	}
+	shut := func(at client.SignIn) bool {
+		_, err := at.Head(t.Context(), "trial")
+		return client.Status(err) == http.StatusUnauthorized
+	}
+
+	id, at := begin()
+	must(t, a.StopRemote(id, "not today", ann))
+	a.until("its stop runs", func() bool { return fl.calls("stop", id) == 1 })
+	if !shut(at) || !of(id).Ended.IsZero() {
+		t.Errorf("while its stop runs its sign-in is good, or it counts as ended: %+v", of(id))
+	}
+	write(t, filepath.Join(fl.stage, "may-stop"), "")
+	a.until("it has ended", func() bool { return !of(id).Ended.IsZero() })
+
+	id, at = begin()
+	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.passes RENAME TO away")
+	must(t, a.StopRemote(id, "not today", ann))
+	a.until("its stop has run although the server fails, and is tried again", func() bool { return fl.calls("stop", id) >= 2 })
+	if r := of(id); !r.Ended.IsZero() || !strings.HasPrefix(r.Fault, "its sign-in is not ended: ") || exists(filepath.Join(fl.stage, "there-"+id)) {
+		t.Errorf("the server was not told that it has ended: %+v", r)
+	}
+	now, err := a.Status(t.Context())
+	if err != nil || !slices.ContainsFunc(now.Remotes.Runs, func(r engine.RemoteRun) bool { return strings.Contains(r.Says(), "its sign-in is not ended") }) {
+		t.Errorf("status does not say it: %+v %v", now.Remotes, err)
+	}
+	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.away RENAME TO passes")
+	a.until("it has ended", func() bool { return !of(id).Ended.IsZero() })
+	if !shut(at) {
+		t.Error("it has ended, and its sign-in is still good")
 	}
 }
 
