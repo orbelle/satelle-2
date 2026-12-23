@@ -1,6 +1,8 @@
 package host
 
 import (
+	"encoding/json"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -8,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -191,4 +194,54 @@ func TestAC4StatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
 	must(t, w.Book.Finish(due[i].Answer(engine.Passed, ""), satelle))
 	w.begin("sto_1", w.me())
 	says("the step names it")
+}
+
+func TestAC1StatusNamesWhoRunsAndWhere(t *testing.T) {
+	w := withAgents(t)
+	name, err := os.Hostname()
+	must(t, err)
+	flows := filepath.Join(w.Root, folder, "workflows")
+	must(t, os.RemoveAll(flows))
+	write(t, filepath.Join(flows, "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"out\"\n[steps.out]\nend = true\n[workflows]\ndefault = \"small\"\n")
+	write(t, filepath.Join(flows, "written.toml"), "name = \"written\"\nstart = \"draft\"\n[steps.draft]\nagent = \"writer\"\nskill = \"write-article\"\npass = \"out\"\n[steps.out]\nend = true\n")
+	w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\n[machine]\n", name))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Names")
+	w.apply()
+	must(t, w.Book.Create("sto_run", engine.Created{Title: "Run", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_write", engine.Created{Title: "Write", Repository: "child", Workflow: "written"}, ann))
+	w.carry("sto_write", engine.KindAgent)
+	due, err := w.Book.Due()
+	must(t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_run" && a.Kind == engine.KindCommand })
+	must(t, w.Book.Do(due[i], satelle, worker))
+	says := func(when, at, on string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		got := map[string]string{}
+		for _, l := range s.Runs {
+			got[l.Item] = l.Who
+			if l.Host != on {
+				t.Errorf("AC1: %s: programs read the machine %q, and not %q", when, l.Host, on)
+			}
+		}
+		if len(got) != 2 || got["sto_run"] != "small@"+at || got["sto_write"] != "writer@"+at {
+			t.Errorf("AC1: %s: what runs is %v at %s", when, got, at)
+		}
+		if s.Joined != nil && len(s.Joined.Shorts) != len(s.Joined.Hosts) {
+			t.Errorf("AC1: %s: the short names are %v", when, s.Joined.Shorts)
+		}
+	}
+	says("with no hub", "desk", "")
+	joins := func(hosts ...cloud.Host) {
+		t.Helper()
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: hosts} }))
+	}
+	joins(cloud.Host{ID: 2, Machine: "elsewhere"})
+	says("not listed", "desk", "")
+	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"desk"}`)})
+	says("not listed, with a name that another one has", name, "")
+	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	says("listed", "desk", name+" (host 1)")
 }

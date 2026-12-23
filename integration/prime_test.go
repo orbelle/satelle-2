@@ -79,7 +79,7 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		h, found := i.prime()
 		return found && h.This && h.Signed == cloud.ByPerson
 	})
-	if out := i.ok("status"); !regexp.MustCompile(`(?m)^machines\n  \S+\s+prime\s+signed in as a person\s+seen .*this machine`).MatchString(out) || strings.Contains(out, "stand by") {
+	if out := i.ok("status"); !regexp.MustCompile(`(?m)^machines\n  \S+\s+(\S+\s+)?prime\s+signed in as a person\s+seen .*this machine`).MatchString(out) || strings.Contains(out, "stand by") {
 		t.Errorf("AC6: status says\n%s", out)
 	}
 	out := i.ok("status")

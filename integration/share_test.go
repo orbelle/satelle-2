@@ -82,7 +82,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	out := first.ok("status")
 	machines := first.status().Joined.Hosts
 	for _, h := range machines {
-		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "on "+cloud.NameOf(machines, h.ID)) {
+		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "make@"+cloud.NameOf(machines, h.ID)) {
 			t.Errorf("AC7: status does not say %q of %s:\n%s", want, cloud.NameOf(machines, h.ID), out)
 		}
 	}

@@ -394,7 +394,7 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	}
 	w.shows(home, "Machines", "Fallback", "nuc (machine 4)", "nuc (machine 9)", "gate worthy nuc (machine 4)")
 	w.hides(home, "attic (")
-	w.shows(listed+"/sto_6", "gate worthy on nuc (machine 4)")
+	w.shows(listed+"/sto_6", "worthy@nuc (machine 4) gate worthy")
 	w.shows(listed+"?open=sto_6", "gate worthy on nuc (machine 4) , since")
 	w.has("AC5: an agent with no fallback", w.closed("agent-lone"), "quill goose — ")
 }
@@ -571,5 +571,20 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
+	w.has("AC6: a machine", w.closed("machine-4"), "ann-nuc nuc")
+	w.has("AC6: an opened run", w.opened("run-sto_6-worthy-0"), "Machine ann-nuc")
+	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `<span title="ann-nuc">worthy@nuc</span>`) {
+		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
+	}
+	w.source.hosts[0].Machine = "nuc"
+	if text := w.closed("machine-4"); strings.Contains(text, "nuc nuc") {
+		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
 }

@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -164,6 +165,48 @@ func (h Host) Remote() string {
 	var said struct{ Remote string }
 	json.Unmarshal(h.Offer, &said)
 	return said.Remote
+}
+
+func (h Host) Given() string {
+	var said struct{ Short string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Short
+}
+
+func Shorts(hosts []Host) map[int64]string {
+	var names [][]string
+	for _, h := range hosts {
+		if h.Machine != "" {
+			names = append(names, strings.Split(h.Machine, "-"))
+		}
+	}
+	shared := 0
+	for len(names) != 0 && !slices.ContainsFunc(names, func(parts []string) bool {
+		return len(parts) < shared+2 || parts[shared] != names[0][shared]
+	}) {
+		shared++
+	}
+	shorts := map[int64]string{}
+	for _, h := range hosts {
+		derived := ""
+		if h.Machine != "" {
+			derived = strings.Join(strings.Split(h.Machine, "-")[shared:], "-")
+		}
+		shorts[h.ID] = cmp.Or(h.Given(), derived, NameOf(hosts, h.ID))
+	}
+	for again := true; again; {
+		again = false
+		count := map[string]int{}
+		for _, short := range shorts {
+			count[short]++
+		}
+		for id, short := range shorts {
+			if full := NameOf(hosts, id); count[short] > 1 && short != full {
+				shorts[id], again = full, true
+			}
+		}
+	}
+	return shorts
 }
 
 type Load struct {
@@ -381,6 +424,15 @@ func Called(name string, hosts []Host) string {
 		hosts = append(slices.Clip(hosts), h)
 	}
 	return NameOf(hosts, h.ID)
+}
+
+func Short(name string, hosts []Host) string {
+	if h, ok := Recorded(name); ok {
+		if short := Shorts(hosts)[h.ID]; short != "" {
+			return short
+		}
+	}
+	return Called(name, hosts)
 }
 
 type Lease struct {

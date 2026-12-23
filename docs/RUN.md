@@ -20,6 +20,11 @@ In a factory, or in the worktree of one of its stories, `satelle check` also
 names each open item that would lose an agent or a repository it still needs,
 and fails.
 
+Under "runs", `satelle status` has a line for each story that is worked on: its
+step, who works on it and where, as in `coder@home`, the gate that is judged,
+and for how long. "machines" lists the full name of each machine beside its
+short one. See "What a machine is called" in SUBSTRATE.md.
+
 `satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 

@@ -30,3 +30,20 @@ func TestAC4TheBookSaysWhatAnActMade(t *testing.T) {
 		w.must(w.book.Restart())
 	}
 }
+
+func TestAC1WhoIsTheAgentOrElseTheGateOrTheCommand(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		a    Action
+		want string
+	}{
+		{Action{Kind: KindAgent, Agent: "coder"}, "coder"},
+		{Action{Kind: KindCold, Gate: "plan-review", Agent: "reviewer"}, "reviewer"},
+		{Action{Kind: KindCommand, Gate: "unit", Command: "test"}, "unit"},
+		{Action{Kind: KindCommand, Command: "pr"}, "pr"},
+	} {
+		if got := (Attempt{Action: c.a}).Who(); got != c.want {
+			t.Errorf("AC1: %+v is the work of %q, and not %q", c.a, got, c.want)
+		}
+	}
+}

@@ -89,6 +89,8 @@ type Action struct {
 
 func (a Action) Event() uint64 { return a.seq }
 
+func (a Action) Who() string { return cmp.Or(a.Agent, a.Gate, a.Command) }
+
 func (a Action) begins() bool {
 	return slices.Contains([]Kind{KindCommand, KindAgent, KindCold, KindPerson, KindAsk}, a.Kind)
 }

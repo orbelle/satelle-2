@@ -160,6 +160,9 @@ func (c call) print(s host.Status) {
 	}
 	c.say("%s", brought(s))
 	for _, part := range sections(s) {
+		if part.title == inHand {
+			part = running(s.Runs)
+		}
 		c.say("\n%s", part.title)
 		if part.under != nil {
 			for i, line := range columns(part.rows, math.MaxInt) {
@@ -177,7 +180,7 @@ func (c call) print(s host.Status) {
 		c.table(rows)
 	}
 	if s.Joined != nil {
-		c.hosts(s.Joined.Hosts, s.Runs)
+		c.hosts(*s.Joined, s.Runs)
 	}
 	if s.Remotes != nil {
 		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
@@ -346,6 +349,8 @@ func roleOf(h cloud.Host) string {
 	return role
 }
 
+const inHand = "runs"
+
 type section struct {
 	title string
 	rows  [][]string
@@ -453,7 +458,7 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
+	}{{inHand, stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
 		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}, {"on another commit", s.Others}} {
 		if len(part.lines) == 0 {
 			continue
@@ -558,7 +563,33 @@ func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
 	return rows
 }
 
-func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
+func running(lines []host.Line) section {
+	part := section{title: inHand}
+	since := map[string]time.Time{}
+	for _, l := range lines {
+		who, gate := cmp.Or(l.Who, l.What), ""
+		if l.Who != "" && l.Gate != "" {
+			gate = "gate " + l.Gate
+		}
+		i := slices.IndexFunc(part.rows, func(row []string) bool { return row[0] == l.Item })
+		if i < 0 {
+			i = len(part.rows)
+			part.rows = append(part.rows, []string{l.Item, l.Title, l.Step, who, gate, ""})
+			part.does = append(part.does, "")
+		} else {
+			part.rows[i][3] += ", " + who
+			part.rows[i][4] = strings.TrimPrefix(part.rows[i][4]+", "+gate, ", ")
+		}
+		if at, ok := since[l.Item]; l.Since != nil && (!ok || l.Since.Before(at)) {
+			since[l.Item] = *l.Since
+			part.rows[i][5] = "for " + time.Since(*l.Since).Round(time.Second).String()
+		}
+	}
+	return part
+}
+
+func (c call) hosts(joined host.Joined, runs []host.Line) {
+	hosts := joined.Hosts
 	if len(hosts) == 0 {
 		return
 	}
@@ -593,6 +624,10 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
 		}
+		name, short := cloud.NameOf(hosts, h.ID), joined.Shorts[h.ID]
+		if short == name {
+			short = ""
+		}
 		at := h.Compared(hosts)
 		differs := ""
 		if at.Differs {
@@ -602,7 +637,7 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{cloud.NameOf(hosts, h.ID), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+		rows = append(rows, []string{name, short, role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

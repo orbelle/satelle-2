@@ -313,6 +313,7 @@ type line struct {
 	Why     string
 	Since   time.Time
 	Worker  string
+	Who     string
 	Due     bool
 	Carries []engine.Carried
 	Ask     uint64
@@ -408,6 +409,7 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 		s.Waits = append(s.Waits, l)
 		return false
 	default:
+		l.Who = open.Who()
 		s.Runs = append(s.Runs, l)
 	}
 	return true
