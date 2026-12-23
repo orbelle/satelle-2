@@ -48,16 +48,9 @@ func (i *installed) namings() (rows [][2]int64) {
 	return rows
 }
 
-func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
-	t.Parallel()
-	t.Log(outagePath)
-	first := install(t)
-	server, b, hub := first.serviceOf()
-	hub.start()
-	hub.healthy()
-	first.makeFactory()
-	stage := t.TempDir()
-	at := filepath.Join(first.factory, ".satelle")
+func (i *installed) shared(stage string) (second *installed) {
+	i.t.Helper()
+	at := filepath.Join(i.factory, ".satelle")
 	did := "echo \"$SATELLE_ITEM $SATELLE_STEP$SATELLE_GATE\" >> " + stage + "/did\n"
 	for name, text := range map[string]string{
 		"scripts/make": "#!/bin/sh\nset -eu\n" + did + "echo $HOME > " + stage + "/begun-$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n" +
@@ -67,21 +60,87 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"make\"\ngates = [\"neat\"]\npass = \"second\"\n[steps.second]\ncommand = \"add\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[gates.neat]\ncommand = \"look\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 	} {
-		writeFile(t, filepath.Join(at, name), text)
+		writeFile(i.t, filepath.Join(at, name), text)
 		if strings.HasPrefix(name, "scripts/") {
 			if err := os.Chmod(filepath.Join(at, name), 0o755); err != nil {
-				t.Fatal(err)
+				i.t.Fatal(err)
 			}
 		}
 	}
-	git(t, first.factory, "add", "--all")
-	git(t, first.factory, "commit", "-q", "-m", "Share")
-	bare := filepath.Join(t.TempDir(), "remote.git")
-	git(t, first.home, "clone", "-q", "--bare", first.factory, bare)
-	git(t, first.factory, "remote", "add", "origin", bare)
-	first.ok("apply")
-	second := first.another()
-	git(t, second.factory, "remote", "set-url", "origin", bare)
+	git(i.t, i.factory, "add", "--all")
+	git(i.t, i.factory, "commit", "-q", "-m", "Share")
+	bare := filepath.Join(i.t.TempDir(), "remote.git")
+	git(i.t, i.home, "clone", "-q", "--bare", i.factory, bare)
+	git(i.t, i.factory, "remote", "add", "origin", bare)
+	i.ok("apply")
+	second = i.another()
+	git(i.t, second.factory, "remote", "set-url", "origin", bare)
+	return second
+}
+
+func oneStartsNew(first, second *installed, what string, within time.Duration, done func() bool) {
+	first.t.Helper()
+	for end := time.Now().Add(within); !done(); time.Sleep(200 * time.Millisecond) {
+		if first.startsNew() && second.startsNew() {
+			first.t.Fatal("AC6: two machines say that new work starts on them")
+		}
+		if time.Now().After(end) {
+			first.t.Fatalf("it never came to this: %s\n%s\n%s", what, first.ok("status"), second.ok("status"))
+		}
+	}
+}
+
+func bothInAStep(stage string, ids []string) bool {
+	homes := map[string]bool{}
+	for _, id := range ids {
+		home, _ := os.ReadFile(filepath.Join(stage, "begun-"+id))
+		homes[string(home)] = len(home) != 0
+	}
+	return len(homes) == 2 && !homes[""]
+}
+
+func (i *installed) eachOnce(stage string, read []ledger.Event, ids []string) {
+	i.t.Helper()
+	finished := map[string]int{}
+	for _, e := range read {
+		var said struct{ Gate string }
+		if e.Operation == engine.OpFinished && json.Unmarshal([]byte(e.Evidence), &said) == nil {
+			finished[e.Subject+" "+e.Station+said.Gate]++
+		}
+	}
+	ran := map[string]int{}
+	for line := range strings.Lines(mustRead(i.t, filepath.Join(stage, "did"))) {
+		ran[strings.TrimSpace(line)]++
+	}
+	for what, counts := range map[string]map[string]int{"finished": finished, "run": ran} {
+		for name, n := range counts {
+			if n != 1 {
+				i.t.Errorf("AC6: %s was %s %d times", name, what, n)
+			}
+		}
+		if len(counts) != 3*len(ids) {
+			i.t.Errorf("AC6: %d steps and gates were %s and not %d: %v", len(counts), what, 3*len(ids), counts)
+		}
+	}
+	of, last := map[int64]int64{}, int64(0)
+	for _, n := range i.namings() {
+		if host, known := of[n[0]]; known && host != n[1] || n[0] < last {
+			i.t.Errorf("AC6: number %d is of hosts %d and %d, after number %d", n[0], host, n[1], last)
+		}
+		of[n[0]], last = n[1], n[0]
+	}
+}
+
+func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
+	t.Parallel()
+	t.Log(outagePath)
+	first := install(t)
+	server, b, hub := first.serviceOf()
+	hub.start()
+	hub.healthy()
+	first.makeFactory()
+	stage := t.TempDir()
+	second := first.shared(stage)
 	hosts := []*installed{first, second}
 	for i, h := range hosts {
 		h.login(server, b)
@@ -93,14 +152,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 	}
 	watch := func(what string, done func() bool) {
 		t.Helper()
-		for end := time.Now().Add(time.Minute); !done(); time.Sleep(200 * time.Millisecond) {
-			if first.startsNew() && second.startsNew() {
-				t.Fatal("AC6: two machines say that new work starts on them")
-			}
-			if time.Now().After(end) {
-				t.Fatalf("it never came to this: %s\n%s\n%s", what, first.ok("status"), second.ok("status"))
-			}
-		}
+		oneStartsNew(first, second, what, time.Minute, done)
 	}
 	file := filepath.Join(first.home, "story.toml")
 	raise := func(title string) string {
@@ -113,12 +165,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 		os.Remove(filepath.Join(stage, "open"))
 		now := []string{raise("one"), raise("two")}
 		watch("each machine is in the middle of a step", func() bool {
-			homes := map[string]bool{}
-			for _, id := range now {
-				home, _ := os.ReadFile(filepath.Join(stage, "begun-"+id))
-				homes[string(home)] = len(home) != 0
-			}
-			return len(homes) == 2 && !homes[""] && first.status().Joined.Unsent == 0
+			return bothInAStep(stage, now) && first.status().Joined.Unsent == 0
 		})
 		gone := time.Now()
 		hub.kill()
@@ -148,34 +195,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 				t.Errorf("AC6: event %d (%s %s) of the outage is not in the ledger of the hub", e.Sequence, e.Operation, e.Subject)
 			}
 		}
-		finished := map[string]int{}
-		for _, e := range read {
-			var said struct{ Gate string }
-			if e.Operation == engine.OpFinished && json.Unmarshal([]byte(e.Evidence), &said) == nil {
-				finished[e.Subject+" "+e.Station+said.Gate]++
-			}
-		}
-		ran := map[string]int{}
-		for line := range strings.Lines(mustRead(t, filepath.Join(stage, "did"))) {
-			ran[strings.TrimSpace(line)]++
-		}
-		for what, counts := range map[string]map[string]int{"finished": finished, "run": ran} {
-			for name, n := range counts {
-				if n != 1 {
-					t.Errorf("AC6: %s was %s %d times", name, what, n)
-				}
-			}
-			if len(counts) != 3*len(ids) {
-				t.Errorf("AC6: %d steps and gates were %s and not %d: %v", len(counts), what, 3*len(ids), counts)
-			}
-		}
-		of, last := map[int64]int64{}, int64(0)
-		for _, n := range first.namings() {
-			if host, known := of[n[0]]; known && host != n[1] || n[0] < last {
-				t.Errorf("AC6: number %d is of hosts %d and %d, after number %d", n[0], host, n[1], last)
-			}
-			of[n[0]], last = n[1], n[0]
-		}
+		first.eachOnce(stage, read, ids)
 		for _, h := range hosts {
 			if files, _ := filepath.Glob(filepath.Join(h.factory, ".satelle", "runtime", "ledger-aside-*")); len(files) != 0 {
 				t.Errorf("AC6: events were set aside in %v", files)

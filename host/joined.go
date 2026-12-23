@@ -362,13 +362,16 @@ func (d *doctor) joined(ctx context.Context) {
 	ctx, cancel := context.WithTimeout(ctx, answering)
 	defer cancel()
 	login := "satelle login " + j.Server
-	d.service(ctx, cloud.ServerName, j.Server, login)
+	answers := d.service(ctx, cloud.ServerName, j.Server, login)
 	s, err := client.SignedIn(j.Server)
 	if err != nil {
 		d.found("sign-in", err, login)
 		return
 	}
-	if !d.service(ctx, cloud.HubName, s.Hub, login) {
+	if s.Hub != s.Server {
+		answers = d.service(ctx, cloud.HubName, s.Hub, login)
+	}
+	if !answers {
 		return
 	}
 	_, err = s.Head(ctx, j.Name)

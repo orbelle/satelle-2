@@ -1,7 +1,9 @@
-# Hosting satelle-server and satelle-hub
+# Hosting satelle-server
 
-This repository defines the container images of two services: `satelle-server.Dockerfile`
-and `satelle-hub.Dockerfile`. A third, `satelle-worker.Dockerfile`,
+One service is hosted: `satelle-server`, for people and machines. This repository
+defines its container image in `satelle-server.Dockerfile`. A second image,
+`satelle-hub.Dockerfile`, is still made for those who
+[run two services](#from-two-services-to-one). A third, `satelle-worker.Dockerfile`,
 is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
 publishes the images on the factory's machine, and its one GitHub workflow swaps
 them in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
@@ -9,27 +11,32 @@ swap of the image and nothing else. satelle-2-infra owns apps, settings, secrets
 and tokens, and an app's first deploy. Tests run in the factory's stations, never
 on GitHub.
 
-## The server and the hub
+## The server
 
-- `satelle-server` is for people: the [public pages](#the-public-pages), sign-in through the OpenID Connect provider
-  (its redirect address is `SATELLE_SERVER_BASE_URL` + `/auth/callback`), the
-  start page, the pages of each factory under `/f/`, and the sign-in of
-  machines. `satelle-hub` is for machines: it takes the ledgers of the factories
-  that have joined, and names one machine of each factory prime, by the clock of
-  the database. Only the prime's events are taken. It keeps the lease of each
-  piece of work that the prime gives to another machine, and its result until the
-  prime has read it. After a schema update a hub of the release before goes on taking the events of a factory until its first
-  prime is named.
-- Each keeps no data on its machine, can run as several copies, and deploys
-  alone. A copy of `satelle-server` holds in memory what it folded of a factory,
-  reads only what is new for each page, and forgets a factory that nobody has
-  read for 30 minutes. `SATELLE_SERVER_KEPT_MB` limits the memory for this: 384
-  when it is not set, which fits a machine with 1 GB. Above the limit the
-  factory used longest ago is forgotten first, and one that is larger than the
-  limit is read whole for each page. `satelle_request_seconds` and
-  `satelle_database_rows_total` of the metrics give the time and the rows of
-  each page, by its route. Both take `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`.
-  Each program run with no arguments lists its settings.
+- `satelle-server` shows people the [public pages](#the-public-pages), signs them in
+  through the OpenID Connect provider (its redirect address is
+  `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the start page and the
+  pages of each factory under `/f/`.
+- It answers machines under `/v1/`: it signs them in, takes the ledgers of the
+  factories that have joined, and names one machine of each factory prime, by the
+  clock of the database. Only the prime's events are taken. It keeps the lease of
+  each piece of work that the prime gives to another machine, and its result until
+  the prime has read it. After a schema update a program of the release before goes
+  on taking the events of a factory until its first prime is named.
+- It keeps no data on its machine and can run as several copies. A copy holds in
+  memory what it folded of a factory, reads only what is new for each page, and
+  forgets a factory that nobody has read for 30 minutes. `SATELLE_SERVER_KEPT_MB`
+  limits the memory for this: 384 when it is not set, which fits a machine with
+  1 GB. Above the limit the factory used longest ago is forgotten first, and one
+  that is larger than the limit is read whole for each page.
+- It takes `--addr`, `--behind-proxy`, `--metrics-addr` and `--drain`. Run with no
+  arguments it lists its settings.
+- Pages cannot hold machines up. Machines have connections to the database of their
+  own, so a copy opens two pools of them. At most 8 requests of people, AI clients and visitors
+  are at work at once, and up to 64 wait for their turn. One more, and one that has
+  waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
+  `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
+  proxy that limits the requests at once must let in clearly more than 72.
 - An open page of a factory asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
@@ -38,23 +45,18 @@ on GitHub.
   one. An asking costs the database the check of the sign-in only. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and while the
   server does not answer the pauses grow to 5 minutes.
-- `satelle-server` also answers AI clients at `/mcp` and signs them in under
+- It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
   and time.
-- `GET /healthz` of each says its name, version, commit, machine, whether its
-  database answers, and the version of the schema of that database (0 when it
+- `GET /healthz` says its name, version, commit, machine, whether the database
+  answers machines, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.
-- Their tables are in the Postgres schema `cloud`. Start the server first, then
-  the hub; nothing is done to the database before. Give
-  `SATELLE_SERVER_DATABASE_URL` the administrator's login of the database: at each
-  start the server checks the database, makes or updates the schema, and only
+- The tables are in the Postgres schema `cloud`; nothing is done to the database
+  before the first start. Give `SATELLE_SERVER_DATABASE_URL` the administrator's login of
+  the database: at each start the server checks the database, makes or updates the schema, and only
   then listens. When a check fails it ends with one line that names the check
   and what repairs it.
-- `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD` are optional: the
-  server makes that login for the hub and gives it only what the hub needs. The
-  hub can also use the login of the server. A hub that starts first says in
-  `/healthz` that its database is not ready, and works once the server is done.
 - A new version of the schema adds and does not take away, so the running services
   go on. The database keeps the lowest version whose programs still work on it: a
   service works when its own version lies between that one and the version of the
@@ -79,6 +81,38 @@ person on it is never kept.
 `SATELLE_SERVER_SITE_URL` is no longer read. A server that still has it starts, and
 it can be removed.
 
+## From two services to one
+
+Before, a second service, `satelle-hub`, answered the machines, at an address of its
+own. It works on the same database, and both may answer machines at the same time:
+the database decides which machine is prime, whichever address each one uses.
+
+With two services, the server has these settings beside its others:
+
+- `SATELLE_SERVER_HUB_URL` is the address of the hub, which the server tells the
+  machines. Without it the server tells them its own address.
+- `SATELLE_SERVER_HUB_LOGIN` and `SATELLE_SERVER_HUB_PASSWORD`, both or neither: the
+  server makes that login for the hub at its start and gives it only what the hub
+  needs. The hub can also use the login of the server. A hub that starts first says
+  in `/healthz` that its database is not ready, and works once the server is done.
+
+Move in this order. No machine signs in again, and no factory stops.
+
+1. Deploy this release to both services, the server first.
+2. Update the machines. An older satelle that is signed in goes on at the old address.
+   If it signs in again after step 3 it works at the new one, but its `satelle doctor`
+   looks for satelle-hub there and reports it missing.
+3. Take `SATELLE_SERVER_HUB_URL` away and deploy the server. Each machine that serves a
+   factory asks the server for the address once a minute, and uses the new one from
+   then on. From here on, do not go back to a release of the server before this one:
+   the machines that have moved no longer know the old address.
+4. Keep the hub until `satelle_requests_total` of its metrics counts no more requests
+   of the kind `machine`. A machine with an older satelle asks there until it is
+   updated.
+5. Retire the hub, and then take away `SATELLE_SERVER_HUB_LOGIN` and
+   `SATELLE_SERVER_HUB_PASSWORD`. A machine with this release that was off all the
+   time asks the server for the address when the old one no longer answers.
+
 ## The images
 
 | Image | Dockerfile | Program built by | Setting for its own address |
@@ -87,15 +121,16 @@ it can be removed.
 | `satelle-2-hub:<commit>` | `satelle-hub.Dockerfile` | `scripts/build-satelle-hub.sh` | `SATELLE_HUB_BASE_URL` |
 | `satelle-2-worker:<commit>` | `satelle-worker.Dockerfile` | `cmd/dist`, as the release publishes it | none |
 
-- Each of the two services is a static binary in a `scratch` image, run as `10001:10001`. Both
+- The image of the hub is only for those who still run two services.
+- The server and the hub are each a static binary in a `scratch` image, run as `10001:10001`. Both
   also hold the CA roots of the builder, and the server an empty
   `/tmp`. None declares a volume.
 - The worker's image is Debian with git, the CA roots, `ps`, `tini`, `xz` and the
   released `satelle`, run as `10001:10001`. It holds no agent program, tool, factory
   or secret.
 - `scripts/release/build.sh` builds the three and saves each as the archive that
-  `release.json` names. The apps on Fly are `satelle-2-server` and
-  `satelle-2-hub`.
+  `release.json` names. The app on Fly is `satelle-2-server`, and `satelle-2-hub`
+  until it is retired.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is
   stamped with the version and the commit it is built from
   ([Version numbering](RUN.md#version-numbering)): the build arguments `VERSION`
@@ -104,15 +139,24 @@ it can be removed.
 
 ## The network
 
-- The server and the hub start with `--behind-proxy --addr private:8080
+- The server starts with `--behind-proxy --addr private:8080
   --metrics-addr private:9091`. `private` is each private address of the machine.
-  They listen in plain HTTP, so only a proxy that ends HTTPS may reach port 8080. A
+  It listens in plain HTTP, so only a proxy that ends HTTPS may reach port 8080. A
   request without one `X-Forwarded-Proto: https` header is answered `403`, except
-  `/healthz`.
+  `/healthz`. A hub starts in the same way.
 - `GET /metrics` on port 9091 gives, for each route, its requests, time and errors
   and what it asked of the database, in the text format of Prometheus. Keep that
-  port private.
-- On `SIGINT` or `SIGTERM` the server and the hub take no new request and let those
+  port private. The label `kind` tells apart who asked:
+
+  | Kind | What it counts |
+  |---|---|
+  | `page` | the pages of people, their sign-in, and the route `look` |
+  | `machine` | everything under `/v1/` |
+  | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
+  | `public` | the public pages, `/robots.txt` and `/sitemap.xml`, and `/` for a visitor |
+  | `service` | `/healthz`, and an address that does not exist |
+
+- On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that
   before it is killed.
 - Probe `GET /healthz`. `go run ./cmd/validate-release -url ORIGIN -commit COMMIT

@@ -256,7 +256,7 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 		return rec.Body.String()
 	}
 	for route, times := range map[string]int{"{$}": 2, "about": 2, "install": 2, "docs": 2, "robots.txt": 1, "sitemap.xml": 1} {
-		label := `{service="satelle-server",route="GET /` + route + `"`
+		label := `{service="satelle-server",route="GET /` + route + `",kind="public"`
 		testutil.Until(t, 10*time.Millisecond, "the requests of /"+route+" are counted", func() bool {
 			return strings.Contains(metrics(), fmt.Sprintf("satelle_requests_total%s,status=\"200\"} %d\n", label, times))
 		}, nil)

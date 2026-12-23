@@ -345,14 +345,18 @@ func (i *installed) finding(what string) host.Finding {
 	return found[at]
 }
 
+func (i *installed) serverSettings(issuer *oidctest.Issuer, base string) []string {
+	return []string{"SATELLE_SERVER_BASE_URL=" + base,
+		"SATELLE_SERVER_DATABASE_URL=" + i.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
+		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
+		"SATELLE_SERVER_HUB_LOGIN=" + i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
+}
+
 func (i *installed) services(issuer *oidctest.Issuer) (hub, server *hosted) {
 	i.t.Helper()
 	hub, server = i.hold(cloud.HubName), i.hold(cloud.ServerName)
 	hub.command = i.command(cloud.HubName, "SATELLE_HUB_BASE_URL="+hub.url, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)
-	server.command = i.command(cloud.ServerName, "SATELLE_SERVER_BASE_URL="+server.url, "SATELLE_SERVER_HUB_URL="+hub.url,
-		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
+	server.command = i.command(cloud.ServerName, append(i.serverSettings(issuer, server.url), "SATELLE_SERVER_HUB_URL="+hub.url)...)
 	return hub, server
 }
 
@@ -476,13 +480,8 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 		t.Errorf("AC8: %d events were read back of %d, and %d wait", len(read), len(kept), unsent)
 	}
 	for _, h := range []*hosted{serves, hub} {
-		resp, err := http.Get("http://" + h.metrics + "/metrics")
-		if err != nil {
-			t.Fatal(err)
-		}
-		text, _ := io.ReadAll(resp.Body)
-		resp.Body.Close()
-		if !regexp.MustCompile(`satelle_database_statements_total\{service="` + h.name + `",route="[A-Z]+ /[^"]+"\} [1-9]`).Match(text) {
+		text := h.report()
+		if !regexp.MustCompile(`satelle_database_statements_total\{service="` + h.name + `",route="[A-Z]+ /[^"]+",kind="[a-z]+"\} [1-9]`).MatchString(text) {
 			t.Errorf("AC9: the report of %s:\n%s", h.name, text)
 		}
 	}

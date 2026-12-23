@@ -125,6 +125,31 @@ func (h *hosted) stop() {
 	h.i.stop(h.program)
 }
 
+func (h *hosted) replace() {
+	h.i.t.Helper()
+	was := h.program
+	h.start()
+	h.healthy()
+	h.i.stop(was)
+	if said := was.log.String(); !strings.Contains(said, "stopping: ") || strings.Contains(said, "were cut") {
+		h.i.t.Errorf("%s that was replaced did not finish what it held:\n%s", h.name, said)
+	}
+}
+
+func (h *hosted) report() string {
+	h.i.t.Helper()
+	resp, err := http.Get("http://" + h.metrics + "/metrics")
+	if err != nil {
+		h.i.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	text, err := io.ReadAll(resp.Body)
+	if err != nil {
+		h.i.t.Fatal(err)
+	}
+	return string(text)
+}
+
 func (h *hosted) kill() {
 	h.at.Store(nil)
 	h.program.cmd.Process.Kill()

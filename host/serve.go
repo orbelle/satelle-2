@@ -12,6 +12,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -22,6 +23,7 @@ const (
 	tidied  = 10 * time.Second
 	unheld  = 500 * time.Millisecond
 	between = 10 * time.Millisecond
+	moves   = time.Minute
 )
 
 const (
@@ -178,6 +180,13 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	})
 	often(looking, func() { f.tend(tidying, tell, beside.Go) })
+	often(moves, func() {
+		if j, _ := f.joined(); j != nil {
+			if _, err := client.Moved(tidying, j.Server); err != nil {
+				tell("the address that " + j.Server + " gives is not kept: " + err.Error())
+			}
+		}
+	})
 	err = s.run(ctx)
 	cut := !f.share.over() && f.share.holds()
 	f.share.stop()

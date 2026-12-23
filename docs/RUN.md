@@ -640,7 +640,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    as not deployed yet and is not a failure. It needs `gh` and `curl`.
 
 The tag starts `.github/workflows/deploy.yml`, the one workflow. For the server
-and then the hub it runs `scripts/release/deploy.sh` in the GitHub
+and then the hub, which is still made and swapped until its app is
+retired, it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-server`,
 `satelle-2-hub`), which holds that app's `FLY_API_TOKEN`. An app without a
 token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.

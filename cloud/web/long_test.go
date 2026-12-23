@@ -151,7 +151,7 @@ func (l *large) metrics() string {
 
 func (l *large) metric(name, route string) float64 {
 	l.t.Helper()
-	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q} ", name, "satelle-server", route)) + `(\S+)`).FindStringSubmatch(l.metrics())
+	m := regexp.MustCompile(regexp.QuoteMeta(fmt.Sprintf("%s{service=%q,route=%q,kind=", name, "satelle-server", route)) + `"[a-z]+"\} (\S+)`).FindStringSubmatch(l.metrics())
 	if m == nil {
 		return 0
 	}

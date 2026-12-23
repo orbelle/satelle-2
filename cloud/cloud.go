@@ -40,6 +40,7 @@ const (
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
 	OrdersPath    = "/v1/orders"
+	AddressPath   = "/v1/address"
 
 	signedFor = "satelle login --key\n"
 
@@ -538,6 +539,10 @@ type Device struct {
 type Redeem struct {
 	Code     string `json:"device_code"`
 	Replaces string `json:"replaces"`
+}
+
+type Address struct {
+	Hub string `json:"hub"`
 }
 
 type Credential struct {
