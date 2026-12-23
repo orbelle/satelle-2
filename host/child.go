@@ -154,7 +154,7 @@ func (c *child) watch() {
 
 func (c *child) kill() {
 	c.killed = true
-	syscall.Kill(-c.pid, syscall.SIGKILL)
+	group{id: c.pid, kept: isKept(c.file)}.signal()
 }
 
 func (c *child) stop() (left bool) {

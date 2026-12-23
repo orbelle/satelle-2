@@ -176,7 +176,11 @@ say() {
 	printf '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"%s"}}\n' "$1"
 	exit
 }
-test -n "$item" || say ok
+if test -z "$item"; then
+	case "$*" in *-HOST*) say ok ;; esac
+	exit 1
+fi
+echo $PPID >> STAGE/$item.step
 echo $$ >> STAGE/$item
 case $prompt in
 *"until it is opened"*)
@@ -196,7 +200,7 @@ say "it is done"
 if test "$1" = serve; then
 	at=FACTORY/.satelle/runtime/handed.json
 	cp "$at" STAGE/NAME.json
-	sed "s/\"ID\": $(cat STAGE/SECOND),/\"ID\": 268435456,/" STAGE/NAME.json > "$at"
+	sed "s/\"ID\": $(cat STAGE/SECOND.step),/\"ID\": 268435456,/" STAGE/NAME.json > "$at"
 fi
 exec REAL "$@"
 `
@@ -234,27 +238,33 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 	prime := install(t)
 	server, b := prime.signInService()
 	prime.makeFactory()
-	stage, agents := t.TempDir(), t.TempDir()
-	flow := func(name, agent string) string {
-		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\nagent = \"" + agent + "\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n"
+	stage := t.TempDir()
+	flow := func(name string) string {
+		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\nagent = \"" + name + "\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n"
 	}
 	agent := func(name, limit string) string {
 		return "[agents." + name + "]\nprogram = \"claude\"\nmodel = \"" + name + "\"\nfamily = \"one\"\nlimit = \"" + limit + "\"\nat_once = 1\n"
 	}
+	rule := func(name string) string {
+		return "[[workflows.rule]]\nworkflow = \"" + name + "\"\ncategory = \"" + name + "\"\n"
+	}
 	at := filepath.Join(prime.factory, ".satelle")
 	for name, text := range map[string]string{
-		filepath.Join(agents, "claude"): standIn,
-		at + "/satelle.toml":            "name = \"trial\"\n[machine]\nitems = 3\n[secrets.ONE]\ncommand = \"one\"\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
-		at + "/workflows/small.toml":    flow("small", "coder"),
-		at + "/workflows/goes.toml":     flow("goes", "goes"),
-		at + "/workflows/lost.toml":     flow("lost", "lost"),
-		at + "/workflows/short.toml":    flow("short", "short"),
-		at + "/workflows/rules.toml":    "[gates.neat]\ncommand = \"work\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"goes\"\ncategory = \"goes\"\n[[workflows.rule]]\nworkflow = \"lost\"\ncategory = \"lost\"\n[[workflows.rule]]\nworkflow = \"short\"\ncategory = \"short\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		at + "/agents.toml":             agent("coder", "5m") + agent("goes", "10m") + agent("lost", "5m") + agent("short", "1m"),
-		at + "/skills/do.md":            "Do it.\n",
-		at + "/scripts/one":             "#!/bin/sh\ncat STAGE/source\n",
-		filepath.Join(stage, "source"):  secretOfOne,
-		filepath.Join(stage, "value"):   secretOfOne,
+		at + "/satelle.toml":               "name = \"trial\"\n[machine]\nitems = 3\n[secrets.ONE]\ncommand = \"one\"\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
+		at + "/workflows/coder-prime.toml": flow("coder-prime"),
+		at + "/workflows/coder-other.toml": flow("coder-other"),
+		at + "/workflows/goes-prime.toml":  flow("goes-prime"),
+		at + "/workflows/goes-other.toml":  flow("goes-other"),
+		at + "/workflows/lost-prime.toml":  flow("lost-prime"),
+		at + "/workflows/lost-other.toml":  flow("lost-other"),
+		at + "/workflows/short-prime.toml": flow("short-prime"),
+		at + "/workflows/short-other.toml": flow("short-other"),
+		at + "/workflows/rules.toml":       "[gates.neat]\ncommand = \"work\"\n[gates.liked]\nperson = \"reader\"\n" + rule("coder-prime") + rule("coder-other") + rule("goes-prime") + rule("goes-other") + rule("lost-prime") + rule("lost-other") + rule("short-prime") + rule("short-other"),
+		at + "/agents.toml":                agent("coder-prime", "5m") + agent("coder-other", "5m") + agent("goes-prime", "10m") + agent("goes-other", "10m") + agent("lost-prime", "5m") + agent("lost-other", "5m") + agent("short-prime", "1m") + agent("short-other", "1m"),
+		at + "/skills/do.md":               "Do it.\n",
+		at + "/scripts/one":                "#!/bin/sh\ncat STAGE/source\n",
+		filepath.Join(stage, "source"):     secretOfOne,
+		filepath.Join(stage, "value"):      secretOfOne,
 	} {
 		writeFile(t, name, strings.ReplaceAll(text, "STAGE", stage))
 		if strings.HasPrefix(text, "#!") {
@@ -279,6 +289,11 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 	serving := map[string]*program{}
 	for _, name := range []string{"prime", "other"} {
 		h := hosts[name]
+		agents := t.TempDir()
+		writeFile(t, filepath.Join(agents, "claude"), strings.NewReplacer("STAGE", stage, "HOST", name).Replace(standIn))
+		if err := os.Chmod(filepath.Join(agents, "claude"), 0o755); err != nil {
+			t.Fatal(err)
+		}
 		h.env = append(h.env, "PATH="+agents+":"+filepath.Join(repoRoot(t), "cmd", "satelle", "testdata", "bin")+":"+os.Getenv("PATH"))
 		h.login(server, b)
 		h.ok("join")
@@ -290,7 +305,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 	prime.until("each host says what it has", func() bool {
 		known := prime.status().Joined.Hosts
 		return len(known) == 2 && !slices.ContainsFunc(known, func(h cloud.Host) bool {
-			return slices.ContainsFunc([]string{"secret ONE", "agent coder", "agent goes", "agent lost", "agent short"}, func(need string) bool { return !strings.Contains(string(h.Offer), need) })
+			return slices.ContainsFunc([]string{"secret ONE", "agent coder-prime", "agent coder-other", "agent goes-prime", "agent goes-other", "agent lost-prime", "agent lost-other", "agent short-prime", "agent short-other"}, func(need string) bool { return !strings.Contains(string(h.Offer), need) })
 		})
 	})
 
@@ -306,14 +321,10 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		}
 		return id
 	}
-	pair := func(text, category string) map[string]string {
+	pair := func(text, agent string) map[string]string {
 		t.Helper()
-		of := map[string]string{}
-		for range 2 {
-			id := raise(text, category)
-			of[map[string]string{"host 1": "prime", "host 2": "other"}[workers[id]]] = id
-		}
-		if len(of) != 2 || of["prime"] == "" || of["other"] == "" {
+		of := map[string]string{"prime": raise(text, agent+"-prime"), "other": raise(text, agent+"-other")}
+		if workers[of["prime"]] != "host 1" || workers[of["other"]] != "host 2" {
 			t.Fatalf("the work is with %v", workers)
 		}
 		return of
@@ -347,16 +358,16 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		}
 		for _, w := range handed.Work {
 			if !slices.Contains([]string{goes[name], lost[name], ends[name]}, w.Item) || w.Visit != 1 || w.Attempt != 1 || w.Process == nil ||
-				ran(t, stage, w.Item)[0] != strconv.Itoa(w.Process.ID) || w.Process.Output == "" || (w.Lease == nil) != (name == "prime") {
+				ran(t, stage, w.Item+".step")[0] != strconv.Itoa(w.Process.ID) || w.Process.Output == "" || (w.Lease == nil) != (name == "prime") {
 				t.Errorf("AC3: %s handed over %+v", name, w)
 			}
 		}
 	}
 
-	quick := pair("until all have begun", "plain")
+	quick := pair("until all have begun", "coder")
 	writeFile(t, filepath.Join(stage, "go"), "")
 	ended := func(id string) bool {
-		return regexp.MustCompile(id + `\s+\w+\s+last`).MatchString(prime.ok("story", "ls"))
+		return regexp.MustCompile(id + `\s+\S+\s+last`).MatchString(prime.ok("story", "ls"))
 	}
 	for name := range hosts {
 		prime.until("new work is done on "+name, func() bool { return ended(quick[name]) })

@@ -42,6 +42,7 @@ type Commands struct {
 	Base    []string
 	Env     []string
 	Through []string
+	End     syscall.Signal
 	Hide    func(string) string
 }
 
@@ -84,7 +85,7 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	cmd.Dir = c.Work(a.Item)
 	cmd.Stdout, cmd.Stderr = out, out
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
-	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, cmp.Or(c.End, syscall.SIGKILL)) }
 	base := c.Base
 	if base == nil {
 		base = os.Environ()

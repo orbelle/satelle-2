@@ -61,6 +61,9 @@ if test -n "$writes"; then
 	carry-on) refuse ;;
 	hang) sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
+	leave)
+		leave "$STAGE/left-$item"
+		while test -e "$STAGE/pause-left-$item"; do sleep 0.1; done ;;
 	leak) echo "$TRIAL_TOKEN" >&2; say passed "the token is $TRIAL_TOKEN" ;;
 	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;

@@ -533,6 +533,19 @@ func TestAC3TheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
 	}
 }
 
+func TestAScriptOfARemoteThatIsCutShortLeavesNothingRunning(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, farAway, "far-start", "leave $stage/left-far\nexec sleep 300\n")
+	a := fl.hosts[0]
+	_, err := a.StartRemote("far", ann)
+	must(t, err)
+	a.until("the start has started its programs", func() bool { return exists(filepath.Join(fl.stage, "left-far")) })
+	left := pidsIn(t, filepath.Join(fl.stage, "left-far"))
+	a.stop()
+	a.until("what the start left has ended", func() bool { return allDead(left) })
+}
+
 func TestAC3ARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *testing.T) {
 	t.Parallel()
 	l := newLater(t, nil)

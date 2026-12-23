@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -554,7 +555,7 @@ func (f *Factory) remoteCommand(ctx context.Context, r engine.RemoteRun, def eng
 		return none, err
 	}
 	defer ended(file)
-	return engine.Commands{Base: c.environ(), Env: env, Through: through, Hide: veil, Work: func(string) string { return f.Root },
+	return engine.Commands{Base: c.environ(), Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
 		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
 }
 

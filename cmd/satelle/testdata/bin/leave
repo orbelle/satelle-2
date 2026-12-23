@@ -1,0 +1,10 @@
+#!/bin/sh
+set -eu
+stay='echo $$ >> "$1"; exec sleep 300'
+: > "$1.part"
+timeout 300 sh -c "$stay" sh "$1.part" &
+setsid sh -c "$stay" sh "$1.part" &
+setsid -f sh -c "$stay" sh "$1.part"
+env -i "PATH=$PATH" setsid sh -c "$stay" sh "$1.part" &
+while test "$(wc -l < "$1.part")" -lt 4; do sleep 0.05; done
+mv "$1.part" "$1"

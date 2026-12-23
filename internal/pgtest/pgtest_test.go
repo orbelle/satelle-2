@@ -126,7 +126,7 @@ func TestAC1AnAllocatedPortIsRetriedWithAnother(t *testing.T) {
 	calls, _ := os.ReadFile(filepath.Join(dir, "calls"))
 	var ports []int
 	for line := range strings.SplitSeq(string(calls), "\n") {
-		if !strings.HasPrefix(line, "run ") {
+		if !strings.HasPrefix(line, "create ") {
 			continue
 		}
 		f := strings.Fields(line)
@@ -142,7 +142,7 @@ func TestAC1AnAllocatedPortIsRetriedWithAnother(t *testing.T) {
 	}
 	low := ephemeralStart(portRangeFile)
 	if len(ports) != 3 {
-		t.Fatalf("AC1: %d docker runs, want 3: %s", len(ports), calls)
+		t.Fatalf("AC1: %d containers, want 3: %s", len(ports), calls)
 	}
 	for _, p := range ports {
 		if p < 1024 || p >= low {
@@ -179,10 +179,11 @@ func fakeDocker(t *testing.T, allocated int) string {
 d=%q
 echo "$*" >> "$d/calls"
 case "$1" in
-run)
-	n=$(cat "$d/runs" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/runs"
-	if [ "$n" -le %d ]; then echo "docker: Error response from daemon: Bind for 127.0.0.1 failed: port is already allocated." >&2; exit 125; fi
+create)
 	echo fakecontainer0123456789 ;;
+start)
+	n=$(cat "$d/runs" 2>/dev/null || echo 0); n=$((n+1)); echo $n > "$d/runs"
+	if [ "$n" -le %d ]; then echo "docker: Error response from daemon: Bind for 127.0.0.1 failed: port is already allocated." >&2; exit 1; fi ;;
 logs)
 	printf 'database system is ready to accept connections\nPostgreSQL init process complete; ready for start up.\ndatabase system is ready to accept connections\n' >&2 ;;
 context)
