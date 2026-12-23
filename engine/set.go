@@ -21,14 +21,19 @@ type Set struct {
 	Rules        Rules
 	Depends      Depends
 	Groups       []Group
-	Waiting      *Waiting            `json:",omitempty"`
-	People       map[string][]string `json:",omitempty"`
-	Repositories []string            `json:",omitempty"`
-	Trial        *Trials             `json:",omitempty"`
-	Applies      *Applies            `json:",omitempty"`
-	Commit       Commit              `json:"-"`
-	Remotes      map[string]Remote   `json:",omitempty"`
-	From         map[string]string   `json:"-"`
+	Waiting      *Waiting             `json:",omitempty"`
+	People       map[string][]string  `json:",omitempty"`
+	Repositories []string             `json:",omitempty"`
+	Trial        *Trials              `json:",omitempty"`
+	Applies      *Applies             `json:",omitempty"`
+	Commit       Commit               `json:"-"`
+	Remotes      map[string]Remote    `json:",omitempty"`
+	Principles   map[string]Principle `json:",omitempty"`
+	From         map[string]string    `json:"-"`
+}
+
+type Principle struct {
+	Text string
 }
 
 type Applies struct {
@@ -57,29 +62,30 @@ type Look struct {
 }
 
 type Step struct {
-	Agent     string
-	Skill     string
-	Command   string
-	Prime     bool `json:",omitempty"`
-	Person    string
-	Writes    []string
-	Commands  []string
-	Branches  []string `json:",omitempty"`
-	Secrets   []string `json:",omitempty"`
-	Needs     []string
-	Gates     [][]string
-	Queue     string
-	Pass      string
-	Fail      string
-	Stuck     string
-	Hold      *Hold
-	Limit     Duration
-	AgentWait Duration `toml:"agent_wait" json:",omitempty"`
-	When      When
-	End       bool
-	Park      bool
-	For       string `json:",omitempty"`
-	Carried   string
+	Agent      string
+	Skill      string
+	Principles []string `json:",omitempty"`
+	Command    string
+	Prime      bool `json:",omitempty"`
+	Person     string
+	Writes     []string
+	Commands   []string
+	Branches   []string `json:",omitempty"`
+	Secrets    []string `json:",omitempty"`
+	Needs      []string
+	Gates      [][]string
+	Queue      string
+	Pass       string
+	Fail       string
+	Stuck      string
+	Hold       *Hold
+	Limit      Duration
+	AgentWait  Duration `toml:"agent_wait" json:",omitempty"`
+	When       When
+	End        bool
+	Park       bool
+	For        string `json:",omitempty"`
+	Carried    string
 }
 
 type Hold struct {
@@ -98,6 +104,7 @@ type Route struct {
 type Gate struct {
 	Command     string
 	Review      string
+	Principles  []string `json:",omitempty"`
 	Person      string
 	Ask         string
 	Answer      string

@@ -233,3 +233,37 @@ func TestCheckRefusesEvidenceThatAReviewCannotBeGiven(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckRefusesAPrincipleThatIsNotDefinedAndNotesOneThatNothingLists(t *testing.T) {
+	const (
+		simple = "[principles.simple]\ntext = \"Keep it simple.\"\n"
+		honest = "[principles.honest]\ntext = \"Say what is so.\"\n"
+		kind   = ": it lists principles, and only an agent is given them"
+		absent = ` names principle "simpel", which does not exist`
+	)
+	for _, c := range []struct{ name, defined, step, stepLists, gate, gateLists, fault, note string }{
+		{"a step and a gate list them", simple + honest, "plan", `["simple", "honest"]`, "plan-review", `["honest"]`, "", ""},
+		{"only a gate lists it", simple, "plan", `[]`, "plan-review", `["simple"]`, "", ""},
+		{"nothing lists it", simple, "plan", `[]`, "plan-review", `[]`, "", "principle simple: no step or gate lists it"},
+		{"a step lists an unknown one", simple, "plan", `["simple", "simpel"]`, "plan-review", `[]`, "workflow delivery, step plan" + absent, ""},
+		{"a gate lists an unknown one", simple, "plan", `["simple"]`, "plan-review", `["simpel"]`, "gate plan-review" + absent, ""},
+		{"a step without an agent lists it", simple, "pr", `["simple"]`, "plan-review", `[]`, "workflow delivery, step pr" + kind, ""},
+		{"a gate of a command lists it", simple, "plan", `[]`, "vet", `["simple"]`, "gate vet" + kind, ""},
+		{"it is blank", "[principles.simple]\ntext = \" \"\n", "plan", `["simple"]`, "plan-review", `[]`, "principle simple: it has no text", ""},
+	} {
+		step, gate := "[steps."+c.step+"]\n", "[gates."+c.gate+"]\n"
+		notes, err := Check(loaded(t, edited(t, "delivery.toml", step, step+"principles = "+c.stepLists+"\n",
+			"factory.toml", gate, c.defined+gate+"principles = "+c.gateLists+"\n")))
+		fault := ""
+		if err != nil {
+			fault = err.Error()
+		}
+		if note := strings.Join(notes, "\n"); fault != c.fault || note != c.note {
+			t.Errorf("%s: refused with %q and noted %q, want %q and %q", c.name, fault, note, c.fault, c.note)
+		}
+	}
+	_, err := Load(edited(t, "delivery.toml", "[steps.plan]\n", simple+"[steps.plan]\n", "factory.toml", "[gates.vet]\n", simple+"[gates.vet]\n"))
+	if err == nil || !strings.Contains(err.Error(), "principle simple is already written in delivery.toml") {
+		t.Errorf("a principle that two files define: %v", err)
+	}
+}

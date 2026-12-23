@@ -16,15 +16,19 @@ func (l *lines) add(format string, args ...any) { *l = append(*l, fmt.Sprintf(fo
 type checker struct {
 	set           *Set
 	faults, notes lines
+	listed        map[string]bool
 }
 
 func Check(s *Set) (notes []string, err error) {
-	c := &checker{set: s}
+	c := &checker{set: s, listed: map[string]bool{}}
 	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
 		c.workflow(name, s.Workflows[name])
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Gates)) {
 		c.gate(name, s.Gates[name])
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Principles)) {
+		c.principle(name, s.Principles[name])
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.Queues)) {
 		c.queue(name, s.Queues[name])
@@ -201,6 +205,7 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if !slices.Contains([]string{"", "pass", "fail", "queue"}, s.Carried) {
 		c.faults.add("%s: carried is %q, not pass, fail or queue", at, s.Carried)
 	}
+	c.principles(at, s.Principles, s.Agent != "")
 	c.gates(at, append(s.Gates, s.Needs))
 	if s.AgentWait != 0 && s.Agent == "" && !slices.ContainsFunc(slices.Concat(append(s.Gates, s.Needs)...), func(name string) bool {
 		g, ok := c.set.Gates[name]
@@ -294,7 +299,29 @@ func (c *checker) gate(name string, g Gate) {
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
 	}
+	c.principles(at, g.Principles, g.Review != "")
 	c.evidence(at, name, g)
+}
+
+func (c *checker) principles(at string, names []string, reads bool) {
+	if len(names) != 0 && !reads {
+		c.faults.add("%s: it lists principles, and only an agent is given them", at)
+	}
+	for _, name := range names {
+		c.listed[name] = true
+		if _, ok := c.set.Principles[name]; !ok {
+			c.faults.add("%s names principle %q, which does not exist", at, name)
+		}
+	}
+}
+
+func (c *checker) principle(name string, p Principle) {
+	if strings.TrimSpace(p.Text) == "" {
+		c.faults.add("principle %s: it has no text", name)
+	}
+	if !c.listed[name] {
+		c.notes.add("principle %s: no step or gate lists it", name)
+	}
 }
 
 func (c *checker) evidence(at, name string, g Gate) {

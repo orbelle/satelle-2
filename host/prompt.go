@@ -18,10 +18,16 @@ var words = regexp.MustCompile(`\w+`)
 
 type fact struct{ name, value string }
 
-func prompt(skill string, it engine.Item, evidence []string, facts []fact) string {
+func prompt(skill string, principles []string, it engine.Item, evidence []string, facts []fact) string {
 	var b strings.Builder
 	if skill != "" {
 		fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(skill))
+	}
+	if len(principles) != 0 {
+		b.WriteString("# Principles\n\n")
+		for _, text := range principles {
+			fmt.Fprintf(&b, "%s\n\n", strings.TrimSpace(text))
+		}
 	}
 	if it.Title != "" || it.Text != "" {
 		fmt.Fprintf(&b, "# %s\n\n%s\n\n", it.Title, strings.TrimSpace(it.Text))

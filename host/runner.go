@@ -514,7 +514,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 			return s, agent, made, err
 		}
 	}
-	made.prompt = prompt(skill, s.item, said, facts)
+	var principles []string
+	f.Book.View(func(applied engine.Applied, _ engine.State) { principles = applied.Principles(a) })
+	made.prompt = prompt(skill, principles, s.item, said, facts)
 	return s, agent, made, nil
 }
 
