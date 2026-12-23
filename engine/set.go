@@ -25,9 +25,17 @@ type Set struct {
 	People       map[string][]string `json:",omitempty"`
 	Repositories []string            `json:",omitempty"`
 	Trial        *Trials             `json:",omitempty"`
+	Applies      *Applies            `json:",omitempty"`
 	Commit       Commit              `json:"-"`
 	Remotes      map[string]Remote   `json:",omitempty"`
 	From         map[string]string   `json:"-"`
+}
+
+type Applies struct {
+	Workflow   string
+	By         []string
+	Repository string `toml:"-"`
+	Branch     string `toml:"-"`
 }
 
 type Workflow struct {

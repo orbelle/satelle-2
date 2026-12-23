@@ -2,6 +2,8 @@
 
 ## One machine
 
+Satelle needs git 2.39 or later.
+
 `make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
 
@@ -45,6 +47,22 @@ without one it is what the source has checked out.
 - The first line of `satelle.toml` names the source and its commit, to compare
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
+
+### When only a story applies the substrate
+
+A factory can name a workflow that applies its substrate: see "Only a story applies the substrate" in
+[The files of a factory](SUBSTRATE.md). `satelle apply` by hand is then refused, but for two cases. Both are for a person
+who is in `apply.by`, at a terminal, with a reason that goes into the ledger:
+
+```sh
+satelle apply --first "a new factory"                               # nothing is applied yet
+satelle apply --repair "the script land is broken" --story sto_1    # the workflow itself cannot run
+```
+
+- Both apply the commit that is checked out. It must be on the branch of the factory, at the git remote where there is one.
+- A repair is taken when this program cannot load the applied commit, or when `--story` names an open story of that
+  workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
+  does not stop by itself, put it on hold first with `satelle hold ID REASON`.
 
 ## Try a commit before it is applied
 
@@ -586,7 +604,9 @@ The train may use `make check` as is.
 On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
 leaves room for a busy host. The integration package is the longest: its tests
 run in parallel (`t.Parallel()`), each with temporary directories and ports
-of its own. A test that must change the process environment
+of its own. A test starts a hub or a server through `hosted`: the test holds
+the address until it ends, and the program takes a free port itself and says
+which. A test that must change the process environment
 (`t.Setenv`) or that measures a wall-clock budget runs before them, on its
 own. A new integration test should be parallel unless it needs
 one of those, should take its environment through the command it runs

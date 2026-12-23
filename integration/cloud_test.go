@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -61,8 +60,9 @@ func (b *lockedBuffer) String() string {
 }
 
 type program struct {
-	cmd *exec.Cmd
-	log *lockedBuffer
+	cmd  *exec.Cmd
+	log  *lockedBuffer
+	wait func() error
 }
 
 func install(t *testing.T) *installed {
@@ -88,16 +88,14 @@ func (i *installed) command(name string, named ...string) func(args ...string) *
 
 func (i *installed) start(cmd *exec.Cmd) *program {
 	i.t.Helper()
-	p := &program{cmd, &lockedBuffer{}}
+	p := &program{cmd, &lockedBuffer{}, sync.OnceValue(cmd.Wait)}
 	cmd.Stdout, cmd.Stderr = io.MultiWriter(p.log, &i.said), io.MultiWriter(p.log, &i.said)
 	if err := cmd.Start(); err != nil {
 		i.t.Fatal(err)
 	}
 	i.t.Cleanup(func() {
-		if cmd.ProcessState == nil {
-			cmd.Process.Kill()
-			cmd.Wait()
-		}
+		cmd.Process.Kill()
+		p.wait()
 		if i.t.Failed() {
 			i.t.Logf("%s said:\n%s", filepath.Base(cmd.Path), p.log.String())
 		}
@@ -108,7 +106,7 @@ func (i *installed) start(cmd *exec.Cmd) *program {
 func (i *installed) stop(p *program) {
 	i.t.Helper()
 	p.cmd.Process.Signal(syscall.SIGTERM)
-	if err := p.cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		i.t.Fatalf("%s did not stop cleanly: %v", filepath.Base(p.cmd.Path), err)
 	}
 }
@@ -148,33 +146,6 @@ func (i *installed) status() (s host.Status) {
 func (i *installed) until(what string, done func() bool) {
 	i.t.Helper()
 	testutil.Until(i.t, 50*time.Millisecond, what, done, nil)
-}
-
-func freeAddress(t *testing.T) string {
-	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer ln.Close()
-	return ln.Addr().String()
-}
-
-func (i *installed) healthy(name, address string) cloud.Health {
-	i.t.Helper()
-	var h cloud.Health
-	i.until(name+" answers", func() bool {
-		resp, err := http.Get(address + cloud.HealthPath)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		return json.NewDecoder(resp.Body).Decode(&h) == nil && resp.StatusCode == http.StatusOK
-	})
-	if h.Name != name || !h.Database {
-		i.t.Errorf("AC9: %s says it is %+v", address, h)
-	}
-	return h
 }
 
 func (i *installed) makeFactory() {
@@ -232,7 +203,7 @@ func (i *installed) login(server string, b *browsertest.Browser, how ...string) 
 	if !strings.Contains(asked.Body, machine) {
 		i.t.Errorf("AC4: the page does not name %s:\n%s", machine, asked.Body)
 	}
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		i.t.Fatalf("AC4: login: %v\n%s", err, p.log.String())
 	}
 	if out := p.log.String(); !strings.Contains(out, server+"/device") || !strings.HasSuffix(out, "signed in to "+server+" as ann\n") {
@@ -280,14 +251,14 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 	}
 }
 
-func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub string) {
+func (i *installed) migrateWhileTheyWork(b *browsertest.Browser, server, hub *hosted) {
 	i.t.Helper()
 	known := len(store.Schema)
 	schema := func(at int) {
 		i.t.Helper()
-		for name, address := range map[string]string{"satelle-server": server, "satelle-hub": hub} {
-			if h := i.healthy(name, address); h.Schema != at {
-				i.t.Errorf("AC4 of the schema: %s names version %d, and the database is at %d", name, h.Schema, at)
+		for _, h := range []*hosted{server, hub} {
+			if said := h.healthy(); said.Schema != at {
+				i.t.Errorf("AC4 of the schema: %s names version %d, and the database is at %d", h.name, said.Schema, at)
 			}
 		}
 	}
@@ -329,10 +300,10 @@ ALTER TABLE cloud.events ADD COLUMN later text;
 			running = false
 		default:
 		}
-		if page := b.Open(server + "/f/trial/"); page.Status != http.StatusOK {
+		if page := b.Open(server.url + "/f/trial/"); page.Status != http.StatusOK {
 			i.t.Fatalf("AC2 of the schema: while it is migrated the server answers %d\n%s", page.Status, page.Body)
 		}
-		for _, address := range []string{server, hub} {
+		for _, address := range []string{server.url, hub.url} {
 			resp, err := http.Get(address + cloud.HealthPath)
 			if err != nil {
 				i.t.Fatal(err)
@@ -374,55 +345,45 @@ func (i *installed) finding(what string) host.Finding {
 	return found[at]
 }
 
-func (i *installed) services(server, hub string, issuer *oidctest.Issuer) (hubProgram, serverProgram func(args ...string) *exec.Cmd) {
-	return i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub),
-		i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-			"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-			"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-			"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
+func (i *installed) services(issuer *oidctest.Issuer) (hub, server *hosted) {
+	i.t.Helper()
+	hub, server = i.hold(cloud.HubName), i.hold(cloud.ServerName)
+	hub.command = i.command(cloud.HubName, "SATELLE_HUB_BASE_URL="+hub.url, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)
+	server.command = i.command(cloud.ServerName, "SATELLE_SERVER_BASE_URL="+server.url, "SATELLE_SERVER_HUB_URL="+hub.url, "SATELLE_SERVER_SITE_URL=https://site.example",
+		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
+		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
+		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)
+	return hub, server
 }
 
 func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) {
 	i := install(t)
 	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr, serverMetrics, hubMetrics := freeAddress(t), freeAddress(t), freeAddress(t), freeAddress(t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
+	hub, serves := i.services(issuer)
+	server := serves.url
 
-	hubProgram, serverProgram := i.services(server, hub, issuer)
-	wrong := serverProgram("serve", "--addr", serverAddr)
+	wrong := serves.command("serve", "--addr", "127.0.0.1:0")
 	wrong.Env = append(wrong.Env, "SATELLE_SERVER_DATABASE_URL="+strings.Replace(i.db.Server, cloudtest.Password, "a-wrong-password", 1))
 	out, err := wrong.CombinedOutput()
 	if said := string(out); err == nil || strings.Count(said, "\n") != 1 || !strings.Contains(said, "the check that the database can be reached failed") || strings.Contains(said, "a-wrong-password") {
 		t.Fatalf("AC7: the server with a wrong login: %v\n%s", err, said)
 	}
-	startHub := func() *program {
-		p := i.start(hubProgram("serve", "--addr", hubAddr, "--metrics-addr", hubMetrics))
-		i.healthy("satelle-hub", hub)
-		return p
-	}
-	startServer := func() *program {
-		p := i.start(serverProgram("serve", "--addr", serverAddr, "--metrics-addr", serverMetrics))
-		i.healthy("satelle-server", server)
-		return p
-	}
-	early := i.start(hubProgram("serve", "--addr", hubAddr))
+	hub.start()
 	i.until("the hub that started first says that its database is not ready", func() bool {
-		resp, err := http.Get(hub + cloud.HealthPath)
-		if err != nil {
-			return false
-		}
-		defer resp.Body.Close()
-		var h cloud.Health
-		return resp.StatusCode == http.StatusServiceUnavailable && json.NewDecoder(resp.Body).Decode(&h) == nil && h.Name == "satelle-hub" && !h.Database
+		hub.alive()
+		status, h, err := hub.health()
+		return err == nil && status == http.StatusServiceUnavailable && h.Name == "satelle-hub" && !h.Database
 	})
-	runningServer := startServer()
-	i.healthy("satelle-hub", hub)
-	if said := runningServer.log.String(); !strings.Contains(said, "the schema cloud was at version 0 and is at version ") || strings.Index(said, "schema cloud") > strings.Index(said, "listening on") {
+	serves.start()
+	serves.healthy()
+	hub.healthy()
+	if said := serves.program.log.String(); !strings.Contains(said, "the schema cloud was at version 0 and is at version ") || strings.Index(said, "schema cloud") > strings.Index(said, "listening on") {
 		t.Errorf("AC7: the server says\n%s", said)
 	}
-	i.stop(early)
-	runningHub := startHub()
+	hub.stop()
+	hub.start()
+	hub.healthy()
 
 	i.makeFactory()
 	if s := i.status(); s.Joined != nil || strings.Contains(i.ok("status"), "joined") || i.finding("satelle-server").What != "nothing" {
@@ -458,7 +419,7 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 		}
 	}
 
-	i.stop(runningHub)
+	hub.stop()
 	i.story("two")
 	i.until("events wait", func() bool { return i.status().Joined.Unsent > 0 })
 	other := browsertest.New(t, nil)
@@ -471,10 +432,11 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	if f := i.finding("satelle-server"); !f.Works {
 		t.Errorf("AC6: doctor finds of the server: %+v", f)
 	}
-	runningHub = startHub()
+	hub.start()
+	hub.healthy()
 	i.until("what waited is sent", sent)
 
-	i.stop(runningServer)
+	serves.stop()
 	i.story("three")
 	i.until("events are sent with the server stopped", sent)
 	if f := i.finding("satelle-server"); f.Works || !strings.Contains(f.Fix, "satelle-server serve") {
@@ -486,16 +448,20 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	if out, err := i.satelle("logout"); err == nil || !strings.Contains(out, "stays signed in") {
 		t.Errorf("AC4: logout with the server stopped: %v\n%s", err, out)
 	}
-	runningServer = startServer()
+	serves.start()
+	serves.healthy()
 
 	i.readPages(issuer, server, sent)
 
-	i.migrateWhileTheyWork(b, server, hub)
+	i.migrateWhileTheyWork(b, serves, hub)
 	i.story("four")
 	i.until("events are sent after a later migration", sent)
-	i.stop(runningHub)
-	i.stop(runningServer)
-	runningHub, runningServer = startHub(), startServer()
+	hub.stop()
+	serves.stop()
+	for _, h := range []*hosted{hub, serves} {
+		h.start()
+		h.healthy()
+	}
 	i.story("five")
 	i.until("events are sent to services that started on a later schema", sent)
 
@@ -509,15 +475,15 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	if len(read) != len(kept)-unsent || !slices.Equal(read, kept[:len(read)]) || ledger.Verify(read) != nil || len(read) < 10 {
 		t.Errorf("AC8: %d events were read back of %d, and %d wait", len(read), len(kept), unsent)
 	}
-	for name, address := range map[string]string{"satelle-server": serverMetrics, "satelle-hub": hubMetrics} {
-		resp, err := http.Get("http://" + address + "/metrics")
+	for _, h := range []*hosted{serves, hub} {
+		resp, err := http.Get("http://" + h.metrics + "/metrics")
 		if err != nil {
 			t.Fatal(err)
 		}
 		text, _ := io.ReadAll(resp.Body)
 		resp.Body.Close()
-		if !regexp.MustCompile(`satelle_database_statements_total\{service="` + name + `",route="[A-Z]+ /[^"]+"\} [1-9]`).Match(text) {
-			t.Errorf("AC9: the report of %s:\n%s", name, text)
+		if !regexp.MustCompile(`satelle_database_statements_total\{service="` + h.name + `",route="[A-Z]+ /[^"]+"\} [1-9]`).Match(text) {
+			t.Errorf("AC9: the report of %s:\n%s", h.name, text)
 		}
 	}
 
@@ -540,8 +506,8 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	if out := i.ok("status"); !strings.Contains(out, "run satelle login "+server) {
 		t.Errorf("AC6: status with no sign-in says\n%s", out)
 	}
-	i.stop(runningHub)
-	i.stop(runningServer)
+	hub.stop()
+	serves.stop()
 	said := i.said.String()
 	for n, secret := range secrets {
 		if len(secret) < 8 || strings.Contains(said, secret) {
