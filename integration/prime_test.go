@@ -152,7 +152,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 
 	killed, _ := prime.prime()
 	serving[prime].cmd.Process.Kill()
-	serving[prime].cmd.Wait()
+	serving[prime].wait()
 	var next *installed
 	first.until("another takes over", func() bool { next = primeOf(others); return next != nil })
 	var renewed, named time.Time

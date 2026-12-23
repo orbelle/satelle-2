@@ -92,7 +92,7 @@ func workerImage(t *testing.T) (image string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	image = "satelle-worker-test:" + strings.ToLower(t.Name())
+	image = "satelle-worker-test:" + strings.ToLower(t.Name()+"-"+rand.Text())
 	dockerOK(t, "build", "--quiet", "--platform", "linux/amd64", "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
 	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
 	return image
@@ -218,7 +218,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	given := filepath.Join(t.TempDir(), "key")
 	cmd := y.command("satelle", "VAULT="+given)("key", "new", "worker", "--work", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
 	p, _ := y.confirmed(y.server, y.browser, cmd)
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		t.Fatalf("%v\n%s", err, p.log.String())
 	}
 	y.key = strings.TrimSpace(string(readBytes(t, given)))

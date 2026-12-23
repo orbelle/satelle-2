@@ -60,7 +60,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 		if mark == "" || !strings.Contains(asked.Body, strings.ReplaceAll(mark, "+", "&#43;")) || !strings.Contains(asked.Body, name) || !strings.Contains(asked.Body, machine) {
 			t.Errorf("AC1: the page does not show the key %s, %q and %s:\n%s", name, mark, machine, asked.Body)
 		}
-		if err := cmd.Wait(); err != nil {
+		if err := p.wait(); err != nil {
 			t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 		}
 		private = strings.TrimSpace(string(readBytes(t, filepath.Join(vault, name))))
@@ -167,7 +167,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	vault := filepath.Join(t.TempDir(), "remotes")
 	cmd := first.command("satelle")("key", "new", "remotes", "--to", "umask 077; cat > "+vault, "--work", "--factory", "trial")
 	p, asked := first.confirmed(server, b, cmd)
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 	}
 	if !strings.Contains(asked.Body, "They may join the factory trial, take its work, record what they did and leave.") {

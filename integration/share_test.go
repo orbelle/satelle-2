@@ -103,7 +103,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		}
 	}
 	serving[killed].cmd.Process.Kill()
-	serving[killed].cmd.Wait()
+	serving[killed].wait()
 	first.until("the lease of the killed one ends", func() bool {
 		return slices.ContainsFunc(first.kept(), func(e ledger.Event) bool { return e.Operation == engine.OpLapsed && e.Subject == works[gone.Worker()] })
 	})

@@ -207,7 +207,7 @@ func (i *installed) login(server string, b *browsertest.Browser, how ...string) 
 	if !strings.Contains(asked.Body, machine) {
 		i.t.Errorf("AC4: the page does not name %s:\n%s", machine, asked.Body)
 	}
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		i.t.Fatalf("AC4: login: %v\n%s", err, p.log.String())
 	}
 	if out := p.log.String(); !strings.Contains(out, server+"/device") || !strings.HasSuffix(out, "signed in to "+server+" as ann\n") {
