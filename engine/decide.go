@@ -687,8 +687,15 @@ func (v view) resume(to, step string) (string, string, error) {
 	return cmp.Or(step, to), v.onto(), nil
 }
 
+func (v view) depending() Depends {
+	if v.it.bound {
+		return v.set.Depends
+	}
+	return v.applied.set(v.onto()).Depends
+}
+
 func (v view) depends() string {
-	d := v.set.Depends
+	d := v.depending()
 	if d.Tag == "" || v.it.Step != v.flow.Place() || !v.it.Began.IsZero() {
 		return ""
 	}
@@ -710,7 +717,7 @@ func (v view) depends() string {
 
 func (v view) met(id string) bool {
 	other := v.state.Items[id]
-	return other != nil && other.Ended && slices.Contains(v.set.Depends.MetBy, other.Step)
+	return other != nil && other.Ended && slices.Contains(v.depending().MetBy, other.Step)
 }
 
 type row struct {

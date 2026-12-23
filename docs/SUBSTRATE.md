@@ -857,6 +857,11 @@ stories wait to start, which is `waits` or else `start`; the needs and gates of 
 story; and the gates of a move that was asked for. These go by the version the item has. Work is what the agent, command
 or person of that step does, and everything that is started at a later step, its gates too.
 
+The wait for another story is judged by the version in force. Until the first work of a story starts, `depends.tag` and
+`depends.met_by` are read from that version, also when the story stays on its own because its step is gone. So a new
+version that counts an end which has already come ends the wait, and no move is needed. A trial reads both from its
+commit, and a story whose work has begun from its own version.
+
 An item stays on its own version when the one in force has no such step in its workflow, or has it as a parked step or
 an end. `satelle status` says so. A trial stays on its commit. A story brought back from an end counts as one that has
 not begun.

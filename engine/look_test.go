@@ -404,6 +404,24 @@ func TestAC4AStoryThatOthersWaitForNeedsAWordOnEach(t *testing.T) {
 	w.at("sto_1", "cancelled")
 }
 
+func TestTheVersionInForceSaysWhichEndNeedsAWordOnWhoWaits(t *testing.T) {
+	t.Parallel()
+	narrow := loaded(t, lookedAt(t))
+	wide := loaded(t, lookedAt(t, "factory.toml", `met_by = ["done"]`, `met_by = ["done", "cancelled"]`))
+	raised := func(on, inForce *Set) *world {
+		w := newWorld(t, on)
+		w.waiting("sto_1")
+		w.waiting("sto_2", "after:sto_1")
+		w.applies(inForce)
+		return w
+	}
+	w := raised(narrow, wide)
+	w.must(w.book.Move("sto_1", "cancelled", "", "not wanted", owner))
+	w.ahead("sto_2", "sto_none")
+	w = raised(wide, narrow)
+	w.refused(w.book.Move("sto_1", "cancelled", "", "not wanted", owner), "name sto_2")
+}
+
 func TestAC4WhatWasSaidIsShownWhereItIsWaitedFor(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, loaded(t, lookedAt(t)))

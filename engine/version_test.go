@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -205,4 +206,114 @@ func TestAStoryBroughtBackFromItsEndTakesTheVersionInForce(t *testing.T) {
 	w.applies(smallFlow(t, "bbb", steps))
 	w.until("sto_1", "done")
 	w.begins("sto_1", "first aaa", "first bbb")
+}
+
+func waitsBy(t *testing.T, source, tag string, metBy ...string) *Set {
+	t.Helper()
+	set := smallFlow(t, source, "start = \"first\"\n[steps.first]\ncommand = \"vet\"\npass = \"second\"\n"+
+		"[steps.second]\ncommand = \"test\"\npass = \"done\"\nfail = \"first\"\n[steps.gone]\nend = true\n[[route]]\nfrom = [\"*\"]\nto = \"gone\"\n")
+	set.Depends.Tag, set.Depends.MetBy = tag, metBy
+	return allows(set, source, "second")
+}
+
+func (w *world) ahead(id string, want ...string) {
+	w.t.Helper()
+	applied, state := w.fold()
+	if _, on := Ahead(applied, state, w.now(), id); !slices.Equal(on, want) {
+		w.t.Fatalf("%s has %q ahead and not %q", id, on, want)
+	}
+}
+
+func (w *world) counts(ready, dependent int) {
+	w.t.Helper()
+	applied, state := w.fold()
+	if n := WhatNext(applied, state, w.now()); n.Ready != ready || n.Dependent != dependent {
+		w.t.Fatalf("%d are ready and %d wait, not %d and %d", n.Ready, n.Dependent, ready, dependent)
+	}
+}
+
+func TestAStoryStopsWaitingWhenTheVersionInForceCountsTheEndThatCame(t *testing.T) {
+	t.Parallel()
+	const waits = "waits for sto_1, which is at gone"
+	w := newWorld(t, waitsBy(t, "aaa", "after", "done"))
+	w.create("sto_1", Created{})
+	w.must(w.book.Move("sto_1", "gone", "", "not needed", owner))
+	w.create("sto_2", Created{Tags: []string{"after:sto_1"}})
+	w.create("sto_3", Created{Tags: []string{"after:sto_2"}})
+	w.try("sto_tried", waitsBy(t, "ccc", "after", "done"), Created{Tags: []string{"after:sto_1"}})
+	w.settle()
+	w.waits("sto_2", waits)
+	w.waits("sto_tried", waits)
+	w.ahead("sto_2", "sto_1")
+	applied, state := w.fold()
+	before := WhatNext(applied, state, w.now())
+
+	w.applies(waitsBy(t, "bbb", "after", "done", "gone"))
+	w.ahead("sto_2")
+	w.ahead("sto_tried", "sto_1")
+	w.counts(before.Ready+1, before.Dependent-1)
+	w.until("sto_2", "done")
+	w.begins("sto_2", "first bbb", "second bbb")
+	w.went("sto_2", "first pass second pass done")
+	if n := w.adoptions("sto_2"); n != 1 {
+		t.Errorf("it changed its version %d times", n)
+	}
+	w.at("sto_3", "done")
+	w.waits("sto_tried", waits)
+	w.begins("sto_tried")
+}
+
+func TestAStoryThatHasBegunKeepsItsWaitWhileOneThatHasNotTakesTheOneInForce(t *testing.T) {
+	t.Parallel()
+	const waits = "waits for sto_1, which is at gone"
+	w := newWorld(t, waitsBy(t, "aaa", "after", "done", "gone"))
+	w.create("sto_1", Created{})
+	w.must(w.book.Move("sto_1", "gone", "", "not needed", owner))
+	places := 1
+	w.loop.Take = w.takes(func(a Action) (bool, bool) {
+		if a.Item != "sto_begun" || places == 0 {
+			return false, false
+		}
+		places--
+		return true, false
+	})
+	after := Created{Tags: []string{"after:sto_1"}}
+	w.create("sto_begun", after)
+	w.create("sto_late", after)
+	w.try("sto_tried", waitsBy(t, "ccc", "after", "done", "gone"), after)
+	w.settle()
+	w.begins("sto_begun", "first aaa")
+
+	w.applies(waitsBy(t, "bbb", "after", "done"))
+	w.waits("sto_late", waits)
+	w.exits("test", 1)
+	w.loop.Take = nil
+	w.until("sto_begun", "done")
+	w.begins("sto_begun", "first aaa", "second aaa", "first aaa", "second aaa")
+	w.begins("sto_tried", "first ccc", "second ccc")
+	w.waits("sto_late", waits)
+	w.begins("sto_late")
+	if w.adoptions("sto_late") != 0 {
+		t.Error("the story that waits changed its version")
+	}
+}
+
+func TestTheTagOfTheVersionInForceSaysWhoWaitsAndWhatIsHeldBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, waitsBy(t, "aaa", "after", "done"))
+	w.loop.Take = w.takes(func(Action) (bool, bool) { return false, false })
+	w.create("sto_1", Created{})
+	w.create("sto_2", Created{Tags: []string{"needs:sto_1"}})
+	w.create("sto_3", Created{Tags: []string{"after:sto_1"}})
+	w.create("sto_4", Created{Tags: []string{"needs:sto_2"}})
+	w.settle()
+	w.applies(waitsBy(t, "bbb", "needs", "done"))
+	w.waits("sto_2", "waits for sto_1, which is at first")
+	w.ahead("sto_2", "sto_1")
+	w.ahead("sto_3")
+	w.counts(2, 2)
+	applied, state := w.fold()
+	if got, want := HoldsBack(applied, state), map[string]int{"sto_1": 2, "sto_2": 1}; !maps.Equal(got, want) {
+		t.Errorf("held back: %v and not %v", got, want)
+	}
 }
