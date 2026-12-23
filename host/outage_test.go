@@ -155,26 +155,37 @@ func TestAC1WorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testin
 
 func TestAC1ThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := outageOf(s, "")
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	fl.works(a, "sto_1")
-	a.sentAll()
-	a.cutOff()
-	s.namesAnother(b)
-	a.cut.Store(false)
-	a.says("and what runs here goes on to its end")
-	time.Sleep(4 * every)
-	if _, may := a.role.may(); may || a.asideCount() != 0 {
-		t.Error("AC1: it acts as prime beside the other, or follows before its work has ended")
-	}
-	a.opens("sto_1")
-	b.until("the result is taken", func() bool { return b.ended("sto_1") })
-	a.until("it follows the other", func() bool { return slices.Equal(a.events0(), b.events0()) })
-	fl.begins("sto_1", 1)
-	if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" || got[0].Verdict != engine.Passed {
-		t.Errorf("AC1: the result of the prime of before does not count: %+v", got)
+	for name, away := range map[string]time.Duration{"it is heard again at once": 0, "it is not heard for a minute": time.Minute} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := outageOf(s, "")
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.ready()
+			fl.works(a, "sto_1")
+			a.sentAll()
+			a.cutOff()
+			if away == 0 {
+				s.namesAnother(b)
+			} else {
+				s.passes(away, a)
+				b.says("this machine is prime under number")
+				b.keepsWorkOf(1, away)
+			}
+			a.cut.Store(false)
+			a.says("and what runs here goes on to its end")
+			time.Sleep(4 * every)
+			if _, may := a.role.may(); may || a.asideCount() != 0 {
+				t.Error("AC1: it acts as prime beside the other, or follows before its work has ended")
+			}
+			a.opens("sto_1")
+			b.until("the result is taken", func() bool { return b.ended("sto_1") })
+			a.until("it follows the other", func() bool { return slices.Equal(a.events0(), b.events0()) })
+			fl.begins("sto_1", 1)
+			if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" || got[0].Verdict != engine.Passed {
+				t.Errorf("AC1: the result of the prime of before does not count: %+v", got)
+			}
+		})
 	}
 }
 
@@ -524,7 +535,12 @@ func TestWorkOfAMachineThatHandedTheLeadBackIsStartedAgainWhenItIsNotHeard(t *te
 	fl.works(fl.hosts[0], "sto_1")
 	a, b := fl.handsBack()
 	a.cutOff()
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = seen - interval '1 minute', serves = serves - interval '1 minute' WHERE host = 1")
+	s.silent(time.Minute, 1)
+	b.keepsWorkOf(1, time.Minute)
+	if lapsed := b.did("sto_1", engine.OpLapsed); len(lapsed) != 0 {
+		t.Errorf("the work was taken back before its time was over: %+v", lapsed)
+	}
+	s.silent(5*time.Minute, 1)
 	b.until("the work has lapsed", func() bool { return b.lapsedAs("sto_1", endless) == 1 })
 	b.opens("sto_1")
 	b.until("the next prime does it", func() bool { return b.ended("sto_1") })

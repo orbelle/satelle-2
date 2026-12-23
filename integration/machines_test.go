@@ -36,7 +36,7 @@ func (w *world) joins(name string, r release) *machine {
 func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	killed, second := w.shared(w.newer, "items = 1", "--device")
+	killed, second := w.shared(w.newer, "items = 1\nwork_grace = \"0s\"", "--device")
 	third := w.joins("three", w.newer)
 	goOn := w.pauses("first")
 	ids := killed.raises(6)

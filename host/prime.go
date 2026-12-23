@@ -12,6 +12,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -36,6 +37,7 @@ type role struct {
 	hosts   []cloud.Host
 	drains  bool
 	led     time.Time
+	loops   atomic.Bool
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -69,6 +71,15 @@ func (r *role) this() int64 {
 		}
 	}
 	return 0
+}
+
+func (r *role) heard() (at time.Time) {
+	for _, h := range r.known() {
+		if h.This {
+			at = h.Seen
+		}
+	}
+	return at
 }
 
 func (r *role) name(id int64) string {
@@ -190,7 +201,12 @@ func (s *shift) begin(ctx context.Context) {
 	ctx, s.stop = context.WithCancel(ctx)
 	done := make(chan error, 1)
 	s.done = done
-	go func() { done <- s.loop.Run(ctx) }()
+	s.f.role.loops.Store(true)
+	go func() {
+		err := s.loop.Run(ctx)
+		s.f.role.loops.Store(false)
+		done <- err
+	}()
 }
 
 func (s *shift) halt() bool {
@@ -269,9 +285,13 @@ func (s *shift) take(ctx context.Context) error {
 	if f.share.busy() {
 		s.next = asked.Add(brisk)
 	}
+	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.awaited(), func(id int64) string { return cloud.NameOf(n.Hosts, id) })
+		var kept []cloud.Lease
+		kept, unheard = f.unheard(n.Hosts, n.Leases)
+		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
+	f.share.keeps(unheard)
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
 	term, _ := f.role.may()
@@ -432,6 +452,8 @@ func (f *Factory) leave(tell func(string)) {
 		err = f.send(ctx)
 	}
 	if err == nil {
+		f.stops.Store(true)
+		defer f.stops.Store(false)
 		_, _, err = f.beat(ctx, j, f.leaving())
 	}
 	if err != nil {

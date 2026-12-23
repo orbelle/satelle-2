@@ -608,6 +608,30 @@ func TestAC3ARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(
 	a.until("a person begins again", func() bool { return fl.calls("start", "rem_") == 3 })
 }
 
+func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, farAway)
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	b := fl.comesAs(r.ID)
+	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	b.cutOff()
+	s.silent(time.Minute, 2)
+	a.keepsWorkOf(2, time.Minute)
+	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
+		t.Errorf("the work of a remote that is open was taken back: %+v", lapsed)
+	}
+	must(t, a.StopRemote(r.ID, "not today", ann))
+	a.until("its work is given up", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+	if r := a.remotesNow()[0]; r.Ended.IsZero() {
+		t.Errorf("the work was taken back before the remote had ended: %+v", r)
+	}
+}
+
 func TestAC3AStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

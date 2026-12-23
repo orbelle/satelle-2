@@ -151,6 +151,20 @@ func TestStatusSaysWhichHostDoesWhatAC7(t *testing.T) {
 	}
 }
 
+func TestStatusSaysUntilWhenTheWorkOfAMachineIsKept(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
+	since := time.Date(2026, 12, 23, 14, 3, 0, 0, time.Local)
+	s.Unheard = []host.Unheard{{Machine: 2, Since: since, Until: since.Add(5 * time.Minute)}}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	want := "not heard since 2026-12-23 14:03:00, its work is kept until 2026-12-23 14:08:00"
+	if said := out.String(); strings.Count(said, "not heard since") != 1 || !regexp.MustCompile(`\n +mac .*`+want).MatchString(said) {
+		t.Errorf("status does not say %q of mac alone:\n%s", want, said)
+	}
+}
+
 func TestAC1TheLogNamesMachines(t *testing.T) {
 	t.Parallel()
 	checked := func(sequence uint64, name string) ledger.Event {

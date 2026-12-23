@@ -592,6 +592,17 @@ func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
 	holds(t, err, "is not a length of time")
 }
 
+func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "work_grace = \"2m\"\n": 2 * time.Minute, "work_grace = \"0s\"\n": 0} {
+		if c, err := config(t, "[machine]\nitems = 1\n"+text); err != nil || c.Machine.workGrace() != want {
+			t.Errorf("with %q work is kept for %s: %v", text, c.Machine.workGrace(), err)
+		}
+	}
+	_, err := config(t, "[machine]\nitems = 1\nwork_grace = \"-1m\"\n")
+	holds(t, err, "is not a length of time")
+}
+
 func TestAPermitIsOnePlainSentence(t *testing.T) {
 	const machine = "[machine]\nitems = 1\n[permits]\n"
 	for text, want := range map[string]string{

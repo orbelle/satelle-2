@@ -70,6 +70,13 @@ type share struct {
 	all      sync.WaitGroup
 	lively   time.Time
 	hurry    atomic.Bool
+	unheard  []Unheard
+}
+
+type Unheard struct {
+	Machine int64
+	Since   time.Time
+	Until   time.Time
 }
 
 func same(a, b cloud.Lease) bool { return a.Event == b.Event && a.Turn == b.Turn }
@@ -170,7 +177,7 @@ func (f *Factory) awaited() (leases []cloud.Lease) {
 	list, _ := f.pended()
 	for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
 		id, away := f.away(a.Worker)
-		ends := a.Works() && away && slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return h.ID == id && drainsOn(h, a.Item) })
+		ends := a.Works() && away && slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return h.ID == id && f.drainsOn(h, a.Item) })
 		turn := f.turn(a)
 		if !ends && !slices.ContainsFunc(list, func(p *pended) bool { return p.fits(a, turn) }) {
 			continue
@@ -184,9 +191,75 @@ func (f *Factory) awaited() (leases []cloud.Lease) {
 	return leases
 }
 
-func drainsOn(h cloud.Host, id string) bool {
+func (f *Factory) drainsOn(h cloud.Host, id string) bool {
 	o, _ := offered(h)
-	return !h.This && !h.Gone && slices.Contains(o.Drains, id)
+	if h.This || !slices.Contains(o.Drains, id) {
+		return false
+	}
+	return !h.Gone || f.comesBack(h) && f.role.heard().Before(h.Seen.Add(f.workGrace()))
+}
+
+func (f *Factory) workGrace() time.Duration {
+	c, _ := f.Config(context.Background())
+	return c.Machine.workGrace()
+}
+
+func (f *Factory) comesBack(h cloud.Host) bool {
+	o, _ := offered(h)
+	_, over := f.keptBack(h)
+	return !h.This && !o.Stops && !over
+}
+
+func (f *Factory) unheard(hosts []cloud.Host, leases []cloud.Lease) (kept []cloud.Lease, all []Unheard) {
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This })
+	if i < 0 {
+		return nil, nil
+	}
+	f.share.mu.Lock()
+	ends := slices.Clone(f.share.ends)
+	f.share.mu.Unlock()
+	now, grace := hosts[i].Seen, f.workGrace()
+	for _, h := range hosts {
+		if now.Sub(h.Seen) < cloud.LeaseLife/2 || !f.comesBack(h) {
+			continue
+		}
+		until := now
+		for _, l := range leases {
+			if l.Host != h.ID || l.Result != "" || slices.Contains(ends, l.ID) {
+				continue
+			}
+			end := now.Add(time.Duration(l.Milliseconds) * time.Millisecond)
+			from := h.Seen
+			if renewed := end.Add(-cloud.LeaseLife); renewed.After(from) {
+				from = renewed
+			}
+			if waits := from.Add(grace); waits.After(end) {
+				end = waits
+			}
+			if end.After(now) {
+				kept = append(kept, l)
+			}
+			if end.After(until) {
+				until = end
+			}
+		}
+		if until.After(now) {
+			all = append(all, Unheard{h.ID, h.Seen, until})
+		}
+	}
+	return kept, all
+}
+
+func (s *share) keeps(all []Unheard) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.unheard = all
+}
+
+func (s *share) kept() []Unheard {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.unheard
 }
 
 func (s *share) takenOver() (items []string) {
@@ -602,6 +675,9 @@ type offer struct {
 	Places []string `json:"places,omitempty"`
 	Drains []string `json:"drains,omitempty"`
 
+	Stops bool      `json:"stops,omitempty"`
+	Kept  []Unheard `json:"kept,omitempty"`
+
 	Runs *cloud.Program `json:"runs,omitempty"`
 
 	Aside   *ofAside     `json:"aside,omitempty"`
@@ -646,7 +722,7 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	}
 	check := a.Kind == engine.KindCheck
 	if hosts := f.role.known(); check {
-		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return drainsOn(h, a.Item) }); i >= 0 {
+		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return f.drainsOn(h, a.Item) }); i >= 0 {
 			return "", fmt.Sprintf("%s still works on %s", cloud.NameOf(hosts, hosts[i].ID), a.Item), nil
 		}
 	}

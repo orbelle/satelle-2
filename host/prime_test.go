@@ -51,6 +51,7 @@ type site struct {
 	line  string
 	hands bool
 	items int
+	grace string
 }
 
 func newSite(t *testing.T, d cloudtest.Database) *site {

@@ -407,8 +407,9 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 - `docker logs` and `docker exec CONTAINER satelle status` name what failed and
   why. The page of the factory does too, as long as the hub can be reached.
 - `docker stop` hands back what runs and leaves the factory. What a killed
-  container did goes on elsewhere from the record. An item with no repository
-  is not worked on here, because its files would be lost.
+  container did goes on elsewhere from the record, once `machine.work_grace` is
+  over. An item with no repository is not worked on here, because its files would
+  be lost.
 
 ## Remotes
 
@@ -538,8 +539,15 @@ is a worker in a container: it keeps to its lease as if there were others.
   one set aside. `satelle status` names each that it cannot take under "only
   on this machine", until a person says `satelle seen N`.
 - A machine that hands the lead back ends what runs there, and the new prime
-  waits for the result. When that machine is not heard for 20 seconds, the work
-  is started again.
+  waits for the result, as for the work of any machine that is out of reach.
+- The work of a machine that is out of reach goes on there, and its result counts
+  when the machine is heard again within 5 minutes, or `machine.work_grace` in
+  `satelle.toml`. After that the prime starts the work again, and a result that
+  comes later does not count. Until it is heard, the machine gets no new work.
+- A machine that says itself that it stops or hands its work back is not waited
+  for: its work is started again at once.
+- `satelle status` says of a machine that is waited for since when it is not
+  heard, and until when its work is kept.
 - `satelle status` says since when the server is away, whether new work starts,
   and how many events wait to be sent.
 

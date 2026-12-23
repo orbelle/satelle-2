@@ -33,6 +33,7 @@ func (m *member) asidesOf() (found []setAside) {
 func TestAC3AResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = noGrace
 	fl := outageOf(s, "")
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
