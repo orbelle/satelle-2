@@ -44,7 +44,7 @@ func (o outcome) what() string {
 	case o.Act != "":
 		return o.Act
 	case o.Gate != "":
-		return "the result of gate " + o.Gate
+		return "the result of " + engine.WorkOf(o.Gate)
 	}
 	return "the result of the step"
 }
@@ -259,9 +259,12 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 				return err
 			}
 			turn := uint64(0)
-			if it := state.Items[e.Subject]; it.Request != nil {
+			switch it := state.Items[e.Subject]; {
+			case a.Gate == engine.ReviewGate && it.Call != nil:
+				turn = it.Call.ID
+			case it.Request != nil:
 				turn = it.Request.Event()
-			} else if a.Look != nil {
+			case a.Look != nil:
 				turn = it.Fresh.Seq
 			}
 			open[placeOf(e.Subject, a.Gate, a.Part)] = &under{a, a.Kind == engine.KindAsk, turn}
@@ -284,7 +287,7 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 			case of == nil || of.start.Attempt != r.Attempt || of.start.Visit != r.Visit:
 				o.Why = "how it was begun is not known"
 			case of.turn >= lost[0].Sequence:
-				o.Why = "it was judged for a move or a look that was set aside too"
+				o.Why = "it was judged for a move, a look or an action that was set aside too"
 			default:
 				start := of.start.Brief()
 				if start.Worker == worker {
@@ -445,8 +448,8 @@ func (f *Factory) turn(a engine.Action) (turn uint64) {
 		return a.Request.Event()
 	}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		if it := state.Items[a.Item]; it != nil && applied.LooksBy(it, a.Gate) {
-			turn = it.Fresh.Seq
+		if it := state.Items[a.Item]; it != nil && (a.Gate == engine.ReviewGate || applied.LooksBy(it, a.Gate)) {
+			turn = applied.Turn(it, a.Gate)
 		}
 	})
 	return turn
@@ -573,6 +576,8 @@ func (p *pended) left(it *engine.Item, turn uint64, looks bool, fault string, ea
 		return p.Item + " has moved on to " + it.Step
 	case looks && turn != p.For:
 		return p.Item + " was looked at again before it could be taken"
+	case p.Gate == engine.ReviewGate && turn != p.For:
+		return "the action that it judged is not open any more"
 	case !looks && p.For != 0 && turn != p.For:
 		return "the move that it was judged for is not asked any more"
 	case it.Visit < p.Start.Visit || earlier || it.Revision.ID == "":

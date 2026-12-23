@@ -192,7 +192,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 			verdict engine.Verdict
 			reason  string
 		}{
-			"beside a verdict":    {sound, true, "", ""},
+			"beside a verdict":    {sound, true, "", "s is done"},
 			"with an unknown key": {`{"kind":"do","urgent":true}`, true, engine.Failed, "the action cannot be read"},
 			"when it is no field": {sound, false, engine.Passed, "s is done"},
 			"with nothing to ask": {"null", true, engine.Passed, "s is done"},
@@ -217,10 +217,10 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 			})
 		}
 	}
-	for text, asks := range map[string]bool{`{"reason":"","action":` + sound + `}`: true, `{"action":null}`: false} {
+	for text, asks := range map[string]bool{`{"reason":"I need it","action":` + sound + `}`: true, `{"action":null}`: false} {
 		a := answer{}
 		a.judged(json.RawMessage(text))
-		if (a.action != nil) != asks || a.verdict != "" {
+		if (a.action != nil) != asks || a.verdict != "" || asks && a.reason != "I need it" {
 			t.Errorf("%s is read as %+v", text, a)
 		}
 	}

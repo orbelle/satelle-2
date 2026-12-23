@@ -78,7 +78,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		r.Reason = err.Error()
 	case s.actions && a.action != nil:
 		call, err := engine.CallOf(a.action)
-		if r.Verdict, r.Call = "", call; err != nil {
+		if r.Verdict, r.Reason, r.Call = "", a.reason, call; err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
 		}
 	case a.verdict == "":

@@ -80,8 +80,15 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`delivery.toml: workflow delivery, step pr, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nwhen = { repository = \"moon\" }"},
 		`delivery.toml: workflow delivery, route 1, when names repository "moon", and satelle.toml`:  {"workflows/delivery.toml", "to = \"blocked\"\n\n", "to = \"blocked\"\nwhen = { repository = \"moon\" }\n\n"},
 		`factory.toml: gate vet, when names repository "moon", and satelle.toml`:                     {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nwhen = { repository = \"moon\" }"},
-		`gate facts names skill "gone"`: {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
-		`gate facts names agent "gone"`: {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		`gate facts names skill "gone"`:                                                      {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
+		`gate facts names agent "gone"`:                                                      {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
+		"actions.do: it needs an agent, a skill, and refusals of at least 1":                 {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nskill = \"plan\"\nrefusals = 1"},
+		"actions.decide: it needs an agent, a skill, and refusals of at least 1":             {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1"},
+		"actions.decide: it needs an agent, a skill, and refusals of":                        {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\""},
+		"actions.do: it needs an agent, a skill, and refusals of at least":                   {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0"},
+		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
+		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
+		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = -1"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
@@ -95,6 +102,10 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 	w := newTrial(t)
+	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = 3\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2")
+	if _, err := Check(w.Root); err != nil {
+		t.Fatalf("sound settings are refused: %v", err)
+	}
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts/pr"), 0o644))
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
 	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})

@@ -91,6 +91,7 @@ type Line struct {
 	Host   string     `json:",omitempty"`
 	Commit string     `json:",omitempty"`
 	Trial  bool       `json:",omitempty"`
+	Action *Action    `json:",omitempty"`
 }
 
 type Action struct {
@@ -200,7 +201,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Lacks = f.lacking()
 	}
 	titles := map[string]string{}
-	asides := map[string]engine.Aside{}
+	asides, listed := map[string]engine.Aside{}, map[string]bool{}
 	lost := map[string]engine.Item{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
@@ -221,8 +222,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				}
 				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: what, Commit: commit, Trial: it.Trial != nil})
 			}
-			if c := it.Call; c != nil {
-				s.Actions = append(s.Actions, Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call})
+			if c := it.Call; c != nil && c.For != engine.ForReview {
+				listed[id] = true
+				a := Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call}
+				if c.For == engine.ForPerson {
+					s.Actions = append(s.Actions, a)
+				} else {
+					s.Orchestrator = append(s.Orchestrator, Line{Item: id, Step: it.Step, Since: &a.Since, Action: &a,
+						What: fmt.Sprintf("action %d was reviewed: %s: %s", c.ID, c.Review.Verdict, c.Review.Reason), Do: fmt.Sprintf("action pass|withdraw %d REASON", c.ID)})
+				}
 			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
@@ -257,7 +265,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 		}
-		if a.Kind == engine.KindWait && !rests && slices.ContainsFunc(s.Actions, func(o Action) bool { return o.Item == a.Item }) {
+		if a.Kind == engine.KindWait && !rests && listed[a.Item] {
 			continue
 		}
 		if _, waits := lost[a.Item]; waits && a.Works() {
@@ -517,11 +525,7 @@ func (f *Factory) lapsed(id string) (why string, err error) {
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
-	what := "the work of the step"
-	if open.Gate != "" {
-		what = "gate " + open.Gate
-	}
-	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: what, Since: &open.Started, Worker: open.Worker}
+	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
 		answer := open.Gate

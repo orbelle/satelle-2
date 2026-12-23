@@ -425,6 +425,26 @@ func (c call) reply(f *host.Factory) error {
 	return f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor)
 }
 
+func (c call) actionPass(f *host.Factory) error {
+	return c.rules(f, "action pass", f.ReleaseAction)
+}
+
+func (c call) actionWithdraw(f *host.Factory) error {
+	return c.rules(f, "action withdraw", f.WithdrawAction)
+}
+
+func (c call) rules(f *host.Factory, act string, do func(uint64, string, engine.Actor) error) error {
+	action, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, act)
+	if err != nil {
+		return err
+	}
+	return do(action, strings.Join(c.args[1:], " "), by.Actor)
+}
+
 func (c call) start(f *host.Factory) error {
 	by, err := c.change(f, "start")
 	if err != nil {
