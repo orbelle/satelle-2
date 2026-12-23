@@ -371,6 +371,21 @@ func (y *yard) ended(id string) bool {
 	return it != nil && it.Ended && it.Step == "last"
 }
 
+func (y *yard) pushed(files ...string) bool {
+	y.t.Helper()
+	for line := range strings.Lines(git(y.t, y.bare, "cat-file", "--batch-all-objects", "--batch-check=%(objecttype) %(objectname)")) {
+		commit, ok := strings.CutPrefix(strings.TrimSpace(line), "commit ")
+		if !ok {
+			continue
+		}
+		held := strings.Fields(git(y.t, y.bare, "ls-tree", "--name-only", commit))
+		if !slices.ContainsFunc(files, func(name string) bool { return !slices.Contains(held, name) }) {
+			return true
+		}
+	}
+	return false
+}
+
 func (y *yard) worker(id, step string) (who string) {
 	y.t.Helper()
 	for _, e := range y.of(id, engine.OpStarted) {
@@ -435,15 +450,8 @@ func TestAC2AC8AContainerJoinsAndDrivesAStoryWithNobodyPresent(t *testing.T) {
 	if len(gates) != 1 {
 		t.Errorf("AC8: the gate was asked %d times", len(gates))
 	}
-	var pushed []string
-	for line := range strings.Lines(git(t, y.bare, "for-each-ref", "--format=%(objectname)")) {
-		commit := strings.TrimSpace(line)
-		if files := git(t, y.bare, "ls-tree", "--name-only", commit); strings.Contains(files, "made-"+id) && strings.Contains(files, "written") {
-			pushed = append(pushed, commit)
-		}
-	}
-	if len(pushed) == 0 {
-		t.Error("AC8: the work of the agent and of the script is not at the remote")
+	if !y.pushed("made-"+id, "written") {
+		t.Error("AC8: the work of the agent and of the script did not reach the remote")
 	}
 	if page := y.page(); strings.Contains(page, "has not got") || !strings.Contains(page, "working, checked") {
 		t.Errorf("AC4: the page says %s", page)
@@ -584,8 +592,8 @@ func TestAC6AC7TheWorkOfAKilledContainerEndsOnTheOther(t *testing.T) {
 		t.Errorf("AC6: the steps ended on %s and %s", one, two)
 	}
 	for _, id := range ids {
-		if !strings.Contains(git(t, y.bare, "log", "--all", "--name-only", "--format="), "made-"+id) {
-			t.Errorf("AC6: the work of %s is not at the remote", id)
+		if !y.pushed("made-" + id) {
+			t.Errorf("AC6: the work of %s did not reach the remote", id)
 		}
 	}
 }
