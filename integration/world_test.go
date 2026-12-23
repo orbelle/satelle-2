@@ -326,7 +326,7 @@ func (m *machine) status() (s standing) {
 
 type entry struct {
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To string }
+	Evidence               struct{ Gate, To, Reason string }
 }
 
 type record []entry

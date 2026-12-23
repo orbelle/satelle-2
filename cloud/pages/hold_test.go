@@ -2,11 +2,15 @@ package pages_test
 
 import (
 	"fmt"
+	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -57,8 +61,8 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.shows(stopped, "Stopped 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
 	w.shows("/f/", "Scriptorium needs you: 1")
-	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No")
-	w.same("AC2: ann", w.offersOpened(stopped, "ann"), "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold")
+	w.same("AC2: ann", w.offersOpened(stopped, "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
@@ -115,10 +119,115 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	w.must(w.book.Pause("sto_2", "", until, "the shop is closed", keeper))
 	day := time.Now().UTC().Format("2006-01-02")
 	w.shows(home+"hold", "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
-	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 2 {
-		t.Errorf("AC4: the view does not say since when both are on hold:\n%s", page)
+	w.create("sto_4", engine.Created{Title: "Ballad"})
+	w.must(w.book.Pause("sto_4", "", time.Time{}, "no paper", keeper))
+	for id, ends := range map[string]string{"sto_1": "sto_3 ends, which is at idea: the same ink", "sto_2": until.Format(time.RFC3339) + ": the shop is closed", "sto_4": "it is taken off: no paper"} {
+		w.shows(home+"hold?open="+id, "Next is on hold until "+ends)
+		w.shows(listed+"/"+id, "Now on hold until "+ends)
+	}
+	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 3 {
+		t.Errorf("AC4: the view does not say since when all are on hold:\n%s", page)
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))
 	w.hides(home+"hold", "the same ink")
+}
+
+func TestAnOpenStoryOffersHoldOrTakeOffHoldAndATaskOrEndedStoryNeither(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.create("sto_held", engine.Created{Title: "Haiku"})
+	w.must(w.book.Pause("sto_held", "", time.Time{}, "no paper", keeper))
+	w.create("sto_gone", engine.Created{Title: "Elegy"})
+	w.must(w.book.Move("sto_gone", "binned", "", "no", patron))
+	w.must(w.book.Do(w.offer(), patron, ""))
+	for id, last := range map[string]string{"sto_1": "Reason Hold", "sto_2": "Reason Hold", "sto_3": "Reason Hold", "sto_held": "Reason Take off hold", "sto_gone": "", "tsk_1": ""} {
+		row := opens(listed+"?ended=1", id)
+		if id == "tsk_1" {
+			row = opens(listed+"?show=tasks", id)
+		}
+		if !strings.Contains(w.page(row), `<tr class="detail">`) {
+			t.Errorf("%s does not open %s", row, id)
+		}
+		for _, path := range []string{listed + "/" + id, row} {
+			for _, person := range []string{"ann", "bo"} {
+				got := w.offers(path, person)
+				at := slices.IndexFunc(got, func(text string) bool { return strings.HasSuffix(strings.ToLower(text), "hold") })
+				switch {
+				case last == "" && at >= 0:
+					t.Errorf("%s offers %s %q", path, person, got)
+				case last != "" && (at != len(got)-1 || got[at] != last):
+					t.Errorf("%s offers %s %q, and not %q as the last", path, person, got, last)
+				case id == "sto_held" && len(got) != 1:
+					t.Errorf("%s offers %s %q for a story on hold", path, person, got)
+				}
+			}
+			w.same(path+" for eve, whom the factory does not name", w.offers(path, "eve"))
+		}
+	}
+}
+
+func TestAHoldIsSentOnlyWithAReasonAndTakingItOffNeedsNone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	const story, row = listed + "/sto_1", listed + "?open=sto_1"
+	field := regexp.MustCompile(`<input name="reason"[^>]* required>`)
+	if !field.MatchString(w.page(story)) || !field.MatchString(w.page(row)) {
+		t.Error("the page lets a hold be sent without a reason")
+	}
+	hold := w.form(story, "Hold")
+	for _, reason := range []string{"", "  "} {
+		if got := w.post(hold, "reason", reason); got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "A hold needs a reason.") {
+			t.Errorf("a hold with the reason %q answers %d: %s", reason, got.Code, got.Body)
+		}
+	}
+	if len(w.source.acts) != 0 {
+		t.Fatalf("a hold without a reason is stored: %+v", w.source.acts)
+	}
+	for range 2 {
+		if got := w.post(hold, "reason", "no paper"); got.Code != http.StatusSeeOther {
+			t.Errorf("a hold with a reason answers %d: %s", got.Code, got.Body)
+		}
+	}
+	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActHold || w.source.acts[0].About != "sto_1" || w.source.acts[0].Reason != "no paper" {
+		t.Fatalf("one form that is sent twice is %+v", w.source.acts)
+	}
+	w.shows(story, "ann asked: hold waits")
+	w.shows(home+"start/idea?open=sto_1", "ann asked: hold waits")
+
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "no paper", keeper))
+	if page := w.page(story); field.MatchString(page) || !strings.Contains(page, `<input name="reason"`) {
+		t.Error("the page does not leave the reason of taking off a hold to the person")
+	}
+	for _, reason := range []string{"", "there is paper"} {
+		w.source.acts = nil
+		if got := w.post(w.form(story, "Take off hold"), "reason", reason); got.Code != http.StatusSeeOther {
+			t.Errorf("taking off a hold with the reason %q answers %d: %s", reason, got.Code, got.Body)
+		}
+		if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActUnhold || w.source.acts[0].About != "sto_1" || w.source.acts[0].Reason != reason {
+			t.Errorf("taking off a hold with the reason %q is %+v", reason, w.source.acts)
+		}
+	}
+	w.shows(story, "ann asked: take off hold waits")
+}
+
+func TestTheServerStoresNoHoldFromSomebodyWhomTheFactoryDoesNotName(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	for _, person := range []string{"eve", "bo"} {
+		w.source.person = person
+		for i, what := range []string{cloud.ActHold, cloud.ActUnhold} {
+			w.source.acts = nil
+			got := w.post(offered{action: home + "acts/" + idOf(i+1), fields: url.Values{"what": {what}, "about": {"sto_1"}, "reason": {"no paper"}}})
+			if person == "bo" {
+				if got.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+					t.Errorf("%s of bo answers %d, and stored is %+v", what, got.Code, w.source.acts)
+				}
+			} else if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "eve is not one of the people of this factory") || len(w.source.acts) != 0 {
+				t.Errorf("%s of eve answers %d %s, and stored is %+v", what, got.Code, got.Body, w.source.acts)
+			}
+		}
+	}
 }

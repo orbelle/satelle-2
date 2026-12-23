@@ -46,7 +46,7 @@ func (e placed) moves() bool {
 }
 
 func (e placed) acts() bool {
-	return e.moves() || e.it != nil && slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 })
+	return e.it != nil && (!e.it.Ended && e.it.Queue == "" || e.moves() || slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 }))
 }
 
 func (e placed) about() string {
@@ -554,6 +554,7 @@ func (p page) unfold(r *row, e placed, t table) {
 	if e.moves() {
 		r.Do = append(r.Do, p.Moves(it.ID)...)
 	}
+	r.Do = append(r.Do, p.Holds(it.ID)...)
 }
 
 func (p page) next(it *engine.Item) field {

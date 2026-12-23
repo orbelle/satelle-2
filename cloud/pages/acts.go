@@ -56,6 +56,10 @@ func (s sent) Says() string {
 		return "change of the story"
 	case cloud.ActRemote:
 		return remoteAct(s.Act)
+	case cloud.ActHold:
+		return "hold"
+	case cloud.ActUnhold:
+		return "take off hold"
 	}
 	return s.What + " " + s.About
 }
@@ -68,7 +72,7 @@ func remoteAct(a cloud.Act) string {
 }
 
 func (f form) Says() string {
-	text := remoteAct(f.Act)
+	text := sent{Act: f.Act}.Says()
 	return strings.ToUpper(text[:1]) + text[1:]
 }
 
@@ -127,6 +131,18 @@ func (p page) Moves(id string) (forms []form) {
 		forms = append(forms, p.form(cloud.Act{What: cloud.ActMove, About: id, To: w.To, For: p.state.Items[id].EnteredBy}, w.At...))
 	}
 	return forms
+}
+
+func (p page) Holds(id string) []form {
+	switch {
+	case !p.named:
+		return nil
+	case engine.Pausable(p.applied, p.state, id, p.who) == nil:
+		return []form{p.form(cloud.Act{What: cloud.ActHold, About: id})}
+	case engine.Unpausable(p.applied, p.state, id, p.who) == nil:
+		return []form{p.form(cloud.Act{What: cloud.ActUnhold, About: id})}
+	}
+	return nil
 }
 
 func (p page) Starts(l line) []form {
@@ -247,6 +263,9 @@ func posted(r *http.Request) (cloud.Act, error) {
 	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
 		At: r.PostFormValue("at"), For: entered, Answer: r.PostFormValue("answer"), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
+	if a.What == cloud.ActHold && a.Reason == "" {
+		return a, cloud.Refuse(http.StatusBadRequest, "A hold needs a reason. Go back and say why.")
+	}
 	if !a.Whole() {
 		return a, errNotWhole
 	}
@@ -272,7 +291,22 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) error
 	if err != nil {
 		return err
 	}
+	if a.What == cloud.ActHold || a.What == cloud.ActUnhold {
+		if err := h.names(ctx, factory); err != nil {
+			return err
+		}
+	}
 	return h.source.Send(ctx, factory, a)
+}
+
+func (h *Pages) names(ctx context.Context, factory string) error {
+	_, err := h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+		if by := h.actors(ctx, k); !by.named {
+			return Answer{}, cloud.Refuse(http.StatusForbidden, "%s is not one of the people of this factory.", by.person.Name)
+		}
+		return Answer{}, nil
+	})
+	return err
 }
 
 func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) error {

@@ -37,6 +37,11 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		})
 		w.carriedOut(w.browser.Submit(page, action[1], values))
 	}
+	presses("needs?open="+id, "Hold", url.Values{"reason": {"the stamps are gone"}})
+	if page := w.open("/f/trial/stories/" + id); !strings.Contains(page, "on hold until it is taken off: the stamps are gone") {
+		t.Errorf("the page does not say what ends the hold:\n%s", page)
+	}
+	presses("hold?open="+id, "Take off hold", nil)
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
@@ -51,6 +56,13 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Error("the page does not show the release as ended")
 	}
 	log := m.log()
+	for did, reason := range map[string]string{"paused": "the stamps are gone", "unpaused": ""} {
+		if !slices.ContainsFunc(log, func(e entry) bool {
+			return e.Actor == "ann" && e.Item == id && e.Did == did && e.Evidence.Reason == reason
+		}) {
+			t.Errorf("satelle log does not say that ann %s the letter with the reason %q: %+v", did, reason, log)
+		}
+	}
 	if !slices.ContainsFunc(log, func(e entry) bool {
 		return e.Actor == "ann" && e.Item == id && e.Did == "finished" && e.Evidence.Gate == "liked"
 	}) || !slices.ContainsFunc(log, func(e entry) bool { return e.Actor == "ann" && e.Item == all[at].ID && e.Did == "created" }) {

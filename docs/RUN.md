@@ -251,6 +251,11 @@ satelle unhold sto_1
 - With `--after` it goes on by itself when that story has ended, at whatever end.
   With `--until` it goes on at that time, which is local unless it names a zone.
   Without either it waits until it is taken off. `unhold` ends any hold.
+- On the web, the opened entry of a story and its page have the button Hold, with
+  a reason, and Take off hold, where a reason may be left out. The people whom the
+  factory names see them. A hold made there lasts until it is taken off: `--after`
+  and `--until` are for the terminal. A prime of an earlier release refuses both,
+  and the page says so.
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
 - `satelle status`, the view On hold of the pages and the AI clients say what
@@ -293,7 +298,8 @@ The opened part holds:
 - what it waits for next, with each item that a tag of `depends` still names
 - the repository, the tags, and how many items it holds back
 - the stories that a task or a queue carries
-- a link to the story, and the forms for a move, an answer or the start of a queue
+- a link to the story, and the forms for a move, a hold, an answer or the
+  start of a queue
 
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens

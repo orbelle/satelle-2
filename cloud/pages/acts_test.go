@@ -89,11 +89,11 @@ func (w *world) same(what string, got []string, want ...string) {
 func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.same("AC1: a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"), "Reason Move to binned")
-	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned")
-	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC1: Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
-	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"), "Reason Move to binned", "Reason Hold")
+	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned", "Reason Hold")
+	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold")
+	w.same("AC1: Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
+	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Reason Hold", "Reason Hold", "Reason Hold")
 	w.same("AC1: the list of queues", w.offersOpened(listed+"?show=queues", "ann"), "Start monday")
 	w.same("AC1: the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
@@ -118,7 +118,7 @@ func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	w.shows(home, "Actions 2")
 	w.shows(home+"queues/monday", "queue monday holds 1 and starts with 2")
 	got := w.offersOpened("/f/fac_1/needs", "ann")
-	w.same("AC1: a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: a step that is gone", got, "Reason Yes No", "Reason Hold", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned", "Reason Hold")
 	w.same("AC1: an early queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 }
 
@@ -188,11 +188,11 @@ func TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween(t *testing.T) {
 func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC3: ann", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold")
+	w.same("AC3: ann", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
 	w.same("AC3: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
-	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_3", "bo"), "Reason Move to inking")
-	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Reason Move to inking", "Start monday")
+	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_3", "bo"), "Reason Move to inking", "Reason Hold")
+	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Reason Hold", "Reason Move to inking", "Reason Hold", "Start monday")
 	w.same("AC3: bo", w.offers(home+"queues/monday", "bo"), "Start monday")
 	for _, path := range []string{home, home + "needs", home + "needs?open=sto_3", home + "needs?open=queue-monday", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
 		w.same("AC3: eve, whom the factory does not name", w.offers(path, "eve"))
