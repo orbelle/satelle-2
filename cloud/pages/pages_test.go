@@ -44,9 +44,14 @@ type source struct {
 	settles   func()
 	stop      func()
 	person    string
+	looked    int
+	others    int
+	seen      []cloud.Host
+	unseen    error
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
+	s.others++
 	return s.factories, nil
 }
 
@@ -82,7 +87,23 @@ func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	return s.hosts, nil
 }
 
+func (s *source) Look(_ context.Context, factory string) func(context.Context) (pages.Seen, error) {
+	return func(context.Context) (pages.Seen, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.looked++
+		return pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
+	}
+}
+
+func (s *source) beat(hosts ...cloud.Host) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.hosts, s.seen = hosts, hosts
+}
+
 func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+	s.others++
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
@@ -623,7 +644,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

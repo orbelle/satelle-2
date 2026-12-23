@@ -352,7 +352,7 @@ func (l *large) sizes() {
 		l.t.Errorf("AC4: the pages of stories lead to %d stories, and not %d", len(stories), manyStories)
 	}
 	script := browsertest.New(l.t, nil).Open(l.server + assets.Path("js/site.js"))
-	if script.Status != http.StatusOK || regexp.MustCompile(`fetch\(|XMLHttpRequest|EventSource|WebSocket|setInterval|location`).MatchString(script.Body) {
-		l.t.Errorf("AC5: the script of the pages asks the server, or is not there: %d", script.Status)
+	if script.Status != http.StatusOK || strings.Count(script.Body, "fetch(") != 1 || regexp.MustCompile(`XMLHttpRequest|EventSource|WebSocket|sendBeacon|setInterval|location`).MatchString(script.Body) {
+		l.t.Errorf("AC3: the script of the pages asks the server in another way than by its one short request, or is not there: %d", script.Status)
 	}
 }

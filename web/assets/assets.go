@@ -183,6 +183,7 @@ type Layout struct {
 	Version string // the footer's version stamp; "" shows none
 	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
+	Again   string
 	Account *Account
 }
 

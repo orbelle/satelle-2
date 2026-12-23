@@ -187,6 +187,12 @@ func (c *Chromium) Open(url string) {
 	c.Wait("document.URL !== 'about:blank'")
 }
 
+func (c *Chromium) Before(script string) {
+	c.t.Helper()
+	c.call("Page.enable", map[string]any{}, nil)
+	c.call("Page.addScriptToEvaluateOnNewDocument", map[string]any{"source": script}, nil)
+}
+
 func (c *Chromium) Look(width, height int, scheme, motion string) {
 	c.t.Helper()
 	c.call("Emulation.setDeviceMetricsOverride", map[string]any{"width": width, "height": height, "deviceScaleFactor": 1, "mobile": false}, nil)
