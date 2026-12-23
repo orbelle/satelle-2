@@ -194,6 +194,9 @@ func TestAC7TheFormHoldsAnExampleThatPassed(t *testing.T) {
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	example("after a task", "sto_4")
+	_, err := w.book.Tag([]string{"sto_4"}, []string{"epic:rain"}, nil, engine.Client("ann"))
+	w.must(err)
+	example("after the newest was tagged", "sto_4")
 	w.must(w.book.Describe("sto_4", "verse", nil, patron))
 	example("after the newest was reworded", "sto_3")
 

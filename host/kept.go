@@ -145,7 +145,7 @@ func (f *Factory) keepWords(id string, story engine.Created, by engine.Actor, ma
 	also := mark
 	switch {
 	case unknown == nil:
-		k.Act, k.Worded, k.Mark, also = cloud.ActChange, it.Worded, mark, before.Mark
+		k.Act, k.Worded, k.Mark, also = cloud.ActChange, it.Said(), mark, before.Mark
 	case i < 0:
 		return unknown
 	}
@@ -247,7 +247,7 @@ func (f *Factory) notKept(k keptStory, refused engine.Refusal) (late bool, err e
 	by.Act = "refused " + k.Mark
 	if it, err := f.item(k.ID); err == nil {
 		about, step = it.ID, it.Step
-		if late = k.Act == cloud.ActChange && it.Worded != k.Worded; late {
+		if late = k.Act == cloud.ActChange && it.Said() != k.Worded; late {
 			by.Act = tooLate + k.Mark
 		}
 	}

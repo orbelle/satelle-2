@@ -2,6 +2,8 @@ package integration
 
 import (
 	"fmt"
+	"slices"
+	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -78,4 +80,31 @@ func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 	if n := log.times(lost, "started", "first"); n != 2 {
 		t.Errorf("the step that the killed machine was in was started %d times", n)
 	}
+
+	other := second
+	if next == second {
+		other = third
+	}
+	tagged := ids[:2]
+	next.ok(append([]string{"story", "tag", "--add", "epic:web"}, tagged...)...)
+	w.await("the other machine lists the tag of the ended stories", func() bool {
+		var with []string
+		for _, s := range other.stories() {
+			if slices.Contains(s.Tags, "epic:web") {
+				with = append(with, s.ID)
+			}
+		}
+		return slices.Equal(with, tagged)
+	})
+	for _, query := range []string{"tag=epic%3Aweb", "q=epic:web"} {
+		w.await("the server finds the two with "+query, func() bool {
+			page := w.open("/f/trial/stories?ended=1&" + query)
+			return !slices.ContainsFunc(ids, func(id string) bool {
+				return strings.Contains(page, `id="s-`+id+`"`) != slices.Contains(tagged, id)
+			})
+		})
+	}
+	w.await("the page of the story shows the tag", func() bool {
+		return strings.Contains(w.open("/f/trial/stories/"+tagged[0]), `stories?tag=epic%3aweb">epic:web</a>`)
+	})
 }

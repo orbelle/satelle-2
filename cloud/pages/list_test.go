@@ -493,4 +493,19 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	if changed := w.get(listed+"?category=verse", "If-None-Match", tag); changed.Code != http.StatusOK || slices.Contains(ids(changed.Body.String()), "sto_1") {
 		t.Errorf("AC6: a changed list answers %d", changed.Code)
 	}
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	pages := []string{listed + "?ended=1&tag=epic%3Arain", listed + "?ended=1&q=epic:rain", listed + "/sto_5"}
+	tags := map[string]string{}
+	for _, page := range pages {
+		tags[page] = w.get(page).Header().Get("ETag")
+		w.hides(page, "Untouched haiku epic", "Tags epic:rain")
+	}
+	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann"))
+	w.must(err)
+	for _, page := range pages {
+		rec := w.get(page, "If-None-Match", tags[page])
+		if body := rec.Body.String(); rec.Code != http.StatusOK || page != listed+"/sto_5" && !slices.Equal(ids(body), []string{"sto_5"}) || page == listed+"/sto_5" && !strings.Contains(words(body), "Tags epic:rain") {
+			t.Errorf("after a tag was set on an ended story %s answers %d:\n%s", page, rec.Code, words(body))
+		}
+	}
 }

@@ -168,6 +168,22 @@ func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	if list, err := w.keptStories(); err != nil || len(list) != 0 {
 		t.Errorf("AC4: it is still kept: %+v %v", list, err)
 	}
+
+	untagged := order("run_untagged", cloud.ActChange, "sto_1", "without the tag")
+	_, _, err = w.keepOrder(t.Context(), untagged)
+	must(t, err)
+	_, err = w.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, engine.Client("ann"))
+	must(t, err)
+	answers, err := w.orders(t.Context(), []cloud.Order{untagged})
+	if err != nil || len(answers) != 1 || !strings.Contains(answers[0].Refused, "sto_1 was changed since this was asked") {
+		t.Errorf("words from before a tag was set are answered with %+v %v", answers, err)
+	}
+	if _, _, err := w.keepOrder(t.Context(), untagged); err == nil {
+		t.Error("words from before a tag was set are kept again")
+	}
+	if it, err := w.item("sto_1"); err != nil || it.Title != "later" || !slices.Equal(it.Tags, []string{"epic:web"}) {
+		t.Errorf("words from before a tag was set are in the ledger: %+v %v", it, err)
+	}
 }
 
 func TestAnOrderWhoseWordsWereReplacedInAnOutageIsDoneOnce(t *testing.T) {

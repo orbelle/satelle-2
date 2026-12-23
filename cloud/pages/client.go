@@ -135,7 +135,7 @@ func (k *kept) may(a *StoryAnswer, it *engine.Item, by actors) {
 		a.NoChange = fit(err.Error(), sizeReason)
 		return
 	}
-	a.ChangeFor = it.Worded
+	a.ChangeFor = it.Said()
 }
 
 func width(s string) (size int) {

@@ -1001,7 +1001,7 @@ has not begun, and goes on in the applied workflow.
 | `title` | One line that names the story. |
 | `text` | What it asks for, with its criteria. An agent and a cold reader are given all of it. |
 | `category` | One word, which the rules of `workflows` and every `when` can match. |
-| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. |
+| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be changed later, see "Tag stories" in [Running a factory](RUN.md). |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 
 ## What a script is given

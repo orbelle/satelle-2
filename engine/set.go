@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"regexp"
 	"slices"
 	"strconv"
@@ -283,6 +284,37 @@ func (s *Set) rule(category string, tags []string, repository string) *Rule {
 		}
 	}
 	return nil
+}
+
+func (s *Set) actsOn(tag string) string {
+	if s.Depends.Tag != "" && strings.HasPrefix(tag, s.Depends.Tag+":") {
+		return "depends"
+	}
+	if slices.ContainsFunc(s.Rules.Rule, func(r Rule) bool { return r.Tag == tag }) {
+		return "workflows.rule"
+	}
+	if s.Waiting != nil && slices.Contains(s.Waiting.Tags, tag) {
+		return "waiting.tags"
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Workflows)) {
+		flow := s.Workflows[name]
+		for _, step := range slices.Sorted(maps.Keys(flow.Steps)) {
+			if flow.Steps[step].When.Tag == tag {
+				return fmt.Sprintf("step %s of workflow %s", step, name)
+			}
+		}
+		for _, r := range flow.Routes {
+			if r.When.Tag == tag {
+				return fmt.Sprintf("the route to %s of workflow %s", r.To, name)
+			}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(s.Gates)) {
+		if s.Gates[name].When.Tag == tag {
+			return "gate " + name
+		}
+	}
+	return ""
 }
 
 func (w When) unmet(category string, tags []string, repository string, paths []string) string {

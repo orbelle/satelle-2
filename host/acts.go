@@ -51,11 +51,14 @@ func (s Story) judged(c Config) (engine.Created, error) {
 }
 
 func (s Story) veiled() Story {
-	var tags []string
-	for _, tag := range s.Tags {
-		tags = append(tags, veil(tag))
+	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: veiledTags(s.Tags), Repository: s.Repository}
+}
+
+func veiledTags(tags []string) (veiled []string) {
+	for _, tag := range tags {
+		veiled = append(veiled, veil(tag))
 	}
-	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}
+	return veiled
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {
@@ -139,6 +142,10 @@ func (f *Factory) Unhold(id, reason string, by engine.Actor) error {
 }
 
 func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
+
+func (f *Factory) Tag(ids, add, remove []string, by engine.Actor) ([]string, error) {
+	return f.Book.Tag(ids, veiledTags(add), remove, by)
+}
 
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	due, err := f.Book.Due()

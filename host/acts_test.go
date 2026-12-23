@@ -11,14 +11,14 @@ import (
 )
 
 func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
-	acts := []string{"trial", "apply", "story new", "story revise", "move", "adopt", "answer", "seen", "start", "serve"}
+	acts := []string{"trial", "apply", "story new", "story revise", "story tag", "move", "adopt", "answer", "seen", "start", "serve"}
 	for _, c := range []struct {
 		who  string
 		call Caller
 		may  []string
 	}{
 		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
-		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"trial", "apply", "story new", "story revise", "move", "adopt", "start", "serve"}},
+		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"trial", "apply", "story new", "story revise", "story tag", "move", "adopt", "start", "serve"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "story revise"}},
 		{"a script of a trial", Caller{Actor: satelle, Inside: ofScript, OfTrial: true}, []string{"story new", "story revise"}},
 		{"a script of a gate", Caller{Actor: satelle, Inside: ofGate}, nil},

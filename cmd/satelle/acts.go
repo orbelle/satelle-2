@@ -251,6 +251,35 @@ func (c call) storyRevise(f *host.Factory) error {
 	return f.UnknownKey(c.ctx, by, act, f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor))
 }
 
+func (c call) storyTag(f *host.Factory) error {
+	add, ids, err := repeated(c.args, "--add")
+	if err != nil {
+		return err
+	}
+	remove, ids, err := repeated(ids, "--remove")
+	if err != nil {
+		return err
+	}
+	if len(ids) == 0 || len(add)+len(remove) == 0 {
+		return errUsage
+	}
+	by, err := c.change(f, "story tag")
+	if err != nil {
+		return err
+	}
+	changed, err := f.Tag(ids, add, remove, by.Actor)
+	if err != nil {
+		return err
+	}
+	if len(changed) == 0 {
+		c.say("nothing changed: the tags are already so")
+	}
+	for _, id := range changed {
+		c.say("%s", id)
+	}
+	return nil
+}
+
 func (c call) keeps(id string, away host.Away, err error) error {
 	if err == nil {
 		c.say("%s", untilPrime(id, away))
@@ -285,6 +314,17 @@ func option(args []string, name string) (value string, rest []string, err error)
 	}
 	value = rest[i+1]
 	return value, slices.Delete(rest, i, i+2), nil
+}
+
+func repeated(args []string, name string) (values, rest []string, err error) {
+	for rest = args; slices.Contains(rest, name); {
+		var value string
+		if value, rest, err = option(rest, name); err != nil {
+			return nil, nil, err
+		}
+		values = append(values, value)
+	}
+	return values, rest, nil
 }
 
 func (c call) move(f *host.Factory) error {
