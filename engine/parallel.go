@@ -1,7 +1,6 @@
 package engine
 
 import (
-	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -26,6 +25,7 @@ type Parallel struct {
 	Limit   int
 	History Duration
 	Least   int
+	Raise   Duration
 	Waiting int
 }
 
@@ -35,6 +35,10 @@ type Pace struct {
 	History int
 	By      string
 	Reason  string
+
+	noted   time.Time
+	changed time.Time
+	held    time.Duration
 }
 
 type Flow struct {
@@ -52,8 +56,25 @@ func (p Pace) Says(f Flow) string {
 }
 
 func (p Pace) same(o Pace) bool {
-	p.Reason, o.Reason = "", ""
-	return p == o
+	return p.Number == o.Number && p.Limit == o.Limit && p.History == o.History && p.By == o.By
+}
+
+func (p Pace) allowed(limit int) int {
+	if p.Limit == 0 {
+		return limit
+	}
+	return min(p.History, limit)
+}
+
+func (p Pace) after(last Pace, at time.Time) Pace {
+	p.noted, p.changed, p.held = at, last.changed, last.held
+	if last.By == ByHistory {
+		p.held += at.Sub(last.noted)
+	}
+	if p.History != last.allowed(p.Limit) {
+		p.changed, p.held = at, 0
+	}
+	return p
 }
 
 func (p Parallel) free() Pace {
@@ -70,110 +91,88 @@ func (p Parallel) Now(last Pace) Pace {
 
 func (a Applied) Pace(state State, now time.Time, p Parallel, load int, why string) (pace Pace, changed bool) {
 	pace = p.free()
-	was := p.Limit
-	if state.Pace.Limit != 0 {
-		was = state.Pace.History
+	was := state.Pace.allowed(p.Limit)
+	pace.History = was
+	still := pace.after(state.Pace, now)
+	allowed, slower := p.allows(state, now.Add(-time.Duration(p.History)))
+	switch {
+	case was < allowed:
+		pace.History = allowed
+	case was < p.Limit && still.held >= time.Duration(p.Raise):
+		pace.History++
+	case was > allowed && state.endedAfter(still.changed) >= p.Least:
+		pace.History--
 	}
-	levels := finished(state, now.Add(-time.Duration(p.History)))
-	low, high, slower := bounds(levels, p)
-	pace.History = min(max(was, low), high)
 	load = max(1, min(load, p.Limit))
 	switch pace.Number = min(load, pace.History); {
 	case pace.Number == p.Limit:
 	case load < pace.History:
 		pace.By, pace.Reason = ByLoad, why
 	default:
-		pace.By, pace.Reason = ByHistory, slower[pace.History+1]
-		if last := state.Pace; last.By == ByHistory && last.History == pace.History && (pace.same(last) || pace.Reason == "") {
-			pace.Reason = last.Reason
-		}
-		pace.Reason = cmp.Or(pace.Reason, "more at once finished no more")
+		pace.By, pace.Reason = ByHistory, slower
 	}
-	return pace, !pace.same(state.Pace)
+	return pace.after(state.Pace, now), !pace.same(state.Pace)
 }
 
-type level struct {
-	at    int
-	hours []float64
+func (it *Item) counts() bool {
+	return it.Ended && it.Queue == "" && it.Trial == nil && it.worked > 0
 }
 
-func finished(state State, since time.Time) (levels []level) {
-	of := map[int][]float64{}
-	for _, it := range state.Items {
-		if !it.Ended || it.Queue != "" || it.Trial != nil || it.worked <= 0 || it.Entered.Before(since) {
+func (s State) endedAfter(at time.Time) (n int) {
+	for _, it := range s.Items {
+		if it.counts() && it.Entered.After(at) {
+			n++
+		}
+	}
+	return n
+}
+
+type done struct{ among, hours float64 }
+
+func rate(stories []done) float64 {
+	among, hours := 0.0, []float64{}
+	for _, s := range stories {
+		among += s.among
+		hours = append(hours, s.hours)
+	}
+	slices.Sort(hours)
+	n := len(hours)
+	return among / float64(n) / ((hours[(n-1)/2] + hours[n/2]) / 2)
+}
+
+func (p Parallel) allows(state State, since time.Time) (number int, slower string) {
+	of := map[string][]done{}
+	for _, id := range slices.Sorted(maps.Keys(state.Items)) {
+		it := state.Items[id]
+		if !it.counts() || it.Entered.Before(since) {
 			continue
 		}
 		hours := it.worked.Hours()
 		if it.Last.Cause != CausePass && it.Last.Cause != CauseSkip {
 			hours = math.Inf(1)
 		}
-		at := int(math.Round(float64(it.crowd) / float64(it.worked)))
-		of[at] = append(of[at], hours)
+		of[it.Workflow] = append(of[it.Workflow], done{float64(it.crowd) / float64(it.worked), hours})
 	}
-	for _, at := range slices.Sorted(maps.Keys(of)) {
-		slices.Sort(of[at])
-		levels = append(levels, level{at, of[at]})
-	}
-	return levels
-}
-
-const all = -1
-
-func (l level) rate(without int) float64 {
-	n := len(l.hours)
-	if without != all {
-		n--
-	}
-	nth := func(i int) float64 {
-		if without != all && i >= without {
-			i++
-		}
-		return l.hours[i]
-	}
-	return float64(l.at) / ((nth((n-1)/2) + nth(n/2)) / 2)
-}
-
-func refuted(levels []level, least, of, without int) (found map[int]string) {
-	found = map[int]string{}
-	best, most := 0, 0.0
-	for i, l := range levels {
-		out, n := all, len(l.hours)
-		if i == of {
-			out, n = without, n-1
-		}
-		if n < least {
-			continue
-		}
-		rate := l.rate(out)
-		if most > 0 && rate <= most {
-			found[l.at] = fmt.Sprintf("%d at once finish %.2f an hour and %d finish %.2f", l.at, rate, best, most)
-		}
-		if rate > most {
-			best, most = l.at, rate
-		}
-	}
-	return found
-}
-
-func bounds(levels []level, p Parallel) (low, high int, ever map[int]string) {
-	always := refuted(levels, p.Least, all, all)
-	ever = maps.Clone(always)
-	for i, l := range levels {
-		for without := range l.hours {
-			found := refuted(levels, p.Least, i, without)
-			maps.DeleteFunc(always, func(at int, _ string) bool { return found[at] == "" })
-			for at, why := range found {
-				ever[at] = cmp.Or(ever[at], why)
+	names := slices.Sorted(maps.Keys(of))
+	for n := 2; n <= p.Limit; n++ {
+		for _, name := range names {
+			var more, fewer []done
+			for _, s := range of[name] {
+				if int(math.Round(s.among)) >= n {
+					more = append(more, s)
+				} else {
+					fewer = append(fewer, s)
+				}
+			}
+			if len(more) < p.Least || len(fewer) < p.Least {
+				continue
+			}
+			if upper, lower := rate(more), rate(fewer); upper <= lower {
+				return n - 1, fmt.Sprintf("of workflow %s, %d stories with %d or more at once finish %.2f an hour and %d with fewer finish %.2f", name, len(more), n, upper, len(fewer), lower)
 			}
 		}
 	}
-	first := func(of map[int]string) int {
-		if len(of) == 0 {
-			return p.Limit
-		}
-		return min(p.Limit, slices.Min(slices.Collect(maps.Keys(of)))-1)
-	}
-	return first(ever), first(always), ever
+	return p.Limit, ""
 }
 
 func (a Applied) New(it *Item) bool {

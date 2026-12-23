@@ -447,8 +447,8 @@ func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	}
 	day := engine.Duration(24 * time.Hour)
 	for text, want := range map[string]engine.Parallel{
-		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Waiting: 6},
-		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Waiting: 1},
+		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Raise: day / 4, Waiting: 6},
+		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nraise = \"2h\"\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Raise: day / 12, Waiting: 1},
 	} {
 		if c, err := config(t, text); err != nil || *c.Parallel != want {
 			t.Errorf("AC7: %+v %v", c.Parallel, err)

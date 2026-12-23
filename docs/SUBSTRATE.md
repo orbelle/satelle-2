@@ -35,7 +35,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
-| `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
+| `parallel.least` | How many stories each of the two groups that are compared needs, and how many must end after a change of the history's number before it is lowered again, at least 3. Without it 5. |
+| `parallel.raise` | How long the history may hold the number down before one more is tried. Without it `6h`. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from: at the newest commit of it at the git remote, which is the remote that git names for that branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
@@ -167,11 +168,17 @@ With this table satelle works out how many items the factory works on at once. T
   With neither `machine.load` nor `machine.pressure`, these limits apply: `cpu = 85`, `memory = 10`, `down = "1m"`,
   `up = "3m"`. Of these, a measure that cannot be read does not count.
 - The history. For each story that ended within `parallel.history`, the ledger tells how long it was at work and how many
-  were at work with it. A number finishes as many stories an hour as it is itself, divided by the median time of its
-  stories. A story that ended without passing counts as one that took for ever. When a higher number finished no more
-  than a lower one, the history allows one less than the higher. It needs `parallel.least` stories at both, and it must
-  hold with any single story left out, so one more than that at both. When the stories that say so are too old, the number
-  rises again.
+  were at work with it. Only stories of the same workflow are compared. For a number N they fall into two groups: those
+  that worked with N or more at once, and those that worked with fewer. A group finishes as many stories an hour as the
+  mean number at once of its stories, divided by the median time that they were at work. A story that ended without
+  passing counts as one that took for ever. N is too many when both groups have at least `parallel.least` stories and the
+  upper one does not finish more. The history allows one less than the lowest N that is too many for any workflow.
+  - It lowers its number by one at a time, and again only when `parallel.least` stories, of any workflow, have ended since
+    its number last changed.
+  - When it has decided the number for `parallel.raise` since its last change, it allows one more, also when it would
+    lower the number at that moment. The time in which the load decides does not count.
+  - When it allows more, for example because the stories that spoke against it are too old, its number rises to that at
+    once.
 
 An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
 answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for

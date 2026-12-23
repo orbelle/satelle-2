@@ -9,65 +9,245 @@ import (
 )
 
 type past struct {
-	at    int
-	hours []float64
+	workflow string
+	at       int
+	hours    []float64
+	cause    string
 }
 
-func (p past) into(state State, cause string, ended time.Time) {
+func (p past) into(state State, ended time.Time) {
 	for _, h := range p.hours {
 		worked := time.Duration(h * float64(time.Hour))
 		id := fmt.Sprintf("sto_%d", len(state.Items))
-		state.Items[id] = &Item{ID: id, Ended: true, Entered: ended, Last: Action{Cause: cause}, worked: worked, crowd: worked * time.Duration(p.at)}
+		state.Items[id] = &Item{ID: id, Workflow: p.workflow, Ended: true, Entered: ended, Last: Action{Cause: p.cause}, worked: worked, crowd: worked * time.Duration(p.at)}
 	}
 }
 
-func TestAC3TheNumberFollowsWhatWasFinished(t *testing.T) {
+func times(n int, hours float64) []float64 { return slices.Repeat([]float64{hours}, n) }
+
+func TestTheHistoryAllowsOneLessThanTheLowestNumberThatIsTooMany(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
-	p := Parallel{Limit: 6, History: Duration(24 * time.Hour), Least: 3, Waiting: 6}
+	began := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
+	p := Parallel{Limit: 6, History: Duration(24 * time.Hour), Least: 3, Raise: Duration(1000 * time.Hour), Waiting: 6}
+	slowed := []past{{"small", 2, times(3, 2), CausePass}, {"small", 5, times(3, 6), CausePass}}
 	for _, c := range []struct {
 		name  string
 		past  []past
 		later time.Duration
 		last  int
 		want  int
-		why   string
 	}{
-		{"nothing has ended", nil, 0, 0, 6, ""},
-		{"too little has ended", []past{{4, []float64{4, 4, 4}}, {6, []float64{9, 9, 9}}}, 0, 0, 6, ""},
-		{"more at work finished more", []past{{4, []float64{4, 4, 4, 4}}, {6, []float64{5, 5, 5, 5}}}, 0, 0, 6, ""},
-		{"more at work finished no more", []past{{4, []float64{4, 4, 4, 4}}, {6, []float64{8, 8, 8, 8}}}, 0, 0, 5, "6 at once finish 0.75 an hour and 4 finish 1.00"},
-		{"the same is no more", []past{{3, []float64{3, 3, 3, 3}}, {5, []float64{5, 5, 5, 5}}}, 0, 0, 4, "5 at once finish 1.00 an hour and 3 finish 1.00"},
-		{"it stays while the history says so", []past{{4, []float64{4, 4, 4, 4}}, {6, []float64{8, 8, 8, 8}}}, 23 * time.Hour, 5, 5, "6 at once"},
-		{"it rises when that is too old", []past{{4, []float64{4, 4, 4, 4}}, {6, []float64{8, 8, 8, 8}}}, 25 * time.Hour, 5, 6, ""},
+		{"nothing has ended", nil, 0, 0, 6},
+		{"too few worked with more", []past{{"small", 4, times(3, 4), CausePass}, {"small", 6, times(2, 9), CausePass}}, 0, 0, 6},
+		{"too few worked with fewer", []past{{"small", 4, times(2, 4), CausePass}, {"small", 6, times(3, 9), CausePass}}, 0, 0, 6},
+		{"more at once finished more", []past{{"small", 4, times(3, 4), CausePass}, {"small", 6, times(3, 5), CausePass}}, 0, 0, 6},
+		{"more at once finished fewer", []past{{"small", 4, times(3, 4), CausePass}, {"small", 6, times(3, 8), CausePass}}, 0, 0, 4},
+		{"the same is too many", []past{{"small", 3, times(3, 3), CausePass}, {"small", 5, times(3, 5), CausePass}}, 0, 0, 3},
+		{"numbers above the lowest one do not matter", append([]past{{"small", 6, times(3, 6), CausePass}}, slowed...), 0, 0, 2},
+		{"the smaller result of two workflows decides", append([]past{{"large", 3, times(3, 3), CausePass}, {"large", 4, times(3, 8), CausePass}}, slowed...), 0, 0, 2},
+		{"a story that did not pass took for ever", []past{{"small", 2, times(3, 2), CausePass}, {"small", 5, times(1, 2), CausePass}, {"small", 5, times(2, 2), CauseFail}}, 0, 0, 2},
+		{"it stays while the history says so", slowed, 23 * time.Hour, 2, 2},
+		{"it rises at once when that is too old", slowed, 25 * time.Hour, 2, 6},
 	} {
 		state := State{Items: map[string]*Item{}}
 		for _, past := range c.past {
-			past.into(state, CausePass, now)
+			past.into(state, began)
 		}
 		if c.last != 0 {
-			state.Pace = Pace{Number: c.last, Limit: 6, History: c.last, By: ByHistory, Reason: "6 at once finished no more"}
+			state.Pace = Pace{Number: c.last, Limit: 6, History: c.last, By: ByHistory}.after(Pace{}, began)
 		}
-		pace, _ := Applied{}.Pace(state, now.Add(c.later), p, 9, "")
-		by := ByHistory
-		if c.want == p.Limit {
-			by = ByLimit
+		now := began.Add(c.later)
+		for range p.Limit {
+			now = now.Add(time.Minute)
+			state.Pace, _ = Applied{}.Pace(state, now, p, 9, "")
+			now = now.Add(time.Minute)
+			past{"other", 1, times(p.Least, 1), CausePass}.into(state, now)
 		}
-		if pace.Number != c.want || pace.By != by || !strings.Contains(pace.Reason, c.why) {
-			t.Errorf("AC3: %s: %+v", c.name, pace)
+		if state.Pace.History != c.want || state.Pace.Number != c.want {
+			t.Errorf("%s: it rests at %+v and not at %d", c.name, state.Pace, c.want)
 		}
 	}
 }
 
-func TestAC5AReasonOfTheLoadIsNotGivenForTheHistory(t *testing.T) {
+type factory struct {
+	*world
+	Parallel
+	load  int
+	made  int
+	paces []Pace
+}
+
+func newFactory(t *testing.T, p Parallel) *factory {
+	t.Helper()
+	flow := func(name string) Workflow {
+		return Workflow{Name: name, Start: "work", Steps: map[string]Step{"work": {Command: "it", Pass: "last"}, "last": {End: true}}}
+	}
+	return &factory{world: newWorld(t, &Set{Workflows: map[string]Workflow{"small": flow("small"), "large": flow("large")}, Rules: Rules{Default: "small"}}), Parallel: p, load: p.Limit}
+}
+
+func (f *factory) asks() Pace {
+	f.t.Helper()
+	applied, state := f.fold()
+	pace, changed := applied.Pace(state, f.now(), f.Parallel, f.load, "the machine is hot")
+	if changed {
+		f.must(f.book.Note(OpParallel, "", pace, satelle))
+		f.paces = append(f.paces, pace)
+	}
+	return pace
+}
+
+func (f *factory) together(workflow string, n int, takes time.Duration) {
+	f.t.Helper()
+	var ids []string
+	for range n {
+		f.made++
+		id := fmt.Sprintf("sto_%d", f.made)
+		f.create(id, Created{Workflow: workflow, Revision: Revision{ID: "one"}})
+		f.must(f.book.Do(f.due(KindCommand, id)[0], satelle, "host 1"))
+		ids = append(ids, id)
+	}
+	f.pass(takes)
+	for _, id := range ids {
+		it := f.item(id)
+		r := it.Open[""].Answer(Passed, "")
+		r.After = &Revision{ID: "one"}
+		f.must(f.book.Finish(r, satelle))
+		f.must(f.book.Do(f.due(KindMove, id)[0], satelle, ""))
+		f.asks()
+	}
+}
+
+func (f *factory) slowed() {
+	f.t.Helper()
+	for range 3 {
+		f.together("small", 1, 10*time.Minute)
+	}
+	f.together("small", 6, 5*time.Hour)
+}
+
+func TestStoriesOfDifferentWorkflowsAreNotCompared(t *testing.T) {
 	t.Parallel()
-	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
-	state := State{Items: map[string]*Item{}, Pace: Pace{Number: 2, Limit: 6, History: 4, By: ByLoad, Reason: "the machine is hot"}}
-	past{2, []float64{2, 2, 2, 2}}.into(state, CausePass, now)
-	past{4, []float64{3, 3, 3.9, 5, 5}}.into(state, CausePass, now)
-	pace, _ := Applied{}.Pace(state, now, Parallel{Limit: 6, History: Duration(24 * time.Hour), Least: 3, Waiting: 6}, 6, "")
-	if want := (Pace{Number: 4, Limit: 6, History: 4, By: ByHistory, Reason: "more at once finished no more"}); pace != want {
-		t.Errorf("AC5: %+v", pace)
+	f := newFactory(t, Parallel{Limit: 6, History: Duration(7 * 24 * time.Hour), Least: 5, Raise: Duration(6 * time.Hour), Waiting: 6})
+	for range 6 {
+		f.together("small", 1, 10*time.Minute)
+	}
+	for range 3 {
+		f.together("large", 6, 5*time.Hour)
+	}
+	if len(f.paces) != 1 || f.paces[0].Number != 6 {
+		t.Errorf("stories that were as fast together as alone change the number: %+v", f.paces)
+	}
+}
+
+func TestMoreThatFinishesFewerLowersTheNumberOneAtATime(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t, Parallel{Limit: 6, History: Duration(7 * 24 * time.Hour), Least: 5, Raise: Duration(6 * time.Hour), Waiting: 6})
+	takes := func(n int) time.Duration { return time.Duration(max(4, n*n)) * 150 * time.Second }
+	for _, n := range []int{2, 3} {
+		f.load = n
+		for range 6 / n {
+			f.together("small", n, takes(n))
+		}
+	}
+	f.load = f.Limit
+	for range 6 {
+		n := f.asks().Number
+		f.together("small", n, takes(n))
+	}
+	numbers := []int{f.Limit}
+	for _, pace := range f.paces {
+		if pace.History != numbers[len(numbers)-1] {
+			numbers = append(numbers, pace.History)
+		}
+	}
+	if !slices.Equal(numbers, []int{6, 5, 4, 3, 2}) {
+		t.Errorf("the history allows one after the other %v: %+v", numbers, f.paces)
+	}
+}
+
+func TestTheNumberIsLoweredAgainOnlyAfterEnoughStoriesEnded(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t, Parallel{Limit: 6, History: Duration(7 * 24 * time.Hour), Least: 3, Raise: Duration(6 * time.Hour), Waiting: 6})
+	f.slowed()
+	f.pass(time.Minute)
+	was := f.asks().History
+	for _, c := range []struct {
+		workflow string
+		want     int
+	}{{"small", was}, {"large", was}, {"large", was - 1}, {"large", was - 1}, {"small", was - 1}, {"large", was - 2}} {
+		f.together(c.workflow, 1, 10*time.Minute)
+		if got := f.asks().History; got != c.want {
+			t.Fatalf("the history allows %d and not %d: %+v", got, c.want, f.paces)
+		}
+	}
+}
+
+func TestANumberThatTheHistoryHeldDownIsRaisedByOne(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t, Parallel{Limit: 6, History: Duration(7 * 24 * time.Hour), Least: 3, Raise: Duration(6 * time.Hour), Waiting: 6})
+	allows := func(want int, when string) {
+		t.Helper()
+		if got := f.asks().History; got != want {
+			t.Fatalf("%s the history allows %d and not %d: %+v", when, got, want, f.paces)
+		}
+	}
+	f.slowed()
+	allows(5, "after the first lowering")
+	for range f.Least {
+		f.together("small", 1, 10*time.Minute)
+	}
+	allows(4, "after the second lowering")
+	f.pass(2 * time.Hour)
+	f.load = 2
+	allows(4, "when the load begins to decide")
+	f.pass(10 * time.Hour)
+	allows(4, "after ten hours in which the load decided")
+	f.load = f.Limit
+	allows(4, "when the history decides again")
+	for range f.Least - 1 {
+		f.together("small", 1, time.Hour)
+	}
+	f.pass(2*time.Hour - time.Minute)
+	allows(4, "just before six hours")
+	f.together("small", 1, time.Minute)
+	allows(5, "at six hours, with a lowering due as well,")
+	for range f.Least - 1 {
+		f.together("small", 1, 10*time.Minute)
+	}
+	allows(5, "before enough stories have ended since the raise")
+	f.together("small", 1, 10*time.Minute)
+	allows(4, "when enough stories have ended since the raise")
+}
+
+func TestTheReasonOfTheHistoryNamesTheWorkflowAndBothGroups(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t, Parallel{Limit: 6, History: Duration(7 * 24 * time.Hour), Least: 3, Raise: Duration(6 * time.Hour), Waiting: 6})
+	f.asks()
+	f.slowed()
+	for range f.Least {
+		f.together("small", 1, 10*time.Minute)
+	}
+	f.load = 2
+	f.asks()
+	f.load = f.Limit
+	f.asks()
+	f.pass(6 * time.Hour)
+	f.asks()
+	const six = "by history: of workflow small, 6 stories with 2 or more at once finish 1.20 an hour and 6 with fewer finish 6.00"
+	want := []string{
+		"6 by limit: neither the load nor the history asks for fewer",
+		"5 by history: of workflow small, 3 stories with 2 or more at once finish 1.20 an hour and 3 with fewer finish 6.00",
+		"4 " + six,
+		"2 by load: the machine is hot",
+		"4 " + six,
+		"5 " + six,
+	}
+	var got []string
+	for _, pace := range f.paces {
+		got = append(got, fmt.Sprintf("%d by %s: %s", pace.Number, pace.By, pace.Reason))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("the numbers and reasons are\n%s\nand not\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
 	}
 }
 
@@ -99,46 +279,6 @@ func TestAC3AnItemThatGaveItsPlaceUpIsNotAtWork(t *testing.T) {
 	}
 	if applied, state := w.fold(); applied.Flow(state, w.now()) != (Flow{Parked: 1, Waiting: 1}) {
 		t.Errorf("AC4: %+v", applied.Flow(state, w.now()))
-	}
-}
-
-func TestAC3OneSlowOrFailedStoryChangesNothing(t *testing.T) {
-	t.Parallel()
-	now := time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC)
-	p := Parallel{Limit: 6, History: Duration(24 * time.Hour), Least: 3, Waiting: 6}
-	for _, base := range []struct {
-		past []past
-		want int
-	}{
-		{[]past{{4, []float64{4, 4, 4}}, {6, []float64{5, 5, 5}}}, 6},
-		{[]past{{4, []float64{4, 4, 4, 4}}, {6, []float64{5, 5, 6, 7}}}, 6},
-		{[]past{{4, []float64{4, 4, 4, 4}}, {6, []float64{8, 8, 8, 8}}}, 5},
-	} {
-		state := State{Items: map[string]*Item{}}
-		for _, past := range base.past {
-			past.into(state, CausePass, now)
-		}
-		first, _ := Applied{}.Pace(state, now, p, 9, "")
-		if first.Number != base.want {
-			t.Fatalf("AC3: %v gives %+v", base.past, first)
-		}
-		state.Pace = first
-		for at := range 7 {
-			for _, one := range []struct {
-				cause string
-				hours float64
-			}{{CausePass, 1000}, {CausePass, 0.01}, {CauseRequest, 1}, {CauseFail, 1}} {
-				if at == 0 {
-					continue
-				}
-				id := fmt.Sprintf("sto_%d", len(state.Items))
-				past{at, []float64{one.hours}}.into(state, one.cause, now)
-				if pace, changed := (Applied{}).Pace(state, now, p, 9, ""); changed {
-					t.Errorf("AC3: one story at %d, %+v, makes of %v %+v", at, one, base.past, pace)
-				}
-				delete(state.Items, id)
-			}
-		}
 	}
 }
 

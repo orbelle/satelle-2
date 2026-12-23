@@ -356,7 +356,7 @@ func TestAC8ARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
 		must(t, lines.Decode(&e))
 		events = append(events, e)
 	}
-	p := engine.Parallel{Limit: 3, History: engine.Duration(24 * time.Hour), Least: 3, Waiting: 3}
+	p := engine.Parallel{Limit: 3, History: engine.Duration(24 * time.Hour), Least: 3, Raise: engine.Duration(6 * time.Hour), Waiting: 3}
 	got := replay(t, events, p, time.Time{}, func(at time.Time) (int, string) {
 		if at.Hour() == 1 && at.Day() == 1 {
 			return 1, "the machine is hot"
@@ -367,8 +367,8 @@ func TestAC8ARecordedLedgerIsReplayedAgainstMadeUpLoads(t *testing.T) {
 		"01 00:00 3 by limit: neither the load nor the history asks for fewer",
 		"01 01:00 1 by load: the machine is hot",
 		"01 02:00 3 by limit: neither the load nor the history asks for fewer",
-		"01 08:00 2 by history: 3 at once finish 1.00 an hour and 2 finish 2.00",
-		"02 13:00 3 by limit: neither the load nor the history asks for fewer",
+		"01 05:00 2 by history: of workflow small, 3 stories with 3 or more at once finish 1.00 an hour and 4 with fewer finish 2.00",
+		"01 12:00 3 by limit: neither the load nor the history asks for fewer",
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("AC8: the numbers are\n%s\nand not\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
