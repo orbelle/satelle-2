@@ -76,8 +76,13 @@ func TestTheMenuHoldsThePersonAC4(t *testing.T) {
 	if page := browsertest.New(t, nil).Open(server + "/"); strings.Contains(page.Body, "@example.com") {
 		t.Errorf("AC4: one who is not signed in sees an email:\n%s", page.Body)
 	}
-	if page := s.SignIn(s.StartServer(bob, hub).URL, bob).Open(server + "/"); strings.Contains(page.Body, "ann@example.com") {
-		t.Errorf("AC4: another person sees the email of ann:\n%s", page.Body)
+	bobServer := s.StartServer(bob, hub).URL
+	bobs := s.SignIn(bobServer, bob)
+	for _, path := range []string{"/f/", "/settings", "/nothing"} {
+		page := bobs.Open(bobServer + path)
+		if !strings.Contains(page.Body, `<p class="account-email">bob@example.com</p>`) || strings.Contains(page.Body, "ann@example.com") {
+			t.Errorf("AC4: %s shows bob another email than that of bob:\n%s", path, page.Body)
+		}
 	}
 	if strings.Contains(s.Log.String(), "@example.com") {
 		t.Errorf("AC4: an email is in the log:\n%s", s.Log.String())
