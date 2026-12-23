@@ -84,7 +84,8 @@ These apply once a factory has a hub.
 The web is where a person sees and runs a factory, across all its machines. It needs no program on the person's own machine. It has six places: Overview, Needs You, Stories, Releases, Machines and Factory.
 
 - Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is not done there: it is done at that machine, or from another one with satelle worker.
-- Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
+- Each act is a record in the ledger, made as the person signed in, or by an AI client in its own name for that person. A machine then carries it out. The web never runs work itself.
+- An AI client changes a factory only where the person has let it, for each factory, in the browser. What a workflow leaves to a person alone waits there for that person.
 - Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. The held stories are a list of their own there, with who raised each and how, and what its gates said. What waits for the orchestrator and what is on hold are lists of their own there, and are not in that count. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
 - Stories can be filtered by words, status, category and any tag, and a filter can be shared as a link. A story shows its behaviour and criteria, its progress, every gate with who judged it and why, and its ledger.

@@ -17,7 +17,7 @@ type Mismatch string
 
 func (m Mismatch) Error() string { return string(m) }
 
-var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser")
+var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser, and one of an AI client is sent by that client")
 
 type Hub struct{ pool *pgxpool.Pool }
 
@@ -127,7 +127,7 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 		if err != nil {
 			return err
 		}
-		if err := f.sentByPeople(ctx, fresh); err != nil {
+		if err := f.sent(ctx, fresh); err != nil {
 			return err
 		}
 		err = f.add(ctx, term, fresh)

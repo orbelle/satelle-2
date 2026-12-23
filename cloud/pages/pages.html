@@ -79,19 +79,29 @@
 <section class="panel">{{with .New .Content}}{{template "write" .}}{{else}}<p>Only a person whom this factory names may raise a story.</p>{{end}}</section>
 {{template "bottom" .}}{{end}}
 
-{{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "back"}}was taken back{{else}}was carried out{{end}}{{end}}
+{{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">waits for a person</span>, since {{template "time" .Made}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else}}was carried out{{end}}{{end}}
 
-{{define "sent"}}{{range .}}<p class="meta">{{.By}} asked: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</p>
+{{define "sent"}}{{range .}}<p class="meta">{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</p>
 {{end}}{{end}}
+
+{{define "confirm"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
+{{$at := .At}}{{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}"{{if eq . $at}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+{{else if .At}}<input type="hidden" name="at" value="{{.At}}">
+{{end}}{{if .Answer}}<label>Answer <select name="answer"><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select></label>
+{{end}}<label>Reason <textarea name="reason" rows="4">
+{{.Reason}}</textarea></label>
+{{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back">Decline</button></p></form>{{end}}
 
 {{define "act"}}{{template "top" .}}
 {{$page := .}}{{with .Asked}}<h1>{{.Says}}</h1>
-<section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
-{{with .Reason}}<p>Reason: {{.}}</p>{{end}}
+<section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
+{{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
+{{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if eq .What "new"}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
-{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
+{{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
+{{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "aside"}}{{$page := .Page}}{{range .Lines}}<h3>{{if .Item}}<a href="{{$page.Story .Item}}">{{or .Title .Item}}</a>{{else}}{{.Queue}}{{end}}</h3>
