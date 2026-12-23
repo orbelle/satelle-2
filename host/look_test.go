@@ -1,0 +1,145 @@
+package host
+
+import (
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	looks = `name = "small"
+start = "first"
+[look]
+gate = "wanted"
+finished = 1
+to = { keep = "first", stale = "dropped" }
+[steps.first]
+command = "small"
+pass = "last"
+[steps.last]
+end = true
+[steps.dropped]
+end = true
+[[route]]
+from = ["*"]
+to = "dropped"
+[[route]]
+from = ["dropped"]
+to = "first"
+[depends]
+tag = "after"
+met_by = ["last"]
+[gates.wanted]
+`
+	reader = "[agents.reader]\nprogram = \"claude\"\nmodel = \"reader\"\nfamily = \"one\"\nlimit = \"5m\"\n"
+)
+
+func (m *member) aged(text string) (tip string) {
+	m.t.Helper()
+	must(m.t, m.Book.Create("sto_look", engine.Created{Title: "the old one", Text: text, Repository: "child", Tags: []string{"after:sto_never"}}, ann))
+	must(m.t, m.Book.Create("sto_next", engine.Created{Title: "the next one", Repository: "child", Tags: []string{"after:sto_look"}}, ann))
+	m.until("the worktree is made", func() bool {
+		it, err := m.item("sto_look")
+		return err == nil && it.Revision.ID != ""
+	})
+	write(m.t, filepath.Join(m.child, "since"), "made since\n")
+	git(m.t, m.child, "add", "--all")
+	git(m.t, m.child, "commit", "--quiet", "-m", "Since")
+	must(m.t, m.Book.Create("sto_done", engine.Created{Title: "the done one", Repository: "child"}, ann))
+	return git(m.t, m.child, "rev-parse", "HEAD")
+}
+
+func TestAC2ALookReadsTheCodeOfThatMoment(t *testing.T) {
+	m := alone(t, map[string]string{"workflows/small.toml": looks + "review = \"do\"\nagents = [\"reader\"]\n", "skills/do.md": "Is it wanted?\n", agentsFile: reader})
+	goOn := m.paused("sto_look")
+	m.serveNext(takes)
+	tip := m.aged("looks stale sto_done")
+	m.atWork("sto_look")
+	open := m.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_look" })
+	if len(open) != 1 || open[0].Code != tip || open[0].Look == nil {
+		t.Fatalf("%+v", open)
+	}
+	dir := m.sessionDir(open[0].Session)
+	if got := read(t, filepath.Join(dir, "checkout"), "since"); got != "made since\n" {
+		t.Errorf("the checkout holds %q", got)
+	}
+	if exists(filepath.Join(dir, "change")) || exists(filepath.Join(m.workDir("sto_look"), "since")) {
+		t.Error("the look is given the change of the story, or its worktree has moved")
+	}
+	prompt := read(t, dir, "prompt.md")
+	for _, want := range []string{
+		"- judged against: " + tip + "\n",
+		"- finished since it was raised or last looked at: sto_done, the done one; at step last\n",
+		"- waits beside it: sto_next, the next one; at step first\n",
+		"- waits for this story, and is named in the reason of an answer that ends it: sto_next, the next one; at step first\n",
+		"- answer keep: the story stays at first\n", "- answer stale: the story ends at dropped\n",
+	} {
+		if !strings.Contains(prompt, want) {
+			t.Errorf("the prompt has not %q:\n%s", want, prompt)
+		}
+	}
+	if strings.Contains(prompt, "changed files") || strings.Contains(prompt, "the change:") {
+		t.Errorf("the prompt describes the old revision:\n%s", prompt)
+	}
+	m.handsOver()
+	m.serveNext(takes)
+	goOn()
+	m.until("the look has ended", func() bool { it, _ := m.item("sto_look"); return it.Look != nil })
+	it, err := m.item("sto_look")
+	must(t, err)
+	if it.Step != "first" || it.Look.Verdict != engine.Cannot || !strings.Contains(it.Look.Reason, `answered "stale"`) || !strings.Contains(it.Look.Reason, "name sto_next") || it.Look.Commit != tip {
+		t.Errorf("%s %+v", it.Step, it.Look)
+	}
+}
+
+func TestAC2AScriptReadsTheCodeOfThatMoment(t *testing.T) {
+	script := "#!/bin/sh\nset -eu\ntest ! -e since\ngit show \"$SATELLE_CODE:since\" > /dev/null\nprintf 'stale\\n%s\\n' \"$SATELLE_FINISHED\" > \"$SATELLE_ANSWER\"\necho \"done by $SATELLE_FINISHED, and $SATELLE_DEPENDENTS goes on beside $SATELLE_BESIDE\"\n"
+	m := alone(t, map[string]string{"workflows/small.toml": looks + "command = \"wanted\"\n", "scripts/wanted": script})
+	m.serveNext(takes)
+	tip := m.aged("")
+	m.until("the look ends the story", func() bool { return m.ended("sto_look") })
+	it, err := m.item("sto_look")
+	must(t, err)
+	if it.Step != "dropped" || it.Last.Reason != "done by sto_done, and sto_next goes on beside sto_next" || it.Look.Because[0] != "sto_done" || it.Look.Commit != tip {
+		t.Errorf("%+v\n%+v", it.Last, it.Look)
+	}
+}
+
+func TestAC5AStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})
+	bare := filepath.Join(t.TempDir(), "child.git")
+	git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+	git(t, w.child, "remote", "add", "origin", bare)
+	p := w.story("sto_1", "child")
+	commit := w.commit(p, "work")
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
+	published := func(want bool) {
+		t.Helper()
+		w.swept = time.Time{}
+		w.exchange(t.Context(), func(s string) { t.Error(s) })
+		if got := strings.Contains(git(t, bare, "for-each-ref", "--format=%(objectname) %(refname)"), commit+" "+shared("sto_1", commit)); got != want {
+			t.Fatalf("the commit is at the remote: %t", got)
+		}
+	}
+	published(true)
+	must(t, w.Book.Move("sto_1", "dropped", "", "not wanted", ann))
+	published(false)
+	w.tidy(t.Context(), func(s string) { t.Error(s) })
+	if exists(p.dir) {
+		t.Fatal("the worktree stays")
+	}
+	must(t, w.Book.Move("sto_1", "first", "", "wanted", ann))
+	if got := w.revision("sto_1").ID; got != commit {
+		t.Errorf("it is at %s and not at %s", got, commit)
+	}
+	if _, err := os.Stat(filepath.Join(p.dir, "work")); err != nil {
+		t.Error(err)
+	}
+	published(true)
+}

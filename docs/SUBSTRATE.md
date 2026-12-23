@@ -146,6 +146,10 @@ and `waiting` are each written once.
 | `start` | Its first step. |
 | `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
+| `look.gate` | The gate that judges a waiting story again. It is a `command`, or a `review` with one agent, and no step or route of the workflow names it. See "Waiting stories are looked at again". |
+| `look.after` | A story is due this long after it was raised or last looked at. |
+| `look.finished` | It is due when this many stories of its repository have finished since then. With both keys the first to come true counts. |
+| `look.to.NAME` | NAME is an answer of the gate, and this is the step it leads to: the one where stories wait, one before it, a parked step or an end. |
 
 ### Steps
 
@@ -181,7 +185,7 @@ A `[[route]]` is a move that is asked for with `satelle move`.
 
 | Key | What it says |
 |---|---|
-| `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. |
+| `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. An end that is named here can be left: see "Waiting stories are looked at again". |
 | `route.to` | The step it goes to. `@prior` is the step that a parked item came from. |
 | `route.by` | The people and roles that may take it. Without it anybody may. |
 | `route.gates` | Gates on the move, as for a step. |
@@ -339,6 +343,74 @@ judged and let in again. A story that later work sent back to `backlog` has left
 So held stories need a parked step of their own when another one has a route straight into later work, and with several
 steps before the backlog a story is sent back from there to the first of them.
 
+### Waiting stories are looked at again
+
+With the table `look`, the stories at the step where they wait are judged again as the work goes on. Without it nothing
+is looked at. Set it only when every machine and the server run a release that knows it: an older one cannot read it.
+
+```toml
+name = "delivery"
+start = "backlog"
+
+[look]
+gate = "still-wanted"
+after = "14d"
+finished = 20
+to = { keep = "backlog", rewrite = "returned", stale = "cancelled" }
+
+[steps.backlog]
+pass = "build"
+
+[steps.returned]
+park = true
+
+[steps.build]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["returned", "cancelled"]
+to = "backlog"
+
+[[route]]
+from = ["backlog", "returned"]
+to = "cancelled"
+
+[gates.still-wanted]
+command = "still-wanted"
+
+[workflows]
+default = "delivery"
+
+[depends]
+tag = "after"
+met_by = ["done"]
+```
+
+A story is looked at while its work at that step has not begun, or while it stays there until it changes. A finished
+story is one that `waiting` counts. The look comes after all other work, one story at a time, and the one that has waited
+longest for it is first. A story that is due starts no work before its look.
+
+The gate judges against the branch of the repository as it is then, and not against the story's own branch. It is told
+which stories finished since the last look, which wait beside this one, and which wait for it. It gives one of the
+answers in `look.to`, a reason, and the IDs of the stories that made it so. An answer that keeps the story where it is
+changes nothing else. A look that could not be done, or that gave another answer, keeps the story too, and says why.
+`satelle status` shows the age and the last look of each waiting story, and the page of a story shows the whole of it.
+
+In a workflow with `look`, a story that others wait for is not cancelled in silence. While a story waits for this one by
+the tag of `depends` and has not begun, no answer and no move brings this one to an end outside `met_by` unless the
+reason names it. The story that waits then shows that reason.
+
+A route whose `from` names an end brings a story back with its title, text, category and tags as they were. It leads to a
+step to work at, has no gates, and is not for a workflow that a queue starts. The story needs a place, counts as one that
+has not begun, and goes on in the applied workflow.
+
 ## What a script is given
 
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of
@@ -365,6 +437,11 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |
 | `SATELLE_SEND_BACK` | A file for a task's step: each line, `ID REASON`, sends that item back as failed. It counts only when the script passes. |
+| `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. It counts only when the script passes. |
+| `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
+| `SATELLE_FINISHED` | For the gate of `look`: the stories of the repository that finished since the last look, with a space between them. |
+| `SATELLE_BESIDE` | The same for the stories that wait there too. |
+| `SATELLE_DEPENDENTS` | The same for the stories that wait for this one. |
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |

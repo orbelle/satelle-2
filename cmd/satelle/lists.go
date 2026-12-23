@@ -320,6 +320,24 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
+func waiting(stories []engine.Waited) section {
+	s := section{title: "waiting stories"}
+	ago := func(at time.Time) string { return time.Since(at).Round(time.Second).String() + " ago" }
+	for _, w := range stories {
+		looked := "never looked at"
+		if w.Looked != nil {
+			answer := w.Answer
+			if w.Verdict == engine.Cannot {
+				answer = "could not be judged"
+			}
+			looked = "looked at " + ago(*w.Looked) + ": " + answer
+		}
+		s.rows = append(s.rows, []string{w.ID, w.Title, w.Step, "raised " + ago(w.Raised), looked})
+		s.does = append(s.does, "")
+	}
+	return s
+}
+
 func sections(s host.Status) (parts []section) {
 	if len(s.Held) != 0 {
 		parts = append(parts, holds(s.Held))
@@ -341,6 +359,9 @@ func sections(s host.Status) (parts []section) {
 			shown.does = append(shown.does, l.Do)
 		}
 		parts = append(parts, shown)
+	}
+	if len(s.Waiting) != 0 {
+		parts = append(parts, waiting(s.Waiting))
 	}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {

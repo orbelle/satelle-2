@@ -32,13 +32,14 @@ type Status struct {
 	Queues   []Line
 	Load     []Load
 	Agents   []cloud.Agent
-	Machine  *cloud.Load    `json:",omitempty"`
-	Intake   *engine.Intake `json:",omitempty"`
-	Joined   *Joined        `json:",omitempty"`
-	Service  *Service       `json:",omitempty"`
-	Unread   string         `json:",omitempty"`
-	Lacks    []cloud.Lack   `json:",omitempty"`
-	Parallel *Parallel      `json:",omitempty"`
+	Machine  *cloud.Load     `json:",omitempty"`
+	Intake   *engine.Intake  `json:",omitempty"`
+	Waiting  []engine.Waited `json:",omitempty"`
+	Joined   *Joined         `json:",omitempty"`
+	Service  *Service        `json:",omitempty"`
+	Unread   string          `json:",omitempty"`
+	Lacks    []cloud.Lack    `json:",omitempty"`
+	Parallel *Parallel       `json:",omitempty"`
 }
 
 type Parallel struct {
@@ -169,6 +170,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		s.Intake = applied.Intake(state, time.Now())
+		s.Waiting = engine.WaitingStories(applied, state)
 		s.Held = engine.Holding(applied, state, time.Now())
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())

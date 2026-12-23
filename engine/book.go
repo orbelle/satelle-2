@@ -361,6 +361,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			n.Family = author.Family
 			n.Agent = cmp.Or(author.Agent, a.Agent)
 			n.Model = author.Model
+			n.Code = author.Code
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
@@ -428,6 +429,11 @@ func (b *Book) Finish(r Result, by Actor) error {
 				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
 			}
 		}
+		if open.Look != nil && r.Verdict != Cannot {
+			if err := v.answered(open.Look, r.Report); err != nil {
+				return entry{}, refuse("%s answered %q, and that does not count: %v; its reason was: %s", what, r.Answer, err, r.Reason)
+			}
+		}
 		if r.Verdict != Passed && len(r.Back) != 0 {
 			r.Back = nil
 			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
@@ -470,11 +476,21 @@ func (b *Book) resume(id string, by Actor) error {
 }
 
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+	return b.leaving(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+}
+
+func (b *Book) leaving(id string, by Actor, build func(view) (entry, error)) error {
+	return b.record(by, func() (entry, error) {
+		v, err := b.view(id)
+		if err != nil && (v.it == nil || !slices.ContainsFunc(v.flow.Routes, func(r Route) bool { return v.flow.covers(r, v.it.Step) })) {
+			return entry{}, err
+		}
+		return build(v)
+	})
 }
 
 func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.leaving(id, by, func(v view) (entry, error) {
 		if v.it.EnteredBy != entered {
 			return entry{}, v.it.Left()
 		}
@@ -540,6 +556,9 @@ func (v view) admit(e entry, err error) (entry, error) {
 		if to, _, err = v.target(a.To, a.At); err != nil {
 			return entry{}, err
 		}
+	}
+	if err := v.unsaid(to, a.Reason); err != nil {
+		return entry{}, err
 	}
 	note, err := v.joins(v.applied.set(a.Onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
 	if err != nil {

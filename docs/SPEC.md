@@ -153,6 +153,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
 - A workflow can name the step at which its stories wait for a place and for each other. Without it that is the first step. Before that step a story is held: it takes no place there, and goes on when the workflow's own gates and routes let it. A story can be revised until it leaves that step, and a change after it was let in sends it back to the first step.
 - The factory can limit how many stories wait at that step, by the rate at which it finishes them. Above the limit no story comes in, unless the factory names its category or tag: a new one is refused, and a held one stays where it is, with the reason. A story that is there is never refused by it.
+- A workflow can have its waiting stories judged again, after a time or after a number of stories were finished in the repository. It names the gate and where each answer leads. The look comes after all other work and one at a time. In such a workflow a story that others wait for is not cancelled while the reason does not say what becomes of them. A route can bring an ended story back with its text as it was.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
 ## Tests

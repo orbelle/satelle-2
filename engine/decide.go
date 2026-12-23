@@ -69,6 +69,9 @@ type Action struct {
 	By          string     `json:",omitempty"`
 	Role        string     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
+	Code        string     `json:",omitempty"`
+	Because     []string   `json:",omitempty"`
+	Look        *Looking   `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -109,7 +112,7 @@ func (d decider) view(it *Item) view {
 
 func (v view) left() bool {
 	if v.flow.Place() == v.flow.Start {
-		return v.it.Step != v.flow.Start || v.it.Last.Step != ""
+		return v.it.Step != v.flow.Start || v.it.Last.Step != "" && !v.it.Again
 	}
 	return v.it.Past
 }
@@ -141,7 +144,11 @@ func (d decider) item(it *Item) []Action {
 		return v.request()
 	case v.step.Park:
 		return v.wait("set aside from %s: %s", it.Prior, it.Last.Reason)
-	case it.Stay != "":
+	}
+	if next := v.look(); next != nil {
+		return next
+	}
+	if it.Stay != "" {
 		return v.wait("waits here until it changes: %s", it.Stay)
 	}
 	if reason := v.depends(); reason != "" {
@@ -435,6 +442,9 @@ func (v view) request() []Action {
 	why := strings.Join(reasons, "; ")
 	if verdict == Passed {
 		to, onto, err := v.target(r.To, r.At)
+		if err == nil {
+			err = v.unsaid(to, r.Reason)
+		}
 		var note string
 		if err == nil {
 			note, err = v.joins(v.applied.set(onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
@@ -448,15 +458,19 @@ func (v view) request() []Action {
 		}
 		why = err.Error()
 	}
+	return v.decline(why)
+}
+
+func (v view) decline(why string) []Action {
 	a := v.base(KindDecline, why)
-	a.To = r.To
+	a.To = v.it.Request.To
 	return []Action{a}
 }
 
 func (v view) target(to, step string) (string, string, error) {
 	if to == Prior {
 		to = v.it.Prior
-	} else if s := v.flow.Steps[to]; !v.step.Park || s.End || s.Park {
+	} else if s := v.flow.Steps[to]; !v.step.Park && !v.step.End || s.End || s.Park {
 		return to, v.it.Version, nil
 	}
 	return v.resume(to, step)
@@ -497,7 +511,7 @@ func (v view) depends() string {
 			return fmt.Sprintf("waits for %s, which is not in the ledger", id)
 		}
 		if !other.Ended || !slices.Contains(d.MetBy, other.Step) {
-			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step)
+			return fmt.Sprintf("waits for %s, which is at %s", id, other.Step) + v.word(other)
 		}
 	}
 	return ""
@@ -517,7 +531,11 @@ func (d decider) due() (items, queues []Action) {
 		if len(next) == 0 {
 			continue
 		}
-		rows = append(rows, row{d.view(it).rank(), it.waited(), next})
+		rank := d.view(it).rank()
+		if next[0].Look != nil {
+			rank = 3
+		}
+		rows = append(rows, row{rank, it.waited(), next})
 		if len(next) == 1 && next[0].Queue != "" {
 			waiting[next[0].Queue] = append(waiting[next[0].Queue], it)
 		}

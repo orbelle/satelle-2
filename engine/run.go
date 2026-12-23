@@ -29,6 +29,7 @@ const (
 	moveEnv     = "SATELLE_MOVE_"
 	outFile     = "out"
 	backFile    = "back"
+	answerFile  = "answer"
 )
 
 type Waits string
@@ -92,6 +93,10 @@ func (c Commands) Command(ctx context.Context, a Action, scratch string) (*exec.
 	cmd.Env = append(append(inherited, c.Env...), "SATELLE_ITEM="+a.Item, "SATELLE_WORKFLOW="+a.Workflow, "SATELLE_VERSION="+a.Version,
 		"SATELLE_STEP="+a.Step, "SATELLE_GATE="+a.Gate, fmt.Sprintf("SATELLE_ATTEMPT=%d", a.Attempt), "SATELLE_REVISION="+a.Revision.ID,
 		"SATELLE_CARRIES="+strings.Join(carries, " "), "SATELLE_SEND_BACK="+filepath.Join(scratch, backFile))
+	if l := a.Look; l != nil {
+		cmd.Env = append(cmd.Env, "SATELLE_ANSWER="+filepath.Join(scratch, answerFile), "SATELLE_CODE="+a.Code,
+			"SATELLE_FINISHED="+strings.Join(l.Finished, " "), "SATELLE_BESIDE="+strings.Join(l.Beside, " "), "SATELLE_DEPENDENTS="+strings.Join(l.Dependents, " "))
+	}
 	if r := a.Request; r != nil {
 		cmd.Env = append(cmd.Env, moveEnv+"BY="+c.hide(r.By), moveEnv+"TO="+r.To, moveEnv+"REASON="+c.hide(r.Reason))
 	}
@@ -113,6 +118,14 @@ func (c Commands) Read(a Action, scratch string, code int, err error) Report {
 	if err != nil {
 		last = cmp.Or(last, a.Command+": "+err.Error())
 		r.Reason = cmp.Or(r.Reason, last)
+	}
+	if a.Look != nil && code == 0 {
+		data, err := os.ReadFile(filepath.Join(scratch, answerFile))
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return Report{Verdict: Cannot, Reason: err.Error()}
+		}
+		word, because, _ := strings.Cut(c.hide(string(data)), "\n")
+		r.Answer, r.Because = strings.TrimSpace(word), strings.Fields(because)
 	}
 	data, err := os.ReadFile(filepath.Join(scratch, backFile))
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -170,6 +183,7 @@ type Loop struct {
 	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
+	Code      func(Action) (string, error)
 	looked    map[string]time.Time
 }
 
@@ -427,6 +441,14 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 			}
 			worker = who
 		}
+		if a.Look != nil && s.Code != nil {
+			if author.Code, err = s.Code(a); err != nil {
+				if err := s.told(refuse("the look at %s is not started: %v", a.Item, err)); err != nil {
+					return changed, err
+				}
+				continue
+			}
+		}
 		began, err := s.begin(ctx, a, worker, author)
 		if err != nil {
 			return changed, err
@@ -457,6 +479,7 @@ func (s *session) begin(ctx context.Context, a Action, worker string, author Aut
 	}
 	a.Session = author.Session
 	a.Family = author.Family
+	a.Code = author.Code
 	a.Agent = cmp.Or(author.Agent, a.Agent)
 	if a.Works() {
 		a.Worker = worker

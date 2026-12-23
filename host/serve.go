@@ -219,6 +219,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			return who, full
 		},
 		Keeps: f.keeps,
+		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
 		Goes:  f.goes,
 		Leave: func(jobs []engine.Action) bool { return s.leave(ctx, jobs) },
 		Tell:  tell,

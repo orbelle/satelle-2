@@ -34,6 +34,14 @@ type Workflow struct {
 	Waits  string `json:",omitempty"`
 	Steps  map[string]Step
 	Routes []Route
+	Look   *Look `json:",omitempty"`
+}
+
+type Look struct {
+	Gate     string
+	After    Duration `json:",omitempty"`
+	Finished int      `json:",omitempty"`
+	To       map[string]string
 }
 
 type Step struct {

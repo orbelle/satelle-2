@@ -1,0 +1,54 @@
+package main
+
+import (
+	"os"
+	"regexp"
+	"slices"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func TestAC7StatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", "a text", `repository = "child"`, `tags = ["after:sto_none"]`)
+	gone := w.story("An article", "a text", `category = "article"`)
+	w.ok("move", gone, "dropped", "not wanted")
+	shows := func(looked string) {
+		t.Helper()
+		want := `(?m)^waiting stories\n  ` + id + `  Part one  backlog  raised \d+s ago  ` + looked + `$`
+		if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) || regexp.MustCompile(gone).MatchString(out) {
+			t.Fatalf("status is\n%s", out)
+		}
+	}
+	shows("never looked at")
+	if s := w.status().Waiting; len(s) != 1 || s[0].ID != id || s[0].Raised.IsZero() || s[0].Looked != nil {
+		t.Fatalf("%+v", s)
+	}
+
+	w.edit("workflows/delivery.toml", "[steps.backlog]", "[look]\ngate = \"still-wanted\"\nafter = \"2s\"\nto = { keep = \"backlog\" }\n\n[steps.backlog]")
+	w.edit("workflows/factory.toml", "[gates.story-shape]", "[gates.still-wanted]\ncommand = \"still-wanted\"\n\n[gates.story-shape]")
+	script := w.path("scripts/still-wanted")
+	w.write(script, "#!/bin/sh\necho keep > \"$SATELLE_ANSWER\"\n")
+	w.must(os.Chmod(script, 0o755))
+	w.commit(w.factory, "Look at what waits")
+	w.ok("apply")
+	id = w.story("Part one", "a text", `repository = "child"`, `tags = ["after:sto_none"]`)
+	w.serve()
+	of := func() engine.Waited {
+		s := w.status().Waiting
+		if i := slices.IndexFunc(s, func(s engine.Waited) bool { return s.ID == id }); i >= 0 {
+			return s[i]
+		}
+		return engine.Waited{}
+	}
+	w.until("it is looked at", func() bool { return of().Looked != nil })
+	if s := of(); s.Answer != "keep" || s.Verdict != engine.Passed {
+		t.Fatalf("%+v", s)
+	}
+	want := `(?m)^  ` + id + `  Part one  backlog  raised \d+s ago  looked at \d+s ago: keep$`
+	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
+		t.Fatalf("status is\n%s", out)
+	}
+}

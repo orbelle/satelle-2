@@ -199,7 +199,7 @@ func (a Applied) Flow(state State, now time.Time) (f Flow) {
 			f.Runs++
 		case !v.left():
 		default:
-			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.Works) {
+			if len(it.Waiting) == 0 && slices.ContainsFunc(d.item(it), Action.advances) {
 				f.Parked++
 			}
 			if it.Queue == "" && it.Place == "" && it.Task == "" && it.Stay == "" && !v.step.Park {
@@ -243,8 +243,10 @@ func (f *folder) places(it *Item, operation string) {
 	}
 }
 
+func (a Action) advances() bool { return a.Works() && a.Look == nil }
+
 func (f *folder) goesOn(it *Item) bool {
 	return slices.ContainsFunc(decider{f.applied, f.state, f.at}.item(it), func(a Action) bool {
-		return a.Works() || a.Kind == KindMove || a.Kind == KindSkip || a.Kind == KindExpire
+		return a.advances() || a.Kind == KindMove || a.Kind == KindSkip || a.Kind == KindExpire
 	})
 }
