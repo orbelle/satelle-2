@@ -150,7 +150,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	argv := append(append(through, program), use.args(s)...)
 	cmd := exec.Command(argv[0], argv[1:]...)
 	cmd.Dir = s.dir
-	cmd.Env = append(without(withoutMarkers(append(around, env...)), use.outranks), "SATELLE_SESSION="+s.id)
+	cmd.Env = slices.Concat(without(withoutMarkers(append(around, env...)), use.outranks), use.sets, []string{"SATELLE_SESSION=" + s.id})
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	if use.stdin != nil {
 		given := filepath.Join(dir, "stdin")

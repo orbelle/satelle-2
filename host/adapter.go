@@ -25,6 +25,7 @@ type adapter struct {
 	markers  []string
 	levels   []string
 	outranks []string
+	sets     []string
 	install  string
 	signIn   string
 	trust    *trust
