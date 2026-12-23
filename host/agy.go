@@ -70,6 +70,9 @@ func agyCommands(expressions ...string) (rules []string) {
 	return rules
 }
 
+var agyVerbs = map[string]string{"read_file": reading, "view_file": reading, "write_file": editing, "edit_file": editing, "write_to_file": editing,
+	"replace_file_content": editing, "multi_replace_file_content": editing, "run_command": running}
+
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
 	levels:  []string{"none", "low", "medium", "high", "xhigh", "max"},
@@ -125,8 +128,11 @@ var agy = adapter{
 		var m struct {
 			Event string
 			Step  struct {
-				Tool string `json:"tool_name"`
-				Info struct {
+				State string
+				Type  string `json:"step_type"`
+				Text  string `json:"text_delta"`
+				Tool  string `json:"tool_name"`
+				Info  struct {
 					Parameters map[string]any
 					Error      struct{ Message string }
 				} `json:"tool_info"`
@@ -143,6 +149,12 @@ var agy = adapter{
 		}
 		if m.Step.Tool != "" {
 			a.calls[""] = target(m.Step.Info.Parameters)
+		}
+		switch {
+		case m.Step.Tool != "" && m.Step.State == "ACTIVE":
+			a.does(block{Type: "tool_use", Name: m.Step.Tool, Input: m.Step.Info.Parameters}, agyVerbs)
+		case m.Step.Type == "agent_response" && m.Step.Text != "":
+			a.does(block{Type: "text"}, agyVerbs)
 		}
 		if denied := agyRefusal.FindStringSubmatch(m.Step.Info.Error.Message); denied != nil {
 			a.refuse(denied[1] + " " + denied[2])

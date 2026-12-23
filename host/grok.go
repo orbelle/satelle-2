@@ -34,6 +34,8 @@ func grokTrusts(dir string) error {
 	})
 }
 
+var grokVerbs = map[string]string{"read_file": reading, "search_replace": editing, "write": editing, "run_terminal_command": running, "run_terminal_cmd": running}
+
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
@@ -64,7 +66,7 @@ var grok = adapter{
 		return append(args, "--prompt-file", s.file)
 	},
 	out: func(line []byte, a *answer) {
-		m, blocks := readMessages(line, a)
+		m, blocks := readMessages(line, a, grokVerbs)
 		for _, b := range blocks {
 			if b.Type == "tool_result" && b.IsError && grokRefusal.Match(b.Content) {
 				a.refuse(cmp.Or(a.calls[b.ToolUseID], string(b.Content)))

@@ -695,6 +695,8 @@ type offer struct {
 	Short  string `json:"short,omitempty"`
 
 	Missing []string `json:"missing,omitempty"`
+
+	Does []Doing `json:"does,omitempty"`
 }
 
 type obstacle struct {

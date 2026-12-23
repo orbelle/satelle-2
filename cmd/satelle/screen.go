@@ -27,6 +27,8 @@ const (
 	least    = 20
 	headRows = 2
 	below    = 76
+	yellow   = "\x1b[33m"
+	usual    = "\x1b[39m"
 	enter    = "\x1b[?1049h\x1b[?25l\x1b[?7l"
 	leave    = "\x1b[?7h\x1b[?25h\x1b[?1049l"
 )
@@ -216,6 +218,12 @@ type list struct {
 	engine.View
 	kept int
 	rest string
+	does [][]deed
+}
+
+type deed struct {
+	lead, what, end string
+	quiet           bool
 }
 
 func (l list) hidden() int { return len(l.Entries) - l.kept }
@@ -243,6 +251,7 @@ func frame(s seen, now time.Time, width, height int) []string {
 	planned := schedulesOf(s.live.Schedules, now, width)
 	planned = planned[:min(len(planned), max(0, height-1-len(rows)))]
 	left := fit(lists, height-1-len(rows)-len(planned))
+	left = tell(lists, s.live, now, left)
 	events, blanks := 0, 0
 	if len(s.live.Latest) != 0 && left >= 2 {
 		if left >= 4 {
@@ -354,7 +363,7 @@ func listsOf(views []engine.View) (lists []list, others []engine.View) {
 			if v.Kind != kind || len(v.Entries) == 0 {
 				continue
 			}
-			l := list{v, len(v.Entries), "%d more"}
+			l := list{View: v, kept: len(v.Entries), rest: "%d more"}
 			if kind == engine.InRunning {
 				l.rest = "%d older ones run too"
 				l.Entries = slices.SortedStableFunc(slices.Values(v.Entries), func(a, b engine.Entry) int { return b.Since.Compare(a.Since) })
@@ -392,6 +401,53 @@ func fit(lists []list, height int) (left int) {
 		}
 		lists[most].kept--
 	}
+}
+
+func tell(lists []list, l host.Live, now time.Time, left int) int {
+	if slices.ContainsFunc(lists, func(l list) bool { return l.hidden() != 0 }) {
+		return left
+	}
+	for i := range lists {
+		if lists[i].Kind != engine.InRunning {
+			continue
+		}
+		for _, e := range lists[i].Entries {
+			does := deeds(l, e, now)
+			does = does[:min(len(does), max(0, left))]
+			left -= len(does)
+			lists[i].does = append(lists[i].does, does)
+		}
+	}
+	return left
+}
+
+func deeds(l host.Live, e engine.Entry, now time.Time) (all []deed) {
+	for _, r := range e.Runs {
+		did, ok := l.Does[r.Event]
+		d := deed{what: did.What, end: ", " + age(now.Sub(did.At)) + " ago"}
+		if still := now.Sub(did.Heard); ok && still >= l.Quiet {
+			d.lead, d.end, d.quiet = "quiet for "+age(still), "", true
+			if d.what != "" {
+				d.lead += ", last: "
+			}
+		} else if d.what == "" {
+			continue
+		}
+		if len(e.Runs) > 1 {
+			d.lead = r.Who + ": " + d.lead
+		}
+		all = append(all, d)
+	}
+	return all
+}
+
+func (d deed) line(indent, width int) string {
+	room := width - indent - cells(plain(d.lead)) - cells(d.end)
+	text := cut(strings.Repeat(" ", indent)+d.lead+cut(d.what, room)+d.end, width)
+	if d.quiet {
+		return yellow + text + usual
+	}
+	return text
 }
 
 func listed(lists []list, to func(string) string, now time.Time, width int) (rows []string) {
@@ -437,7 +493,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 	}
 	for i, l := range lists {
 		rows = append(rows, drawn(width, cell{fmt.Sprintf("%s %s", l.Label, sizeOf(l.View)), to(cloud.ViewAt(l.Kind, l.Name))}))
-		for _, n := range lines[i] {
+		for at, n := range lines[i] {
 			var parts []cell
 			for _, c := range []struct {
 				cell
@@ -449,6 +505,11 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 				}
 			}
 			rows = append(rows, drawn(width, append(parts, cell{text: "  " + pad(n.age.text, ago)}, n.age)...))
+			if l.does != nil {
+				for _, d := range l.does[at] {
+					rows = append(rows, d.line(4+id, width))
+				}
+			}
 		}
 		if l.hidden() != 0 {
 			rows = append(rows, cut("  "+fmt.Sprintf(l.rest, l.hidden()), width))

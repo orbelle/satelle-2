@@ -73,7 +73,7 @@ func trialLive() seen {
 func unlinked(rows []string) []string {
 	var plain []string
 	for _, row := range rows {
-		plain = append(plain, linked.ReplaceAllString(row, "$2"))
+		plain = append(plain, strings.NewReplacer(yellow, "", usual, "").Replace(linked.ReplaceAllString(row, "$2")))
 	}
 	return plain
 }
@@ -295,6 +295,92 @@ func TestTheOldestRunningRowsAreLeftOutAndCounted(t *testing.T) {
 	}
 	for size := 1; size < 30; size++ {
 		shownAt(t, s, size, size)
+	}
+}
+
+func doingLive() seen {
+	s := trialLive()
+	runs := s.live.Views[1].Entries
+	runs[0].Runs[0].Event, runs[2].Runs[0].Event = 1, 5
+	for i := range runs[1].Runs {
+		runs[1].Runs[i].Event = uint64(2 + i)
+	}
+	s.live.Quiet = 5 * time.Minute
+	s.live.Does = map[uint64]host.Did{
+		1: {What: "ok ./host", At: before(9 * time.Minute), Heard: before(5 * time.Minute)},
+		2: {What: "runs " + strings.Repeat("a long command ", 20), At: before(4 * time.Second), Heard: before(time.Second)},
+		3: {What: "reads \x1b[2Ja.go", At: before(20 * time.Minute), Heard: before(5*time.Minute - time.Second)},
+		5: {Heard: before(7 * time.Minute)},
+	}
+	return s
+}
+
+func TestUnderARunningRowStandsWhatItDoesOrHowLongItIsQuiet(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 200} {
+		s := doingLive()
+		rows, text := shownAt(t, s, width, 30)
+		under := func(id string) (found []string) {
+			at := slices.IndexFunc(rows, func(row string) bool { return strings.HasPrefix(row, "  "+id) })
+			for _, row := range rows[at+1:] {
+				if !strings.HasPrefix(row, "             ") {
+					break
+				}
+				found = append(found, strings.TrimPrefix(row, "             "))
+			}
+			return found
+		}
+		if got := under("tsk_1"); !slices.Equal(got, []string{"quiet for 5m, last: ok ./host"}) {
+			t.Errorf("under the quiet one stands %q:\n%s", got, text)
+		}
+		if got := under("sto_wide"); !slices.Equal(got, []string{"quiet for 7m"}) {
+			t.Errorf("under the one that never said anything stands %q:\n%s", got, text)
+		}
+		got := under("sto_gates")
+		if len(got) != 2 || !strings.HasPrefix(got[0], "unit@home: runs a long command a long") || !strings.HasSuffix(got[0], "…, 4s ago") || got[1] != "reviewer@home: reads  [2Ja.go, 20m ago" {
+			t.Errorf("under the two gates stands %q:\n%s", got, text)
+		}
+		for _, row := range frame(s, noon, width, 30) {
+			quiet := strings.Contains(row, "quiet for")
+			if strings.HasPrefix(row, yellow) != quiet || strings.HasSuffix(row, usual) != quiet || strings.Contains(row, "\x1b[2J") {
+				t.Errorf("only what is quiet is yellow, and text does not drive the terminal: %q", row)
+			}
+		}
+		s.live.Does = nil
+		if _, text := shownAt(t, s, width, 30); strings.Contains(text, "ago") || strings.Contains(text, "quiet") {
+			t.Errorf("without a report there is a line:\n%s", text)
+		}
+	}
+	for size := 1; size < 40; size++ {
+		shownAt(t, doingLive(), size, 40)
+	}
+}
+
+func TestWhatIsDoneIsLeftOutBeforeAnyStory(t *testing.T) {
+	t.Parallel()
+	stories := []string{"sto_asks", "release", "sto_stops", "sto_gates", "tsk_1", "sto_wide"}
+	does := regexp.MustCompile(`(?m) ago$|quiet for`)
+	most := 0
+	for height := 5; height < 40; height++ {
+		s := doingLive()
+		_, with := shownAt(t, s, 80, height)
+		s.live.Does = nil
+		_, without := shownAt(t, s, 80, height)
+		lines, hidden := len(does.FindAllString(with, -1)), false
+		for _, id := range stories {
+			here := strings.Contains(without, "\n  "+id+" ")
+			hidden = hidden || !here
+			if here != strings.Contains(with, "\n  "+id+" ") {
+				t.Errorf("at %d rows %s goes for what is done:\n%s", height, id, with)
+			}
+		}
+		if hidden && lines != 0 || lines < most {
+			t.Errorf("at %d rows %d lines say what is done, and a story is hidden: %v\n%s", height, lines, hidden, with)
+		}
+		most = lines
+	}
+	if most != 4 {
+		t.Errorf("with room for all %d lines say what is done", most)
 	}
 }
 

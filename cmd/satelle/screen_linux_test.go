@@ -83,7 +83,7 @@ func (s *terminal) draw(text []byte) []byte {
 			}
 			text = text[end+2:]
 		case text[0] == '\x1b':
-			end := bytes.IndexAny(text, "HKhl")
+			end := bytes.IndexAny(text, "HKhlm")
 			if end < 0 {
 				return text
 			}
@@ -94,6 +94,7 @@ func (s *terminal) draw(text []byte) []byte {
 				s.rows[s.row] = nil
 			case "[?1049h", "[?1049l":
 				s.own = code == "[?1049h"
+			case yellow[1:], usual[1:]:
 			case "[?25h", "[?25l", "[?7h", "[?7l":
 			default:
 				s.fault = "it writes the sequence " + code
@@ -202,6 +203,26 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	s.shows(idle, silent)
 	s.press("q")
 	s.ends()
+}
+
+func TestAnOpenScreenSaysWhatTheAgentAndThenTheGateDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", "items = 4\nquiet_after = \"1s\"",
+		"scripts/vet", "for file in", "echo looks at every file\nwhile test -e \"$STAGE/pause-vet\"; do sleep 0.1; done\nfor file in")
+	agent, gate := filepath.Join(w.stage, "pause-code"), filepath.Join(w.stage, "pause-vet")
+	w.write(agent, "")
+	w.write(gate, "")
+	w.story("Part one", part("one", "2", "2")+"\nuses make ready")
+	s := w.screen()
+	w.serve()
+	s.shows("coder@", "runs make ready")
+	s.shows("quiet for ", ", last: runs make ready")
+	w.must(os.Remove(agent))
+	s.shows("vet@", "looks at every file")
+	s.press("q")
+	s.ends()
+	w.must(os.Remove(gate))
+	w.stop()
 }
 
 func TestScreenEndsOnlyOnQAndCtrlC(t *testing.T) {

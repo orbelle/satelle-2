@@ -114,6 +114,8 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 	return made.Bytes(), err
 }
 
+var claudeVerbs = map[string]string{"Read": reading, "Edit": editing, "Write": editing, "Bash": running}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -148,7 +150,7 @@ var claude = adapter{
 		return args
 	},
 	out: func(line []byte, a *answer) {
-		m, _ := readMessages(line, a)
+		m, _ := readMessages(line, a, claudeVerbs)
 		if m.Type == "system" && m.Subtype == "permission_denied" {
 			a.refuse(cmp.Or(a.calls[m.ToolUseID], m.ToolName))
 		}

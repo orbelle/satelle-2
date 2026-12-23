@@ -42,6 +42,7 @@ type Working struct {
 	Who    string
 	Worker string
 	Since  time.Time
+	Event  uint64 `json:"-"`
 }
 
 type viewing struct {
@@ -162,7 +163,7 @@ func (v viewing) entry(it *Item, kind string) Entry {
 		open := it.Open[key]
 		switch {
 		case kind == InRunning && worked(open):
-			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started})
+			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started, open.Event()})
 		case kind == InActions && person(open):
 			if !slices.Contains(asks, open.Person) {
 				asks = append(asks, open.Person)

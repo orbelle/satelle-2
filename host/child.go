@@ -56,6 +56,7 @@ type child struct {
 	saying sync.Mutex
 	answer answer
 	last   string
+	doing  activity
 	log    *os.File
 	outs   []*stream
 }
@@ -82,8 +83,13 @@ func (c *child) hears(f *Factory, outs ...*os.File) (err error) {
 	}
 	use := adapters[c.agent.Program]
 	for i, each := range []func([]byte){
-		func(line []byte) { use.out(line, &c.answer) },
 		func(line []byte) {
+			use.out(line, &c.answer)
+			c.doing.hears(f.shown(c.answer.did))
+			c.answer.did = ""
+		},
+		func(line []byte) {
+			c.doing.hears("")
 			c.last = cmp.Or(strings.TrimSpace(string(line)), c.last)
 		},
 	} {

@@ -66,6 +66,7 @@ type answer struct {
 	ran     string
 	branch  engine.Chosen
 	action  json.RawMessage
+	did     string
 }
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)

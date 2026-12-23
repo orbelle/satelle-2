@@ -57,6 +57,7 @@ type Machine struct {
 
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
 	WorkGrace  *engine.Duration `toml:"work_grace"`
+	QuietAfter *engine.Duration `toml:"quiet_after"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -71,6 +72,13 @@ func (m Machine) workGrace() time.Duration {
 		return worksOn
 	}
 	return time.Duration(*m.WorkGrace)
+}
+
+func (m Machine) quietAfter() time.Duration {
+	if m.QuietAfter == nil {
+		return quiet
+	}
+	return time.Duration(*m.QuietAfter)
 }
 
 type Limits struct {
@@ -328,6 +336,9 @@ func configIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: name is missing", configFile)
 	case c.Machine.Items < 1 && (c.Parallel == nil || c.Machine.Items != 0):
 		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
+		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
 	}
 	if p := c.Parallel; p != nil {
 		if fault := assume(p); fault != "" {

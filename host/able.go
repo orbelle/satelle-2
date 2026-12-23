@@ -333,18 +333,18 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Runs = f.running()
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	stops, kept := f.stops.Load(), f.share.kept()
-	short := ""
+	does, short := f.doing(time.Now()), ""
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does) == 0 && short == "" {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote, o.Short, o.Missing = f.remoteID, short, missing
+	o.Remote, o.Short, o.Missing, o.Does = f.remoteID, short, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
 	o.Waits = map[string]string{}
