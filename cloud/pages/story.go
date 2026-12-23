@@ -68,23 +68,14 @@ func carried(lines []line, query url.Values, name string) ([]line, part) {
 	return lines, p
 }
 
-type glance struct {
-	Runs         listing
-	Waits        listing
-	Person       listing
-	Orchestrator listing
-	OnHold       listing
-	Queues       []line
-	Carried      part
+type work struct {
+	Page page
+	listing
 }
 
-func overview(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits"), Person: portion(k.status.needs(), q, "person"),
-		Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
-	g.Queues, g.Carried = carried(k.status.Queues, q, "carried")
-	return "Overview", g, true
-}
+func (p page) Work(l listing) work { return work{p, l} }
+
+func overview(*kept, *http.Request) (string, any, bool) { return "Overview", nil, true }
 
 type asks struct {
 	listing
@@ -219,7 +210,7 @@ func steps(flow engine.Workflow, at string) []string {
 
 func entryOf(e ledger.Event, open bool) entry {
 	s := read(e)
-	did := []string{strings.TrimPrefix(e.Operation, "engine.")}
+	did := []string{strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host.")}
 	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict} {
 		if v != "" {
 			did = append(did, v)

@@ -252,7 +252,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.role.name)
+		f.share.told(b, n.Leases, func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
@@ -536,7 +536,7 @@ func (f *Factory) record(hosts []cloud.Host) error {
 				continue
 			}
 			why := fmt.Sprintf("%d events of %s never reached the hub before another host was prime, and they are kept there in %s", a.Events, h.Name(), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
+			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
 				return err
 			}
 		}

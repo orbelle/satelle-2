@@ -293,7 +293,7 @@ func TestAC2AHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *t
 	replace()
 	b.until("serve waits", func() bool { now, err := b.Status(t.Context()); return err == nil && now.Change != nil })
 	a.raise("sto_3")
-	a.lists("sto_3", func(s Status) []Line { return s.Places }, "(host 1): this machine works on 1 of 1 items", "(host 2): it starts nothing new until it has changed its program")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it starts nothing new until it has changed its program")
 	select {
 	case err := <-over:
 		t.Fatalf("serve did not wait for the work it was given: %v\n%s", err, b.said.String())

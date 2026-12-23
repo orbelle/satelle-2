@@ -131,7 +131,7 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 		i := slices.IndexFunc(leases, func(l cloud.Lease) bool { return same(l, e.lease) })
 		if i < 0 {
 			if slices.ContainsFunc(b.Gives, func(l cloud.Lease) bool { return same(l, e.lease) }) {
-				e.answer <- lost("%s is no longer a host of this factory", who(e.lease.Host))
+				e.answer <- lost("%s is no longer a machine of this factory", who(e.lease.Host))
 				return true
 			}
 			return false
@@ -308,7 +308,7 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	}
 	if h.at() == nil {
 		if a.Kind == engine.KindAgent && exists(f.sessionDir(a.Session)) && (h == nil || !h.known) {
-			return lost("the session of this attempt was stopped with the serve of its host")
+			return lost("the session of this attempt was stopped with the serve of its machine")
 		}
 		if a.Kind == engine.KindCold && exists(f.sessionDir(a.Session)) {
 			a.Session = ""
@@ -611,14 +611,15 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	}
 	var whys []string
 	most, busy := 0, f.busy(c)
-	for _, h := range f.role.known() {
+	hosts := f.role.known()
+	for _, h := range hosts {
 		held := busy[h.Worker()]
 		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())
 		}
 		if why != "" {
-			whys = append(whys, h.Name()+": "+why)
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
 		o, _ := f.offerOf(h)

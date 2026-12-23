@@ -138,7 +138,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
-	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" Ballad")
+	w.shows(page, r.Queues.Items[0].Queue+" "+r.Queues.Items[0].What+" 1", "Carries Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")
@@ -155,7 +155,12 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
-	w.shows(page, "nuc (host 4) orchestrates and works ann (person) satelle v2.4.0", "attic (host 7): failing", "no ink")
+	w.shows(page, "nuc prime idle", "attic worker works", "scribe quill goose clerk")
+	w.source.hosts[1].Serves = true
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "What queue monday holds nothing"} {
+		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
+		w.shows(page, want)
+	}
 }
 
 func nasty(n int) string { return strings.Repeat("é\"<b>\\\n\x01日", n) }
@@ -353,7 +358,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 		r, at := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, page, 1))
 		return r.Carried, at
 	})
-	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf("(host %d)", m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
+	walk(w, "the machines", func(m pages.MachineAnswer) string { return fmt.Sprint(m.ID) }, func(m pages.MachineAnswer) string { return fmt.Sprintf(`id="machine-%d"`, m.ID) }, func(page int) (pages.List[pages.MachineAnswer], string) {
 		m, at := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", page, 1))
 		return m.Machines, at
 	})

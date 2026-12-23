@@ -518,7 +518,7 @@ func (b *Book) Away(from time.Time, by Actor) error {
 	})
 	for _, id := range ids {
 		err := b.on(id, by, func(v view) (entry, error) {
-			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no host was prime, and that time counts against no limit"}}, nil
+			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no machine was prime, and that time counts against no limit"}}, nil
 		})
 		if err != nil && !errors.As(err, new(Refusal)) {
 			return err

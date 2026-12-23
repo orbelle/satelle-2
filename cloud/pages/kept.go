@@ -261,7 +261,7 @@ type status struct {
 	Queues       []line
 	Early        []line
 	Load         []load
-	Intake       *engine.Intake
+	Intake       string
 	Parallel     string
 }
 
@@ -304,6 +304,8 @@ type line struct {
 	Title   string
 	Queue   string
 	Step    string
+	Gate    string
+	Part    int
 	What    string
 	Why     string
 	Since   time.Time
@@ -325,13 +327,18 @@ func (l line) Says() string {
 type load struct {
 	Group string
 	Items int
+	Busy  int
+	Over  int
 	Full  int
 	State string
 	Tone  string
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Intake: k.applied.Intake(k.state, time.Now()), Held: engine.Holding(k.applied, k.state, time.Now())}
+	s := status{Held: engine.Holding(k.applied, k.state, time.Now())}
+	if i := k.applied.Intake(k.state, time.Now()); i != nil {
+		s.Intake = sentence(*i)
+	}
 	if pace := k.state.Pace; pace.Limit != 0 {
 		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
 	}
@@ -359,7 +366,7 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 		it := k.state.Items[a.Item]
 		aside, set := engine.SetAside(k.applied, k.state, a.Item)
-		l := line{Item: a.Item, Title: it.Title, Step: a.Step, What: a.Reason, Due: a.Kind != engine.KindWait}
+		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait}
 		switch {
 		case a.Kind == engine.KindCheck, a.Kind == engine.KindWait && held[a.Item]:
 		case a.Kind == engine.KindWait && set:
@@ -380,7 +387,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, What: "the work of the step", Since: open.Started, Worker: open.Worker}
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker}
 	if open.Gate != "" {
 		l.What = "gate " + open.Gate
 	}
@@ -404,18 +411,13 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 }
 
 func (k *kept) load(g engine.Group) load {
-	l := load{Group: g.Name, State: "normal", Tone: "running"}
+	l := load{Group: g.Name, Busy: g.Busy, Over: g.Over, Full: cmp.Or(g.Over, g.Busy)}
 	for _, it := range k.state.Items {
 		if !it.Ended && it.Paused == nil && slices.Contains(g.Steps, it.Step) {
 			l.Items++
 		}
 	}
-	if g.Busy != 0 && l.Items >= g.Busy {
-		l.State, l.Tone = "busy", "waiting"
-	}
-	if g.Over != 0 && l.Items >= g.Over {
-		l.State, l.Tone = "over", "held"
-	}
-	l.Full = cmp.Or(g.Over, g.Busy)
+	l.State = l.level(l.Items)
+	l.Tone = map[string]string{"normal": "running", "busy": "waiting", "over": "held"}[l.State]
 	return l
 }
