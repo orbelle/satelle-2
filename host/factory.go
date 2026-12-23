@@ -141,6 +141,7 @@ type Factory struct {
 	at       sync.Map
 	pushed   sync.Map
 	got      sync.Map
+	absent   sync.Map
 	paused   sync.Map
 	swept    time.Time
 	lent     *lent

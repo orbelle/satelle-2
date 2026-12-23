@@ -164,6 +164,10 @@ second machine joins the same factory from its own checkout in the same way.
   (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
   that go when the item has ended. A repository without a remote, and an item
   without a repository, are worked on by the prime only.
+- A machine that holds the commit which the ledger names for an open item pushes
+  it, prime or not, and tries again at least once a minute until the git remote
+  has it. An item that has waited ten minutes for such a commit is listed by
+  `satelle status` under "needs a person", with the machine that did the work.
 - `satelle logout URL` ends the sign-in of a machine that is given away.
 
 To set up a machine with nobody there, make a key once on a machine that is

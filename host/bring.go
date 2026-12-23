@@ -484,57 +484,141 @@ func (p place) rebase(ctx context.Context, base string) error {
 	return err
 }
 
-func (f *Factory) exchange(ctx context.Context, tell func(string)) {
-	type item struct {
-		id, revision string
-	}
-	var live []item
+type saved struct {
+	place
+	revision string
+	held     bool
+}
+
+func (s saved) ref() string { return shared(s.id, s.revision) }
+
+func (f *Factory) endedItems() map[string]string {
 	ended := map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
-			if it := state.Items[id]; it.Ended {
+		for id, it := range state.Items {
+			if it.Ended {
 				ended[id] = it.Revision.ID
-			} else if it.Revision.ID != "" {
-				live = append(live, item{id, it.Revision.ID})
 			}
 		}
 	})
+	return ended
+}
+
+func (f *Factory) forgets(ended map[string]string) {
 	for id := range ended {
 		f.got.Delete(id)
 		f.pushed.Delete(id)
+		f.absent.Delete(id)
 	}
-	for _, it := range live {
-		if at, _ := f.got.Load(it.id); at == it.revision {
+}
+
+func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(func())) {
+	f.forgets(f.endedItems())
+	_, prime := f.role.may()
+	var live []saved
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			if it := state.Items[id]; !it.Ended && it.Revision.ID != "" {
+				live = append(live, saved{place: place{id: id}, revision: it.Revision.ID})
+			}
+		}
+	})
+	rounds := map[string][]saved{}
+	for _, s := range live {
+		if at, _ := f.got.Load(s.id); at == s.revision {
 			continue
 		}
-		if until, ok := f.paused.Load(it.id); ok && time.Now().Before(until.(time.Time)) {
+		if until, ok := f.paused.Load(s.ref()); ok && time.Now().Before(until.(time.Time)) {
 			continue
 		}
-		p, err := f.place(ctx, it.id)
+		p, err := f.place(ctx, s.id)
 		if err == nil && p.hasCommits() {
 			_, err = p.repository.remote(ctx)
 			err = errors.Join(err, p.repository.there(ctx))
+			s.held = err == nil && p.repository.tree().commit(ctx, s.revision) != ""
 		}
-		if err != nil || !p.hasCommits() {
-			f.paused.Store(it.id, time.Now().Add(again))
+		if err != nil || !p.hasCommits() || !s.held && !prime {
+			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
 		}
-		if err = p.repository.fetch(ctx, it.id, it.revision); err == nil {
-			if at, _ := f.pushed.Load(it.id); at != it.revision {
-				err = p.publish(ctx, it.revision)
-			}
+		s.place = p
+		f.paused.Store(s.ref(), time.Now().Add(pause))
+		rounds[p.name] = append(rounds[p.name], s)
+	}
+	for _, round := range rounds {
+		beside(func() { f.shareRound(ctx, round, tell, beside) })
+	}
+}
+
+func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(string), beside func(func())) {
+	r := round[0].repository
+	remote, err := r.remote(ctx)
+	var there map[string]string
+	if err == nil {
+		there, err = r.tree().allShared(ctx, remote)
+	}
+	for _, s := range round {
+		if err != nil {
+			f.sharedNow(ctx, s, err, false, tell)
+			continue
 		}
-		if ctx.Err() != nil {
+		beside(func() {
+			at := there[s.ref()] == s.revision
+			var err error
+			switch {
+			case s.held && !at:
+				err = s.publish(ctx, s.revision)
+			case at && !s.held:
+				err = r.fetch(ctx, s.id, s.revision)
+			case !at:
+				err = errors.New("neither this machine nor the git remote has it")
+			}
+			f.sharedNow(ctx, s, err, !at, tell)
+		})
+	}
+}
+
+func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing bool, tell func(string)) {
+	if ctx.Err() != nil {
+		return
+	}
+	failed := false
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if it := state.Items[s.id]; it == nil || it.Ended || it.Revision.ID != s.revision {
 			return
 		}
-		if err != nil {
-			f.paused.Store(it.id, time.Now().Add(pause))
-			tell(fmt.Sprintf("commit %s of %s is not shared with the git remote: %v", it.revision, it.id, err))
-			continue
+		if err == nil {
+			f.pushed.Store(s.id, s.revision)
+			f.got.Store(s.id, s.revision)
+			f.paused.Delete(s.ref())
+			f.absent.Delete(s.id)
+			return
 		}
-		f.pushed.Store(it.id, it.revision)
-		f.got.Store(it.id, it.revision)
+		at, _ := f.got.Load(s.id)
+		if failed = at != s.revision; failed && missing {
+			f.absent.Store(s.id, s.revision)
+		}
+	})
+	if failed {
+		tell(fmt.Sprintf("commit %s of %s is not shared with the git remote: %v", s.revision, s.id, err))
 	}
+}
+
+func (f *Factory) missingNow() (ids []string) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, id := range state.Order {
+			it := state.Items[id]
+			lacks, _ := f.absent.Load(id)
+			at, _ := f.got.Load(id)
+			if !it.Ended && lacks == it.Revision.ID && at != it.Revision.ID {
+				ids = append(ids, id)
+			}
+		}
+	})
+	return ids
+}
+
+func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 	f.shareTrials(ctx, tell)
 	if time.Since(f.swept) < swept {
 		return
@@ -547,6 +631,8 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 	if err != nil {
 		return
 	}
+	ended := f.endedItems()
+	defer f.forgets(ended)
 	for _, r := range c.Repositories {
 		if err := r.sweep(ctx, ended); err != nil && ctx.Err() == nil {
 			tell("the branches of ended items stay at the git remote: " + err.Error())
@@ -569,14 +655,13 @@ func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
 func (t tree) dropShared(ctx context.Context, remote string, gone func(ref string) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	list, err := t.git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
+	list, err := t.allShared(ctx, remote)
 	if err != nil {
 		return err
 	}
 	push := []string{"push", "--quiet", remote, "--delete"}
 	none := len(push)
-	for line := range strings.Lines(list) {
-		_, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
+	for ref := range list {
 		if gone(ref) {
 			push = append(push, ref)
 		}
@@ -586,4 +671,19 @@ func (t tree) dropShared(ctx context.Context, remote string, gone func(ref strin
 	}
 	_, err = t.git(ctx, push...)
 	return err
+}
+
+func (t tree) allShared(ctx context.Context, remote string) (map[string]string, error) {
+	ctx, cancel := context.WithTimeout(ctx, bringing)
+	defer cancel()
+	list, err := t.git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
+	if err != nil {
+		return nil, err
+	}
+	found := map[string]string{}
+	for line := range strings.Lines(list) {
+		commit, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
+		found[ref] = commit
+	}
+	return found, nil
 }

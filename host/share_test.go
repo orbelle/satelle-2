@@ -21,6 +21,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -844,6 +845,191 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 	}
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}
+
+func TestWorkOfAStoppedAgentReachesTheNextPrimeFromAMachineThatIsNotPrime(t *testing.T) {
+	bin := t.TempDir()
+	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
+cat > /dev/null
+[ -e half ] || echo half > half
+echo $$ >> ../pids
+[ ! -e ../asleep ] || exec sleep 300
+echo more > more
+echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
+`)
+	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	orchestrator := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
+	for name, restarts := range map[string]bool{"it goes on running": false, "it is started again": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder}, nil)
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.ready()
+			b.stop()
+			serveAgain := func(m *member) {
+				m.stop()
+				must(t, m.Close())
+				f, err := Open(m.Root)
+				must(t, err)
+				m.Factory = f
+				m.serve()
+			}
+			write(t, a.runtime("work", "asleep"), "")
+			git(t, a.child, "remote", "set-url", "--push", "origin", filepath.Join(t.TempDir(), "away.git"))
+			a.raise("sto_1")
+			half := filepath.Join(a.workDir("sto_1"), "half")
+			a.until("the agent has changed the files", func() bool { return exists(half) })
+			serveAgain(a)
+			var kept string
+			a.until("the ledger names the commit that was kept", func() bool {
+				it, err := a.item("sto_1")
+				must(t, err)
+				kept = it.Revision.ID
+				return kept != "" && (tree{dir: a.child}).ref(t.Context(), kept+":half") != ""
+			})
+			var agents []int
+			a.until("the agent works again", func() bool {
+				agents = pidsIn(t, a.runtime("work", "pids"))
+				return len(agents) == 2
+			})
+			stopped := func() {
+				t.Helper()
+				a.until("the agent is stopped", func() bool { return allDead(agents) })
+			}
+			if !restarts {
+				must(t, a.Hold("sto_1", "", time.Time{}, "it has to wait", orchestrator))
+				stopped()
+			}
+			b.serve()
+			b.says("stands by for work")
+			must(t, a.HandBack(t.Context()))
+			b.until("it is prime", func() bool { _, may := b.role.may(); return may })
+			a.until("it is not prime", func() bool { _, may := a.role.may(); return !may })
+			if restarts {
+				if b.runs("sto_1") == "" || allDead(agents) {
+					t.Fatal("the agent ended before it was stopped")
+				}
+				serveAgain(a)
+				stopped()
+			} else {
+				must(t, b.Unhold("sto_1", "", orchestrator))
+			}
+			b.lists("sto_1", func(s Status) []Line {
+				a.share.hurry.Store(true)
+				b.share.hurry.Store(true)
+				return s.Waits
+			}, kept, "which this machine does not hold")
+			if got := git(t, fl.bare, "for-each-ref", shared("sto_1", kept)); got != "" {
+				t.Fatalf("the git remote has %s", got)
+			}
+			git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
+			b.until("the story ends", func() bool {
+				a.Factory.paused.Clear()
+				b.Factory.paused.Clear()
+				return b.ended("sto_1")
+			})
+			it, err := b.item("sto_1")
+			must(t, err)
+			git(t, b.child, "merge-base", "--is-ancestor", kept, it.Revision.ID)
+			if got := git(t, b.child, "show", it.Revision.ID+":half", it.Revision.ID+":more"); got != "half\nmore" {
+				t.Errorf("the last commit holds %q", got)
+			}
+			begun := b.did("sto_1", engine.OpStarted)
+			if last := begun[len(begun)-1].Worker; last != "host 2" {
+				t.Errorf("the work was ended by %s", last)
+			}
+		})
+	}
+}
+
+func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *testing.T) {
+	t.Parallel()
+	inPlace := func(do func()) { do() }
+	begin := func(t *testing.T) (h *ahead, bare string, said *cloudtest.Log, tell func(string)) {
+		h = newAhead(t)
+		bare = h.upstream("origin", "main")
+		h.role.set(true, true, 1, time.Time{})
+		said = &cloudtest.Log{}
+		return h, bare, said, func(s string) { said.Write([]byte(s + "\n")) }
+	}
+	missing := func(h *ahead) []string {
+		var o offer
+		if text := h.offerWith(h.t.Context(), nil); text != nil {
+			must(h.t, json.Unmarshal(text, &o))
+		}
+		return o.Missing
+	}
+	at := func(h *ahead, bare string) string {
+		return git(h.t, bare, "for-each-ref", "--format=%(objectname)", "refs/heads/satelle/*.*")
+	}
+	refuse := func(h *ahead) {
+		git(h.t, h.child, "remote", "set-url", "--push", "origin", filepath.Join(h.t.TempDir(), "away.git"))
+	}
+	t.Run("the push is refused", func(t *testing.T) {
+		t.Parallel()
+		h, bare, said, tell := begin(t)
+		refuse(h)
+		h.shareWork(t.Context(), tell, inPlace)
+		until, ok := h.Factory.paused.Load(shared("sto_1", h.now.ID))
+		if !ok || time.Until(until.(time.Time)) > time.Minute || !slices.Equal(missing(h), []string{"sto_1"}) || !strings.Contains(said.String(), "is not shared with the git remote") {
+			t.Fatalf("the next try is at %v, %v is missing, and it says %q", until, missing(h), said.String())
+		}
+		git(t, h.child, "remote", "set-url", "--push", "origin", bare)
+		h.Factory.paused.Clear()
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != h.now.ID || len(missing(h)) != 0 {
+			t.Errorf("the git remote has %q, and %v is missing", got, missing(h))
+		}
+	})
+	t.Run("a push hangs", func(t *testing.T) {
+		t.Parallel()
+		h, bare, said, tell := begin(t)
+		dir := t.TempDir()
+		hangs, opens, slow := filepath.Join(dir, "hangs"), filepath.Join(dir, "opens"), filepath.Join(dir, "slow")
+		write(t, slow, "#!/bin/sh\nmkdir "+hangs+" 2> /dev/null || exec git-receive-pack \"$@\"\nwhile [ ! -e "+opens+" ]; do sleep 0.1; done\nexit 1\n")
+		must(t, os.Chmod(slow, 0o755))
+		git(t, h.child, "config", "remote.origin.receivepack", slow)
+		var first sync.WaitGroup
+		h.shareWork(t.Context(), tell, first.Go)
+		testutil.Until(t, 20*time.Millisecond, "the first push hangs", func() bool { return exists(hangs) }, said.String)
+		h.Factory.paused.Clear()
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != h.now.ID {
+			t.Errorf("while one push hangs the git remote has %q", got)
+		}
+		write(t, opens, "")
+		first.Wait()
+		if len(missing(h)) != 0 || said.String() != "" {
+			t.Errorf("after the commit was pushed %v is missing, and it says %q", missing(h), said.String())
+		}
+	})
+	t.Run("the ledger names another", func(t *testing.T) {
+		t.Parallel()
+		h, bare, _, tell := begin(t)
+		refuse(h)
+		h.shareWork(t.Context(), tell, inPlace)
+		h.commit(h.place, "next")
+		next := h.revision("sto_1")
+		must(t, h.Book.Revise("sto_1", next, ann))
+		git(t, h.child, "remote", "set-url", "--push", "origin", bare)
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != next.ID || len(missing(h)) != 0 {
+			t.Errorf("the git remote has %q and not %s, and %v is missing", got, next.ID, missing(h))
+		}
+	})
+	t.Run("another machine holds the commit", func(t *testing.T) {
+		t.Parallel()
+		h, bare, said, tell := begin(t)
+		there := lands(t, bare, "main", "there")
+		git(t, bare, "update-ref", shared("sto_1", there), there)
+		must(t, h.Book.Revise("sto_1", engine.Revision{ID: there, Base: h.old.ID}, ann))
+		h.shareWork(t.Context(), tell, inPlace)
+		if got := at(h, bare); got != there || h.repository.tree().commit(t.Context(), there) != "" || len(missing(h)) != 0 || said.String() != "" {
+			t.Errorf("the git remote has %q, %v is missing, and it says %q", got, missing(h), said.String())
+		}
+	})
 }
 
 func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
