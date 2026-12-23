@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
@@ -231,6 +232,66 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	}
 	reply("bo", "act_late", engine.ReplyCannot, "")
 	d.refused("act_late", "there is no open action")
+}
+
+func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
+	t.Parallel()
+	conceal("the-word-of-the-yard")
+	d := newDesk(t)
+	d.a.raise("sto_1")
+	c := engine.Call{Kind: engine.CallDo, Title: "Open an account", Reason: "The bank asks for a person.", Steps: []string{"Go there"}}
+	action, err := d.a.Book.Ask("sto_1", c, engine.Client("an AI client"))
+	must(t, err)
+	reply := func(by, id string) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: action, Answer: engine.ReplyDone})
+	}
+	back := func(by, id string, answer uint64) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActTakeBack, About: "sto_1", For: answer, Reason: "not the-word-of-the-yard"})
+	}
+	open := func(when string) {
+		t.Helper()
+		if it, _ := d.a.item("sto_1"); it.Call == nil || it.Call.ID != action || it.Call.For != engine.ForPerson {
+			t.Fatalf("%s the action stands as %+v", when, it.Call)
+		}
+	}
+	reply("ann", "act_early")
+	must(t, d.held.TakeBack(t.Context(), store.Account{ID: d.account, Principal: "ann"}, "trial", "act_early"))
+	d.a.serve()
+	reply("ann", "act_done")
+	given := d.settled("act_done")
+	if n := len(slices.DeleteFunc(d.a.events0(), func(e ledger.Event) bool { return e.Operation != engine.OpReplied })); n != 1 {
+		t.Fatalf("%d answers are in the ledger, also the one that no machine took", n)
+	}
+	back("eve", "act_eve", given.Sequence)
+	d.refused("act_eve", "eve is not one of the people of this factory")
+	back("ann", "act_other", given.Sequence+100)
+	d.refused("act_other", "sto_1 has no answer")
+	must(t, d.a.obey(t.Context(), []cloud.Act{{ID: "act_client", By: "an AI client", Person: "ann", What: cloud.ActTakeBack, About: "sto_1", For: given.Sequence}}))
+	d.a.until("an AI client is refused", func() bool {
+		return slices.ContainsFunc(d.a.events0(), func(e ledger.Event) bool {
+			return e.Session == "act_client" && e.Operation == cloud.OpRefused && strings.Contains(e.Evidence, "an answer is taken back by the operator")
+		})
+	})
+	back("bo", "act_back", given.Sequence)
+	e := d.settled("act_back")
+	if e.Operation != engine.OpTakenBack || e.Subject != "sto_1" || e.Actor != "bo" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || !strings.Contains(e.Evidence, `"Reason":"not `) || strings.Contains(e.Evidence, "the-word-of-the-yard") {
+		t.Errorf("the event is %+v", e)
+	}
+	open("after bo took it back")
+
+	must(t, d.a.Reply(action, engine.ReplyCannot, "", ann))
+	back("ann", "act_shell", d.a.Answered(action).Event)
+	d.settled("act_shell")
+	open("after an answer from a shell was taken back")
+
+	reply("ann", "act_again")
+	again := d.settled("act_again").Sequence
+	_, asked := d.a.asks("sto_1")
+	d.send("ann", cloud.Act{ID: "act_yes", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.Yes})
+	at, err := time.Parse(time.RFC3339Nano, d.settled("act_yes").At)
+	must(t, err)
+	back("ann", "act_late", again)
+	d.refused("act_late", "cannot be taken back: gate liked had its result at "+at.Format(time.RFC3339))
 }
 
 func TestAnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {

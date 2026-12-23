@@ -55,6 +55,8 @@ func (s sent) Says() string {
 		return "answer " + s.Answer
 	case cloud.ActReply:
 		return s.Reply
+	case cloud.ActTakeBack:
+		return fmt.Sprintf("take back answer %d", s.For)
 	case cloud.ActNew:
 		return strings.TrimSpace("new story " + s.Name())
 	case cloud.ActChange:

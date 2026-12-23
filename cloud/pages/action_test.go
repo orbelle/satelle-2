@@ -328,6 +328,15 @@ func TestWhoeverIsSecondIsToldWhoAnsweredAndWhat(t *testing.T) {
 		t.Errorf("an AI client is told %+v", said)
 	}
 
+	fourth := w.asks("sto_4", choosing)
+	at = late("sto_4", fourth, func() {
+		w.must(w.book.Reply(fourth, "1", "", patron))
+		_, err := w.book.TakeBack(uint64(len(w.source.events["fac_1"])), "", patron)
+		w.must(err)
+		w.must(w.book.Reply(fourth, "3", "I like red", bo))
+	})
+	w.shows(at, fmt.Sprintf("answer action %d, Which ink: 2: Blue", fourth), "was refused : "+why)
+
 	at = late("sto_2", gone, func() { w.must(w.book.Move("sto_2", "binned", "", "no", patron)) })
 	w.shows(at, fmt.Sprintf("was refused : there is no open action %d", gone))
 	w.hides(at, "answered it first")

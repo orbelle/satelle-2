@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -108,6 +109,31 @@ func (f *Factory) Ask(id, file string, by engine.Actor) (uint64, error) {
 
 func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) error {
 	return f.Book.Reply(action, answer, veil(note), by)
+}
+
+func (f *Factory) TakeBackAnswer(answer uint64, reason string, by engine.Actor) (item string, err error) {
+	return f.Book.TakeBack(answer, veil(reason), by)
+}
+
+func (f *Factory) Answered(action uint64) (last engine.GivenAnswer) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, it := range state.Items {
+			for _, g := range it.Given {
+				if g.ID == action && g.Event > last.Event {
+					last = g
+				}
+			}
+		}
+	})
+	return last
+}
+
+func (f *Factory) holds(id string, answer uint64) (held bool) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		it := state.Items[id]
+		held = it != nil && slices.ContainsFunc(it.Given, func(g engine.GivenAnswer) bool { return g.Event == answer })
+	})
+	return held
 }
 
 func (f *Factory) ReleaseAction(action uint64, reason string, by engine.Actor) error {
@@ -225,6 +251,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "reply":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only the operator answers an action", act, c.Name)
+	case c.Kind == ledger.KindAgent && act == "take-back":
+		return fmt.Errorf("%s is refused: this is a session of %s, and only the operator takes an answer back", act, c.Name)
 	}
 	return nil
 }

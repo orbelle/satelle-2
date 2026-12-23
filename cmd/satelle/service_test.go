@@ -91,6 +91,16 @@ func (w *world) logged(want ...string) {
 	})
 }
 
+func (w *world) whatServes(path string) (said string) {
+	w.t.Helper()
+	w.until("serve says what it runs", func() bool {
+		data, err := os.ReadFile(path)
+		said = string(data)
+		return err == nil
+	})
+	return said
+}
+
 type booted struct {
 	w      *world
 	mu     sync.Mutex
@@ -736,9 +746,7 @@ func TestDoctorNeverPointsTheServiceAtItsOwnCopy(t *testing.T) {
 	w.boot()
 	w.until("the service serves", func() bool { return w.status().Serves != "" })
 	path := w.path("runtime/serve.json")
-	data, err := os.ReadFile(path)
-	w.must(err)
-	w.write(path, strings.Replace(string(data), older, "2.9.0", 1))
+	w.write(path, strings.Replace(w.whatServes(path), older, "2.9.0", 1))
 	if said := w.finding("serve"); said.Works || said.Fix != "'"+theirs+"' service remove && '"+theirs+"' service install" {
 		t.Errorf("doctor says %+v", said)
 	}
@@ -807,9 +815,7 @@ func TestAMachineKeepsTheChoiceNotToGiveWay(t *testing.T) {
 	w.boot()
 	w.until("the service serves", func() bool { return w.status().Serves != "" })
 	path := w.path("runtime/serve.json")
-	data, err := os.ReadFile(path)
-	w.must(err)
-	w.write(path, strings.Replace(string(data), "\"Version\":\"", "\"Version\":\"another ", 1))
+	w.write(path, strings.Replace(w.whatServes(path), "\"Version\":\"", "\"Version\":\"another ", 1))
 	if said := w.finding("serve"); said.Works || said.Fix != "satelle service remove && satelle service install --give-way off" {
 		t.Errorf("doctor would undo the choice: %+v", said)
 	}

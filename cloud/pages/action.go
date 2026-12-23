@@ -85,20 +85,27 @@ func (p page) asker(it *engine.Item) [][]chip {
 }
 
 func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64) {
+	var asks engine.Call
 	for _, e := range k.log[about] {
 		switch {
 		case e.Operation == engine.OpAsked && e.Sequence == action:
 			var asked engine.Result
 			if json.Unmarshal([]byte(e.Evidence), &asked) == nil && asked.Call != nil {
-				r.Call = *asked.Call
+				asks = *asked.Call
+				r = engine.Replied{Call: asks}
 			}
-		case e.Operation == engine.OpReplied:
+		case e.Operation == engine.OpReplied && at == 0:
 			var said engine.Replied
 			if json.Unmarshal([]byte(e.Evidence), &said) == nil && said.ID == action {
-				said.Call, said.By = r.Call, e.Actor
-				return said, e.Sequence
+				said.Call, said.By = asks, e.Actor
+				r, at = said, e.Sequence
+			}
+		case e.Operation == engine.OpTakenBack:
+			var back struct{ Reply uint64 }
+			if at != 0 && json.Unmarshal([]byte(e.Evidence), &back) == nil && back.Reply == at {
+				r, at = engine.Replied{Call: asks}, 0
 			}
 		}
 	}
-	return r, 0
+	return r, at
 }

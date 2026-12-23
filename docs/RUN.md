@@ -418,6 +418,7 @@ satelle reply 412 cannot "I have no access"
 satelle reply 415 2 "the cheaper one"
 satelle reply 415 none "neither, use what is there"
 satelle reply 415 back "what does the second one cost?"
+satelle take-back 431 "I chose the wrong one"
 satelle ask sto_1 action.toml
 ```
 
@@ -438,8 +439,19 @@ For both ways:
 
 - The item stays at its step while its action is open, and takes no place on a machine. The time does not use up the
   limit of the step.
-- Each answer closes the action, and the step runs again with the action, the answer and the note. `back` does so too:
-  the step answers the question, with a new action if it still needs one.
+- Each answer closes the action, and the step runs again with the action, the answer and the note, unless it is taken
+  back before. `back` does so too: the step answers the question, with a new action if it still needs one.
+- An answer can be taken back until work on the item goes on. `satelle take-back` names it by the number that
+  `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
+  and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
+  record of its own.
+- Whoever may answer an action may take an answer to it back, also one that somebody else gave.
+- It is too late once work on the item has begun, such as its step, a gate or a look, or a person has answered what a
+  gate asks. It is also too late once the item has moved, was adopted at another step, was sent to the start of a
+  workflow, has ended, was taken along by a task, or has another action. The refusal says what it was and when. A hold,
+  a wait for an agent at its limit and a new description do not end it.
+- An action that is open again closes no other, also when that is one more than the factory allows at once. The next one
+  opens when there is room.
 - `back` needs a note, and so does `done` when the action names a value to give back.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
@@ -471,7 +483,8 @@ For both ways:
 Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
 program refuses a ledger with a record that it does not know. The same holds for the review of actions: update every
 machine and the server before the first one. An answer on the page needs a prime of a release that knows it: an earlier
-one refuses it, and the page shows that reason.
+one refuses it, and the page shows that reason. The same holds for taking an answer back:
+update every machine and the server before the first time.
 
 ## The factory on one screen
 

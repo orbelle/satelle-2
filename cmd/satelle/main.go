@@ -53,6 +53,8 @@ var usage = `satelle COMMAND
   reply ACTION done|cannot|NUMBER|none|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question
+  take-back ANSWER [REASON]         for the operator: take back an answer to an action, by the number that reply printed
+                                    and the log shows, until work on the item goes on; the action is open again
   action pass ID REASON             for the orchestrator: let an action that was reviewed and did not pass through to
                                     the operator
   action withdraw ID REASON         for the orchestrator: end such an action; its step runs again with the reason
@@ -305,6 +307,7 @@ var commands = map[string]command{
 	"answer":          {4, -1, call.answer},
 	"ask":             {2, 2, call.ask},
 	"reply":           {2, -1, call.reply},
+	"take-back":       {1, -1, call.takeBack},
 	"seen":            {1, 1, call.seen},
 	"action pass":     {2, -1, call.actionPass},
 	"action withdraw": {2, -1, call.actionWithdraw},
