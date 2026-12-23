@@ -319,3 +319,122 @@ func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	w.until("sto_2", "cancelled")
 	w.refused(ask("sto_2", toDo(), keeper), "sto_2 ended at cancelled")
 }
+
+func allowing(set *Set, most int) *Set {
+	if set.Actions == nil {
+		set.Actions = &Actions{}
+	}
+	set.Actions.AtOnce = &most
+	return manned(set)
+}
+
+func (w *world) opened(ids ...string) {
+	w.t.Helper()
+	var open []string
+	_, state := w.fold()
+	for _, id := range state.Order {
+		it := state.Items[id]
+		switch {
+		case it.Call == nil:
+		case it.Call.For == ForPerson:
+			open = append(open, id)
+			w.isFor(id, ForPerson)
+		default:
+			w.isFor(id, ForOrchestrator)
+			if !strings.Contains(it.Call.awaits(), NoRoom) || it.Place != "" {
+				w.t.Errorf("%s %s, and has a place at %q", id, it.Call.awaits(), it.Place)
+			}
+		}
+	}
+	if !slices.Equal(open, ids) {
+		w.t.Fatalf("open to the operator are %q, want %q", open, ids)
+	}
+}
+
+func TestAnActionOverTheLimitWaitsItsTurnAndOpensWhenAnotherEnds(t *testing.T) {
+	t.Parallel()
+	crowded := func(t *testing.T, calls ...*Call) *world {
+		w := newWorld(t, allowing(startingAt(t, "code"), 1))
+		for i, c := range calls {
+			id := "sto_" + string(rune('1'+i))
+			w.create(id, Created{})
+			w.asks(id, c)
+		}
+		w.opened("sto_1")
+		return w
+	}
+	for name, end := range map[string]func(*world){
+		"an answer":             func(w *world) { w.replies("sto_1", "done", "") },
+		"a question":            func(w *world) { w.replies("sto_1", "back", "what for?") },
+		"a move":                func(w *world) { w.must(w.book.Move("sto_1", "blocked", "", "not now", owner)) },
+		"a move that is judged": func(w *world) { w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner)) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := crowded(t, toDo(), toDecide(), toDo())
+			end(w)
+			w.opened("sto_2")
+			w.replies("sto_2", "1", "")
+			w.opened("sto_3")
+		})
+	}
+
+	w := crowded(t, toDo(), toDo(), toDo(), toDecide(), toDo())
+	waiting := w.called("sto_2").ID
+	w.refused(w.book.Reply(waiting, "done", "", owner), NoRoom)
+	w.refused(w.book.Release(waiting, "it is urgent", orchestrator), NoRoom)
+	w.must(w.book.Withdraw(waiting, "do it yourself", orchestrator))
+	if r := w.item("sto_2").Refused; r == nil || r.Note != "do it yourself" {
+		t.Errorf("the step is told %+v", r)
+	}
+	w.must(w.book.Move("sto_3", "blocked", "", "not now", owner))
+	w.opened("sto_1")
+	w.replies("sto_1", "done", "")
+	w.opened("sto_4")
+	w.replies("sto_4", "2", "")
+	w.opened("sto_5")
+
+	set := allowing(judging(startingAt(t, "code"), 1), 1)
+	set.Actions.Decide = nil
+	w = newWorld(t, set)
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+		w.create(id, Created{})
+	}
+	w.asks("sto_4", toDo())
+	w.asks("sto_1", toDecide())
+	w.asks("sto_2", toDo())
+	w.asks("sto_3", toDecide())
+	w.judges("judge-do", Failed, Failed)
+	w.settle()
+	w.must(w.book.Release(w.called("sto_4").ID, "it is right", orchestrator))
+	w.must(w.book.Withdraw(w.called("sto_2").ID, "say why", orchestrator))
+	w.asks("sto_2", toDo())
+	w.settle()
+	w.opened("sto_1")
+	w.replies("sto_1", "1", "")
+	w.opened("sto_3")
+	w.replies("sto_3", "1", "")
+	w.opened("sto_4")
+	w.replies("sto_4", "done", "")
+	w.opened("sto_2")
+}
+
+func TestAnotherLimitClosesNoOpenActionAndOpensWhatHasRoom(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allowing(startingAt(t, "code"), 2))
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_5"} {
+		w.create(id, Created{})
+		w.asks(id, toDo())
+	}
+	w.opened("sto_1", "sto_2")
+	_, err := w.book.Apply(allowing(startingAt(t, "code"), 1), owner)
+	w.must(err)
+	w.opened("sto_1", "sto_2")
+	w.replies("sto_2", "done", "")
+	w.opened("sto_1")
+	w.replies("sto_1", "done", "")
+	w.opened("sto_3")
+	_, err = w.book.Apply(manned(startingAt(t, "code")), owner)
+	w.must(err)
+	w.opened("sto_3", "sto_4", "sto_5")
+}

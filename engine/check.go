@@ -498,6 +498,9 @@ func (c *checker) actions(a *Actions) {
 	if a.Dealt < 0 {
 		c.faults.add("actions: dealt is %d, which is below 0", a.Dealt)
 	}
+	if a.AtOnce != nil && *a.AtOnce < 1 {
+		c.faults.add("actions: at_once is %d, which is below 1", *a.AtOnce)
+	}
 	for _, kind := range []string{CallDo, CallDecide} {
 		if r := a.of(kind); r != nil && (r.Agent == "" || r.Skill == "" || r.Refusals < 1) {
 			c.faults.add("actions.%s: it needs an agent, a skill, and refusals of at least 1", kind)

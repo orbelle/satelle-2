@@ -24,6 +24,8 @@ const (
 	ReplyCannot = "cannot"
 	ReplyNone   = "none"
 	ReplyBack   = "back"
+
+	NoRoom = "the limit of actions that are open to the operator at once is reached"
 )
 
 type Call struct {
@@ -54,6 +56,7 @@ type OpenCall struct {
 	Said     string
 	Revision string
 	Review   Outcome
+	Waits    uint64
 }
 
 type Replied struct {
@@ -184,10 +187,12 @@ func (r Replied) Says() string {
 }
 
 func (c OpenCall) awaits() string {
-	switch c.For {
-	case ForReview:
+	switch {
+	case c.Waits != 0:
+		return fmt.Sprintf("waits for room, action %d: %s: %s", c.ID, c.Title, NoRoom)
+	case c.For == ForReview:
 		return fmt.Sprintf("waits until action %d is reviewed", c.ID)
-	case ForOrchestrator:
+	case c.For == ForOrchestrator:
 		return fmt.Sprintf("waits for the orchestrator, action %d: %s", c.ID, c.Title)
 	}
 	return fmt.Sprintf("waits for the operator, action %d: %s", c.ID, c.Title)
@@ -273,6 +278,9 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		if err != nil {
 			return entry{}, err
 		}
+		if op == OpReleased && it.Call.Waits != 0 {
+			return entry{}, refuse("action %d needs no pass, and opens in its turn: %s %s", action, it.ID, it.Call.awaits())
+		}
 		return entry{op, it.ID, it.Step, ruling{action, reason}}, nil
 	})
 }
@@ -315,23 +323,46 @@ func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.resume(at)
 		it.Open = map[string]Attempt{}
 	}
-	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step, For: ForPerson, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision}
-	if f.applied.set(it.Version).Actions.of(v.Call.Kind) != nil {
-		it.Call.For = ForReview
+	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step, For: ForReview, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision}
+	if f.applied.set(it.Version).Actions.of(v.Call.Kind) == nil {
+		it.lineUp(e.Sequence, at)
 	}
 }
 
 func (it *Item) hands(to string, at time.Time) *OpenCall {
 	open := *it.Call
-	open.For, open.At = to, at
+	open.For, open.At, open.Waits = to, at, 0
 	it.Call = &open
 	return it.Call
+}
+
+func (it *Item) lineUp(seq uint64, at time.Time) {
+	it.hands(ForOrchestrator, at).Waits = seq
+}
+
+func (f *folder) opens(at time.Time) {
+	for {
+		var next *Item
+		open := 0
+		for _, it := range f.called {
+			switch {
+			case it.Call.For == ForPerson:
+				open++
+			case it.Call.Waits != 0 && (next == nil || it.Call.Waits < next.Call.Waits):
+				next = it
+			}
+		}
+		if next == nil || !f.applied.set(f.applied.Current).Actions.room(open) {
+			return
+		}
+		next.hands(ForPerson, at)
+	}
 }
 
 func (f *folder) reviewed(it *Item, e ledger.Event, at time.Time, v Result) {
 	it.resume(at)
 	if v.Verdict == Passed {
-		it.hands(ForPerson, at)
+		it.lineUp(e.Sequence, at)
 		return
 	}
 	if v.Verdict == Failed && !it.Call.Added {

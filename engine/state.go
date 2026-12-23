@@ -410,12 +410,13 @@ type folder struct {
 	head    ledger.Event
 	acts    map[string]made
 	placed  map[string]*Item
+	called  map[string]*Item
 	at      time.Time
 	hands   map[string]*RemoteRun
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, hands: map[string]*RemoteRun{},
+	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
 		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Schedules: map[string]*Timetable{}}}
 }
 
@@ -427,6 +428,12 @@ func (f *folder) follow(e ledger.Event) error {
 		before := f.holders(e.Subject)
 		err := f.fold(e)
 		f.worked(e, before)
+		if it := f.state.Items[e.Subject]; it != nil && it.Call != nil {
+			f.called[it.ID] = it
+		} else {
+			delete(f.called, e.Subject)
+		}
+		f.opens(f.at)
 		if it := f.state.Items[e.Subject]; err == nil && it != nil {
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
@@ -562,7 +569,7 @@ func (f *folder) fold(e ledger.Event) error {
 		}
 		switch e.Operation {
 		case OpReleased:
-			it.hands(ForPerson, at)
+			it.lineUp(e.Sequence, at)
 			return nil
 		case OpWithdrawn:
 			return with(e, func(v ruling) { it.refused(e, at, v.Reason) })
