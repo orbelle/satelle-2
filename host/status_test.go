@@ -254,7 +254,7 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 	must(t, err)
 	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
 	must(t, err)
-	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
+	write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
 	s, err := w.Status(t.Context())
 	must(t, err)
 	of := func(lines []Line, id string) []Line {
