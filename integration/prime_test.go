@@ -104,6 +104,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 	if err := os.Chmod(filepath.Join(scripts, "hold"), 0o755); err != nil {
 		t.Fatal(err)
 	}
+	writeFile(t, filepath.Join(first.factory, ".satelle", "satelle.toml"), "name = \"trial\"\n[machine]\nitems = 1\nwork_grace = \"0s\"\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\n")
 	writeFile(t, filepath.Join(first.factory, ".satelle", "workflows", "small.toml"),
 		"name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"work\"\npass = \"second\"\n[steps.second]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n")
 	git(t, first.factory, "add", "--all")

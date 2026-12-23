@@ -596,7 +596,9 @@ func TestAC6AStoppedContainerHandsItsWorkBackAndLeaves(t *testing.T) {
 
 func TestAC6AC7TheWorkOfAKilledContainerEndsOnTheOther(t *testing.T) {
 	t.Parallel()
-	y := newYard(t, "")
+	y := newYard(t, "", func(files map[string]string) {
+		files["satelle.toml"] = strings.Replace(files["satelle.toml"], "items = 1\n", "items = 1\nwork_grace = \"0s\"\n", 1)
+	})
 	both := []*container{y.begin(), y.begin()}
 	ids := []string{y.raise("held"), y.raise("held")}
 	var who [2]string

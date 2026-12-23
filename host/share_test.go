@@ -39,7 +39,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 	git(s.t, w.child, "clone", "--quiet", "--bare", w.child, fl.bare)
 	git(s.t, w.child, "remote", "add", "origin", fl.bare)
 	at := filepath.Join(w.Root, folder)
-	write(s.t, filepath.Join(at, configFile), fmt.Sprintf("name = \"trial\"\n[machine]\nitems = %d\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n", cmp.Or(s.items, 1))+config)
+	write(s.t, filepath.Join(at, configFile), fmt.Sprintf("name = \"trial\"\n[machine]\nitems = %d\n%s[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n", cmp.Or(s.items, 1), s.grace)+config)
 	for name, text := range flows {
 		write(s.t, filepath.Join(at, "workflows", name), text)
 	}
@@ -256,7 +256,12 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	write(t, filepath.Join(fl.stage, "open-sto_3"), "")
 	a.until("the prime ends its own", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
-	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+	s.silent(4*time.Minute, 2)
+	a.keepsWorkOf(2, 4*time.Minute)
+	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
+		t.Errorf("AC3: the work was taken back before its time was over: %+v", lapsed)
+	}
+	s.silent(2*time.Minute, 2)
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	b.until("the late result is there", func() bool {
@@ -290,6 +295,7 @@ const parks = "[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"pa
 
 func (s *site) leaving() (fl *fleet, left map[string][]int) {
 	s.t.Helper()
+	s.grace = noGrace
 	fl = s.fleet(2, "", map[string]string{"small.toml": twoSteps + parks, "rules.toml": seen}, map[string]string{"hold": leaves, "look": "test -e made-$SATELLE_ITEM\n"})
 	a := fl.hosts[0]
 	fl.ready()
@@ -1511,6 +1517,7 @@ func TestAC4AC6AStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *test
 func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = noGrace
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()

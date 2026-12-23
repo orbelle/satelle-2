@@ -49,6 +49,7 @@ type Status struct {
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
 	Remotes      *Remotes        `json:",omitempty"`
+	Unheard      []Unheard       `json:",omitempty"`
 }
 
 type Remotes struct {
@@ -176,6 +177,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
 	if now, err := f.served(); serving && err == nil {
 		s.Change, s.Serves = now.Change, now.Version
 	}

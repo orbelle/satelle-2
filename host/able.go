@@ -276,14 +276,14 @@ func (f *Factory) drains() (items []string) {
 			items = append(items, id)
 		}
 	}
-	if f.role.draining() {
+	_, may := f.role.may()
+	if f.role.draining() || !may && f.role.loops.Load() {
 		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
 			if f.does(a) {
 				add(a.Item)
 			}
 		}
 	}
-	_, may := f.role.may()
 	if j, err := f.joined(); !may && j != nil && err == nil {
 		events, _ := f.store.Read(j.Sent)
 		for _, e := range events {
@@ -317,11 +317,12 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
 	refused, drains := f.refusals(), f.drains()
+	stops, kept := f.stops.Load(), f.share.kept()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains) == 0 {
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(kept) == 0 {
 		return nil
 	}
 	if f.unchecked() {
@@ -329,6 +330,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	}
 	o.Remote = f.remoteID
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
+	o.Stops, o.Kept = stops, kept
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

@@ -397,7 +397,7 @@ func TestAC4ASignalAfterTheHandOverEndsWhatRuns(t *testing.T) {
 		t.Run(at+" on a host that stands by", func(t *testing.T) {
 			t.Parallel()
 			s := newSite(t, cloudtest.Migrated(t))
-			s.hands = true
+			s.hands, s.grace = true, noGrace
 			fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder}, nil)
 			a, b := fl.hosts[0], fl.hosts[1]
 			fl.able("coder")

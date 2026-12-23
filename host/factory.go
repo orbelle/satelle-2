@@ -26,6 +26,7 @@ const (
 	configFile = "satelle.toml"
 	agentsFile = "agents.toml"
 	graced     = time.Minute
+	worksOn    = 5 * time.Minute
 )
 
 type Config struct {
@@ -52,6 +53,7 @@ type Machine struct {
 	FollowPrime bool `toml:"follow_prime"`
 
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
+	WorkGrace  *engine.Duration `toml:"work_grace"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -59,6 +61,13 @@ func (m Machine) grace() time.Duration {
 		return graced
 	}
 	return time.Duration(*m.PrimeGrace)
+}
+
+func (m Machine) workGrace() time.Duration {
+	if m.WorkGrace == nil {
+		return worksOn
+	}
+	return time.Duration(*m.WorkGrace)
 }
 
 type Limits struct {
@@ -128,6 +137,7 @@ type Factory struct {
 	pending pendings
 
 	ends     atomic.Bool
+	stops    atomic.Bool
 	share    share
 	able     able
 	supplied supplied

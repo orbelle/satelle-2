@@ -182,7 +182,7 @@ func (c call) print(s host.Status) {
 		c.table(rows)
 	}
 	if s.Joined != nil {
-		c.hosts(s.Joined.Hosts, s.Runs)
+		c.hosts(s.Joined.Hosts, s.Runs, s.Unheard)
 	}
 	if s.Remotes != nil {
 		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
@@ -563,7 +563,7 @@ func stories(runs []host.Line, hosts []cloud.Host) (rows []host.Line) {
 	return rows
 }
 
-func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
+func (c call) hosts(hosts []cloud.Host, runs []host.Line, unheard []host.Unheard) {
 	if len(hosts) == 0 {
 		return
 	}
@@ -594,6 +594,12 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if len(work) == 0 {
 			work = append(work, "does nothing now")
 		}
+		kept := ""
+		for _, u := range unheard {
+			if u.Machine == h.ID {
+				kept = fmt.Sprintf("not heard since %s, its work is kept until %s", clock(u.Since), clock(u.Until))
+			}
+		}
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
@@ -607,7 +613,7 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{cloud.NameOf(hosts, h.ID), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+		rows = append(rows, []string{cloud.NameOf(hosts, h.ID), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

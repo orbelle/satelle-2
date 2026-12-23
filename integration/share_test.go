@@ -23,6 +23,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	stage := t.TempDir()
 	at := filepath.Join(first.factory, ".satelle")
 	for name, text := range map[string]string{
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\nwork_grace = \"0s\"\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\n",
 		"scripts/make": "#!/bin/sh\nset -eu\necho \"$HOME\" >> " + stage + "/$SATELLE_ITEM\n[ ! -e " + stage + "/hold ] || while [ ! -e " + stage + "/open ]; do sleep 0.1; done\n" +
 			"mkdir -p made\necho \"$SATELLE_TITLE\" > made/$SATELLE_ITEM\ngit add --all\ngit commit -q -m \"$SATELLE_TITLE\"\n",
 		"scripts/look":         "#!/bin/sh\nset -eu\ngrep -qx \"$SATELLE_TITLE\" made/$SATELLE_ITEM\n",
