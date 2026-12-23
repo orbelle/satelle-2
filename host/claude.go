@@ -78,7 +78,7 @@ var claude = adapter{
 			"--output-format", "stream-json", "--verbose",
 			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", strings.Join(tools, ","),
+			"--json-schema", s.schema(), "--tools", strings.Join(tools, ","),
 		}, s.option("--add-dir", s.facts))
 		if rules := s.rules([]string{"Edit"}, "/", "Bash"); len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)

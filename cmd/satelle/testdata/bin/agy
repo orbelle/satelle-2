@@ -9,7 +9,7 @@ line=${line%'"}}'}
 prompt=$(printf '%b' "$(printf '%s' "$line" | sed 's/\\"/"/g')")
 say() {
 	printf '{"event":"assistant","text":"working"}\n'
-	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","structured_output":{"verdict":"%s","reason":"%s"}}}\n' "$id" "$1" "$2"
+	printf '{"event":"result","result":{"conversation_id":"%s","status":"SUCCESS","structured_output":{"verdict":"%s","reason":"%s"%s}}}\n' "$id" "$1" "$2" "$(named "$@")"
 	exit 0
 }
 refuse() {

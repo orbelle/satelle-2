@@ -94,6 +94,7 @@ type shift struct {
 	stop context.CancelFunc
 	done chan error
 	*change
+	answers []cloud.Answer
 }
 
 func (s *shift) run(ctx context.Context) error {
@@ -186,7 +187,7 @@ func (s *shift) take(ctx context.Context) error {
 			return err
 		}
 		machine, _ := os.Hostname()
-		return f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false)
+		return errors.Join(f.noteAgents(ctx, []cloud.Host{{Machine: machine, This: true}}, false), f.notePace(ctx))
 	}
 	asked := time.Now()
 	s.next = asked.Add(again)
@@ -198,6 +199,9 @@ func (s *shift) take(ctx context.Context) error {
 				return err
 			}
 		}
+	}
+	if b.Term != 0 {
+		b.Answers, s.answers = s.answers, nil
 	}
 	f.share.beat(&b)
 	at, n, err := f.beat(ctx, j, b)
@@ -220,7 +224,7 @@ func (s *shift) take(ctx context.Context) error {
 			f.role.set(false, false, term, time.Time{})
 			if lacks == nil {
 				s.begin(ctx)
-				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false))
+				err = errors.Join(err, f.noteAgents(ctx, j.Hosts, false), f.notePace(ctx))
 			}
 		}
 		return fmt.Errorf("the hub does not say which host is prime: %w", err)
@@ -282,7 +286,11 @@ func (s *shift) take(ctx context.Context) error {
 		s.tell(fmt.Sprintf("this host is prime under number %d", n.Term))
 		s.begin(ctx)
 		f.take(s.ctx, n.Leases)
-		return errors.Join(f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true))
+		var fault error
+		if s.answers, fault = f.orders(ctx, n.Orders); len(s.answers) != 0 {
+			f.share.hurry.Store(true)
+		}
+		return errors.Join(fault, f.obey(ctx, n.Acts), f.record(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
 	}
 	s.halt()
 	who := "no host is prime now"

@@ -462,6 +462,10 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 			}
 		}
 	})
+	for id := range ended {
+		f.got.Delete(id)
+		f.pushed.Delete(id)
+	}
 	for _, it := range live {
 		if at, _ := f.got.Load(it.id); at == it.revision {
 			continue

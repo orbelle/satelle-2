@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -107,7 +108,7 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r.Verdict == engine.Cannot && a.Agent != "" {
 		c.f.able.forget(agentOf(a.Agent))
 	}
-	r.Reason = veil(r.Reason)
+	r.Reason, r.Answer, r.Because = veil(r.Reason), veil(r.Answer), veiled(r.Because)
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
@@ -396,6 +397,11 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	for _, c := range a.Carries {
 		carries = append(carries, c.Item+" at "+c.Revision.ID)
 	}
+	paths := s.item.Revision.Paths
+	if a.Look != nil {
+		paths = nil
+		made.answers = slices.Sorted(maps.Keys(a.Look.To))
+	}
 	facts := []fact{
 		{"item", a.Item},
 		{"category", s.item.Category},
@@ -405,7 +411,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"gate", a.Gate},
 		{"attempt", strconv.Itoa(a.Attempt)},
 		{"revision", a.Revision.ID},
-		{"changed files", strings.Join(s.item.Revision.Paths, ", ")},
+		{"changed files", strings.Join(paths, ", ")},
 		{"files that may be written", strings.Join(a.Writes, ", ")},
 		{"commands that may be run", strings.Join(made.commands, ", ")},
 		{"items carried", strings.Join(carries, ", ")},
@@ -419,6 +425,11 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 			return s, agent, made, err
 		}
 		facts = append(facts, others...)
+	}
+	if a.Look != nil {
+		f.Book.View(func(applied engine.Applied, state engine.State) {
+			facts = append(facts, looked(a, applied.Sets[a.Version].Workflows[a.Workflow], state)...)
+		})
 	}
 	if s.hasCommits() {
 		if made.git, err = s.shared(ctx); err != nil {
@@ -436,10 +447,10 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 
 func (f *Factory) clean(ctx context.Context, a engine.Action, s setting, made *session, facts []fact) ([]fact, error) {
 	made.dir = filepath.Join(f.sessionDir(made.id), "checkout")
-	if err := s.export(ctx, a.Revision.ID, made.dir); err != nil {
+	if err := s.export(ctx, cmp.Or(a.Code, a.Revision.ID), made.dir); err != nil {
 		return nil, err
 	}
-	if !s.hasCommits() {
+	if !s.hasCommits() || a.Look != nil {
 		return facts, nil
 	}
 	diff, err := s.diff(ctx, s.base(), a.Revision.ID)

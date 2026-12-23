@@ -352,3 +352,22 @@ command = "vault"
 		})
 	}
 }
+
+func TestAC7AFactoryStartedFromAnotherKeepsItsHardLimit(t *testing.T) {
+	t.Parallel()
+	w, source, _ := newSource(t)
+	w.edit("satelle.toml", "items = 3\n", "")
+	w.edit("satelle.toml", "[repositories.child]", "[parallel]\nlimit = 6\nhistory = \"3d\"\n\n[repositories.child]")
+	w.commit(source, "Set the hard limit")
+	w.fresh("limited")
+	w.ok("init", "--from", source)
+	text := w.file("satelle.toml")
+	for _, want := range []string{"[parallel]\n", "limit = 6\n", "history = '3d'\n", "change_wait = '7m'\n"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("AC7: %q is not taken:\n%s", want, text)
+		}
+	}
+	if strings.Contains(text, "items") {
+		t.Errorf("AC7: a number of items is made up:\n%s", text)
+	}
+}

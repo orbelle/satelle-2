@@ -23,7 +23,7 @@ func (a Applied) Person(name string) (Actor, bool) {
 
 func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	it := state.Items[id]
-	if it == nil || it.Ended {
+	if it == nil {
 		return nil
 	}
 	v := decider{applied, state, time.Time{}}.view(it)
