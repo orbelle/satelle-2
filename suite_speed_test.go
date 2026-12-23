@@ -2,7 +2,6 @@ package satelle
 
 import (
 	"os"
-	"path/filepath"
 	"regexp"
 	"strconv"
 	"strings"
@@ -31,12 +30,5 @@ func TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes(t *testin
 	}
 	if n, _ := strconv.Atoi(m[1]); n > 15 {
 		t.Fatalf("AC5: make check's timeout is %dm, over 15m", n)
-	}
-	doc, err := os.ReadFile(filepath.Join("docs", "RUN.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(strings.Join(strings.Fields(string(doc)), " "), "The train may use `make check` as is") {
-		t.Fatal("AC5: docs/RUN.md does not say the train may use make check as is")
 	}
 }

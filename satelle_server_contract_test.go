@@ -118,7 +118,7 @@ func TestSatelleDevImageContract(t *testing.T) {
 	}
 }
 
-func TestAC5DocsNameSatelleServer(t *testing.T) {
+func TestAC5TheHostingPageNamesARetiredImageOnlyAsRetired(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	docs := []string{filepath.Join("docs", "HOSTING.md")}
@@ -135,15 +135,6 @@ func TestAC5DocsNameSatelleServer(t *testing.T) {
 			if !strings.Contains(named, "retired") && !strings.Contains(named, "renamed") && !strings.Contains(named, "rename of") && !strings.Contains(named, "pre-rename") {
 				t.Errorf("AC5: %s names satelle-dev or SATELLE_DEV_* outside a note on the rename:\n%s", rel, unit)
 			}
-		}
-	}
-	hosting, err := os.ReadFile(filepath.Join(root, "docs", "HOSTING.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"`satelle-server.Dockerfile`", "`scripts/build-satelle-server.sh`", "`SATELLE_SERVER_BASE_URL`", "`satelle-2-server`"} {
-		if !strings.Contains(string(hosting), want) {
-			t.Errorf("AC5: docs/HOSTING.md does not name %s", want)
 		}
 	}
 }

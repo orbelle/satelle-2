@@ -675,6 +675,18 @@ A route whose `from` names an end brings a story back with its title, text, cate
 step to work at, has no gates, and is not for a workflow that a queue starts. The story needs a place, counts as one that
 has not begun, and goes on in the applied workflow.
 
+## A story file
+
+`satelle story new` and `satelle story revise` read a TOML file with these keys:
+
+| Key | What it says |
+|---|---|
+| `title` | One line that names the story. |
+| `text` | What it asks for, with its criteria. An agent and a cold reader are given all of it. |
+| `category` | One word, which the rules of `workflows` and every `when` can match. |
+| `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. |
+| `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
+
 ## What a script is given
 
 A script runs in the worktree of the item, at the revision it is for. An item with no repository has a folder of

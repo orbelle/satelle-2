@@ -28,7 +28,7 @@ func TestAppendBuildsAVerifiableChain(t *testing.T) {
 	}
 }
 
-func TestVerifyDetectsTampering(t *testing.T) {
+func TestAChangedOrRemovedEventIsFoundInTheLedger(t *testing.T) {
 	cases := map[string]func([]Event){
 		"content":    func(e []Event) { e[1].Evidence = "changed" },
 		"actor kind": func(e []Event) { e[1].ActorKind = "robot" },
@@ -67,7 +67,7 @@ func TestCanonicalIsTheWireForm(t *testing.T) {
 	}
 }
 
-func TestPrefixedIDs(t *testing.T) {
+func TestANewIDHasItsPrefixAndIsNeverATakenOne(t *testing.T) {
 	seen := map[string]bool{}
 	for range 100 {
 		id, err := NewID("sto", func(id string) bool { return seen[id] })

@@ -133,7 +133,7 @@ func TestTheDocsPageNamesOnlyWhatIsThereAC3(t *testing.T) {
 			if err != nil {
 				t.Errorf("AC3: %s links a document that is not there: %v", path, err)
 			}
-			if heading := strings.ReplaceAll(m[2], "-", " "); !strings.Contains(strings.ToLower(string(text)), "\n## "+heading) {
+			if heading := strings.ReplaceAll(m[2], "-", " "); heading != "" && !strings.Contains(strings.ToLower(string(text)), "\n## "+heading) {
 				t.Errorf("AC3: %s links %s, which has no part %q", path, m[1], heading)
 			}
 		}

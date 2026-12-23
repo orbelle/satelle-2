@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
@@ -501,5 +502,29 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	defer again.log.Close()
 	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) {
 		t.Errorf("%+v", again.answer)
+	}
+}
+
+func TestASessionOfEachAgentProgramIsKnownByItsName(t *testing.T) {
+	w := newTrial(t)
+	for _, name := range []string{"SATELLE_ITEM", "SATELLE_GATE", "SATELLE_SESSION"} {
+		t.Setenv(name, "")
+	}
+	if by, err := w.Caller(t.Context(), "apply"); err != nil || by.Kind != ledger.KindPerson {
+		t.Fatalf("without a session around it satelle is called by %+v %v", by, err)
+	}
+	for _, program := range []string{"claude", "grok", "agy"} {
+		if len(adapters[program].markers) == 0 {
+			t.Errorf("nothing tells a session of %s", program)
+		}
+		for _, marker := range adapters[program].markers {
+			t.Run(program+" "+marker, func(t *testing.T) {
+				t.Setenv(marker, "1")
+				by, err := w.Caller(t.Context(), "apply")
+				if err != nil || by.Name != program || by.Kind != ledger.KindAgent || !slices.Contains(by.Roles, engine.Orchestrator) {
+					t.Errorf("the caller is %+v %v", by, err)
+				}
+			})
+		}
 	}
 }

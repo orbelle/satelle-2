@@ -29,9 +29,7 @@ var (
 	otherThings = strings.NewReplacer(
 		"reachable from the host. It publishes on a free port it picks below the host's ephemeral range", "",
 		`"published port not reachable from the host": the host's`, "",
-		"A Git host stores code", "",
 		"only to the host of `SATELLE_FACTORY_URL`", "",
-		"a stand-in for the sign-in service", "",
 	)
 )
 
@@ -115,7 +113,7 @@ func TestAC5NoTextForPeopleUsesAnOldWord(t *testing.T) {
 			t.Errorf("AC5: %d files of %s were read: %v", texts, dir, err)
 		}
 	}
-	for _, name := range []string{"SPEC.md", "SUBSTRATE.md", "RUN.md", "HOSTING.md"} {
+	for _, name := range []string{"PRINCIPLES.md", "SUBSTRATE.md", "RUN.md", "HOSTING.md"} {
 		for _, f := range oldWordsOfDocument(name, read(filepath.Join(root, "docs", name))) {
 			t.Errorf("AC3 AC5: %s", f)
 		}
@@ -143,30 +141,9 @@ func TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead(t *testing.T) {
 			t.Errorf("AC5: %s has %d old words and not %d: %q %v", text, len(found), want, found, err)
 		}
 	}
-	for text, want := range map[string]int{"A busy\nhost.": 1, "It stands\nin for it.": 1, "A Git host stores code and\nfiles.": 0} {
+	for text, want := range map[string]int{"A busy\nhost.": 1, "It stands\nin for it.": 1, "Only to the host of\n`SATELLE_FACTORY_URL`.": 1, "It goes only to the host of\n`SATELLE_FACTORY_URL`.": 0} {
 		if found := oldWordsOfDocument("sample.md", text); len(found) != want {
 			t.Errorf("AC5: %q has the old words %q", text, found)
-		}
-	}
-}
-
-func TestAC3SpecNamesMachineAndFallbackOnce(t *testing.T) {
-	t.Parallel()
-	data, err := os.ReadFile(filepath.Join(repoRoot(t), "docs", "SPEC.md"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	spec := string(data)
-	terms, _, found := strings.Cut(spec, "\n## Who owns what\n")
-	if !found {
-		t.Fatal("AC3: SPEC has no section on who owns what")
-	}
-	for _, want := range []string{
-		"A machine is a computer that works for a factory.",
-		"A fallback is the agent that takes over from another one while that one is at its limit.",
-	} {
-		if strings.Count(terms, want) != 1 || strings.Count(spec, want) != 1 {
-			t.Errorf("AC3: SPEC does not say once, where it defines terms: %s", want)
 		}
 	}
 }

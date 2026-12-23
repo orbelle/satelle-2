@@ -45,7 +45,7 @@ func (w *web) newPublic() map[string]leaf {
 	for _, p := range []struct{ path, canonical, title, description string }{
 		{aboutPath, "/", "Satelle: you raise the story, satelle holds the gates", "Satelle runs a software factory from your own git repository. You write the workflow, agents or scripts do the work, and a story moves on only when its gates have passed."},
 		{installPath, installPath, "Install Satelle", "Install Satelle on Linux or macOS or build it from source, update it, connect an AI client, and take a first story from satelle init to done."},
-		{docsPath, docsPath, "Satelle documentation", "Where to read about Satelle: running a factory, the files it is made of, hosting a server, and the specification."},
+		{docsPath, docsPath, "Satelle documentation", "Where to read about Satelle: running a factory, the files it is made of, hosting a server, and the principles that define it."},
 	} {
 		l := w.publicLayout(nil)
 		l.Title, l.Description, l.Canonical, l.Picture = p.title, p.description, w.Base+p.canonical, w.Base+assets.Path("img/satelle.png")

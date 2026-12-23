@@ -89,6 +89,7 @@ var usage = `satelle COMMAND
   status                            what to finish next, what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
 ` + automodeUsage() + `  doctor                            check everything, and change nothing
+  help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
@@ -171,17 +172,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		name += " " + args[0]
 		args = args[1:]
 	}
-	if slices.Contains([]string{"help", "-h", "--help"}, name) {
-		_, err := fmt.Fprint(out, usage)
-		return err
-	}
-	if name == "version" && len(args) == 0 {
-		_, err := fmt.Fprintln(out, version())
-		return err
-	}
-	if name == "version" && slices.Equal(args, []string{host.Takes}) {
-		_, err := fmt.Fprintln(out, host.Before, host.Form)
-		return err
+	if do, ok := anywhere[name]; ok {
+		c.args = args
+		return do(c)
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
@@ -195,35 +188,8 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if err != nil {
 		return err
 	}
-	switch name {
-	case "init":
-		return c.init(here)
-	case "check":
-		return c.check(here)
-	case "login":
-		return c.login(here)
-	case "logout":
-		return c.logout(here)
-	case "update":
-		return c.update(here)
-	case "key new":
-		return c.keyNew(here)
-	case "key ls":
-		return c.keyList(here)
-	case "key revoke":
-		return c.keyRevoke(here)
-	case "worker":
-		return c.worker(here)
-	case "service install":
-		return c.serviceInstall(here)
-	case "service remove":
-		return c.serviceRemove(here)
-	case "service add":
-		return c.serviceAdd(here)
-	case "service drop":
-		return c.serviceDrop(here)
-	case "service run":
-		return c.serviceRun(here)
+	if do, ok := outside[name]; ok {
+		return do(c, here)
 	}
 	do, ok := commands[name]
 	if !ok || len(args) < do.least || do.most >= 0 && len(args) > do.most {
@@ -257,6 +223,47 @@ func here() (string, error) {
 
 func version() string {
 	return cloud.Program{Version: Version, Commit: Commit, Build: Build}.String()
+}
+
+func (c call) help() error {
+	_, err := fmt.Fprint(c.out, usage)
+	return err
+}
+
+func (c call) version() error {
+	switch {
+	case len(c.args) == 0:
+		_, err := fmt.Fprintln(c.out, version())
+		return err
+	case slices.Equal(c.args, []string{host.Takes}):
+		_, err := fmt.Fprintln(c.out, host.Before, host.Form)
+		return err
+	}
+	return errUsage
+}
+
+var anywhere = map[string]func(call) error{
+	"help":    call.help,
+	"-h":      call.help,
+	"--help":  call.help,
+	"version": call.version,
+}
+
+var outside = map[string]func(call, string) error{
+	"init":            call.init,
+	"check":           call.check,
+	"login":           call.login,
+	"logout":          call.logout,
+	"update":          call.update,
+	"key new":         call.keyNew,
+	"key ls":          call.keyList,
+	"key revoke":      call.keyRevoke,
+	"worker":          call.worker,
+	"service install": call.serviceInstall,
+	"service remove":  call.serviceRemove,
+	"service add":     call.serviceAdd,
+	"service drop":    call.serviceDrop,
+	"service run":     call.serviceRun,
 }
 
 type command struct {

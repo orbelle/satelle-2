@@ -33,36 +33,15 @@ The ledger is in `.satelle/runtime/`, which Git ignores. `satelle help`
 lists every command. `satelle` without a command, in a terminal, shows the
 factory on one screen until `q` ends it, and changes nothing.
 
-A factory needs no server. To see it from anywhere, sign the machine in to one
-with `satelle login URL` and run `satelle join` in the factory: it also sets up
-the service of the machine, which from then on does the work and sends each
-event of the ledger there. `satelle join --no-service` only joins, and `serve`
-does the same while it runs.
-
-A second machine joins the same factory from its own checkout, with
-`satelle login URL` and `satelle join`. The hub names one machine prime. It
-hands the steps and gates out, and `serve` does some of them on each machine: a
-machine gets only what its agents, secrets and repositories allow. When the
-prime stops, another takes over. Commands that change the factory work on the
-prime. `satelle login --device URL` signs a machine in only
-for work: it is prime only when no machine of a person can be. `satelle
-hand-back` gives the role up until `satelle join` is run again. `satelle status`
-shows what each machine does and why an item waits. Commits go from machine to
-machine through the git remote of the repository (the remote of its branch, else
-`origin`), on branches `satelle/ITEM.COMMIT` that go when the item has ended. A
-repository without a remote, and an item without a repository, are worked on by
-the prime only.
-
-To set up a machine with nobody there, make a key once on a machine that is
-signed in: `satelle key new NAME --to COMMAND`. You confirm it in the browser,
-and COMMAND, such as the program of a store of secrets, takes the private half
-on its standard input. `satelle login URL --key` then signs any machine in with
-it, from `SATELLE_AGENT_SIGNIN_KEY` or from what `--key-from COMMAND` prints. Set
-that variable for `login` alone, and not for `serve`. A key made with `--work
---factory FACTORY` signs machines in as devices that can only work for that
-factory; several may use it at once, and revoking it stops them.
+A factory needs no server. To see it from anywhere, and to work for it on several
+machines, sign each machine in to one:
+[Sign a machine in](docs/RUN.md#sign-a-machine-in).
 
 ## Start here
+
+[What Satelle is](docs/PRINCIPLES.md) holds the principles that define it. What it
+does in detail is what its tests show: `make behaviours` lists them by area, and runs
+none.
 
 The program runs on **Linux and macOS**, on amd64 and arm64. See
 [platform instructions](docs/PLATFORMS.md) for builds without Make and local
@@ -96,6 +75,7 @@ make test           # unit and integration tests
 make check          # gofmt, go vet and the whole suite with Postgres
 make test-postgres  # only the Postgres tests of internal/pgtest and cloud/
 make shots          # screenshots of the story list, in shots/
+make behaviours     # what Satelle does, as its tests say it
 go test -count=1 ./...
 ```
 

@@ -10,10 +10,7 @@ import (
 	"testing"
 )
 
-// TestHashedNamesAndCache is AC7: every static file is served from /static/
-// under a name that carries the hash of the bytes served, with a long,
-// immutable cache lifetime and nosniff; the unhashed name is not served.
-func TestHashedNamesAndCache(t *testing.T) {
+func TestAStaticFileIsNamedByItsContentAndKeptByBrowsers(t *testing.T) {
 	h := Handler()
 	for _, name := range []string{"css/tokens.css", "css/page.css", "css/header.css", "css/footer.css", "css/pages.css", "js/site.js", "favicon.svg", "fonts/space-grotesk-latin.woff2"} {
 		p := Path(name)
@@ -45,10 +42,7 @@ func TestHashedNamesAndCache(t *testing.T) {
 	}
 }
 
-// TestTokens is AC7: the 1.x design tokens live here: the self-hosted
-// Space Grotesk face, the light palette and the dark one; the font is named
-// by its hashed path, so a stylesheet never names a stale file.
-func TestTokens(t *testing.T) {
+func TestTheStylesheetNamesOnlyFontsThatAreServed(t *testing.T) {
 	rec := httptest.NewRecorder()
 	Handler().ServeHTTP(rec, httptest.NewRequest("GET", Path("css/tokens.css"), nil))
 	css := rec.Body.String()
@@ -70,10 +64,7 @@ func TestTokens(t *testing.T) {
 	}
 }
 
-// TestPartials is AC7: a page parsed with Page renders the shared head
-// (every stylesheet and the script at their hashed paths), header (the
-// brand and the given nav) and footer (source link and version).
-func TestPartials(t *testing.T) {
+func TestEveryPageHasTheSharedHeadHeaderAndFooter(t *testing.T) {
 	p := Page("t", `{{template "head" .Layout}}<body>{{template "header" .Layout}}<main>x</main>{{template "footer" .Layout}}</body></html>`)
 	var b bytes.Buffer
 	err := p.Execute(&b, map[string]any{"Layout": Layout{

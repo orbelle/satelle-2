@@ -10,7 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func TestWhoMayDoWhatFromTheCommandLine(t *testing.T) {
+func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 	acts := []string{"trial", "apply", "story new", "story revise", "move", "adopt", "answer", "seen", "start", "serve"}
 	for _, c := range []struct {
 		who  string

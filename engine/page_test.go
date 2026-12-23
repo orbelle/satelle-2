@@ -23,6 +23,9 @@ func TestAC7ThePageNamesEveryKeyOfAWorkflowFile(t *testing.T) {
 	if missing := testutil.Undocumented(page, keys); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
 	}
+	if gone := testutil.Without(testutil.Documented(page, "The workflow files"), keys); len(gone) != 0 {
+		t.Errorf("the page names %v, which a workflow file does not have", gone)
+	}
 	if got := testutil.Undocumented(page, []string{"gates.NAME.colour"}); len(got) != 1 {
 		t.Error("a key that the page does not name is not reported")
 	}

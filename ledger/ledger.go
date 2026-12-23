@@ -15,7 +15,6 @@ import (
 // Schema is the ledger schema this binary writes.
 const Schema = 3
 
-// Actor kinds (SPEC 3.1): a person, an agent, or Satelle itself.
 const (
 	KindPerson  = "person"
 	KindAgent   = "agent"
@@ -27,9 +26,6 @@ func ValidKind(k string) bool {
 	return k == KindPerson || k == KindAgent || k == KindSatelle
 }
 
-// Event is one ledger entry. The stored form keeps the schema 2 field names
-// so that a schema 2 snapshot still decodes; the hash is defined over the
-// canonical form (Canonical), which appendix D also uses as the /v1 event.
 type Event struct {
 	Sequence  uint64
 	Prev      string `json:",omitempty"`
@@ -69,11 +65,6 @@ func (e Envelope) Event(hash string) Event {
 	return Event{e.Seq, e.Prev, e.At, e.Actor, e.ActorKind, e.Session, e.Host, e.Op, e.Item, e.Station, e.Epoch, e.Evidence, hash}
 }
 
-// Canonical is the event without its hash, the form appendix D fixes: keys in
-// the order seq, prev, at, actor, actor_kind, session, host, op, item,
-// station, epoch, evidence, every key present (empty strings and zero
-// included), no HTML escaping and no trailing newline. actor is the principal
-// name; actor_kind carries its kind.
 func (e Event) Canonical() []byte {
 	var buf bytes.Buffer
 	enc := json.NewEncoder(&buf)

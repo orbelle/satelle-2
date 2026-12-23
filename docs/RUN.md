@@ -8,19 +8,20 @@ Satelle needs git 2.39 or later.
 repository that is to be the factory:
 
 ```sh
-satelle init          # writes .satelle/satelle.toml and .satelle/.gitignore, and no workflow
-satelle check         # checks the workflows written under .satelle, and changes nothing
-satelle apply         # applies the committed .satelle folder
+satelle init
+satelle check
+satelle apply
 satelle story new story.toml
-satelle serve         # does the work, until it is stopped
+satelle serve
 satelle status
 ```
 
-In a factory, or in the worktree of one of its stories, `satelle check` also
-names each open item that would lose an agent or a repository it still needs,
-and fails.
+`init` writes `.satelle/satelle.toml` and `.satelle/.gitignore`, and no
+workflow. Write the workflows under `.satelle` and commit them before
+`apply`. `satelle check .` in a worktree of a story fails when an open item
+would lose what it still needs.
 
-`satelle help` lists every command, and [The files of a factory](SUBSTRATE.md)
+`satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
 
 ### Start from a factory that works
@@ -64,6 +65,33 @@ satelle apply --repair "the script land is broken" --story sto_1    # the workfl
   workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
   does not stop by itself, put it on hold first with `satelle hold ID REASON`.
 
+## Act on a story
+
+The orchestrator or a person moves a story when its workflow leaves that to
+them:
+
+```sh
+satelle story show sto_1
+satelle log sto_1
+satelle move sto_1 plan "the plan was wrong"
+satelle move sto_1 @prior --at code
+satelle move sto_1 code --adopt
+satelle answer sto_1 approval yes "it is what I asked for"
+satelle start release
+```
+
+- Read `story show` and `log` before you move a story that stopped: they hold what
+  its gates said. `satelle log` without an ID is the ledger of the whole factory.
+- For a program that reads them there are `satelle story show ID --json`,
+  `satelle log --json` and `satelle doctor --json`.
+- A story that was stopped goes on under the applied workflow. Use `--at` when that
+  workflow no longer has the step to go back to.
+- Use `--adopt` for a story whose own version has no way to stop it, once the mended
+  workflow is applied. Any other story that was not stopped finishes on the version it
+  is on.
+- `satelle answer` is for what `satelle status` lists as needing a person, and
+  `satelle start` for a queue that waits for you or for more items.
+
 ## Try a commit before it is applied
 
 A change of the substrate can be tried by a real story while every other story stays on the applied commit:
@@ -102,6 +130,54 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   that knows it. A program from before cannot read the applied commit then, and
   cannot follow a ledger that holds a trial.
 
+## Sign a machine in
+
+A machine signs in to a server to work for a factory together with others, and
+to show the factory on the web:
+
+```sh
+satelle login URL
+satelle join
+```
+
+`satelle join` in the factory also sets up [the service](#the-service), which
+from then on does the work and sends each event of the ledger there. After
+`satelle join --no-service`, `satelle serve` does the same while it runs. A
+second machine joins the same factory from its own checkout in the same way.
+
+- The hub names one machine prime. It hands the steps and gates out, and each
+  machine gets only what its agents, secrets and repositories allow. When the
+  prime stops, another takes over. Commands that change the factory work on the
+  prime.
+- `satelle login --device URL` signs a machine in only for work: it is prime only
+  when no machine of a person can be. `satelle hand-back` gives the role up until
+  `satelle join` is run again. `satelle status` shows what each machine does and
+  why an item waits.
+- Commits go from machine to machine through the git remote of the repository
+  (the remote of its branch, else `origin`), on branches `satelle/ITEM.COMMIT`
+  that go when the item has ended. A repository without a remote, and an item
+  without a repository, are worked on by the prime only.
+- `satelle logout URL` ends the sign-in of a machine that is given away.
+
+To set up a machine with nobody there, make a key once on a machine that is
+signed in:
+
+```sh
+satelle key new nuc --to "store-secret nuc"
+satelle login URL --key --key-from "read-secret nuc"
+```
+
+- You confirm the key in the browser, and COMMAND after `--to`, such as the
+  program of a store of secrets, takes the private half on its standard input.
+- The second line then signs any machine in with it. Without `--key-from` the
+  private half is read from `SATELLE_AGENT_SIGNIN_KEY`. Set that variable for
+  `login` alone, and not for `serve`.
+- A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
+  signs machines in as devices that can only work for that factory. Several may
+  use it at once.
+- When a key is lost or no longer needed, find its name with `satelle key ls` and
+  end it with `satelle key revoke NAME`: the machines that it signed in stop.
+
 ## The service
 
 `satelle serve` works for one factory while its terminal is open. The service
@@ -110,17 +186,7 @@ machine. It is a service of your user: systemd on Linux, launchd on macOS.
 `satelle join` sets up the service: it installs it, starts it and gives it the
 factory.
 
-```sh
-satelle join                        # joins, and sets up the service
-satelle join --no-service           # only joins
-satelle service install             # makes and starts it, and gives it the factory you are in
-satelle service install --replace   # also when it runs another copy of satelle: from then on it runs this one
-satelle service add DIR             # gives it one more factory
-satelle service drop DIR            # takes a factory from it
-satelle service remove              # takes the service away, and leaves the factories
-```
-
-- Run `install` again at any time. It mends what is not right and changes
+- Run `satelle service install` again at any time. It mends what is not right and changes
   nothing else.
 - `satelle join` leaves a service that is there and sound as it is, and gives
   it the factory. A factory that joined with an earlier release, or with
@@ -131,10 +197,13 @@ satelle service remove              # takes the service away, and leaves the fac
 - The service may run another copy of satelle than the one you run. That is no
   fault while that copy can work for the factory: `satelle status` and
   `satelle doctor` name its program and version. `install` then changes
-  nothing. `--replace` makes the service run your copy, and starts it again for
-  every factory.
+  nothing. To make the service run your copy, use
+  `satelle service install --replace`: it starts again for every factory.
 - The service works for a factory in one checkout. A second one is refused,
-  and the first is named.
+  and the first is named. To move a factory to another folder, use
+  `satelle service drop DIR` for the old one and `satelle service add DIR` for
+  the new one. `satelle service remove` ends the work for all of them.
+- `satelle service run` is what systemd or launchd starts, and not for you.
 - To start at boot, systemd must let your services linger, and a Mac must sign
   you in by itself, for which FileVault must be off. Only an administrator sets
   that: `install` prints the command and does not run it.
@@ -306,6 +375,7 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
+- `satelle worker --here` is the half that ssh runs there, and not for you.
 
 ## Permit what the auto mode refuses
 
