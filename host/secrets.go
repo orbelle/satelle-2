@@ -58,11 +58,7 @@ func (f *Factory) around(ctx context.Context, c Config, agent Agent) ([]string, 
 	if !f.role.started {
 		return env, nil
 	}
-	source, err := f.source()
-	if err != nil {
-		return nil, err
-	}
-	agents, err := f.agentsAt(ctx, source)
+	agents, err := f.agentsAt(ctx, c.source)
 	if err != nil {
 		return nil, err
 	}

@@ -78,7 +78,14 @@ func (f *Factory) lacks(ctx context.Context) error {
 		return nil
 	}
 	source, err := f.source()
-	if err != nil || f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
+	if err != nil {
+		return nil
+	}
+	return f.lacksAt(ctx, source)
+}
+
+func (f *Factory) lacksAt(ctx context.Context, source string) error {
+	if f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
 		return nil
 	}
 	s := &f.supplied

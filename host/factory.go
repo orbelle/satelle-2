@@ -37,6 +37,8 @@ type Config struct {
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
 	Remotes      map[string]engine.Remote
+
+	source string `toml:"-"`
 }
 
 type Machine struct {
@@ -280,6 +282,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 		return Config{}, err
 	}
 	c, err := configIn(dir)
+	c.source = commit
 	for name, r := range c.Repositories {
 		if !filepath.IsAbs(r.Path) {
 			r.Path = filepath.Join(f.Root, r.Path)
