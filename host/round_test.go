@@ -95,8 +95,15 @@ func TestAC1ACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
 			defer cancel()
 			var told []string
+			var mu sync.Mutex
 			var watching sync.WaitGroup
-			watching.Go(func() { c.watch(ctx, func(text string) { told = append(told, text) }) })
+			watching.Go(func() {
+				c.watch(ctx, func(text string) {
+					mu.Lock()
+					defer mu.Unlock()
+					told = append(told, text)
+				})
+			})
 			checked := false
 			for !checked && ctx.Err() == nil {
 				kept, err := c.checked()
