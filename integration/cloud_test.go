@@ -29,6 +29,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -146,12 +147,7 @@ func (i *installed) status() (s host.Status) {
 
 func (i *installed) until(what string, done func() bool) {
 	i.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	i.t.Fatalf("it never came to this: %s", what)
+	testutil.Until(i.t, 50*time.Millisecond, what, done, nil)
 }
 
 func freeAddress(t *testing.T) string {

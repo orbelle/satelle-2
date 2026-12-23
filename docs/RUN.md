@@ -514,3 +514,8 @@ one of those, should take its environment through the command it runs
 (`commandEnv`), should write its files with `writeLocked` (a file written
 while another test forks can fail to run with "text file busy"), and
 should poll for a condition rather than sleep for a fixed time.
+A test waits with `testutil.Until`, which returns as soon as the condition
+holds and gives up only after `testutil.Patience`, so that a busy host fails
+no test. A package whose tests start programs runs them under
+`testutil.Main`: what a test started ends with the run, also when the run is
+stopped or killed.

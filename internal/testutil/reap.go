@@ -150,17 +150,23 @@ func Reap(t testing.TB, dir string) {
 
 const watchdog = `binary=$1 mark=$2 own=$3
 while kill -0 "$binary" 2>/dev/null; do sleep 0.5; done
-for p in /proc/[0-9]*; do
-	n=${p#/proc/}
-	[ "$n" = "$$" ] && continue
-	tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$mark" || continue
-	s=$(cat "$p/stat" 2>/dev/null) || continue
-	set -- ${s##*") "}
-	g=$3
-	if [ -n "$g" ] && [ "$g" -gt 1 ] && [ "$g" != "$own" ] && [ "$g" != "$$" ]; then
-		kill -9 "-$g" 2>/dev/null
-	fi
-	kill -9 "$n" 2>/dev/null
+found=1
+while [ -n "$found" ]; do
+	found=
+	for p in /proc/[0-9]*; do
+		n=${p#/proc/}
+		[ "$n" = "$$" ] && continue
+		tr '\0' '\n' <"$p/environ" 2>/dev/null | grep -qxF "$mark" || continue
+		found=1
+		s=$(cat "$p/stat" 2>/dev/null) || continue
+		set -- ${s##*") "}
+		g=$3
+		if [ -n "$g" ] && [ "$g" -gt 1 ] && [ "$g" != "$own" ] && [ "$g" != "$$" ]; then
+			kill -9 "-$g" 2>/dev/null
+		fi
+		kill -9 "$n" 2>/dev/null
+	done
+	[ -z "$found" ] || sleep 0.1
 done
 `
 
