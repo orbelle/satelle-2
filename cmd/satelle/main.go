@@ -15,7 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-const usage = `satelle COMMAND
+var usage = `satelle COMMAND
 
   satelle without a command shows this factory on one screen, in a terminal; q ends it
 
@@ -88,7 +88,7 @@ const usage = `satelle COMMAND
   service run                       be the service; systemd or launchd runs this
   status                            what to finish next, what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
-  doctor                            check everything, and change nothing
+` + automodeUsage() + `  doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
                                     an open screen goes on as the new one too
@@ -161,6 +161,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
+	if slices.Contains(host.Automodes(), name) {
+		if strings.Join(args, " ") != installAutomode {
+			return errUsage
+		}
+		name, args = installAutomode, []string{name}
+	}
 	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
@@ -281,6 +287,8 @@ var commands = map[string]command{
 	"status":       {0, 0, call.status},
 	"log":          {0, 1, call.log},
 	"doctor":       {0, 0, nil},
+
+	installAutomode: {1, 1, call.installAutomode},
 }
 
 func (c call) say(format string, args ...any) {

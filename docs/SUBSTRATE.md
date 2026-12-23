@@ -61,6 +61,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
+| `permits.NAME` | One plain sentence on what the agents may do or read outside of the factory's repositories. It counts only once a person has said yes to it at a terminal: see "Permit what the auto mode refuses" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 
 ### Remotes
 

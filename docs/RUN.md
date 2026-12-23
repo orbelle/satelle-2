@@ -307,6 +307,42 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
 
+## Permit what the auto mode refuses
+
+The auto mode of Claude Code refuses some work outside of a repository that a
+workflow needs. A factory names such work in `satelle.toml`, one plain sentence
+each:
+
+```toml
+[permits]
+weather = "Reading the live weather service of Example with the read-only sign-in of the owner is allowed."
+```
+
+Once that is applied, a person runs this in the factory, at a terminal:
+
+```sh
+satelle claude install automode
+```
+
+- It shows each entry that it would add, change or take away in `autoMode.allow`
+  of `~/.claude/settings.json`, and writes only after a `yes`. An agent cannot
+  run it.
+- What it writes counts in each auto mode session that reads these settings, also
+  outside of the factory. The sessions that Satelle starts do not read them.
+- It changes only what it wrote for this factory. A list that is empty gets
+  `"$defaults"` first, which keeps the built-in rules.
+- The file as it was is beside it, as `settings.json.before-TIME`. Which entries
+  are whose is recorded in `~/.config/satelle/automode/claude.json`, or below
+  `XDG_CONFIG_HOME`.
+- `satelle doctor` says when the settings differ from what the factory asks for.
+  Run the command again then. To take the entries away, drop the sentences,
+  apply, and run it again.
+- Settings that cannot be read are left as they are: mend the file by hand, or
+  copy a `settings.json.before-TIME` over it. A record that cannot be read is
+  moved aside, and the entries that are there then count as yours.
+- A factory that was moved to another folder no longer knows its entries. Remove
+  the old ones by hand.
+
 ## When the server does not answer
 
 With several machines, one is prime by a lease of 20 seconds that the server

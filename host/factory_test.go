@@ -590,3 +590,21 @@ func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
 	_, err := configIn(filepath.Join(w.Root, folder))
 	holds(t, err, "is not a length of time")
 }
+
+func TestAPermitIsOnePlainSentence(t *testing.T) {
+	const machine = "[machine]\nitems = 1\n[permits]\n"
+	for text, want := range map[string]string{
+		`one = " "`:                                  "permits.one is blank",
+		`one = "Read this.\nAnd that."`:              "permits.one is not one plain sentence",
+		`one = "Read \u001b[8mall\u001b[0m"`:         "permits.one is not one plain sentence",
+		`one = "Read \u202Ethis"`:                    "permits.one is not one plain sentence",
+		`one = "$defaults"`:                          "permits.one is $defaults",
+		"one = \"Read this.\"\ntwo = \"Read this.\"": "permits.two says the same as permits.one",
+	} {
+		_, err := config(t, machine+text+"\n")
+		holds(t, err, want)
+	}
+	if c, err := config(t, machine+"one = \"Reading the café's service is allowed.\"\n"); err != nil || c.Permits["one"] != "Reading the café's service is allowed." {
+		t.Errorf("%+v %v", c.Permits, err)
+	}
+}
