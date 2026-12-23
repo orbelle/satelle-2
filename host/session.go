@@ -81,6 +81,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
+		r.Answer, r.Because = a.word, a.because
 	}
 	if a.limited && a.verdict == "" {
 		now := time.Now()
@@ -127,14 +128,14 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	dir := f.sessionDir(s.id)
 	s.model, s.effort = agent.Model, agent.asks()
 	if use.inWords {
-		s.prompt += verdictInWords
+		s.prompt += s.inWords()
 	}
 	s.prompt = veil(s.prompt)
 	s.file = filepath.Join(dir, "prompt.md")
 	if err := errors.Join(os.MkdirAll(dir, 0o700), writeFile(s.file, s.prompt)); err != nil {
 		return nil, err
 	}
-	file, through, err := f.registered(ofAgent)
+	file, through, err := f.registered(ofAgent, s.item)
 	if err != nil {
 		return nil, err
 	}

@@ -23,14 +23,17 @@ const (
 	folder     = ".satelle"
 	configFile = "satelle.toml"
 	agentsFile = "agents.toml"
+	graced     = time.Minute
 )
 
 type Config struct {
 	Name         string
 	Machine      Machine
+	Parallel     *engine.Parallel
 	Repositories map[string]Repository
 	People       map[string][]string
 	Secrets      map[string]Secret
+	Trial        *engine.Trials
 }
 
 type Machine struct {
@@ -40,6 +43,15 @@ type Machine struct {
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
+
+	PrimeGrace *engine.Duration `toml:"prime_grace"`
+}
+
+func (m Machine) grace() time.Duration {
+	if m.PrimeGrace == nil {
+		return graced
+	}
+	return time.Duration(*m.PrimeGrace)
 }
 
 type Limits struct {
@@ -48,6 +60,7 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
+	Assumed  bool `toml:"-"`
 }
 
 type Pressure struct {
@@ -101,6 +114,8 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	asides  asides
+	pending pendings
 
 	ends     atomic.Bool
 	share    share
@@ -282,8 +297,17 @@ func configIn(dir string) (Config, error) {
 	switch {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
-	case c.Machine.Items < 1:
+	case c.Machine.Items < 1 && (c.Parallel == nil || c.Machine.Items != 0):
 		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	}
+	if p := c.Parallel; p != nil {
+		if fault := assume(p); fault != "" {
+			return c, fmt.Errorf("%s: %s", configFile, fault)
+		}
+		c.Machine.Items = min(cmp.Or(c.Machine.Items, p.Limit), p.Limit)
+		if c.Machine.Load == nil && c.Machine.Pressure == (Pressure{}) {
+			c.Machine.Load = &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+		}
 	}
 	if l := c.Machine.Load; l != nil {
 		if c.Machine.Pressure != (Pressure{}) {
@@ -364,7 +388,7 @@ func decode(path string, into any) error {
 	err = toml.NewDecoder(bytes.NewReader(data)).DisallowUnknownFields().Decode(into)
 	var strict *toml.StrictMissingError
 	if errors.As(err, &strict) {
-		return fmt.Errorf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), "."))
+		return engine.UnknownKey(fmt.Sprintf("%s: unknown key %s", name, strings.Join(strict.Errors[0].Key(), ".")))
 	}
 	if err != nil {
 		return fmt.Errorf("%s: %w", name, err)

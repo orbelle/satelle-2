@@ -217,20 +217,28 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
 }
 
-func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
+func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
+	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
+	turns := make([]uint64, len(begun))
+	for i, a := range begun {
+		turns[i] = f.turn(a)
+	}
 	s := &f.share
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
-		return
+		return nil
 	}
 	for id, t := range s.tasks {
 		if !slices.ContainsFunc(leases, func(l cloud.Lease) bool { return l.ID == id }) {
 			t.cancel()
 			delete(s.tasks, id)
 		}
+	}
+	if err != nil {
+		return err
 	}
 	for _, l := range leases {
 		if t := s.tasks[l.ID]; t != nil {
@@ -246,8 +254,11 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
 			s.hurry.Store(true)
 			continue
 		}
-		f.carry(ctx, l, begun[i])
+		if !slices.ContainsFunc(offers, func(p *pended) bool { return p.fits(begun[i], turns[i]) }) {
+			f.carry(ctx, l, begun[i])
+		}
 	}
+	return nil
 }
 
 func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
@@ -521,13 +532,18 @@ type offer struct {
 	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
+	Drains []string `json:"drains,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
+
+	Aside   *ofAside     `json:"aside,omitempty"`
+	Refused []refusedAct `json:"refused,omitempty"`
 }
 
 type obstacle struct {
-	why  string
-	full bool
+	why   string
+	full  bool
+	since time.Time
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
@@ -556,6 +572,19 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	check := a.Kind == engine.KindCheck
+	c, err := f.Config(ctx)
+	if !check {
+		if err != nil {
+			return "", err.Error(), nil
+		}
+		if why := f.paced(c, a); why != "" {
+			full = []string{f.me()}
+			for _, h := range f.role.known() {
+				full = append(full, h.Worker())
+			}
+			return "", why, full
+		}
+	}
 	if !f.role.many() {
 		if !check {
 			why, crowded := f.room(ctx, a)
@@ -573,9 +602,10 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	var whys []string
-	most, held := 0, f.held()
+	most, busy := 0, f.busy(c)
 	for _, h := range f.role.known() {
-		why, crowded := f.unfit(ctx, h, a, target, held[h.Worker()])
+		held := busy[h.Worker()]
+		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())
 		}
@@ -584,11 +614,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			continue
 		}
 		o, _ := f.offerOf(h)
-		rank := 2 * (o.Items - len(held[h.Worker()]))
+		rank := 2 * (o.Items - len(held))
 		if h.This {
 			rank++
 		}
-		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
+		if _, ok := held[a.Item]; ok || check && h.This {
 			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
@@ -615,6 +645,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
+		if a.Look != nil {
+			return "a waiting story is looked at on the prime", false
+		}
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
 		}
@@ -648,8 +681,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
 	}
+	if commit := f.trialOf(a.Item); commit != "" {
+		needs = append(needs, commitOf(commit))
+	}
 	if a.Agent != "" {
-		needs = append(needs, agentOf(a.Agent))
+		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
 	for _, name := range a.Secrets {
 		needs = append(needs, secretOf(name))
@@ -679,13 +715,16 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return f.room(ctx, a)
 	}
 	why, full = f.crowded(ctx, a, held, "it", o.Items)
-	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
+	if _, ok := held[a.Item]; o.Full != "" && !ok && (why == "" || full) {
 		return o.Full, true
 	}
 	return why, full
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {
+	if why := f.unshared(a.Item); why != "" {
+		return why
+	}
 	if f.able.offer(nil).Lacks[repositoryOf(target)] != "" {
 		return ""
 	}

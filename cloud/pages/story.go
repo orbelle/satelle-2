@@ -48,7 +48,7 @@ func portion(lines []line, query url.Values, name string) (l listing) {
 	return l
 }
 
-func carried(lines []line, query url.Values) ([]line, part) {
+func carried(lines []line, query url.Values, name string) ([]line, part) {
 	type held struct {
 		line int
 		engine.Carried
@@ -61,7 +61,7 @@ func carried(lines []line, query url.Values) ([]line, part) {
 		}
 		lines[i].Carries = nil
 	}
-	shown, p := cut(all, some, query, "carried")
+	shown, p := cut(all, some, query, name)
 	for _, h := range shown {
 		lines[h.line].Carries = append(lines[h.line].Carries, h.Carried)
 	}
@@ -69,31 +69,39 @@ func carried(lines []line, query url.Values) ([]line, part) {
 }
 
 type glance struct {
-	Runs    listing
-	Waits   listing
-	Queues  []line
-	Carried part
+	Runs         listing
+	Waits        listing
+	Person       listing
+	Orchestrator listing
+	OnHold       listing
+	Queues       []line
+	Carried      part
 }
 
 func overview(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits")}
-	g.Queues, g.Carried = carried(k.status.Queues, q)
+	g := glance{Runs: portion(k.status.Runs, q, "runs"), Waits: portion(k.status.Waits, q, "waits"), Person: portion(k.status.needs(), q, "person"),
+		Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
+	g.Queues, g.Carried = carried(k.status.Queues, q, "carried")
 	return "Overview", g, true
 }
 
 type asks struct {
 	listing
-	Carried part
-	Held    []engine.Held
-	Holds   part
-	names   []string
+	Carried      part
+	Held         []engine.Held
+	Holds        part
+	Orchestrator listing
+	Taken        part
+	OnHold       listing
+	names        []string
 }
 
 func needs(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	a := asks{listing: portion(k.status.Person, q, "page")}
-	a.Lines, a.Carried = carried(a.Lines, q)
+	a := asks{listing: portion(k.status.Person, q, "page"), Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
+	a.Lines, a.Carried = carried(a.Lines, q, "carried")
+	a.Orchestrator.Lines, a.Taken = carried(a.Orchestrator.Lines, q, "taken")
 	a.Held, a.Holds = cut(k.status.Held, some, q, "held")
 	for _, h := range a.Held {
 		a.names = append(a.names, h.ID)
@@ -102,7 +110,7 @@ func needs(k *kept, r *http.Request) (string, any, bool) {
 }
 
 func (a asks) on(early []line) asks {
-	for _, l := range slices.Concat(a.Lines, early) {
+	for _, l := range slices.Concat(a.Lines, a.Orchestrator.Lines, a.OnHold.Lines, early) {
 		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
 	}
 	return a
@@ -114,6 +122,7 @@ func (t told) about() []string { return []string{t.Item.ID} }
 
 type told struct {
 	Item   *engine.Item
+	Mark   string
 	Steps  []string
 	Last   string
 	Now    []line
@@ -147,9 +156,9 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
+	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	mine := func(l line) bool { return l.Item == it.ID }
-	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.waiting()) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold, k.status.waiting()) {
 		if mine(l) {
 			t.Now = append(t.Now, l)
 		}

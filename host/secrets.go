@@ -92,7 +92,7 @@ func (f *Factory) mayUse(c Config, a engine.Action) error {
 }
 
 func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
-	file, through, err := f.registered(ofScript)
+	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return "", err
 	}
@@ -121,6 +121,14 @@ func veil(text string) string {
 		text = strings.ReplaceAll(text, s, hidden)
 	}
 	return text
+}
+
+func veiled(texts []string) []string {
+	texts = slices.Clone(texts)
+	for i := range texts {
+		texts[i] = veil(texts[i])
+	}
+	return texts
 }
 
 func quoted(text string) string {

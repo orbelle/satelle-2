@@ -56,7 +56,7 @@ func (w *trial) hires(more ...string) {
 
 func (w *trial) asks(name string) engine.Report {
 	w.t.Helper()
-	a, err := w.agent(w.t.Context(), name)
+	a, err := w.agent(w.t.Context(), "", name)
 	must(w.t, err)
 	return w.ask(w.t.Context(), a, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
 }
@@ -218,7 +218,7 @@ func TestAC3AModelThatTakesNoLevelIsToldApart(t *testing.T) {
 			standIns(t, map[string]string{"claude": end})
 			w.hires(agentText("planner", "claude", "small", `effort = "high"`))
 			w.apply()
-			a, err := w.agent(t.Context(), "planner")
+			a, err := w.agent(t.Context(), "", "planner")
 			must(t, err)
 			_, err = w.question(t.Context(), "planner", a, Config{})
 			must(t, err)

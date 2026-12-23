@@ -118,6 +118,7 @@ type row struct {
 	Title string
 	Step  chip
 	Moved time.Time
+	Mark  string
 	Chips []chip
 	More  int
 	Boxes []reached
@@ -282,7 +283,7 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	at := maps.Clone(l.query)
 	if l.Show == viewQueues {
 		at.Set("carried", q.Get("carried"))
-		l.Queues, l.Carried = carried(queues, at)
+		l.Queues, l.Carried = carried(queues, at, "carried")
 		return "Stories", l, true
 	}
 	l.Hidden = len(ended)
@@ -327,7 +328,7 @@ func (k *kept) queues() []line {
 
 func (k *kept) row(it *engine.Item, open bool) row {
 	all := chips(it)
-	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Boxes: k.progress(it)}
+	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Mark: k.mark(it), Boxes: k.progress(it)}
 	out.Step.Class = k.stands(it)
 	all = all[1:]
 	size := 0
@@ -356,7 +357,7 @@ func (k *kept) stands(it *engine.Item) string {
 	switch {
 	case it.Ended:
 		return "st-terminal"
-	case flow.Steps[it.Step].Park:
+	case flow.Steps[it.Step].Park, it.Paused != nil:
 		return "st-park"
 	case it.Step == flow.Start:
 		return "st-start"

@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -22,8 +23,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -185,6 +188,16 @@ var callsOf = map[string]map[string]any{
 	"releases":  {"factory": "north"},
 	"machines":  {"factory": "north"},
 	"text":      {"factory": "north", "story": "sto_1", "of": "title"},
+	"form":      {"factory": "north"},
+}
+
+var changesOf = map[string]map[string]any{
+	"raise":     {"title": "Ode"},
+	"change":    {"story": "sto_1", "for": 3, "title": "Ode", "text": "", "category": "", "tags": []string{}, "repository": ""},
+	"move":      {"story": "sto_1", "for": 3, "to": "binned"},
+	"answer":    {"story": "sto_1", "for": 3, "answer": "yes"},
+	"start":     {"queue": "monday"},
+	"take_back": {"act": "act_" + strings.Repeat("0", 32)},
 }
 
 func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {
@@ -195,10 +208,19 @@ func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {
 	s.Issuer.SignIn(annIdentity)
 	session := connected(t, s, server, browsertest.New(t, nil))
 	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != len(callsOf) {
+	if err != nil || len(tools.Tools) != len(callsOf)+len(changesOf)+1 {
 		t.Fatalf("AC9: the tools: %v %+v", err, tools)
 	}
 	for _, tool := range tools.Tools {
+		if changesOf[tool.Name] != nil {
+			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint || tool.Description == "" {
+				t.Errorf("AC1: the tool %s does not say that it changes a factory: %+v", tool.Name, tool.Annotations)
+			}
+			continue
+		}
+		if tool.Name == "act" && tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
+			continue
+		}
 		args, known := callsOf[tool.Name]
 		if !known || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Description == "" {
 			t.Errorf("AC9: the tool %s is not called here, or does not say that it only reads: %+v", tool.Name, tool.Annotations)
@@ -274,7 +296,7 @@ func TestAC1AClientConnectsWithTheAddressAlone(t *testing.T) {
 			t.Errorf("AC1: %s: %d", name, status)
 		}
 	}
-	if status, _, _ := rpc(t, server, token, "tools/list", `{"x":"`+strings.Repeat("x", 64<<10)+`"}`); status != http.StatusRequestEntityTooLarge {
+	if status, _, _ := rpc(t, server, token, "tools/list", `{"x":"`+strings.Repeat("x", 1<<20)+`"}`); status != http.StatusRequestEntityTooLarge {
 		t.Errorf("AC1: a request that is too large: %d", status)
 	}
 }
@@ -334,7 +356,7 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 	b := browsertest.New(t, nil)
 	s.Issuer.SignIn(annIdentity)
 	page := b.Follow(b.Open(asks(server, id, nil)))
-	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read every factory of ann", "It changes nothing", `href="/clients"`} {
+	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read every factory of ann", "This gives it no access to change anything", `href="/clients"`} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC2: the page does not say %s:\n%s", want, page.Body)
 		}
@@ -576,6 +598,7 @@ var pagesOf = map[string][]string{
 	"releases":  {"/f/north/stories"},
 	"machines":  {"/f/north/"},
 	"text":      {"/f/north/stories/sto_00000000"},
+	"form":      {"/f/north/new"},
 }
 
 func largeCall(tool string) string {
@@ -719,5 +742,48 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 	}
 	if count("overview", "answered") < 50 || count("other", "refused") != 1 || strings.Contains(l.metrics(), "no such tool") {
 		t.Errorf("AC8: the report holds\n%s", l.metrics())
+	}
+}
+
+func TestAC2TheOverviewToolTakesThePagesOfTheNewLists(t *testing.T) {
+	t.Parallel()
+	s, server, _, f := staged(t)
+	set, err := engine.Load("../pages/testdata/factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.Workflows["essay"].Steps["limbo"] = engine.Step{Park: true, For: engine.ForOrchestrator}
+	essay := set.Workflows["essay"]
+	essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "limbo"})
+	set.Workflows["essay"] = essay
+	if _, err := f.book.Apply(set, patron); err != nil {
+		t.Fatal(err)
+	}
+	keeper := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
+	for i := range 7 {
+		later, aside := fmt.Sprintf("sto_a%d", i), fmt.Sprintf("sto_b%d", i)
+		f.story(later, "Later")
+		f.story(aside, "Aside")
+		if err := cmp.Or(f.book.Pause(later, "", time.Time{}, "no paper", keeper), f.book.Move(aside, "limbo", "", "no ink", patron)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.send()
+	s.Issuer.SignIn(annIdentity)
+	session := connected(t, s, server, browsertest.New(t, nil))
+	tools, err := session.ListTools(t.Context(), nil)
+	if err != nil || !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool {
+		return tool.Name == "overview" && strings.Contains(tool.Description, "what waits for the orchestrator, what is on hold")
+	}) {
+		t.Errorf("AC2: the tool does not name the lists: %v", err)
+	}
+	text, fault := called(t, session, "overview", map[string]any{"factory": "north", "for_the_orchestrator_page": 2, "on_hold_page": 2})
+	var got struct{ Data pages.OverviewAnswer }
+	if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
+		t.Fatalf("AC2: %v %s", err, text)
+	}
+	o := got.Data
+	if o.Person.Total != 0 || o.Orchestrator.Total != 7 || o.Orchestrator.Number != 2 || len(o.Orchestrator.Items) != 2 || o.OnHold.Total != 7 || o.OnHold.Number != 2 || len(o.OnHold.Items) != 2 {
+		t.Errorf("AC2: %s", text)
 	}
 }

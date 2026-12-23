@@ -12,6 +12,7 @@ type Intake struct {
 	Limit    int
 	Finished int
 	Window   Duration
+	OnHold   int `json:",omitempty"`
 }
 
 func (a Applied) Intake(state State, now time.Time) *Intake {
@@ -20,19 +21,48 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 		return nil
 	}
 	i := Intake{Window: w.Window}
-	for _, it := range state.Items {
+	for id, it := range state.Items {
+		if aside, ok := SetAside(a, state, id); ok && aside.For == ForHold {
+			i.OnHold++
+		}
 		switch {
-		case it.Queue != "":
-		case !it.Ended:
-			if it.Step == a.set(it.Version).Workflows[it.Workflow].Place() {
-				i.Waiting++
-			}
-		case (it.Last.Cause == CausePass || it.Last.Cause == CauseSkip) && now.Sub(it.Entered) < time.Duration(w.Window):
+		case a.waits(it):
+			i.Waiting++
+		case it.finished() && now.Sub(it.Entered) < time.Duration(w.Window):
 			i.Finished++
 		}
 	}
 	i.Limit = w.limit(i.Finished)
 	return &i
+}
+
+func (a Applied) waits(it *Item) bool {
+	return it.Queue == "" && it.Trial == nil && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
+}
+
+type Waited struct {
+	ID      string
+	Title   string
+	Step    string
+	Raised  time.Time
+	Looked  *time.Time `json:",omitempty"`
+	Verdict Verdict    `json:",omitempty"`
+	Answer  string     `json:",omitempty"`
+}
+
+func WaitingStories(applied Applied, state State) (all []Waited) {
+	for _, id := range state.Order {
+		it := state.Items[id]
+		if !applied.waits(it) {
+			continue
+		}
+		w := Waited{ID: id, Title: it.Title, Step: it.Step, Raised: it.Raised.At}
+		if l := it.Look; l != nil {
+			w.Looked, w.Verdict, w.Answer = &l.At, l.Verdict, l.Answer
+		}
+		all = append(all, w)
+	}
+	return all
 }
 
 func (w Waiting) limit(finished int) int {
@@ -65,7 +95,7 @@ func (d decider) room(refusal, category string, tags []string) (note string, err
 }
 
 func (v view) joins(flow Workflow, to, category string, tags []string) (note string, err error) {
-	if s := flow.Steps[to]; !v.held() || s.End || s.Park || flow.Before(to) {
+	if s := flow.Steps[to]; !v.held() && !v.step.End || v.it.Trial != nil || s.End || s.Park || flow.Before(to) {
 		return "", nil
 	}
 	return v.room("no place at "+to, category, tags)
@@ -79,7 +109,11 @@ func noted(reason, note string) string {
 }
 
 func (i Intake) String() string {
-	return fmt.Sprintf("waiting to start: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
+	text := fmt.Sprintf("waiting to start: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
+	if i.OnHold != 0 {
+		text += fmt.Sprintf(", on hold: %d", i.OnHold)
+	}
+	return text
 }
 
 func (i Intake) again() string {

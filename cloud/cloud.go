@@ -10,9 +10,11 @@ import (
 	"maps"
 	"net"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -36,8 +38,11 @@ const (
 	HostsPath     = "/v1/hosts"
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
+	OrdersPath    = "/v1/orders"
 
 	signedFor = "satelle login --key\n"
+
+	LeaseLife = 20 * time.Second
 )
 
 const (
@@ -62,10 +67,10 @@ const (
 
 func Means(kind, host string) string {
 	switch {
-	case host == Web:
-		return "the page"
 	case kind == ledger.KindAgent:
 		return "an AI client"
+	case host == Web:
+		return "the page"
 	case kind == ledger.KindSatelle:
 		return "a script"
 	}
@@ -73,6 +78,10 @@ func Means(kind, host string) string {
 }
 
 var ErrNotFound = errors.New("not found")
+
+var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
+
+func ActID(id string) bool { return actID.MatchString(id) }
 
 type Factory struct {
 	Name   string
@@ -305,6 +314,35 @@ type Act struct {
 	Handed bool      `json:"handed,omitempty"`
 	Back   bool      `json:"back,omitempty"`
 	Event  uint64    `json:"event,omitempty"`
+
+	Person   string `json:"person,omitempty"`
+	BackBy   string `json:"back_by,omitempty"`
+	Proposed string `json:"proposed,omitempty"`
+}
+
+func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
+
+func (a Act) Whole() bool {
+	texts := []string{a.About, a.To, a.At, a.Reason}
+	if s := a.Story; s != nil {
+		texts = append(append(texts, s.Title, s.Text, s.Category, s.Repository), s.Tags...)
+	}
+	if !ActID(a.ID) || slices.ContainsFunc(texts, func(text string) bool { return !utf8.ValidString(text) || strings.Contains(text, "\x00") }) {
+		return false
+	}
+	switch a.What {
+	case ActMove:
+		return a.About != "" && a.For != 0 && a.To != ""
+	case ActAnswer:
+		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
+	case ActStart:
+		return a.About != ""
+	case ActNew:
+		return a.About == "" && a.For == 0 && a.Story != nil
+	case ActChange:
+		return a.About != "" && a.For != 0 && a.Story != nil
+	}
+	return false
 }
 
 type Story struct {
@@ -313,6 +351,19 @@ type Story struct {
 	Category   string   `json:"category,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	Repository string   `json:"repository,omitempty"`
+}
+
+type Order struct {
+	ID    string `json:"id"`
+	What  string `json:"what"`
+	About string `json:"about,omitempty"`
+	Story *Story `json:"story,omitempty"`
+}
+
+type Answer struct {
+	ID      string `json:"id"`
+	Story   string `json:"story,omitempty"`
+	Refused string `json:"refused,omitempty"`
 }
 
 type Beat struct {
@@ -327,6 +378,11 @@ type Beat struct {
 	Gives []Lease         `json:"gives,omitempty"`
 	Ends  []int64         `json:"ends,omitempty"`
 	Acts  bool            `json:"acts,omitempty"`
+	Grace *int64          `json:"grace,omitempty"`
+
+	Answers []Answer `json:"answers,omitempty"`
+
+	Clients bool `json:"clients,omitempty"`
 }
 
 type Naming struct {
@@ -339,6 +395,7 @@ type Naming struct {
 
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
+	Orders []Order `json:"orders,omitempty"`
 }
 
 type Reader interface {

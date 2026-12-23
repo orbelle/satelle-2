@@ -16,28 +16,47 @@ import (
 )
 
 type Status struct {
-	Name    string
-	Version string
-	Serves  string `json:",omitempty"`
-	Applied string
-	Newer   string `json:",omitempty"`
-	Serving bool
-	Change  *Change `json:",omitempty"`
-	Items   int
-	Held    []engine.Held `json:",omitempty"`
-	Runs    []Line
-	Places  []Line
-	Waits   []Line
-	Person  []Line
-	Queues  []Line
-	Load    []Load
-	Agents  []cloud.Agent
-	Machine *cloud.Load    `json:",omitempty"`
-	Intake  *engine.Intake `json:",omitempty"`
-	Joined  *Joined        `json:",omitempty"`
-	Service *Service       `json:",omitempty"`
-	Unread  string         `json:",omitempty"`
-	Lacks   []cloud.Lack   `json:",omitempty"`
+	Name         string
+	Version      string
+	Serves       string `json:",omitempty"`
+	Applied      string
+	Commit       engine.Commit
+	Newer        string `json:",omitempty"`
+	Serving      bool
+	Change       *Change `json:",omitempty"`
+	Items        int
+	Held         []engine.Held `json:",omitempty"`
+	Runs         []Line
+	Places       []Line
+	Waits        []Line
+	Person       []Line
+	Orchestrator []Line
+	OnHold       []Line
+	Queues       []Line
+	Load         []Load
+	Agents       []cloud.Agent
+	Machine      *cloud.Load     `json:",omitempty"`
+	Intake       *engine.Intake  `json:",omitempty"`
+	Waiting      []engine.Waited `json:",omitempty"`
+	Joined       *Joined         `json:",omitempty"`
+	Service      *Service        `json:",omitempty"`
+	Unread       string          `json:",omitempty"`
+	Others       []Line          `json:",omitempty"`
+	Lacks        []cloud.Lack    `json:",omitempty"`
+	Parallel     *Parallel       `json:",omitempty"`
+}
+
+type Parallel struct {
+	Runs   int
+	Parked int
+	Number int
+	Limit  int
+	By     string
+	Reason string
+}
+
+func (p Parallel) String() string {
+	return engine.Pace{Number: p.Number, Limit: p.Limit, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
 }
 
 type Line struct {
@@ -50,6 +69,8 @@ type Line struct {
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
 	Host   string     `json:",omitempty"`
+	Commit string     `json:",omitempty"`
+	Trial  bool       `json:",omitempty"`
 }
 
 type Load struct {
@@ -112,8 +133,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
-		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
+		asked := time.Now()
+		hosts, err := f.askHosts(ctx, joined.Server, joined.Name)
+		if err == nil {
 			joined.Hosts = hosts
+		}
+		if !unanswered(err) {
+			joined.Away = nil
+		} else if joined.Away == nil {
+			joined.Away = &asked
 		}
 	}
 	var said offer
@@ -134,7 +162,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
-		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
+		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	if now, err := f.served(); serving && err == nil {
 		s.Change, s.Serves = now.Change, now.Version
 	}
@@ -142,24 +170,37 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Lacks = f.lacking()
 	}
 	titles := map[string]string{}
-	parked := map[string]bool{}
-	stays := map[string]bool{}
+	asides := map[string]engine.Aside{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
-			parked[id] = applied.Sets[it.Version].Workflows[it.Workflow].Steps[it.Step].Park
-			stays[id] = it.Stay != ""
+			if aside, ok := engine.SetAside(applied, state, id); ok {
+				asides[id] = aside
+			}
+			if commit := applied.Sets[it.Version].Source; !it.Ended && commit != source {
+				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: on(commit, it.Trial), Commit: commit, Trial: it.Trial != nil})
+			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Commit = applied.Sets[applied.Current].Commit
 		s.Intake = applied.Intake(state, time.Now())
+		s.Waiting = engine.WaitingStories(applied, state)
 		s.Held = engine.Holding(applied, state, time.Now())
+		if c.Parallel != nil {
+			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
+			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
+		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 	})
+	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
+		s.Commit = f.about(ctx, source)
+	}
 	for _, a := range due {
-		if a.Item != "" && lacks == nil {
+		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
+		if a.Item != "" && lacks == nil && !rests {
 			if _, err := f.place(ctx, a.Item); err != nil {
 				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
 				continue
@@ -182,7 +223,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.place(Line{Item: a.Item, Step: a.Step, What: room})
 			continue
 		}
-		s.due(a, parked[a.Item], stays[a.Item], room)
+		if left, ok := f.Book.Left(a); ok && room != "" {
+			room += fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+		}
+		s.due(a, asides[a.Item], room)
+	}
+	if err := f.ofOutage(&s, titles); err != nil {
+		return Status{}, err
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
@@ -200,12 +247,50 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Queues} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
+	if s.Joined == nil {
+		return nil
+	}
+	kept, err := f.keptStories()
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		if k.Act == cloud.ActNew {
+			titles[k.ID] = k.Story.Title
+		}
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})
+	}
+	missed, err := f.missed()
+	if err != nil {
+		return err
+	}
+	for _, m := range missed {
+		s.Person = append(s.Person, Line{Item: m.Item, Step: m.Step, What: m.Reason, Do: fmt.Sprintf("seen %d", m.at)})
+	}
+	waits, err := f.pended()
+	if err != nil {
+		return err
+	}
+	for _, p := range waits {
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), p.host)})
+	}
+	return nil
+}
+
+func on(commit string, trial *engine.Trial) string {
+	if trial != nil {
+		return fmt.Sprintf("trial of commit %.12s", commit)
+	}
+	return fmt.Sprintf("on commit %.12s", commit)
 }
 
 func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
@@ -219,6 +304,13 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 			return waits.Error(), false
 		}
 		a.Agent = who.Agent
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err.Error(), false
+	}
+	if why := f.paced(c, a); why != "" {
+		return why, true
 	}
 	return f.room(ctx, a)
 }
@@ -247,11 +339,11 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 	s.Runs = append(s.Runs, line)
 }
 
-func (s *Status) due(a engine.Action, parked, stays bool, room string) {
+func (s *Status) due(a engine.Action, aside engine.Aside, room string) {
 	line := Line{Item: a.Item, Step: a.Step, What: a.Reason}
 	switch a.Kind {
 	case engine.KindOffer:
-		s.Person = append(s.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
+		s.list(a.Person, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
 	case engine.KindEarly:
 		s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason, Do: "start " + a.Queue})
 	case engine.KindTask:
@@ -262,9 +354,15 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 		case a.Item == "":
 			s.Queues = append(s.Queues, Line{Queue: a.Queue, What: a.Reason})
 		case slices.ContainsFunc(s.Held, func(h engine.Held) bool { return h.ID == a.Item }):
-		case parked || stays:
+		case aside.For != "":
 			line.Do = "move " + a.Item + " STEP"
-			s.Person = append(s.Person, line)
+			if aside.OnHold {
+				line.Do = "unhold " + a.Item
+			}
+			if !aside.Since.IsZero() {
+				line.Since = &aside.Since
+			}
+			s.list(aside.For, line)
 		case a.Attempt == 0 && !s.shown(a.Item):
 			s.Waits = append(s.Waits, line)
 		}
@@ -275,6 +373,17 @@ func (s *Status) due(a engine.Action, parked, stays bool, room string) {
 			line.What = "is due, and serve is not running"
 		}
 		s.Waits = append(s.Waits, line)
+	}
+}
+
+func (s *Status) list(of string, line Line) {
+	switch of {
+	case engine.ForOrchestrator:
+		s.Orchestrator = append(s.Orchestrator, line)
+	case engine.ForHold:
+		s.OnHold = append(s.OnHold, line)
+	default:
+		s.Person = append(s.Person, line)
 	}
 }
 
@@ -292,7 +401,7 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 	for _, g := range groups {
 		l := Load{Group: g.Name, State: "normal"}
 		for _, it := range state.Items {
-			if !it.Ended && slices.Contains(g.Steps, it.Step) {
+			if !it.Ended && it.Paused == nil && slices.Contains(g.Steps, it.Step) {
 				l.Items++
 			}
 		}
@@ -316,6 +425,11 @@ func (f *Factory) newer(ctx context.Context, applied string) string {
 		return ""
 	}
 	return head
+}
+
+func (f *Factory) CommitOf(it engine.Item) (commit string) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { commit = applied.Sets[it.Version].Source })
+	return commit
 }
 
 func (f *Factory) Awaits(id string) (awaits string) {

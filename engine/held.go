@@ -20,6 +20,27 @@ type Held struct {
 	Asks     bool     `json:",omitempty"`
 }
 
+type Aside struct {
+	For    string
+	Since  time.Time
+	OnHold bool
+}
+
+func SetAside(applied Applied, state State, id string) (Aside, bool) {
+	it := state.Items[id]
+	if it == nil || it.Ended {
+		return Aside{}, false
+	}
+	step := decider{applied, state, time.Time{}}.view(it).step
+	switch {
+	case it.Paused != nil:
+		return Aside{ForHold, it.Paused.At, true}, true
+	case step.For != "":
+		return Aside{For: step.For, Since: it.Entered}, true
+	}
+	return Aside{For: ForPerson}, step.Park || it.Stay != ""
+}
+
 func Awaits(applied Applied, state State, now time.Time, id string) string {
 	it := state.Items[id]
 	if it == nil {
@@ -33,7 +54,7 @@ func Holding(applied Applied, state State, now time.Time) (all []Held) {
 	d := decider{applied, state, now}
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
-		if !v.held() {
+		if !v.held() || v.it.Paused != nil || v.step.For != "" {
 			continue
 		}
 		h := Held{ID: id, Title: v.it.Title, Step: v.it.Step, Raised: v.it.Raised, Said: v.said(), Declined: v.it.Declined}
@@ -63,8 +84,10 @@ func (v view) leads(r Route) string {
 
 func (v view) awaits() (what string, asks bool) {
 	switch reason := v.depends(); {
-	case v.step.End:
+	case v.step.End || v.it.Ended:
 		return "", false
+	case v.it.Paused != nil:
+		return "is " + v.onHold(), false
 	case v.it.Request != nil:
 		return "waits for the gates of its move to " + v.it.Request.To, false
 	case v.it.Stay != "":
@@ -98,6 +121,9 @@ func (v view) awaits() (what string, asks bool) {
 		wants = append(wants, "the work of the step")
 	}
 	judged(v.step.Gates)
+	if v.last() {
+		return "waits for " + strings.Join(append(wants, "the end of its trial"), ", then for "), false
+	}
 	if v.step.Queue != "" {
 		wants = append(wants, "queue "+v.step.Queue)
 	}

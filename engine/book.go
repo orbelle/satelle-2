@@ -74,6 +74,13 @@ func (b *Book) Note(op, item string, payload any, by Actor) error {
 	return b.record(by, func() (entry, error) { return entry{op: op, item: item, payload: payload}, nil })
 }
 
+func (b *Book) Did(act string) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	_, did := b.f.acts[act]
+	return did
+}
+
 type entry struct {
 	op, item, step string
 	payload        any
@@ -99,7 +106,7 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		if err := b.sync(); err != nil {
 			return err
 		}
-		if by.Act != "" && b.f.acts[by.Act] {
+		if _, done := b.f.acts[by.Act]; by.Act != "" && done {
 			return ErrDone
 		}
 		n, err := build()
@@ -123,6 +130,14 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 	}
 }
 
+func (b *Book) Made(act string) (subject string, sequence uint64, ok bool, err error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	err = b.sync()
+	m, ok := b.f.acts[act]
+	return m.subject, m.sequence, ok, err
+}
+
 func (b *Book) Due() ([]Action, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
@@ -136,6 +151,18 @@ func (b *Book) View(see func(Applied, State)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	see(b.f.applied, b.f.state)
+}
+
+func (b *Book) Left(a Action) (time.Duration, bool) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	it := b.f.state.Items[a.Item]
+	if it == nil || a.Kind != KindAgent && a.Kind != KindCold || !it.Waiting[key(a.Gate, a.Part)] {
+		return 0, false
+	}
+	v := decider{b.f.applied, b.f.state, b.now()}.view(it)
+	left, _, set := v.patience(a.Gate, a.Part, v.flow.asks(it))
+	return max(0, left), set
 }
 
 type Standing struct {
@@ -200,7 +227,7 @@ func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
 		if b.f.applied.Current == version {
 			return entry{}, refuse("these workflows are already applied")
 		}
-		return entry{OpApplied, version, "", appliedEvent{version, set}}, nil
+		return entry{OpApplied, version, "", appliedEvent{version, set, set.Commit}}, nil
 	})
 }
 
@@ -293,18 +320,23 @@ func (v view) rehome(c Created) (entry, error) {
 	if c.Repository == "" || it.Queue != "" || v.left() {
 		return entry{}, refuse("%s is for repository %q and cannot be moved to repository %q: only a story that has not left step %s is given another", it.ID, it.Repository, c.Repository, v.flow.Place())
 	}
-	set := v.applied.set(v.applied.Current)
+	set := v.set
 	to := set.Choose(c.Category, c.Tags, c.Repository)
 	flow, ok := set.Workflows[to]
 	if !ok {
-		return entry{}, refuse("%s has no workflow in repository %q: %q is not an applied one", it.ID, c.Repository, to)
+		return entry{}, refuse("%s has no workflow in repository %q: %q is not one of its version", it.ID, c.Repository, to)
+	}
+	if it.Trial != nil {
+		if err := set.fits(flow, it.Trial.Ends, it.Trial.Secrets); err != nil {
+			return entry{}, err
+		}
 	}
 	note, err := v.joins(flow, flow.Start, c.Category, c.Tags)
 	if err != nil {
 		return entry{}, err
 	}
 	return entry{OpReworded, it.ID, flow.Start, Created{Title: c.Title, Text: c.Text, Category: c.Category, Tags: c.Tags, Reason: note,
-		Repository: c.Repository, Workflow: to, Version: v.applied.Current}}, nil
+		Repository: c.Repository, Workflow: to, Version: it.Version}}, nil
 }
 
 func (b *Book) Revise(id string, r Revision, by Actor) error {
@@ -349,7 +381,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
 			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
-		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined}[a.Kind]
+		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {
@@ -362,6 +394,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			n.Agent = cmp.Or(author.Agent, a.Agent)
 			n.Model = author.Model
 			n.Effort = author.Effort
+			n.Code = author.Code
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
@@ -429,6 +462,11 @@ func (b *Book) Finish(r Result, by Actor) error {
 				return entry{}, refuse("%s asks for another model family than %s", what, strings.Join(it.Families, ", "))
 			}
 		}
+		if open.Look != nil && r.Verdict != Cannot {
+			if err := v.answered(open.Look, r.Report); err != nil {
+				return entry{}, refuse("%s answered %q, and that does not count: %v; its reason was: %s", what, r.Answer, err, r.Reason)
+			}
+		}
 		if r.Verdict != Passed && len(r.Back) != 0 {
 			r.Back = nil
 			r.Reason = strings.TrimPrefix(r.Reason+"; what it sent back is ignored, because it did not pass", "; ")
@@ -470,12 +508,42 @@ func (b *Book) resume(id string, by Actor) error {
 	})
 }
 
+func (b *Book) Away(from time.Time, by Actor) error {
+	var ids []string
+	b.View(func(applied Applied, state State) {
+		for _, id := range state.Order {
+			if (decider{applied, state, b.now()}).view(state.Items[id]).timed() {
+				ids = append(ids, id)
+			}
+		}
+	})
+	for _, id := range ids {
+		err := b.on(id, by, func(v view) (entry, error) {
+			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no host was prime, and that time counts against no limit"}}, nil
+		})
+		if err != nil && !errors.As(err, new(Refusal)) {
+			return err
+		}
+	}
+	return nil
+}
+
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+	return b.leaving(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+}
+
+func (b *Book) leaving(id string, by Actor, build func(view) (entry, error)) error {
+	return b.record(by, func() (entry, error) {
+		v, err := b.view(id)
+		if err != nil && (v.it == nil || !slices.ContainsFunc(v.flow.Routes, func(r Route) bool { return v.flow.covers(r, v.it.Step) })) {
+			return entry{}, err
+		}
+		return build(v)
+	})
 }
 
 func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.leaving(id, by, func(v view) (entry, error) {
 		if v.it.EnteredBy != entered {
 			return entry{}, v.it.Left()
 		}
@@ -489,6 +557,12 @@ func (it *Item) Left() error {
 
 func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	it, id := v.it, v.it.ID
+	if err := v.resting(); err != nil {
+		return entry{}, err
+	}
+	if it.Ended && !v.step.End {
+		return entry{}, refuse("%s is a trial that ended at %s, and goes no further", id, it.Step)
+	}
 	if it.Request != nil {
 		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
 	}
@@ -516,7 +590,7 @@ func (v view) take(to, step, reason string, by Actor) (entry, error) {
 		}
 		a := v.base("", reason)
 		a.To = to
-		a.Onto = onto
+		v.changes(&a, onto)
 		a.Cause = CauseRequest
 		a.By = by.Name
 		a.Role = role
@@ -542,6 +616,9 @@ func (v view) admit(e entry, err error) (entry, error) {
 			return entry{}, err
 		}
 	}
+	if err := v.unsaid(to, a.Reason); err != nil {
+		return entry{}, err
+	}
 	note, err := v.joins(v.applied.set(a.Onto).Workflows[v.it.Workflow], to, v.it.Category, v.it.Tags)
 	if err != nil {
 		return entry{}, err
@@ -555,6 +632,12 @@ func (v view) admit(e entry, err error) (entry, error) {
 
 func (b *Book) Adopt(id, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
+		if err := v.resting(); err != nil {
+			return entry{}, err
+		}
+		if t := v.it.Trial; t != nil {
+			return entry{}, refuse("%s is a trial, and stays on commit %s until it ends", id, t.Commit)
+		}
 		if v.step.Park {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
 		}
@@ -575,8 +658,59 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		}
 		a := v.base("", reason)
 		a.To = to
-		a.Onto = onto
+		a.By = by.Name
+		v.changes(&a, onto)
 		return v.admit(entry{OpAdopted, id, v.it.Step, a}, nil)
+	})
+}
+
+func (v view) resting() error {
+	if v.it.Paused != nil {
+		return refuse("%s is on hold: take it off first", v.it.ID)
+	}
+	return nil
+}
+
+func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		other := v.state.Items[after]
+		switch {
+		case !by.is(Orchestrator):
+			return entry{}, refuse("a story is put on hold by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		case reason == "":
+			return entry{}, refuse("a hold needs a reason")
+		case v.it.Queue != "":
+			return entry{}, refuse("%s is a task, and only a story is put on hold", id)
+		case v.it.Paused != nil:
+			return entry{}, refuse("%s is already on hold", id)
+		case after != "" && !until.IsZero():
+			return entry{}, refuse("a hold waits for a story or for a time, not for both")
+		case after == id:
+			return entry{}, refuse("%s cannot wait for itself", id)
+		case after != "" && other == nil:
+			return entry{}, refuse("there is no item %s to wait for", after)
+		case other != nil && other.Ended:
+			return entry{}, refuse("%s has already ended at %s", after, other.Step)
+		case !until.IsZero() && !until.After(v.now):
+			return entry{}, refuse("%s has already passed", until.UTC().Format(time.RFC3339))
+		}
+		a := v.base("", reason)
+		a.After, a.Until, a.By = after, until.UTC(), by.Name
+		return entry{OpPaused, id, v.it.Step, a}, nil
+	})
+}
+
+func (b *Book) Unpause(id, reason string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("a hold is taken off by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		if v.it.Paused == nil {
+			return entry{}, refuse("%s is not on hold", id)
+		}
+		a := v.base("", reason)
+		a.By = by.Name
+		return entry{OpUnpaused, id, v.it.Step, a}, nil
 	})
 }
 

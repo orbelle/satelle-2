@@ -54,7 +54,7 @@ var agy = adapter{
 		}
 		settings, _ := json.Marshal(map[string]any{"permissions": map[string][]string{
 			"allow": append(allow, s.rules(nil, "", "command")...), "deny": deny}})
-		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema},
+		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
 			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
 			s.option("--add-dir", s.facts))
