@@ -288,7 +288,7 @@ func (c current) about() (names []string) {
 }
 
 func now(k *kept, r *http.Request) (string, any, bool) {
-	c := current{base: k.to(""), sent: sentBy(r)}
+	c := current{base: k.to(k.nowAt()), sent: sentBy(r)}
 	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InStopped, "stopped"}, {engine.InRunning, "running"}} {
 		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
 		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
@@ -369,7 +369,11 @@ func (p page) Views() [][]place {
 	add := func(all []place, label, at, number string) []place {
 		return append(all, place{label, p.Base + at, number, p.Base+at == here})
 	}
-	work, rest := add(nil, "Now", "", ""), []place(nil)
+	var work, rest []place
+	if p.kept.inbox() != nil {
+		work = add(work, "Inbox", "", fmt.Sprint(p.kept.unread()))
+	}
+	work = add(work, "Now", p.kept.nowAt(), "")
 	for _, f := range p.views {
 		if len(f.entries) != 0 || f.kind == engine.InRunning {
 			work = add(work, f.Label, f.at, f.Size())

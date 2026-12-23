@@ -293,7 +293,7 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 ## The workflow files
 
 A file with `name` describes one workflow. Gates, principles, queues, groups and schedules can be in any file;
-`workflows`, `depends` and `waiting` are each written once.
+`workflows`, `depends`, `waiting` and `inbox` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -578,6 +578,52 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `groups.busy` | The number of items from which it is shown as busy. |
 | `groups.over` | The number of items from which it is shown as over. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
+
+### The inbox of a factory
+
+The table `inbox` names the workflow that holds the requests of the factory. With it the page of the factory opens with
+Inbox, which shows every request by its status. Without it the page opens on Now.
+
+| Key | What it says |
+|---|---|
+| `inbox.workflow` | The workflow that holds the requests. Each of its items that is no task is one. |
+| `inbox.status.name` | The name of a status. Each has a `[[inbox.status]]` of its own, and the page shows them in the order in which they are written. |
+| `inbox.status.steps` | The steps of that workflow that count as this status. |
+| `inbox.status.new` | With `true`, the requests of this status are the new ones, and the menu of the page shows how many there are. Exactly one status has it. |
+
+```toml
+[inbox]
+workflow = "request"
+
+[[inbox.status]]
+name = "new"
+steps = ["new"]
+new = true
+
+[[inbox.status]]
+name = "processed"
+steps = ["processed"]
+
+[[inbox.status]]
+name = "closed"
+steps = ["closed", "dropped"]
+```
+
+`satelle check` refuses a workflow or a step that is not there, a step in two statuses or twice in one, a step of the
+workflow that is in no status, a status without a name or steps, a name that is given twice, and any number of statuses
+with `new = true` other than one.
+
+Two things follow from the workflow and have no key here:
+
+- A request is closed when it is at an end. It is then shown only with the switch for what has ended, whatever the name
+  of its status.
+- A story of a request counts as done when it is at one of the ends that `stories.done` of that workflow names. When no
+  step there has `stories`, any end counts.
+
+A request that goes by an older version, at a step that no status names any more, stands last, under the name of its step.
+
+A program from before this table cannot read the file: set it only when every machine and the server run a release that
+knows it.
 
 ### Which item is next
 
@@ -1017,7 +1063,8 @@ source_name = "#shop"
 ```
 
 `satelle story show ID` names for the request its source and its stories with their steps, and for each story the item
-that it came from. `satelle story ls --json` and `satelle status --json` give both.
+that it came from. `satelle story ls --json` and `satelle status --json` give both. The table `inbox` puts such requests
+first on the pages of the factory: see "The inbox of a factory".
 
 ### Which version an item goes by
 

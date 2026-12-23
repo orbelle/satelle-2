@@ -320,8 +320,8 @@ satelle schedule unhold tidy
 
 ## The pages of a factory
 
-A factory opens on Now, and the views of its work stand on the left, each with a
-count and an address of its own. Every open story and task, and each queue that
+A factory opens on Inbox when its substrate names one, and on Now otherwise. The
+views of its work stand on the left, each with a count and an address of its own. Every open story and task, and each queue that
 waits for a person or the orchestrator, is in exactly one view, by the first of
 these that holds:
 
@@ -333,6 +333,8 @@ these that holds:
 6. A view for each step at that place. The first shows how many wait and how many may.
 7. A view for each queue.
 8. Waiting: the rest.
+
+Inbox shows the requests of the factory in addition to that view. See "The inbox".
 
 Now shows Actions, Stopped and Running, and above them the group Issues while a
 machine or an agent is in trouble. See "Issues on Now". A view with nothing in it
@@ -374,6 +376,22 @@ A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
+
+### The inbox
+
+A factory whose substrate has the table `inbox` has Inbox as the first view, with the
+number of new requests, and Now is the second. [SUBSTRATE.md](SUBSTRATE.md) describes the
+table under "The inbox of a factory". The requests are grouped by status, the newest
+first. A row has the ID, the status, the source, the title, how many of its stories are
+done, and how long ago it was raised.
+
+A click opens the row in place. The opened part holds the words of the request, who asked
+and from where, and its stories, each with its step and its repository and a link to its
+page. The page of a story names the request that it came from and links to it.
+
+Requests that have ended are left out, and a switch above the groups says how many there
+are and shows them. The search finds a request by its words and by its source, as in
+`slack`, `#shop` or `source:slack`.
 
 ### Issues on Now
 

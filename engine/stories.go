@@ -40,6 +40,20 @@ func (c Created) Fault(known func(repository string) bool) error {
 	return nil
 }
 
+func (it *Item) Source(means func(kind, host string) string) Origin {
+	switch {
+	case it.Origin != (Origin{}):
+		return it.Origin
+	case it.Queue != "":
+		return Origin{Source: "a queue", Name: it.Queue}
+	case it.Run != nil:
+		return Origin{Source: "a schedule", Name: it.Run.Schedule}
+	case it.Raised.Item != "":
+		return Origin{Source: "a step", Name: it.Raised.Item}
+	}
+	return Origin{Source: means(it.Raised.Kind, it.Raised.Host), Name: it.Raised.By}
+}
+
 func (it *Item) joins(from *Item) {
 	it.From = include(slices.Clone(it.From), from.ID)
 	from.Stories = include(slices.Clone(from.Stories), it.ID)

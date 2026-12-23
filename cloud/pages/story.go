@@ -52,6 +52,7 @@ type told struct {
 	part
 	Carries []engine.Carried
 	Carried part
+	Asked   []*engine.Item
 	typed   *draft
 }
 
@@ -77,6 +78,11 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		return "", nil, false
 	}
 	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
+	for _, id := range it.From {
+		if from := k.state.Items[id]; from != nil && k.request(from) {
+			t.Asked = append(t.Asked, from)
+		}
+	}
 	mine := func(l line) bool { return l.Item == it.ID }
 	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold, k.status.waiting()) {
 		if mine(l) {

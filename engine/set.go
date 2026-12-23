@@ -22,6 +22,7 @@ type Set struct {
 	Depends      Depends
 	Groups       []Group
 	Waiting      *Waiting             `json:",omitempty"`
+	Inbox        *Inbox               `json:",omitempty"`
 	People       map[string][]string  `json:",omitempty"`
 	Repositories []string             `json:",omitempty"`
 	Trial        *Trials              `json:",omitempty"`
@@ -220,6 +221,17 @@ type Waiting struct {
 	Window     Duration
 	Categories []string `json:",omitempty"`
 	Tags       []string `json:",omitempty"`
+}
+
+type Inbox struct {
+	Workflow string
+	Status   []InboxStatus
+}
+
+type InboxStatus struct {
+	Name  string
+	Steps []string
+	New   bool
 }
 
 type When struct {

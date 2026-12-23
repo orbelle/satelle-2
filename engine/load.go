@@ -34,6 +34,7 @@ type file struct {
 	Depends    *Depends
 	Groups     []Group
 	Waiting    *Waiting
+	Inbox      *Inbox
 }
 
 type UnknownKey string
@@ -113,6 +114,10 @@ func (s *Set) add(name string) error {
 	if f.Waiting != nil {
 		once("table waiting")
 		s.Waiting = f.Waiting
+	}
+	if f.Inbox != nil {
+		once("table inbox")
+		s.Inbox = f.Inbox
 	}
 	s.Groups = append(s.Groups, f.Groups...)
 	return twice

@@ -170,6 +170,57 @@ func TestCheckTakesAnInboxThatRaisesStories(t *testing.T) {
 	}
 }
 
+const boxed = `[inbox]
+workflow = "request"
+
+[[inbox.status]]
+name = "fresh"
+steps = ["sort"]
+new = true
+
+[[inbox.status]]
+name = "handled"
+steps = ["processed", "refused"]
+
+[[inbox.status]]
+name = "over"
+steps = ["closed", "dropped"]
+
+[depends]`
+
+func TestCheckRefusesAnInboxThatDoesNotFitItsWorkflow(t *testing.T) {
+	t.Parallel()
+	set := requests(t, "factory.toml", "[depends]", boxed)
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Errorf("a sound inbox: notes %v, err %v", notes, err)
+	}
+	want := &Inbox{Workflow: "request", Status: []InboxStatus{{"fresh", []string{"sort"}, true}, {"handled", []string{"processed", "refused"}, false}, {"over", []string{"closed", "dropped"}, false}}}
+	if !reflect.DeepEqual(set.Inbox, want) {
+		t.Errorf("it is read as %+v", set.Inbox)
+	}
+	for _, c := range []struct{ old, new, want string }{
+		{`workflow = "request"
+
+[[inbox`, `workflow = "requests"
+
+[[inbox`, `inbox: workflow "requests" does not exist`},
+		{`["closed", "dropped"]`, `["closed", "dropped", "lost"]`, `inbox: status "over" names step "lost", which workflow request does not have`},
+		{`["closed", "dropped"]`, `["closed", "dropped", "sort"]`, `inbox: status "over" names step sort, which status "fresh" names already`},
+		{`["closed", "dropped"]`, `["closed", "dropped", "closed"]`, `inbox: status "over" names step closed, which status "over" names already`},
+		{`["closed", "dropped"]`, `["closed"]`, `inbox: step dropped of workflow request is in no status`},
+		{`name = "over"`, `name = "fresh"`, `inbox: status "fresh" is given twice`},
+		{`name = "over"`, ``, `inbox: status "" needs both a name and steps`},
+		{`steps = ["closed", "dropped"]`, "steps = [\"closed\", \"dropped\"]\n\n[[inbox.status]]\nname = \"none\"", `inbox: status "none" needs both a name and steps`},
+		{"new = true", "", "inbox: 0 statuses have new = true, and exactly one does"},
+		{`name = "over"`, "name = \"over\"\nnew = true", "inbox: 2 statuses have new = true, and exactly one does"},
+	} {
+		_, err := Check(requests(t, "factory.toml", "[depends]", strings.Replace(boxed, c.old, c.new, 1)))
+		if err == nil || err.Error() != c.want {
+			t.Errorf("%q: %v, want %q", c.new, err, c.want)
+		}
+	}
+}
+
 func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 	for _, c := range []struct{ file, old, new, want string }{
 		{"article.toml", "[steps.done]", "[steps.spare]\ncommand = \"publish\"\npass = \"done\"\n\n[steps.done]", "nothing reaches step spare"},

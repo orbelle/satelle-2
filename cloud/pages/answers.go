@@ -483,7 +483,7 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 		if o.Above.Total != 0 {
 			o.Above.Page = base + atMachines + "?above=" + outer(o.Above.Number, perList, some)
 		}
-		return Answer{"", o}, nil
+		return Answer{k.nowAt(), o}, nil
 	})
 }
 

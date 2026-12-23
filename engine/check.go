@@ -596,6 +596,9 @@ func (c *checker) rules() {
 	if w := s.Waiting; w != nil && (w.Min < 1 || w.Max < w.Min || w.Last <= 0 || w.Window <= 0) {
 		c.faults.add("waiting: it needs a min of at least 1, a max that is not below it, and a last and a window above 0")
 	}
+	if s.Inbox != nil {
+		c.inbox(s.Inbox)
+	}
 	if s.Trial != nil {
 		if len(s.Trial.Ends) == 0 {
 			c.faults.add("trial: ends names no step")
@@ -621,6 +624,45 @@ func (c *checker) rules() {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)
 			}
 		}
+	}
+}
+
+func (c *checker) inbox(in *Inbox) {
+	w, ok := c.set.Workflows[in.Workflow]
+	if !ok {
+		c.faults.add("inbox: workflow %q does not exist", in.Workflow)
+		return
+	}
+	named, first, begins := map[string]bool{}, map[string]string{}, 0
+	for _, s := range in.Status {
+		at := fmt.Sprintf("inbox: status %q", s.Name)
+		if s.Name == "" || len(s.Steps) == 0 {
+			c.faults.add("%s needs both a name and steps", at)
+		}
+		if named[s.Name] {
+			c.faults.add("%s is given twice", at)
+		}
+		named[s.Name] = true
+		if s.New {
+			begins++
+		}
+		for _, step := range s.Steps {
+			if _, ok := w.Steps[step]; !ok {
+				c.faults.add("%s names step %q, which workflow %s does not have", at, step, in.Workflow)
+			} else if of, ok := first[step]; ok {
+				c.faults.add("%s names step %s, which status %q names already", at, step, of)
+			} else {
+				first[step] = s.Name
+			}
+		}
+	}
+	for _, step := range slices.Sorted(maps.Keys(w.Steps)) {
+		if _, ok := first[step]; !ok {
+			c.faults.add("inbox: step %s of workflow %s is in no status", step, in.Workflow)
+		}
+	}
+	if begins != 1 {
+		c.faults.add("inbox: %d statuses have new = true, and exactly one does", begins)
 	}
 }
 
