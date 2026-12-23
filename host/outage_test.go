@@ -112,7 +112,7 @@ func (s *site) namesAnother(m *member) {
 	m.says("this machine is prime under number")
 }
 
-func TestAC1WorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testing.T) {
+func TestWorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := outageOf(s, "limit = \"30m\"\n")
@@ -153,7 +153,7 @@ func TestAC1WorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testin
 	}
 }
 
-func TestAC1ThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
+func TestThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 	t.Parallel()
 	for name, away := range map[string]time.Duration{"it is heard again at once": 0, "it is not heard for a minute": time.Minute} {
 		t.Run(name, func(t *testing.T) {
@@ -189,7 +189,7 @@ func TestAC1ThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 	}
 }
 
-func TestAC1AServeThatStartsAgainWithAnOldAttemptFollowsTheOtherPrime(t *testing.T) {
+func TestAServeThatStartsAgainWithAnOldAttemptFollowsTheOtherPrime(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := outageOf(s, "")
@@ -209,7 +209,7 @@ func TestAC1AServeThatStartsAgainWithAnOldAttemptFollowsTheOtherPrime(t *testing
 	}
 }
 
-func TestAC1OnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
+func TestOnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
 	t.Parallel()
 	since := func(m *member) (found []ledger.Event) {
 		for _, e := range m.events0() {
@@ -267,7 +267,7 @@ func TestAC1OnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
 	}
 }
 
-func TestAC1AStartedMachineThatIsAloneWaitsForTheServerToo(t *testing.T) {
+func TestAStartedMachineThatIsAloneWaitsForTheServerToo(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.lone(nil, begun{})
@@ -293,7 +293,7 @@ func TestAC1AStartedMachineThatIsAloneWaitsForTheServerToo(t *testing.T) {
 	m.until("the time is taken from the limits", func() bool { return m.at().Unled.IsZero() })
 }
 
-func TestAC2TheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
+func TestTheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -318,7 +318,7 @@ func TestAC2TheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
 	}
 }
 
-func TestAC5StatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
+func TestStatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()

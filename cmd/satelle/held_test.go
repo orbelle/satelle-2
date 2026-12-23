@@ -19,7 +19,7 @@ func inboxed(t *testing.T) *world {
 		"workflows/delivery.toml", "[[route]]", "[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\nby = [\"owner\"]\n\n[[route]]")
 }
 
-func TestAC4StatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
+func TestStatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
 	t.Parallel()
 	w := inboxed(t)
 	u, err := user.Current()
@@ -49,7 +49,7 @@ func TestAC4StatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
 	}
 }
 
-func TestAC5StoryNewSaysWhereTheStoryIsAndWhatItWaitsFor(t *testing.T) {
+func TestStoryNewSaysWhereTheStoryIsAndWhatItWaitsFor(t *testing.T) {
 	t.Parallel()
 	w := inboxed(t)
 	file := filepath.Join(w.stage, "s.toml")

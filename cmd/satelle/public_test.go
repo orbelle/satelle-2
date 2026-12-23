@@ -32,9 +32,9 @@ func evened(line string) string {
 	return madeID.ReplaceAllString(strings.Join(strings.Fields(line), " "), "ID")
 }
 
-func TestEachCommandOfTheInstallPageWorksAC2(t *testing.T) {
+func TestEachCommandOfTheInstallPageWorks(t *testing.T) {
 	t.Parallel()
-	pages := web.New(web.Config{Base: "https://server.example"}, nil, &service.Service{Report: service.NewReport(cloud.ServerName), Log: log.New(t.Output(), "", 0)}, nil)
+	pages := web.New(web.Config{Base: "https://server.example"}, nil, &service.Service{Report: service.NewReport(cloud.ServerName), Log: log.New(t.Output(), "", 0)}, nil, http.NotFoundHandler())
 	open := func(path string) string {
 		t.Helper()
 		page := httptest.NewRecorder()

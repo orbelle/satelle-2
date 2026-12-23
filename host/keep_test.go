@@ -37,7 +37,7 @@ func allDead(pids []int) bool {
 	return !slices.ContainsFunc(pids, func(pid int) bool { return !dead(pid) })
 }
 
-func TestAC1AC4WhatAStepLeftRunningHasEndedWhenItsResultIsRecorded(t *testing.T) {
+func TestWhatAStepLeftRunningHasEndedWhenItsResultIsRecorded(t *testing.T) {
 	t.Parallel()
 	at := t.TempDir()
 	const id = "sto_left"
@@ -66,7 +66,7 @@ func TestAC1AC4WhatAStepLeftRunningHasEndedWhenItsResultIsRecorded(t *testing.T)
 	}
 }
 
-func TestAC6OnlyWhatTheStepStartedIsEnded(t *testing.T) {
+func TestOnlyWhatTheStepStartedIsEnded(t *testing.T) {
 	t.Parallel()
 	at := t.TempDir()
 	m := alone(t, map[string]string{

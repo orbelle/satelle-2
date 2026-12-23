@@ -242,7 +242,7 @@ func (f *folder) places(it *Item, operation string) {
 	}
 }
 
-func (a Action) advances() bool { return a.Works() && a.Look == nil }
+func (a Action) advances() bool { return a.Works() && a.Look == nil && a.Gate != ReviewGate }
 
 func (f *folder) goesOn(it *Item) bool {
 	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {

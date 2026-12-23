@@ -257,6 +257,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	}
 	set.People = c.People
 	set.Trial = c.Trial
+	set.Actions = c.Actions
 	set.Remotes = c.Remotes
 	own := ownRepositories(c)
 	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
@@ -391,6 +392,18 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	if c.Trial != nil {
 		secret(configFile+": trial", c.Trial.Secrets...)
+	}
+	if c.Actions != nil {
+		for _, of := range []struct {
+			kind string
+			by   *engine.ActionReview
+		}{{engine.CallDo, c.Actions.Do}, {engine.CallDecide, c.Actions.Decide}} {
+			if of.by != nil {
+				at := configFile + ": actions." + of.kind
+				skill(at, of.by.Skill)
+				agent(at, of.by.Agent)
+			}
+		}
 	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)

@@ -10,7 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func TestAC5StatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
+func TestStatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "",
 		"satelle.toml", "[repositories.child]", "[parallel]\nlimit = 6\n\n[repositories.child]")

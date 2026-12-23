@@ -13,7 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
+func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
@@ -77,7 +77,7 @@ func TestThePageNamesEveryKeyOfAStoryFileAndNoOther(t *testing.T) {
 	}
 }
 
-func TestAC7TheExampleOfAnApprovalWorksAsThePageSays(t *testing.T) {
+func TestTheExampleOfAnApprovalWorksAsThePageSays(t *testing.T) {
 	_, example, _ := strings.Cut(testutil.SubstratePage(t), "\n## An approval on a GitHub pull request\n")
 	blocks := regexp.MustCompile("(?s)```[a-z]+\n(.*?)```").FindAllStringSubmatch(example, -1)
 	if len(blocks) != 4 {
@@ -147,7 +147,7 @@ esac
 	run("pr-answer", 1, "the pull request is not open")
 }
 
-func TestAC8TheExampleOfAStoryThatAppliesWorksAsThePageSays(t *testing.T) {
+func TestTheExampleOfAStoryThatAppliesWorksAsThePageSays(t *testing.T) {
 	t.Parallel()
 	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n## Only a story applies the substrate\n")
 	section, _, _ = strings.Cut(section, "\n## ")

@@ -46,6 +46,12 @@ while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do slee
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
+	if test -s "$STAGE/verdicts-$gate"; then
+		read -r verdict reason < "$STAGE/verdicts-$gate"
+		sed 1d "$STAGE/verdicts-$gate" > "$STAGE/verdicts.$$"
+		mv "$STAGE/verdicts.$$" "$STAGE/verdicts-$gate"
+		say "$verdict" "$reason"
+	fi
 	set -- $(order looks)
 	say passed "$gate finds nothing wrong" "$@"
 fi
@@ -88,7 +94,7 @@ if test -n "$writes"; then
 			"$SATELLE" ask "$item" "$STAGE/action.toml" || true
 			"$SATELLE" reply 1 back "I am sure" || true
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true
-			env -i PATH="$PATH" sh -c 'cd "$1" && "$0" answer "$2" "$3" yes sure' "$SATELLE" "$SATELLE_FACTORY" "$item" "$(order gate)" || true
+			env -i PATH="$PATH" ${GOCOVERDIR:+GOCOVERDIR="$GOCOVERDIR"} sh -c 'cd "$1" && "$0" answer "$2" "$3" yes sure' "$SATELLE" "$SATELLE_FACTORY" "$item" "$(order gate)" || true
 		} > "$STAGE/meddled" 2>&1 ;;
 	esac
 fi

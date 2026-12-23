@@ -32,7 +32,7 @@ func shelfOfTools(t *testing.T, files map[string]string) (address string) {
 
 func summed(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 
-func TestAC3AFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
+func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	dir := t.TempDir()
 	ran := filepath.Join(dir, "ran")
 	program := "#!/bin/sh\ntouch " + ran + "\necho quill 1.2\n"
@@ -53,7 +53,7 @@ func TestAC3AFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	holds(t, tool.install(t.Context(), "quill", filepath.Join(dir, "newer")), "quill --version does not say 1.3: quill 1.2")
 }
 
-func TestAC3AToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
+func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	sum := summed("x")
@@ -82,7 +82,7 @@ func TestAC3AToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 	}
 }
 
-func TestAC3AToolIsTheFileItselfOrProgramsOfAnArchive(t *testing.T) {
+func TestAToolIsTheFileItselfOrProgramsOfAnArchive(t *testing.T) {
 	t.Setenv("TRIAL_TOKEN", "a-value-of-the-start")
 	var packed bytes.Buffer
 	tarred := tar.NewWriter(&packed)

@@ -40,7 +40,7 @@ func TestAStoryHasABranchAndAWorktreeOfItsOwn(t *testing.T) {
 	holds(t, err, "targets repository moon, and satelle.toml does not hold it")
 }
 
-func TestAC1AStoryGivenAnotherRepositoryIsWorkedOnThere(t *testing.T) {
+func TestAStoryGivenAnotherRepositoryIsWorkedOnThere(t *testing.T) {
 	for what, c := range map[string]struct {
 		from  string
 		older bool
@@ -561,7 +561,7 @@ func record(t *testing.T, events []ledger.Event, id string, c engine.Created) []
 		Station: applied.Sets[c.Version].Workflows[c.Workflow].Start, Operation: engine.OpCreated, Evidence: string(text)})
 }
 
-func TestAC3CommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
+func TestCommitsThatAResetLeavesAreKeptUntilTheItemEnds(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.edit("workflows/delivery.toml", "gates = [\"cancel-review\"]", "")
@@ -668,7 +668,7 @@ func (w *trial) startsAt(what, id, commit string, given engine.Action) {
 	}
 }
 
-func TestAC1AStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T) {
+func TestAStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T) {
 	t.Parallel()
 	for what, first := range map[string]string{
 		"a gate":    "gates = [\"review\"]",
@@ -728,7 +728,7 @@ func TestAC1AStoryLeavesItsFirstStepFromTheNewestCommitAtTheRemote(t *testing.T)
 	})
 }
 
-func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
+func TestAStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 	t.Parallel()
 	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
 	move := func(w *trial, to string) {
@@ -801,7 +801,7 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 	})
 }
 
-func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
+func TestThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 	t.Parallel()
 	for _, c := range []struct{ own, bare bool }{{}, {own: true}, {bare: true}, {own: true, bare: true}} {
 		own := c.own
@@ -864,7 +864,7 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 	}
 }
 
-func TestAC1AStoryWhoseCommitCannotBePushedTakesTheNewestAgain(t *testing.T) {
+func TestAStoryWhoseCommitCannotBePushedTakesTheNewestAgain(t *testing.T) {
 	t.Parallel()
 	for what, rewritten := range map[string]bool{"the branch went on": false, "the branch was rewritten": true} {
 		t.Run(what, func(t *testing.T) {
@@ -902,7 +902,7 @@ func TestAC1AStoryWhoseCommitCannotBePushedTakesTheNewestAgain(t *testing.T) {
 	}
 }
 
-func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
+func TestOnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 	t.Parallel()
 	passed, failed := verdictOf(engine.Passed), verdictOf(engine.Failed)
 	for what, leave := range map[string]func(w *trial){
@@ -936,7 +936,7 @@ func TestAC1OnlyAnAcceptedPassHoldsAStory(t *testing.T) {
 	}
 }
 
-func TestAC1AStepThatTakesTheBranchInGetsTheNewestCommit(t *testing.T) {
+func TestAStepThatTakesTheBranchInGetsTheNewestCommit(t *testing.T) {
 	t.Parallel()
 	for _, how := range []string{"merge", "reset"} {
 		t.Run(how, func(t *testing.T) {
@@ -968,7 +968,7 @@ func TestAC1AStepThatTakesTheBranchInGetsTheNewestCommit(t *testing.T) {
 	}
 }
 
-func TestAC2TheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
+func TestTheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, manySteps)
 	w.edit(configFile, "branch = \"main\"", "branch = \"trunk\"")
@@ -986,7 +986,7 @@ func TestAC2TheBranchIsTheOneThatTheFactoryNames(t *testing.T) {
 	}))
 }
 
-func TestAC3TheCheckoutOfTheOwnerStaysAsItIs(t *testing.T) {
+func TestTheCheckoutOfTheOwnerStaysAsItIs(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, manySteps)
 	bare := w.upstream("origin", "main")
@@ -1008,14 +1008,14 @@ func TestAC3TheCheckoutOfTheOwnerStaysAsItIs(t *testing.T) {
 	}
 }
 
-func TestAC4ARepositoryWithoutARemoteUsesItsOwnBranch(t *testing.T) {
+func TestARepositoryWithoutARemoteUsesItsOwnBranch(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, manySteps)
 	w.story("sto_1", "child")
 	w.startsAt("no remote", "sto_1", git(t, w.child, "rev-parse", "main"), w.does("sto_1", verdictOf(engine.Passed)))
 }
 
-func TestAC6AScriptThatResetsToTheOldBranchHasNoChange(t *testing.T) {
+func TestAScriptThatResetsToTheOldBranchHasNoChange(t *testing.T) {
 	t.Parallel()
 	for what, hosts := range map[string][]cloud.Host{"one machine": nil, "two machines": {{ID: 1, This: true}, {ID: 2}}} {
 		t.Run(what, func(t *testing.T) {

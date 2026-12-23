@@ -57,7 +57,7 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 ```
 
 `make build` and `make dist` produce only the CLI. `make build-server` builds
-`satelle-hub` and `satelle-server`, and `make dist-server` packages the hub.
+`satelle-server`, and `satelle-hub` for those who still run two services, and `make dist-server` packages the hub.
 [Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
 the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
 its release on the factory's machine with `scripts/release/`: `build.sh`,
@@ -65,7 +65,7 @@ its release on the factory's machine with `scripts/release/`: `build.sh`,
 ([Publish a release](docs/RUN.md#publish-a-release)). The release's tag starts
 `.github/workflows/deploy.yml`, the one GitHub workflow, which only swaps the
 images in: the server first, which sets up its database when it starts, then the
-hub. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
+hub, until its app is retired. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
 in the factory's stations; GitHub runs no tests.
 
 ## Local checks
@@ -113,7 +113,7 @@ A test package that runs Git calls `testutil.RunWithoutGitFsync` (or
 `testutil.DisableGitFsync`) from its `TestMain`, which puts `core.fsync=none` in
 the environment through `GIT_CONFIG_COUNT`, never in a Git configuration file.
 Put unit tests beside the code and integration tests under `integration/`.
-An integration test is one of the eight paths of a user in [RUN](docs/RUN.md#the-paths-of-a-user).
+An integration test is one of the ten paths of a user in [RUN](docs/RUN.md#the-paths-of-a-user).
 The test of a detail belongs to its package.
 An integration test starts a command with `commandEnv` (`integration/env_test.go`):
 an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and

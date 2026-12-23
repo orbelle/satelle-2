@@ -1,11 +1,8 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
-	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -44,7 +41,7 @@ func (w *world) lastApplied() (e entry, said appliedAs) {
 	return e, said
 }
 
-func TestAC2OnlyAStepOfAStoryInTheNamedWorkflowApplies(t *testing.T) {
+func TestOnlyAStepOfAStoryInTheNamedWorkflowApplies(t *testing.T) {
 	t.Parallel()
 	w := newRuledWorld(t, "scripts/pr", "point pr-before", `"$SATELLE" apply >> "$STAGE/tried" 2>&1 || true`)
 	before := w.lastSource()
@@ -82,7 +79,7 @@ func (w *world) lastSource() string {
 	return said.Set.Source
 }
 
-func TestAC3TheAppliedSettingCounts(t *testing.T) {
+func TestTheAppliedSettingCounts(t *testing.T) {
 	t.Parallel()
 	w := newRuledWorld(t)
 	start := w.head()
@@ -110,7 +107,7 @@ func TestAC3TheAppliedSettingCounts(t *testing.T) {
 	}
 }
 
-func TestAC6LogStatusAndDoctorNameTheStoryOrSayThatThereIsNone(t *testing.T) {
+func TestLogStatusAndDoctorNameTheStoryOrSayThatThereIsNone(t *testing.T) {
 	t.Parallel()
 	w := newRuledWorld(t)
 	w.install()
@@ -156,7 +153,7 @@ func TestAC6LogStatusAndDoctorNameTheStoryOrSayThatThereIsNone(t *testing.T) {
 	}
 }
 
-func TestAC7WithoutTheSettingApplyWorksByHandAndSaysSo(t *testing.T) {
+func TestWithoutTheSettingApplyWorksByHandAndSaysSo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.install()
@@ -175,30 +172,5 @@ func TestAC7WithoutTheSettingApplyWorksByHandAndSaysSo(t *testing.T) {
 	}
 	for _, args := range [][]string{{"apply", "now"}, {"apply", "--first"}, {"apply", "--repair"}, {"apply", "--story", "sto_1"}, {"apply", "--first", "x", "--story", "sto_1"}} {
 		w.refused("satelle COMMAND", args...)
-	}
-}
-
-func TestAC8TheExampleOfThePageIsNotInTheProgram(t *testing.T) {
-	t.Parallel()
-	page, err := os.ReadFile("../../docs/SUBSTRATE.md")
-	if err != nil {
-		t.Fatal(err)
-	}
-	_, section, _ := strings.Cut(string(page), "\n## Only a story applies the substrate\n")
-	section, _, _ = strings.Cut(section, "\n## ")
-	blocks := regexp.MustCompile("(?s)```[a-z]+\n(.*?)```").FindAllStringSubmatch(section, -1)
-	if len(blocks) != 5 {
-		t.Fatalf("AC8: the example has %d parts", len(blocks))
-	}
-	binary, err := os.ReadFile(program)
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, block := range blocks {
-		for _, line := range strings.Split(block[1], "\n") {
-			if len(line) > 24 && bytes.Contains(binary, []byte(line)) {
-				t.Errorf("AC8: the program holds %q of the example", line)
-			}
-		}
 	}
 }

@@ -386,7 +386,7 @@ func (v view) rewordable() error {
 	for _, open := range it.Open {
 		what := "the work of step " + it.Step
 		if open.Gate != "" {
-			what = "gate " + open.Gate
+			what = WorkOf(open.Gate)
 		}
 		return refuse("%s cannot be revised while %s is under way", id, what)
 	}
@@ -547,7 +547,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 	return b.on(r.Item, by, func(v view) (entry, error) {
 		it, what := v.it, "the step's work"
 		if r.Gate != "" {
-			what = "gate " + r.Gate
+			what = WorkOf(r.Gate)
 		}
 		open, ok := it.Open[key(r.Gate, r.Part)]
 		switch {
@@ -584,7 +584,7 @@ func (b *Book) Finish(r Result, by Actor) error {
 			if err != nil {
 				return entry{}, err
 			}
-			r.Call, r.Back, r.Branch, r.Verdict, r.Reason = call, nil, nil, "", ""
+			r.Call, r.Back, r.Branch, r.Verdict = call, nil, nil, ""
 			if err := call.fault(); err == nil {
 				return entry{OpAsked, it.ID, it.Step, r}, nil
 			} else {

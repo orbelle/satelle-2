@@ -61,7 +61,7 @@ func (w *trial) asks(name string) engine.Report {
 	return w.ask(w.t.Context(), a, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
 }
 
-func TestAC1TheLevelIsTheKeyOrMediumAndIsAlwaysPassedOn(t *testing.T) {
+func TestTheLevelIsTheKeyOrMediumAndIsAlwaysPassedOn(t *testing.T) {
 	w := newTrial(t)
 	told := standIns(t, nil)
 	var text []string
@@ -97,7 +97,7 @@ func TestAC1TheLevelIsTheKeyOrMediumAndIsAlwaysPassedOn(t *testing.T) {
 	}
 }
 
-func TestAC1TheVariableOfAPersonDoesNotReachClaude(t *testing.T) {
+func TestTheVariableOfAPersonDoesNotReachClaude(t *testing.T) {
 	w := newTrial(t)
 	told := standIns(t, nil)
 	t.Setenv("CLAUDE_CODE_EFFORT_LEVEL", "low")
@@ -110,7 +110,7 @@ func TestAC1TheVariableOfAPersonDoesNotReachClaude(t *testing.T) {
 	}
 }
 
-func TestAC2CheckRefusesALevelInTheNameOfAModel(t *testing.T) {
+func TestCheckRefusesALevelInTheNameOfAModelAndAWrongLevel(t *testing.T) {
 	w := newTrial(t)
 	for _, c := range []struct{ program, model, more, want string }{
 		{"agy", "gemini-helium-high", "", `agents.toml: agents.planner.model is "gemini-helium-high", which ends in the level high: write model = "gemini-helium" with effort = "high"`},
@@ -122,6 +122,9 @@ func TestAC2CheckRefusesALevelInTheNameOfAModel(t *testing.T) {
 		{"agy", "gemini-helium", `effort = "high"`, ""},
 		{"agy", "high", "", ""},
 		{"agy", "gemini-high-fast", "", ""},
+		{"claude", "m", `effort = "none"`, `agents.toml: agents.planner.effort is "none", and claude takes low, medium, high, xhigh or max`},
+		{"grok", "m", `effort = "none"`, `agents.toml: agents.planner.effort is "none", and grok takes low, medium, high, xhigh or max`},
+		{"agy", "m", `effort = "huge"`, `agents.toml: agents.planner.effort is "huge", and agy takes none, low, medium, high, xhigh or max`},
 	} {
 		w.hires(agentText("planner", c.program, c.model, c.more))
 		_, err := Check(w.Root)
@@ -134,7 +137,7 @@ func TestAC2CheckRefusesALevelInTheNameOfAModel(t *testing.T) {
 	}
 }
 
-func TestAC2ASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
+func TestASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
 	w := newTrial(t)
 	told := standIns(t, nil)
 	w.hires(agentText("planner", "agy", "gemini-helium-high", ""))
@@ -176,20 +179,7 @@ func TestAC2ASubstrateFromBeforeGoesOnAsItsNamesSay(t *testing.T) {
 	}
 }
 
-func TestAC3CheckRefusesAWrongLevelAndNamesTheRightOnes(t *testing.T) {
-	w := newTrial(t)
-	for program, c := range map[string][2]string{
-		"claude": {"none", "claude takes low, medium, high, xhigh or max"},
-		"grok":   {"none", "grok takes low, medium, high, xhigh or max"},
-		"agy":    {"huge", "agy takes none, low, medium, high, xhigh or max"},
-	} {
-		w.hires(agentText("planner", program, "m", "effort = \""+c[0]+"\""))
-		_, err := Check(w.Root)
-		holds(t, err, `agents.toml: agents.planner.effort is "`+c[0]+`", and `+c[1])
-	}
-}
-
-func TestAC3AModelThatTakesNoLevelIsToldApart(t *testing.T) {
+func TestAModelThatTakesNoLevelIsToldApart(t *testing.T) {
 	w := newTrial(t)
 	const prefix = "the model small does not take the level high: "
 	for _, c := range []struct {
@@ -234,7 +224,7 @@ func TestAC3AModelThatTakesNoLevelIsToldApart(t *testing.T) {
 	}
 }
 
-func TestAC4AFallbackHasItsOwnLevel(t *testing.T) {
+func TestAFallbackHasItsOwnLevel(t *testing.T) {
 	for more, want := range map[string]string{`effort = "low"`: "low", "": "medium"} {
 		w := newTrial(t)
 		w.hires(agentText("coder", "claude", "m", "effort = \"max\"\nfallback = \"writer\""), agentText("writer", "agy", "other", more))
@@ -256,7 +246,7 @@ func TestAC4AFallbackHasItsOwnLevel(t *testing.T) {
 	}
 }
 
-func TestAC5TheModelThatReallyRanIsRead(t *testing.T) {
+func TestTheModelThatReallyRanIsRead(t *testing.T) {
 	w := newTrial(t)
 	const spoke = `echo '{"type":"assistant","message":{"model":"%s","content":[]}}'` + "\n"
 	const passed = `echo '{"type":"result","structured_output":{"verdict":"passed","reason":"ok"}}'`
@@ -287,7 +277,7 @@ func TestAC5TheModelThatReallyRanIsRead(t *testing.T) {
 	}
 }
 
-func TestAC3AResultCountsOnlyForItsLevelAndALimitForAll(t *testing.T) {
+func TestAResultCountsOnlyForItsLevelAndALimitForAll(t *testing.T) {
 	now := time.Now()
 	high := Agent{Program: "claude", Model: "m", Effort: "high", Limit: engine.Duration(time.Minute)}
 	low := high

@@ -124,5 +124,8 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.HandBack(r.Context(), who, factory)
 	})
-	return mux
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		service.Mark(r.Context(), service.KindMachine)
+		mux.ServeHTTP(w, r)
+	})
 }

@@ -46,7 +46,7 @@ func (e placed) moves() bool {
 }
 
 func (e placed) acts() bool {
-	return e.moves() || e.it != nil && slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 })
+	return e.moves() || e.action() || e.it != nil && slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 })
 }
 
 func (e placed) about() string {
@@ -82,6 +82,10 @@ func (e placed) dot() cell {
 
 func (e placed) age() cell {
 	c := cell{Class: "updated"}
+	if e.action() {
+		c.Ago = e.it.Call.At
+		return c
+	}
 	lines := e.runs()
 	if len(lines) == 0 {
 		lines = e.lines
@@ -452,7 +456,25 @@ func opening(text string) string {
 	return text
 }
 
+func (p page) asks(e placed) []cell {
+	call := e.it.Call
+	title := cell{Class: "says"}
+	title.Turn, _ = shorten(call.Title, longest)
+	title.Says, _ = shorten(opening(call.Reason), why)
+	for _, o := range call.Options {
+		if o.Recommended {
+			title.Says, _ = shorten("recommended: "+o.Title, why)
+		}
+	}
+	kind := badge("", call.Kind)
+	kind.Class = "stage"
+	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.asker(e.it)}, title, {Class: "category"}, e.age()}
+}
+
 func (p page) closed(e placed) []cell {
+	if e.action() {
+		return p.asks(e)
+	}
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
 	title := cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}
 	title.Says, _ = shorten(opening(p.reason(e)), why)
@@ -481,6 +503,13 @@ func (p page) told(e placed, label, text string) field {
 
 func (p page) unfold(r *row, e placed, t table) {
 	add := func(f field) { r.Fields = append(r.Fields, f) }
+	if e.action() {
+		add(field{Label: "ID", Class: "narrow", Text: fmt.Sprint(e.it.Call.ID)})
+		add(field{Label: "Who", Class: "narrow", Names: p.asker(e.it)})
+		r.Action, r.Sent = p.action(e.it), p.Sent(e.it.ID)
+		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(e.it.ID)}
+		return
+	}
 	var why []string
 	for _, l := range e.lines {
 		why = append(why, p.kept.tells(l))

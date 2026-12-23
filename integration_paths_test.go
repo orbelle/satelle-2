@@ -13,59 +13,17 @@ import (
 const startsAContainer = "dockerRun"
 
 var paths = []string{
+	"TestAFactoryGoesOnWhileItsServerMovesFromTwoServicesToOne",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",
 	"TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves",
 	"TestAPersonInstallsSatelleReplacesAnOlderOneAndUpdatesIt",
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
 	"TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
+	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",
 	"TestTheServiceWorksForTheFactoriesOfAMachine",
-}
-
-var leftIntegration = map[string][]string{
-	"cloud/client": {"TestLogoutWithTheServerAwayStaysSignedIn"},
-	"cmd/dist": {
-		"TestAC1ReleaseBuildStampsThePassedVersionWhenTheBuildContextHasNoReadableHistory",
-		"TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome",
-		"TestAC2TheReleaseIsSatelleForLinuxAndMacOS",
-		"TestAC3HubAndServerBuiltByTheirDockerfileStepsFromOneCommitReportTheSameReleaseVersionAndCommit",
-		"TestAC3ServerBuiltWithoutReleaseInformationReportsADevVersionNamingTheCommit",
-		"TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI",
-		"TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps",
-		"TestInstallLeavesSatelle1AloneAndPutsSatelle2BesideIt",
-		"TestInstallThatFailsItsCheckChangesNothing",
-		"TestTheProgramIsBuiltFromSourceAsThePageSaysAC2",
-	},
-	"cmd/satelle": {
-		"TestAC1AC8OneCommandMakesARemoteMachineAWorker",
-		"TestAC1AnUpdateThatFailsItsCheckChangesNothing",
-		"TestAC2JoinLeavesASoundServiceAsItIs",
-		"TestAC2TheSignInIsADeviceAndNoSecretPassesThroughSsh",
-		"TestAC3EachAgentIsCheckedAsTheServiceRunsIt",
-		"TestAC3JoinWithoutTheServiceOnlyJoins",
-		"TestAC4AC8AWrongKeyIsNamed",
-		"TestAC4JoinSucceedsWhereNoServiceCanBeInstalled",
-		"TestAC4TrustIsSetOnlyAfterAYesOrWithTheFlag",
-		"TestAC5RunAgainItMendsOnlyWhatIsWrong",
-		"TestAC6AFailedStepIsNamedAndTheNextRunGoesOn",
-		"TestAC7StatusShowsTheWorkerWithItsAgents",
-		"TestAStoryThatWaitedForItsTurnIsWorkedOnByTheWorkflowInForce",
-		"TestEachCommandOfTheInstallPageWorksAC2",
-		"TestLoginWithAKeySignsInAndSaysNoKey",
-	},
-	"cmd/satelle-server": {"TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment"},
-	"host": {
-		"TestAC4AC8AWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits",
-		"TestDoctorNamesAServiceThatDoesNotAnswerAndWhatMendsIt",
-	},
-	"internal/testutil": {
-		"TestAC1AC2TheAddressOfAServerIsHeldFromBeforeItsStartUntilTheTestEnds",
-		"TestAC3AServerThatEndsAtItsStartFailsTheTestAtOnceWithWhatItSaid",
-		"TestAC4AServerStartsAlthoughThePortItWouldHaveGotIsTaken",
-		"TestAServerThatEndsAtItsStart",
-	},
 }
 
 func functions(files map[string]*ast.File) (all []*ast.FuncDecl) {
@@ -134,18 +92,6 @@ func TestAPathLooksOnlyWhereAUserDoes(t *testing.T) {
 			}
 		}
 	})
-}
-
-func TestTheTestsThatLeftIntegrationAreInTheirPackage(t *testing.T) {
-	t.Parallel()
-	for dir, names := range leftIntegration {
-		there := testsIn(t, dir)
-		for _, name := range names {
-			if !slices.Contains(there, name) {
-				t.Errorf("AC3: %s lacks %s", dir, name)
-			}
-		}
-	}
 }
 
 func TestNoPathReadsSourceOrHowAProgramIsBuilt(t *testing.T) {

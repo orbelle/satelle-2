@@ -18,11 +18,16 @@ func (m *machine) raises(n int) (ids []string) {
 func (w *world) shared(r release, config string, how ...string) (prime, other *machine) {
 	w.t.Helper()
 	w.serveThePages()
-	prime = w.machine("one", r)
-	prime.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", config)})
-	prime.works(how...)
-	w.await("the first machine is prime", func() bool { return prime.status().prime() })
-	return prime, w.joins("two", r)
+	return w.leads(r, config, how...), w.joins("two", r)
+}
+
+func (w *world) leads(r release, config string, how ...string) *machine {
+	w.t.Helper()
+	m := w.machine("one", r)
+	m.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", config)})
+	m.works(how...)
+	w.await("the first machine is prime", func() bool { return m.status().prime() })
+	return m
 }
 
 func (w *world) joins(name string, r release) *machine {

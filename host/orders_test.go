@@ -88,7 +88,7 @@ func byScripts(events []ledger.Event) (found []ledger.Event) {
 	return found
 }
 
-func TestAC1AScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
+func TestAScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
 	t.Parallel()
 	_, a, b := standing(t)
 	one, two := noted(t, "one"), noted(t, "two")
@@ -106,7 +106,7 @@ func TestAC1AScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
 	}
 }
 
-func TestAC2OnlyThePrimeWritesWhatAScriptElsewhereAsks(t *testing.T) {
+func TestOnlyThePrimeWritesWhatAScriptElsewhereAsks(t *testing.T) {
 	t.Parallel()
 	s, a, b := standing(t)
 	id, err := b.runNew("sto_caller", noted(t, "one"))
@@ -129,7 +129,7 @@ func TestAC2OnlyThePrimeWritesWhatAScriptElsewhereAsks(t *testing.T) {
 	}
 }
 
-func TestAC3ARefusalOfThePrimeReachesTheScriptWithItsReason(t *testing.T) {
+func TestARefusalOfThePrimeReachesTheScriptWithItsReason(t *testing.T) {
 	t.Parallel()
 	_, a, b := standing(t)
 	for _, id := range []string{"sto_asked", "sto_aside", "sto_ended"} {
@@ -181,7 +181,7 @@ func TestAC3ARefusalOfThePrimeReachesTheScriptWithItsReason(t *testing.T) {
 	must(t, err)
 }
 
-func TestAC3ThePrimeVeilsWhatAnOrderHolds(t *testing.T) {
+func TestThePrimeVeilsWhatAnOrderHolds(t *testing.T) {
 	t.Parallel()
 	const value = "the-word-of-the-order"
 	conceal(value)
@@ -210,7 +210,7 @@ func TestAC3ThePrimeVeilsWhatAnOrderHolds(t *testing.T) {
 	}
 }
 
-func TestAC4AnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
+func TestAnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 	t.Parallel()
 	_, a, b := standing(t)
 	a.raise("sto_caller")
@@ -266,7 +266,7 @@ func TestAC4AnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
 	}
 }
 
-func TestAC5AScriptWaitsForAPrimeUpToALimit(t *testing.T) {
+func TestAScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 	t.Parallel()
 	_, a, b := notes(t)
 	file := noted(t, "one")
@@ -303,7 +303,7 @@ func TestAC5AScriptWaitsForAPrimeUpToALimit(t *testing.T) {
 	}
 }
 
-func TestAC5AScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing.T) {
+func TestAScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing.T) {
 	t.Parallel()
 	_, a, b := standing(t)
 	origin := git(t, b.Root, "remote", "get-url", "origin")
@@ -327,7 +327,7 @@ func TestAC5AScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *test
 	}
 }
 
-func TestAC6ThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
+func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 	t.Parallel()
 	_, a, b := standing(t)
 	a.raise("sto_1")

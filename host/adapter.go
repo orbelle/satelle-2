@@ -25,6 +25,7 @@ type adapter struct {
 	markers  []string
 	levels   []string
 	outranks []string
+	sets     []string
 	install  string
 	signIn   string
 	trust    *trust
@@ -87,7 +88,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		return
 	}
 	if string(v.Action) != "null" {
-		a.action = v.Action
+		a.action, a.reason = v.Action, v.Reason
 	}
 	if slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict

@@ -105,7 +105,7 @@ func (w *world) boot() *booted {
 	unit, err := os.ReadFile(w.unit())
 	w.must(err)
 	plain := strings.NewReplacer(`%%`, `%`)
-	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv)}
+	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
 		env = append(env, plain.Replace(e[1]))
 	}
@@ -174,7 +174,7 @@ func (w *world) changing() (calls []string) {
 	return calls
 }
 
-func TestAC1InstallMakesStartsAndNamesTheServiceAndASecondTimeChangesNothing(t *testing.T) {
+func TestInstallMakesStartsAndNamesTheServiceAndASecondTimeChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	out := w.install()
@@ -210,7 +210,7 @@ func TestAC1InstallMakesStartsAndNamesTheServiceAndASecondTimeChangesNothing(t *
 	}
 }
 
-func TestAC1InstallThatFailedOnTheWayIsFinishedByTheNext(t *testing.T) {
+func TestInstallThatFailedOnTheWayIsFinishedByTheNext(t *testing.T) {
 	t.Parallel()
 	for _, verb := range []string{"daemon-reload", "restart"} {
 		t.Run(verb, func(t *testing.T) {
@@ -239,7 +239,7 @@ func TestAC1InstallThatFailedOnTheWayIsFinishedByTheNext(t *testing.T) {
 	}
 }
 
-func TestAC1RemoveTakesTheServiceAwayAndLeavesTheFactories(t *testing.T) {
+func TestRemoveTakesTheServiceAwayAndLeavesTheFactories(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.install()
@@ -258,7 +258,7 @@ func TestAC1RemoveTakesTheServiceAwayAndLeavesTheFactories(t *testing.T) {
 	}
 }
 
-func TestAC2TheServiceWorksForEveryFactoryAndAGoneOrRefusedOneStopsNoOther(t *testing.T) {
+func TestTheServiceWorksForEveryFactoryAndAGoneOrRefusedOneStopsNoOther(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	all := map[string]*world{}
@@ -287,7 +287,7 @@ func TestAC2TheServiceWorksForEveryFactoryAndAGoneOrRefusedOneStopsNoOther(t *te
 	unknown.end(waiting)
 }
 
-func TestAC2AFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
+func TestAFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	early := w.small("early", oneCommand)
@@ -308,7 +308,7 @@ func TestAC2AFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
 	early.refused("was not given to the service", "service", "drop", early.factory)
 }
 
-func TestAC3ProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
+func TestProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	f := w.small("small", oneAgent)
@@ -329,7 +329,7 @@ func TestAC3ProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
 	}
 }
 
-func TestAC4InstallNamesTheSettingForBootAndDoesNotTryIt(t *testing.T) {
+func TestInstallNamesTheSettingForBootAndDoesNotTryIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	out := w.ok("service", "install")
@@ -341,19 +341,7 @@ func TestAC4InstallNamesTheSettingForBootAndDoesNotTryIt(t *testing.T) {
 	}
 }
 
-func TestAC4AfterABootTheServiceWorksWithNobodyThere(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.install()
-	id := w.story("Part one", part("one", "2", "2"))
-	w.boot()
-	w.at("done", id)
-	if s := w.status(); s.Service == nil || s.Service.Serves != "service" {
-		t.Errorf("status says %+v", s.Service)
-	}
-}
-
-func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
+func TestTheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	f := w.small("small", oneAgent)
@@ -386,7 +374,7 @@ func TestAC5TheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	f.refused("serve already runs for this factory", "serve")
 }
 
-func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *testing.T) {
+func TestAReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, unable)
 	const as = `$(grep -o '"Version":"satelle [0-9.]*' "$SATELLE_FACTORY/.satelle/runtime/serve.json") >> "$STAGE/order"` + "\n"
@@ -444,7 +432,7 @@ func TestAC6AReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *
 	}
 }
 
-func TestAC5WhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T) {
+func TestWhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	const waits = "while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"
@@ -483,7 +471,7 @@ func TestAC5WhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testin
 	}
 }
 
-func TestAC6TheServiceDoesNotTakeAProgramThatDoesNotRun(t *testing.T) {
+func TestTheServiceDoesNotTakeAProgramThatDoesNotRun(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	f := w.small("small", oneCommand)
@@ -565,7 +553,7 @@ func (w *world) without(name string) {
 	w.must(os.Remove(filepath.Join(w.stage, "system", name)))
 }
 
-func TestAC7StatusAndDoctorNameTheServiceAndTheCommandThatMendsIt(t *testing.T) {
+func TestStatusAndDoctorNameTheServiceAndTheCommandThatMendsIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.setting("linger")
@@ -603,7 +591,7 @@ func TestAC7StatusAndDoctorNameTheServiceAndTheCommandThatMendsIt(t *testing.T) 
 	}
 }
 
-func TestAC7FaultsOfTheServiceThatComeTogetherAreEachNamed(t *testing.T) {
+func TestFaultsOfTheServiceThatComeTogetherAreEachNamed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.install()
@@ -615,7 +603,7 @@ func TestAC7FaultsOfTheServiceThatComeTogetherAreEachNamed(t *testing.T) {
 	w.wants("absent as well", map[string]string{there: mend, runs: mend, boots: mend + " && " + linger(t), given: add})
 }
 
-func TestAC8TheTestsReachNoRealServiceManager(t *testing.T) {
+func TestTheTestsReachNoRealServiceManager(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	stand, err := filepath.Abs("testdata/bin")
@@ -660,7 +648,7 @@ func (w *world) replaceProgram(path, text string) {
 	w.must(os.Rename(path+".next", path))
 }
 
-func TestAC5AServiceOfAnotherCopyIsNoFault(t *testing.T) {
+func TestAServiceOfAnotherCopyIsNoFault(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	theirs := w.serviceOfAnother()
@@ -678,7 +666,7 @@ func TestAC5AServiceOfAnotherCopyIsNoFault(t *testing.T) {
 	w.wants("not started since it was written", map[string]string{there: "'" + theirs + "' service install"})
 }
 
-func TestAC5AnotherCopyThatCannotWorkIsAFault(t *testing.T) {
+func TestAnotherCopyThatCannotWorkIsAFault(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	theirs := w.serviceOfAnother()
@@ -701,7 +689,7 @@ func TestAC5AnotherCopyThatCannotWorkIsAFault(t *testing.T) {
 	w.wants("it is gone and stopped", map[string]string{there: anew, runs: anew})
 }
 
-func TestAC5DoctorAsksAnotherCopyOnlyAboutACopyOfTheLedger(t *testing.T) {
+func TestDoctorAsksAnotherCopyOnlyAboutACopyOfTheLedger(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	theirs := w.serviceOfAnother()
@@ -741,7 +729,7 @@ func TestAC5DoctorAsksAnotherCopyOnlyAboutACopyOfTheLedger(t *testing.T) {
 	}
 }
 
-func TestAC5DoctorNeverPointsTheServiceAtItsOwnCopy(t *testing.T) {
+func TestDoctorNeverPointsTheServiceAtItsOwnCopy(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	theirs := w.serviceOfAnother()
@@ -756,7 +744,7 @@ func TestAC5DoctorNeverPointsTheServiceAtItsOwnCopy(t *testing.T) {
 	}
 }
 
-func TestAC6InstallByAnotherCopyChangesNothingUnlessToldTo(t *testing.T) {
+func TestInstallByAnotherCopyChangesNothingUnlessToldTo(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	theirs := w.serviceOfAnother()

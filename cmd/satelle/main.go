@@ -53,6 +53,9 @@ var usage = `satelle COMMAND
   reply ACTION done|cannot|NUMBER|none|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question
+  action pass ID REASON             for the orchestrator: let an action that was reviewed and did not pass through to
+                                    the operator
+  action withdraw ID REASON         for the orchestrator: end such an action; its step runs again with the reason
   seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
@@ -178,7 +181,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -282,30 +285,32 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"apply":        {0, -1, call.apply},
-	"story new":    {1, 3, call.storyNew},
-	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 2, call.storyList},
-	"story show":   {1, 1, call.storyShow},
-	"move":         {2, -1, call.move},
-	"hold":         {2, -1, call.hold},
-	"unhold":       {1, -1, call.unhold},
-	"order":        {1, -1, call.order},
-	"answer":       {4, -1, call.answer},
-	"ask":          {2, 2, call.ask},
-	"reply":        {2, -1, call.reply},
-	"seen":         {1, 1, call.seen},
-	"start":        {1, 1, call.start},
-	"remote start": {1, 1, call.remoteStart},
-	"remote stop":  {1, -1, call.remoteStop},
-	"remote off":   {0, -1, call.remoteOff},
-	"remote on":    {0, 0, call.remoteOn},
-	"join":         {0, 2, call.join},
-	"hand-back":    {0, 0, call.handBack},
-	"serve":        {0, 0, call.serve},
-	"status":       {0, 0, call.status},
-	"log":          {0, 1, call.log},
-	"doctor":       {0, 0, nil},
+	"apply":           {0, -1, call.apply},
+	"story new":       {1, 3, call.storyNew},
+	"story revise":    {2, 2, call.storyRevise},
+	"story ls":        {0, 2, call.storyList},
+	"story show":      {1, 1, call.storyShow},
+	"move":            {2, -1, call.move},
+	"hold":            {2, -1, call.hold},
+	"unhold":          {1, -1, call.unhold},
+	"order":           {1, -1, call.order},
+	"answer":          {4, -1, call.answer},
+	"ask":             {2, 2, call.ask},
+	"reply":           {2, -1, call.reply},
+	"seen":            {1, 1, call.seen},
+	"action pass":     {2, -1, call.actionPass},
+	"action withdraw": {2, -1, call.actionWithdraw},
+	"start":           {1, 1, call.start},
+	"remote start":    {1, 1, call.remoteStart},
+	"remote stop":     {1, -1, call.remoteStop},
+	"remote off":      {0, -1, call.remoteOff},
+	"remote on":       {0, 0, call.remoteOn},
+	"join":            {0, 2, call.join},
+	"hand-back":       {0, 0, call.handBack},
+	"serve":           {0, 0, call.serve},
+	"status":          {0, 0, call.status},
+	"log":             {0, 1, call.log},
+	"doctor":          {0, 0, nil},
 
 	installAutomode: {1, 1, call.installAutomode},
 }

@@ -443,12 +443,16 @@ func details(s host.Status, e engine.Entry) (lines []string) {
 	var runs []string
 	for _, l := range s.Runs {
 		if l.Item == e.ID && l.Gate != "" {
-			runs = append(runs, "gate "+l.Gate)
+			runs = append(runs, engine.WorkOf(l.Gate))
 		}
 	}
 	lines = append(lines, strings.Join(runs, ", "))
 	for _, l := range slices.Concat(s.Person, s.Orchestrator, s.OnHold, s.Places, s.Waits, s.Others) {
-		if l.Item == e.ID && !onlyHere(l) {
+		switch {
+		case l.Item != e.ID || onlyHere(l):
+		case l.Action != nil:
+			lines = append(append(append(lines, l.What), textOf(*l.Action)...), "satelle "+l.Do)
+		default:
 			lines = append(lines, l.What, l.Do)
 		}
 	}
@@ -550,6 +554,10 @@ func moves(h engine.Held) (lines []string) {
 }
 
 func asked(a host.Action) []string {
+	return append(textOf(a), fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))
+}
+
+func textOf(a host.Action) []string {
 	under := []string{fmt.Sprintf("action %d, %s: %s", a.ID, a.Kind, a.Title), a.Reason}
 	for i, step := range a.Steps {
 		under = append(under, fmt.Sprintf("%d. %s", i+1, step))
@@ -568,7 +576,7 @@ func asked(a host.Action) []string {
 		}
 		under = append(under, line)
 	}
-	return append(under, fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))
+	return under
 }
 
 func equipment(s host.Status) []section {
@@ -849,6 +857,8 @@ func wordsOf(e entry, known []cloud.Host) words {
 	case "replied":
 		what = append(what, fmt.Sprint(said.ID), said.Answer)
 		said.Reason = said.Note
+	case "released", "withdrawn":
+		what = append(what, fmt.Sprint(said.ID))
 	}
 	item := e.Item
 	if e.Did == "applied" {
@@ -866,6 +876,8 @@ func (w words) happened(e entry) string {
 		return w.name + " " + w.verdict
 	case "moved":
 		return "now at " + w.to
+	case "asked":
+		return fmt.Sprintf("asked for action %d", e.Sequence)
 	}
 	return w.did
 }
