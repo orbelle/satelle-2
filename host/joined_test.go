@@ -19,6 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -31,6 +32,53 @@ func (w *trial) events(n int) {
 		events = ledger.Append(events, ledger.Event{At: "2026-12-22T00:00:00Z", Actor: "ann", ActorKind: ledger.KindPerson, Operation: "noted", Evidence: "{}"})
 	}
 	must(w.t, w.store.Append(events[had:]))
+}
+
+func login(t *testing.T, b *browsertest.Browser, server, pages string) {
+	t.Helper()
+	_, err := client.Login(t.Context(), server, false, func(_ string, args ...any) {
+		for _, a := range args {
+			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
+				cloudtest.Confirm(b, pages, word, "approve")
+			}
+		}
+	})
+	must(t, err)
+}
+
+func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s := cloudtest.New(t)
+	var next http.Handler
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == cloud.HealthPath {
+			json.NewEncoder(w).Encode(cloud.Health{Name: cloud.ServerName, Database: true})
+			return
+		}
+		next.ServeHTTP(w, r)
+	}))
+	t.Cleanup(server.Close)
+	pages := s.StartServer(cloudtest.Ann, server.URL).URL
+	to, err := url.Parse(pages)
+	must(t, err)
+	next = httputil.NewSingleHostReverseProxy(to)
+	login(t, s.SignIn(pages, cloudtest.Ann), server.URL, pages)
+	w := newTrial(t)
+	w.apply()
+	_, err = w.Join(t.Context(), "")
+	must(t, err)
+	found := func() (all []Finding) {
+		d := &doctor{f: w.Factory}
+		d.joined(t.Context())
+		return d.findings
+	}
+	if got := found(); !slices.Equal(got, []Finding{{What: cloud.ServerName, Works: true}, {What: "sign-in", Works: true}}) {
+		t.Errorf("doctor finds %+v", got)
+	}
+	server.Close()
+	if got := found(); len(got) != 1 || got[0].What != cloud.ServerName || got[0].Works {
+		t.Errorf("of a server that is gone doctor finds %+v", got)
+	}
 }
 
 func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) {
@@ -53,14 +101,7 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 	t.Cleanup(hub.Close)
 	server := s.StartServer(cloudtest.Ann, hub.URL).URL
 	b := s.SignIn(server, cloudtest.Ann)
-	_, err = client.Login(t.Context(), server, false, func(_ string, args ...any) {
-		for _, a := range args {
-			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
-				cloudtest.Confirm(b, server, word, "approve")
-			}
-		}
-	})
-	must(t, err)
+	login(t, b, server, server)
 
 	w := newTrial(t)
 	must(t, w.send(t.Context()))

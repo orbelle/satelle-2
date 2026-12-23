@@ -94,6 +94,11 @@ func (p *Program) Kill() {
 	<-p.ended
 }
 
+func (p *Program) Stop() error {
+	p.Cmd.Process.Signal(syscall.SIGTERM)
+	return p.Wait()
+}
+
 func KillUnder(t Limited, dir string) {
 	t.Helper()
 	Await(t, "nothing runs under "+dir, func() bool {

@@ -770,7 +770,8 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    as not deployed yet and is not a failure. It needs `gh` and `curl`.
 
 The tag starts `.github/workflows/deploy.yml`, the one workflow. For the server
-and then the hub it runs `scripts/release/deploy.sh` in the GitHub
+and then the hub, which is still made and swapped until its app is
+retired, it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-server`,
 `satelle-2-hub`), which holds that app's `FLY_API_TOKEN`. An app without a
 token or a machine is skipped, and `live.sh` then fails. A run that failed can be run again.
@@ -806,6 +807,7 @@ these paths and no other:
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
+9. The server moves from two services to one while machines share the stories of a factory, and no work is lost or done twice.
 
 Anything smaller is a unit test, beside the code.
 
@@ -894,7 +896,7 @@ go test -tags perf -count=1 -v ./engine
 The train may use `make check` as is.
 
 The 15 minute timeout leaves room for a busy machine. The integration package
-takes about a minute on a 16-thread machine. It is the eight
+takes about a minute on a 16-thread machine. It is the nine
 [paths of a user](#the-paths-of-a-user). They all run in parallel
 (`t.Parallel()`), and at most two of them start containers. They start, watch
 and end programs through `testutil.Start`, which fails the test at once when a

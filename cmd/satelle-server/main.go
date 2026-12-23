@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
@@ -22,6 +23,7 @@ var (
 )
 
 const (
+	hubSetting  = "SATELLE_SERVER_HUB_URL"
 	hubLogin    = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword = "SATELLE_SERVER_HUB_PASSWORD"
 	keptSetting = "SATELLE_SERVER_KEPT_MB"
@@ -29,12 +31,11 @@ const (
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
 
-The server is for people: it signs them in and shows them their factories.
+The server is for people and machines: it signs both in, shows people their factories, and takes the ledgers of the factories that have joined.
 It listens on a loopback address, or with --behind-proxy on a private one behind a TLS proxy.
 HOST may be the word private: each private address of this machine.
 
   SATELLE_SERVER_BASE_URL            the address that people open
-  SATELLE_SERVER_HUB_URL             the address of the hub, which machines are told
   SATELLE_SERVER_DATABASE_URL        the Postgres database, as a login that may make the schema cloud in it, which the server does when it starts
   SATELLE_SERVER_OIDC_ISSUER         the sign-in service
   SATELLE_SERVER_OIDC_CLIENT_ID      this server's name there
@@ -42,6 +43,10 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OIDC_NAMESPACE      the name that accounts of that sign-in service are kept under
   SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
+
+This one is only needed while satelle-hub still runs beside the server:
+
+  SATELLE_SERVER_HUB_URL             the address of that hub, which machines are told; when it is not set they are told SATELLE_SERVER_BASE_URL
 
 Both or neither of these:
 
@@ -67,7 +72,6 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		into *string
 	}{
 		{"BASE_URL", service.Origin, &c.Base},
-		{"HUB_URL", service.Origin, &c.Hub},
 		{"OIDC_ISSUER", service.Setting, &issuer},
 		{"OIDC_CLIENT_ID", service.Setting, &client},
 		{"OIDC_CLIENT_SECRET", service.Setting, &secret},
@@ -78,6 +82,12 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	} {
 		var err error
 		if *setting.into, err = setting.read("SATELLE_SERVER_" + setting.name); err != nil {
+			return none, err
+		}
+	}
+	if os.Getenv(hubSetting) != "" {
+		var err error
+		if c.Hub, err = service.Origin(hubSetting); err != nil {
 			return none, err
 		}
 	}
@@ -107,6 +117,14 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	hosts, err := store.OpenHub(ctx, setup.Address, s.Report)
+	if err != nil {
+		held.Close()
+		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
+	}
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
-	return service.Work{Handler: web.New(c, provider, s, held), Known: held.Known, Close: held.Close}, nil
+	return service.Work{Handler: web.New(c, provider, s, held, machine.New(s, hosts)), Known: hosts.Known, Close: func() {
+		hosts.Close()
+		held.Close()
+	}}, nil
 }
