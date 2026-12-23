@@ -24,32 +24,33 @@ func TestMain(m *testing.M) {
 	for _, marker := range []string{"CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"} {
 		os.Unsetenv(marker)
 	}
-	if err := testutil.DisableGitFsync(); err != nil {
+	buildEnv = testutil.ToolchainEnv()
+	var err error
+	if shelf, err = os.MkdirTemp("", "satelle-paths-"); err != nil {
 		panic(err)
 	}
-	for k, v := range fixtureIdentity {
-		os.Setenv(k, v)
-	}
-	buildEnv = testutil.ToolchainEnv()
-	os.Exit(testutil.Main(suite{m}))
+	code := testutil.Main(suite{m})
+	os.RemoveAll(shelf)
+	os.Exit(code)
 }
 
 type suite struct{ m *testing.M }
 
 func (s suite) Run() int { return pgtest.Main(s.m) }
 
-// fixtureIdentity is the git author and committer of every fixture commit.
-var fixtureIdentity = map[string]string{"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
-	"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com"}
-
-var fixtureGitConfig = map[string]string{"GIT_CONFIG_COUNT": "3",
+var fixtureSettings = map[string]string{
+	"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",
+	"GIT_COMMITTER_NAME": "Fixture", "GIT_COMMITTER_EMAIL": "fixture@example.com",
+	"GIT_CONFIG_COUNT": "3",
 	"GIT_CONFIG_KEY_0": "core.fsync", "GIT_CONFIG_VALUE_0": "none",
 	"GIT_CONFIG_KEY_1": "maintenance.auto", "GIT_CONFIG_VALUE_1": "false",
 	"GIT_CONFIG_KEY_2": "gc.auto", "GIT_CONFIG_VALUE_2": "0"}
 
-var buildEnv []string
-
-var commandRoots sync.Map
+var (
+	buildEnv     []string
+	shelf        string
+	commandRoots sync.Map
+)
 
 func commandRoot(t *testing.T) string {
 	t.Helper()
@@ -57,30 +58,28 @@ func commandRoot(t *testing.T) string {
 		return root.(string)
 	}
 	root := testutil.TempDir(t)
-	for _, dir := range []string{"home/.config", "home/.local/state", "home/.local/share", "home/.cache", "tmp"} {
-		if err := os.MkdirAll(filepath.Join(root, "env", filepath.FromSlash(dir)), 0o700); err != nil {
-			t.Fatal(err)
-		}
-	}
 	commandRoots.Store(t, root)
 	t.Cleanup(func() { commandRoots.Delete(t) })
 	return root
 }
 
-func isolatedEnv(root string) []string {
-	home := filepath.Join(root, "env", "home")
-	tmp := filepath.Join(root, "env", "tmp")
-	return []string{
-		"PATH=" + os.Getenv("PATH"),
-		"HOME=" + home,
-		"XDG_CONFIG_HOME=" + filepath.Join(home, ".config"),
-		"XDG_STATE_HOME=" + filepath.Join(home, ".local", "state"),
-		"XDG_DATA_HOME=" + filepath.Join(home, ".local", "share"),
-		"XDG_CACHE_HOME=" + filepath.Join(home, ".cache"),
-		"TMPDIR=" + tmp,
-		"GOTMPDIR=" + tmp,
+func isolatedEnv(t *testing.T, root string) []string {
+	t.Helper()
+	home, tmp := homeIn(root), filepath.Join(root, "env", "tmp")
+	env := []string{"PATH=" + os.Getenv("PATH"), "HOME=" + home, "TMPDIR=" + tmp, "GOTMPDIR=" + tmp}
+	for name, dir := range map[string]string{"XDG_CONFIG_HOME": ".config", "XDG_STATE_HOME": ".local/state", "XDG_DATA_HOME": ".local/share", "XDG_CACHE_HOME": ".cache"} {
+		env = append(env, name+"="+filepath.Join(home, dir))
+		if err := os.MkdirAll(filepath.Join(home, dir), 0o700); err != nil {
+			t.Fatal(err)
+		}
 	}
+	if err := os.MkdirAll(tmp, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	return slices.Concat(env, reapNamed(), fixtureNamed())
 }
+
+func homeIn(root string) string { return filepath.Join(root, "env", "home") }
 
 func reapNamed() []string {
 	if v, ok := os.LookupEnv(testutil.ReapEnv); ok {
@@ -89,21 +88,16 @@ func reapNamed() []string {
 	return nil
 }
 
-func fixtureNamed() []string {
-	named := reapNamed()
-	for _, k := range slices.Sorted(maps.Keys(fixtureIdentity)) {
-		named = append(named, k+"="+fixtureIdentity[k])
-	}
-	for _, k := range slices.Sorted(maps.Keys(fixtureGitConfig)) {
-		named = append(named, k+"="+fixtureGitConfig[k])
+func fixtureNamed() (named []string) {
+	for _, k := range slices.Sorted(maps.Keys(fixtureSettings)) {
+		named = append(named, k+"="+fixtureSettings[k])
 	}
 	return named
 }
 
 func commandEnv(t *testing.T, named ...string) []string {
 	t.Helper()
-	env := append(isolatedEnv(commandRoot(t)), fixtureNamed()...)
-	return append(env, named...)
+	return append(isolatedEnv(t, commandRoot(t)), named...)
 }
 
 func fixtureCommand(t *testing.T, name string, args ...string) *exec.Cmd {
@@ -129,15 +123,19 @@ func git(t *testing.T, dir string, args ...string) string {
 	if err != nil {
 		t.Fatalf("git %v: %v %s", args, err, out)
 	}
-	return string(out)
+	return strings.TrimSpace(string(out))
 }
 
 func writeFile(t *testing.T, path, content string) {
 	t.Helper()
-	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+	if err := os.MkdirAll(filepath.Dir(path), 0o700); err != nil {
 		t.Fatal(err)
 	}
-	if err := writeLocked(path, []byte(content), 0600); err != nil {
+	perm := os.FileMode(0o600)
+	if strings.HasPrefix(content, "#!") {
+		perm = 0o700
+	}
+	if err := writeLocked(path, []byte(content), perm); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -148,29 +146,11 @@ func writeLocked(name string, data []byte, perm os.FileMode) error {
 	return os.WriteFile(name, data, perm)
 }
 
-func mustRead(t *testing.T, path string) string {
-	t.Helper()
-	b, err := os.ReadFile(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return string(b)
-}
-
 func repoRoot(t *testing.T) string {
 	t.Helper()
-	dir, err := os.Getwd()
+	root, err := filepath.Abs("..")
 	if err != nil {
 		t.Fatal(err)
 	}
-	for {
-		if _, err := os.Stat(filepath.Join(dir, "go.mod")); err == nil {
-			return dir
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			t.Fatal("could not locate repo root (go.mod)")
-		}
-		dir = parent
-	}
+	return root
 }
