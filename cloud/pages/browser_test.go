@@ -38,6 +38,12 @@ func (w *world) chromium(path string) (*browsertest.Chromium, *atomic.Int64) {
 	return c, asked
 }
 
+func hide(c *browsertest.Chromium) {
+	const hidden = `Object.defineProperty(document, 'hidden', {configurable: true, get: () => true}); document.dispatchEvent(new Event('visibilitychange'))`
+	c.Before(hidden)
+	c.Run(hidden, nil)
+}
+
 func gallery(t *testing.T) *world {
 	t.Helper()
 	w := filled(t)
@@ -435,8 +441,7 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 	name := "The scriptorium of the northern abbey and all of its many daughter houses"
 	w.source.factories[0].Name = name
 	c, asked := w.chromium(listed)
-	c.Click("#refresh label")
-	c.Wait("!document.querySelector('#refresh input').checked")
+	hide(c)
 	const boxes = `(() => {
 		const box = s => document.querySelector(s).getBoundingClientRect(), panel = box('.account-panel'), button = box('.account'), inner = document.querySelector('.site-header-inner');
 		const main = document.querySelector('main').getBoundingClientRect(), name = document.querySelector('.factory');

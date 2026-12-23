@@ -71,7 +71,6 @@ const stilled = `(() => {
 	const root = document.documentElement;
 	root.setAttribute('data-theme', '%s');
 	root.style.setProperty('--mono', '"Space Grotesk"');
-	document.querySelector('#refresh input').checked = true;
 	for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
 	for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
 	const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
@@ -115,7 +114,7 @@ func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)
-	c.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
+	hide(c)
 	for name, path := range map[string]string{"now": home, "waiting": home + "start/idea"} {
 		for _, width := range []int{1440, 400} {
 			for _, scheme := range []string{"light", "dark"} {

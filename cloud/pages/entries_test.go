@@ -42,7 +42,7 @@ func (w *world) chosen(c *browsertest.Chromium, base, path, scheme string, width
 
 func originOf(c *browsertest.Chromium) (base string) {
 	c.Run("location.origin", &base)
-	c.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
+	hide(c)
 	return base
 }
 

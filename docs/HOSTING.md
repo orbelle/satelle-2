@@ -37,13 +37,14 @@ on GitHub.
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
   proxy that limits the requests at once must let in clearly more than 72.
-- An open page of a factory asks `GET /f/{factory}/changes` every 10 seconds
+- A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
   factory open, it looks once every 5 seconds at the number of the last event and
   at the machines, however many pages are open, and stops a minute after the last
   one. An asking costs the database the check of the sign-in only. The metrics
-  count these looks as the route `look`. A hidden tab asks nothing, and while the
+  count these looks as the route `look`. A hidden tab asks nothing, and neither
+  does a page that saw no mouse, key, click, scroll or touch for a minute. While the
   server does not answer the pauses grow to 5 minutes.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
