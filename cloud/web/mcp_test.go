@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
@@ -22,8 +23,10 @@ import (
 	"github.com/modelcontextprotocol/go-sdk/oauthex"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -719,5 +722,48 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 	}
 	if count("overview", "answered") < 50 || count("other", "refused") != 1 || strings.Contains(l.metrics(), "no such tool") {
 		t.Errorf("AC8: the report holds\n%s", l.metrics())
+	}
+}
+
+func TestAC2TheOverviewToolTakesThePagesOfTheNewLists(t *testing.T) {
+	t.Parallel()
+	s, server, _, f := staged(t)
+	set, err := engine.Load("../pages/testdata/factory")
+	if err != nil {
+		t.Fatal(err)
+	}
+	set.Workflows["essay"].Steps["limbo"] = engine.Step{Park: true, For: engine.ForOrchestrator}
+	essay := set.Workflows["essay"]
+	essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "limbo"})
+	set.Workflows["essay"] = essay
+	if _, err := f.book.Apply(set, patron); err != nil {
+		t.Fatal(err)
+	}
+	keeper := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
+	for i := range 7 {
+		later, aside := fmt.Sprintf("sto_a%d", i), fmt.Sprintf("sto_b%d", i)
+		f.story(later, "Later")
+		f.story(aside, "Aside")
+		if err := cmp.Or(f.book.Pause(later, "", time.Time{}, "no paper", keeper), f.book.Move(aside, "limbo", "", "no ink", patron)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.send()
+	s.Issuer.SignIn(annIdentity)
+	session := connected(t, s, server, browsertest.New(t, nil))
+	tools, err := session.ListTools(t.Context(), nil)
+	if err != nil || !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool {
+		return tool.Name == "overview" && strings.Contains(tool.Description, "what waits for the orchestrator, what is on hold")
+	}) {
+		t.Errorf("AC2: the tool does not name the lists: %v", err)
+	}
+	text, fault := called(t, session, "overview", map[string]any{"factory": "north", "for_the_orchestrator_page": 2, "on_hold_page": 2})
+	var got struct{ Data pages.OverviewAnswer }
+	if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
+		t.Fatalf("AC2: %v %s", err, text)
+	}
+	o := got.Data
+	if o.Person.Total != 0 || o.Orchestrator.Total != 7 || o.Orchestrator.Number != 2 || len(o.Orchestrator.Items) != 2 || o.OnHold.Total != 7 || o.OnHold.Number != 2 || len(o.OnHold.Items) != 2 {
+		t.Errorf("AC2: %s", text)
 	}
 }

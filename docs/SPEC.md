@@ -85,7 +85,7 @@ The web is where a person sees and runs a factory, across all its machines. It n
 
 - Most acts are done there: raise a story; move it by any route its workflow gives a person, such as stop, resume or cancel; answer a decision; start or pause a release; stop a machine taking work; invite a person; propose a change to the substrate. Setting up a machine is not done there: it is done at that machine, or from another one with satelle worker.
 - Each act is a record in the ledger, made as the person signed in. A machine then carries it out. The web never runs work itself.
-- Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. The held stories are a list of their own there, with who raised each and how, and what its gates said. When there is none, it says so.
+- Needs You is a place of its own, with its count shown everywhere: each decision only a person can make, with what is asked, why, and the choices. The held stories are a list of their own there, with who raised each and how, and what its gates said. What waits for the orchestrator and what is on hold are lists of their own there, and are not in that count. When there is none, it says so.
 - Overview is the factory at a glance: running or stopped and why; the load in each group of steps, as a bar; each release queue and what it carries; and each machine with its load, its running stories and its agents.
 - Stories can be filtered by words, status, category and any tag, and a filter can be shared as a link. A story shows its behaviour and criteria, its progress, every gate with who judged it and why, and its ledger.
 - The ledger is the record, and the story's page is built from it alone. An agent's session may be kept and linked to its record; nothing depends on it.
@@ -129,6 +129,8 @@ Merging, landing, releasing, deploying and risk rules are commands and gates the
 
 Stopping, resuming and cancelling a story are routes like any other. Whether a workflow has them, who may take them, which gates they pass and how many failures lead to one is the operator's design. The kernel has no such step, gate or number of its own.
 
+A hold is not a route: the orchestrator or a person of the factory puts a story on hold at the step where it is, and it goes on there. A hold can end by itself, when a story ends or at a time. A parked step can say for whom its items wait: a person, the orchestrator, or nobody.
+
 A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
 
 The two workflows below are the ones this factory runs. They are an example, not part of the kernel.
@@ -152,7 +154,7 @@ The two workflows below are the ones this factory runs. They are an example, not
 - A rule, and the condition on a step, a route or a gate, can also name the repository of the story, so each child repository can have its own workflow. A story can be given another repository until it leaves the step at which its workflow lets it wait, and then takes the workflow that fits.
 - Tags also group stories, such as epic:NAME, and order them. The factory names the tag that makes one story wait for another, and the steps that end the wait.
 - A workflow can name the step at which its stories wait for a place and for each other. Without it that is the first step. Before that step a story is held: it takes no place there, and goes on when the workflow's own gates and routes let it. A story can be revised until it leaves that step, and a change after it was let in sends it back to the first step.
-- The factory can limit how many stories wait at that step, by the rate at which it finishes them. Above the limit no story comes in, unless the factory names its category or tag: a new one is refused, and a held one stays where it is, with the reason. A story that is there is never refused by it.
+- The factory can limit how many stories wait at that step, by the rate at which it finishes them. Above the limit no story comes in, unless the factory names its category or tag: a new one is refused, and a held one stays where it is, with the reason. A story that is there is never refused by it. A story on hold is not counted, and how many are on hold is shown beside the limit.
 - The factory gives each step a display group and the load it treats as normal, busy or over. The factory page shows its flow from these.
 
 ## Tests

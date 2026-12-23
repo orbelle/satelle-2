@@ -136,7 +136,8 @@ and `waiting` are each written once.
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
 | `steps.NAME.end` | An item that comes here has ended. |
-| `steps.NAME.park` | An item that comes here is set aside, until it is moved. |
+| `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it, and only `person` is counted as needing a person. Without it they are listed under a person. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -226,6 +227,10 @@ finished in `window`, times `last` divided by `window`, rounded down and held be
 wait, no story comes in: `satelle story new` is refused and says when to try again, or, with `waits`, the story stays
 at the step before with that reason. Nothing else is refused by the limit: a story that is there can be stopped,
 resumed, revised and sent back.
+
+A story on hold is not counted, whether `satelle hold` put it there or it is at a parked step with `for = "hold"`. How
+many are on hold is shown beside the limit. A story that goes on at the step where stories wait is not refused, so more
+than the limit can then wait there. See [Put a story on hold](RUN.md#put-a-story-on-hold).
 
 ### Another repository for a story
 

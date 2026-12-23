@@ -120,3 +120,19 @@ func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
 		}
 	}
 }
+
+func TestAC7TheDocumentsDescribeAHoldAndWhomAParkedStepIsFor(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SUBSTRATE.md": {"\n| `steps.NAME.for` |", "\nA story on hold is not counted", "shown beside the limit"},
+		"RUN.md":       {"\n## Put a story on hold\n", "\nsatelle hold sto_1 --after ", "\nsatelle hold sto_1 --until ", "\nsatelle unhold ", "Update every machine", "is for the orchestrator, is on hold"},
+		"SPEC.md":      {"\nA hold is not a route:", "are not in that count", "how many are on hold is shown beside the limit"},
+	} {
+		text := mustRead(t, filepath.Join(repoRoot(t), "docs", name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("AC7: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}

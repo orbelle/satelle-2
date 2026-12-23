@@ -105,6 +105,12 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.End && s.Park || idle && (doers+count(s.Queue, s.Pass, s.Fail)+len(s.Gates)+len(s.Needs) != 0 || s.Hold != nil) {
 		c.faults.add("%s: it is an end or parked, so the rest of what it asks for would never run", at)
 	}
+	if !slices.Contains([]string{"", ForPerson, ForOrchestrator, ForHold}, s.For) {
+		c.faults.add("%s: for is %q, not person, orchestrator or hold", at, s.For)
+	}
+	if s.For != "" && !s.Park {
+		c.faults.add("%s: it has for, and only a parked step says for whom its items wait", at)
+	}
 	if !reflect.DeepEqual(s.When, When{}) && s.Pass == "" {
 		c.faults.add("%s: when can skip it, and it has no pass to skip to", at)
 	}

@@ -349,7 +349,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
 			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
-		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined}[a.Kind]
+		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {
@@ -488,6 +488,9 @@ func (it *Item) Left() error {
 
 func (v view) take(to, step, reason string, by Actor) (entry, error) {
 	it, id := v.it, v.it.ID
+	if err := v.resting(); err != nil {
+		return entry{}, err
+	}
 	if it.Request != nil {
 		return entry{}, refuse("a move of %s to %s is already being judged", id, it.Request.To)
 	}
@@ -554,6 +557,9 @@ func (v view) admit(e entry, err error) (entry, error) {
 
 func (b *Book) Adopt(id, step, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
+		if err := v.resting(); err != nil {
+			return entry{}, err
+		}
 		if v.step.Park {
 			return entry{}, refuse("%s is set aside at %s, and leaves it only by a route", id, v.it.Step)
 		}
@@ -576,6 +582,56 @@ func (b *Book) Adopt(id, step, reason string, by Actor) error {
 		a.To = to
 		a.Onto = onto
 		return v.admit(entry{OpAdopted, id, v.it.Step, a}, nil)
+	})
+}
+
+func (v view) resting() error {
+	if v.it.Paused != nil {
+		return refuse("%s is on hold: take it off first", v.it.ID)
+	}
+	return nil
+}
+
+func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		other := v.state.Items[after]
+		switch {
+		case !by.is(Orchestrator):
+			return entry{}, refuse("a story is put on hold by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		case reason == "":
+			return entry{}, refuse("a hold needs a reason")
+		case v.it.Queue != "":
+			return entry{}, refuse("%s is a task, and only a story is put on hold", id)
+		case v.it.Paused != nil:
+			return entry{}, refuse("%s is already on hold", id)
+		case after != "" && !until.IsZero():
+			return entry{}, refuse("a hold waits for a story or for a time, not for both")
+		case after == id:
+			return entry{}, refuse("%s cannot wait for itself", id)
+		case after != "" && other == nil:
+			return entry{}, refuse("there is no item %s to wait for", after)
+		case other != nil && other.Ended:
+			return entry{}, refuse("%s has already ended at %s", after, other.Step)
+		case !until.IsZero() && !until.After(v.now):
+			return entry{}, refuse("%s has already passed", until.UTC().Format(time.RFC3339))
+		}
+		a := v.base("", reason)
+		a.After, a.Until, a.By = after, until.UTC(), by.Name
+		return entry{OpPaused, id, v.it.Step, a}, nil
+	})
+}
+
+func (b *Book) Unpause(id, reason string, by Actor) error {
+	return b.on(id, by, func(v view) (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("a hold is taken off by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		if v.it.Paused == nil {
+			return entry{}, refuse("%s is not on hold", id)
+		}
+		a := v.base("", reason)
+		a.By = by.Name
+		return entry{OpUnpaused, id, v.it.Step, a}, nil
 	})
 }
 
