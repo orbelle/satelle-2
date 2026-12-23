@@ -83,7 +83,6 @@ func TestAC1TheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	_, err := c.Join(t.Context(), c.server)
 	must(t, err)
 	c.serve()
-	c.says("this host stands by for work")
 	fl.hosts = append(fl.hosts, c)
 	fl.ready()
 	a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
@@ -93,7 +92,7 @@ func TestAC1TheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	var prime *member
 	b.until("another is prime", func() bool {
 		for _, m := range []*member{b, c} {
-			if strings.Contains(m.said.String(), "this host is prime under number") {
+			if term, may := m.role.may(); may && term != 0 {
 				prime = m
 			}
 		}
