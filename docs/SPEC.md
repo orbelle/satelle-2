@@ -132,7 +132,7 @@ Stopping, resuming and cancelling a story are routes like any other. Whether a w
 
 A hold is not a route: the orchestrator or a person of the factory puts a story on hold at the step where it is, and it goes on there. A hold can end by itself, when a story ends or at a time. A parked step can say for whom its items wait: a person, the orchestrator, or nobody.
 
-A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. A story that was not stopped finishes under the workflow it is on.
+A workflow can change while stories run. When a story cannot finish because the process is at fault, the story is stopped, the workflow is fixed by a story of its own and applied, and the story is resumed under it. An item takes the workflow in force when its first work begins. From then on, one that was not stopped finishes under the workflow it is on. When the workflow in force no longer has the step it is at, it stays on its own, and the status says so.
 
 The orchestrator or a person can start one story on a commit that is not applied. It is a trial: it stays on that commit, ends where the applied factory says, uses only the secrets that allows, enters no queue, and changes nothing for other stories.
 

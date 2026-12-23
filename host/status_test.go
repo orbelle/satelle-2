@@ -1,6 +1,7 @@
 package host
 
 import (
+	"maps"
 	"os"
 	"path/filepath"
 	"slices"
@@ -154,5 +155,48 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	must(t, held.Close())
 	if m := look().Machine; m != nil {
 		t.Errorf("serve is stopped, and status shows %+v", m)
+	}
+}
+
+func TestStatusSaysThatTheAppliedWorkflowsLackTheStepOfAStory(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	flows := filepath.Join(w.Root, folder, "workflows")
+	must(t, os.RemoveAll(flows))
+	flow := func(name, first, aside string) {
+		write(t, filepath.Join(flows, name+".toml"), "name = \""+name+"\"\nstart = \""+first+"\"\n[steps."+first+"]\ncommand = \"small\"\npass = \"last\"\n[steps."+aside+"]\npark = true\n[steps.last]\nend = true\n"+
+			"[[route]]\nfrom = [\""+first+"\"]\nto = \""+aside+"\"\n[[route]]\nfrom = [\""+aside+"\"]\nto = \"@prior\"\n")
+	}
+	flow("changed", "first", "aside")
+	flow("kept", "first", "aside")
+	write(t, filepath.Join(flows, "rules.toml"), "[workflows]\ndefault = \"changed\"\n")
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Two workflows")
+	w.allows("first", "")
+	source, err := w.source()
+	must(t, err)
+	for id, workflow := range map[string]string{"sto_gone": "changed", "sto_parked": "changed", "sto_there": "kept"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+	}
+	must(t, w.Book.Move("sto_parked", "aside", "", "stop", ann))
+	beside := w.beside(func() {})
+	tried := w.tried(beside)
+	flow("changed", "begin", "shelf")
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Rename the steps")
+	w.apply()
+	s, err := w.Status(t.Context())
+	must(t, err)
+	got := map[string]string{}
+	for _, l := range s.Others {
+		got[l.Item] = l.What
+	}
+	want := map[string]string{
+		"sto_gone":   "on commit " + source[:12] + ": the applied workflows have no step first of changed to work at",
+		"sto_parked": "on commit " + source[:12],
+		"sto_there":  "on commit " + source[:12],
+		tried:        "trial of commit " + beside[:12],
+	}
+	if !maps.Equal(got, want) {
+		t.Errorf("status says\n%v\nand not\n%v", got, want)
 	}
 }

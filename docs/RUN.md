@@ -79,7 +79,8 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
   after the trial.
 - `satelle status` and the pages mark each story that is on another commit than
-  the applied one.
+  the applied one. `satelle status` also says when the applied workflows no longer
+  have the step that a story is at, so that it stays on its own commit.
 - Set the table `trial` only when every machine and the server run a release
   that knows it. A program from before cannot read the applied commit then, and
   cannot follow a ledger that holds a trial.

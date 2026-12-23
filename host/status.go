@@ -179,7 +179,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				asides[id] = aside
 			}
 			if commit := applied.Sets[it.Version].Source; !it.Ended && commit != source {
-				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: on(commit, it.Trial), Commit: commit, Trial: it.Trial != nil})
+				what := on(commit, it.Trial)
+				if applied.Strays(it) {
+					what += fmt.Sprintf(": the applied workflows have no step %s of %s to work at", it.Step, it.Workflow)
+				}
+				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: what, Commit: commit, Trial: it.Trial != nil})
 			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])

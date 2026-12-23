@@ -175,6 +175,7 @@ type Item struct {
 	Trial   *Trial
 
 	Place  string
+	bound  bool
 	worked time.Duration
 	crowd  time.Duration
 }
@@ -466,6 +467,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.resume(at)
 			}
 			delete(it.Waiting, k)
+			it.bound = it.bound || flow.begins(it, v)
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
 			it.Place = cmp.Or(v.Worker, it.Place)
@@ -509,7 +511,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
+			since := it.Since
 			it.enter(v.To, v.seq, at)
+			if v.By == "" {
+				it.Since = since
+			}
 			f.passes(it)
 		case OpPaused:
 			f.leave(it, at)
@@ -843,7 +849,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
-		it.Past, it.Failures = false, map[string]int{}
+		it.Past, it.bound, it.Failures = false, false, map[string]int{}
 		if it.Trial != nil {
 			it.ends("", "")
 		}

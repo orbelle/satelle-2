@@ -30,6 +30,7 @@ const (
 	KindGoOn    Kind = "go-on"
 	KindWait    Kind = "wait"
 	KindEnd     Kind = "end"
+	KindAdopt   Kind = "adopt"
 )
 
 type Action struct {
@@ -144,6 +145,19 @@ func (v view) rank() int {
 
 func (d decider) item(it *Item) []Action {
 	v := d.view(it)
+	next, onto := v.next(), v.onto()
+	if it.bound || onto == it.Version || !d.applied.set(onto).Workflows[it.Workflow].has(it.Step) ||
+		!slices.ContainsFunc(next, func(a Action) bool { return v.flow.begins(it, a) }) {
+		return next
+	}
+	a := v.base(KindAdopt, "its first work begins on the version in force")
+	a.To = it.Step
+	v.changes(&a, onto)
+	return []Action{a}
+}
+
+func (v view) next() []Action {
+	it := v.it
 	switch {
 	case v.step.End || it.Ended:
 		return nil
@@ -581,16 +595,12 @@ func (v view) resume(to, step string) (string, string, error) {
 	if !ok {
 		return "", "", refuse("the applied workflows no longer hold %s", v.it.Workflow)
 	}
-	has := func(name string) bool {
-		s, ok := flow.Steps[name]
-		return ok && !s.End && !s.Park
-	}
 	switch {
-	case has(to) && step != "" && step != to:
+	case flow.has(to) && step != "" && step != to:
 		return "", "", refuse("it goes on at %s, which the applied workflow still has", to)
-	case !has(to) && step == "":
+	case !flow.has(to) && step == "":
 		return "", "", refuse("the applied workflow has no step %s to go on at, so name the step to use", to)
-	case !has(to) && !has(step):
+	case !flow.has(to) && !flow.has(step):
 		return "", "", refuse("the applied workflow has no step %s to work at", step)
 	}
 	return cmp.Or(step, to), v.onto(), nil

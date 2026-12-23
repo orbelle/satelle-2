@@ -247,6 +247,6 @@ func (a Action) advances() bool { return a.Works() && a.Look == nil }
 
 func (f *folder) goesOn(it *Item) bool {
 	return slices.ContainsFunc(decider{f.applied, f.state, f.at}.item(it), func(a Action) bool {
-		return a.advances() || a.Kind == KindMove || a.Kind == KindSkip || a.Kind == KindExpire
+		return a.advances() || a.Kind == KindMove || a.Kind == KindAdopt || a.Kind == KindSkip || a.Kind == KindExpire
 	})
 }
