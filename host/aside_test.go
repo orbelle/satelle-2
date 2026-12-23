@@ -30,7 +30,7 @@ func (m *member) asidesOf() (found []setAside) {
 	return found
 }
 
-func TestAC3AResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
+func TestAResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.grace = noGrace
@@ -76,7 +76,7 @@ func TestAC3AResultThatWasSetAsideIsTakenAndItsStepIsNotDoneAgain(t *testing.T) 
 	b.until("its own work ends", func() bool { return b.ended("sto_2") })
 }
 
-func TestAC3AFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
+func TestAFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := outageOf(s, "")
@@ -146,7 +146,7 @@ func (w *trial) finish(id string, kind engine.Kind, revision string) {
 	must(w.t, w.Book.Finish(r, satelle))
 }
 
-func TestAC3WhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
+func TestWhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	t.Parallel()
 	old := newSmall(t)
 	write(t, old.Root+"/"+folder+"/workflows/small.toml", "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"asked\"\n[steps.asked]\ngates = [\"owner\"]\npass = \"last\"\n[steps.last]\nend = true\n")
@@ -237,7 +237,7 @@ func TestAC3WhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	}
 }
 
-func TestAC3AResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
+func TestAResultThatIsTooLongOrCannotBeWrittenIsSentByNameOnly(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -289,7 +289,7 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	return a, b
 }
 
-func TestAC3AResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *testing.T) {
+func TestAResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *testing.T) {
 	t.Parallel()
 	for name, keeps := range map[string]bool{"it is offered already": false, "its commit is still on its way": true} {
 		t.Run(name, func(t *testing.T) {
@@ -329,7 +329,7 @@ func (w *trial) newest() int {
 	return int(last)
 }
 
-func TestAC3AResultIsFoundInTheLedgerAsSoonAsItIsRecorded(t *testing.T) {
+func TestAResultIsFoundInTheLedgerAsSoonAsItIsRecorded(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -373,7 +373,7 @@ func (w *trial) request() uint64 {
 	return it.Request.Event()
 }
 
-func TestAC3AResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
+func TestAResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
 	t.Parallel()
 	for name, asked := range map[string]bool{"declined": false, "asked again": true} {
 		w := newRouted(t)
@@ -402,7 +402,7 @@ func TestAC3AResultForAMoveThatIsNotAskedAnyMoreIsNamed(t *testing.T) {
 	}
 }
 
-func TestAC3AResultKnowsTheMoveThatWasAskedWhenItWasJudged(t *testing.T) {
+func TestAResultKnowsTheMoveThatWasAskedWhenItWasJudged(t *testing.T) {
 	t.Parallel()
 	w := newRouted(t)
 	turn := w.request()

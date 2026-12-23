@@ -81,6 +81,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 			return left
 		}
 		return f.Book.Finish(asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason)), by)
+	case cloud.ActReply:
+		return f.Reply(a.For, a.Answer, a.Reason, by)
 	case cloud.ActStart:
 		_, err := f.Start(a.About, by)
 		return err

@@ -292,7 +292,7 @@ func TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt(t *testing.T) {
 	}
 }
 
-func TestAC3OnlyAPersonSaysThatItWasSeen(t *testing.T) {
+func TestOnlyAPersonSaysThatItWasSeen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.refused("event 1 is nothing that waits to be seen", "seen", "1")

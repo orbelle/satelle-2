@@ -58,7 +58,7 @@ func (w *world) agent(name string) cloud.Agent {
 	return agents[i]
 }
 
-func TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
+func TestServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"2s\"")
 	w.serve()
@@ -71,7 +71,7 @@ func TestAC1ServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
 	w.stop()
 }
 
-func TestAC1ACheckTakesNoPlaceFromAStory(t *testing.T) {
+func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
 	hold := filepath.Join(w.stage, "hold", "coder-model")
@@ -99,7 +99,7 @@ func TestAC1ACheckTakesNoPlaceFromAStory(t *testing.T) {
 	w.stop()
 }
 
-func TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
+func TestNoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
 	until := time.Now().Add(10 * time.Second).Truncate(time.Second)
@@ -118,7 +118,7 @@ func TestAC1NoCheckIsMadeWhileTheAgentIsAtItsLimit(t *testing.T) {
 	w.stop()
 }
 
-func TestAC2OnlyAChangeOfStateIsRecorded(t *testing.T) {
+func TestOnlyAChangeOfStateIsRecorded(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\ncheck = \"1s\"")
 	recorded := func(n int) {
@@ -149,7 +149,7 @@ func TestAC2OnlyAChangeOfStateIsRecorded(t *testing.T) {
 	w.stop()
 }
 
-func TestAC2NoSecretIsInTheResultOfACheck(t *testing.T) {
+func TestNoSecretIsInTheResultOfACheck(t *testing.T) {
 	t.Parallel()
 	const value = "ann-and-her-long-phrase"
 	w := newWorld(t, "agents.toml", "[agents.coder]", "[agents.coder]\nsign_in = [\"TRIAL_LOGIN\"]")
@@ -175,7 +175,7 @@ func TestAC2NoSecretIsInTheResultOfACheck(t *testing.T) {
 	}
 }
 
-func TestAC5StatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
+func TestStatusShowsAnAgentThatIsNotWorkingAndDoctorChecksAll(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.install()
@@ -224,7 +224,7 @@ func (w *world) doctor() (found map[string]host.Finding, text string) {
 	return found, text
 }
 
-func TestAC3DoctorAndStatusUseTheSameWords(t *testing.T) {
+func TestDoctorAndStatusUseTheSameWords(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.breaks("planner-model", "nobody is signed in")
@@ -252,7 +252,7 @@ func TestAC3DoctorAndStatusUseTheSameWords(t *testing.T) {
 	}
 }
 
-func TestAC4DoctorDoesNotAskAnAgentAtItsLimit(t *testing.T) {
+func TestDoctorDoesNotAskAnAgentAtItsLimit(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	until := time.Now().Add(time.Hour).Truncate(time.Second)

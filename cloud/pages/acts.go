@@ -1,9 +1,11 @@
 package pages
 
 import (
+	"cmp"
 	"context"
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -41,6 +43,7 @@ type sent struct {
 	State  string
 	Why    string
 	Item   string
+	Reply  string
 	Beyond bool
 }
 
@@ -50,6 +53,8 @@ func (s sent) Says() string {
 		return "move to " + s.To
 	case cloud.ActAnswer:
 		return "answer " + s.Answer
+	case cloud.ActReply:
+		return s.Reply
 	case cloud.ActNew:
 		return strings.TrimSpace("new story " + s.Name())
 	case cloud.ActChange:
@@ -72,9 +77,10 @@ func remoteAct(a cloud.Act) string {
 }
 
 func (f form) Says() string {
-	text := sent{Act: f.Act}.Says()
-	return strings.ToUpper(text[:1]) + text[1:]
+	return capital(sent{Act: f.Act}.Says())
 }
+
+func capital(text string) string { return strings.ToUpper(text[:1]) + text[1:] }
 
 func (s sent) Name() string {
 	if s.Story == nil {
@@ -211,7 +217,23 @@ func (p page) sent(a cloud.Act) sent {
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject
 	}
+	if a.What == cloud.ActReply {
+		p.answers(&s, e.Sequence)
+	}
 	return s
+}
+
+func (p page) answers(s *sent, settled uint64) {
+	first, at := p.kept.replied(s.About, s.For)
+	own := engine.Replied{Call: first.Call, Answer: s.Answer}
+	s.Reply = strings.TrimSuffix(fmt.Sprintf("answer action %d, %s", s.For, first.Call.Title), ", ") + ": " + own.Says()
+	if s.State != stateRefused || at == 0 || at > settled {
+		return
+	}
+	s.Why = first.By + " answered it first: " + first.Says()
+	if first.Note != "" {
+		s.Why += ", with the note: " + first.Note
+	}
 }
 
 func (p page) left(a cloud.Act) error {
@@ -262,7 +284,7 @@ func posted(r *http.Request) (cloud.Act, error) {
 		entered = 0
 	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
-		At: r.PostFormValue("at"), For: entered, Answer: r.PostFormValue("answer"), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
+		At: r.PostFormValue("at"), For: entered, Answer: cmp.Or(r.PostFormValue("answer"), r.PostFormValue("option")), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
 	if a.What == cloud.ActHold && a.Reason == "" {
 		return a, cloud.Refuse(http.StatusBadRequest, "A hold needs a reason. Go back and say why.")
 	}

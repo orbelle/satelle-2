@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
@@ -67,6 +68,8 @@ type world struct {
 	releases     string
 	remotes      string
 	server       string
+	db           cloudtest.Database
+	issuer       *oidctest.Issuer
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -101,6 +104,14 @@ func (w *world) run(cmd *exec.Cmd) *testutil.Program {
 func (w *world) kill(p *testutil.Program) {
 	w.runs = slices.DeleteFunc(w.runs, func(r *testutil.Program) bool { return r == p })
 	p.Kill()
+}
+
+func (w *world) stop(p *testutil.Program) {
+	w.t.Helper()
+	w.runs = slices.DeleteFunc(w.runs, func(r *testutil.Program) bool { return r == p })
+	if err := p.Stop(); err != nil {
+		w.t.Fatalf("%v was asked to stop: %v\n%s", p.Cmd.Args, err, p.Said())
+	}
 }
 
 func (w *world) await(what string, done func() bool) {
@@ -153,22 +164,35 @@ func (s *service) kill() {
 	s.w.kill(s.program)
 }
 
+const tellsTheHub = "SATELLE_SERVER_HUB_URL="
+
+func (w *world) pages(hub *service) *service {
+	w.t.Helper()
+	s := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-server"}
+	s.env = []string{"SATELLE_SERVER_BASE_URL=" + s.URL, tellsTheHub + hub.URL,
+		"SATELLE_SERVER_DATABASE_URL=" + w.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + w.issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
+		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
+		"SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_LOGIN=" + w.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
+	return s
+}
+
+func (w *world) signsInAt(s *service) {
+	w.t.Helper()
+	w.server, w.browser = s.URL, browsertest.New(w.t, nil)
+	cloudtest.SignIn(w.browser, w.issuer, w.server, cloudtest.Ann, "/")
+}
+
 func (w *world) serveThePages() {
 	w.t.Helper()
-	db, issuer := cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
-	server := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-server"}
+	w.db, w.issuer = cloudtest.Empty(w.t), oidctest.New(w.t, "satelle", "provider-secret-1")
 	hub := &service{Address: testutil.Hold(w.t), w: w, name: "satelle-hub"}
-	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + db.Hub}
-	server.env = []string{"SATELLE_SERVER_BASE_URL=" + server.URL, "SATELLE_SERVER_HUB_URL=" + hub.URL,
-		"SATELLE_SERVER_DATABASE_URL=" + db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
-		"SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_LOGIN=" + db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
-	w.services, w.server = []*service{server, hub}, server.URL
+	hub.env = []string{"SATELLE_HUB_BASE_URL=" + hub.URL, "SATELLE_HUB_DATABASE_URL=" + w.db.Hub}
+	server := w.pages(hub)
+	w.services = []*service{server, hub}
 	for _, s := range w.services {
 		s.start()
 	}
-	w.browser = browsertest.New(w.t, nil)
-	cloudtest.SignIn(w.browser, issuer, w.server, cloudtest.Ann, "/")
+	w.signsInAt(server)
 }
 
 func (w *world) confirmed(cmd *exec.Cmd) {
@@ -293,6 +317,7 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
+		Until  *time.Time
 		Hosts  []struct {
 			ID          int
 			Version     string
@@ -475,7 +500,7 @@ func (m *machine) boot() {
 		t.Fatalf("the unit starts nothing:\n%s", unit)
 	}
 	cmd := fixtureCommand(t, starts[1], "service", "run")
-	cmd.Dir, cmd.Env = m.home, append(reapNamed(), "HOME="+m.home, "STAGE="+m.stage, "PATH=/usr/bin:/bin")
+	cmd.Dir, cmd.Env = m.home, append(handedOn(), "HOME="+m.home, "STAGE="+m.stage, "PATH=/usr/bin:/bin")
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
 		cmd.Env = append(cmd.Env, e[1])
 	}

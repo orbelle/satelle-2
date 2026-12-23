@@ -44,7 +44,7 @@ func (m *member) brings(id string, tags ...string) {
 	must(m.t, m.Book.Create(id, engine.Created{Title: "title of " + id, Repository: "child", Tags: tags}, ann))
 }
 
-func TestAC1AScriptAndAReviewReadTheFacts(t *testing.T) {
+func TestAScriptAndAReviewReadTheFacts(t *testing.T) {
 	script := "#!/bin/sh\necho \"$SATELLE_READY/$SATELLE_DEPENDENT/$SATELLE_HOLDS_BACK\"\necho above > \"$SATELLE_ANSWER\"\n"
 	idle := strings.Replace(yard, "agent = \"coder\"\nskill = \"do\"\n", "person = \"ann\"\n", 1)
 	m := alone(t, agentWork("workflows/small.toml", idle+"command = \"space\"\n", "scripts/space", script))
@@ -124,33 +124,29 @@ func onlyWork(gate bool) string {
 	return strings.Replace(strings.Replace(flow, "pass = \"read\"", "pass = \"last\"", 1), "[steps.read]\ngates = [\"reader\"]\npass = \"last\"\n", "", 1)
 }
 
-func TestAC2ASessionOfAnAgentGoesToWhatHoldsTheMostBack(t *testing.T) {
-	for name, gate := range map[string]bool{"a step": false, "a gate": true} {
-		got := ordered(t, onlyWork(gate), func(m *member) {
-			m.brings("sto_free")
-			m.brings("sto_root")
-			m.brings("sto_mid", "after:sto_root")
-		})
-		if len(got) != 3 || got[0] != "sto_root" {
-			t.Errorf("%s: the sessions went to %v", name, got)
+func TestASessionOfAnAgentGoesToTheUrgentStoryAndThenToWhatHoldsTheMostBack(t *testing.T) {
+	for _, c := range []struct {
+		name   string
+		brings [][]string
+		first  []string
+	}{
+		{"what holds the most back", [][]string{{"sto_free"}, {"sto_root"}, {"sto_mid", "after:sto_root"}}, []string{"sto_root"}},
+		{"an urgent story", [][]string{{"sto_root"}, {"sto_mid", "after:sto_root"}, {"sto_hot", "now"}}, []string{"sto_hot", "sto_root", "sto_mid"}},
+	} {
+		for name, gate := range map[string]bool{"a step": false, "a gate": true} {
+			got := ordered(t, onlyWork(gate), func(m *member) {
+				for _, story := range c.brings {
+					m.brings(story[0], story[1:]...)
+				}
+			})
+			if len(got) != 3 || !slices.Equal(got[:len(c.first)], c.first) {
+				t.Errorf("%s, %s: the sessions went to %v", c.name, name, got)
+			}
 		}
 	}
 }
 
-func TestAC10AnUrgentStoryTakesTheNextSession(t *testing.T) {
-	for name, gate := range map[string]bool{"a step": false, "a gate": true} {
-		got := ordered(t, onlyWork(gate), func(m *member) {
-			m.brings("sto_root")
-			m.brings("sto_mid", "after:sto_root")
-			m.brings("sto_hot", "now")
-		})
-		if !slices.Equal(got, []string{"sto_hot", "sto_root", "sto_mid"}) {
-			t.Errorf("%s: the sessions went to %v", name, got)
-		}
-	}
-}
-
-func TestAC10AnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
+func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": strings.Replace(twoSteps, "command = \"hold\"", "command = \"small\"\ngates = [\"seen\"]", 1),
@@ -211,7 +207,7 @@ func (w *trial) moveOn(id string) {
 	}
 }
 
-func TestAC7AnAnswerFromAnOutageCountsOnlyOnTheSameFacts(t *testing.T) {
+func TestAnAnswerFromAnOutageCountsOnlyOnTheSameFacts(t *testing.T) {
 	t.Parallel()
 	for name, differs := range map[string]bool{"the same": false, "others": true} {
 		w := newSmall(t)

@@ -65,7 +65,7 @@ func missingOf(out string) (lines []string) {
 	return lines
 }
 
-func TestAC1InitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
+func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	first := w.git(source, "rev-parse", "HEAD")
@@ -124,7 +124,7 @@ func TestAC1InitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 	w.holdsOnly(1)
 }
 
-func TestAC2WhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
+func TestWhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	w.write(w.path(".gitignore"), "/runtime/\n/local\n")
@@ -167,7 +167,7 @@ func TestAC2WhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
 	}
 }
 
-func TestAC2ALinkOfTheSourceIsReplacedAndNotFollowed(t *testing.T) {
+func TestALinkOfTheSourceIsReplacedAndNotFollowed(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	w.write(w.path("scripts/ignore"), "#!/bin/sh\n")
@@ -192,7 +192,7 @@ func TestAC2ALinkOfTheSourceIsReplacedAndNotFollowed(t *testing.T) {
 	}
 }
 
-func TestAC3TheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
+func TestTheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 	t.Parallel()
 	w, source, bare := newSource(t)
 	commit := w.git(source, "rev-parse", "HEAD")
@@ -219,7 +219,7 @@ func TestAC3TheNewFactoryNamesItsSourceAndRevision(t *testing.T) {
 	w.holdsOnly(1)
 }
 
-func TestAC4InitRunsNothingOfTheSource(t *testing.T) {
+func TestInitRunsNothingOfTheSource(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	mark := filepath.Join(w.stage, "ran")
@@ -252,7 +252,7 @@ func TestAC4InitRunsNothingOfTheSource(t *testing.T) {
 	}
 }
 
-func TestAC5AnExistingFolderIsNeverOverwritten(t *testing.T) {
+func TestAnExistingFolderIsNeverOverwritten(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	for name, files := range map[string][]string{"empty": nil, "foreign": {"notes"}, "whole": {"satelle.toml", ".gitignore", "workflows/own.toml"}} {
@@ -280,7 +280,7 @@ func TestAC5AnExistingFolderIsNeverOverwritten(t *testing.T) {
 	}
 }
 
-func TestAC6TheProgramNamesNoFactoryToStartFrom(t *testing.T) {
+func TestTheProgramNamesNoFactoryToStartFrom(t *testing.T) {
 	t.Parallel()
 	page, err := os.ReadFile("../../docs/RUN.md")
 	if err != nil {
@@ -308,7 +308,7 @@ func TestAC6TheProgramNamesNoFactoryToStartFrom(t *testing.T) {
 	}
 }
 
-func TestAC7AStoryEndsInAFactoryStartedFromAnother(t *testing.T) {
+func TestAStoryEndsInAFactoryStartedFromAnother(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []string{"folder", "bare"} {
 		t.Run(kind, func(t *testing.T) {
@@ -353,7 +353,7 @@ command = "vault"
 	}
 }
 
-func TestAC7AFactoryStartedFromAnotherKeepsItsHardLimit(t *testing.T) {
+func TestAFactoryStartedFromAnotherKeepsItsHardLimit(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
 	w.edit("satelle.toml", "items = 3\n", "")

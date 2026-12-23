@@ -164,7 +164,7 @@ serve) kill -9 $$ ;;
 esac
 `
 
-func TestAC7ServeKilledInTheMiddleOfTheChangeLosesNothing(t *testing.T) {
+func TestServeKilledInTheMiddleOfTheChangeLosesNothing(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, dying)
 	id := w.story("Part one", part("one", "2", "2"))
@@ -229,7 +229,7 @@ func allGone(pids []int) bool {
 	return !slices.ContainsFunc(pids, func(pid int) bool { return !gone(pid) })
 }
 
-func TestAC4ServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
+func TestServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2")+"\nbehave leave")
@@ -277,7 +277,7 @@ func TestARunThatIsToBeKilled(t *testing.T) {
 	testutil.Started(t, fmt.Sprintln(w.serving.Process.Pid, agent[1], b.cmd.Process.Pid))
 }
 
-func TestAC5AKilledRunLeavesNothingRunning(t *testing.T) {
+func TestAKilledRunLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {

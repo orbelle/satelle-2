@@ -69,3 +69,39 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Errorf("satelle log does not say what ann answered and started: %+v", log)
 	}
 }
+
+func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", map[string]string{
+		"scripts/add": "#!/bin/sh\nset -eu\nif [ -z \"${SATELLE_REPLY:-}\" ]; then\n\tcat \"$SATELLE_FACTORY/.satelle/scripts/choice.toml\" > \"$SATELLE_ACTION\"\n\texit 0\nfi\n" +
+			"echo \"answer $SATELLE_REPLY: $SATELLE_REPLY_NOTE\" > added\ngit add added\ngit commit -q -m added\n",
+		"scripts/choice.toml": "kind = \"decide\"\ntitle = \"Which ink\"\nreason = \"Both cost money\"\n[[options]]\ntitle = \"Black\"\nfollows = \"It is dear\"\n[[options]]\ntitle = \"Blue\"\nfollows = \"It fades\"\nrecommended = true\n",
+	})
+	m.works()
+	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder")
+	form := regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]+)">.*?>Choose</button>`)
+	var page *browsertest.Page
+	var action []string
+	w.await("the page asks for the decision", func() bool {
+		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		action = form.FindStringSubmatch(page.Body)
+		return action != nil
+	})
+	if said := shown(page.Body); !strings.Contains(said, "Which ink recommended: Blue") || !strings.Contains(said, "Black It is dear Blue recommended It fades") {
+		t.Errorf("the page shows the decision as:\n%s", said)
+	}
+	done := w.carriedOut(w.browser.Submit(page, action[1], url.Values{"option": {"1"}, "reason": {"it lasts"}}))
+	if !strings.Contains(shown(done.Body), "Which ink: 1: Black") {
+		t.Errorf("the page does not say what was chosen:\n%s", shown(done.Body))
+	}
+	if body := w.open("/f/trial/needs"); strings.Contains(body, "Which ink") {
+		t.Errorf("the decision is still in the list:\n%s", shown(body))
+	}
+	w.await("the page shows the story at its end", func() bool { return w.pageShows(id, "last") })
+	if said := m.ok("log", id); !regexp.MustCompile(`ann .*replied \d+ 1`).MatchString(said) || !strings.Contains(said, "it lasts") {
+		t.Errorf("satelle log does not say what was decided:\n%s", said)
+	}
+}

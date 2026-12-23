@@ -53,7 +53,7 @@ limit = "50s"
 
 [agents.coder]`
 
-func TestAC2TheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
+func TestTheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini")+"\nfallback = \"spare\"",
 		"workflows/delivery.toml", "fail = \"code\"\nhold = { rounds = 3, to = \"blocked\" }", "fail = \"code\"\nhold = { rounds = 1, to = \"blocked\" }")
@@ -98,7 +98,7 @@ func TestAC2TheWorkOfAnAgentAtItsLimitIsDoneByItsFallback(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6AStandInCountsWithItsOwnFamily(t *testing.T) {
+func TestAStandInCountsWithItsOwnFamily(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "grok")+"\nfallback = \"spare\"")
 	w.limit("coder-model", fmt.Sprint(time.Now().Add(time.Hour).Unix()))
@@ -111,7 +111,7 @@ func TestAC6AStandInCountsWithItsOwnFamily(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6AGateDoesNotUseAFallbackOfTheFamilyOfTheAuthor(t *testing.T) {
+func TestAGateDoesNotUseAFallbackOfTheFamilyOfTheAuthor(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "agents.toml", "[agents.coder]", fmt.Sprintf(spare, "claude"),
 		"agents.toml", "at_once = 2", "at_once = 2\nagain = \"1h\"\nfallback = \"spare\"")
@@ -125,7 +125,7 @@ func TestAC6AGateDoesNotUseAFallbackOfTheFamilyOfTheAuthor(t *testing.T) {
 	w.stop()
 }
 
-func TestAC7AnItemWaitsForTheFirstLimitToEndAndTakesNoPlace(t *testing.T) {
+func TestAnItemWaitsForTheFirstLimitToEndAndTakesNoPlace(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "items = 1",
 		"agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini"),
@@ -152,7 +152,7 @@ func TestAC7AnItemWaitsForTheFirstLimitToEndAndTakesNoPlace(t *testing.T) {
 	w.stop()
 }
 
-func TestAC4StatusSaysHowLongIsLeftOfTheWaitForAnAgent(t *testing.T) {
+func TestStatusSaysHowLongIsLeftOfTheWaitForAnAgent(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/delivery.toml", "skill = \"plan\"", "skill = \"plan\"\nagent_wait = \"1h\"")
 	w.limit("planner-model", "2h")

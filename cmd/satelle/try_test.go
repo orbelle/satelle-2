@@ -48,7 +48,7 @@ func (w *world) refusals() (acts []string) {
 	return acts
 }
 
-func TestAC3AnAgentAGateAndAScriptCannotNameACommitAndTheAttemptIsRecorded(t *testing.T) {
+func TestAnAgentAGateAndAScriptCannotNameACommitAndTheAttemptIsRecorded(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	commit := w.beside(func() {})
@@ -80,7 +80,7 @@ func TestAC3AnAgentAGateAndAScriptCannotNameACommitAndTheAttemptIsRecorded(t *te
 	}
 }
 
-func TestAC3AnApplyInAScriptOfATrialIsRefusedAndRecorded(t *testing.T) {
+func TestAnApplyInAScriptOfATrialIsRefusedAndRecorded(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	tries := func() {
@@ -101,7 +101,7 @@ func TestAC3AnApplyInAScriptOfATrialIsRefusedAndRecorded(t *testing.T) {
 	w.stop()
 }
 
-func TestAC3AKeyInAStoryFileOrTheSubstrateIsRefusedAndRecorded(t *testing.T) {
+func TestAKeyInAStoryFileOrTheSubstrateIsRefusedAndRecorded(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	file := filepath.Join(w.stage, "s.toml")
@@ -124,7 +124,7 @@ func TestAC3AKeyInAStoryFileOrTheSubstrateIsRefusedAndRecorded(t *testing.T) {
 	}
 }
 
-func TestAC3ATagOrCategoryThatHoldsACommitChangesNothing(t *testing.T) {
+func TestATagOrCategoryThatHoldsACommitChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	applied := w.status().Applied
@@ -140,7 +140,7 @@ func TestAC3ATagOrCategoryThatHoldsACommitChangesNothing(t *testing.T) {
 	}
 }
 
-func TestAC7AScriptReadsTheResultOfACommit(t *testing.T) {
+func TestAScriptReadsTheResultOfACommit(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	commit, other := w.beside(func() {}), ""

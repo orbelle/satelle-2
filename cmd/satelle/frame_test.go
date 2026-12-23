@@ -269,6 +269,18 @@ func TestLatestTakesTheHeightThatTheListsLeave(t *testing.T) {
 	}
 }
 
+func TestLatestNamesAnActionByItsIDAndNotByWhatItAsks(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	asked := happens(time.Minute, "sto_a", engine.OpAsked, "code", `{"Call":{"Kind":"do","Title":"Buy ink","Reason":"it costs money","By":"coder"}}`, true)
+	asked.Sequence = 412
+	s.live.Latest = []host.Event{happens(0, "sto_a", engine.OpReleased, "code", `{"ID":412,"Reason":"it needs a key"}`, true), asked}
+	_, text := shownAt(t, s, 80, 40)
+	if !strings.Contains(text, "  sto_a  released 412\n") || !strings.Contains(text, "  sto_a  asked for action 412\n") || strings.Contains(text, "Buy ink") {
+		t.Errorf("the screen is\n%s", text)
+	}
+}
+
 func TestTheOldestRunningRowsAreLeftOutAndCounted(t *testing.T) {
 	t.Parallel()
 	s := trialLive()

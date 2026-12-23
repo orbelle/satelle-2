@@ -25,13 +25,18 @@ func TestMain(m *testing.M) { os.Exit(pgtest.Main(m)) }
 
 var annIdentity = oidctest.Identity{Subject: "sub-ann", Email: "ann@example.com", EmailVerified: true}
 
-func post(t *testing.T, address string, body, into any) int {
+func encoded(t *testing.T, body any) string {
 	t.Helper()
 	data, err := json.Marshal(body)
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.Post(address, "application/json", strings.NewReader(string(data)))
+	return string(data)
+}
+
+func post(t *testing.T, address string, body, into any) int {
+	t.Helper()
+	resp, err := http.Post(address, "application/json", strings.NewReader(encoded(t, body)))
 	if err != nil {
 		t.Fatal(err)
 	}

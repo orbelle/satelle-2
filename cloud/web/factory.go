@@ -49,7 +49,7 @@ func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 func (o source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
 	account := sessionOf(ctx).ID
 	return func(ctx context.Context) (seen pages.Seen, err error) {
-		err = o.report.Task(ctx, "look", func(ctx context.Context) error {
+		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) error {
 			head, err := o.reader.Head(ctx, account, factory)
 			if err != nil {
 				return err

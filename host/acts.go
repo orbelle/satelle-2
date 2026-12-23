@@ -107,6 +107,14 @@ func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) err
 	return f.Book.Reply(action, answer, veil(note), by)
 }
 
+func (f *Factory) ReleaseAction(action uint64, reason string, by engine.Actor) error {
+	return f.Book.Release(action, veil(reason), by)
+}
+
+func (f *Factory) WithdrawAction(action uint64, reason string, by engine.Actor) error {
+	return f.Book.Withdraw(action, veil(reason), by)
+}
+
 func verdict(yes bool) engine.Verdict {
 	if yes {
 		return engine.Passed

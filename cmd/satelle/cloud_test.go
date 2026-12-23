@@ -194,7 +194,7 @@ func readyToJoin(t *testing.T) (w *world, server string) {
 	return w, server
 }
 
-func TestAC2JoinLeavesASoundServiceAsItIs(t *testing.T) {
+func TestJoinLeavesASoundServiceAsItIs(t *testing.T) {
 	t.Parallel()
 	w, _ := readyToJoin(t)
 	w.setting("linger")
@@ -217,7 +217,7 @@ func TestAC2JoinLeavesASoundServiceAsItIs(t *testing.T) {
 	sound("it runs " + theirs + ", satelle dev")
 }
 
-func TestAC3JoinWithoutTheServiceOnlyJoins(t *testing.T) {
+func TestJoinWithoutTheServiceOnlyJoins(t *testing.T) {
 	t.Parallel()
 	w, server := readyToJoin(t)
 	for _, args := range [][]string{{"join", "--no-service"}, {"join", server, "--no-service"}} {
@@ -229,7 +229,7 @@ func TestAC3JoinWithoutTheServiceOnlyJoins(t *testing.T) {
 	w.refused("satelle COMMAND", "join", server, "another")
 }
 
-func TestAC4JoinSucceedsWhereNoServiceCanBeInstalled(t *testing.T) {
+func TestJoinSucceedsWhereNoServiceCanBeInstalled(t *testing.T) {
 	t.Parallel()
 	w, server := readyToJoin(t)
 	w.setting("broken")

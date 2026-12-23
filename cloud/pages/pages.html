@@ -45,7 +45,7 @@
 <thead><tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr></thead>
 {{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{end}}</td>
 {{end}}</tr>
-{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{template "fields" .Fields}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{template "fields" .Fields}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
@@ -103,6 +103,23 @@
 <label class="why">Reason <input name="reason" autocomplete="off"{{if eq .What "hold"}} required{{end}}></label>
 {{end}}{{if or (eq .What "remote") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
+
+{{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
+
+{{define "action"}}<div class="action"><p class="text">{{.Reason}}</p>
+{{if .Steps}}<ol>{{range .Steps}}<li class="text">{{.}}</li>{{end}}</ol>
+{{end}}{{if .Leads}}<p class="quiet">Links, as {{.By}} wrote them</p>
+<ul class="plain">{{range .Leads}}<li>{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>{{end}}</ul>
+{{end}}{{if .Command}}<p class="quiet">Command, as {{.By}} wrote it <button type="button" data-copy="command-{{.ID}}" hidden>Copy</button></p>
+<pre class="text" id="command-{{.ID}}">
+{{.Command}}</pre>
+{{end}}{{if .Form}}<form class="reply" method="post" action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
+{{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
+{{end}}</fieldset>
+{{end}}<label>{{.Names}} <textarea name="reason" rows="2" required></textarea></label>
+<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}</p></form>
+{{else if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
+{{end}}</div>{{end}}
 
 {{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}
 <label>Title <input name="title" value="{{.Title}}" autocomplete="off" required></label>

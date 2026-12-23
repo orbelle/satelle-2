@@ -38,6 +38,7 @@ type Config struct {
 	People       map[string][]string
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
+	Actions      *engine.Actions
 	Remotes      map[string]engine.Remote
 	Apply        *engine.Applies
 	Permits      map[string]string

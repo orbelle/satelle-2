@@ -112,7 +112,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 	r := &releaseWorld{world: w, server: newCloud(t).URL, home: filepath.Join(root, "nuc"), ssh: filepath.Join(root, "ssh"), remotes: filepath.Join(root, "remotes")}
 	stand, err := filepath.Abs("testdata/bin")
 	w.must(err)
-	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)).Replace
+	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)+" "+testutil.CoverEnv+"="+os.Getenv(testutil.CoverEnv)).Replace
 	w.script(filepath.Join(r.ssh, "ssh"), fill(sshStandIn))
 	w.script(filepath.Join(r.home, "shell"), shellStandIn)
 	w.script(filepath.Join(r.home, "agents", "claude"), fill(claudeStandIn))
@@ -185,7 +185,7 @@ func (r *releaseWorld) bootThere() {
 	}
 	cmd := exec.Command(exe[1], "service", "run")
 	cmd.Dir = r.home
-	cmd.Env = []string{"HOME=" + r.home, "STAGE=" + filepath.Join(r.home, "stage"), "PATH=/usr/bin:/bin", "KEYRING=open", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv)}
+	cmd.Env = []string{"HOME=" + r.home, "STAGE=" + filepath.Join(r.home, "stage"), "PATH=/usr/bin:/bin", "KEYRING=open", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(unit, -1) {
 		cmd.Env = append(cmd.Env, e[1])
 	}
@@ -224,7 +224,7 @@ func (r *releaseWorld) host() cloud.Host {
 	return hosts[i]
 }
 
-func TestAC1AC8OneCommandMakesARemoteMachineAWorker(t *testing.T) {
+func TestOneCommandMakesARemoteMachineAWorker(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
 	r.whole(r.worker(""))
@@ -246,7 +246,7 @@ func TestAC1AC8OneCommandMakesARemoteMachineAWorker(t *testing.T) {
 	}
 }
 
-func TestAC2TheSignInIsADeviceAndNoSecretPassesThroughSsh(t *testing.T) {
+func TestTheSignInIsADeviceAndNoSecretPassesThroughSsh(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
 	out := r.whole(r.worker(""))
@@ -266,7 +266,7 @@ func TestAC2TheSignInIsADeviceAndNoSecretPassesThroughSsh(t *testing.T) {
 	}
 }
 
-func TestAC3EachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
+func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	t.Parallel()
 	agents := ""
 	for name, program := range map[string]string{"keyed": "claude", "limited": "claude", "gone": "grok", "signed-out": "agy", "outside": "agy"} {
@@ -300,7 +300,7 @@ func TestAC3EachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	}
 }
 
-func TestAC4TrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
+func TestTrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, "[agents.careful]\nprogram = \"agy\"\nmodel = \"careful\"\nfamily = \"one\"\nlimit = \"60s\"\n")
 	settings := filepath.Join(r.home, ".gemini", "antigravity-cli", "settings.json")
@@ -327,7 +327,7 @@ func TestAC4TrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	}
 }
 
-func TestAC5RunAgainItMendsOnlyWhatIsWrong(t *testing.T) {
+func TestRunAgainItMendsOnlyWhatIsWrong(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
 	r.whole(r.worker(""))
@@ -370,7 +370,7 @@ func TestAC5RunAgainItMendsOnlyWhatIsWrong(t *testing.T) {
 	r.tells(out, "fault  factory: "+r.root()+" is the factory another there and not trial, and it is left as it is")
 }
 
-func TestAC6AFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
+func TestAFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
 	down := filepath.Join(r.ssh, "down")
@@ -402,7 +402,7 @@ func TestAC6AFailedStepIsNamedAndTheNextRunGoesOn(t *testing.T) {
 	r.tells(out, "ok     program: ", "ok     factory: ", "did    repository child: ", "did    join: ", "did    service: ", "ok     worker: ")
 }
 
-func TestAC7StatusShowsTheWorkerWithItsAgents(t *testing.T) {
+func TestStatusShowsTheWorkerWithItsAgents(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, steadyAgent)
 	r.whole(r.worker(""))
@@ -413,7 +413,7 @@ func TestAC7StatusShowsTheWorkerWithItsAgents(t *testing.T) {
 	r.tells(r.ok("status"), cloud.NameOf(r.status().Joined.Hosts, r.host().ID), "its agents: steady working")
 }
 
-func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
+func TestAWrongKeyIsNamed(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	server := newCloud(t)

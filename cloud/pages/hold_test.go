@@ -75,6 +75,44 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.shows(stopped+"?open=sto_2", "ann asked: move to inking waits")
 }
 
+func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
+	t.Parallel()
+	const needs, stopped = home + "needs", home + "stopped"
+	w := inboxed(t, func(set *engine.Set) {
+		set.Actions = &engine.Actions{Do: &engine.ActionReview{Agent: "grumbler", Skill: "criticism", Refusals: 1}}
+	})
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	ids := map[string]uint64{}
+	for _, id := range []string{"sto_1", "sto_2"} {
+		var err error
+		ids[id], err = w.book.Ask(id, engine.Call{Kind: "do", Title: "Buy ink for " + id, Reason: "it costs money", Steps: []string{"Go to the shop"}}, keeper)
+		w.must(err)
+	}
+	unseen := func() {
+		t.Helper()
+		w.shows(needs, "Nothing needs a person.")
+		w.hides(needs, "Buy ink")
+		w.hides("/f/", "needs you")
+	}
+	unseen()
+	w.shows(home+"before/tray", fmt.Sprintf("waits until action %d is reviewed", ids["sto_2"]))
+	for id := range ids {
+		a := w.start(id)
+		unseen()
+		w.shows("/f/fac_1/stories/"+id, "reviewing the action")
+		w.finish(a, engine.Failed, "there is ink", machine)
+	}
+	unseen()
+	w.shows(stopped, "Stopped 2", "Buy ink for sto_1", "Buy ink for sto_2")
+	for _, action := range ids {
+		w.must(w.book.Release(action, "it is another ink", keeper))
+	}
+	w.shows(needs, "Actions 2", "Buy ink for sto_1", "Buy ink for sto_2")
+	w.shows("/f/", "needs you: 2")
+}
+
 func TestAC2AnAIClientReadsThreeLists(t *testing.T) {
 	t.Parallel()
 	w := threefold(t)

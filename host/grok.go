@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected`)
+	grokRefusal = regexp.MustCompile(`(?i)denied by permission policy|so it was not run|permission (prompt )?was (denied|dismissed)|user rejected|is ignored by \.gitignore and cannot be read`)
 	grokLimit   = regexp.MustCompile(`(?i)\byou(['’]ve)? (hit|reached) your [^.]*\b(limit|cap)\b|\b(hit|reached) the (rate|credit) limit for your\b|\brun out of credits\b|\bfree-usage-exhausted\b`)
 )
 
@@ -37,6 +37,7 @@ func grokTrusts(dir string) error {
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
+	sets:    []string{"GROK_RESPECT_GITIGNORE=0"},
 	levels:  []string{"low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",

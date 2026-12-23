@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestAC2ServeGoesOnAsTheNewProgramInTheSameProcessTerminalAndEnvironment(t *testing.T) {
+func TestServeGoesOnAsTheNewProgramInTheSameProcessTerminalAndEnvironment(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	w.env = append(w.env, "SATELLE_AGENT_SIGNIN_KEY=a key that serve withholds")
