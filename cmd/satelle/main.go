@@ -137,6 +137,7 @@ type call struct {
 	out         io.Writer
 	args        []string
 	json        bool
+	colours     bool
 	key         string
 	environment []string
 }
@@ -170,7 +171,7 @@ func exitCode(err error) int {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, environment: os.Environ(), key: host.Withhold(signInKey)}
+	c := call{ctx: ctx, out: out, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey)}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {

@@ -1101,6 +1101,7 @@ action. The orchestrator adds one to an open item with a file of the same keys: 
 | `kind` | `do` for something to be done, `decide` for a choice. |
 | `title` | One line that names it. |
 | `reason` | Why no agent can do it. |
+| `only` | For both kinds, and may be left out: one line that says what only the operator has for it. An empty one is refused. |
 | `steps` | For `do`: what is to be done, one text for each step. At least one. |
 | `links` | For `do`, and may be left out: addresses, such as the one of a pull request. |
 | `command` | The same: what the operator copies and runs. |
@@ -1129,6 +1130,19 @@ recommended = true
 [[options]]
 title = "In a bucket"
 follows = "Cheaper, and one more account to look after."
+```
+
+Set `only` when nobody but the operator, no agent and no other program, can deal with the action, because it needs
+something that only they have, such as an account, a signature or a payment. Leave it out when the action is only
+easier for a person. The action is then marked `only you` wherever `satelle` shows it. It changes nothing about who may
+answer.
+
+```toml
+kind = "do"
+title = "Make a token for the deploys"
+reason = "Fly gives a token only to who is signed in to the account."
+only = "the account of the organisation at Fly"
+steps = ["Sign in at Fly", "Make a token for deploys", "Put it in the store of secrets as FLY_TOKEN"]
 ```
 
 - A command writes the action to the file that `SATELLE_ACTION` names, and ends with 0. With any other exit code the

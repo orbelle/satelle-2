@@ -99,7 +99,7 @@ func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) 
 	w := newWorld(t)
 	id := w.story("Part held", part("held", "2", "2"))
 	file, bad := filepath.Join(w.stage, "action.toml"), filepath.Join(w.stage, "bad.toml")
-	w.write(file, toCopy)
+	w.write(file, toCopy+"only = \"the account at the printer\"\n")
 	w.write(bad, "kind = \"do\"\ntitle = \"t\"\nreason = \"r\"\n")
 	env := w.env
 	for who, marks := range map[string][]string{"an agent's session": {"SATELLE_SESSION=x"}, "the script of a gate": {"SATELLE_ITEM=" + id, "SATELLE_GATE=unit"}, "a script that Satelle runs": {"SATELLE_ITEM=" + id}} {
@@ -116,9 +116,16 @@ func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) 
 	w.refused("reply is refused: this is a session of claude", "reply", action, "done", "7")
 	w.env = env
 	said := w.ok("status")
-	want := "    it needs a hand\n    1. Copy it\n    2. Look at it\n    https://example.com/pull/7\n    to copy:\n    make one\n    make two\n    give back in the note: the number\n    satelle reply " + action + " done|cannot|back NOTE"
+	want := "    action " + action + ", do, only you: Run the script\n    it needs a hand\n    only you have: the account at the printer\n    1. Copy it\n    2. Look at it\n    https://example.com/pull/7\n    to copy:\n    make one\n    make two\n    give back in the note: the number\n    satelle reply " + action + " done|cannot|back NOTE"
 	if !strings.Contains(said, want) {
 		t.Errorf("status does not say\n%s\nbut\n%s", want, said)
+	}
+	log := w.ok("log", id)
+	if !strings.Contains(log, "asked do, only you by ") || !strings.Contains(log, "it needs a hand; only you have: the account at the printer") {
+		t.Errorf("the log says\n%s", log)
+	}
+	if strings.Contains(said+log, "\x1b") {
+		t.Errorf("without a terminal there are colours:\n%q\n%q", said, log)
 	}
 	w.refused("asks for a value", "reply", action, "done")
 	w.refused("satelle COMMAND", "reply", "x", "done")
@@ -158,6 +165,7 @@ END
 kind = "do"
 title = "Open an account"
 reason = "only a person can sign"
+only = "the signature of the owner"
 steps = ["Sign the form"]
 value = "the number of the account"
 END
@@ -183,11 +191,13 @@ esac
 			}
 			return open.ID != 0
 		})
-		f.tells(f.ok("status"), "\nActions 1\n  "+id+"  ", fmt.Sprintf("\n    action %d, %s: %s\n", open.ID, open.Kind, title))
+		f.tells(f.ok("status"), "\nActions 1\n  "+id+"  ", fmt.Sprintf("\n    action %d, %s: %s\n", open.ID, kindOf(open.Call), title))
 		return open
 	}
 	f.ok("reply", fmt.Sprint(reads("Which colour").ID), "2", "the calm one")
-	account := fmt.Sprint(reads("Open an account").ID)
+	form := reads("Open an account")
+	f.tells(f.ok("status"), ", do, only you: Open an account\n", "\n    only you have: the signature of the owner\n")
+	account := fmt.Sprint(form.ID)
 	f.refused("the number of the account", "reply", account, "done")
 	f.ok("reply", account, "done", "7731")
 	f.end(id)
@@ -195,19 +205,24 @@ esac
 		t.Errorf("the script was given %q", got)
 	}
 	var did []string
+	kept := ""
 	f.until("the server holds the ledger", func() bool {
 		server.mu.Lock()
 		defer server.mu.Unlock()
-		did = nil
+		did, kept = nil, ""
 		for _, e := range server.events["small"] {
 			if e.Subject == id && (e.Operation == "engine.asked" || e.Operation == "engine.replied") {
 				did = append(did, e.Operation+" "+e.Actor)
+				kept += e.Evidence
 			}
 		}
 		return len(did) == 4
 	})
 	if want := []string{"engine.asked satelle", "engine.replied " + u.Username, "engine.asked satelle", "engine.replied " + u.Username}; !slices.Equal(did, want) {
 		t.Errorf("the server holds %q", did)
+	}
+	if strings.Count(kept, `"Only":"the signature of the owner"`) != 1 {
+		t.Errorf("the server holds %s", kept)
 	}
 	f.stop()
 }

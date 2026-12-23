@@ -32,6 +32,7 @@ type Call struct {
 	Kind    string   `toml:"kind"`
 	Title   string   `toml:"title"`
 	Reason  string   `toml:"reason"`
+	Only    *string  `toml:"only,omitempty" json:",omitempty"`
 	Steps   []string `toml:"steps,omitempty" json:",omitempty"`
 	Links   []string `toml:"links,omitempty" json:",omitempty"`
 	Command string   `toml:"command,omitempty,multiline" json:",omitempty"`
@@ -121,6 +122,10 @@ func (c Call) Changed(change func(string) string) *Call {
 		return texts
 	}
 	c.Kind, c.Title, c.Reason, c.Command, c.Value = change(c.Kind), change(c.Title), change(c.Reason), change(c.Command), change(c.Value)
+	if c.Only != nil {
+		only := change(*c.Only)
+		c.Only = &only
+	}
 	c.Steps, c.Links, c.Options = each(c.Steps), each(c.Links), slices.Clone(c.Options)
 	for i, o := range c.Options {
 		c.Options[i].Title, c.Options[i].Follows = change(o.Title), change(o.Follows)
@@ -140,6 +145,10 @@ func (c Call) fault() error {
 		return wrong("it has no title")
 	case blank(c.Reason):
 		return wrong("it has no reason")
+	case c.Only != nil && blank(*c.Only):
+		return wrong("what only the operator has for it is empty: say it, or leave out only")
+	case c.Only != nil && strings.ContainsAny(*c.Only, "\r\n"):
+		return wrong("what only the operator has for it is one line")
 	case c.Kind == CallDo && (len(c.Steps) == 0 || slices.ContainsFunc(c.Steps, blank)):
 		return wrong("a %s has steps, and none of them is empty", CallDo)
 	case c.Kind == CallDo && len(c.Options) != 0:

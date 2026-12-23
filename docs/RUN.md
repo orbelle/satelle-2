@@ -384,6 +384,10 @@ satelle reply 415 back "what does the second one cost?"
 satelle ask sto_1 action.toml
 ```
 
+`only you` after the kind, as in `action 412, do, only you: Make a token`, means that whoever asked says that nobody
+but the operator can deal with it: it waits for nobody else. The line `only you have:` names what it needs. The screen,
+`satelle status` and `satelle log` show the mark, in magenta in a terminal. It does not change who may answer.
+
 Or answer it on the page of the factory, in the view Actions, where a click opens it:
 
 - Something to be done has the buttons Done, Cannot do it and Send back. A decision has its options, with the
@@ -433,7 +437,8 @@ For both ways:
 Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
 program refuses a ledger with a record that it does not know. The same holds for the review of actions: update every
 machine and the server before the first one. An answer on the page needs a prime of a release that knows it: an earlier
-one refuses it, and the page shows that reason.
+one refuses it, and the page shows that reason. Update every machine and the server too before the first action with
+`only`: an earlier program refuses the key, so that the step fails, and shows an action that has it without the mark.
 
 ## The factory on one screen
 
@@ -450,6 +455,9 @@ it. A change is on it within three seconds.
   entry: ID, step, who works on it and where, title, and for how long. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
+- The title of an entry that waits for the answer to an action begins with the kind
+  of the action, as in `do: TITLE`. It is `do, only you: TITLE`, with `only you` in
+  magenta, when nobody but the operator can deal with it.
 - Under an entry of Running stands what is done there and how long ago: the file
   that an agent reads or edits, the command that it runs, `writes` when it writes
   text, or the name of another tool. For a script it is the last line that it

@@ -36,6 +36,7 @@ type Entry struct {
 	Asks  string    `json:",omitempty"`
 	Runs  []Working `json:",omitempty"`
 	Since time.Time `json:",omitzero"`
+	Call  *Call     `json:"-"`
 }
 
 type Working struct {
@@ -156,6 +157,9 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered}
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
+	}
+	if kind == InActions && it.Call != nil && it.Call.For == ForPerson {
+		e.Call = &it.Call.Call
 	}
 	var asks []string
 	var began time.Time

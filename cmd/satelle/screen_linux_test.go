@@ -94,7 +94,7 @@ func (s *terminal) draw(text []byte) []byte {
 				s.rows[s.row] = nil
 			case "[?1049h", "[?1049l":
 				s.own = code == "[?1049h"
-			case yellow[1:], usual[1:]:
+			case yellow[1:], magenta[1:], usual[1:]:
 			case "[?25h", "[?25l", "[?7h", "[?7l":
 			default:
 				s.fault = "it writes the sequence " + code
@@ -201,6 +201,59 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	s.shows(served)
 	w.stop()
 	s.shows(idle, silent)
+	s.press("q")
+	s.ends()
+}
+
+func (w *world) onATerminal(args ...string) string {
+	w.t.Helper()
+	s := w.terminal()
+	cmd := w.command(args...)
+	cmd.Stdout = s.pts
+	var fault bytes.Buffer
+	cmd.Stderr = &fault
+	const end = "\x1b[0m"
+	said := make(chan string, 1)
+	go func() {
+		var text []byte
+		part := make([]byte, 4096)
+		for !bytes.HasSuffix(text, []byte(end)) {
+			n, err := s.ptm.Read(part)
+			if err != nil {
+				break
+			}
+			text = append(text, part[:n]...)
+		}
+		said <- string(text)
+	}()
+	if err := cmd.Run(); err != nil {
+		w.t.Fatalf("%v: %v\n%s", args, err, fault.String())
+	}
+	_, err := s.pts.WriteString(end)
+	w.must(err)
+	select {
+	case text := <-said:
+		return text
+	case <-time.After(patience):
+		w.t.Fatalf("%v: its output does not end", args)
+		return ""
+	}
+}
+
+func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy+"only = \"the account at the printer\"\n")
+	w.ok("ask", id, file)
+	for _, name := range []string{"status", "log"} {
+		if text := w.onATerminal(name); strings.Count(text, "do, "+magenta+"only you"+usual) != 1 {
+			t.Errorf("%s does not colour the mark once:\n%q", name, text)
+		}
+	}
+	s := w.screen()
+	s.shows("Actions 1", id, "do, only you: Part one")
 	s.press("q")
 	s.ends()
 }

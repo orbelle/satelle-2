@@ -46,8 +46,14 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 	t.Parallel()
 	const do, decide = "kind = \"do\"\ntitle = \"t\"\nreason = \"r\"\n", "kind = \"decide\"\ntitle = \"t\"\nreason = \"r\"\n"
 	const best = "recommended = true\n"
+	const only = "only = \"the account at the bank\"\n"
 	for text, want := range map[string]string{
-		do + "steps = [\"a\"]\n": "",
+		do + "steps = [\"a\"]\n":                                    "",
+		do + only + "steps = [\"a\"]\n":                             "",
+		decide + only + redOne + best + redOne:                      "",
+		do + "only = \"\"\nsteps = [\"a\"]\n":                       "what only the operator has for it is empty: say it, or leave out only",
+		decide + "only = \" \"\n" + redOne + best + redOne:          "what only the operator has for it is empty: say it, or leave out only",
+		do + "only = \"the account\\nand more\"\nsteps = [\"a\"]\n": "what only the operator has for it is one line",
 		do + "steps = [\"a\", \"b\"]\nlinks = [\"https://example.com\"]\ncommand = \"\"\"\nmake\nmake install\"\"\"\nvalue = \"the account\"\n": "",
 		decide + redOne + best + redOne:                            "",
 		decide + redOne + redOne + redOne + redOne + redOne + best: "",
@@ -85,6 +91,13 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 		if _, err := CallOf([]byte(text)); (err == nil) != fits {
 			t.Errorf("%s: %v", text, err)
 		}
+	}
+	call, err := CallOf([]byte(`{"kind":"do","title":"t","reason":"r","steps":["a"],"only":""}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := call.fault(); err == nil || !strings.Contains(err.Error(), "what only the operator has for it is empty") {
+		t.Errorf("an empty line in JSON: %v", err)
 	}
 }
 
@@ -282,6 +295,16 @@ func TestAnItemThatWaitsForTheOperatorHoldsNobodyUp(t *testing.T) {
 
 func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	t.Parallel()
+	account := "the account at the bank"
+	for name, only := range map[string]*string{"an action": nil, "one that only the operator can deal with": &account} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			whoMayAskAndReply(t, only)
+		})
+	}
+}
+
+func whoMayAskAndReply(t *testing.T, only *string) {
 	w := newWorld(t, manned(startingAt(t, "code")))
 	w.create("sto_1", Created{})
 	w.create("sto_2", Created{})
@@ -289,8 +312,8 @@ func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	w.refused(ask("sto_1", toDo(), Actor{Name: "agent", Kind: ledger.KindAgent}), "agent is neither")
 	w.refused(ask("sto_9", toDo(), keeper), "there is no item sto_9")
 	w.refused(ask("sto_1", &Call{Kind: "do", Title: "t", Reason: "r"}, keeper), "a do has steps")
-	value := toDo()
-	value.Value = "the account"
+	value, choice := toDo(), toDecide()
+	value.Value, value.Only, choice.Only = "the account", only, only
 	id, err := w.book.Ask("sto_1", *value, orchestrator)
 	w.must(err)
 	if open := w.called("sto_1"); open.ID != id || open.By != orchestrator.Name {
@@ -310,7 +333,7 @@ func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	w.refused(w.book.Reply(id, "back", "", owner), "with a note")
 	w.must(w.book.Reply(id, "done", "7731", owner))
 	w.refused(w.book.Reply(id, "done", "7731", owner), "there is no open action")
-	w.asks("sto_2", toDecide())
+	w.asks("sto_2", choice)
 	for _, answer := range []string{"done", "0", "3", "cannot"} {
 		w.refused(w.book.Reply(w.called("sto_2").ID, answer, "it", owner), "the answers are 1, 2, none, back")
 	}

@@ -173,7 +173,7 @@ func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 
 func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 	w := newTrial(t)
-	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","steps":["Open it"]}`
+	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
 	for _, program := range []string{"claude", "grok", "agy"} {
 		for name, c := range map[string]struct {
 			action  string
@@ -193,7 +193,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 				if r.Verdict != c.verdict || !strings.Contains(r.Reason, c.reason) || (r.Call != nil) != (c.verdict == "") || r.Limit != nil {
 					t.Fatalf("%+v", r)
 				}
-				if r.Call != nil && (r.Call.Title != "Approve it" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
+				if r.Call != nil && (r.Call.Title != "Approve it" || r.Call.Only == nil || *r.Call.Only != "the account at the bank" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
 					t.Errorf("%+v", r.Call)
 				}
 				told := strings.Join(adapters[program].args(s), " ")

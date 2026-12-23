@@ -112,6 +112,7 @@ const verdictInWords = "- how to answer: end the reply with one JSON object and 
 
 const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do or to decide, before the step runs again with the answer",` +
 	`"properties":{"kind":{"type":"string","enum":["do","decide"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it"},` +
+	`"only":{"type":"string","description":"left out unless nobody but the operator can deal with it: what only they have for it, in one line"},` +
 	`"steps":{"type":"array","items":{"type":"string"},"description":"for do: at least one"},"links":{"type":"array","items":{"type":"string"},"description":"for do, or left out"},` +
 	`"command":{"type":"string","description":"for do, or left out: what to copy and run"},"value":{"type":"string","description":"for do, or left out: the name of the value to give back"},` +
 	`"options":{"type":"array","description":"for decide: at least two, and exactly one is recommended","items":{"type":"object","properties":{"title":{"type":"string"},` +
