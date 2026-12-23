@@ -92,14 +92,7 @@ func (c *checker) look(at, name string, w Workflow) {
 	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
 	}
-	var others []string
-	for _, s := range w.Steps {
-		others = append(append(others, s.Needs...), slices.Concat(s.Gates...)...)
-	}
-	for _, r := range w.Routes {
-		others = append(others, slices.Concat(r.Gates...)...)
-	}
-	if slices.Contains(others, l.Gate) {
+	if slices.Contains(w.gates(), l.Gate) {
 		c.faults.add("%s: gate %s is also one of a step or a route, and the look needs one of its own", at, l.Gate)
 	}
 	if l.After < 0 || l.Finished < 0 || l.After == 0 && l.Finished == 0 {
@@ -300,6 +293,37 @@ func (c *checker) gate(name string, g Gate) {
 	}
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
+	}
+	c.evidence(at, name, g)
+}
+
+func (c *checker) evidence(at, name string, g Gate) {
+	if g.Evidence != nil && g.Review == "" {
+		c.faults.add("%s: it has evidence, and only a cold reader is given results", at)
+	}
+	for _, entry := range g.Evidence {
+		kind, of, _ := strings.Cut(entry, ".")
+		if kind != "steps" && kind != "gates" || of == "" {
+			c.faults.add("%s: evidence holds %q, which is not steps.NAME or gates.NAME", at, entry)
+			continue
+		}
+		for _, flow := range slices.Sorted(maps.Keys(c.set.Workflows)) {
+			w := c.set.Workflows[flow]
+			gates := w.gates()
+			if w.Look != nil {
+				gates = append(gates, w.Look.Gate)
+			}
+			if !slices.Contains(gates, name) {
+				continue
+			}
+			_, has := w.Steps[of]
+			if kind == "gates" {
+				has = slices.Contains(gates, of)
+			}
+			if !has {
+				c.faults.add("%s: evidence names %s, which workflow %s does not have", at, entry, flow)
+			}
+		}
 	}
 }
 

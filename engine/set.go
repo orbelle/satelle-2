@@ -103,6 +103,7 @@ type Gate struct {
 	Answer      string
 	Secrets     []string `json:",omitempty"`
 	Agents      []string
+	Evidence    []string `json:",omitzero"`
 	Combine     string
 	OtherFamily bool `toml:"other_family"`
 	Carry       bool
@@ -277,6 +278,16 @@ func (w Workflow) covers(r Route, step string) bool {
 	}
 	s := w.Steps[step]
 	return slices.Contains(r.From, Any) && !s.End && !s.Park
+}
+
+func (w Workflow) gates() (names []string) {
+	for _, s := range w.Steps {
+		names = append(append(names, s.Needs...), slices.Concat(s.Gates...)...)
+	}
+	for _, r := range w.Routes {
+		names = append(names, slices.Concat(r.Gates...)...)
+	}
+	return names
 }
 
 func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }

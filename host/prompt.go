@@ -46,7 +46,7 @@ func indented(text string) string {
 	return strings.ReplaceAll(strings.TrimSpace(veil(text)), "\n", "\n  ")
 }
 
-func named(reason string, state engine.State, events []ledger.Event) ([]fact, error) {
+func named(reason, untold string, state engine.State, events []ledger.Event) ([]fact, error) {
 	tasks := map[string]string{}
 	for _, e := range events {
 		if e.Operation != engine.OpCreated {
@@ -68,11 +68,14 @@ func named(reason string, state engine.State, events []ledger.Event) ([]fact, er
 			continue
 		}
 		seen[id] = true
-		last := "not moved yet"
+		last := "; not moved yet"
 		if it.Last.To != "" {
-			last = fmt.Sprintf("last moved from %s to %s: %s", it.Last.Step, it.Last.To, it.Last.Reason)
+			last = fmt.Sprintf("; last moved from %s to %s: %s", it.Last.Step, it.Last.To, it.Last.Reason)
 		}
-		facts = append(facts, fact{"named in the reason", indented(fmt.Sprintf("%s, %s; at step %s; carried by %s; %s",
+		if id == untold {
+			last = ""
+		}
+		facts = append(facts, fact{"named in the reason", indented(fmt.Sprintf("%s, %s; at step %s; carried by %s%s",
 			id, it.Title, it.Step, cmp.Or(tasks[id], "no task"), last))})
 	}
 	return facts, nil
@@ -125,7 +128,7 @@ func skillText(dir, name string) (string, error) {
 	return string(data), err
 }
 
-func evidence(events []ledger.Event, id string, returned []string) ([]string, error) {
+func evidence(events []ledger.Event, id string, returned, sees []string) ([]string, error) {
 	type spot struct {
 		step, gate string
 		part       int
@@ -141,6 +144,15 @@ func evidence(events []ledger.Event, id string, returned []string) ([]string, er
 			return nil, err
 		}
 		at := spot{e.Station, r.Gate, r.Part}
+		if sees != nil {
+			name := "steps." + e.Station
+			if r.Gate != "" {
+				name, at.step = "gates."+r.Gate, ""
+			}
+			if !slices.Contains(sees, name) {
+				continue
+			}
+		}
 		if _, ok := said[at]; !ok {
 			order = append(order, at)
 		}

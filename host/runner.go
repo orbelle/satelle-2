@@ -395,7 +395,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	if err != nil {
 		return s, agent, made, err
 	}
-	said, err := evidence(events, a.Item, a.Evidence)
+	said, err := evidence(events, a.Item, a.Evidence, a.Sees)
 	if err != nil {
 		return s, agent, made, err
 	}
@@ -441,8 +441,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	if r := a.Request; r != nil {
 		facts = append(facts, fact{"move asked for by", r.By}, fact{"move to", r.To},
 			fact{"reason for the move", indented(r.Reason)})
+		untold := ""
+		if a.Sees != nil {
+			untold = a.Item
+		}
 		var others []fact
-		f.Book.View(func(_ engine.Applied, state engine.State) { others, err = named(r.Reason, state, events) })
+		f.Book.View(func(_ engine.Applied, state engine.State) { others, err = named(r.Reason, untold, state, events) })
 		if err != nil {
 			return s, agent, made, err
 		}

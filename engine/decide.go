@@ -66,6 +66,7 @@ type Action struct {
 	Sessions    []string   `json:",omitempty"`
 	Families    []string   `json:",omitempty"`
 	Evidence    []string   `json:",omitempty"`
+	Sees        []string   `json:",omitzero"`
 	Carries     []Carried  `json:",omitempty"`
 	To          string     `json:",omitempty"`
 	Onto        string     `json:",omitempty"`
@@ -525,6 +526,7 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Kind = KindCold
 		a.Agent = g.Agents[part]
 		a.Skill = g.Review
+		a.Sees = g.Evidence
 		a.OtherFamily = g.OtherFamily
 		a.Sessions = v.it.Sessions
 		a.Families = v.it.Families
@@ -536,7 +538,10 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Command = g.Command
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
-	a.Evidence, a.Carries = v.it.Last.Evidence, v.it.Carries
+	a.Carries = v.it.Carries
+	if a.Sees == nil {
+		a.Evidence = v.it.Last.Evidence
+	}
 	a.Request = v.requested()
 	return a
 }

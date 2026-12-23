@@ -1,7 +1,10 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -142,7 +145,7 @@ func TestTheTaskThatCarriedAnItemIsNamedAfterItLetTheItemGo(t *testing.T) {
 		"sto_10": {Title: "ten", Step: "b", Last: engine.Action{Step: "a", To: "b", Reason: "with s3cret-value-1234"}},
 		"sto_3":  {Title: "three", Step: "a"},
 	}}
-	got, err := named("see sto_10, sto_3.", state, []ledger.Event{carries("tsk_1", "sto_10", "sto_1"), carries("tsk_2", "sto_10")})
+	got, err := named("see sto_10, sto_3.", "", state, []ledger.Event{carries("tsk_1", "sto_10", "sto_1"), carries("tsk_2", "sto_10")})
 	must(t, err)
 	want := []fact{
 		{"named in the reason", "sto_10, ten; at step b; carried by tsk_2; last moved from a to b: with [hidden]"},
@@ -150,5 +153,108 @@ func TestTheTaskThatCarriedAnItemIsNamedAfterItLetTheItemGo(t *testing.T) {
 	}
 	if !slices.Equal(got, want) {
 		t.Errorf("%q and not %q", got, want)
+	}
+}
+
+func TestAReviewIsGivenOnlyTheResultsThatItsGateNames(t *testing.T) {
+	const (
+		move   = "- the last move: plan-review failed: too thin\n"
+		shape  = "- step backlog, gate story-shape passed on revision REVISION: well formed\n"
+		plan   = "- step plan passed on revision REVISION: second plan\n"
+		review = "- step plan, gate plan-review failed on revision REVISION: too thin\n"
+		again  = "- step plan, gate plan-review passed on revision REVISION: plan-review finds nothing wrong\n"
+		itself = "- named in the reason: sto_1, a story; at step plan; carried by no task"
+		last   = "; last moved from plan to plan: plan-review failed: too thin"
+	)
+	for _, c := range []struct{ name, key, cancel, evidence, asked, named string }{
+		{"a step", "evidence = [\"steps.plan\"]\n", "evidence = []\n", plan, "", itself},
+		{"a step and a gate", "evidence = [\"steps.plan\", \"gates.story-shape\"]\n", "evidence = []\n", shape + plan, "", itself},
+		{"nothing", "evidence = []\n", "evidence = []\n", "", "", itself},
+		{"no key", "", "", move + shape + plan + review, move + shape + plan + again, itself + last},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			w := newTrial(t)
+			w.edit("workflows/factory.toml", "[gates.plan-review]\n", "[gates.plan-review]\n"+c.key)
+			w.edit("workflows/factory.toml", "[gates.cancel-review]\n", "[gates.cancel-review]\n"+c.cancel)
+			git(t, w.Root, "commit", "--quiet", "--allow-empty", "-am", "Name what a review is given")
+			w.apply()
+			w.commit(w.story("sto_1", "child"), "change.txt")
+			for _, r := range []struct {
+				at, reason string
+				verdict    engine.Verdict
+			}{
+				{"backlog/story-shape", "well formed", engine.Passed},
+				{"plan/", "first plan", engine.Passed},
+				{"plan/plan-review", "too thin", engine.Failed},
+				{"plan/", "second plan", engine.Passed},
+			} {
+				a := w.does("sto_1", func(context.Context, engine.Action) (engine.Report, error) {
+					return engine.Report{Verdict: r.verdict, Reason: r.reason, Session: newUUID()}, nil
+				})
+				if got := a.Step + "/" + a.Gate; got != r.at {
+					t.Fatalf("%s is due and not %s", got, r.at)
+				}
+			}
+			judged := func(skill, gate, evidence, more string) {
+				t.Helper()
+				session := newUUID()
+				a := w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+					a.Session = session
+					return w.cold(ctx, a)
+				})
+				if a.Gate != gate {
+					t.Fatalf("%s is due and not %s", a.Gate, gate)
+				}
+				if evidence != "" {
+					evidence = "# Evidence\n\n" + strings.ReplaceAll(evidence, "REVISION", a.Revision.ID) + "\n"
+				}
+				change := filepath.Join(w.sessionDir(session), "change")
+				want := skill + "\n\n# a story\n\na text\n\n" + evidence + "# Facts\n\n- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: " + gate +
+					fmt.Sprintf("\n- attempt: %d\n- revision: %s\n- changed files: change.txt\n", a.Attempt, a.Revision.ID) + more +
+					"- the change: " + filepath.Join(change, "change.diff") + "\n" + verdictInWords
+				if got := read(t, w.sessionDir(session), "prompt.md"); got != want {
+					t.Errorf("%s was told\n%s\nand not\n%s", gate, got, want)
+				}
+				if diff := read(t, change, "change.diff"); !strings.Contains(diff, "+++ b/change.txt") {
+					t.Errorf("%s was given the change %q", gate, diff)
+				}
+				if ran := session + " " + filepath.Join(w.sessionDir(session), "checkout") + "\n"; !strings.Contains(read(t, os.Getenv("STAGE"), "notes"), ran) {
+					t.Errorf("%s did not run in its checkout", gate)
+				}
+			}
+			judged("Judge whether the plan answers the story.", "plan-review", c.evidence, "")
+			must(t, w.Move("sto_1", "cancelled", "", "sto_1 is not wanted", ann))
+			judged("Judge whether the story should be dropped.", "cancel-review", c.asked,
+				"- move asked for by: ann\n- move to: cancelled\n- reason for the move: sto_1 is not wanted\n"+c.named+"\n")
+		})
+	}
+}
+
+func TestAListedGateGivesTheLatestResultOfEachOfItsAgents(t *testing.T) {
+	var events []ledger.Event
+	for _, r := range []struct {
+		step, gate, reason string
+		part               int
+	}{
+		{"code", "check", "old, first agent", 0},
+		{"code", "check", "old, second agent", 1},
+		{"check", "", "the work of the step", 0},
+		{"check", "other", "another gate", 0},
+		{"approval", "check", "new, first agent", 0},
+		{"approval", "check", "new, second agent", 1},
+	} {
+		text, err := json.Marshal(engine.Result{Gate: r.gate, Part: r.part, Revision: "r1", Report: engine.Report{Verdict: engine.Passed, Reason: r.reason}})
+		must(t, err)
+		events = append(events, ledger.Event{Subject: "sto_1", Station: r.step, Operation: engine.OpFinished, Evidence: string(text)})
+	}
+	for name, want := range map[string][]string{
+		"gates.check": {"step approval, gate check passed on revision r1: new, first agent", "step approval, gate check passed on revision r1: new, second agent"},
+		"steps.check": {"step check passed on revision r1: the work of the step"},
+	} {
+		got, err := evidence(events, "sto_1", nil, []string{name})
+		must(t, err)
+		if !slices.Equal(got, want) {
+			t.Errorf("%s gives %q and not %q", name, got, want)
+		}
 	}
 }
