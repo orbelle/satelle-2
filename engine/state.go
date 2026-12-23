@@ -238,6 +238,7 @@ type Outcome struct {
 	Revision Revision
 	Seq      uint64
 	Backlog  *Backlog `json:",omitempty"`
+	Answer   string   `json:",omitempty"`
 }
 
 type Carried struct {
@@ -438,7 +439,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
-			it.Prior, it.Last, it.Past, it.Failures = "", Action{}, false, map[string]int{}
+			it.Prior, it.Last, it.Past, it.Failures, it.Above = "", Action{}, false, map[string]int{}, nil
 			it.enter(e.Station, e.Sequence, at)
 		})
 	case OpRevised:
@@ -767,13 +768,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	}
 	it.judged(at)
 	if v.Gate != "" {
-		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog}
-		if open.Backlog != nil {
-			it.Above = nil
-			if v.Verdict == Passed && v.Answer == RoomAbove {
-				it.Above = &Above{At: at, Reason: v.Reason}
-			}
-		}
+		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog, Answer: v.Answer}
 		return
 	}
 	if v.After != nil {
@@ -853,6 +848,28 @@ func (f *folder) passes(it *Item) {
 	if s := flow.Steps[it.Step]; !s.End && !s.Park && it.Step != flow.Place() {
 		it.Past = !flow.Before(it.Step)
 	}
+	if flow.Before(it.Step) {
+		it.Above = nil
+	}
+}
+
+func (it *Item) above(was Step, cause string, at time.Time) *Above {
+	var groups [][]string
+	since := it.EnteredBy
+	switch {
+	case cause == CausePass:
+		groups = was.Gates
+	case cause == CauseRequest && it.Request != nil:
+		groups, since = it.Request.Gates, it.Request.seq
+	}
+	if len(groups) == 0 {
+		return nil
+	}
+	r := it.Results[key(groups[len(groups)-1][0], 0)]
+	if r.Backlog == nil || r.Verdict != Passed || r.Answer != RoomAbove || r.Seq <= since {
+		return nil
+	}
+	return &Above{At: at, Reason: r.Reason}
 }
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
@@ -867,6 +884,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	if was.Park && len(v.Evidence) == 0 {
 		v.Evidence = it.Last.Evidence
 	}
+	above := it.above(was, v.Cause, at)
 	it.Version, it.Last = v.Onto, v
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
@@ -876,6 +894,9 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 			it.ends("", "")
 		}
 		it.Fresh = f.fresh(it.Repository, v.seq, at)
+	}
+	if above != nil {
+		it.Above = above
 	}
 	f.passes(it)
 	now := f.step(it)

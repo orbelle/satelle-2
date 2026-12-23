@@ -125,8 +125,8 @@ one, or uses a secret that is not listed, and when one of its agents signs in wi
 signs in with. `ends` and `secrets` are fixed when the trial is raised: a later apply does not change them.
 
 A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
-it is at work it takes a place like any other story. It does not count as waiting, never stands before another story in
-the line for room, and is not urgent.
+it is at work it takes a place like any other story. It does not count as waiting or as held back, never stands before
+another story in the line for room, and is not urgent.
 
 ## agents.toml
 
@@ -364,7 +364,8 @@ with it.
 
 When it fails there is no room. The story is not lost and not sent back: it waits at its step, and keeps the move that was
 asked for. The gate is asked again when one of the facts has changed, for example when a story finished, and not before.
-A story that was let in is not judged again.
+A story that was let in is not judged again. An answer that was given in an outage of the server counts only when the
+facts are still the same.
 
 One story is judged at a time, in the order of `satelle order ID...`, and then the oldest first. A story is in that line
 once all else has passed that its step or its route asks for. When the first is refused the next is asked on the same

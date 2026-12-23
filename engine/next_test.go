@@ -623,6 +623,46 @@ func TestAC9AGateLetsAStoryInAboveTheLimitWithItsReason(t *testing.T) {
 			}
 		})
 	}
+	for name, change := range map[string]string{
+		"a route without the gate":   "[[route]]\nfrom = [\"door\"]\nto = \"yard\"\n\n",
+		"a gate that a rule skips":   "[[route]]\nfrom = [\"door\"]\nto = \"yard\"\ngates = [\"room\"]\n\n",
+		"the same gate and its room": "",
+	} {
+		t.Run("not again by "+name, func(t *testing.T) {
+			back := "[[route]]\nfrom = [\"yard\"]\nto = \"door\"\n\n"
+			changes := of("[gates.shape]", back+change+"[gates.shape]")
+			if strings.Contains(change, "room") {
+				changes = append(changes, "room = \"7d\"", "room = \"7d\"\nwhen = { tag = \"judged\" }")
+			}
+			y := newYard(t, 1, changes...)
+			y.above["b"] = "the site is down"
+			y.raise("in", "judged")
+			y.raise("b", "judged")
+			if above := y.next().Above; len(above) != 1 {
+				t.Fatalf("%+v", above)
+			}
+			y.fails["b"] = true
+			y.places = func(Action) bool { return false }
+			y.must(y.book.Move("b", "door", "", "back", owner))
+			y.settle()
+			y.at("b", "door")
+			y.above = map[string]string{}
+			if change != "" {
+				if strings.Contains(change, "room") {
+					y.must(y.book.Describe("b", "", nil, owner))
+				}
+				y.must(y.book.Move("b", "yard", "", "in", owner))
+			} else {
+				y.most, y.fails = 1000, map[string]bool{}
+				y.places = func(a Action) bool { return a.Step == "door" }
+			}
+			y.settle()
+			y.at("b", "yard")
+			if above := y.next().Above; len(above) != 0 {
+				t.Errorf("%+v", above)
+			}
+		})
+	}
 	y := newYard(t, 1)
 	y.loop.Runners[KindCommand] = fake(func(_ context.Context, a Action) Report {
 		if a.Gate == "room" {
@@ -736,4 +776,19 @@ func TestAC6ATrialHoldsNobodyUp(t *testing.T) {
 	y.only("in")
 	y.at("a", "yard")
 	y.same("stopped", y.facts().Stopped, []string(nil))
+
+	y = newYard(t, 1000)
+	_, err = y.book.Apply(allows(lineSet(t), "aaa", "yard"), owner)
+	y.must(err)
+	y.letIn("older")
+	y.letIn("root")
+	y.try("tried", allows(lineSet(t), "bbb", "yard"), Created{Tags: of("after:root")})
+	y.settle()
+	y.same("the order", y.order(), of("older", "root"))
+	y.raise("last")
+	y.same("held back", y.facts().HoldsBack, map[string]int(nil))
+	y.same("to finish next", y.next().Stories, []Blocker(nil))
+	y.letIn("real", "after:root")
+	y.same("the order with a story", y.order()[0], "root")
+	y.same("held back by a story", y.next().Stories[0].Holds, 1)
 }

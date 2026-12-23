@@ -102,7 +102,7 @@ func (d decider) holds(it *Item) int {
 	}
 	for next := slices.Clone(from); len(next) != 0; next = next[1:] {
 		for _, id := range waiters[next[0]] {
-			if !seen[id] {
+			if !seen[id] && d.state.Items[id].Trial == nil {
 				seen[id] = true
 				next = append(next, id)
 			}
