@@ -442,7 +442,12 @@ it. A change is on it within three seconds.
 
 - The first line has the name of the factory, whether it is served, the version
   that serves, and the places taken on each machine, as in `home 2/12`.
-- Under it stands one line for each of these that holds: the factory is not
+- The second line has the installed version, the applied commit of the factory
+  with its date, and the server that the factory has joined. When a newer commit
+  waits to be applied, it says so as `satelle status` does. The commit is a link
+  where the repository of the factory has a web address. When there is no room for
+  all stories, this line is left out before any of them.
+- Under these stands one line for each of these that holds: the factory is not
   served, the server does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
@@ -464,7 +469,10 @@ it. A change is on it within three seconds.
 - Schedules, in a factory that has some, has a line for each one for the factory
   and each one that this machine has a task of: how often it runs, the run that
   goes on, when the next is due or who put it on hold, and how the last one ended.
-- Latest has the newest events of the ledger, as many as fit.
+- Latest has the newest events of the ledger, as many as fit, and who did each: an
+  agent, gate or script with its machine, as in `coder@home`, or a person or the
+  orchestrator. The end of a run names the one that began it. The place is empty
+  for what Satelle did itself.
 - The last line has the number in each other view.
 
 In a factory that has joined a server, its name, each ID and each number is a link
@@ -808,7 +816,7 @@ satelle update
   for a program in a session of its own; elsewhere only the process group ends.
 - A terminal screen that is open goes on as the new program within seconds, in
   the same terminal. When it cannot, it keeps working, and a line under its
-  first one says that a newer version is installed and how to go on with it. When `serve` on
+  head says that a newer version is installed and how to go on with it. When `serve` on
   this machine runs another version, the screen and `satelle status` name both.
   A screen of a release from before this one does not follow: end it with `q`
   and open it again once.

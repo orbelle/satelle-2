@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/url"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -649,6 +650,33 @@ func (f *Factory) address(ctx context.Context) string {
 		return ""
 	}
 	return url
+}
+
+func webOf(address, commit string) string {
+	u, err := url.Parse(address)
+	if signIn, rest, found := strings.Cut(address, "@"); found && !strings.Contains(address, "://") {
+		host, path, _ := strings.Cut(rest, ":")
+		if strings.HasPrefix(path, "/") {
+			return ""
+		}
+		u, err = url.Parse("ssh://" + signIn + "@" + host + "/" + path)
+	}
+	if err != nil || u.Hostname() == "" {
+		return ""
+	}
+	path := strings.TrimSuffix(strings.TrimSuffix(u.EscapedPath(), "/"), ".git")
+	if strings.Trim(path, "/") == "" {
+		return ""
+	}
+	switch u.Scheme {
+	case "http", "https":
+		return u.Scheme + "://" + u.Host + path + "/commit/" + commit
+	case "ssh":
+		if u.User.Username() == "git" && strings.Contains(u.Hostname(), ".") {
+			return "https://" + u.Hostname() + path + "/commit/" + commit
+		}
+	}
+	return ""
 }
 
 var errNoHub error = engine.Refusal("this factory has not joined a server, and a remote joins through it")

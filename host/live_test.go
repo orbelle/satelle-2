@@ -2,10 +2,15 @@ package host
 
 import (
 	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"slices"
+	"sync/atomic"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -153,4 +158,78 @@ func TestTheLiveViewFollowsALedgerThatWasTakenOver(t *testing.T) {
 	theirs := ledger.Append(slices.Clone(mine[:last]), other)[last:]
 	must(t, w.store.TakeOver(uint64(len(mine)), uint64(last), theirs))
 	shows("after", "sto_theirs")
+}
+
+func TestTheLiveViewSaysWhichCommitIsInForceWithoutAskingTheServer(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	var asked atomic.Int64
+	server := httptest.NewServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { asked.Add(1) }))
+	defer server.Close()
+	must(t, w.setJoined(func(*joined) *joined { return &joined{Server: server.URL, Name: "trial"} }))
+	git(t, w.Root, "remote", "add", "origin", "git@git.example.com:team/trial.git")
+	v := w.liveView()
+	head := func() string { return git(t, w.Root, "rev-parse", "HEAD") }
+	is := func(when, commit, newer string) {
+		t.Helper()
+		l := w.lives(v)
+		p := l.Process
+		if p.Commit != commit || p.Newer != newer || p.Applies != "" || p.Link != "https://git.example.com/team/trial/commit/"+commit || l.Server != server.URL {
+			t.Errorf("%s the view says %+v at %s, and not commit %s with %q waiting", when, p, l.Server, commit, newer)
+		}
+		if want := git(t, w.Root, "show", "--no-patch", "--format=%ct", commit); fmt.Sprint(p.Date.Unix()) != want {
+			t.Errorf("%s the commit is of %s, and not of %s", when, p.Date, want)
+		}
+	}
+	first := head()
+	is("at first", first, "")
+	w.edit(configFile, "items = 2", "items = 3")
+	git(t, w.Root, "commit", "--quiet", "-am", "More items")
+	second := head()
+	is("after a commit", first, second)
+	is("a second later", first, second)
+	w.apply()
+	is("once it is applied", second, "")
+	if n := asked.Load(); n != 0 {
+		t.Errorf("the server was asked %d times", n)
+	}
+}
+
+func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	name, err := os.Hostname()
+	must(t, err)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
+			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
+			{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"nuc"}`)},
+		}}
+	}))
+	v := w.liveView()
+	did := func(most int) (all []string) {
+		t.Helper()
+		l, err := v.Read(t.Context(), most)
+		must(t, err)
+		for _, e := range l.Latest {
+			all = append(all, e.Subject+" "+e.Operation+" "+e.Who)
+		}
+		return all
+	}
+	w.gated("sto_far", "host 2", 1)
+	w.gated("sto_near", worker, 1)
+	want := []string{"sto_near engine.started left@desk", "sto_near engine.revised ", "sto_near engine.created ann", "sto_far engine.started left@nuc", "sto_far engine.revised ", "sto_far engine.created ann"}
+	if got := did(6); !slices.Equal(got, want) {
+		t.Errorf("who did it is %q, and not %q", got, want)
+	}
+	far := w.Book.Begun(func(a engine.Action) bool { return a.Item == "sto_far" })
+	if len(far) != 1 {
+		t.Fatalf("under way for sto_far is %+v", far)
+	}
+	must(t, w.Book.Finish(far[0].Answer(engine.Passed, ""), satelle))
+	must(t, w.Book.Pause("sto_near", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	want = []string{"sto_near engine.paused conductor", "sto_far engine.finished left@nuc"}
+	if got := did(2); !slices.Equal(got, want) {
+		t.Errorf("who did it is %q, and not %q", got, want)
+	}
 }

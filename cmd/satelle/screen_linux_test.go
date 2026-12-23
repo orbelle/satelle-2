@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/orbelle/satelle/v2/host"
 	"golang.org/x/sys/unix"
 )
 
@@ -191,12 +192,14 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", part("one", "2", "2"))
+	who, err := host.Username()
+	w.must(err)
 	s := w.screen()
-	s.shows(idle+number(version()), silent, " 0/4", "Latest", id+"  created", "backlog 1")
+	s.shows(idle+number(version()), "\ninstalled "+number(version())+"    process "+w.status().Applied[:8]+" of ", silent, " 0/4", "Latest", id+"  "+who+"  created", "backlog 1")
 	w.ok("move", id, "blocked", "which", "one")
-	s.shows("Actions 1", id+"  blocked", "Part one", id+"  now at blocked")
+	s.shows("Actions 1", id+"  blocked", "Part one", id+"  "+who+"  now at blocked")
 	other := w.story("Part two", part("two", "2", "2"))
-	s.shows(other+"  created", "backlog 1")
+	s.shows(other+"  "+who+"  created", "backlog 1")
 	w.serve()
 	s.shows(served)
 	w.stop()
@@ -228,11 +231,13 @@ func TestAnOpenScreenSaysWhatTheAgentAndThenTheGateDoes(t *testing.T) {
 func TestScreenEndsOnlyOnQAndCtrlC(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	who, err := host.Username()
+	w.must(err)
 	for _, key := range []string{"q", "\x03"} {
 		s := w.screen()
 		s.shows(idle)
 		s.press("\x1a\x1c\x13\x04\x1b[A\x1b[B\r Qxj\x1b")
-		s.shows(w.story("Part "+strings.Trim(key, "\x03"), "a text") + "  created")
+		s.shows(w.story("Part "+strings.Trim(key, "\x03"), "a text") + "  " + who + "  created")
 		if during := s.mode(); during.Lflag&(unix.ICANON|unix.ECHO) != 0 {
 			t.Error("the terminal is not in the mode of the screen")
 		}
@@ -352,6 +357,8 @@ func TestAScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 			w := newOlderWorld(t)
 			built, err := stamped()
 			w.must(err)
+			who, err := host.Username()
+			w.must(err)
 			installed := w.program
 			next := installed + ".next"
 			s := w.screen()
@@ -360,9 +367,9 @@ func TestAScreenThatCannotGoOnKeepsWorkingAndSaysHow(t *testing.T) {
 			w.must(os.WriteFile(next, []byte(text), 0o755))
 			w.must(os.Rename(next, installed))
 			s.shows("a newer version is installed: q, then satelle, goes on with it", idle+older)
-			s.shows(w.story("Part one", "a text")+"  created", idle+older)
-			if rows := strings.Split(s.text(), "\n"); !strings.HasPrefix(rows[2], "a newer version is installed: q, then satelle, goes on with it") {
-				t.Errorf("under the head stands %q", rows[1:3])
+			s.shows(w.story("Part one", "a text")+"  "+who+"  created", idle+older)
+			if rows := strings.Split(s.text(), "\n"); !strings.HasPrefix(rows[3], "a newer version is installed: q, then satelle, goes on with it") {
+				t.Errorf("under the head stands %q", rows[1:4])
 			}
 			s.inOrder(true)
 			if name == "it does not run" {

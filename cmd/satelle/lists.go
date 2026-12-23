@@ -213,24 +213,27 @@ func versions(s host.Status) []string {
 	return []string{"serve runs " + s.Serves, "this program is " + s.Version}
 }
 
+func newerCommit(commit, applies string) string {
+	switch {
+	case commit == "":
+		return ""
+	case applies != "":
+		return fmt.Sprintf("a newer commit %.12s waits: a story of workflow %s applies it", commit, applies)
+	}
+	return fmt.Sprintf("a newer commit %.12s waits: satelle apply", commit)
+}
+
 func head(s host.Status) []string {
 	serve := "serve runs"
 	if !s.Serving {
 		serve = "serve is not running"
-	}
-	newer := "no newer commit waits"
-	if s.Newer != "" {
-		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
-		if s.Applies != "" {
-			newer = fmt.Sprintf("a newer commit %.12s waits: a story of workflow %s applies it", s.Newer, s.Applies)
-		}
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
 	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
 	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, outage(s)...)
-	lines = append(append(lines, versions(s)...), newer)
+	lines = append(append(lines, versions(s)...), cmp.Or(newerCommit(s.Newer, s.Applies), "no newer commit waits"))
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
 	}
