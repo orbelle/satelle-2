@@ -15,6 +15,12 @@ type Looking struct {
 	To         map[string]string
 }
 
+func (w Workflow) looksBy(gate string) bool { return w.Look != nil && w.Look.Gate == gate }
+
+func (w Workflow) asks(it *Item) bool {
+	return it.Request != nil || w.Look != nil && it.Waiting[key(w.Look.Gate, 0)]
+}
+
 func (v view) look() []Action {
 	l := v.flow.Look
 	if l == nil || !v.applied.waits(v.it) {
@@ -39,6 +45,11 @@ func (v view) look() []Action {
 		return v.wait("%s", reason)
 	}
 	a := v.ask(l.Gate, 0, v.set.Gates[l.Gate])
+	if left, limit, set := v.patience(l.Gate, 0, true); set && left <= 0 {
+		out := v.base(KindExpire, outwaited(a.Agent, limit))
+		out.Gate, out.Attempt = l.Gate, a.Attempt
+		return []Action{out}
+	}
 	a.Reason = "it waits since " + v.it.Fresh.At.UTC().Format("2006-01-02 15:04") + " UTC and is looked at again"
 	a.Look = v.looking()
 	return []Action{a}

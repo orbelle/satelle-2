@@ -171,6 +171,7 @@ and `waiting` are each written once.
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
 | `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. |
+| `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates` is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
@@ -211,6 +212,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.answer` | The script that looks for the answer. |
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
 | `gates.NAME.limit` | How long the gate may take, counted from when it was asked. After that it could not be done. |
+| `gates.NAME.agent_wait` | The same for each agent of the gate by itself: how long it may be waited for in all, in one stay at the step, while it is at its limit. After that it could not judge, which is no failure. The gate of a route counts anew for each move that is asked for. Where the step has `agent_wait` too, the one that ends first counts. Only for a gate with `agents`. |
 | `gates.NAME.secrets` | The secrets its scripts are given. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |

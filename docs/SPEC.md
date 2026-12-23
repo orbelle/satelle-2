@@ -120,7 +120,7 @@ A workflow is substrate. The kernel holds no workflow, step or gate name, and wo
 
 A workflow is built from these and nothing else:
 
-- A step, done by an agent, a command or a person.
+- A step, done by an agent, a command or a person. A step or a gate can say how long it waits in all for an agent that is at its limit. After that it could not be done, which is no failure of the item.
 - A route between steps: where the work goes when it passes, and where it goes when it fails.
 - Gates on a route. Any route can have several, run together or in order, and all must pass. A gate is a script, a cold review by an agent that took no part in the work, a person's decision, or the answer of an outside process such as a pull request approval. A gate that asks outside says how often it looks for the answer. While it waits, the item takes no place on the machine and no agent session.
 - A queue: it collects the stories that reach a step, and starts a task that takes them on together. The task can send any one of them back. The factory chooses whether it starts by itself, or when the orchestrator or a person says so, and what becomes of its stories when it ends.

@@ -148,6 +148,10 @@ type Item struct {
 	Authors  []Author
 	Waiting  map[string]bool
 	Waited   time.Time
+	Spent    map[string]time.Duration
+	Asked    map[string]time.Duration
+	Idle     time.Duration
+	Tallied  time.Time
 
 	Stayed  bool
 	Counted bool
@@ -409,8 +413,13 @@ func (f *folder) fold(e ledger.Event) error {
 	return with(e, func(v Action) {
 		v.seq, v.Item = e.Sequence, e.Subject
 		k := key(v.Gate, v.Part)
+		flow := f.applied.set(it.Version).Workflows[it.Workflow]
+		it.tally(at, flow.asks(it))
 		switch e.Operation {
 		case OpWaited:
+			if flow.asks(it) != (it.Request != nil || flow.looksBy(v.Gate)) {
+				it.resume(at)
+			}
 			if len(it.Waiting) == 0 {
 				it.Waiting, it.Waited = map[string]bool{}, at
 			}
@@ -440,8 +449,11 @@ func (f *folder) fold(e ledger.Event) error {
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
+			it.resume(at)
 			it.Request, it.Requested, it.Declined = &v, at, ""
+			maps.DeleteFunc(it.Asked, func(of string, _ time.Duration) bool { return flow.Look == nil || of != key(flow.Look.Gate, 0) })
 		case OpDeclined:
+			it.resume(at)
 			it.Request, it.Declined = nil, v.Reason
 		case OpMoved:
 			f.moved(it, at, v)
@@ -505,6 +517,9 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Began = time.Time{}
 	it.Open = map[string]Attempt{}
 	it.Waiting = nil
+	it.Spent = nil
+	it.Asked = nil
+	it.Idle = 0
 	it.Work = nil
 	it.Queued = nil
 	it.Request = nil
@@ -566,6 +581,26 @@ func (it *Item) unpause(at time.Time) {
 	it.Paused = nil
 }
 
+func (it *Item) tally(at time.Time, asked bool) {
+	d := max(0, at.Sub(it.Tallied))
+	if len(it.Waiting) != 0 {
+		spent := &it.Asked
+		if !asked {
+			spent = &it.Spent
+			it.Idle += d
+		}
+		if *spent == nil {
+			*spent = map[string]time.Duration{}
+		}
+		for k := range it.Waiting {
+			(*spent)[k] += d
+		}
+	}
+	if at.After(it.Tallied) {
+		it.Tallied = at
+	}
+}
+
 func (it *Item) held(worker string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })
 }
@@ -574,8 +609,10 @@ func (it *Item) changed(seq uint64, at time.Time) {
 	if !it.Stayed {
 		return
 	}
-	work := it.Work
+	it.tally(at, true)
+	work, asked := it.Work, it.Asked
 	it.enter(it.Step, seq, at)
+	it.Asked = asked
 	if work != nil && work.Verdict == Passed {
 		it.Work = work
 	}
@@ -616,7 +653,12 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
-	if open.Look != nil {
+	if flow := f.applied.set(it.Version).Workflows[it.Workflow]; open.Look != nil || flow.looksBy(v.Gate) {
+		if open.Look == nil {
+			open.seq = seq
+		}
+		it.resume(at)
+		delete(it.Asked, k)
 		f.looked(it, open, at, v.Report)
 		return
 	}

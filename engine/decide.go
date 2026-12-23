@@ -190,6 +190,9 @@ func (d decider) item(it *Item) []Action {
 		return v.settle(verdict, reasons, due)
 	}
 	if v.step.works() && it.Work == nil {
+		if left, limit, set := v.patience("", 0, false); v.step.Agent != "" && set && left <= 0 {
+			return v.settle(Cannot, []string{outwaited(v.step.Agent, limit)}, nil)
+		}
 		return []Action{v.do()}
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
@@ -225,6 +228,40 @@ func (v view) onHold() string {
 		until = p.Until.UTC().Format(time.RFC3339)
 	}
 	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
+}
+
+func (v view) patience(gate string, part int, asked bool) (left time.Duration, limit Duration, set bool) {
+	it, k := v.it, key(gate, part)
+	spent := it.Spent
+	if asked {
+		spent = it.Asked
+	}
+	live := v.flow.asks(it) == asked
+	waits := live && it.Waiting[k]
+	if _, awaited := spent[k]; !awaited && !waits {
+		return 0, 0, false
+	}
+	running := max(0, v.now.Sub(it.Tallied))
+	if v.step.AgentWait != 0 && !asked {
+		left, limit, set = time.Duration(v.step.AgentWait)-it.Idle, v.step.AgentWait, true
+		if live && len(it.Waiting) != 0 {
+			left -= running
+		}
+	}
+	if own := v.set.Gates[gate].AgentWait; own != 0 {
+		rest := time.Duration(own) - spent[k]
+		if waits {
+			rest -= running
+		}
+		if !set || rest < left {
+			left, limit, set = rest, own, true
+		}
+	}
+	return left, limit, set
+}
+
+func outwaited(agent string, limit Duration) string {
+	return fmt.Sprintf("agent %s was at its limit for longer than the %s that agent_wait allows", agent, limit)
 }
 
 func (v view) ranOut() []Action {
@@ -365,6 +402,11 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 		}
 		r, ok := v.it.Results[k]
 		if !ok || !v.stands(name, g, r, since, fresh) {
+			if left, limit, set := v.patience(name, part, fresh); len(g.Agents) != 0 && set && left <= 0 {
+				count[Cannot]++
+				reasons = append(reasons, outwaited(g.Agents[part], limit))
+				continue
+			}
 			due = append(due, v.ask(name, part, g))
 			continue
 		}
