@@ -188,7 +188,7 @@ func head(s host.Status) []string {
 	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
+	lines := append([]string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}, outage(s)...)
 	lines = append(append(lines, versions(s)...), newer)
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
@@ -232,6 +232,34 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func outage(s host.Status) []string {
+	j := s.Joined
+	if j == nil || j.Away == nil {
+		return nil
+	}
+	starts := "nothing new starts, because the prime gives work through the server; what runs goes on"
+	prime, _ := cloud.PrimeOf(j.Hosts)
+	var cannot string
+	for _, h := range j.Hosts {
+		if h.This {
+			cannot = h.Cannot()
+		}
+	}
+	switch {
+	case !s.Serving:
+		starts = "nothing new starts, because serve is not running"
+	case cannot != "":
+		starts = "nothing new starts, because this machine cannot work: " + cannot
+	case len(j.Hosts) < 2 && !j.Started:
+		starts = "work goes on, because no other machine can be prime"
+	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
+		starts = fmt.Sprintf("new work starts until %s, when its time as prime ends", j.Until.Local().Format(time.TimeOnly))
+	case prime.This && j.Until != nil:
+		starts = fmt.Sprintf("nothing new starts, because its time as prime ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
+	}
+	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
 }
 
 func changes(s host.Status) string {

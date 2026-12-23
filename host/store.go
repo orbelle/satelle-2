@@ -94,6 +94,19 @@ func (s *Store) Read(after uint64) ([]ledger.Event, error) {
 	return events, rows.Err()
 }
 
+func (s *Store) since(operations ...string) (first uint64, err error) {
+	for _, operation := range operations {
+		var at uint64
+		if err := s.db.QueryRow("SELECT coalesce(min(sequence), 0) FROM events WHERE instr(event, ?) > 0", `"`+operation+`"`).Scan(&at); err != nil {
+			return 0, err
+		}
+		if at != 0 && (first == 0 || at < first) {
+			first = at
+		}
+	}
+	return first, nil
+}
+
 func (s *Store) Append(events []ledger.Event) error {
 	return s.write(func(tx *sql.Tx, last uint64) error { return insert(tx, last, events) })
 }

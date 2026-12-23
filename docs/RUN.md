@@ -178,11 +178,31 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
 
+## When the server does not answer
+
+With several machines, one is prime by a lease of 20 seconds that the server
+renews. A factory of one machine works on without the server, unless that machine
+is a worker in a container: it keeps to its lease as if there were others.
+
+- What runs on any machine goes on to its end, and its result counts when the
+  server answers again. The time without a prime counts against no limit.
+- The prime starts new work until its lease ends. After that nothing new starts
+  until the server names a prime.
+- When the server answers again, the machine that was prime is waited for: one
+  minute, or `machine.prime_grace` in `satelle.toml`.
+- `satelle story new` and `satelle story revise` on the machine that was prime
+  are kept there, and carried out when it is prime again.
+- When another machine is prime all the same, it takes the results that the old
+  one set aside. `satelle status` names each that it cannot take under "needs a
+  person", until a person says `satelle seen N`.
+- `satelle status` says since when the server is away, whether new work starts,
+  and how many events wait to be sent.
+
 ## Connect an AI client
 
-An AI client such as Claude reads the factories of a server over MCP. It needs
-only this address, where SERVER is the address of your server, such as
-`https://v2.satelle.dev`:
+An AI client such as Claude reads the factories of a server over MCP, and
+changes those that you let it change. It needs only this address, where SERVER is
+the address of your server, such as `https://v2.satelle.dev`:
 
 ```
 SERVER/mcp
@@ -200,8 +220,18 @@ SERVER/mcp
 
 The browser opens the sign-in of the server. Then a page says which client asks,
 where its access goes and what it may do. Choose Allow only if you started this
-yourself. The client reads every factory that you may see and changes nothing. A
-token of a machine and a key are not taken.
+yourself. The client then reads every factory that you may see, and changes none.
+A token of a machine and a key are not taken.
+
+To let a client change a factory, open **Clients** on a page of the server and
+choose the factory beside the client, then Allow. A client that asks for a change
+without that access is told the address of the same page, and can give it to you.
+The access is for one factory. End beside its name takes it away at once.
+
+What the client does is recorded as made by the client for you, such as
+`Claude for ann`. An answer or a move that the workflow leaves to a person alone
+is not done by the client. It gets the address of a page where you find what it
+proposed, and there you change it, confirm it or decline it.
 
 To end the access of a client, open **Clients** on a page of the server and choose
 End. It ends at once. A client that has not asked for 30 days signs in again.
@@ -215,6 +245,17 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `releases` | its queues, what they carry, and the tasks that took it |
 | `machines` | its machines and agents |
 | `text` | the rest of a text that another answer cut |
+| `form` | what a story of a factory takes, with one that passed its first gates |
+| `act` | what became of an act: it waits, was carried out, or was refused and why |
+
+| Tool | What it changes |
+|---|---|
+| `raise` | raises a story |
+| `change` | replaces what a story says |
+| `move` | moves a story by a route of its workflow, such as to stop or resume it |
+| `answer` | proposes the answer to what a person is asked, which you confirm |
+| `start` | starts a queue |
+| `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
 same. A client may ask 60 times at once and then once a second. When it asks more

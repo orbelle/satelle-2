@@ -152,6 +152,7 @@ type Item struct {
 	Asked    map[string]time.Duration
 	Idle     time.Duration
 	Tallied  time.Time
+	Away     time.Time
 
 	Stayed  bool
 	Counted bool
@@ -212,6 +213,7 @@ type Attempt struct {
 	Action
 	Started time.Time
 	Asked   bool
+	place   string
 }
 
 type Outcome struct {
@@ -267,6 +269,7 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
+	From string    `json:",omitempty"`
 }
 
 type Result struct {
@@ -288,9 +291,16 @@ func key(gate string, part int) string {
 }
 
 func Fold(events []ledger.Event) (Applied, State, error) {
+	return Replay(events, func(ledger.Event, State) error { return nil })
+}
+
+func Replay(events []ledger.Event, each func(ledger.Event, State) error) (Applied, State, error) {
 	f := newFolder()
 	for _, e := range events {
 		if err := f.follow(e); err != nil {
+			return Applied{}, State{}, err
+		}
+		if err := each(e, f.state); err != nil {
 			return Applied{}, State{}, err
 		}
 	}
@@ -414,7 +424,11 @@ func (f *folder) fold(e ledger.Event) error {
 		v.seq, v.Item = e.Sequence, e.Subject
 		k := key(v.Gate, v.Part)
 		flow := f.applied.set(it.Version).Workflows[it.Workflow]
-		it.tally(at, flow.asks(it))
+		counted := at
+		if e.Operation == OpResumed && v.From != nil {
+			counted = *v.From
+		}
+		it.tally(counted, flow.asks(it))
 		switch e.Operation {
 		case OpWaited:
 			if flow.asks(it) != (it.Request != nil || flow.looksBy(v.Gate)) {
@@ -425,14 +439,18 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Waiting[k] = true
 		case OpResumed:
-			it.resume(at)
+			if v.From != nil {
+				it.away(*v.From, at)
+			} else {
+				it.resume(at)
+			}
 		case OpStarted:
 			if it.Waiting[k] && len(it.Waiting) == 1 {
 				it.resume(at)
 			}
 			delete(it.Waiting, k)
 			it.Tries[k] = v.Attempt
-			it.Open[k] = Attempt{Action: v, Started: at}
+			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
 			it.Place = cmp.Or(v.Worker, it.Place)
 			if v.Look != nil {
 				it.Place = ""
@@ -601,6 +619,43 @@ func (it *Item) tally(at time.Time, asked bool) {
 	}
 }
 
+func (it *Item) away(from, at time.Time) {
+	if it.Away.After(from) {
+		from = it.Away
+	}
+	moved := func(t time.Time) time.Time {
+		since := from
+		if t.After(since) {
+			since = t
+		}
+		if t.IsZero() || !at.After(since) {
+			return t
+		}
+		return t.Add(at.Sub(since))
+	}
+	it.Entered, it.Since = moved(it.Entered), moved(it.Since)
+	if len(it.Waiting) == 0 {
+		it.Began = moved(it.Began)
+	}
+	for k, open := range it.Open {
+		open.Started = moved(open.Started)
+		it.Open[k] = open
+	}
+	it.Away, it.Tallied = at, at
+}
+
+func (it *Item) Has(a Action, since uint64, asks bool) bool {
+	k := key(a.Gate, a.Part)
+	if asks && it.Open[k].Asked {
+		return true
+	}
+	if a.Gate == "" {
+		return it.Work != nil
+	}
+	r, ok := it.Results[k]
+	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
+}
+
 func (it *Item) held(worker string) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a Attempt) bool { return worker != "" && a.Worker == worker })
 }
@@ -646,6 +701,9 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	open := it.Open[k]
 	if v.Gate == "" {
 		it.Sessions = include(it.Sessions, v.Session)
+	}
+	if v.From != "" && !open.Asked {
+		it.Place = open.place
 	}
 	if open.Kind == KindAsk && v.Verdict == Passed && !open.Asked {
 		open.Asked, open.Worker = true, ""

@@ -272,6 +272,10 @@ func TestAC4AHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 		}
 	}
 	shows()
+	with := cloud.Host{Offer: b.offerWith(t.Context(), &ofAside{"aside", []outcome{{Item: "sto_1"}}})}
+	if !strings.Contains(with.Cannot(), reason) || len(resultsOf(with, "aside")) != 1 {
+		t.Errorf("AC3: a host that cannot work offers what was set aside as %s", with.Offer)
+	}
 	b.stop()
 	cloudtest.Exec(t, s.Owner, `UPDATE cloud.hosts SET offer = '{"items":1}' WHERE host = 2`)
 	shows()

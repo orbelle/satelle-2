@@ -207,6 +207,7 @@ var routes = map[string]string{
 	"/f/north/":                     "GET /f/{factory}/{$}",
 	"/f/north/needs":                "GET /f/{factory}/needs",
 	"/f/north/stories":              "GET /f/{factory}/stories",
+	"/f/north/new":                  "GET /f/{factory}/new",
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
 }
 

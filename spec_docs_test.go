@@ -126,6 +126,21 @@ func TestAC8TheRunDocumentNamesTheWorkerCommand(t *testing.T) {
 	}
 }
 
+func TestAC2TheDocumentsSayHowAnAIClientMayChangeAFactory(t *testing.T) {
+	t.Parallel()
+	for name, wants := range map[string][]string{
+		"SPEC.md": {"made as the person signed in, or by an AI client in its own name for that person.", "\n- An AI client changes a factory only where the person has let it, for each factory, in the browser. What a workflow leaves to a person alone waits there for that person."},
+		"RUN.md":  {"\nTo let a client change a factory, open **Clients**", "`Claude for ann`", "| `raise` |", "| `change` |", "| `move` |", "| `answer` |", "| `start` |", "| `take_back` |", "| `act` |", "| `form` |"},
+	} {
+		text := mustRead(t, filepath.Join(repoRoot(t), "docs", name))
+		for _, want := range wants {
+			if !strings.Contains(text, want) {
+				t.Errorf("AC2: docs/%s does not say %q", name, want)
+			}
+		}
+	}
+}
+
 func TestAC9TheRunDocumentSaysHowToConnect(t *testing.T) {
 	t.Parallel()
 	_, section, found := strings.Cut(mustRead(t, filepath.Join(repoRoot(t), "docs", "RUN.md")), "\n## Connect an AI client\n")

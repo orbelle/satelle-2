@@ -36,6 +36,9 @@ type Source interface {
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error
 	TakeBack(ctx context.Context, factory, act string) error
+	Who(ctx context.Context) (client, person string)
+	SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error
+	TakeBackFor(ctx context.Context, factory, act string) error
 }
 
 type Site struct {

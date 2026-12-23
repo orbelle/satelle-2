@@ -38,6 +38,7 @@ const usage = `satelle COMMAND
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
   unhold ID [REASON]                take a story off hold; it goes on at the same step
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
@@ -249,6 +250,7 @@ var commands = map[string]command{
 	"hold":         {2, -1, call.hold},
 	"unhold":       {1, -1, call.unhold},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
 	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},

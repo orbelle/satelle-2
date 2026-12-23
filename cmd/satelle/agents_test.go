@@ -287,3 +287,19 @@ func TestAnAgentOrchestratesAMachineThatHasNoPersonAtIt(t *testing.T) {
 		t.Errorf("the story was dropped by %+v", e)
 	}
 }
+
+func TestAC3OnlyAPersonSaysThatItWasSeen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.refused("event 1 is nothing that waits to be seen", "seen", "1")
+	for mark, want := range map[string]string{"CLAUDECODE=1": "only a person says that they saw it", "SATELLE_SESSION=s": "reports only through its own verdict",
+		"SATELLE_GATE=g": "which only judges", "SATELLE_ITEM=sto_1": "only a person does it"} {
+		was := w.env
+		w.env = append(slices.Clone(was), mark)
+		w.refused(want, "seen", "1")
+		w.env = was
+	}
+	if out, err := w.run("seen", "it"); err == nil || !strings.Contains(out, "seen N") {
+		t.Errorf("AC3: something that is no number: %v\n%s", err, out)
+	}
+}
