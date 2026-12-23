@@ -166,7 +166,7 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_3", To: "inking", For: 1, Made: time.Now()}
 	w.source.acts = []cloud.Act{act}
 	d := w.desk(home)
-	for _, path := range []string{home, home + "needs", home + "start/idea", home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
+	for _, path := range []string{"/f/", home, home + "needs", home + "start/idea", home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
 		for _, width := range []int{1600, 390} {
 			d.Look(width, 1000, "light", "no-preference")
 			d.open(path)
@@ -598,4 +598,84 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 		w.toPatron("sto_9")
 	})
 	refreshed("the entry itself leaves", "2", func() { w.must(w.book.Move("sto_3", "binned", "", "no", patron)) })
+}
+
+func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
+	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: time.Now(), Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
+	w.source.beat(nuc)
+	d := w.desk("/f/")
+	d.is("the first list", "document.querySelectorAll('.tile').length === 2")
+	d.Run("window.tiles = [...document.querySelectorAll('.tile')]; window.counts = [...tiles[1].querySelectorAll('dd')]", nil)
+	const same = "[...document.querySelectorAll('.tile')].filter(e => tiles.includes(e)).length === 2 && [...tiles[1].querySelectorAll('dd')].every((e, i) => e === counts[i])"
+	places := []string{"#main h1", "#refresh span"}
+	asks := func(what, want string) {
+		t.Helper()
+		d.move(places[0])
+		places[0], places[1] = places[1], places[0]
+		if got := d.tick(10 * time.Second); got != want {
+			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
+		}
+	}
+	read := w.source.calls
+	asks("nothing new", "changes")
+	d.change(func() {
+		beat := nuc
+		beat.Seen = nuc.Seen.Add(15 * time.Second)
+		beat.Offer = offers("2.3.32", "0123abcd", 6, 2, "")
+		w.source.beat(beat)
+	})
+	asks("a beat", "changes")
+	if w.source.calls != read {
+		t.Errorf("with nothing new the ledgers were read %d times", w.source.calls-read)
+	}
+	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
+	asks("an event", "changes page")
+	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '2' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
+	d.change(func() {
+		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Seen: nuc.Seen})
+	})
+	asks("a machine that serves no more", "changes page")
+	d.is("a machine that serves no more", same+" && tiles.every(e => e.innerText.includes('no machine'))")
+	d.change(func() {
+		w.source.factories = slices.Insert(slices.Clone(w.source.factories), 0, pages.Factory{ID: "fac_3", Name: "Archive"})
+		w.source.events["fac_3"] = nil
+	})
+	asks("a factory that joins", "changes page")
+	d.is("a factory that joins", same+" && document.querySelector('.tile h2').textContent === 'Archive'")
+	asks("after all that", "changes")
+
+	d.tick(50 * time.Second)
+	d.is("a minute unused", pause)
+	if got := d.tick(10 * time.Minute); got != "" {
+		t.Errorf("while it rests the list asks for %q", got)
+	}
+	d.move(places[0])
+	d.Wait(usual)
+	if got := d.tick(0); got != "changes" {
+		t.Errorf("used again the list asks for %q", got)
+	}
+	d.Click("#refresh button")
+	d.Run("tick(1000)", nil)
+	d.Wait(quiet)
+	if got := d.requests(); got != "page" {
+		t.Errorf("a press asks for %q", got)
+	}
+}
+
+func TestTheCountOfTheLastDayGoesDownWithoutAnAnswerOfTheServer(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+	d := w.desk("/f/")
+	const ended = "document.querySelector('.day').textContent"
+	d.tick(23 * time.Hour)
+	d.is("before a day is over", ended+" === '1 ended in 24 hours, 0 machines'")
+	d.tick(time.Hour + time.Minute)
+	d.is("a day later", ended+" === '0 ended in 24 hours, 0 machines'")
+	if got := d.requests(); got != "" {
+		t.Errorf("while the page rests it asks for %q", got)
+	}
 }

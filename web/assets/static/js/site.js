@@ -1,6 +1,6 @@
 // The only script: it applies the saved colour theme before first paint,
 // then shows the theme toggle and the copy buttons, counts ages on, opens
-// a row of a list where it is clicked and refreshes the page of a factory.
+// a row of a list where it is clicked and refreshes the pages of the factories.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -67,6 +67,10 @@
       time.title = time.title || time.textContent;
       write(time, age(seconds));
       young = young || seconds < 3600;
+    });
+    // What ended a day ago leaves the count, though nothing new came.
+    document.querySelectorAll('[data-ends]').forEach(function (e) {
+      write(e, String((e.getAttribute('data-ends').match(/\d+/g) || []).filter(function (at) { return Date.now() / 1000 - at < 86400; }).length));
     });
     return young;
   }

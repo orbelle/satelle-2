@@ -60,7 +60,7 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.shows(needs, "Actions 1"+heads+"sto_1 inking Ode gate patron asks patron")
 	w.shows(stopped, "Stopped 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
-	w.shows("/f/", "Scriptorium needs you: 1")
+	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold")
 	w.same("AC2: ann", w.offersOpened(stopped, "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
@@ -97,7 +97,7 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 		t.Helper()
 		w.shows(needs, "Nothing needs a person.")
 		w.hides(needs, "Buy ink")
-		w.hides("/f/", "needs you")
+		w.shows("/f/", "Actions 0")
 	}
 	unseen()
 	w.shows(home+"before/tray", fmt.Sprintf("waits until action %d is reviewed", ids["sto_2"]))
@@ -115,12 +115,12 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 	w.shows(needs, "Actions 1", "Buy ink for sto_1")
 	w.hides(needs, "Buy ink for sto_2")
 	w.shows(stopped, "Stopped 1", "Buy ink for sto_2: "+engine.NoRoom)
-	w.shows("/f/", "needs you: 1")
+	w.shows("/f/", "Actions 1")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
 	w.shows(needs, "Actions 2", "Buy ink for sto_1", "Buy ink for sto_2")
-	w.shows("/f/", "needs you: 2")
+	w.shows("/f/", "Actions 2")
 }
 
 func TestAC2AnAIClientReadsThreeLists(t *testing.T) {

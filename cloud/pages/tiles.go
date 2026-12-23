@@ -1,0 +1,188 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	day      = 24 * time.Hour
+	metInDay = "done in 24 hours"
+	allInDay = "ended in 24 hours"
+)
+
+type tile struct {
+	Name    string
+	Href    string
+	Fault   bool
+	Serving int
+	Last    time.Time
+	Counts  []count
+	Word    string
+	ends    []time.Time
+}
+
+type count struct {
+	Label string
+	Size  int
+	Tone  string
+}
+
+func (t tile) Ended() int { return len(t.ends) }
+
+func (t tile) Ends() string {
+	all := make([]string, len(t.ends))
+	for i, at := range t.ends {
+		all[i] = fmt.Sprint(at.Unix())
+	}
+	return strings.Join(all, " ")
+}
+
+func (t tile) Machines() string {
+	if t.Serving == 1 {
+		return "1 machine"
+	}
+	return fmt.Sprintf("%d machines", t.Serving)
+}
+
+func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
+	said, unseen := h.glance(r.Context())
+	list, err := h.source.Factories(r.Context())
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	var tiles []tile
+	for _, f := range list {
+		tiles = append(tiles, h.tile(r.Context(), f))
+	}
+	p := page{Layout: h.layout(r, "Factories"), Content: tiles, Ask: Root + "changes"}
+	faulty := slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault })
+	if faulty {
+		p.Ask += "?again=1"
+	}
+	if unseen == nil {
+		p.Mark = markOfList(said, faulty, time.Now())
+	}
+	body, err := render("factories", p)
+	if err != nil {
+		h.site.Fault(w, r, err)
+		return
+	}
+	answer(w, r, body, untimed(body, p.Mark))
+}
+
+func (h *Pages) tile(ctx context.Context, f Factory) tile {
+	t := tile{Name: f.Name, Href: Address(f.ID)}
+	k := h.keep(f)
+	defer h.release(k)
+	k.mu.Lock()
+	defer k.mu.Unlock()
+	if err := k.refresh(ctx, h.source, h.grow(k)); err != nil {
+		t.Fault = true
+		return t
+	}
+	hosts, err := h.source.Hosts(ctx, f.ID)
+	if err != nil {
+		t.Fault = true
+		return t
+	}
+	k.meet(hosts)
+	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts()
+	t.ends, t.Word = k.ended(time.Now())
+	return t
+}
+
+func serving(hosts []cloud.Host) (n int) {
+	for _, h := range hosts {
+		if h.Serves && !h.Gone {
+			n++
+		}
+	}
+	return n
+}
+
+func (k *kept) counts() (all []count) {
+	for _, of := range [][2]string{{engine.InActions, toneSome}, {engine.InStopped, toneBad}, {engine.InRunning, ""}} {
+		f := k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })]
+		c := count{Label: f.Label, Size: f.number()}
+		if c.Size != 0 {
+			c.Tone = of[1]
+		}
+		all = append(all, c)
+	}
+	var starts []folder
+	for _, f := range k.views {
+		if f.kind == engine.InStart && slices.ContainsFunc(f.entries, func(e placed) bool { return !e.it.IsTask() }) {
+			starts = append(starts, f)
+		}
+	}
+	switch len(starts) {
+	case 0:
+		return all
+	case 1:
+		return append(all, count{Label: starts[0].Label, Size: starts[0].number()})
+	}
+	sum := count{Label: "Waiting to start"}
+	for _, f := range starts {
+		sum.Size += len(f.entries)
+	}
+	return append(all, sum)
+}
+
+func (k *kept) ended(now time.Time) (ends []time.Time, word string) {
+	var met []string
+	if set := k.applied.Sets[k.applied.Current]; set != nil {
+		met = set.Depends.MetBy
+	}
+	for _, id := range k.state.Order {
+		it := k.state.Items[id]
+		if it.Ended && !it.IsTask() && it.Trial == nil && now.Sub(it.Entered) < day && (len(met) == 0 || slices.Contains(met, it.Step)) {
+			ends = append(ends, it.Entered)
+		}
+	}
+	if len(met) == 0 {
+		return ends, allInDay
+	}
+	return ends, metInDay
+}
+
+func (h *Pages) glance(ctx context.Context) (said []any, err error) {
+	all, err := h.look(ctx, "", h.source.LookAll(ctx))
+	if err != nil {
+		return nil, err
+	}
+	for _, f := range all.Factories {
+		said = append(said, f.ID, f.Name)
+		if seen, err := h.seen(ctx, f.ID); err == nil {
+			said = append(said, seen.Head, serving(seen.Hosts), goneOf(seen.Hosts))
+		}
+	}
+	return said, nil
+}
+
+func markOfList(said []any, again bool, now time.Time) string {
+	if again {
+		said = append(said, now.Truncate(time.Minute).Unix())
+	}
+	data, _ := json.Marshal(said)
+	return digest(data)
+}
+
+func (h *Pages) changesOfList(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	said, err := h.glance(r.Context())
+	if err != nil {
+		h.site.Fault(w, r, errUnlisted)
+		return
+	}
+	tell(w, markOfList(said, r.URL.Query().Has("again"), time.Now()), map[string]time.Time{})
+}

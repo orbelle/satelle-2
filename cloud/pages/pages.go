@@ -36,6 +36,7 @@ type Source interface {
 	Send(ctx context.Context, factory string, a cloud.Act) error
 	TakeBack(ctx context.Context, factory, act string) error
 	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
+	LookAll(ctx context.Context) func(context.Context) (Seen, error)
 	Who(ctx context.Context) (client, person string)
 	SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error
 	TakeBackFor(ctx context.Context, factory, act string) error
@@ -131,6 +132,7 @@ func New(source Source, site Site, most int64) *Pages {
 	h := &Pages{source: source, site: site, most: most, kept: map[Factory]*kept{}, mux: mux, watches: watches{of: map[watched]*watch{}}}
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
+	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
 	for _, kind := range []string{engine.InActions, engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
@@ -222,24 +224,6 @@ type listed struct {
 	Href  string
 	Needs int
 	Fault bool
-}
-
-func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
-	list, err := h.source.Factories(r.Context())
-	if err != nil {
-		h.site.Fault(w, r, err)
-		return
-	}
-	var content []listed
-	for _, f := range list {
-		content = append(content, h.listed(r.Context(), f))
-	}
-	body, err := render("factories", page{Layout: h.layout(r, "Factories"), Content: content})
-	if err != nil {
-		h.site.Fault(w, r, err)
-		return
-	}
-	answer(w, r, body, tagOf(body))
 }
 
 func (h *Pages) listed(ctx context.Context, f Factory) listed {
@@ -356,7 +340,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	if err != nil {
 		return nil, "", err
 	}
-	tag = tagOf(bytes.Replace(body, []byte(p.Mark), nil, 1))
+	tag = untimed(body, p.Mark)
 	if template == "stories" {
 		if len(k.sent) >= tags {
 			clear(k.sent)
@@ -395,6 +379,10 @@ func render(template string, p page) ([]byte, error) {
 
 func tagOf(body []byte) string {
 	return `"` + digest(body) + `"`
+}
+
+func untimed(body []byte, mark string) string {
+	return tagOf(bytes.Replace(body, []byte(mark), nil, 1))
 }
 
 func digest(data []byte) string {

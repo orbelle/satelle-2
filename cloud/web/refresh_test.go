@@ -39,10 +39,19 @@ func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
 	if !strings.Contains(page.body, `data-mark="`+mark+`"`) {
 		t.Errorf("AC3: the page does not have the mark %s of an asking", mark)
 	}
+	list := l.ask("/f/", routes["/f/"], "")
+	all := l.ask("/f/changes", "GET /f/changes", "")
+	if all.statements != 1 || all.rows != 1 {
+		t.Errorf("AC7: an asking for the list makes %d statements and reads %d rows, and not only the sign-in", all.statements, all.rows)
+	}
+	whole := markOf(t, all)
+	if !strings.Contains(list.body, `data-mark="`+whole+`"`) {
+		t.Errorf("AC7: the list does not have the mark %s of an asking", whole)
+	}
 	c.factory.story("sto_2", "Sonnet of dust")
 	c.factory.send()
 	for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-		if markOf(t, l.fetch(changes, "")) != mark {
+		if markOf(t, l.fetch(changes, "")) != mark && markOf(t, l.fetch("/f/changes", "")) != whole {
 			break
 		}
 		if time.Now().After(end) {
@@ -55,7 +64,9 @@ func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
 	if got := l.fetch("/f/absent/changes", ""); got.status != http.StatusNotFound {
 		t.Errorf("AC3: a factory of nobody answers %d", got.status)
 	}
-	if out := browsertest.New(t, nil).Open(c.server + changes); out.Status != http.StatusSeeOther {
-		t.Errorf("AC3: one who is not signed in gets %d", out.Status)
+	for _, path := range []string{changes, "/f/changes"} {
+		if out := browsertest.New(t, nil).Open(c.server + path); out.Status != http.StatusSeeOther {
+			t.Errorf("AC3: one who is not signed in gets %d at %s", out.Status, path)
+		}
 	}
 }
