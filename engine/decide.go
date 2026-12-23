@@ -29,6 +29,7 @@ const (
 	KindDecline Kind = "decline"
 	KindGoOn    Kind = "go-on"
 	KindWait    Kind = "wait"
+	KindEnd     Kind = "end"
 )
 
 type Action struct {
@@ -37,6 +38,7 @@ type Action struct {
 	Workflow    string     `json:",omitempty"`
 	Version     string     `json:",omitempty"`
 	Source      string     `json:",omitempty"`
+	Commit      string     `json:",omitempty"`
 	Step        string     `json:",omitempty"`
 	Visit       int        `json:",omitempty"`
 	Revision    Revision   `json:",omitzero"`
@@ -46,6 +48,7 @@ type Action struct {
 	Attempt     int        `json:",omitempty"`
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
+	Prime       bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
 	Skill       string     `json:",omitempty"`
@@ -75,6 +78,7 @@ type Action struct {
 	Look        *Looking   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
+	From        *time.Time `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -121,7 +125,7 @@ func (v view) left() bool {
 }
 
 func (v view) held() bool {
-	return v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
+	return !v.it.Ended && v.it.Queue == "" && (v.flow.Before(v.it.Step) || v.step.Park && v.flow.Before(v.it.Prior))
 }
 
 func (v view) letIn() bool {
@@ -141,7 +145,7 @@ func (v view) rank() int {
 func (d decider) item(it *Item) []Action {
 	v := d.view(it)
 	switch {
-	case v.step.End:
+	case v.step.End || it.Ended:
 		return nil
 	case it.Paused != nil:
 		return v.paused()
@@ -160,7 +164,11 @@ func (d decider) item(it *Item) []Action {
 		return v.wait("%s", reason)
 	}
 	if rule := v.unmet(v.step.When); rule != "" && it.Began.IsZero() && it.Task == "" {
-		return v.move(v.step.Pass, CauseSkip, "the step is skipped, "+rule, rule, nil)
+		why := "the step is skipped, " + rule
+		if v.last() {
+			return []Action{v.base(KindEnd, why)}
+		}
+		return v.move(v.step.Pass, CauseSkip, why, rule, nil)
 	}
 	if it.Task != "" {
 		return v.wait("carried by %s", it.Task)
@@ -197,7 +205,7 @@ func (d decider) item(it *Item) []Action {
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
 	switch {
-	case verdict != Passed || v.step.Queue == "":
+	case verdict != Passed || v.step.Queue == "" || v.last():
 		return v.settle(verdict, reasons, due)
 	case returned:
 		return v.settle(Passed, []string{it.Queued.Reason}, nil)
@@ -264,6 +272,26 @@ func outwaited(agent string, limit Duration) string {
 	return fmt.Sprintf("agent %s was at its limit for longer than the %s that agent_wait allows", agent, limit)
 }
 
+func (v view) timed() bool {
+	if v.it.Ended || v.it.Paused != nil {
+		return false
+	}
+	timed := v.step.Limit != 0 || v.step.Queue != ""
+	for _, open := range v.it.Open {
+		timed = timed || v.set.Gates[open.Gate].Limit != 0
+	}
+	if len(v.it.Waiting) == 0 {
+		return timed
+	}
+	timed = timed || v.step.AgentWait != 0
+	for name, g := range v.set.Gates {
+		for part := range g.Agents {
+			timed = timed || g.AgentWait != 0 && v.it.Waiting[key(name, part)]
+		}
+	}
+	return timed
+}
+
 func (v view) ranOut() []Action {
 	return v.settle(Cannot, []string{fmt.Sprintf("the limit of %s at this step ran out", v.step.Limit)}, nil)
 }
@@ -311,6 +339,7 @@ func (v view) do() Action {
 	}
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
+	a.Prime = s.Prime
 	a.Skill = s.Skill
 	a.Writes = s.Writes
 	a.Commands = s.Commands
@@ -324,6 +353,9 @@ func (v view) settle(verdict Verdict, reasons []string, due []Action) []Action {
 	case "":
 		return due
 	case Passed:
+		if v.last() {
+			return []Action{v.base(KindEnd, cmp.Or(reason, "the step passed"))}
+		}
 		if v.step.Pass == "" {
 			return v.wait("the step passed and names no pass")
 		}
@@ -519,7 +551,7 @@ func (v view) request() []Action {
 		}
 		if err == nil {
 			due = v.goes(to, CauseRequest, noted(r.Reason, note), "", reasons)
-			due[0].Onto = onto
+			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
 			return due
@@ -545,7 +577,7 @@ func (v view) target(to, step string) (string, string, error) {
 }
 
 func (v view) resume(to, step string) (string, string, error) {
-	flow, ok := v.applied.set(v.applied.Current).Workflows[v.it.Workflow]
+	flow, ok := v.applied.set(v.onto()).Workflows[v.it.Workflow]
 	if !ok {
 		return "", "", refuse("the applied workflows no longer hold %s", v.it.Workflow)
 	}
@@ -561,7 +593,7 @@ func (v view) resume(to, step string) (string, string, error) {
 	case !has(to) && !has(step):
 		return "", "", refuse("the applied workflow has no step %s to work at", step)
 	}
-	return cmp.Or(step, to), v.applied.Current, nil
+	return cmp.Or(step, to), v.onto(), nil
 }
 
 func (v view) depends() string {

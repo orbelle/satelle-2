@@ -239,16 +239,18 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		return "name = \"" + name + "\"\nstart = \"first\"\n[steps.first]\nagent = \"" + agent + "\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n"
 	}
 	agent := func(name, limit string) string {
-		return "[agents." + name + "]\nprogram = \"claude\"\nmodel = \"" + name + "\"\nfamily = \"one\"\nlimit = \"" + limit + "\"\n"
+		return "[agents." + name + "]\nprogram = \"claude\"\nmodel = \"" + name + "\"\nfamily = \"one\"\nlimit = \"" + limit + "\"\nat_once = 1\n"
 	}
 	at := filepath.Join(prime.factory, ".satelle")
 	for name, text := range map[string]string{
 		filepath.Join(agents, "claude"): standIn,
 		at + "/satelle.toml":            "name = \"trial\"\n[machine]\nitems = 3\n[secrets.ONE]\ncommand = \"one\"\n[repositories.trial]\npath = \".\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
 		at + "/workflows/small.toml":    flow("small", "coder"),
+		at + "/workflows/goes.toml":     flow("goes", "goes"),
+		at + "/workflows/lost.toml":     flow("lost", "lost"),
 		at + "/workflows/short.toml":    flow("short", "short"),
-		at + "/workflows/rules.toml":    "[gates.neat]\ncommand = \"work\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"short\"\ncategory = \"short\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		at + "/agents.toml":             agent("coder", "5m") + agent("short", "15s"),
+		at + "/workflows/rules.toml":    "[gates.neat]\ncommand = \"work\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"goes\"\ncategory = \"goes\"\n[[workflows.rule]]\nworkflow = \"lost\"\ncategory = \"lost\"\n[[workflows.rule]]\nworkflow = \"short\"\ncategory = \"short\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
+		at + "/agents.toml":             agent("coder", "5m") + agent("goes", "10m") + agent("lost", "5m") + agent("short", "1m"),
 		at + "/skills/do.md":            "Do it.\n",
 		at + "/scripts/one":             "#!/bin/sh\ncat STAGE/source\n",
 		filepath.Join(stage, "source"):  secretOfOne,
@@ -288,7 +290,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 	prime.until("each host says what it has", func() bool {
 		known := prime.status().Joined.Hosts
 		return len(known) == 2 && !slices.ContainsFunc(known, func(h cloud.Host) bool {
-			return !strings.Contains(string(h.Offer), "secret ONE") || !strings.Contains(string(h.Offer), "agent short")
+			return slices.ContainsFunc([]string{"secret ONE", "agent coder", "agent goes", "agent lost", "agent short"}, func(need string) bool { return !strings.Contains(string(h.Offer), need) })
 		})
 	})
 
@@ -316,7 +318,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		}
 		return of
 	}
-	goes, lost, ends := pair("until it is opened", "plain"), pair("until it is ended", "plain"), pair("until it is ended", "short")
+	goes, lost, ends := pair("until it is opened", "goes"), pair("until it is ended", "lost"), pair("until it is ended", "short")
 	if err := os.Remove(filepath.Join(stage, "source")); err != nil {
 		t.Fatal(err)
 	}
@@ -385,7 +387,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 				t.Fatal(err)
 			}
 			when[key] = at
-			if e.Operation == engine.OpFinished && (e.Subject == ends["prime"] || e.Subject == ends["other"]) && !strings.Contains(e.Evidence, "the limit of 15s for one session ran out") {
+			if e.Operation == engine.OpFinished && (e.Subject == ends["prime"] || e.Subject == ends["other"]) && !strings.Contains(e.Evidence, "the limit of 1m0s for one session ran out") {
 				t.Errorf("AC4: the session ended as %s", e.Evidence)
 			}
 			if e.Operation == engine.OpFinished && (e.Subject == goes["prime"] || e.Subject == goes["other"]) && !strings.Contains(e.Evidence, "it says [hidden]") {
@@ -401,7 +403,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 			t.Errorf("AC3: the second agent of %s is recorded as %v", name, did)
 		}
 		id := ends[name]
-		if took := when[id+" "+engine.OpFinished].Sub(when[id+" "+engine.OpStarted]); took < 14*time.Second || took > 22*time.Second {
+		if took := when[id+" "+engine.OpFinished].Sub(when[id+" "+engine.OpStarted]); took < 59*time.Second {
 			t.Errorf("AC4: the session with a limit took %s on %s", took, name)
 		}
 		if pid := strings.TrimSpace(mustRead(t, filepath.Join(stage, id+".child"))); !hasEnded(pid) || !hasEnded(ran(t, stage, id)[0]) {

@@ -16,12 +16,12 @@ import (
 
 var (
 	oldWord  = regexp.MustCompile(`\b[Hh]osts?\b|\b([Ss]tand(s|ing)?|[Ss]tood)[ -]in\b`)
-	query    = regexp.MustCompile(`^\s*(ALTER TABLE|CREATE|FROM|INSERT INTO|SELECT|UPDATE) `)
+	query    = regexp.MustCompile(`^\s*(ALTER TABLE|CREATE|FROM|INSERT INTO|SELECT|UPDATE|WITH \w+ AS) `)
 	template = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 
 	forPrograms = []string{
 		"/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
-		"host.checked", "host.set-aside", "host.",
+		"host.checked", "host.not-taken", "host.refused", "host.replaced", "host.seen", "host.set-aside", "host.",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE",
 		"%s %q must be an origin (scheme, host, optional port; no path)",
 	}

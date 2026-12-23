@@ -155,9 +155,9 @@ func TestAC4AToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) 
 	if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "tool claude" }) {
 		t.Errorf("AC4: the tool of an agent is named twice: %+v", now.Lacks)
 	}
-	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty"))
-	c, err := m.agent(t.Context(), "coder")
+	c, err := m.agent(t.Context(), "", "coder")
 	must(t, err)
+	t.Setenv("PATH", filepath.Join(t.TempDir(), "empty"))
 	if r := m.ask(t.Context(), c, session{id: newUUID(), dir: m.Root}, nil); r.Reason != "claude is not installed on this machine: its sum is another" {
 		t.Errorf("AC4: an agent whose program is missing says %q", r.Reason)
 	}
@@ -356,7 +356,7 @@ func TestAC4AWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
 		t.Errorf("AC4: the fault stays: %+v", now)
 	}
 	full.Store(true)
-	coder, err := m.agent(t.Context(), "coder")
+	coder, err := m.agent(t.Context(), "", "coder")
 	must(t, err)
 	fault := m.trusts("claude", "/away/sto_1")
 	holds(t, fault, "the disk is full")

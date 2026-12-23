@@ -140,6 +140,12 @@ type StoryAnswer struct {
 	Gates    List[GateAnswer]    `json:"gates"`
 	Ledger   List[EventAnswer]   `json:"ledger"`
 	Carried  List[CarriedAnswer] `json:"carried"`
+
+	Moves     []MoveAnswer `json:"moves,omitempty"`
+	MovesLeft int          `json:"moves_left_out,omitempty"`
+	Asks      []AskAnswer  `json:"asks,omitempty"`
+	ChangeFor uint64       `json:"change_for,omitempty"`
+	NoChange  string       `json:"no_change,omitempty"`
 }
 
 type GateAnswer struct {
@@ -519,6 +525,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 			return a
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
+		k.may(&a, t.Item, h.actors(ctx, k))
 		return Answer{"stories/" + url.PathEscape(id) + t.To(t.Number), a}, nil
 	})
 }

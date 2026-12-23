@@ -19,6 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 type replaceable struct {
@@ -53,12 +54,7 @@ func (r *replaceable) replace() {
 
 func (r *replaceable) until(what string, done func() bool) {
 	r.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(10 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	r.t.Fatalf("it never came to this: %s\n%s", what, r.said.String())
+	testutil.Until(r.t, 10*time.Millisecond, what, done, r.said.String)
 }
 
 func (w *trial) holds(open string) {
@@ -681,5 +677,23 @@ func TestAC4AProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
 	time.AfterFunc(5*between, func() { open.Close() })
 	if said, err := versionOf(t.Context(), path); said != "satelle 2.9.2" || err != nil {
 		t.Errorf("it says %q, %v", said, err)
+	}
+}
+
+func TestAC1AProgramThatAnswersLateIsTaken(t *testing.T) {
+	t.Parallel()
+	for name, script := range map[string]string{
+		"it says its version late":       "sleep 3\necho satelle 2.9.2\n",
+		"a child of it holds its output": "sleep 0.5 &\necho satelle 2.9.2\n",
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			program := filepath.Join(t.TempDir(), "satelle")
+			write(t, program, "#!/bin/sh\n"+script)
+			must(t, os.Chmod(program, 0o755))
+			if said, err := versionOf(t.Context(), program); err != nil || said != "satelle 2.9.2" {
+				t.Errorf("AC1: it says %q, %v", said, err)
+			}
+		})
 	}
 }

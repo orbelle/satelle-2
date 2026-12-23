@@ -107,13 +107,12 @@ func Start(ctx context.Context) (string, func(), error) {
 		return "", nil, err
 	}
 	password := hex.EncodeToString(b[:])
-	low := ephemeralStart(portRangeFile)
 	var id string
 	var stop func()
 	var err error
 	var port int
 	for attempt := 1; ; attempt++ {
-		if port, err = freePort(low); err != nil {
+		if port, err = FreePort(); err != nil {
 			return "", nil, err
 		}
 		var n [6]byte
@@ -121,7 +120,7 @@ func Start(ctx context.Context) (string, func(), error) {
 			return "", nil, err
 		}
 		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
-		id, stop, err = Run(ctx, name, append([]string{"--rm", "--label", "satelle-test-postgres=1",
+		id, stop, err = Run(ctx, nil, name, append([]string{"--rm", "--label", "satelle-test-postgres=1",
 			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port), Image}, Settings...)...)
 		if err == nil {
 			break
@@ -184,6 +183,8 @@ func ephemeralStart(path string) int {
 	}
 	return n
 }
+
+func FreePort() (int, error) { return freePort(ephemeralStart(portRangeFile)) }
 
 func freePort(low int) (int, error) {
 	lo := max(1024, low/2)

@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"log"
-	"net"
 	"net/http"
 	"net/url"
 	"os"
@@ -29,6 +28,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -130,9 +131,9 @@ func (i *installed) ok(args ...string) string {
 	return out
 }
 
-func (i *installed) raise(file string) string {
+func (i *installed) raise(args ...string) string {
 	i.t.Helper()
-	id, _, _ := strings.Cut(i.ok("story", "new", file), "\n")
+	id, _, _ := strings.Cut(i.ok(append([]string{"story", "new"}, args...)...), "\n")
 	return id
 }
 
@@ -146,22 +147,16 @@ func (i *installed) status() (s host.Status) {
 
 func (i *installed) until(what string, done func() bool) {
 	i.t.Helper()
-	for end := time.Now().Add(40 * time.Second); time.Now().Before(end); time.Sleep(50 * time.Millisecond) {
-		if done() {
-			return
-		}
-	}
-	i.t.Fatalf("it never came to this: %s", what)
+	testutil.Until(i.t, 50*time.Millisecond, what, done, nil)
 }
 
 func freeAddress(t *testing.T) string {
 	t.Helper()
-	ln, err := net.Listen("tcp4", "127.0.0.1:0")
+	port, err := pgtest.FreePort()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer ln.Close()
-	return ln.Addr().String()
+	return fmt.Sprintf("127.0.0.1:%d", port)
 }
 
 func (i *installed) healthy(name, address string) cloud.Health {

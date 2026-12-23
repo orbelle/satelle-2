@@ -67,7 +67,7 @@ func (f *Factory) Serving() bool {
 func (f *Factory) NewID(prefix string) (string, error) {
 	return ledger.NewID(prefix, func(id string) bool {
 		_, err := f.item(id)
-		return err == nil
+		return err == nil || exists(f.keptFile(id))
 	})
 }
 
@@ -150,7 +150,8 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	})
 	often(looking, func() { f.supply(tidying, tell) })
 	often(looking, func() {
-		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil && f.lacks(tidying) == nil {
+		lacks := f.lacks(tidying)
+		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil && lacks == nil && f.lacks(tidying) == nil {
 			tell("the load of this machine is not known: " + err.Error())
 		}
 	})
@@ -164,6 +165,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	often(every, func() {
 		if _, may := f.role.may(); may && f.role.many() {
 			f.exchange(tidying, tell)
+		}
+	})
+	often(every, func() {
+		if err := f.prepareAsides(tidying); err != nil && tidying.Err() == nil {
+			tell("what was set aside cannot be offered: " + err.Error())
 		}
 	})
 	often(again, func() {
@@ -210,7 +216,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") },
 		May:   func() bool { _, may := f.role.may(); return may },
-		Ends:  f.ends.Load,
+		Ends:  func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
 			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
@@ -221,8 +227,14 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Keeps: f.keeps,
 		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
 		Goes:  f.goes,
-		Leave: func(jobs []engine.Action) bool { return s.leave(ctx, jobs) },
-		Tell:  tell,
+		Had:   func(a engine.Action) (*engine.Report, engine.Action, bool) { return f.had(ctx, a) },
+		Leave: func(jobs []engine.Action) bool {
+			if f.role.draining() {
+				return !slices.ContainsFunc(jobs, f.does)
+			}
+			return s.leave(ctx, jobs)
+		},
+		Tell: tell,
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			var waits engine.Waits
@@ -234,6 +246,11 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			return who, err
 		}, Runners: spreads}
 	return s, nil
+}
+
+func (f *Factory) does(a engine.Action) bool {
+	_, away := f.away(a.Worker)
+	return a.Works() && !away && !f.share.carries(a.Event())
 }
 
 func (f *Factory) lapse() error {
@@ -302,7 +319,7 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		return why, false
 	}
 	if a.Agent != "" {
-		source, _ := f.source()
+		source, _ := f.sourceOf(a.Item)
 		agents, err := f.agentsAt(ctx, source)
 		if err != nil {
 			return err.Error(), false

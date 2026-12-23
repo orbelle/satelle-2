@@ -118,6 +118,7 @@ type row struct {
 	Title string
 	Step  chip
 	Moved time.Time
+	Mark  string
 	Chips []chip
 	More  int
 	Boxes []reached
@@ -327,7 +328,7 @@ func (k *kept) queues() []line {
 
 func (k *kept) row(it *engine.Item, open bool) row {
 	all := chips(it)
-	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Boxes: k.progress(it)}
+	out := row{ID: it.ID, Title: it.Title, Step: all[0], Moved: it.Entered, Mark: k.mark(it), Boxes: k.progress(it)}
 	out.Step.Class = k.stands(it)
 	all = all[1:]
 	size := 0

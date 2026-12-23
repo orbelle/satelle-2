@@ -183,6 +183,7 @@ func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
 		{ledger.KindPerson, cloud.Web, "the page"},
 		{ledger.KindPerson, "nuc", "the terminal"},
 		{ledger.KindAgent, "nuc", "an AI client"},
+		{ledger.KindAgent, cloud.Web, "an AI client"},
 		{ledger.KindSatelle, "nuc", "a script"},
 	} {
 		if got := cloud.Means(c.kind, c.host); got != c.want {

@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const (
@@ -104,7 +105,7 @@ func (w *world) boot() *booted {
 	unit, err := os.ReadFile(w.unit())
 	w.must(err)
 	plain := strings.NewReplacer(`%%`, `%`)
-	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin"}
+	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv)}
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
 		env = append(env, plain.Replace(e[1]))
 	}
