@@ -597,7 +597,7 @@ func (c call) join(f *host.Factory) error {
 }
 
 func (c call) joinService(root string) {
-	did, err := host.Install(c.ctx, false)
+	did, err := host.Install(c.ctx, false, "")
 	for _, what := range did {
 		c.say("%s", what)
 	}
@@ -631,6 +631,9 @@ func (c call) handBack(f *host.Factory) error {
 func (c call) serve(f *host.Factory) error {
 	if _, err := c.who(f, "serve"); err != nil {
 		return err
+	}
+	if err := host.GiveWay(c.ctx); err != nil {
+		logged("this serve does not give way to your other programs: " + host.Veiled(err).Error())
 	}
 	f.Version = Version
 	return c.goesOn(f.Serve(c.ctx, version(), logged), f)

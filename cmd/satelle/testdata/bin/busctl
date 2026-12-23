@@ -1,0 +1,7 @@
+#!/bin/sh
+at=${STAGE:-$HOME}/system
+mkdir -p "$at"
+echo "busctl $*" >> "$at/calls"
+test "$1" = --user || { echo "not the system of the user" >&2; exit 1; }
+echo "Failed to connect to bus" >&2
+exit 1

@@ -11,8 +11,11 @@ test ! -e "$at/fails-$1" || { echo "$1 fails" >&2; exit 1; }
 case $1 in
 daemon-reload) ;;
 show)
-	test "$2 $3" = "--property=UnitPath --value" || { echo "refused" >&2; exit 1; }
-	echo "$units /etc/systemd/user" ;;
+	case "$2 $3" in
+	"--property=UnitPath --value") echo "$units /etc/systemd/user" ;;
+	"--property=ControlGroup --value") echo / ;;
+	*) echo "refused" >&2; exit 1 ;;
+	esac ;;
 is-enabled)
 	test ! -e "$at/enabled" || { echo enabled; exit 0; }
 	echo disabled

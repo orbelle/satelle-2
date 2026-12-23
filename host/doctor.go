@@ -7,6 +7,7 @@ import (
 	"maps"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"time"
 
@@ -49,6 +50,9 @@ func Doctor(ctx context.Context, root, version string, released bool) []Finding 
 	d := &doctor{f: &Factory{Root: root, live: map[string]int{}}}
 	d.f.begun, d.f.role.started, _ = d.f.started()
 	d.findings = LookAtService(ctx, root).Parts
+	if runtime.GOOS == "linux" {
+		d.weight(ctx)
+	}
 	if released {
 		d.release(ctx, version)
 	}
@@ -99,6 +103,9 @@ func (d *doctor) serve(ctx context.Context) {
 			satelle = word(now.Program)
 		}
 		again = satelle + " service remove && " + satelle + " service install"
+		if off, _ := givesNoWay(ctx); off {
+			again += " --give-way " + GiveWayOff
+		}
 	}
 	if err != nil {
 		d.found("serve", fmt.Errorf("which program it runs is not known: %w", err), again)

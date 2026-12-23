@@ -24,13 +24,21 @@ func (c call) folder(here string) string {
 }
 
 func (c call) serviceInstall(here string) error {
-	if err := c.serviceMay(here, "install", 1); err != nil {
+	if err := c.serviceMay(here, "install", 3); err != nil {
 		return err
 	}
-	if len(c.args) == 1 && c.args[0] != "--replace" {
-		return errUsage
+	anew, way := false, ""
+	for args := c.args; len(args) != 0; args = args[1:] {
+		switch {
+		case args[0] == "--replace" && !anew:
+			anew = true
+		case args[0] == "--give-way" && way == "" && len(args) > 1 && (args[1] == host.GiveWayOn || args[1] == host.GiveWayOff):
+			way, args = args[1], args[1:]
+		default:
+			return errUsage
+		}
 	}
-	did, err := host.Install(c.ctx, len(c.args) == 1)
+	did, err := host.Install(c.ctx, anew, way)
 	for _, what := range did {
 		c.say("%s", what)
 	}
