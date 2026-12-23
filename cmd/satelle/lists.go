@@ -125,10 +125,14 @@ func (c call) storyList(f *host.Factory) error {
 	if commit != "" {
 		commit = cmp.Or(f.Named(c.ctx, commit), commit)
 	}
+	reads, err := f.Reader()
+	if err != nil {
+		return err
+	}
 	rows := []row{}
 	var lines [][]string
 	for _, it := range f.Items() {
-		if it.Run.Nothing() {
+		if it.Run.Nothing() || reads(it.ID) != nil {
 			continue
 		}
 		r := rowOf(f, it)
@@ -154,7 +158,18 @@ type shown struct {
 	Ledger   []entry
 }
 
+func mayRead(f *host.Factory, item string) error {
+	reads, err := f.Reader()
+	if err != nil {
+		return err
+	}
+	return reads(item)
+}
+
 func (c call) storyShow(f *host.Factory) error {
+	if err := mayRead(f, c.args[0]); err != nil {
+		return err
+	}
 	items := f.Items()
 	i := slices.IndexFunc(items, func(it engine.Item) bool { return it.ID == c.args[0] })
 	if i < 0 {
@@ -197,6 +212,9 @@ func (c call) storyShow(f *host.Factory) error {
 }
 
 func (c call) status(f *host.Factory) error {
+	if err := mayRead(f, ""); err != nil {
+		return err
+	}
 	service := host.LookAtService(c.ctx, f.Root)
 	s, err := f.Status(c.ctx)
 	if err != nil {
@@ -874,6 +892,14 @@ type entry struct {
 	Evidence json.RawMessage
 }
 
+func (e entry) who() string {
+	var said struct{ ByRole string }
+	if json.Unmarshal(e.Evidence, &said) != nil || said.ByRole == "" {
+		return e.Actor
+	}
+	return e.Actor + " as " + said.ByRole
+}
+
 func entries(events []ledger.Event) []entry {
 	out := []entry{}
 	for _, e := range events {
@@ -886,6 +912,9 @@ func (c call) log(f *host.Factory) error {
 	id := ""
 	if len(c.args) != 0 {
 		id = c.args[0]
+	}
+	if err := mayRead(f, id); err != nil {
+		return err
 	}
 	events, err := f.Log(id)
 	if err != nil {
@@ -1041,7 +1070,7 @@ func (c call) entries(list []entry, known []cloud.Host) {
 		if evens && !said.marked {
 			did += magenta + usual
 		}
-		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.Actor, said.item, e.Step, did, said.reason})
+		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(said.at), e.who(), said.item, e.Step, did, said.reason})
 	}
 	c.table(rows)
 }

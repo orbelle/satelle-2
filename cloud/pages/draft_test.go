@@ -178,7 +178,7 @@ func TestAC3AStoryHasTheFormOnlyWhenItCanBeChanged(t *testing.T) {
 	if again := w.get(untouched, "If-None-Match", first.Header().Get("ETag")); again.Code != http.StatusNotModified {
 		t.Errorf("AC3: the page of a story that has not changed answers %d", again.Code)
 	}
-	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann"))
+	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann", "ann"))
 	w.must(err)
 	tagged := poem
 	tagged.Tags = append(slices.Clone(poem.Tags), "epic:rain")

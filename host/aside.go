@@ -643,5 +643,5 @@ func (f *Factory) Saw(event uint64, by engine.Actor) error {
 	if !slices.ContainsFunc(list, func(m missed) bool { return m.at == event }) {
 		return engine.Refusal(fmt.Sprintf("event %d is nothing that waits to be seen", event))
 	}
-	return f.Book.Note(OpSeen, "", sawIt{event}, by)
+	return f.Book.Act(engine.RightChange, OpSeen, "", sawIt{event}, by)
 }

@@ -39,6 +39,7 @@ func Check(s *Set) (notes []string, err error) {
 		c.schedule(name, s.Schedules[name])
 	}
 	c.rules()
+	c.roles()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}

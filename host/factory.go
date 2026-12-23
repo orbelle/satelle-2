@@ -35,6 +35,7 @@ type Config struct {
 	Machine      Machine
 	Parallel     *engine.Parallel
 	Repositories map[string]Repository
+	Roles        map[string][]string
 	People       map[string][]string
 	Secrets      map[string]Secret
 	Trial        *engine.Trials

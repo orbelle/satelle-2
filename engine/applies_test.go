@@ -95,7 +95,7 @@ func TestAC2ATaskATrialAnEndedStoryAndAnOvertakenOneDoNotApply(t *testing.T) {
 	tried := ruled(t, "ccc", startsApplying...)
 	w.try("sto_5", tried, Created{Category: "substrate", Repository: "factory"})
 	w.refused(w.brings(next, Brought{Item: "sto_5"}, satelle), "sto_5 is a trial")
-	w.must(w.book.record(satelle, func() (entry, error) {
+	w.must(w.book.record(satelle, "", func() (entry, error) {
 		return w.book.create("tsk_1", "apply", Created{Workflow: "substrate", Version: w.book.f.applied.Current, Queue: "release"})
 	}))
 	w.refused(w.brings(next, Brought{Item: "tsk_1"}, satelle), "tsk_1 is a task")

@@ -255,6 +255,7 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	if err != nil {
 		return nil, nil, errors.New(strings.ReplaceAll(err.Error(), dir, folder))
 	}
+	set.Roles = c.Roles
 	set.People = c.People
 	set.Trial = c.Trial
 	set.Actions = c.Actions

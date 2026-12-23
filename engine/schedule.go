@@ -192,7 +192,7 @@ func (b *Book) scheduled(name string) (*Set, Schedule, *Timetable, error) {
 }
 
 func (b *Book) run(id, name, machine, reason string, due func(Schedule, *Timetable) error, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		set, s, t, err := b.scheduled(name)
 		if err != nil {
 			return entry{}, err
@@ -276,7 +276,7 @@ func (it *Item) leftBehind(kept []string) bool {
 }
 
 func (b *Book) leaveOut(id string, kept []string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, "", func(v view) (entry, error) {
 		if !v.it.leftBehind(kept) {
 			return entry{}, refuse("%s goes on: its machine serves again", id)
 		}
@@ -301,7 +301,11 @@ func (b *Book) StartSchedule(name, machine string, serving []string, newID func(
 	var s Schedule
 	var free, open []string
 	b.mu.Lock()
-	_, s, t, err := b.scheduled(name)
+	err = b.f.applied.May(by, RightChange)
+	var t *Timetable
+	if err == nil {
+		_, s, t, err = b.scheduled(name)
+	}
 	if err == nil {
 		for _, m := range s.machines(serving) {
 			switch run := t.of(m).Open; {
@@ -344,7 +348,7 @@ func (b *Book) StartSchedule(name, machine string, serving []string, newID func(
 }
 
 func (b *Book) HoldSchedule(name, reason string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		_, _, t, err := b.scheduled(name)
 		switch {
 		case MaySchedule(by) != nil:
@@ -361,7 +365,7 @@ func (b *Book) HoldSchedule(name, reason string, by Actor) error {
 }
 
 func (b *Book) UnholdSchedule(name string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		_, _, t, err := b.scheduled(name)
 		switch {
 		case MaySchedule(by) != nil:

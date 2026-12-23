@@ -172,7 +172,7 @@ func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	untagged := order("run_untagged", cloud.ActChange, "sto_1", "without the tag")
 	_, _, err = w.keepOrder(t.Context(), untagged)
 	must(t, err)
-	_, err = w.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, engine.Client("ann"))
+	_, err = w.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, engine.Client("ann", "ann"))
 	must(t, err)
 	answers, err := w.orders(t.Context(), []cloud.Order{untagged})
 	if err != nil || len(answers) != 1 || !strings.Contains(answers[0].Refused, "sto_1 was changed since this was asked") {

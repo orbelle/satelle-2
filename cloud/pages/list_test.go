@@ -500,7 +500,7 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 		tags[page] = w.get(page).Header().Get("ETag")
 		w.hides(page, "Untouched haiku epic", "Tags epic:rain")
 	}
-	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann"))
+	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann", "ann"))
 	w.must(err)
 	for _, page := range pages {
 		rec := w.get(page, "If-None-Match", tags[page])

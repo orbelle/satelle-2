@@ -122,7 +122,7 @@ func (p page) address(act string) string { return p.Base + "acts/" + url.PathEsc
 
 func (p page) Answers(l line) (forms []form) {
 	it := p.state.Items[l.Item]
-	if !p.named || it == nil {
+	if !p.may(engine.RightChange) || it == nil {
 		return nil
 	}
 	for _, open := range engine.Asks(it, p.who) {
@@ -134,7 +134,7 @@ func (p page) Answers(l line) (forms []form) {
 }
 
 func (p page) Moves(id string) (forms []form) {
-	if !p.named {
+	if !p.may(engine.RightChange) {
 		return nil
 	}
 	for _, w := range engine.Routes(p.applied, p.state, id, p.who) {
@@ -145,7 +145,7 @@ func (p page) Moves(id string) (forms []form) {
 
 func (p page) Holds(id string) []form {
 	switch {
-	case !p.named:
+	case !p.may(engine.RightChange):
 		return nil
 	case engine.Pausable(p.applied, p.state, id, p.who) == nil:
 		return []form{p.form(cloud.Act{What: cloud.ActHold, About: id})}
@@ -156,28 +156,28 @@ func (p page) Holds(id string) []form {
 }
 
 func (p page) Starts(l line) []form {
-	if !p.named || !engine.MayStart(p.applied, l.due, p.who) {
+	if !p.may(engine.RightChange) || !engine.MayStart(p.applied, l.due, p.who) {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
 }
 
 func (p page) RemoteStarts(name string) []form {
-	if !p.named || p.state.Off || engine.MayRemote(p.applied, name, p.who) != nil {
+	if !p.may(engine.RightChange) || p.state.Off || engine.MayRemote(p.applied, name, p.who) != nil {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: name, To: cloud.RemoteStart})}
 }
 
 func (p page) RemoteStops(r *engine.RemoteRun) []form {
-	if !p.named || !r.Ending.IsZero() || engine.MayStop(p.applied, r, p.who) != nil {
+	if !p.may(engine.RightChange) || !r.Ending.IsZero() || engine.MayStop(p.applied, r, p.who) != nil {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: r.ID, To: cloud.RemoteStop})}
 }
 
 func (p page) RemoteSwitch() []form {
-	if !p.named || engine.MaySwitch(p.applied, p.who) != nil {
+	if !p.may(engine.RightChange) || engine.MaySwitch(p.applied, p.who) != nil {
 		return nil
 	}
 	to := cloud.RemoteOff
@@ -253,7 +253,7 @@ func (p page) left(a cloud.Act) error {
 }
 
 func (p page) Confirms(s sent) []form {
-	if !p.named || s.State != statePerson {
+	if !p.may(engine.RightChange) || s.State != statePerson {
 		return nil
 	}
 	f := form{Act: s.Act, Action: s.Href, Token: p.Account.Form}

@@ -155,7 +155,7 @@ func MaySwitch(applied Applied, by Actor) error {
 }
 
 func (b *Book) StartRemote(id, name, reason string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		applied, state := b.f.applied, b.f.state
 		def, ok := applied.Remotes()[name]
 		switch failed := state.Failures[name]; {
@@ -177,8 +177,8 @@ func (b *Book) StartRemote(id, name, reason string, by Actor) error {
 	})
 }
 
-func (b *Book) onRemote(id string, by Actor, build func(r *RemoteRun) (entry, error)) error {
-	return b.record(by, func() (entry, error) {
+func (b *Book) onRemote(id string, by Actor, right string, build func(r *RemoteRun) (entry, error)) error {
+	return b.record(by, right, func() (entry, error) {
 		r := b.f.state.Remotes[id]
 		if r == nil {
 			return entry{}, refuse("there is no remote %s", id)
@@ -191,7 +191,7 @@ func (b *Book) onRemote(id string, by Actor, build func(r *RemoteRun) (entry, er
 }
 
 func (b *Book) JoinRemote(id, host string, by Actor) error {
-	return b.onRemote(id, by, func(r *RemoteRun) (entry, error) {
+	return b.onRemote(id, by, "", func(r *RemoteRun) (entry, error) {
 		if !r.Comes() {
 			return entry{}, refuse("remote %s has joined already, or is being stopped", id)
 		}
@@ -200,7 +200,7 @@ func (b *Book) JoinRemote(id, host string, by Actor) error {
 }
 
 func (b *Book) EndRemote(id string, end Ending, by Actor) error {
-	return b.onRemote(id, by, func(r *RemoteRun) (entry, error) {
+	return b.onRemote(id, by, RightChange, func(r *RemoteRun) (entry, error) {
 		if !r.Ending.IsZero() {
 			return entry{}, refuse("remote %s is being stopped already", id)
 		}
@@ -219,7 +219,7 @@ func (b *Book) EndRemote(id string, end Ending, by Actor) error {
 }
 
 func (b *Book) RemoteEnded(id string, by Actor) error {
-	return b.onRemote(id, by, func(r *RemoteRun) (entry, error) {
+	return b.onRemote(id, by, "", func(r *RemoteRun) (entry, error) {
 		if r.Ending.IsZero() {
 			return entry{}, refuse("remote %s is not being stopped", id)
 		}
@@ -228,7 +228,7 @@ func (b *Book) RemoteEnded(id string, by Actor) error {
 }
 
 func (b *Book) RemoteFault(id, reason string, by Actor) error {
-	return b.onRemote(id, by, func(r *RemoteRun) (entry, error) {
+	return b.onRemote(id, by, "", func(r *RemoteRun) (entry, error) {
 		if r.Fault != "" {
 			return entry{}, refuse("the fault of remote %s is recorded already", id)
 		}
@@ -237,7 +237,7 @@ func (b *Book) RemoteFault(id, reason string, by Actor) error {
 }
 
 func (b *Book) SwitchRemotes(on bool, reason string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		if err := MaySwitch(b.f.applied, by); err != nil {
 			return entry{}, err
 		}

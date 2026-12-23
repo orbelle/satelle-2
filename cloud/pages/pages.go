@@ -105,6 +105,8 @@ type page struct {
 	machines, agents int
 }
 
+func (p page) may(right string) bool { return p.named && p.applied.May(p.who, right) == nil }
+
 func (p page) Title(id string) string {
 	if it := p.state.Items[id]; it != nil && it.Title != "" {
 		return it.Title

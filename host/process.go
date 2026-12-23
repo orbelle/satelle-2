@@ -122,6 +122,16 @@ type Caller struct {
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
+	by, err := f.caller()
+	if err != nil || by.Kind != ledger.KindPerson || act == "apply" || act == "join" {
+		return by, err
+	}
+	c, err := f.Config(ctx)
+	by.Roles = append(slices.Clone(c.People[by.Name]), engine.Orchestrator)
+	return by, err
+}
+
+func (f *Factory) caller() (Caller, error) {
 	inside, item, proven, err := f.inside()
 	switch {
 	case err != nil:
@@ -135,16 +145,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
 	}
 	name, err := Username()
-	if err != nil {
-		return Caller{}, err
-	}
-	by := engine.Actor{Name: name, Kind: ledger.KindPerson}
-	if act == "apply" || act == "join" {
-		return Caller{Actor: by}, nil
-	}
-	c, err := f.Config(ctx)
-	by.Roles = append(slices.Clone(c.People[name]), engine.Orchestrator)
-	return Caller{Actor: by}, err
+	return Caller{Actor: engine.Actor{Name: name, Kind: ledger.KindPerson}}, err
 }
 
 func (f *Factory) inside() (inside, item string, proven bool, err error) {

@@ -841,7 +841,7 @@ func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
 	set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnFactory, Repository: "attic"}}
 	_, err = c.factory.book.Apply(set, patron)
 	c.factory.must(err)
-	_, err = c.factory.book.StartSchedule("dust", "", nil, func() (string, error) { return "tsk_1", nil }, engine.Client("ann"))
+	_, err = c.factory.book.StartSchedule("dust", "", nil, func() (string, error) { return "tsk_1", nil }, engine.Client("ann", "ann"))
 	c.factory.must(err)
 	goesOn := func() engine.Action {
 		due, err := c.factory.book.Due()

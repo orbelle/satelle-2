@@ -7,6 +7,7 @@ import (
 	"os"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -21,7 +22,11 @@ func automodeUsage() (text string) {
 }
 
 func (c call) installAutomode(f *host.Factory) error {
-	if _, err := c.who(f, installAutomode); err != nil {
+	by, err := c.who(f, installAutomode)
+	if err != nil {
+		return err
+	}
+	if err := f.MayDo(by, engine.RightAnswer); err != nil {
 		return err
 	}
 	if !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {

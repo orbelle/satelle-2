@@ -91,6 +91,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = -1"},
 		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"owner\""},
 		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = 0"},
+		`roles.user: "aks" is not a right: the rights are ask, follow`:                       {"satelle.toml", "items = 2", "items = 2\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]"},
 		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = -1"},
 	} {
 		w := newTrial(t)

@@ -41,7 +41,7 @@ func (b *Book) Try(id string, c Created, set *Set, by Actor) error {
 	if _, err := Check(set); err != nil {
 		return err
 	}
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		allowed := b.f.applied.set(b.f.applied.Current).Trial
 		if allowed == nil {
 			return entry{}, refuse("a trial is refused: what is applied does not say at which step one ends and which secrets it may use")

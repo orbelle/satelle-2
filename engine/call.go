@@ -220,6 +220,8 @@ func (r Replied) Says() string {
 
 func (c OpenCall) Unmarked() bool { return c.First && c.Mark == "" && c.For == ForPerson }
 
+func (c OpenCall) orchestrators() bool { return c.First && c.Mark == "" && !c.Own }
+
 func (c OpenCall) awaits() string {
 	switch {
 	case c.Waits != 0:
@@ -241,7 +243,7 @@ func EndsWork(e ledger.Event) bool {
 }
 
 func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
-	err = b.on(id, by, func(v view) (entry, error) {
+	err = b.on(id, by, RightChange, func(v view) (entry, error) {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("an action is added by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
@@ -260,8 +262,14 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 }
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
-	return b.record(by, func() (entry, error) {
-		it, first, err := b.asking(action)
+	var it *Item
+	var first bool
+	var err error
+	right := func() string {
+		it, first, err = b.asking(action)
+		return b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators()))
+	}
+	return b.judged(by, right, one(func() (entry, error) {
 		person, denied := b.f.mayAnswer("an action is answered", first, by)
 		if denied != nil {
 			return entry{}, denied
@@ -286,7 +294,7 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 			return entry{}, refuse("the orchestrator answers with its reason, and the note holds it")
 		}
 		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
-	})
+	}))
 }
 
 func (f *folder) mayAnswer(what string, first bool, by Actor) (person bool, err error) {
@@ -299,14 +307,18 @@ func (f *folder) mayAnswer(what string, first bool, by Actor) (person bool, err 
 }
 
 func (b *Book) TakeBack(answer uint64, reason string, by Actor) (item string, err error) {
-	err = b.record(by, func() (entry, error) {
-		var it *Item
-		var g GivenAnswer
+	var it *Item
+	var g GivenAnswer
+	right := func() string {
+		it, g = nil, GivenAnswer{}
 		for _, of := range b.f.state.Items {
 			if i := of.given(answer); i >= 0 {
 				it, g = of, of.Given[i]
 			}
 		}
+		return b.f.applied.toAnswer(by, it != nil && g.call.orchestrators())
+	}
+	err = b.judged(by, right, one(func() (entry, error) {
 		person, err := b.f.mayAnswer("an answer is taken back", it != nil && g.call.First, by)
 		switch {
 		case err != nil:
@@ -322,7 +334,7 @@ func (b *Book) TakeBack(answer uint64, reason string, by Actor) (item string, er
 		}
 		item = it.ID
 		return entry{OpTakenBack, it.ID, it.Step, takenBack{g.ID, answer, reason}}, nil
-	})
+	}))
 	return item, err
 }
 
@@ -426,7 +438,7 @@ func (b *Book) Withdraw(action uint64, reason string, by Actor) error {
 }
 
 func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("an action is passed or withdrawn by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
