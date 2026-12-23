@@ -145,7 +145,7 @@ func (m *member) lists(id string, of func(Status) []Line, want ...string) {
 	})
 }
 
-func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote(t *testing.T) {
+func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTheGitRemote(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	value := "s3cret-of-one-host-4711"
@@ -230,7 +230,7 @@ func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitCome
 	}
 }
 
-func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.T) {
+func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
@@ -305,34 +305,38 @@ func (s *site) leaving() (fl *fleet, left map[string][]int) {
 	return fl, left
 }
 
-func TestAC2ALapsedLeaseEndsWhatTheStepStartedOnItsHost(t *testing.T) {
+func TestWhatAStepStartedEndsWithItsLeaseAndWhenItsStoryMoves(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, left := s.leaving()
-	a, b := fl.hosts[0], fl.hosts[1]
-	b.cut.Store(true)
-	a.until("the lease has ended", func() bool {
-		cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp() WHERE host = 2", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
-		return len(a.did("sto_2", engine.OpLapsed)) == 1
-	})
-	b.cut.Store(false)
-	b.until("what the step started has ended", func() bool { return allDead(left["sto_2"]) })
-	if slices.ContainsFunc(left["sto_1"], dead) {
-		t.Error("AC6: a program of another step was ended")
-	}
-}
-
-func TestAC3AMoveEndsWhatTheStepStarted(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, left := s.leaving()
-	a := fl.hosts[0]
-	for _, id := range []string{"sto_2", "sto_1"} {
-		must(t, a.Book.Move(id, "parked", "", "it waits", ann))
-		a.until("what "+id+" started has ended", func() bool { return allDead(left[id]) })
-		if id == "sto_2" && slices.ContainsFunc(left["sto_1"], dead) {
-			t.Error("AC6: a program of another step was ended")
-		}
+	for _, c := range []struct {
+		name string
+		ids  []string
+		ends func(s *site, a, b *member, id string)
+	}{
+		{"the lease lapses", []string{"sto_2"}, func(s *site, a, b *member, id string) {
+			b.cut.Store(true)
+			a.until("the lease has ended", func() bool {
+				cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp() WHERE host = 2", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+				return len(a.did(id, engine.OpLapsed)) == 1
+			})
+			b.cut.Store(false)
+		}},
+		{"the story moves", []string{"sto_2", "sto_1"}, func(s *site, a, _ *member, id string) {
+			must(s.t, a.Book.Move(id, "parked", "", "it waits", ann))
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl, left := s.leaving()
+			a, b := fl.hosts[0], fl.hosts[1]
+			for _, id := range c.ids {
+				c.ends(s, a, b, id)
+				a.until("what "+id+" started has ended", func() bool { return allDead(left[id]) })
+				if id == "sto_2" && slices.ContainsFunc(left["sto_1"], dead) {
+					t.Error("a program of another step was ended")
+				}
+			}
+		})
 	}
 }
 
@@ -388,7 +392,7 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 	}
 }
 
-func TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *testing.T) {
+func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(3, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
@@ -435,7 +439,7 @@ func TestAC4AC6TheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOther
 	}
 }
 
-func TestAC4AWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts(t *testing.T) {
+func TestAWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.apply()
@@ -464,7 +468,7 @@ func TestAC4AWorktreeThatIsBehindFollowsTheLedgerAndWorkDoneHereCounts(t *testin
 	}
 }
 
-func TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails(t *testing.T) {
+func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails(t *testing.T) {
 	a := able{found: map[string]finding{}, items: 1}
 	looks := 0
 	look := func(err error) func() error { return func() error { looks++; return err } }
@@ -483,24 +487,25 @@ func TestAC5WhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFa
 	}
 }
 
-func TestAC1AC7AnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits(t *testing.T) {
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
-prompt=$(cat)
-case "$* " in
-*"--model spare "*)
-	echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
-	exit ;;
-esac
-case $prompt in *sto_2*) echo half > half ;; esac
+func runsAs(t *testing.T, model, script string) {
+	t.Helper()
+	path := filepath.Join(os.Getenv("STAGE"), "as", model)
+	write(t, path, "#!/bin/sh\n"+script)
+	must(t, os.Chmod(path, 0o755))
+	t.Cleanup(func() { os.Remove(path) })
+}
+
+func TestAnAgentAtItsLimitHandsOverToItsFallbackOnAnotherHostAndEachHostSaysWhatWaits(t *testing.T) {
+	t.Parallel()
+	for _, name := range []string{"coder", "alone"} {
+		runsAs(t, "at-its-limit-"+name, `case $(cat) in *sto_2*) echo half > half ;; esac
 echo '{"type":"result","is_error":true,"result":"You'"'"'ve hit your 5-hour limit"}'
 exit 1
 `)
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	}
 	s := newSite(t, cloudtest.Migrated(t))
 	agent := func(name, family, more string) string {
-		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"%s\"\nfamily = \"%s\"\nlimit = \"1m\"\nagain = \"1h\"\n%s", name, name, family, more)
+		return fmt.Sprintf("[agents.%s]\nprogram = \"claude\"\nmodel = \"at-its-limit-%s\"\nfamily = \"%s\"\nlimit = \"1m\"\nagain = \"1h\"\n%s", name, name, family, more)
 	}
 	flow := func(name, does string) string {
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, does)
@@ -532,7 +537,7 @@ exit 1
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *testing.T) {
+func TestThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", map[string]string{
@@ -551,7 +556,7 @@ func TestAC5ThePrimeGivesItselfNoStepBeforeItKnowsThatItHasWhatTheStepNeeds(t *t
 	write(t, filepath.Join(filepath.Dir(a.Root), "open"), "")
 }
 
-func TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes(t *testing.T) {
+func TestTheOnlyHostThatJoinedIsNamedByWhatItDoes(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(1, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
@@ -567,7 +572,7 @@ func TestAC6AC7TheOnlyHostThatJoinedIsNamedByWhatItDoes(t *testing.T) {
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC3AC6AnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.T) {
+func TestAnAnswerThatNobodyWaitsForIsDroppedWhileItsGateIsOpen(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{
@@ -654,7 +659,7 @@ func (h *ahead) again() {
 
 func (h *ahead) head() string { return git(h.t, h.dir, "rev-parse", "HEAD") }
 
-func TestAC2AWorktreeIsResetOnlyWhenItIsNotAheadOrAnotherHostWorkedSince(t *testing.T) {
+func TestAWorktreeIsResetOnlyWhenItIsNotAheadOrAnotherHostWorkedSince(t *testing.T) {
 	t.Parallel()
 	for what, c := range map[string]struct {
 		do    func(h *ahead) string
@@ -719,7 +724,7 @@ func TestAC2AWorktreeIsResetOnlyWhenItIsNotAheadOrAnotherHostWorkedSince(t *test
 	}
 }
 
-func TestAC2AGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
+func TestAGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 	t.Parallel()
 	for _, kind := range []engine.Kind{engine.KindCommand, engine.KindAsk, engine.KindCheck, engine.KindCold} {
 		t.Run(string(kind), func(t *testing.T) {
@@ -752,7 +757,7 @@ func TestAC2AGateIsNotRunOnAHeadThatIsAheadOfItsRevision(t *testing.T) {
 	}
 }
 
-func TestAC4ALateCommitOfALostAttemptDoesNotCount(t *testing.T) {
+func TestALateCommitOfALostAttemptDoesNotCount(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
 	h.revision("sto_1")
@@ -774,7 +779,7 @@ func TestAC4ALateCommitOfALostAttemptDoesNotCount(t *testing.T) {
 	}
 }
 
-func TestAC5WorkGivenToAHostThatStandsByIsKeptWhenItsMarkIsOld(t *testing.T) {
+func TestWorkGivenToAHostThatStandsByIsKeptWhenItsMarkIsOld(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
 	h.stopped("host 1")
@@ -788,10 +793,9 @@ func TestAC5WorkGivenToAHostThatStandsByIsKeptWhenItsMarkIsOld(t *testing.T) {
 	}
 }
 
-func TestAC5AHostThatStandsByIsStoppedInAStepAndItsWorkReachesThePrime(t *testing.T) {
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
-case $(cat) in
+func TestAHostThatStandsByIsStoppedInAStepAndItsWorkReachesThePrime(t *testing.T) {
+	t.Parallel()
+	runsAs(t, "stopped-in-a-step", `case $(cat) in
 *sto_2*)
 	if [ ! -e half ]; then
 		echo half > half
@@ -801,15 +805,13 @@ case $(cat) in
 esac
 echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
 `)
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{
 		"small.toml":      "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n",
 		"work.toml":       "name = \"work\"\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"rules.toml":      seen,
 		"../skills/do.md": "Do it.\n",
-		"../agents.toml":  "[agents.coder]\nprogram = \"claude\"\nmodel = \"coder\"\nfamily = \"one\"\nlimit = \"5m\"\n",
+		"../agents.toml":  "[agents.coder]\nprogram = \"claude\"\nmodel = \"stopped-in-a-step\"\nfamily = \"one\"\nlimit = \"5m\"\n",
 	}, map[string]string{"hold": hold, "look": "test -e half\ntest -e more\necho $SATELLE_REVISION >> $stage/judged\n"})
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
@@ -924,7 +926,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	}
 }
 
-func TestAC2AnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
+func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -961,7 +963,7 @@ func TestAC2AnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	}
 }
 
-func TestAC2ALookStaysOnThePrime(t *testing.T) {
+func TestALookStaysOnThePrime(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -988,7 +990,7 @@ func TestAC2ALookStaysOnThePrime(t *testing.T) {
 	}
 }
 
-func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
+func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
 	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
@@ -1056,7 +1058,7 @@ func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *test
 	}
 }
 
-func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
+func TestTheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 	t.Parallel()
 	who := func(id int64) string { return fmt.Sprint("host ", id) }
 	for _, result := range []string{"", `{"Report":{"Verdict":"passed","Reason":"it is so"}}`} {
@@ -1116,14 +1118,6 @@ func (m *member) guest() (id, commit string) {
 	return m.tried(commit), commit
 }
 
-func verdicts(t *testing.T) {
-	t.Helper()
-	bin := t.TempDir()
-	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
-	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
-	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
-}
-
 func (m *member) passed(id string) {
 	m.t.Helper()
 	defer func() {
@@ -1140,8 +1134,8 @@ func (m *member) passed(id string) {
 	}
 }
 
-func TestAC8AnotherHostFetchesTheCommitOfATrialFromNoMergedBranch(t *testing.T) {
-	verdicts(t)
+func TestAnotherHostFetchesTheCommitOfATrialFromNoMergedBranch(t *testing.T) {
+	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.trials(2)
 	bare := fl.remote()
@@ -1167,8 +1161,8 @@ func TestAC8AnotherHostFetchesTheCommitOfATrialFromNoMergedBranch(t *testing.T) 
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC8ANewPrimeFetchesTheCommitOfATrial(t *testing.T) {
-	verdicts(t)
+func TestANewPrimeFetchesTheCommitOfATrial(t *testing.T) {
+	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.trials(2)
 	fl.remote()
@@ -1192,8 +1186,8 @@ func TestAC8ANewPrimeFetchesTheCommitOfATrial(t *testing.T) {
 	b.until("the first ends", func() bool { return b.ended("sto_1") })
 }
 
-func TestAC8ATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
-	verdicts(t)
+func TestATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
+	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.trials(2)
 	a := fl.hosts[0]
@@ -1214,7 +1208,7 @@ func TestAC8ATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC3ARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
+func TestARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.trials(2)
@@ -1245,7 +1239,7 @@ func TestAC3ARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC2WhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
+func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 	t.Parallel()
 	w := newRuled(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "factory"}, ann))
@@ -1289,7 +1283,7 @@ func (w *trial) two(other offer) {
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 }
 
-func TestAC1AC3AStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
+func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -1319,7 +1313,7 @@ func TestAC1AC3AStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	refused("when the other does not serve")
 }
 
-func TestAC2AStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {
+func TestAStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {
 	t.Parallel()
 	for name, table := range map[string]string{"without parallel": "", "with parallel": "[parallel]\nlimit = 4\n"} {
 		t.Run(name, func(t *testing.T) {
@@ -1397,7 +1391,7 @@ func (m *member) didOnce(stage, id, who string) {
 	}
 }
 
-func TestAC3AStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
+func TestAStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": secondOnPrime, "rules.toml": onlyRule}, map[string]string{"hold": hold, "check": ranOnce})
@@ -1417,7 +1411,7 @@ func TestAC3AStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	b.didOnce(fl.stage, "sto_2", "host 2")
 }
 
-func TestAC3AStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testing.T) {
+func TestAStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("", map[string]string{
@@ -1453,7 +1447,7 @@ func TestAC3AStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testi
 	}
 }
 
-func TestAC3AStepForThePrimeIsNotRunUnderALease(t *testing.T) {
+func TestAStepForThePrimeIsNotRunUnderALease(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
 	ran := 0
@@ -1471,7 +1465,7 @@ func TestAC3AStepForThePrimeIsNotRunUnderALease(t *testing.T) {
 	}
 }
 
-func TestAC4AC6AStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *testing.T) {
+func TestAStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.items = 2
@@ -1508,7 +1502,7 @@ func TestAC4AC6AStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *test
 	fl.open("sto_1")
 }
 
-func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
+func TestTheReasonsInTheLedgerSayMachine(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
@@ -1544,7 +1538,7 @@ func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
 	}
 }
 
-func TestAC4AStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
+func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	ran := filepath.Join(t.TempDir(), "ran")
 	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\necho $SATELLE_REVISION $SATELLE_BASE_COMMIT >> " + ran + "\n"})
@@ -1576,7 +1570,7 @@ func TestAC4AStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	}
 }
 
-func TestAC4AHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
+func TestAHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
 	git(t, h.child, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))
@@ -1597,7 +1591,7 @@ func (l loses) Run(context.Context, engine.Action) engine.Report {
 	return engine.Report{Verdict: engine.Cannot, Lost: string(l)}
 }
 
-func TestAC4ThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
+func TestThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
 	t.Parallel()
 	h := newAhead(t)
 	bare := h.upstream("origin", "main")
@@ -1619,7 +1613,7 @@ func TestAC4ThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
 	}
 }
 
-func TestAC6ScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
+func TestScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
 	t.Parallel()
 	m := alone(t, map[string]string{
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"make\"\ngates = [\"seen\"]\npass = \"land\"\n[steps.land]\ncommand = \"land\"\npass = \"last\"\n[steps.last]\nend = true\n",
@@ -1643,7 +1637,7 @@ func TestAC6ScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
 	}
 }
 
-func TestAC7AStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
+func TestAStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen},
@@ -1679,7 +1673,7 @@ func TestAC7AStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
 	}
 }
 
-func TestAC4AnotherMachineWorksFromTheChosenBranch(t *testing.T) {
+func TestAnotherMachineWorksFromTheChosenBranch(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	flows, scripts := shareable()

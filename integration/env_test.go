@@ -76,16 +76,18 @@ func isolatedEnv(t *testing.T, root string) []string {
 	if err := os.MkdirAll(tmp, 0o700); err != nil {
 		t.Fatal(err)
 	}
-	return slices.Concat(env, reapNamed(), fixtureNamed())
+	return slices.Concat(env, handedOn(), fixtureNamed())
 }
 
 func homeIn(root string) string { return filepath.Join(root, "env", "home") }
 
-func reapNamed() []string {
-	if v, ok := os.LookupEnv(testutil.ReapEnv); ok {
-		return []string{testutil.ReapEnv + "=" + v}
+func handedOn() (named []string) {
+	for _, name := range []string{testutil.ReapEnv, testutil.CoverEnv} {
+		if v, ok := os.LookupEnv(name); ok {
+			named = append(named, name+"="+v)
+		}
 	}
-	return nil
+	return named
 }
 
 func fixtureNamed() (named []string) {
@@ -114,7 +116,7 @@ func toolchainCommand(name string, args ...string) *exec.Cmd {
 }
 
 func toolchainEnv(named ...string) []string {
-	return slices.Concat(buildEnv, reapNamed(), named)
+	return slices.Concat(buildEnv, handedOn(), named)
 }
 
 func git(t *testing.T, dir string, args ...string) string {

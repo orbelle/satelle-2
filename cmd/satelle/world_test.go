@@ -99,6 +99,12 @@ branch = "main"
 	w.ok("apply")
 	t.Cleanup(func() {
 		if w.serving != nil {
+			if os.Getenv(testutil.CoverEnv) != "" {
+				w.serving.Process.Signal(syscall.SIGTERM)
+				late := time.AfterFunc(10*time.Second, func() { w.serving.Process.Kill() })
+				w.serving.Wait()
+				late.Stop()
+			}
 			w.kill()
 		}
 		if t.Failed() {

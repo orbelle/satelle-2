@@ -55,7 +55,7 @@ func newYard(t *testing.T) *world {
 	return w
 }
 
-func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
+func TestStatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	t.Parallel()
 	w := newYard(t)
 	w.serve()
@@ -96,7 +96,7 @@ func TestAC4StatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6TheOrderIsSetFromTheCommandLine(t *testing.T) {
+func TestTheOrderIsSetFromTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newYard(t)
 	one, two := w.story("One", "a text"), w.story("Two", "a text")
@@ -114,7 +114,7 @@ func TestAC6TheOrderIsSetFromTheCommandLine(t *testing.T) {
 	}
 }
 
-func TestAC5WaitingStoriesAreShownInTwoNumbers(t *testing.T) {
+func TestWaitingStoriesAreShownInTwoNumbers(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	if out := w.ok("status"); strings.Contains(out, "ready to start") {
@@ -136,7 +136,7 @@ func TestAC5WaitingStoriesAreShownInTwoNumbers(t *testing.T) {
 	}
 }
 
-func TestAC3StatusAndTheScreenShowWhatToFinishNext(t *testing.T) {
+func TestStatusAndTheScreenShowWhatToFinishNext(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	busy, halted := w.story("Busy", "a text"), w.story("Halted", "a text")
@@ -169,7 +169,7 @@ func busyWith(n int) host.Status {
 	return s
 }
 
-func TestAC9StatusShowsHowManyWereLetInAndWhy(t *testing.T) {
+func TestStatusShowsHowManyWereLetInAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Next = &engine.Next{Ready: 3, Above: []engine.Above{{ID: "sto_a", Title: "Bug", Step: "code", At: time.Now().Add(-time.Hour), Reason: "the site is down"}, {ID: "sto_b", Step: "code", Reason: "it is small"}}}

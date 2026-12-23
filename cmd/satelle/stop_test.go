@@ -86,7 +86,7 @@ exec "$real" "$@"
 	}
 }
 
-func TestAC1WorkThatAStoppedServeCommittedAndWhatFollowsItReachTheLedger(t *testing.T) {
+func TestWorkThatAStoppedServeCommittedAndWhatFollowsItReachTheLedger(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	pause := filepath.Join(w.stage, "pause-after")

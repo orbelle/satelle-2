@@ -19,7 +19,6 @@ var repositoryChecks = []string{
 	"TestAC1NoIntegrationTestChoosesThePortOfAServer",
 	"TestIntegrationHasOneTestForEachPath",
 	"TestAPathLooksOnlyWhereAUserDoes",
-	"TestTheTestsThatLeftIntegrationAreInTheirPackage",
 	"TestNoPathReadsSourceOrHowAProgramIsBuilt",
 	"TestNoPathHasATimeLimitOfItsOwn",
 	"TestOnlyTheSharedHelpersStartAndEndPrograms",

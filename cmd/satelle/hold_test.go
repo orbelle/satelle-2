@@ -13,7 +13,7 @@ import (
 
 func only(lines []host.Line, id string) bool { return len(lines) == 1 && lines[0].Item == id }
 
-func TestAC2StatusShowsThreeLists(t *testing.T) {
+func TestStatusShowsThreeLists(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/delivery.toml", "park = true", "park = true\nfor = \"orchestrator\"")
 	person, conductor, held := w.story("A choice", "a text", `category = "substrate"`), w.story("After another", "a text"), w.story("Later", "a text")
@@ -34,7 +34,7 @@ func TestAC2StatusShowsThreeLists(t *testing.T) {
 	}
 }
 
-func TestAC2TheScreenShowsThreeListsAt80By24(t *testing.T) {
+func TestTheScreenShowsThreeListsAt80By24(t *testing.T) {
 	t.Parallel()
 	s := busy(3)
 	s.Orchestrator = []host.Line{{Item: "sto_a", Title: "After another", Step: "blocked", What: strings.Repeat("another lands first ", 9), Since: ago(time.Hour)}}
@@ -49,7 +49,7 @@ func TestAC2TheScreenShowsThreeListsAt80By24(t *testing.T) {
 	}
 }
 
-func TestAC3HoldAndUnholdFromTheCommandLine(t *testing.T) {
+func TestHoldAndUnholdFromTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id, other := w.story("One", "a text"), w.story("Two", "a text")
@@ -81,7 +81,7 @@ func TestAC3HoldAndUnholdFromTheCommandLine(t *testing.T) {
 	}
 }
 
-func TestAC4StatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {
+func TestStatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	first, second, third := w.story("One", "a text"), w.story("Two", "a text"), w.story("Three", "a text")
@@ -107,7 +107,7 @@ func TestAC4StatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {
 	w.stop()
 }
 
-func TestAC5AStoryOnHoldTakesNoPlace(t *testing.T) {
+func TestAStoryOnHoldTakesNoPlace(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "items = 1")
 	w.write(w.stage+"/pause-plan", "")
@@ -129,7 +129,7 @@ func TestAC5AStoryOnHoldTakesNoPlace(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6TheSessionOfAStoryPutOnHoldIsStopped(t *testing.T) {
+func TestTheSessionOfAStoryPutOnHoldIsStopped(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.write(w.stage+"/pause-plan", "")

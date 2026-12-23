@@ -58,7 +58,7 @@ func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
 
 var (
 	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub"}
-	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours"}
+	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap"}
 )
 
 func unneeded(listed string) (found []string) {

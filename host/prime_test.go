@@ -176,7 +176,7 @@ func (s *site) pairOf(w *trial) (a, b *member) {
 	return a, b
 }
 
-func TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched(t *testing.T) {
+func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
@@ -224,7 +224,7 @@ func TestAC1ASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouc
 	refused(altered, "hash does not match its content")
 }
 
-func TestAC4TheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) {
+func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -274,7 +274,7 @@ func operations(events []ledger.Event, id string) (found []string) {
 	return found
 }
 
-func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(t *testing.T) {
+func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -338,7 +338,7 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	holds(t, err, "append only")
 }
 
-func TestAC5AC7AHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub(t *testing.T) {
+func TestAHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithoutTheHub(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Before(t)
 	w := newSmall(t)
@@ -401,7 +401,7 @@ func TestWorkWhoseCommitsAreOnAnotherHostWaitsUntilTheyAreFetched(t *testing.T) 
 	}
 }
 
-func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
+func TestAHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -433,7 +433,7 @@ func TestAC4AHostWithoutTheAppliedCommitIsNotPrimeUntilItHasIt(t *testing.T) {
 	holds(t, b.MayChange(t.Context(), "story new"), "has not taken the factory over yet")
 }
 
-func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack(t *testing.T) {
+func TestAHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleBack(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -466,7 +466,7 @@ func TestAC2AHostThatCannotTakeTheFactoryOverActsAsPrimeAtNoTimeAndGivesTheRoleB
 	}
 }
 
-func TestAC1WhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) {
+func TestWhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -558,7 +558,7 @@ func (m *member) counts(id int64, n int) {
 	m.until("the agents of the host are recorded", func() bool { _, all := m.told(id); return all >= n })
 }
 
-func TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
+func TestAnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pairOf(withAgents(t))
@@ -576,7 +576,7 @@ func TestAC2AnotherPrimeRecordsAnUnchangedAgentNoSecondTime(t *testing.T) {
 	b.tells(2, cloud.Working)
 }
 
-func TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
+func TestAFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	w := withAgents(t)
@@ -595,7 +595,7 @@ func TestAC2AFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
 	m.tells(1, cloud.Working)
 }
 
-func TestAC6ThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
+func TestThePrimeRecordsAMachineThatIsGoneOnce(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pairOf(withAgents(t))
@@ -650,7 +650,7 @@ func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
 	return m, b
 }
 
-func TestAC2APersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
+func TestAPersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)
@@ -667,7 +667,7 @@ func TestAC2APersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
 	holds(t, work.PersonMayAct("story new"), "story new is refused here: this machine is signed in for work only, so do it in the browser at "+work.server+"/f/trial/")
 }
 
-func TestAC4AMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
+func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	w := newSmall(t)

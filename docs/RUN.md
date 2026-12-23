@@ -709,6 +709,39 @@ these paths and no other:
 
 Anything smaller is a unit test, beside the code.
 
+### Which tests cover the same
+
+`make overlap` runs each test alone and prints a table, one row for each test,
+with tabs between the columns:
+
+- `package` and `test`;
+- `seconds`: how long the test takes alone;
+- `statements`, and `covers` with their number in each package;
+- `only here`: the statements that no other test in the table covers;
+- `covered by`: the tests that cover everything this one does. When there is
+  none, it is the one that comes nearest, with its share;
+- `paths`: the paths of `./integration` that go through what the test covers,
+  each with its share.
+
+```sh
+make overlap > overlap.tsv
+make overlap PACKAGES="./engine ./cmd/satelle" > overlap.tsv
+go run ./cmd/with-postgres go run ./cmd/overlap -to profiles -at-once 4 ./engine > overlap.tsv
+```
+
+The paths are always measured too. With `-to` the coverage profile of each test
+stays in a folder, and `go tool cover -html` shows its lines. `-at-once` says how
+many tests run at once. A run over all packages takes long. A test that fails
+alone is named, is not in the table, and makes the command fail.
+
+The programs that a test starts count as well. A program that a test kills, or
+that goes on as another one, loses what it counted until then, so a number can
+be too low and never too high.
+
+Overlap finds the tests to look at, and is no reason to remove one. A test can
+go when another test or a path fails for the same fault: put the fault in the
+code, and see both fail.
+
 ## Cost and timing tests
 
 A test whose pass depends on wall time, CPU time or allocation bytes

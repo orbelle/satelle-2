@@ -38,7 +38,7 @@ func busy(n int) host.Status {
 	return s
 }
 
-func TestScreenNamesTheServerTheRoleAndThePageAC1(t *testing.T) {
+func TestScreenNamesTheServerTheRoleAndThePage(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		change func(*host.Status)
@@ -66,7 +66,7 @@ func TestScreenNamesTheServerTheRoleAndThePageAC1(t *testing.T) {
 	}
 }
 
-func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2(t *testing.T) {
+func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePerson(t *testing.T) {
 	t.Parallel()
 	s := busy(1)
 	s.Runs = []host.Line{
@@ -83,7 +83,7 @@ func TestScreenHasOneLineForEachActiveStoryThenWhatWaitsTheQueuesAndThePersonAC2
 	}
 }
 
-func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
+func TestScreenFits80By24AndCountsWhatDoesNotFit(t *testing.T) {
 	t.Parallel()
 	long := busy(40)
 	long.Joined.SignedIn = strings.Repeat("a long name ", 30)
@@ -124,7 +124,7 @@ func TestScreenFits80By24AndCountsWhatDoesNotFitAC3(t *testing.T) {
 	}
 }
 
-func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
+func TestScreenSaysWhatStatusSays(t *testing.T) {
 	t.Parallel()
 	s := busy(1)
 	s.Runs[0].Title = "Part one"
@@ -141,7 +141,7 @@ func TestScreenSaysWhatStatusSaysAC6(t *testing.T) {
 	}
 }
 
-func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
+func TestStatusSaysWhichHostCannotWorkAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)},
@@ -156,7 +156,7 @@ func TestStatusSaysWhichHostCannotWorkAndWhyAC4(t *testing.T) {
 	}
 }
 
-func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
+func TestOnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Agents = []cloud.Agent{{Name: "coder", State: cloud.Working, Checked: *ago(time.Minute)}, {Name: "planner", State: cloud.Failing, Reason: "no sign-in", Checked: *ago(time.Minute)},
@@ -178,7 +178,7 @@ func TestAC2OnlyAFailedAgentIsListedAsNotWorking(t *testing.T) {
 	}
 }
 
-func TestAC6StatusAndTheScreenShowTheLevelBesideTheModel(t *testing.T) {
+func TestStatusAndTheScreenShowTheLevelBesideTheModel(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Agents = []cloud.Agent{{Name: "coder", Program: "claude", Model: "opus", Effort: "xhigh", State: cloud.Working}, {Name: "planner", Program: "agy", Model: "gemini-helium", Effort: "medium", State: cloud.Failing}}
@@ -191,7 +191,7 @@ func TestAC6StatusAndTheScreenShowTheLevelBesideTheModel(t *testing.T) {
 	}
 }
 
-func TestAC2StatusAndTheScreenNameAnAgentToChange(t *testing.T) {
+func TestStatusAndTheScreenNameAnAgentToChange(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Agents = []cloud.Agent{{Name: "coder", Program: "claude", Model: "opus", Effort: "medium", State: cloud.Working},
@@ -214,7 +214,7 @@ func TestAC2StatusAndTheScreenNameAnAgentToChange(t *testing.T) {
 	}
 }
 
-func TestAC4StatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
+func TestStatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
@@ -229,7 +229,7 @@ func TestAC4StatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 	}
 }
 
-func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
+func TestStatusAndTheScreenSayWhichHostDoesWhat(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
@@ -264,7 +264,7 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	}
 }
 
-func TestAC1TheLogNamesMachines(t *testing.T) {
+func TestTheLogNamesMachines(t *testing.T) {
 	t.Parallel()
 	checked := func(sequence uint64, name string) ledger.Event {
 		return ledger.Event{Sequence: sequence, Operation: "host.checked", Evidence: fmt.Sprintf(`{"Host":%q,"Agent":"coder","State":"working"}`, name)}
@@ -293,7 +293,7 @@ func TestAC1TheLogNamesMachines(t *testing.T) {
 	}
 }
 
-func TestAC4ProgramsStillReadTheNamesTheyKnow(t *testing.T) {
+func TestProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
@@ -349,7 +349,7 @@ func TestStatusAndTheScreenShowTheLoadAndWhy(t *testing.T) {
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }
 
-func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
+func TestAHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Change = &host.Change{Next: "satelle 2.9.2", Since: time.Now()}
@@ -367,7 +367,7 @@ func TestAC4AHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing
 	}
 }
 
-func TestAC1StatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
+func TestStatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	t.Parallel()
 	runs := func(version, commit, build, more string) json.RawMessage {
 		return json.RawMessage(fmt.Sprintf(`{"runs":{"version":%q,"commit":%q,"build":%q%s}}`, version, commit, build, more))
@@ -405,7 +405,7 @@ func TestAC1StatusMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 	}
 }
 
-func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
+func TestStatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Unread, s.Items = "the applied commit 0123456789ab: satelle.toml: unknown key machine.new", 0
@@ -420,7 +420,7 @@ func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	}
 }
 
-func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
+func TestStatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
 	t.Parallel()
 	since := time.Now().Add(-10 * time.Minute)
 	late, early := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
@@ -463,7 +463,7 @@ func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
 	}
 }
 
-func TestAC9StatusAndTheScreenMarkStoriesOnAnotherCommit(t *testing.T) {
+func TestStatusAndTheScreenMarkStoriesOnAnotherCommit(t *testing.T) {
 	t.Parallel()
 	w := trialWorld(t)
 	first := w.status().Applied
@@ -493,7 +493,7 @@ func TestAC9StatusAndTheScreenMarkStoriesOnAnotherCommit(t *testing.T) {
 	}
 }
 
-func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
+func TestTheScreenNamesTheVersionThatServes(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	texts := func() map[string]string {
@@ -518,7 +518,7 @@ func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
 	}
 }
 
-func TestAC3AScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *testing.T) {
+func TestAScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *testing.T) {
 	t.Parallel()
 	root := t.TempDir()
 	runtime := filepath.Join(root, ".satelle", "runtime")
@@ -547,7 +547,7 @@ func TestAC3AScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *tes
 	}
 }
 
-func TestAC2StatusHasAColumnForWhoAndWhere(t *testing.T) {
+func TestStatusHasAColumnForWhoAndWhere(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Runs = []host.Line{
@@ -565,7 +565,7 @@ func TestAC2StatusHasAColumnForWhoAndWhere(t *testing.T) {
 	}
 }
 
-func TestAC6TheListOfMachinesHasBothNames(t *testing.T) {
+func TestTheListOfMachinesHasBothNames(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "omarchy-ann-home", Prime: true, This: true}, {ID: 2, Machine: "omarchy-ann-agents"}, {ID: 3, Machine: "pi"}}

@@ -142,7 +142,7 @@ func (m *member) asks(id string) (it engine.Item, asked uint64) {
 	return it, asked
 }
 
-func TestAC2ThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
+func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.serve()
@@ -178,7 +178,7 @@ func TestAC2ThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.refused("act_burn", "does not know the act burn")
 }
 
-func TestAC3AnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
+func TestAnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.serve()
@@ -197,7 +197,7 @@ func TestAC3AnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
 	}
 }
 
-func TestAC4AnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
+func TestAnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.serve()
@@ -218,7 +218,7 @@ func TestAC4AnActForAStepThatWasLeftOrWithNoStepIsRefused(t *testing.T) {
 	}
 }
 
-func TestAC4TheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
+func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.raise("sto_1")
@@ -249,7 +249,7 @@ func TestAC4TheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	}
 }
 
-func TestAC5WhatWasTakenBackIsNotDoneAndTheLedgerSaysSo(t *testing.T) {
+func TestWhatWasTakenBackIsNotDoneAndTheLedgerSaysSo(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
@@ -275,7 +275,7 @@ func created(events []ledger.Event) (n int) {
 	return n
 }
 
-func TestAC2AStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
+func TestAStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
 	t.Parallel()
 	conceal("the-word-of-the-door")
 	d := newDesk(t)
@@ -310,7 +310,7 @@ func TestAC2AStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
 	}
 }
 
-func TestAC2AStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) {
+func TestAStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)
 	w.edit("workflows/rules.toml", "[workflows]", "[waiting]\nmin = 1\nmax = 1\nlast = \"2d\"\nwindow = \"1d\"\n[workflows]")
@@ -327,7 +327,7 @@ func TestAC2AStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) 
 	}
 }
 
-func TestAC3AStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
+func TestAStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.serve()
@@ -353,7 +353,7 @@ func TestAC3AStoryIsChangedFromTheWebWhenReviseAllowsIt(t *testing.T) {
 	d.refused("act_house", "only a story that has not left step draft is given another")
 }
 
-func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
+func TestAStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
@@ -365,7 +365,7 @@ func TestAC3AStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
 	}
 }
 
-func TestAC6ThePrimeStartsStopsAndSwitchesRemotesForThePersonOnTheWeb(t *testing.T) {
+func TestThePrimeStartsStopsAndSwitchesRemotesForThePersonOnTheWeb(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	d.a.edit(configFile, people, strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"editor\"]\n", 1)+people)
@@ -446,7 +446,7 @@ func ofClient(t *testing.T, e ledger.Event, operation string) {
 	}
 }
 
-func TestAC1AClientsActMeetsTheRulesOfThePages(t *testing.T) {
+func TestAClientsActMeetsTheRulesOfThePages(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
 	send, takeBack := d.client()
@@ -491,7 +491,7 @@ func TestAC1AClientsActMeetsTheRulesOfThePages(t *testing.T) {
 	}
 }
 
-func TestAC3AnActOfAClientIsRecordedAsTheClientForThePerson(t *testing.T) {
+func TestAnActOfAClientIsRecordedAsTheClientForThePerson(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))

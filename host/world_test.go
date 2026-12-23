@@ -57,6 +57,7 @@ func TestMain(m *testing.M) {
 	os.Setenv("STAGE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	testutil.AtOnce(32)
 	stop := serveShelves()
 	code := testutil.Main(suite{m})
 	stop()
@@ -255,7 +256,7 @@ func TestARunThatIsToBeKilled(t *testing.T) {
 	testutil.Started(t, strconv.Itoa(m.atWork("sto_killed")))
 }
 
-func TestAC5AKilledRunLeavesNoAgent(t *testing.T) {
+func TestAKilledRunLeavesNoAgent(t *testing.T) {
 	t.Parallel()
 	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
 		t.Run(sig.String(), func(t *testing.T) {

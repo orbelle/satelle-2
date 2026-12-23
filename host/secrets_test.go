@@ -219,7 +219,7 @@ func TestOnlyAFactoryThatNamesSecretsTakesThemOutOfTheEnvironment(t *testing.T) 
 	}
 }
 
-func TestAC5AnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
+func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
 	write(t, filepath.Join(bin, "claude"), "#!/bin/sh\ncat > /dev/null\nenv > "+seen+"\necho '{\"type\":\"result\",\"is_error\":false,\"structured_output\":{\"verdict\":\"passed\",\"reason\":\"ok\"}}'\n")
 	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))

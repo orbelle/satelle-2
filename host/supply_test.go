@@ -60,7 +60,7 @@ func this(t *testing.T, hosts []cloud.Host) cloud.Host {
 	return hosts[i]
 }
 
-func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T) {
+func TestAnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testing.T) {
 	t.Parallel()
 	for name, tells := range map[string]func(b *member, apply func()){
 		"at a start": func(b *member, apply func()) {
@@ -112,7 +112,7 @@ func TestAC1AnAppliedCommitIsFetchedAtAStartAfterASignInAndWhileItRuns(t *testin
 	}
 }
 
-func TestAC1AFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) {
+func TestAFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	git(t, w.Root, "branch", "stale")
@@ -168,7 +168,7 @@ func TestAC1AFetchThatLosesTheRefsToAnotherFetchStillBringsTheCommit(t *testing.
 	all.Wait()
 }
 
-func TestAC2FetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
+func TestFetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	git(t, w.Root, "branch", "old")
@@ -198,7 +198,7 @@ func TestAC2FetchingTheAppliedCommitChangesNothingInTheCheckout(t *testing.T) {
 	}
 }
 
-func TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T) {
+func TestACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
@@ -249,7 +249,7 @@ func TestAC3ACommitThatCannotBeHadIsTriedWithGrowingPausesAndSaidOnce(t *testing
 	}
 }
 
-func TestAC4AHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
+func TestAHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})

@@ -33,7 +33,7 @@ func (w *trial) events(n int) {
 	must(w.t, w.store.Append(events[had:]))
 }
 
-func TestAC5TheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) {
+func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	s := cloudtest.New(t)
 	to, err := url.Parse(s.StartHub().URL)

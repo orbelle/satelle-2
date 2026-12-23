@@ -35,7 +35,7 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 	}
 }
 
-func TestAC3ApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
+func TestApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.edit("satelle.toml", "items = 2", "items = 2\n[people]\nann = [\"owner\"]\nbo = []")
@@ -101,7 +101,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	holds(t, err, `script "pr", which is not executable`)
 }
 
-func TestAC2CheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
+func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.edit("satelle.toml", "[repositories.child]", "[people]\nann = [\"owner\", \"editor\"]\n[secrets.TOKEN]\ncommand = \"vet\"\n[repositories.child]\nsecrets = [\"TOKEN\"]")
@@ -170,7 +170,7 @@ func renamed(t *testing.T, root string, pairs ...string) {
 	}
 }
 
-func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
+func TestCheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -200,7 +200,7 @@ func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 	}
 }
 
-func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
+func TestCheckSaysWhenThereIsNoLedger(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -225,7 +225,7 @@ func TestAC1CheckSaysWhenThereIsNoLedger(t *testing.T) {
 	}
 }
 
-func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
+func TestATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
 	t.Parallel()
 	state := engine.State{Items: map[string]*engine.Item{
 		"tsk_1": {Carries: []engine.Carried{{Item: "sto_1"}, {Item: "sto_2"}}},
@@ -246,7 +246,7 @@ func TestAC3ATaskBringsTheChangeOfWhatItCarries(t *testing.T) {
 	}
 }
 
-func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
+func TestApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	renamed(t, w.Root, `agent = "coder"`, `agent = "builder"`, "[agents.coder]", "[agents.builder]")
@@ -259,7 +259,7 @@ func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 	holds(t, err, losesCoder)
 }
 
-func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
+func TestWhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -277,7 +277,7 @@ func TestAC4WhatWasStrandedBeforeDoesNotHoldUpAnotherChange(t *testing.T) {
 	w.apply()
 }
 
-func TestAC4AnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
+func TestAnAppliedCommitThatCannotBeReadHidesNothing(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
@@ -434,7 +434,7 @@ func config(t *testing.T, text string) (Config, error) {
 	return configIn(dir)
 }
 
-func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
+func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
 		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
 		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
@@ -457,7 +457,7 @@ func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	}
 }
 
-func TestAC2TheHardLimitStandsInForItems(t *testing.T) {
+func TestTheHardLimitStandsInForItems(t *testing.T) {
 	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
 	for _, c := range []struct {
 		text  string
@@ -564,7 +564,7 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	}
 }
 
-func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
+func TestApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
 	w.apply()
@@ -575,7 +575,7 @@ func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 	})
 }
 
-func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
+func TestTheGraceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {
 		w := newTrial(t)
@@ -610,7 +610,7 @@ func TestAPermitIsOnePlainSentence(t *testing.T) {
 	}
 }
 
-func TestAC4AMachineIsGivenAShortName(t *testing.T) {
+func TestAMachineIsGivenAShortName(t *testing.T) {
 	w := newTrial(t)
 	name, err := os.Hostname()
 	must(t, err)
@@ -638,7 +638,7 @@ func TestAC4AMachineIsGivenAShortName(t *testing.T) {
 	}
 }
 
-func TestAC5CheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
+func TestCheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
 	for text, want := range map[string]string{
 		"b = \"home\"\na = \"home\"": `satelle.toml: machines.a and machines.b have the same short name "home"`,
 		`a = ""`:                     "machines.a is \"\"",

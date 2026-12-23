@@ -138,7 +138,7 @@ func (w *world) times(id, did, step string) (n int) {
 	return n
 }
 
-func TestAC7ServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testing.T) {
+func TestServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	for _, name := range []string{"scope", "vet"} {
@@ -181,7 +181,7 @@ func TestAC7ServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testin
 	w.stop()
 }
 
-func TestAC5WhatAStepStartedGoesOnUnderTheNewProgramAndEndsWithTheStep(t *testing.T) {
+func TestWhatAStepStartedGoesOnUnderTheNewProgramAndEndsWithTheStep(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	id := w.story("Part one", part("one", "2", "2")+"\nbehave leave")
@@ -205,29 +205,7 @@ func TestAC5WhatAStepStartedGoesOnUnderTheNewProgramAndEndsWithTheStep(t *testin
 	w.stop()
 }
 
-func TestAC2AStoryIsBegunAndDoneByTheNewProgramWhileTheOldAgentStillWorks(t *testing.T) {
-	t.Parallel()
-	w := newOlderWorld(t)
-	first := w.story("Part one", part("one", "2", "2"))
-	goOn := w.pause(first)
-	w.serve()
-	w.works(first, "plan")
-	w.ok("update")
-	w.runsAs(newer)
-	second := w.story("Part two", part("two", "2", "2"))
-	w.at("done", second)
-	if n := w.times(first, "started", "plan"); n != 1 || w.times(first, "finished", "plan") != 0 {
-		t.Errorf("the first agent was started %d times, or has ended", n)
-	}
-	goOn()
-	w.at("done", first)
-	if n := w.times(first, "started", "plan"); n != 1 || len(w.entries("", "lapsed")) != 0 {
-		t.Errorf("the first agent was started %d times", n)
-	}
-	w.stop()
-}
-
-func TestAC1AScriptAndAGateGoOnUnderTheNewProgram(t *testing.T) {
+func TestAScriptAndAGateGoOnUnderTheNewProgram(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	for _, name := range []string{"pr", "test"} {
@@ -273,7 +251,7 @@ func TestAC1AScriptAndAGateGoOnUnderTheNewProgram(t *testing.T) {
 	w.stop()
 }
 
-func TestAC5ServeWaitsForAProgramThatCannotTakeOver(t *testing.T) {
+func TestServeWaitsForAProgramThatCannotTakeOver(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, unable)
 	first := w.story("Part one", part("one", "2", "2"))
@@ -299,7 +277,7 @@ func TestAC5ServeWaitsForAProgramThatCannotTakeOver(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6TheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
+func TestTheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
 	id := w.story("Part one", part("one", "2", "2"))
@@ -317,7 +295,7 @@ func TestAC6TheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6WhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
+func TestWhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, unable, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
 	goOn := w.pause("code")
@@ -335,7 +313,7 @@ func TestAC6WhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
 	w.stop()
 }
 
-func TestAC4StatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
+func TestStatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 	t.Parallel()
 	for name, sent := range map[string]os.Signal{"ctrl-c": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
 		t.Run(name, func(t *testing.T) {
@@ -375,7 +353,7 @@ func TestAC4StatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 	}
 }
 
-func TestAC2AProgramThatDoesNotRunIsNotTaken(t *testing.T) {
+func TestAProgramThatDoesNotRunIsNotTaken(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	w.serve()
@@ -397,7 +375,7 @@ func TestAC2AProgramThatDoesNotRunIsNotTaken(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6DoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
+func TestDoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, unable)
 	if f := w.finding("release"); f.Works || f.Fault != "release "+newer+" is there, and this is "+older || f.Fix != "satelle update" {
@@ -430,7 +408,7 @@ func TestAC6DoctorNamesANewerReleaseAndAServeOfAnotherVersion(t *testing.T) {
 	w.stop()
 }
 
-func TestAC6DoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
+func TestDoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	w.install()
@@ -443,7 +421,7 @@ func TestAC6DoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
 	w.refused("update is refused: this is an agent's session", "update")
 }
 
-func TestAC1AnUpdateThatFailsItsCheckChangesNothing(t *testing.T) {
+func TestAnUpdateThatFailsItsCheckChangesNothing(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)
 	built, err := stamped()

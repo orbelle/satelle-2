@@ -9,7 +9,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestAC7StatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
+func TestStatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	id := w.story("Part one", "a text", `repository = "child"`, `tags = ["after:sto_none"]`)

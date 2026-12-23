@@ -11,7 +11,7 @@ import (
 
 const one = "[waiting]\nmin = 1\nmax = 1\nlast = \"2d\"\nwindow = \"1d\"\ntags = [\"urgent\"]\n\n[depends]"
 
-func TestWaitingStoryAboveTheLimitIsRefusedAndNotRecordedAC3(t *testing.T) {
+func TestWaitingStoryAboveTheLimitIsRefusedAndNotRecorded(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
@@ -23,7 +23,7 @@ func TestWaitingStoryAboveTheLimitIsRefusedAndNotRecordedAC3(t *testing.T) {
 	}
 }
 
-func TestWaitingStoryLetInAboveTheLimitIsInTheLogAC4(t *testing.T) {
+func TestWaitingStoryLetInAboveTheLimitIsInTheLog(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")
@@ -33,7 +33,7 @@ func TestWaitingStoryLetInAboveTheLimitIsInTheLogAC4(t *testing.T) {
 	}
 }
 
-func TestWaitingLimitIsShownByStatusAC6(t *testing.T) {
+func TestWaitingLimitIsShownByStatus(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "[depends]", one)
 	w.story("Part one", "a text")

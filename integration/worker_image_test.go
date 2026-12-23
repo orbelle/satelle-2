@@ -102,6 +102,10 @@ func dockerOK(t *testing.T, args ...string) string {
 
 func dockerRun(t *testing.T, named []string, args ...string) (id string) {
 	t.Helper()
+	counters := os.Getenv(testutil.CoverEnv)
+	if counters != "" {
+		args = append([]string{"--volume", counters + ":/counters", "--env", testutil.CoverEnv + "=/counters"}, args...)
+	}
 	id, remove, err := pgtest.Run(t.Context(), append(dockerCommand().Env, named...), "satelle-worker-test-"+strings.ToLower(rand.Text()), args...)
 	if err != nil {
 		t.Fatal(err)
@@ -110,6 +114,9 @@ func dockerRun(t *testing.T, named []string, args ...string) (id string) {
 		if t.Failed() {
 			said, _ := docker(t, "logs", id)
 			t.Logf("the container %s says:\n%s", id, said)
+		}
+		if counters != "" {
+			docker(t, "stop", id)
 		}
 		remove()
 	})

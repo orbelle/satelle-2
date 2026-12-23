@@ -10,7 +10,7 @@ import (
 
 const nowhere = "http://127.0.0.1:1"
 
-func TestAC2TheSignInKeyIsNotHandedToAnyProgramThatSatelleStarts(t *testing.T) {
+func TestTheSignInKeyIsNotHandedToAnyProgramThatSatelleStarts(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	private := base64.StdEncoding.EncodeToString([]byte("0123456789abcdef0123456789abcdef"))
@@ -54,7 +54,7 @@ mv "$STAGE/script.$$.part" "$STAGE/script.$$.env"`)
 	}
 }
 
-func TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated(t *testing.T) {
+func TestAKeyThatIsMissingOrWrongIsRefusedAndNotRepeated(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.refused("set SATELLE_AGENT_SIGNIN_KEY, or name with --key-from", "login", nowhere, "--key")
@@ -78,20 +78,22 @@ func TestAC2AKeyThatIsMissingOrWrongIsRefusedAndNotRepeated(t *testing.T) {
 	}
 }
 
-func TestAC1KeyNewRefusesWithoutACommandForThePrivateHalf(t *testing.T) {
+func TestKeyNewRefusesWithoutACommandForThePrivateHalfOrTheFactoryOfAKeyForWork(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.refused("name with --to the command", "key", "new", "ci")
-	w.refused("satelle COMMAND", "key", "new", "ci", "--to")
-	w.refused("satelle COMMAND", "key", "new", "--to", "cat")
-	w.refused("satelle COMMAND", "key")
-	w.refused("satelle COMMAND", "key", "nothing")
-	w.refused("run satelle login URL", "key", "new", "ci", "--to", "cat")
-}
-
-func TestAC1AKeyForWorkNamesItsFactory(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.refused("name with --factory the factory that a key for work only is for", "key", "new", "ci", "--to", "cat", "--work")
-	w.refused("run satelle login URL", "key", "new", "ci", "--to", "cat", "--work", "--factory", "trial")
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"name with --to the command", []string{"new", "ci"}},
+		{"satelle COMMAND", []string{"new", "ci", "--to"}},
+		{"satelle COMMAND", []string{"new", "--to", "cat"}},
+		{"satelle COMMAND", nil},
+		{"satelle COMMAND", []string{"nothing"}},
+		{"run satelle login URL", []string{"new", "ci", "--to", "cat"}},
+		{"name with --factory the factory that a key for work only is for", []string{"new", "ci", "--to", "cat", "--work"}},
+		{"run satelle login URL", []string{"new", "ci", "--to", "cat", "--work", "--factory", "trial"}},
+	} {
+		w.refused(c.want, append([]string{"key"}, c.args...)...)
+	}
 }

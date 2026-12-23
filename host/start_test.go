@@ -78,7 +78,7 @@ func atHome(t *testing.T) (home string) {
 	return home
 }
 
-func TestAC2AStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
+func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	t.Setenv("PATH", os.Getenv("PATH"))
 	w := newSmall(t)
@@ -105,7 +105,7 @@ func TestAC2AStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
 }
 
-func TestAC4NothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
+func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	held := filepath.Join(os.Getenv("STAGE"), "hold", "slow-to-answer")
@@ -126,7 +126,7 @@ func TestAC4NothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	m.until("it works", func() bool { return m.ended("sto_1") })
 }
 
-func TestAC4AMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
+func TestAMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1)), begun{Tools: map[string]string{"quill": "its sum is another"}})
@@ -142,7 +142,7 @@ func TestAC4AMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
 	}
 }
 
-func TestAC4AToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
+func TestAToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	m := s.lone(agentWork(), begun{Tools: map[string]string{"claude": "its sum is another", "grok": "its address is gone"}})
@@ -163,7 +163,7 @@ func TestAC4AToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) 
 	}
 }
 
-func TestAC4AC8AWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
+func TestAWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	broken := filepath.Join(os.Getenv("STAGE"), "broken", "with-a-wrong-key")
@@ -234,17 +234,20 @@ func (s *site) refused(service, want string) {
 	m.until("it works when the remote lets it", func() bool { return m.ended("sto_1") })
 }
 
-func TestAC4AMachineThatIsAloneTakesNoWorkOfARepositoryItCannotPushTo(t *testing.T) {
+func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotPushToOrRead(t *testing.T) {
 	t.Parallel()
-	newSite(t, cloudtest.Migrated(t)).refused("git-receive-pack", "the remote origin takes no push")
+	for service, want := range map[string]string{
+		"git-receive-pack": "the remote origin takes no push",
+		"git-upload-pack":  "branch main of the remote origin cannot be read",
+	} {
+		t.Run(service, func(t *testing.T) {
+			t.Parallel()
+			newSite(t, cloudtest.Migrated(t)).refused(service, want)
+		})
+	}
 }
 
-func TestAC4ARemoteThatRefusesToBeReadIsNamed(t *testing.T) {
-	t.Parallel()
-	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
-}
-
-func TestAC4AMachineThatIsAloneTakesNoWorkWhileTheHubDoesNotAnswer(t *testing.T) {
+func TestAMachineThatIsAloneTakesNoWorkWhileTheHubDoesNotAnswer(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.lone(nil, begun{})
@@ -268,7 +271,7 @@ func TestAC4AMachineThatIsAloneTakesNoWorkWhileTheHubDoesNotAnswer(t *testing.T)
 	}
 }
 
-func TestAC4TheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
+func TestTheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	bin, seen := t.TempDir(), filepath.Join(t.TempDir(), "seen")
@@ -298,7 +301,7 @@ func TestAC4TheFolderOfEachSessionIsTrustedBeforeItStarts(t *testing.T) {
 	}
 }
 
-func TestAC4WhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
+func TestWhatAMachineLacksIsNeverWrittenOverByAnOlderAnswer(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.able.found = map[string]finding{}
@@ -345,7 +348,7 @@ func TestTrustIsAddedToWhatAPersonHas(t *testing.T) {
 	}
 }
 
-func TestAC4AWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
+func TestAWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
 	before := adapters["claude"]
@@ -402,7 +405,7 @@ func TestAC4AWorktreeThatCannotBeTrustedIsShownAtItsAgent(t *testing.T) {
 	}
 }
 
-func TestAC6TheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T) {
+func TestTheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	m := s.lone(map[string]string{"workflows/small.toml": strings.NewReplacer("\"hold\"", "\"make\"", "gates = [\"seen\"]\n", "").Replace(twoSteps),
@@ -419,7 +422,7 @@ func TestAC6TheWorkOfAMachineThatIsAloneIsAtTheRemoteBeforeItCounts(t *testing.T
 	}
 }
 
-func TestAC6AResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
+func TestAResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -453,7 +456,7 @@ func TestAC6AResultWhoseCommitCannotBePushedDoesNotCount(t *testing.T) {
 	}
 }
 
-func TestAC6AResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
+func TestAResultWhoseRepositoryIsNotKnownDoesNotCount(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()

@@ -49,7 +49,7 @@ func TestTheAgentsWorkOfAnItemRunsAloneAndItsGatesTogether(t *testing.T) {
 	}
 }
 
-func TestAC1TheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
+func TestTheWorktreeDoesNotMoveUnderAGateThatRuns(t *testing.T) {
 	t.Parallel()
 	for _, first := range []string{"the gate", "the work"} {
 		t.Run(first+" is first", func(t *testing.T) {
@@ -200,7 +200,7 @@ func TestAnAuthorWhoseFamilyCannotBeReadIsAnError(t *testing.T) {
 	holds(t, err, agentsFile)
 }
 
-func TestAC5EveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
+func TestEveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
 	t.Parallel()
 	out := t.TempDir()
 	w := newStepped(t, strings.Replace(manySteps, "command = \"small\"", "command = \"tell\"\ngates = [\"review\"]", 1),
@@ -262,7 +262,7 @@ func pausedLook(t *testing.T, onto, reads string) (looks func(w *trial), goes fu
 		}
 }
 
-func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
+func TestALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 	for what, c := range map[string]struct {
 		reads string
 		steps int
@@ -319,7 +319,7 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 	}
 }
 
-func TestAC1ALookThatIsUnderWayDoesNotUndoTheBaseThatIsBrought(t *testing.T) {
+func TestALookThatIsUnderWayDoesNotUndoTheBaseThatIsBrought(t *testing.T) {
 	for what, reset := range map[string]bool{"with a new revision": true, "with the revision that is here": false} {
 		t.Run(what, func(t *testing.T) {
 			looks, goes := pausedLook(t, "refs/heads/main", "\"$real\" \"$@\"\n\tpause")
@@ -360,7 +360,7 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheBaseThatIsBrought(t *testing.T) {
 	}
 }
 
-func TestAC4AHandoverWhileTheRemoteIsAskedIsNoSilenceOfIt(t *testing.T) {
+func TestAHandoverWhileTheRemoteIsAskedIsNoSilenceOfIt(t *testing.T) {
 	t.Parallel()
 	w := newStepped(t, manySteps)
 	git(t, w.child, "remote", "add", "origin", filepath.Join(t.TempDir(), "gone.git"))

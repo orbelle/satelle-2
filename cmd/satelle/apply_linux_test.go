@@ -24,7 +24,7 @@ func (w *world) inPerson(args ...string) (string, error) {
 	return w.read("fault"), err
 }
 
-func TestAC4TheOwnerAppliesInPersonAtATerminal(t *testing.T) {
+func TestTheOwnerAppliesInPersonAtATerminal(t *testing.T) {
 	t.Parallel()
 	w := newRuledWorld(t)
 	w.must(os.RemoveAll(w.path("runtime")))
