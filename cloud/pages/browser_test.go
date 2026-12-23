@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"fmt"
+	"math"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -117,7 +118,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.tabs *, .search *, .picked *, .rows *')) {
+	for (const e of document.querySelectorAll('.site-header *, .tabs *, .search *, .picked *, .rows *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -421,5 +422,72 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	c.Wait("location.pathname.startsWith('/f/fac_1/acts/') && document.body.textContent.includes('new story By hand')")
 	if len(w.source.acts) != 2 || w.source.acts[1].Story.Title != "By hand" || w.source.acts[1].Story.Text != story.Text {
 		t.Errorf("AC5: what was sent is %+v", w.source.acts)
+	}
+}
+
+func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
+	t.Parallel()
+	w := gallery(t)
+	name := "The scriptorium of the northern abbey and all of its many daughter houses"
+	w.source.factories[0].Name = name
+	c, asked := w.chromium(listed)
+	const boxes = `(() => {
+		const box = s => document.querySelector(s).getBoundingClientRect(), panel = box('.account-panel'), button = box('.account'), inner = document.querySelector('.site-header-inner');
+		const main = document.querySelector('main').getBoundingClientRect(), name = document.querySelector('.factory');
+		const over = document.elementFromPoint(panel.left + 20, panel.bottom - 4);
+		return {Open: document.querySelector('.account-panel').matches(':popover-open'), Sideways: document.documentElement.scrollWidth > innerWidth,
+			Cut: name.scrollWidth > name.clientWidth, Whole: name.title, Main: main.top, Bottom: button.bottom, Top: panel.top, Right: button.right, PanelRight: panel.right,
+			End: inner.getBoundingClientRect().right - parseFloat(getComputedStyle(inner).paddingRight), Level: Math.abs(box('.place').top + box('.place').height / 2 - button.top - button.height / 2),
+			Over: !!over && !!over.closest('.account-panel'), Left: panel.left};
+	})()`
+	type measures struct {
+		Open, Sideways, Cut, Over                              bool
+		Whole                                                  string
+		Main, Bottom, Top, Right, PanelRight, End, Level, Left float64
+	}
+	for _, width := range []int{390, 760, 1600} {
+		for _, scheme := range []string{"light", "dark"} {
+			at := fmt.Sprintf("AC8: at %d pixels, %s,", width, scheme)
+			c.Look(width, 1000, scheme, "reduce")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			before := asked.Load()
+			var shut, open measures
+			c.Run(boxes, &shut)
+			c.Click(".account")
+			c.Wait("document.querySelector('.account-panel').matches(':popover-open')")
+			c.Run(boxes, &open)
+			if shut.Open || shut.Sideways || open.Sideways || shut.Whole != name || shut.Cut != (width < 1600) {
+				t.Errorf("%s the header is %+v, and with its menu %+v", at, shut, open)
+			}
+			if math.Abs(open.Right-open.End) > 1 || open.Level > 2 {
+				t.Errorf("%s the button is not at the right end beside the name: %+v", at, open)
+			}
+			if open.Top < open.Bottom || open.Top > open.Bottom+20 || math.Abs(open.Right-open.PanelRight) > 1 || open.Left < 0 || !open.Over || open.Main != shut.Main {
+				t.Errorf("%s the panel is not below the button, in line with it and over the page: %+v", at, open)
+			}
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+			}
+			if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+				c.Hover(".account-panel a")
+				c.Shoot(filepath.Join(dir, fmt.Sprintf("header-%d-%s.png", width, scheme)))
+			}
+			for _, row := range []string{".account-panel a", ".account-panel button"} {
+				c.Hover(row)
+				var whole bool
+				c.Run(fmt.Sprintf(`(() => { const e = document.querySelector(%q), p = document.querySelector('.account-panel'), probe = document.createElement('div');
+					probe.style.backgroundColor = 'var(--chip)'; document.body.append(probe); const chip = getComputedStyle(probe).backgroundColor; probe.remove();
+					return getComputedStyle(e).backgroundColor === chip && e.offsetWidth === p.clientWidth; })()`, row), &whole)
+				if !whole {
+					t.Errorf("%s the hover is not over the whole row of %s", at, row)
+				}
+			}
+			c.Press("Escape")
+			c.Wait("!document.querySelector('.account-panel').matches(':popover-open')")
+			if n := asked.Load(); n != before {
+				t.Errorf("%s the menu asked the server %d times", at, n-before)
+			}
+		}
 	}
 }

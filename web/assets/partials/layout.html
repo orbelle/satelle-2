@@ -20,12 +20,19 @@
 </head>{{end}}
 
 {{define "header"}}<header class="site-header"><div class="site-header-inner">
-<a class="brand" href="{{.Home}}"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>
+<div class="place"><a class="brand" href="{{.Home}}" aria-label="satelle, home"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>{{with .Factory}}{{if .Label}} <span>-</span> <a class="factory" href="{{.Href}}" title="{{.Label}}">{{.Label}}</a>{{end}}{{end}}</div>
 <nav>
 {{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}>{{.Label}}</a>
 {{end}}<button class="theme-toggle" type="button" data-theme-toggle aria-label="Toggle colour theme" title="Toggle theme" hidden><span class="theme-icon-moon">&#9790;</span><span class="theme-icon-sun">&#9728;</span></button>
 </nav>{{with .Account}}
-<form class="account" method="post" action="{{.SignOut}}"><input type="hidden" name="form" value="{{.Form}}"><span>Signed in as {{.Name}}</span> <button type="submit">Sign out</button></form>{{end}}
+<button type="button" class="account" popovertarget="account" aria-label="Account of {{.Name}}">{{.Letter}}</button>
+<div id="account" class="account-panel" popover>
+<p class="account-name">{{.Name}}</p>{{with .Email}}
+<p class="account-email">{{.}}</p>{{end}}
+<hr>
+<a href="{{.Settings}}"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M4 7h9M19 7h1M4 17h1M11 17h9"/><circle cx="16" cy="7" r="3"/><circle cx="8" cy="17" r="3"/></svg>Settings</a>
+<form method="post" action="{{.SignOut}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></svg>Log out</button></form>
+</div>{{end}}
 </div></header>{{end}}
 
 {{define "top"}}{{template "head" .Layout}}

@@ -49,10 +49,11 @@ func TestAC2TheOverviewAndNeedsYouShowThreeListsAndCountOnlyTheFirst(t *testing.
 	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
 	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
-	w.shows(needs, "Needs You: none", "Nothing needs a person.")
+	w.shows(home, "Nothing needs a person.")
+	w.shows(needs, "Nothing needs a person.")
 	w.toPatron("sto_1")
 
-	w.shows(home, "What needs a person: 1", "Needs You: 1",
+	w.shows(home, "What needs a person: 1",
 		"Needs a person 1 Story or queue ID Step What Since Ode sto_1 inking gate patron asks patron",
 		"For the orchestrator 2 Story or queue ID Step What Since Elegy sto_2 limbo set aside from inking: the ink ran dry",
 		"monday queue monday holds 1 and waits to be started by orchestrator",

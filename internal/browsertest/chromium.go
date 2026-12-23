@@ -227,6 +227,8 @@ func (c *Chromium) Press(key string) {
 		press["windowsVirtualKeyCode"], press["text"] = 13, "\r"
 	case "Tab":
 		press["windowsVirtualKeyCode"] = 9
+	case "Escape":
+		press["windowsVirtualKeyCode"] = 27
 	default:
 		c.t.Fatalf("chromium: this browser does not press %q", key)
 	}
@@ -234,6 +236,11 @@ func (c *Chromium) Press(key string) {
 	delete(press, "text")
 	press["type"] = "keyUp"
 	c.call("Input.dispatchKeyEvent", press, nil)
+}
+
+func (c *Chromium) Scripts(on bool) {
+	c.t.Helper()
+	c.call("Emulation.setScriptExecutionDisabled", map[string]any{"value": !on}, nil)
 }
 
 func (c *Chromium) Shoot(path string) {

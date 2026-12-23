@@ -29,6 +29,7 @@ const (
 	devicePath   = "/device"
 	eventsPath   = "/events"
 	keysPath     = "/keys"
+	settingsPath = "/settings"
 	clientsPath  = "/clients"
 	changePath   = "/clients/change"
 
@@ -76,7 +77,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+signOutPath, w.signedIn(w.signOut))
 	page("GET "+devicePath, w.signedIn(w.device))
 	page("POST "+devicePath, w.signedIn(w.decide))
-	page("GET "+keysPath, w.signedIn(w.keys))
+	page("GET "+settingsPath, w.signedIn(w.settings))
+	page("GET "+keysPath, w.signedIn(w.settings))
 	page("POST "+keysPath, w.signedIn(w.revokeKey))
 	page("GET "+clientsPath, w.signedIn(w.clients))
 	page("POST "+clientsPath, w.signedIn(w.endClient))
