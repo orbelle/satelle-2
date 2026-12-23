@@ -491,7 +491,7 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
 			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
-		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded}[a.Kind]
+		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded, KindAdopt: OpAdopted}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {

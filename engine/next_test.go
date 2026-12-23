@@ -358,6 +358,13 @@ func TestAC2NoStoryIsPassedOverWithoutEnd(t *testing.T) {
 			}
 			y.once(first)
 			y.must(y.book.Move(first, "gone", "", "out of the way", owner))
+			if started == 0 {
+				next := lineSet(t, "passes = 5", fmt.Sprintf("passes = %d", passes))
+				next.Source = "bbb"
+				y.applies(next)
+				y.settle()
+				y.same("changes of version", y.adoptions("free"), 1)
+			}
 		}
 		y.same("times that it was passed over", started, passes)
 		y.only("free")

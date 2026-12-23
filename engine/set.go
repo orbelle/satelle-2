@@ -265,6 +265,15 @@ func (w Workflow) Before(step string) bool {
 	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
 }
 
+func (w Workflow) has(step string) bool {
+	s, ok := w.Steps[step]
+	return ok && !s.End && !s.Park
+}
+
+func (w Workflow) begins(it *Item, a Action) bool {
+	return a.begins() && a.Look == nil && it.Request == nil && !w.Before(it.Step) && (a.Gate == "" || it.Step != w.Place())
+}
+
 func (w Workflow) reach(from, but string) map[string]bool {
 	seen := map[string]bool{}
 	var reach func(string)

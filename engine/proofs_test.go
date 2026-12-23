@@ -889,6 +889,7 @@ func TestALoopThatMayNotWorkCarriesOutNothingThatIsDue(t *testing.T) {
 			w.must(w.book.Pause("sto_1", "", w.now().Add(time.Hour), "later", keeper))
 			w.pass(time.Hour)
 		},
+		KindAdopt: func(w *world) { w.applies(onTrial(w.t, "bbb")) },
 		KindDecline: func(w *world) {
 			w.reports["cancel-review"] = []Report{{Verdict: Failed, Reason: "it is needed"}}
 			w.must(w.book.Move("sto_1", "cancelled", "", "not needed", owner))

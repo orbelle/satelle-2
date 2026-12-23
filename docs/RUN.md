@@ -87,8 +87,9 @@ satelle start release
 - A story that was stopped goes on under the applied workflow. Use `--at` when that
   workflow no longer has the step to go back to.
 - Use `--adopt` for a story whose own version has no way to stop it, once the mended
-  workflow is applied. Any other story that was not stopped finishes on the version it
-  is on.
+  workflow is applied. Any other story takes the applied version when its first work
+  begins, and finishes on that one unless it is stopped. See "Which version an item
+  goes by" in [The files of a factory](SUBSTRATE.md).
 - `satelle answer` is for what `satelle status` lists as needing a person, and
   `satelle start` for a queue that waits for you or for more items.
 
@@ -125,7 +126,8 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
   after the trial.
 - `satelle status` and the pages mark each story that is on another commit than
-  the applied one.
+  the applied one. `satelle status` also says when the applied workflows no longer
+  have the step that a story is at, so that it stays on its own commit.
 - Set the table `trial` only when every machine and the server run a release
   that knows it. A program from before cannot read the applied commit then, and
   cannot follow a ledger that holds a trial.

@@ -607,6 +607,21 @@ judged and let in again. A story that later work sent back to `backlog` has left
 So held stories need a parked step of their own when another one has a route straight into later work, and with several
 steps before the backlog a story is sent back from there to the first of them.
 
+### Which version an item goes by
+
+An item is raised on the version that is applied then. When its first work is due and another version is in force, it
+takes that one first, and works by it from then on. The ledger shows the change as `engine.adopted`, with both versions
+and both commits.
+
+Not work, so an item can wait through it and still take a later version: anything at a step before the one where its
+stories wait to start, which is `waits` or else `start`; the needs and gates of that step itself; a look at a waiting
+story; and the gates of a move that was asked for. These go by the version the item has. Work is what the agent, command
+or person of that step does, and everything that is started at a later step, its gates too.
+
+An item stays on its own version when the one in force has no such step in its workflow, or has it as a parked step or
+an end. `satelle status` says so. A trial stays on its commit. A story brought back from an end counts as one that has
+not begun.
+
 ### Waiting stories are looked at again
 
 With the table `look`, the stories at the step where they wait are judged again as the work goes on. Without it nothing

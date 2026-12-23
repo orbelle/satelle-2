@@ -191,6 +191,18 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	must(t, err)
 	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
 	must(t, err)
+	limits := func(from, to string) {
+		t.Helper()
+		w.parallel(from, to)
+		takes := sh.loop
+		takes.Take = func(engine.Action) (string, []string) { return "", nil }
+		must(t, takes.Settle(t.Context()))
+		due, err := w.Book.Due()
+		must(t, err)
+		for _, a := range due {
+			w.pushed.Store(a.Item, a.Revision.ID)
+		}
+	}
 	asks := func(name, agent string, want bool) engine.Action {
 		t.Helper()
 		due, err := w.Book.Due()
@@ -228,18 +240,18 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 		t.Error("AC2: a step that only the prime does seeks a machine")
 	}
 
-	w.parallel("items = 2\n", "items = 2\n[parallel]\nlimit = 2\n")
+	limits("items = 2\n", "items = 2\n[parallel]\nlimit = 2\n")
 	other(false, busy)
 	if p := w.pace(); p.By != engine.ByLimit {
 		t.Fatalf("%+v", p)
 	}
 	asks("the hard limit holds it back", "", false)
-	w.parallel("limit = 2", "limit = 4")
+	limits("limit = 2", "limit = 4")
 	if p := w.pace(); p.By != engine.ByLoad || p.Number != 2 {
 		t.Fatalf("%+v", p)
 	}
 	asks("the machines that are there hold the number down", "", true)
-	w.parallel("limit = 4", "limit = 5")
+	limits("limit = 4", "limit = 5")
 	other(true, free)
 	w.count("sto_3", 1)
 	if p := w.pace(); p.By != engine.ByLoad || p.Number != 3 {
@@ -252,7 +264,6 @@ func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	due, err := w.Book.Due()
 	must(t, err)
 	for _, a := range due {
-		w.pushed.Store(a.Item, a.Revision.ID)
 		if !slices.Contains([]string{"sto_1", "sto_2", "sto_3"}, a.Item) {
 			sh.loop.Take(a)
 		}
