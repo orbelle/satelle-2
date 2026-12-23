@@ -130,9 +130,9 @@ func (i *installed) ok(args ...string) string {
 	return out
 }
 
-func (i *installed) raise(file string) string {
+func (i *installed) raise(args ...string) string {
 	i.t.Helper()
-	id, _, _ := strings.Cut(i.ok("story", "new", file), "\n")
+	id, _, _ := strings.Cut(i.ok(append([]string{"story", "new"}, args...)...), "\n")
 	return id
 }
 

@@ -44,7 +44,7 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 			continue
 		}
 		if !may(w.To, "") {
-			steps := applied.set(applied.Current).Workflows[it.Workflow].Steps
+			steps := applied.set(v.onto()).Workflows[it.Workflow].Steps
 			for _, at := range slices.Sorted(maps.Keys(steps)) {
 				if may(w.To, at) {
 					w.At = append(w.At, at)

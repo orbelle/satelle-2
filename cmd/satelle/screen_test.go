@@ -351,6 +351,36 @@ func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
 	}
 }
 
+func TestAC9StatusAndTheScreenMarkStoriesOnAnotherCommit(t *testing.T) {
+	t.Parallel()
+	w := trialWorld(t)
+	first := w.status().Applied
+	title, date := w.git(w.factory, "log", "-1", "--format=%s"), clock(w.status().Commit.Date)
+	id := w.story("One", "a text")
+	tried := w.try(w.beside(func() {}))
+	commit := w.items()[tried].Commit
+	if out := w.ok("status"); !strings.Contains(out, "applied "+first[:12]+" of "+date+": "+title) || strings.Contains(out, "on commit") {
+		t.Errorf("status says\n%s", out)
+	}
+	w.edit("satelle.toml", "items = 4", "items = 5")
+	w.commit(w.factory, "The next one")
+	w.ok("apply")
+	s := w.status()
+	if s.Applied == first || s.Commit.Title != "The next one" || s.Commit.Date.IsZero() {
+		t.Errorf("%s is applied: %+v", s.Applied, s.Commit)
+	}
+	for name, text := range map[string]string{"status": w.ok("status"), "the screen": strings.Join(frame(s, nil, 200, 40), "\n")} {
+		for _, want := range []string{
+			"applied " + s.Applied[:12] + " of " + clock(s.Commit.Date) + ": The next one\n",
+			`on another commit( 2)?\n`, id + ` +One +\w+ +on commit ` + first[:12], tried + ` +Try it +\w+ +trial of commit ` + commit[:12],
+		} {
+			if !regexp.MustCompile(want).MatchString(text) {
+				t.Errorf("%s does not say %q:\n%s", name, want, text)
+			}
+		}
+	}
+}
+
 func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
 	t.Parallel()
 	s := busy(0)

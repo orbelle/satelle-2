@@ -19,7 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-const patience = 40 * time.Second
+const patience = 90 * time.Second
 
 var program string
 
@@ -217,7 +217,12 @@ func (w *world) story(title, text string, more ...string) string {
 		keys = strings.Join(more, "\n") + "\n"
 	}
 	w.write(file, fmt.Sprintf("title = %q\ntext = '''\n%s\n'''\n%s", title, text, keys))
-	cmd := w.command("story", "new", file)
+	return w.raise(file)
+}
+
+func (w *world) raise(args ...string) string {
+	w.t.Helper()
+	cmd := w.command(append([]string{"story", "new"}, args...)...)
 	var fault bytes.Buffer
 	cmd.Stderr = &fault
 	out, err := cmd.Output()

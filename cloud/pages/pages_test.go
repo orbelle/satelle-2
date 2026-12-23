@@ -848,3 +848,31 @@ func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	w.start("sto_4")
 	w.shows("/f/fac_1/", "waiting to start: 1, limit: 3, finished in the last 24h0m0s: 1")
 }
+
+func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
+	w := newWorld(t)
+	apply := func(source, title string) *engine.Set {
+		set, err := engine.Load("testdata/factory")
+		w.must(err)
+		set.Source, set.Trial = source, &engine.Trials{Ends: []string{"inking"}}
+		set.Commit = engine.Commit{Title: title, Date: time.Date(2026, 12, 3, 4, 5, 6, 0, time.UTC)}
+		if title != "" {
+			_, err = w.book.Apply(set, patron)
+			w.must(err)
+		}
+		return set
+	}
+	apply(strings.Repeat("a", 40), "The first one")
+	w.create("sto_1", engine.Created{Title: "Ode to rain"})
+	w.must(w.book.Try("sto_2", engine.Created{Title: "Sonnet of dust", Revision: engine.Revision{ID: "rev-2"}}, apply(strings.Repeat("b", 40), ""), patron))
+	w.shows("/f/fac_1/", "applied aaaaaaaaaaaa of ", ": The first one")
+	w.hides("/f/fac_1/stories", "on aaaaaaaaaaaa", "on commit aaaaaaaaaaaa")
+	apply(strings.Repeat("c", 40), "The next one")
+	w.create("sto_3", engine.Created{Title: "Ballad"})
+	w.shows("/f/fac_1/", "applied cccccccccccc of ", ": The next one", "2026")
+	w.shows("/f/fac_1/stories", "Ode to rain on commit aaaaaaaaaaaa", "Sonnet of dust trial of bbbbbbbbbbbb")
+	w.hides("/f/fac_1/stories", "commit cccccccccccc")
+	w.shows("/f/fac_1/stories/sto_1", "Factory on commit aaaaaaaaaaaa")
+	w.shows("/f/fac_1/stories/sto_2", "Factory trial of bbbbbbbbbbbb by ann")
+	w.hides("/f/fac_1/stories/sto_3", "on commit")
+}

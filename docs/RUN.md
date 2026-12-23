@@ -46,6 +46,44 @@ without one it is what the source has checked out.
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
 
+## Try a commit before it is applied
+
+A change of the substrate can be tried by a real story while every other story stays on the applied commit:
+
+```sh
+satelle story new story.toml --commit COMMIT    # raises a trial, and prints its ID
+satelle story ls --commit COMMIT --json         # lists the trials of that commit, with their results
+```
+
+- COMMIT is a commit of the factory's repository. It need not be merged or
+  applied. It is checked as `satelle apply` checks it, and refused with the
+  reason.
+- The applied `satelle.toml` must allow trials with the table `trial`, which
+  says where a trial ends and which secrets it may use. See
+  [The files of a factory](SUBSTRATE.md).
+- The workflows, gates, scripts, skills and agents come from COMMIT. The
+  machine, repositories, people, secrets, groups and limits are those that are
+  applied.
+- The kernel limits the steps, queues and factory secrets of a trial. Its
+  scripts still run as your user on this machine, as every script does: read
+  `.satelle/scripts` of COMMIT first.
+- A trial stays on COMMIT until it ends, also when it is stopped and resumed or
+  another commit is applied. `--adopt` is refused.
+- `Trial.Result` is empty while the trial runs. Then it is `passed` when the
+  trial came to its end, `failed` when a failure ended it, and `cannot` when it
+  was cancelled or could not be done. `Trial.Reason` says why.
+- Only a person, or an agent session that orchestrates, raises a trial. The
+  agent of a step, a gate and a script are refused, and the ledger keeps the
+  attempt.
+- With several machines each fetches COMMIT by itself. The prime pushes it to
+  the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
+  after the trial.
+- `satelle status` and the pages mark each story that is on another commit than
+  the applied one.
+- Set the table `trial` only when every machine and the server run a release
+  that knows it. A program from before cannot read the applied commit then, and
+  cannot follow a ledger that holds a trial.
+
 ## The service
 
 `satelle serve` works for one factory while its terminal is open. The service

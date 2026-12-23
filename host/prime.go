@@ -318,7 +318,7 @@ func (s *shift) take(ctx context.Context) error {
 		if s.answers, fault = f.orders(ctx, n.Orders); len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
-		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
+		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.notePace(ctx))
 	}
 	who := "no host is prime now"
 	if named {

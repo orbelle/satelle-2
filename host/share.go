@@ -536,7 +536,8 @@ type offer struct {
 
 	Runs *cloud.Program `json:"runs,omitempty"`
 
-	Aside *ofAside `json:"aside,omitempty"`
+	Aside   *ofAside     `json:"aside,omitempty"`
+	Refused []refusedAct `json:"refused,omitempty"`
 }
 
 type obstacle struct {
@@ -680,8 +681,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
 	}
+	if commit := f.trialOf(a.Item); commit != "" {
+		needs = append(needs, commitOf(commit))
+	}
 	if a.Agent != "" {
-		needs = append(needs, agentOf(a.Agent))
+		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
 	}
 	for _, name := range a.Secrets {
 		needs = append(needs, secretOf(name))
@@ -718,6 +722,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {
+	if why := f.unshared(a.Item); why != "" {
+		return why
+	}
 	if f.able.offer(nil).Lacks[repositoryOf(target)] != "" {
 		return ""
 	}

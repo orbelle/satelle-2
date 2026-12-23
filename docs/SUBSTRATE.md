@@ -43,6 +43,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
+| `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
+| `trial.secrets` | The secrets that a trial may use. |
 
 ### How many items a machine takes
 
@@ -98,6 +100,32 @@ when nothing runs. Those that are set aside do not count.
 
 `satelle status` and the page of the factory show how many run and are parked, the number, the hard limit, and what decided
 the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
+
+### A trial of a commit
+
+A trial is one story that runs on a commit of the factory that need not be applied. It is raised with
+`satelle story new FILE --commit COMMIT`: see "Try a commit before it is applied" in RUN.md. The applied
+`satelle.toml` says how far it goes:
+
+```toml
+[trial]
+ends = ["approved"]
+secrets = ["GH_TOKEN"]
+```
+
+Without this table a trial is refused. When the work, needs and gates of a step in `ends` have passed, or `when` skips
+that step, the trial ends there: it goes no further and enters no queue. Each name is a step of some workflow, and
+neither an end nor parked. Without `secrets` a trial uses none.
+
+The workflows, gates, scripts, skills and agents come from the commit. `satelle.toml`, the groups and the limit of
+waiting stories stay those that are applied. What the commit itself says under `trial` does not count.
+
+A commit is refused when its workflow for the story reaches no step in `ends`, passes one by, enters a queue before
+one, or uses a secret that is not listed, and when one of its agents signs in with a variable that no applied agent
+signs in with. `ends` and `secrets` are fixed when the trial is raised: a later apply does not change them.
+
+A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
+it is at work it takes a place like any other story.
 
 ## agents.toml
 
@@ -278,9 +306,9 @@ than the limit can then wait there. See [Put a story on hold](RUN.md#put-a-story
 ### Another repository for a story
 
 `satelle story revise` can give a story another repository while the story is still at its first step, or, with
-`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits by the
-applied rules. Its branch in the earlier repository is kept. A held story that would come straight to the step where
-stories wait needs a place there.
+`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits
+by the rules of the version it is on. Its branch in the earlier repository is kept. A held story that would come
+straight to the step where stories wait needs a place there.
 
 ### An inbox before the backlog
 
@@ -434,7 +462,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CATEGORY` | Its category. |
 | `SATELLE_TAGS` | Its tags, with a space between them. |
 | `SATELLE_WORKFLOW` | Its workflow. |
-| `SATELLE_VERSION` | The version of the applied workflows it is on. |
+| `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |
 | `SATELLE_GATE` | The gate, when the script is one of a gate. |
 | `SATELLE_ATTEMPT` | The number of the attempt. |

@@ -20,7 +20,7 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
-	return by, host.MayAct(by, act)
+	return by, f.May(c.ctx, by, act)
 }
 
 func (c call) change(f *host.Factory, act string) (host.Caller, error) {
@@ -116,7 +116,7 @@ func (c call) apply(f *host.Factory) error {
 	}
 	switch {
 	case err != nil:
-		return err
+		return f.UnknownKey(c.ctx, by, "apply", err)
 	case a.Already:
 		c.say("%s is already applied", a.Commit)
 	default:
@@ -126,6 +126,16 @@ func (c call) apply(f *host.Factory) error {
 }
 
 func (c call) storyNew(f *host.Factory) error {
+	commit, args, err := option(c.args, "--commit")
+	if err != nil {
+		return err
+	}
+	if len(args) != 1 {
+		return errUsage
+	}
+	if commit != "" {
+		return c.trial(f, args[0], commit)
+	}
 	const act = "story new"
 	by, err := c.who(f, act)
 	if err != nil {
@@ -133,23 +143,44 @@ func (c call) storyNew(f *host.Factory) error {
 	}
 	var id string
 	if item := scriptOf(by); item != "" {
-		id, err = c.fromScript(f, item, act, "", c.args[0])
+		id, err = c.fromScript(f, item, act, "", args[0])
 	} else if err = c.here(f, act, by); err == nil {
-		id, err = f.NewStory(c.ctx, c.args[0], by.Actor)
+		id, err = f.NewStory(c.ctx, args[0], by.Actor)
 	}
 	var away host.Away
 	if errors.As(err, &away) {
-		id, err = f.KeepStory(c.ctx, c.args[0], by.Actor)
-		return c.keeps(id, away, err)
+		id, err = f.KeepStory(c.ctx, args[0], by.Actor)
+		return c.keeps(id, away, f.UnknownKey(c.ctx, by, act, err))
 	}
+	if err != nil {
+		return f.UnknownKey(c.ctx, by, act, err)
+	}
+	c.raised(f, id)
+	return nil
+}
+
+func (c call) trial(f *host.Factory, file, commit string) error {
+	const act = "trial"
+	by, err := c.change(f, act)
 	if err != nil {
 		return err
 	}
+	id, notes, err := f.NewTrial(c.ctx, file, commit, by.Actor)
+	for _, note := range notes {
+		fmt.Fprintln(os.Stderr, "note: "+note)
+	}
+	if err != nil {
+		return f.UnknownKey(c.ctx, by, act, err)
+	}
+	c.raised(f, id)
+	return nil
+}
+
+func (c call) raised(f *host.Factory, id string) {
 	c.say("%s", id)
 	if awaits := f.Awaits(id); awaits != "" {
 		fmt.Fprintln(os.Stderr, awaits)
 	}
-	return nil
 }
 
 func scriptOf(by host.Caller) (item string) {
@@ -177,17 +208,17 @@ func (c call) storyRevise(f *host.Factory) error {
 	}
 	if item := scriptOf(by); item != "" {
 		_, err = c.fromScript(f, item, act, c.args[0], c.args[1])
-		return err
+		return f.UnknownKey(c.ctx, by, act, err)
 	}
 	err = c.here(f, act, by)
 	var away host.Away
 	if errors.As(err, &away) {
-		return c.keeps(c.args[0], away, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor))
+		return c.keeps(c.args[0], away, f.UnknownKey(c.ctx, by, act, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor)))
 	}
 	if err != nil {
 		return err
 	}
-	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+	return f.UnknownKey(c.ctx, by, act, f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor))
 }
 
 func (c call) keeps(id string, away host.Away, err error) error {

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"maps"
@@ -46,24 +47,43 @@ type row struct {
 	Repository string   `json:",omitempty"`
 	Queue      string   `json:",omitempty"`
 	Carries    []string `json:",omitempty"`
+	Commit     string
+	Trial      *engine.Trial `json:",omitempty"`
 }
 
-func rowOf(it engine.Item) row {
+func rowOf(f *host.Factory, it engine.Item) row {
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
-		Repository: it.Repository, Queue: it.Queue}
+		Repository: it.Repository, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial}
 	for _, carried := range it.Carries {
 		r.Carries = append(r.Carries, carried.Item)
 	}
 	return r
 }
 
+func (r row) trial() string {
+	if r.Trial == nil {
+		return ""
+	}
+	return strings.TrimSuffix(fmt.Sprintf("trial of %.12s by %s: %s", r.Trial.Commit, r.Trial.By, r.Trial.Result), ": ")
+}
+
 func (c call) storyList(f *host.Factory) error {
+	commit, args, err := option(c.args, "--commit")
+	if err != nil || len(args) != 0 {
+		return errUsage
+	}
+	if commit != "" {
+		commit = cmp.Or(f.Named(c.ctx, commit), commit)
+	}
 	rows := []row{}
 	var lines [][]string
 	for _, it := range f.Items() {
-		r := rowOf(it)
+		r := rowOf(f, it)
+		if commit != "" && (r.Trial == nil || !strings.HasPrefix(r.Trial.Commit, commit)) {
+			continue
+		}
 		rows = append(rows, r)
-		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.Title + strings.Join(r.Carries, " ")})
+		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.Title + strings.Join(r.Carries, " "), r.trial()})
 	}
 	if c.json {
 		return c.encode(rows)
@@ -92,13 +112,13 @@ func (c call) storyShow(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	s := shown{rowOf(it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
 	c.say("%s  %s", s.ID, s.Title)
 	c.table([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")},
-		{"repository", s.Repository}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")}})
+		{"repository", s.Repository}, {"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")}})
 	if s.Text != "" {
 		c.say("\n%s", strings.TrimSpace(s.Text))
 	}
@@ -188,7 +208,7 @@ func head(s host.Status) []string {
 	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := append([]string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}, outage(s)...)
+	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, outage(s)...)
 	lines = append(append(lines, versions(s)...), newer)
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
@@ -260,6 +280,17 @@ func outage(s host.Status) []string {
 		starts = fmt.Sprintf("nothing new starts, because its time as prime ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
 	}
 	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
+}
+
+func applied(s host.Status) string {
+	text := fmt.Sprintf("applied %.12s", s.Applied)
+	if !s.Commit.Date.IsZero() {
+		text += " of " + clock(s.Commit.Date)
+	}
+	if s.Commit.Title != "" {
+		text += ": " + s.Commit.Title
+	}
+	return text
 }
 
 func changes(s host.Status) string {
@@ -374,7 +405,7 @@ func sections(s host.Status) (parts []section) {
 		title string
 		lines []host.Line
 	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
-		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}} {
+		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}, {"on another commit", s.Others}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -565,10 +596,13 @@ func (c call) entries(list []entry) {
 	var rows [][]string
 	for _, e := range list {
 		at, _ := time.Parse(time.RFC3339Nano, e.At)
-		var said struct{ Gate, Command, Agent, To, Verdict, Reason, Host, State string }
+		var said struct {
+			Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
+			Set                                                                         struct{ Source string }
+		}
 		json.Unmarshal(e.Evidence, &said)
 		what := []string{e.Did}
-		for _, v := range []string{said.Gate, said.Command, said.Agent, said.Verdict} {
+		for _, v := range []string{said.Act, said.Gate, said.Command, said.Agent, said.Verdict} {
 			if v != "" {
 				what = append(what, v)
 			}
@@ -578,6 +612,12 @@ func (c call) entries(list []entry) {
 		}
 		if said.To != "" {
 			what = append(what, "to", said.To)
+		}
+		if said.Commit != "" {
+			what = append(what, "from commit", said.Source, "to commit", said.Commit)
+		}
+		if e.Did == "tried" {
+			what = append(what, "commit", said.Set.Source)
 		}
 		item := e.Item
 		if e.Did == "applied" {
