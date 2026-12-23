@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -103,6 +104,14 @@ func (f *Factory) Move(id, to, at, reason string, by engine.Actor) error {
 
 func (f *Factory) Adopt(id, step, reason string, by engine.Actor) error {
 	return f.Book.Adopt(id, step, veil(reason), by)
+}
+
+func (f *Factory) Hold(id, after string, until time.Time, reason string, by engine.Actor) error {
+	return f.Book.Pause(id, after, until, veil(reason), by)
+}
+
+func (f *Factory) Unhold(id, reason string, by engine.Actor) error {
+	return f.Book.Unpause(id, veil(reason), by)
 }
 
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {

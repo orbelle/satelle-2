@@ -223,6 +223,55 @@ func (c call) move(f *host.Factory) error {
 	return nil
 }
 
+func (c call) hold(f *host.Factory) error {
+	after, rest, err := option(c.args[1:], "--after")
+	if err != nil {
+		return err
+	}
+	at, rest, err := option(rest, "--until")
+	if err != nil || after != "" && at != "" {
+		return errUsage
+	}
+	var until time.Time
+	if at != "" {
+		if until, err = moment(at); err != nil {
+			return err
+		}
+	}
+	by, err := c.change(f, "hold")
+	if err != nil {
+		return err
+	}
+	if err := f.Hold(c.args[0], after, until, strings.Join(rest, " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("%s", f.Awaits(c.args[0]))
+	return nil
+}
+
+func moment(text string) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339, text); err == nil {
+		return at, nil
+	}
+	at, err := time.ParseInLocation("2006-01-02T15:04", text, time.Local)
+	if err != nil {
+		return at, fmt.Errorf("%q is not a time such as 2026-12-24T15:00 or 2026-12-24T15:00:00Z", text)
+	}
+	return at, nil
+}
+
+func (c call) unhold(f *host.Factory) error {
+	by, err := c.change(f, "unhold")
+	if err != nil {
+		return err
+	}
+	if err := f.Unhold(c.args[0], strings.Join(c.args[1:], " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("%s", f.Awaits(c.args[0]))
+	return nil
+}
+
 func (c call) answer(f *host.Factory) error {
 	if c.args[2] != "yes" && c.args[2] != "no" {
 		return errUsage

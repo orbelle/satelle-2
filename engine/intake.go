@@ -12,6 +12,7 @@ type Intake struct {
 	Limit    int
 	Finished int
 	Window   Duration
+	OnHold   int `json:",omitempty"`
 }
 
 func (a Applied) Intake(state State, now time.Time) *Intake {
@@ -20,7 +21,10 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 		return nil
 	}
 	i := Intake{Window: w.Window}
-	for _, it := range state.Items {
+	for id, it := range state.Items {
+		if aside, ok := SetAside(a, state, id); ok && aside.For == ForHold {
+			i.OnHold++
+		}
 		switch {
 		case a.waits(it):
 			i.Waiting++
@@ -33,7 +37,7 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 }
 
 func (a Applied) waits(it *Item) bool {
-	return it.Queue == "" && !it.Ended && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
+	return it.Queue == "" && !it.Ended && it.Paused == nil && it.Step == a.set(it.Version).Workflows[it.Workflow].Place()
 }
 
 type Waited struct {
@@ -105,7 +109,11 @@ func noted(reason, note string) string {
 }
 
 func (i Intake) String() string {
-	return fmt.Sprintf("waiting to start: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
+	text := fmt.Sprintf("waiting to start: %d, limit: %d, finished in the last %s: %d", i.Waiting, i.Limit, i.Window, i.Finished)
+	if i.OnHold != 0 {
+		text += fmt.Sprintf(", on hold: %d", i.OnHold)
+	}
+	return text
 }
 
 func (i Intake) again() string {

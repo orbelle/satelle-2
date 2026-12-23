@@ -32,6 +32,8 @@ const (
 	OpLimited   = "engine.limited"
 	OpWaited    = "engine.waited"
 	OpResumed   = "engine.resumed"
+	OpPaused    = "engine.paused"
+	OpUnpaused  = "engine.unpaused"
 )
 
 type Verdict string
@@ -154,6 +156,8 @@ type Item struct {
 	Task    string
 	Ended   bool
 	Carries []Carried
+	Paused  *Pause
+	Rested  time.Duration
 
 	Place  string
 	worked time.Duration
@@ -173,6 +177,14 @@ type Looked struct {
 	Reason  string
 	Because []string
 	Commit  string
+}
+
+type Pause struct {
+	At     time.Time
+	By     string
+	Reason string
+	After  string
+	Until  time.Time
 }
 
 type Raised struct {
@@ -391,7 +403,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
@@ -446,6 +458,13 @@ func (f *folder) fold(e ledger.Event) error {
 			delete(it.Failures, v.To)
 			it.enter(v.To, v.seq, at)
 			f.passes(it)
+		case OpPaused:
+			f.leave(it, at)
+			it.resume(at)
+			it.Open = map[string]Attempt{}
+			it.Paused = &Pause{At: at, By: e.Actor, Reason: v.Reason, After: v.After, Until: v.Until}
+		case OpUnpaused:
+			it.unpause(at)
 		}
 	})
 }
@@ -495,6 +514,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Stayed = false
 	it.Counted = false
 	it.Place = ""
+	it.Rested = 0
 }
 
 func (it *Item) judged(at time.Time) {
@@ -523,6 +543,27 @@ func (it *Item) resume(at time.Time) {
 		it.Began = it.Began.Add(at.Sub(from))
 	}
 	it.Waiting = nil
+}
+
+func (it *Item) unpause(at time.Time) {
+	if it.Paused == nil {
+		return
+	}
+	from := it.Paused.At
+	if it.Entered.After(from) {
+		from = it.Entered
+	}
+	away := max(0, at.Sub(from))
+	for _, since := range []*time.Time{&it.Began, &it.Since} {
+		if since.IsZero() {
+			continue
+		}
+		if *since = since.Add(away); since.After(at) {
+			*since = at
+		}
+	}
+	it.Rested += away
+	it.Paused = nil
 }
 
 func (it *Item) held(worker string) bool {

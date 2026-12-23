@@ -63,6 +63,7 @@ type Step struct {
 	When     When
 	End      bool
 	Park     bool
+	For      string `json:",omitempty"`
 	Carried  string
 }
 
@@ -149,6 +150,12 @@ type When struct {
 const (
 	Prior = "@prior"
 	Any   = "*"
+)
+
+const (
+	ForPerson       = "person"
+	ForOrchestrator = "orchestrator"
+	ForHold         = "hold"
 )
 
 type Duration time.Duration

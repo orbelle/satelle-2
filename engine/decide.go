@@ -27,6 +27,7 @@ const (
 	KindStay    Kind = "stay"
 	KindExpire  Kind = "expire"
 	KindDecline Kind = "decline"
+	KindGoOn    Kind = "go-on"
 	KindWait    Kind = "wait"
 )
 
@@ -72,6 +73,8 @@ type Action struct {
 	Code        string     `json:",omitempty"`
 	Because     []string   `json:",omitempty"`
 	Look        *Looking   `json:",omitempty"`
+	After       string     `json:",omitempty"`
+	Until       time.Time  `json:",omitzero"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	seq         uint64
@@ -140,6 +143,8 @@ func (d decider) item(it *Item) []Action {
 	switch {
 	case v.step.End:
 		return nil
+	case it.Paused != nil:
+		return v.paused()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -162,7 +167,7 @@ func (d decider) item(it *Item) []Action {
 	}
 	began := it.Began
 	if began.IsZero() && !v.step.works() && len(v.step.Gates) == 0 {
-		began = it.Entered
+		began = it.Entered.Add(it.Rested)
 	}
 	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
 		return v.ranOut()
@@ -199,6 +204,27 @@ func (d decider) item(it *Item) []Action {
 	due = v.wait("waits in queue %s", v.step.Queue)
 	due[0].Queue = v.step.Queue
 	return due
+}
+
+func (v view) paused() []Action {
+	p := v.it.Paused
+	if other := v.state.Items[p.After]; other != nil && other.Ended {
+		return []Action{v.base(KindGoOn, fmt.Sprintf("%s ended at %s", other.ID, other.Step))}
+	}
+	if !p.Until.IsZero() && !v.now.Before(p.Until) {
+		return []Action{v.base(KindGoOn, "the time it was on hold for has come")}
+	}
+	return v.wait("%s", v.onHold())
+}
+
+func (v view) onHold() string {
+	p, until := v.it.Paused, "it is taken off"
+	if other := v.state.Items[p.After]; other != nil {
+		until = fmt.Sprintf("%s ends, which is at %s", other.ID, other.Step)
+	} else if !p.Until.IsZero() {
+		until = p.Until.UTC().Format(time.RFC3339)
+	}
+	return fmt.Sprintf("on hold until %s: %s", until, p.Reason)
 }
 
 func (v view) ranOut() []Action {

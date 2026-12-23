@@ -33,6 +33,10 @@ const usage = `satelle COMMAND
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
+  hold ID [--after STORY | --until TIME] REASON
+                                    put a story on hold where it is; it goes on by itself when STORY has ended or at
+                                    TIME, such as 2026-12-24T15:00, and else when it is taken off
+  unhold ID [REASON]                take a story off hold; it goes on at the same step
   answer ID GATE yes|no REASON      answer what a person is asked
   start QUEUE                       start a queue that waits for you, or for more items
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
@@ -66,7 +70,7 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what runs, what waits, what needs a person
+  status                            what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
@@ -242,6 +246,8 @@ var commands = map[string]command{
 	"story ls":     {0, 0, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
+	"hold":         {2, -1, call.hold},
+	"unhold":       {1, -1, call.unhold},
 	"answer":       {4, -1, call.answer},
 	"start":        {1, 1, call.start},
 	"join":         {0, 2, call.join},
