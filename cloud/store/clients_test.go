@@ -2,6 +2,7 @@ package store_test
 
 import (
 	"errors"
+	"slices"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -95,4 +96,63 @@ func TestAC2AccessEndsWithItsTimeAndASpentRefreshTokenEndsIt(t *testing.T) {
 			t.Error("AC2: a secret is stored as it is")
 		}
 	}
+}
+
+func (s stage) claude(t *testing.T, account int64) (client int64, token string) {
+	t.Helper()
+	token = s.client(t, account).Access
+	c, who, err := s.server.Client(t.Context(), token)
+	must(t, err)
+	if c.Name != "Trial" || who.ID != account || who.Principal != "ann" {
+		t.Fatalf("the client is %+v of %+v", c, who)
+	}
+	return c.ID, token
+}
+
+func TestAC2AccessToChangeEndsWithTheClient(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	client, _ := d.claude(t, d.ann.ID)
+	let := func(account, client int64, factory string, yes bool) {
+		t.Helper()
+		must(t, d.server.LetChange(t.Context(), account, client, factory, yes))
+	}
+	changes := func(want int64) {
+		t.Helper()
+		if n := count(t, connect(t, d.Owner), "SELECT count(*) FROM cloud.client_factories"); n != want {
+			t.Errorf("AC2: %d accesses to change are kept, and not %d", n, want)
+		}
+	}
+	send := func(id string) error {
+		return d.server.SendFor(t.Context(), client, d.ann, "Trial for ann", "trial", cloud.Act{ID: id, What: cloud.ActStart, About: "post"}, false)
+	}
+	if err := send("act_a"); !errors.Is(err, store.ErrNoChange) {
+		t.Errorf("AC2: a client that only reads sends an act: %v", err)
+	}
+	let(d.ann.ID, client, "south", true)
+	let(d.ann.ID, client+1, "trial", true)
+	let(d.ann.ID+1, client, "trial", true)
+	cloudtest.Exec(t, d.Owner, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob')",
+		"INSERT INTO cloud.factories (account, name) SELECT id, 'bobs' FROM cloud.accounts WHERE principal = 'bob'")
+	let(d.ann.ID, client, "bobs", true)
+	changes(0)
+	let(d.ann.ID, client, "trial", true)
+	let(d.ann.ID, client, "trial", true)
+	changes(1)
+	must(t, send("act_a"))
+	if list, err := d.server.Clients(t.Context(), d.ann.ID); err != nil || len(list) != 1 || !slices.Equal(list[0].Changes, []string{"trial"}) {
+		t.Errorf("AC2: the clients are %+v %v", list, err)
+	}
+	let(d.ann.ID+1, client, "trial", false)
+	changes(1)
+	let(d.ann.ID, client, "trial", false)
+	if err := send("act_b"); !errors.Is(err, store.ErrNoChange) {
+		t.Errorf("AC2: after the end of its access a client sends an act: %v", err)
+	}
+	if err := d.server.TakeBackFor(t.Context(), client, d.ann, "Trial for ann", "trial", "act_a"); !errors.Is(err, store.ErrNoChange) {
+		t.Errorf("AC2: after the end of its access a client takes an act back: %v", err)
+	}
+	let(d.ann.ID, client, "trial", true)
+	must(t, d.server.EndClient(t.Context(), d.ann.ID, client))
+	changes(0)
 }

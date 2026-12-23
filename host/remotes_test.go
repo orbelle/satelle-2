@@ -164,16 +164,125 @@ func TestAC2ARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	}
 	a.until("it is started", func() bool { return fl.calls("start", r.ID) == 1 })
 
-	due, err := a.Book.Due()
-	must(t, err)
-	i := slices.IndexFunc(due, func(d engine.Action) bool { return d.Item == "sto_2" })
-	if len(a.awaiting()) != 1 {
-		t.Errorf("AC2: %+v wait for a machine", a.awaiting())
+	if waits := a.awaiting(t.Context()); len(waits) != 1 || waits[0].item != "sto_2" {
+		t.Errorf("AC2: %+v wait for a machine", waits)
 	}
-	a.stop()
-	a.obstructed(due[i], obstacle{why: "agent coder is at its limit", limit: true})
-	if waits := a.awaiting(); len(waits) != 0 {
-		t.Errorf("AC2: what an agent's limit holds back waits for a machine: %+v", waits)
+}
+
+func TestAC2OneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	w.apply()
+	for i := range 6 {
+		id := fmt.Sprintf("sto_%d", i+1)
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range append(has, agentOf("writer"), agentOf("coder")) {
+		w.able.found[need] = finding{}
+	}
+	other := func(serves bool, o offer) {
+		text, err := json.Marshal(o)
+		must(t, err)
+		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: serves, Offer: text}})
+	}
+	w.role.hires = true
+	program, err := os.Executable()
+	must(t, err)
+	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+	must(t, err)
+	asks := func(name, agent string, want bool) engine.Action {
+		t.Helper()
+		due, err := w.Book.Due()
+		must(t, err)
+		a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_4" })]
+		a.Agent = agent
+		sh.loop.Take(a)
+		if _, sought := w.remotes.sought.Load("sto_4"); sought != want {
+			t.Errorf("AC2: %s: a machine more is sought: %v", name, sought)
+		}
+		return a
+	}
+	busy := offer{Items: 1, Full: "pressed", Has: has}
+	free := offer{Items: 1, Has: append(slices.Clone(has), agentOf("coder"))}
+	other(true, free)
+	w.count("sto_1", 1)
+	w.count("sto_2", 1)
+	asks("the other machine has room", "", false)
+	other(true, busy)
+	a := asks("all are full", "", true)
+	if _, err := sh.loop.Author(engine.Action{Item: "sto_4", Kind: engine.KindAgent, Agent: "nobody"}); err == nil {
+		t.Fatal("an agent that is not there is an author")
+	}
+	if _, sought := w.remotes.sought.Load("sto_4"); sought {
+		t.Error("AC2: what its agent holds back seeks a machine")
+	}
+	a.Look = &engine.Looking{}
+	sh.loop.Take(a)
+	if _, sought := w.remotes.sought.Load("sto_4"); sought {
+		t.Error("AC2: a look, which stays on the prime, seeks a machine")
+	}
+
+	w.parallel("items = 2\n", "items = 2\n[parallel]\nlimit = 2\n")
+	other(false, busy)
+	if p := w.pace(); p.By != engine.ByLimit {
+		t.Fatalf("%+v", p)
+	}
+	asks("the hard limit holds it back", "", false)
+	w.parallel("limit = 2", "limit = 4")
+	if p := w.pace(); p.By != engine.ByLoad || p.Number != 2 {
+		t.Fatalf("%+v", p)
+	}
+	asks("the machines that are there hold the number down", "", true)
+	w.parallel("limit = 4", "limit = 5")
+	other(true, free)
+	w.count("sto_3", 1)
+	if p := w.pace(); p.By != engine.ByLoad || p.Number != 3 {
+		t.Fatalf("%+v", p)
+	}
+	asks("the other machine has room, and its agent", "coder", false)
+	asks("the other machine has not got the agent that stands in", "writer", true)
+
+	other(true, busy)
+	due, err := w.Book.Due()
+	must(t, err)
+	for _, a := range due {
+		w.pushed.Store(a.Item, a.Revision.ID)
+		if !slices.Contains([]string{"sto_1", "sto_2", "sto_3"}, a.Item) {
+			sh.loop.Take(a)
+		}
+	}
+	if waits := w.awaiting(t.Context()); len(waits) != 2 {
+		t.Errorf("AC2: 3 of at most 5 are at work, and %+v seek a machine", waits)
+	}
+}
+
+func TestAC2ARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, "[parallel]\nlimit = 2\n"+strings.Replace(farAway, "most = 1", "most = 2", 1))
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	a.raise("sto_3")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	if !strings.Contains(r.Reason, "the factory works on 1 of 1 items") {
+		t.Errorf("AC2: it is started because %s", r.Reason)
+	}
+	fl.comesAs(r.ID)
+	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
+	time.Sleep(3 * looking)
+	if all := a.remotesNow(); len(all) != 1 || a.runs("sto_2") != "host 2" {
+		t.Errorf("AC2: the hard limit is reached, and %+v were started", all)
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if !a.ended("sto_3") || mostAtWork(t, a.events0()) != 2 || len(a.remotesNow()) != 1 {
+		t.Errorf("AC2: %+v", a.remotesNow())
 	}
 }
 
@@ -212,7 +321,7 @@ func newLater(t *testing.T, change func(*engine.Remote)) *later {
 
 func (l *later) waiting(ids ...string) {
 	for _, id := range ids {
-		l.waits = append(l.waits, awaited{id, "all is full", l.now})
+		l.waits = append(l.waits, awaited{id, 0, "all is full", l.now})
 	}
 }
 

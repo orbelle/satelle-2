@@ -12,7 +12,7 @@ import (
 
 func TestAC7ThePageNamesEveryKeyOfAWorkflowFile(t *testing.T) {
 	keys := testutil.Keys(file{})
-	for _, known := range []string{"name", "steps.NAME.hold.rounds", "steps.NAME.gates", "route.when.repository", "gates.NAME.every", "workflows.rule.repository", "queues.NAME.at_once", "groups.over", "groups.at_once", "waiting.window"} {
+	for _, known := range []string{"name", "steps.NAME.hold.rounds", "steps.NAME.gates", "steps.NAME.agent_wait", "gates.NAME.agent_wait", "route.when.repository", "gates.NAME.every", "workflows.rule.repository", "queues.NAME.at_once", "groups.over", "groups.at_once", "waiting.window", "look.gate", "look.to.NAME"} {
 		if !slices.Contains(keys, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, keys)
 		}
@@ -50,5 +50,20 @@ func TestAC6TheInboxOfThePageCanBeApplied(t *testing.T) {
 	w.settle()
 	if got := w.path("sto_1"); !strings.HasPrefix(got, "inbox request returned request inbox request backlog") {
 		t.Fatal(got)
+	}
+}
+
+func TestAC1TheLookOfThePageCanBeApplied(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n### Waiting stories are looked at again\n")
+	_, example, _ := strings.Cut(section, "```toml\n")
+	example, _, _ = strings.Cut(example, "```")
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "delivery.toml"), []byte(example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := loaded(t, dir)
+	if notes, err := Check(set); err != nil || len(notes) != 0 || set.Workflows["delivery"].Look == nil {
+		t.Fatalf("%v %v", notes, err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/signal"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -27,12 +28,16 @@ func (c call) change(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
+	return by, c.here(f, act, by)
+}
+
+func (c call) here(f *host.Factory, act string, by host.Caller) error {
 	if by.Kind == ledger.KindPerson {
 		if err := f.PersonMayAct(act); err != nil {
-			return by, err
+			return err
 		}
 	}
-	return by, f.MayChange(c.ctx, act)
+	return f.MayChange(c.ctx, act)
 }
 
 func (c call) init(here string) error {
@@ -121,25 +126,91 @@ func (c call) apply(f *host.Factory) error {
 }
 
 func (c call) storyNew(f *host.Factory) error {
-	by, err := c.change(f, "story new")
+	const act = "story new"
+	by, err := c.who(f, act)
 	if err != nil {
 		return err
 	}
-	id, err := f.NewStory(c.ctx, c.args[0], by.Actor)
+	var id string
+	if item := scriptOf(by); item != "" {
+		id, err = c.fromScript(f, item, act, "", c.args[0])
+	} else if err = c.here(f, act, by); err == nil {
+		id, err = f.NewStory(c.ctx, c.args[0], by.Actor)
+	}
+	var away host.Away
+	if errors.As(err, &away) {
+		id, err = f.KeepStory(c.ctx, c.args[0], by.Actor)
+		return c.keeps(id, away, err)
+	}
 	if err != nil {
 		return err
 	}
 	c.say("%s", id)
-	fmt.Fprintln(os.Stderr, f.Awaits(id))
+	if awaits := f.Awaits(id); awaits != "" {
+		fmt.Fprintln(os.Stderr, awaits)
+	}
 	return nil
 }
 
+func scriptOf(by host.Caller) (item string) {
+	if by.IsScript() {
+		item = os.Getenv("SATELLE_ITEM")
+	}
+	return item
+}
+
+func (c call) fromScript(f *host.Factory, item, act, about, file string) (id string, err error) {
+	id, err = f.FromScript(c.ctx, item, act, about, file)
+	var kept host.Kept
+	if errors.As(err, &kept) {
+		fmt.Fprintln(os.Stderr, untilPrime(id, kept.Away))
+		return id, nil
+	}
+	return id, err
+}
+
 func (c call) storyRevise(f *host.Factory) error {
-	by, err := c.change(f, "story revise")
+	const act = "story revise"
+	by, err := c.who(f, act)
+	if err != nil {
+		return err
+	}
+	if item := scriptOf(by); item != "" {
+		_, err = c.fromScript(f, item, act, c.args[0], c.args[1])
+		return err
+	}
+	err = c.here(f, act, by)
+	var away host.Away
+	if errors.As(err, &away) {
+		return c.keeps(c.args[0], away, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor))
+	}
 	if err != nil {
 		return err
 	}
 	return f.ReviseStory(c.ctx, c.args[0], c.args[1], by.Actor)
+}
+
+func (c call) keeps(id string, away host.Away, err error) error {
+	if err == nil {
+		c.say("%s", untilPrime(id, away))
+	}
+	return err
+}
+
+func untilPrime(id string, away host.Away) string {
+	return fmt.Sprintf("%s waits for the server, which has not answered since %s; it is carried out when this machine is prime again", id, clock(away.Since))
+}
+
+func (c call) seen(f *host.Factory) error {
+	event, err := strconv.ParseUint(c.args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "seen")
+	if err != nil {
+		return err
+	}
+	return f.Saw(event, by.Actor)
 }
 
 func option(args []string, name string) (value string, rest []string, err error) {
@@ -193,6 +264,55 @@ func (c call) move(f *host.Factory) error {
 			c.say("%s is at %s", id, it.Step)
 		}
 	}
+	return nil
+}
+
+func (c call) hold(f *host.Factory) error {
+	after, rest, err := option(c.args[1:], "--after")
+	if err != nil {
+		return err
+	}
+	at, rest, err := option(rest, "--until")
+	if err != nil || after != "" && at != "" {
+		return errUsage
+	}
+	var until time.Time
+	if at != "" {
+		if until, err = moment(at); err != nil {
+			return err
+		}
+	}
+	by, err := c.change(f, "hold")
+	if err != nil {
+		return err
+	}
+	if err := f.Hold(c.args[0], after, until, strings.Join(rest, " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("%s", f.Awaits(c.args[0]))
+	return nil
+}
+
+func moment(text string) (time.Time, error) {
+	if at, err := time.Parse(time.RFC3339, text); err == nil {
+		return at, nil
+	}
+	at, err := time.ParseInLocation("2006-01-02T15:04", text, time.Local)
+	if err != nil {
+		return at, fmt.Errorf("%q is not a time such as 2026-12-24T15:00 or 2026-12-24T15:00:00Z", text)
+	}
+	return at, nil
+}
+
+func (c call) unhold(f *host.Factory) error {
+	by, err := c.change(f, "unhold")
+	if err != nil {
+		return err
+	}
+	if err := f.Unhold(c.args[0], strings.Join(c.args[1:], " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("%s", f.Awaits(c.args[0]))
 	return nil
 }
 

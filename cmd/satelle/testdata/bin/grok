@@ -9,7 +9,7 @@ while test $# != 0; do
 	shift
 done
 say() {
-	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"}"}\n' "$id" "$1" "$2"
+	printf '{"type":"result","subtype":"success","is_error":false,"session_id":"%s","result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"%s}"}\n' "$id" "$1" "$2" "$(named "$@" | sed 's/"/\\"/g')"
 	exit 0
 }
 refuse() {

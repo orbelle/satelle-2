@@ -35,28 +35,38 @@ type Workflow struct {
 	Waits  string `json:",omitempty"`
 	Steps  map[string]Step
 	Routes []Route
+	Look   *Look `json:",omitempty"`
+}
+
+type Look struct {
+	Gate     string
+	After    Duration `json:",omitempty"`
+	Finished int      `json:",omitempty"`
+	To       map[string]string
 }
 
 type Step struct {
-	Agent    string
-	Skill    string
-	Command  string
-	Person   string
-	Writes   []string
-	Commands []string
-	Secrets  []string `json:",omitempty"`
-	Needs    []string
-	Gates    [][]string
-	Queue    string
-	Pass     string
-	Fail     string
-	Stuck    string
-	Hold     *Hold
-	Limit    Duration
-	When     When
-	End      bool
-	Park     bool
-	Carried  string
+	Agent     string
+	Skill     string
+	Command   string
+	Person    string
+	Writes    []string
+	Commands  []string
+	Secrets   []string `json:",omitempty"`
+	Needs     []string
+	Gates     [][]string
+	Queue     string
+	Pass      string
+	Fail      string
+	Stuck     string
+	Hold      *Hold
+	Limit     Duration
+	AgentWait Duration `toml:"agent_wait" json:",omitempty"`
+	When      When
+	End       bool
+	Park      bool
+	For       string `json:",omitempty"`
+	Carried   string
 }
 
 type Hold struct {
@@ -85,6 +95,7 @@ type Gate struct {
 	Carry       bool
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
+	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 }
 
@@ -142,6 +153,12 @@ type When struct {
 const (
 	Prior = "@prior"
 	Any   = "*"
+)
+
+const (
+	ForPerson       = "person"
+	ForOrchestrator = "orchestrator"
+	ForHold         = "hold"
 )
 
 type Duration time.Duration

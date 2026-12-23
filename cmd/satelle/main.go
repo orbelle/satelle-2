@@ -33,7 +33,12 @@ const usage = `satelle COMMAND
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
+  hold ID [--after STORY | --until TIME] REASON
+                                    put a story on hold where it is; it goes on by itself when STORY has ended or at
+                                    TIME, such as 2026-12-24T15:00, and else when it is taken off
+  unhold ID [REASON]                take a story off hold; it goes on at the same step
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
                                     by itself
@@ -71,7 +76,7 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what runs, what waits, what needs a person
+  status                            what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
@@ -89,7 +94,10 @@ var (
 	Build   = "dev"
 )
 
-const released = "release"
+const (
+	released = "release"
+	notNow   = 75
+)
 
 var errUsage = errors.New("usage")
 
@@ -110,12 +118,23 @@ func main() {
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
-	if err != nil {
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	var later host.NotNow
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		return 2
+	case errors.As(err, &later):
+		return notNow
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -233,7 +252,10 @@ var commands = map[string]command{
 	"story ls":     {0, 0, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
+	"hold":         {2, -1, call.hold},
+	"unhold":       {1, -1, call.unhold},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
 	"remote start": {1, 1, call.remoteStart},
 	"remote stop":  {1, -1, call.remoteStop},

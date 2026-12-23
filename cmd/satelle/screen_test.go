@@ -308,6 +308,49 @@ func TestAC5StatusSaysThatThisProgramCannotReadTheAppliedCommit(t *testing.T) {
 	}
 }
 
+func TestAC5StatusAndTheScreenSayWhyNothingNewStarts(t *testing.T) {
+	t.Parallel()
+	since := time.Now().Add(-10 * time.Minute)
+	late, early := time.Now().Add(-time.Minute), time.Now().Add(time.Minute)
+	other := cloud.Host{ID: 2, Machine: "attic"}
+	for name, c := range map[string]struct {
+		change func(*host.Joined)
+		want   string
+	}{
+		"a prime within its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &early },
+			"new work starts until " + early.Format(time.TimeOnly) + ", when its time as prime ends"},
+		"a prime after its time": {func(j *host.Joined) { j.Hosts, j.Until = append(j.Hosts, other), &late },
+			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
+		"a worker": {func(j *host.Joined) { j.Hosts = []cloud.Host{{ID: 1, This: true}, {ID: 2, Prime: true}} },
+			"nothing new starts, because the prime gives work through the server; what runs goes on"},
+		"a started machine that is alone, after its time": {func(j *host.Joined) { j.Started, j.Until = true, &late },
+			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
+		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can be prime"},
+		"a machine that cannot work": {func(j *host.Joined) {
+			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}
+		}, "nothing new starts, because this machine cannot work: the commit is away"},
+	} {
+		s := busy(9)
+		s.Joined.Unsent = 7
+		if said := strings.Join(head(s), "\n"); strings.Contains(said, "does not answer") || strings.Contains(said, "starts") {
+			t.Errorf("AC5: %s: with a server that answers it says\n%s", name, said)
+		}
+		s.Joined.Away = &since
+		c.change(s.Joined)
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		small := strings.ReplaceAll(strings.Join(frame(s, nil, 80, 8), " "), "\n", " ")
+		for _, want := range []string{"the server does not answer since " + clock(since) + ", and 7 events wait to be sent", c.want} {
+			if !strings.Contains(out.String(), want) {
+				t.Errorf("AC5: %s: status does not say %q:\n%s", name, want, out.String())
+			}
+			if !strings.Contains(small, want) {
+				t.Errorf("AC5: %s: a small screen does not say %q:\n%s", name, want, small)
+			}
+		}
+	}
+}
+
 func TestAC3TheScreenNamesTheVersionThatServes(t *testing.T) {
 	t.Parallel()
 	s := busy(0)

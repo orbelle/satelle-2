@@ -17,7 +17,7 @@ type Mismatch string
 
 func (m Mismatch) Error() string { return string(m) }
 
-var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser")
+var ErrPerson = errors.New("this machine is signed in for work only, and an act of a person is confirmed by that person in the browser, and one of an AI client is sent by that client")
 
 type Hub struct{ pool *pgxpool.Pool }
 
@@ -33,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -74,7 +74,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			return err
 		}
 		if len(fresh) != 0 {
-			term, err := f.name(ctx)
+			term, err := f.name(ctx, false)
 			if err != nil {
 				return err
 			}
@@ -127,7 +127,7 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 		if err != nil {
 			return err
 		}
-		if err := f.sentByPeople(ctx, fresh); err != nil {
+		if err := f.sent(ctx, fresh); err != nil {
 			return err
 		}
 		err = f.add(ctx, term, fresh)

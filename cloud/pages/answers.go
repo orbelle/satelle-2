@@ -58,14 +58,16 @@ type FactoryAnswer struct {
 }
 
 type OverviewAnswer struct {
-	Applied string            `json:"applied,omitempty"`
-	Intake  string            `json:"intake,omitempty"`
-	Runs    List[LineAnswer]  `json:"runs"`
-	Waits   List[LineAnswer]  `json:"waits"`
-	Person  List[LineAnswer]  `json:"needs_a_person"`
-	Held    List[HeldAnswer]  `json:"held"`
-	Queues  List[QueueAnswer] `json:"queues"`
-	Groups  List[GroupAnswer] `json:"groups"`
+	Applied      string            `json:"applied,omitempty"`
+	Intake       string            `json:"intake,omitempty"`
+	Runs         List[LineAnswer]  `json:"runs"`
+	Waits        List[LineAnswer]  `json:"waits"`
+	Person       List[LineAnswer]  `json:"needs_a_person"`
+	Orchestrator List[LineAnswer]  `json:"for_the_orchestrator"`
+	OnHold       List[LineAnswer]  `json:"on_hold"`
+	Held         List[HeldAnswer]  `json:"held"`
+	Queues       List[QueueAnswer] `json:"queues"`
+	Groups       List[GroupAnswer] `json:"groups"`
 }
 
 type LineAnswer struct {
@@ -138,6 +140,12 @@ type StoryAnswer struct {
 	Gates    List[GateAnswer]    `json:"gates"`
 	Ledger   List[EventAnswer]   `json:"ledger"`
 	Carried  List[CarriedAnswer] `json:"carried"`
+
+	Moves     []MoveAnswer `json:"moves,omitempty"`
+	MovesLeft int          `json:"moves_left_out,omitempty"`
+	Asks      []AskAnswer  `json:"asks,omitempty"`
+	ChangeFor uint64       `json:"change_for,omitempty"`
+	NoChange  string       `json:"no_change,omitempty"`
 }
 
 type GateAnswer struct {
@@ -372,15 +380,17 @@ func queueOf(l line) QueueAnswer {
 	return a
 }
 
-func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups int) (Answer, error) {
+func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold int) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
-			Applied: k.status.Applied,
-			Runs:    pick(k.status.Runs, perList, runs, k.lineOf),
-			Waits:   pick(k.status.Waits, perList, waits, k.lineOf),
-			Person:  pick(k.status.Person, perList, person, k.lineOf),
-			Held:    pick(k.status.Held, perList, held, heldOf),
-			Queues:  pick(k.status.Queues, perList, queues, queueOf),
+			Applied:      k.status.Applied,
+			Runs:         pick(k.status.Runs, perList, runs, k.lineOf),
+			Waits:        pick(k.status.Waits, perList, waits, k.lineOf),
+			Person:       pick(k.status.Person, perList, person, k.lineOf),
+			Orchestrator: pick(k.status.Orchestrator, perList, orchestrator, k.lineOf),
+			OnHold:       pick(k.status.OnHold, perList, hold, k.lineOf),
+			Held:         pick(k.status.Held, perList, held, heldOf),
+			Queues:       pick(k.status.Queues, perList, queues, queueOf),
 			Groups: pick(k.status.Load, perList, groups, func(l load) GroupAnswer {
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
 			}),
@@ -389,6 +399,8 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 			o.Intake = k.status.Intake.String()
 		}
 		o.Person.Page = h.site.Base + Address(f.ID) + "needs?page=" + outer(o.Person.Number, perList, some)
+		o.Orchestrator.Page = h.site.Base + Address(f.ID) + "needs?orchestrator=" + outer(o.Orchestrator.Number, perList, some)
+		o.OnHold.Page = h.site.Base + Address(f.ID) + "needs?hold=" + outer(o.OnHold.Number, perList, some)
 		o.Held.Page = h.site.Base + Address(f.ID) + "needs?held=" + outer(o.Held.Number, perList, some)
 		q := url.Values{"runs": {outer(o.Runs.Number, perList, some)}, "waits": {outer(o.Waits.Number, perList, some)}}
 		return Answer{"?" + q.Encode(), o}, nil
@@ -507,6 +519,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 			return a
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
+		k.may(&a, t.Item, h.actors(ctx, k))
 		return Answer{"stories/" + url.PathEscape(id) + t.To(t.Number), a}, nil
 	})
 }

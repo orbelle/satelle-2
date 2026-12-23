@@ -189,11 +189,14 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
-	if s.Items == 0 {
+	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
+	lines := append([]string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}, outage(s)...)
 	lines = append(append(lines, versions(s)...), newer)
+	if s.Parallel != nil {
+		lines = append(lines, s.Parallel.String())
+	}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
@@ -233,6 +236,34 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func outage(s host.Status) []string {
+	j := s.Joined
+	if j == nil || j.Away == nil {
+		return nil
+	}
+	starts := "nothing new starts, because the prime gives work through the server; what runs goes on"
+	prime, _ := cloud.PrimeOf(j.Hosts)
+	var cannot string
+	for _, h := range j.Hosts {
+		if h.This {
+			cannot = h.Cannot()
+		}
+	}
+	switch {
+	case !s.Serving:
+		starts = "nothing new starts, because serve is not running"
+	case cannot != "":
+		starts = "nothing new starts, because this machine cannot work: " + cannot
+	case len(j.Hosts) < 2 && !j.Started:
+		starts = "work goes on, because no other machine can be prime"
+	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
+		starts = fmt.Sprintf("new work starts until %s, when its time as prime ends", j.Until.Local().Format(time.TimeOnly))
+	case prime.This && j.Until != nil:
+		starts = fmt.Sprintf("nothing new starts, because its time as prime ended at %s and another may be named; what runs goes on", j.Until.Local().Format(time.TimeOnly))
+	}
+	return []string{fmt.Sprintf("the server does not answer since %s, and %d events wait to be sent", clock(*j.Away), j.Unsent), starts}
 }
 
 func changes(s host.Status) string {
@@ -321,6 +352,24 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
+func waiting(stories []engine.Waited) section {
+	s := section{title: "waiting stories"}
+	ago := func(at time.Time) string { return time.Since(at).Round(time.Second).String() + " ago" }
+	for _, w := range stories {
+		looked := "never looked at"
+		if w.Looked != nil {
+			answer := w.Answer
+			if w.Verdict == engine.Cannot {
+				answer = "could not be judged"
+			}
+			looked = "looked at " + ago(*w.Looked) + ": " + answer
+		}
+		s.rows = append(s.rows, []string{w.ID, w.Title, w.Step, "raised " + ago(w.Raised), looked})
+		s.does = append(s.does, "")
+	}
+	return s
+}
+
 func sections(s host.Status) (parts []section) {
 	if len(s.Held) != 0 {
 		parts = append(parts, holds(s.Held))
@@ -328,7 +377,8 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs)}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
+		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -342,6 +392,9 @@ func sections(s host.Status) (parts []section) {
 			shown.does = append(shown.does, l.Do)
 		}
 		parts = append(parts, shown)
+	}
+	if len(s.Waiting) != 0 {
+		parts = append(parts, waiting(s.Waiting))
 	}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {

@@ -217,20 +217,28 @@ func carriedBy(a engine.Action, l cloud.Lease) bool {
 	return a.Event() == l.Event && (a.Kind == engine.KindCheck) == (l.Turn == checked)
 }
 
-func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
+func (f *Factory) take(ctx context.Context, leases []cloud.Lease) error {
 	host, me := f.role.this(), f.me()
+	offers, err := f.offers()
 	begun := f.Book.Begun(func(engine.Action) bool { return true })
+	turns := make([]uint64, len(begun))
+	for i, a := range begun {
+		turns[i] = f.turn(a)
+	}
 	s := &f.share
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
-		return
+		return nil
 	}
 	for id, t := range s.tasks {
 		if !slices.ContainsFunc(leases, func(l cloud.Lease) bool { return l.ID == id }) {
 			t.cancel()
 			delete(s.tasks, id)
 		}
+	}
+	if err != nil {
+		return err
 	}
 	for _, l := range leases {
 		if t := s.tasks[l.ID]; t != nil {
@@ -246,8 +254,11 @@ func (f *Factory) take(ctx context.Context, leases []cloud.Lease) {
 			s.hurry.Store(true)
 			continue
 		}
-		f.carry(ctx, l, begun[i])
+		if !slices.ContainsFunc(offers, func(p *pended) bool { return p.fits(begun[i], turns[i]) }) {
+			f.carry(ctx, l, begun[i])
+		}
 	}
+	return nil
 }
 
 func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
@@ -377,7 +388,7 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		} else {
 			who, why, _ = f.assign(ctx, a)
 		}
-		if f.obstructed(a, obstacle{why: why}); who == "" {
+		if f.waits.Store(a.Item, obstacle{why: why}); who == "" {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
 		}
 	}
@@ -521,8 +532,11 @@ type offer struct {
 	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
+	Drains []string `json:"drains,omitempty"`
 
 	Runs *cloud.Program `json:"runs,omitempty"`
+
+	Aside *ofAside `json:"aside,omitempty"`
 
 	Remote string `json:"remote,omitempty"`
 }
@@ -530,19 +544,7 @@ type offer struct {
 type obstacle struct {
 	why   string
 	full  bool
-	limit bool
-	visit int
 	since time.Time
-}
-
-func (f *Factory) obstructed(a engine.Action, now obstacle) {
-	now.visit, now.since = a.Visit, time.Now()
-	if found, ok := f.waits.Load(a.Item); ok {
-		if was := found.(obstacle); was.visit == a.Visit && was.why != "" && was.limit == now.limit {
-			now.since = was.since
-		}
-	}
-	f.waits.Store(a.Item, now)
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
@@ -571,6 +573,19 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	check := a.Kind == engine.KindCheck
+	c, err := f.Config(ctx)
+	if !check {
+		if err != nil {
+			return "", err.Error(), nil
+		}
+		if why := f.paced(c, a); why != "" {
+			full = []string{f.me()}
+			for _, h := range f.role.known() {
+				full = append(full, h.Worker())
+			}
+			return "", why, full
+		}
+	}
 	if !f.role.many() {
 		if !check {
 			why, crowded := f.room(ctx, a)
@@ -583,22 +598,28 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 		return f.me(), "", nil
 	}
+	return f.pick(ctx, c, a)
+}
+
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
+	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
 		return "", err.Error(), nil
 	}
 	var whys []string
-	most, held := 0, f.held()
+	most, busy := 0, f.busy(c)
 	for _, h := range f.role.known() {
+		held := busy[h.Worker()]
 		kept, over := f.keptBack(h)
 		if over {
 			continue
 		}
-		if kept != "" && len(held[h.Worker()][a.Item]) == 0 {
+		if kept != "" && len(held[a.Item]) == 0 {
 			whys = append(whys, h.Name()+": "+kept)
 			continue
 		}
-		why, crowded := f.unfit(ctx, h, a, target, held[h.Worker()])
+		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())
 		}
@@ -607,11 +628,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			continue
 		}
 		o, _ := f.offerOf(h)
-		rank := 2 * (o.Items - len(held[h.Worker()]))
+		rank := 2 * (o.Items - len(held))
 		if h.This {
 			rank++
 		}
-		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
+		if _, ok := held[a.Item]; ok || check && h.This {
 			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
@@ -638,6 +659,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
+		if a.Look != nil {
+			return "a waiting story is looked at on the prime", false
+		}
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
 		}
@@ -702,7 +726,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return f.room(ctx, a)
 	}
 	why, full = f.crowded(ctx, a, held, "it", o.Items)
-	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
+	if _, ok := held[a.Item]; o.Full != "" && !ok && (why == "" || full) {
 		return o.Full, true
 	}
 	return why, full

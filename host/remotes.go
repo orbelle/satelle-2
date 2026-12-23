@@ -42,8 +42,9 @@ type mind struct {
 }
 
 type remotes struct {
-	mu    sync.Mutex
-	minds map[string]mind
+	mu     sync.Mutex
+	minds  map[string]mind
+	sought sync.Map
 }
 
 func (r *remotes) mind(id string) mind {
@@ -71,6 +72,7 @@ func (r *remotes) forget(which func(id string, m mind) bool) {
 
 type awaited struct {
 	item  string
+	visit int
 	why   string
 	since time.Time
 }
@@ -250,29 +252,75 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 	return why, over
 }
 
-func (f *Factory) awaiting() (waits []awaited) {
+func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
+	if who != "" || !f.short(ctx, a) {
+		f.remotes.sought.Delete(a.Item)
+		return
+	}
+	now := awaited{a.Item, a.Visit, why, time.Now()}
+	if was, ok := f.remotes.sought.Load(a.Item); ok && was.(awaited).visit == a.Visit {
+		now.since = was.(awaited).since
+	}
+	f.remotes.sought.Store(a.Item, now)
+}
+
+func (f *Factory) short(ctx context.Context, a engine.Action) bool {
+	if a.Look != nil || !f.role.hiring() {
+		return false
+	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return false
+	}
+	if f.paced(c, a) != "" {
+		byLoad := false
+		f.Book.View(func(_ engine.Applied, state engine.State) { byLoad = c.Parallel.Now(state.Pace).By == engine.ByLoad })
+		if !byLoad {
+			return false
+		}
+	}
+	who, _, _ := f.pick(ctx, c, a)
+	return who == ""
+}
+
+func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 	due, err := f.Book.Due()
 	if err != nil {
 		return nil
 	}
+	c, err := f.Config(ctx)
+	if err != nil {
+		return nil
+	}
+	free, working := len(due), map[string]bool{}
+	if c.Parallel != nil {
+		working = f.atWork(c)
+		f.Book.View(func(_ engine.Applied, state engine.State) {
+			now := c.Parallel.Now(state.Pace)
+			free = min(now.History, now.Limit) - len(working)
+		})
+	}
 	for _, a := range due {
-		found, ok := f.waits.Load(a.Item)
-		if !ok || !a.Works() || slices.ContainsFunc(waits, func(w awaited) bool { return w.item == a.Item }) {
+		found, ok := f.remotes.sought.Load(a.Item)
+		if !ok || !a.Works() || found.(awaited).visit != a.Visit || slices.ContainsFunc(waits, func(w awaited) bool { return w.item == a.Item }) {
 			continue
 		}
-		o := found.(obstacle)
-		if o.why == "" || o.limit || o.visit != a.Visit {
+		if target, err := f.target(a.Item); err != nil || target == "" || f.unsent(a, target) != "" {
 			continue
 		}
-		if target, err := f.target(a.Item); err == nil && target != "" && f.unsent(a, target) == "" {
-			waits = append(waits, awaited{a.Item, o.why, o.since})
+		if !working[a.Item] {
+			if free <= 0 {
+				continue
+			}
+			free--
 		}
+		waits = append(waits, found.(awaited))
 	}
 	return waits
 }
 
-func (f *Factory) scene(now time.Time) scene {
-	s := scene{now: now, waits: f.awaiting(), hosts: f.role.known(), holds: map[string][]string{}, leased: map[string]bool{}, mind: f.remotes.mind}
+func (f *Factory) scene(ctx context.Context, now time.Time) scene {
+	s := scene{now: now, waits: f.awaiting(ctx), hosts: f.role.known(), holds: map[string][]string{}, leased: map[string]bool{}, mind: f.remotes.mind}
 	for who, items := range f.held() {
 		s.holds[who] = slices.Sorted(maps.Keys(items))
 	}
@@ -324,13 +372,13 @@ func (f *Factory) tend(ctx context.Context, tell func(string), beside func(func(
 	for more := true; more && ctx.Err() == nil; {
 		more = false
 		var deeds []deed
-		s := f.scene(time.Now())
+		s := f.scene(ctx, time.Now())
 		f.Book.View(func(applied engine.Applied, state engine.State) {
 			s.applied, s.state = applied, state
 			deeds = s.decide()
 		})
 		for _, d := range deeds {
-			changed, err := f.does(ctx, d, tell, beside)
+			changed, err := f.fulfil(ctx, d, tell, beside)
 			if err != nil {
 				tell(err.Error())
 			}
@@ -339,7 +387,7 @@ func (f *Factory) tend(ctx context.Context, tell func(string), beside func(func(
 	}
 }
 
-func (f *Factory) does(ctx context.Context, d deed, tell func(string), beside func(func())) (changed bool, err error) {
+func (f *Factory) fulfil(ctx context.Context, d deed, tell func(string), beside func(func())) (changed bool, err error) {
 	switch d.does {
 	case willStart:
 		_, err = f.startRemote(d.name, d.ending.Reason, satelle)

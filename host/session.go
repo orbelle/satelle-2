@@ -77,6 +77,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 	default:
 		r.Verdict = a.verdict
 		r.Reason = a.reason
+		r.Answer, r.Because = a.word, a.because
 	}
 	if a.limited && a.verdict == "" {
 		now := time.Now()
@@ -123,7 +124,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	dir := f.sessionDir(s.id)
 	s.model = agent.Model
 	if use.inWords {
-		s.prompt += verdictInWords
+		s.prompt += s.inWords()
 	}
 	s.prompt = veil(s.prompt)
 	s.file = filepath.Join(dir, "prompt.md")

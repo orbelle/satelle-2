@@ -43,6 +43,7 @@ type source struct {
 	acts      []cloud.Act
 	settles   func()
 	stop      func()
+	person    string
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
@@ -95,7 +96,30 @@ func (s *source) Acts(_ context.Context, _ string, about ...string) (found []clo
 	return found, nil
 }
 
+func (s *source) Who(context.Context) (client, person string) {
+	return "Claude for " + cmp.Or(s.person, "ann"), cmp.Or(s.person, "ann")
+}
+
+func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bool) error {
+	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
+		a.By, a.Person = s.Who(ctx)
+		if a.Made = time.Now(); proposed {
+			a.Proposed = a.By
+		}
+		s.acts = append(s.acts, a)
+	}
+	return nil
+}
+
+func (s *source) TakeBackFor(ctx context.Context, factory, act string) error {
+	return s.TakeBack(ctx, factory, act)
+}
+
 func (s *source) Send(_ context.Context, _ string, a cloud.Act) error {
+	if i := slices.IndexFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID && o.Waiting() }); i >= 0 {
+		a.Proposed = s.acts[i].Proposed
+		s.acts = slices.Delete(s.acts, i, i+1)
+	}
 	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
 		a.By, a.Made = "ann", time.Now()
 		s.acts = append(s.acts, a)
@@ -596,7 +620,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "answers.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -786,6 +810,25 @@ func TestAC1TheOverviewMarksTheHostThatDiffersFromThePrime(t *testing.T) {
 			t.Errorf("the page shows %s %d times and not %d:\n%s", want, n, times, body)
 		}
 	}
+}
+
+func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.hides("/f/fac_1/", "hard limit")
+	for _, c := range []struct {
+		pace engine.Pace
+		want string
+	}{
+		{engine.Pace{Number: 6, Limit: 6, History: 6, By: engine.ByLimit, Reason: "nothing asks for fewer"}, "at most 6 now of the hard limit 6, by the hard limit: nothing asks for fewer"},
+		{engine.Pace{Number: 2, Limit: 6, History: 6, By: engine.ByLoad, Reason: "the machine is hot"}, "at most 2 now of the hard limit 6, by load: the machine is hot"},
+		{engine.Pace{Number: 4, Limit: 6, History: 4, By: engine.ByHistory, Reason: "5 at once finished no more"}, "at most 4 now of the hard limit 6, by history: 5 at once finished no more"},
+	} {
+		w.must(w.book.Note(engine.OpParallel, "", c.pace, machine))
+		w.shows("/f/fac_1/", "Load 1 run and 0 are parked, "+c.want)
+	}
+	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Reason: "parallel is not set any more"}, machine))
+	w.hides("/f/fac_1/", "hard limit")
 }
 
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
