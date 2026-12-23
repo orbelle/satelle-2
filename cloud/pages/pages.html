@@ -34,7 +34,11 @@
 <p>{{if .Status.Needs}}<a href="{{.Base}}needs">What needs a person: {{.Status.Needs}}</a>{{else}}Nothing needs a person.{{end}}</p>
 {{with .Status.Applied}}<p class="meta">applied {{printf "%.12s" .}}{{with $page.Status.Commit}}{{if not .Date.IsZero}} of {{template "time" .Date}}{{end}}{{with .Title}}: {{.}}{{end}}{{end}}</p>{{end}}
 <section class="panel"><h2>Machines</h2>
-{{template "list" (.Draw .Machines)}}</section>
+{{template "list" (.Draw .Machines)}}
+{{if or .Content.Remotes .Content.Open}}<h3>Remotes</h3>
+{{if .Content.Off}}<p class="tone-held">Remotes are switched off: none is started, and each is stopped once it has no work.</p>
+{{end}}{{range .Content.Open}}{{template "sent" ($page.Sent .ID)}}{{template "forms" ($page.RemoteStops .)}}{{end}}{{range .Content.Remotes}}<p>{{.}}</p>
+{{template "sent" ($page.Sent .Name)}}{{template "forms" ($page.RemoteStarts .Name)}}{{end}}{{template "sent" ($page.Sent "remotes")}}{{template "forms" .RemoteSwitch}}{{end}}</section>
 <section class="panel"><h2>Agents</h2>
 {{template "list" (.Draw .Agents)}}</section>
 <section class="panel"><h2>Load</h2>
@@ -62,7 +66,7 @@
 {{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
 {{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 {{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
-{{end}}{{if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{if eq .What "remote"}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
 {{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}

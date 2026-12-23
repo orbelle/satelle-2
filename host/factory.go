@@ -6,9 +6,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"maps"
 	"os"
 	"os/user"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -34,6 +36,7 @@ type Config struct {
 	People       map[string][]string
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
+	Remotes      map[string]engine.Remote
 }
 
 type Machine struct {
@@ -131,6 +134,8 @@ type Factory struct {
 	paused   sync.Map
 	swept    time.Time
 	lent     *lent
+	remoteID string
+	remotes  remotes
 	took     bool
 	tell     func(string)
 
@@ -199,6 +204,7 @@ func Open(root string) (*Factory, error) {
 func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	f.store = store
 	f.tell = func(string) {}
+	f.remoteID = os.Getenv("SATELLE_REMOTE")
 	host, _ := os.Hostname()
 	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
 		f.store.Close()
@@ -322,6 +328,11 @@ func configIn(dir string) (Config, error) {
 		}
 		if err := plain("the repository", r.URL); err != nil {
 			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		if fault := wrong(c.Remotes[name]); fault != "" {
+			return c, fmt.Errorf("%s: remotes.%s%s", configFile, name, fault)
 		}
 	}
 	return c, nil

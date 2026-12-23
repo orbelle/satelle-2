@@ -45,6 +45,88 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
+| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
+| `remotes.NAME.start` | The script that starts the machine. |
+| `remotes.NAME.stop` | The script that ends it. |
+| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. |
+| `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
+| `remotes.NAME.most` | How many of these machines may be there at once, at least 1. |
+| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
+| `remotes.NAME.idle` | How long one may have no work before it is stopped. |
+| `remotes.NAME.life` | The longest that one may be there. Longer than `limit`, because `stop` is started that much earlier. |
+| `remotes.NAME.silent` | How long one may take until it can take work, and how long it may not answer after that. |
+| `remotes.NAME.every` | How often `check` runs, and how often a `stop` that failed is tried again. |
+| `remotes.NAME.limit` | How long one of these scripts may take. |
+| `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
+| `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+
+### Remotes
+
+A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
+machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
+`remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
+factory runs a release that knows them. All keys but `secrets` and `by` are needed.
+
+```toml
+[remotes.box]
+check = "box-check"
+start = "box-start"
+stop = "box-stop"
+key = "WORKER_KEY"
+secrets = ["BOX_TOKEN"]
+most = 2
+after = "2m"
+idle = "10m"
+life = "8h"
+silent = "15m"
+every = "1m"
+limit = "5m"
+tries = 3
+
+[secrets.WORKER_KEY]
+command = "read-worker-key"
+
+[secrets.BOX_TOKEN]
+command = "read-box-token"
+```
+
+Only the host that is prime runs the scripts, and only when the factory has joined a server. They run in the root of
+the factory and are given, besides their secrets:
+
+| Variable | What it holds |
+|---|---|
+| `SATELLE_REMOTE` | The ID of this one machine. The machine must have it in the environment of `satelle serve`, or it is never known as the one that was started. |
+| `SATELLE_REMOTE_NAME` | The NAME of the remote. |
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory, empty when it has none. |
+| `SATELLE_REMOTE_LIFE` | `life` in seconds, so that the provider can also set an end of its own. |
+| `SATELLE_REMOTE_ITEMS` | The items that it works on now, with a space between them. Empty when it has none. |
+| `SATELLE_AGENT_SIGNIN_KEY` | For `start` alone: the value of `key`. |
+
+| Exit code | `check` | `start` | `stop` |
+|---|---|---|---|
+| 0 | The machine is there. | It was started. | It is not there any more. |
+| 75 | It cannot be told: it looks again. | It was not started. | It is not stopped: it tries again. |
+| any other | It is not there. | It was not started. | It is not stopped: it tries again. |
+
+- `start` runs again with the same `SATELLE_REMOTE` when a new prime cannot know whether it was carried out. It must
+  not make a second machine. `stop` passes also when nothing is there.
+- Hand secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
+  machine can read those. What a script prints is recorded, with the values of the secrets taken out.
+- A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
+  `start` hand it on under the right one.
+- **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
+  `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
+  the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
+  machine that was paused all the same loses its step to another one.
+- A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
+  just joined has 10 seconds to get its first work, also when `idle` is shorter.
+- One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
+  step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
+  starts one, or switches remotes on, begins the count again.
+- What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
+- With the table `parallel` one is started only while more machines let the factory work on more items. While the hard
+  limit or the history holds the number down, none is.
 
 ### How many items a machine takes
 

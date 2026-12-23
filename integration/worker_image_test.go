@@ -120,6 +120,7 @@ type yard struct {
 	from    string
 	key     string
 	bare    string
+	trial   string
 }
 
 type container struct {
@@ -147,7 +148,7 @@ func packed(t *testing.T, name, text string) string {
 	return all.String()
 }
 
-func newYard(t *testing.T, grokSum string) (y *yard) {
+func newYard(t *testing.T, grokSum string, changes ...func(files map[string]string)) (y *yard) {
 	t.Helper()
 	y = &yard{installed: install(t), image: workerImage(t)}
 	y.server, y.browser = y.signInService()
@@ -182,7 +183,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		backend.ServeHTTP(w, r)
 	}))
 	t.Cleanup(gits.Close)
-	y.from, y.bare = gits.URL+"/trial.git", filepath.Join(repositories, "child.git")
+	y.from, y.bare, y.trial = gits.URL+"/trial.git", filepath.Join(repositories, "child.git"), filepath.Join(repositories, "trial.git")
 
 	child := filepath.Join(t.TempDir(), "child")
 	writeFile(t, filepath.Join(child, "README"), "a child\n")
@@ -195,7 +196,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	flow := func(name, more string) string {
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, more)
 	}
-	for name, text := range map[string]string{
+	substrate := map[string]string{
 		".gitignore":   "/runtime/\n",
 		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gits.URL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"60s\"\nsign_in = [\"CODER_KEY\"]\n" +
@@ -209,7 +210,11 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"read\"\ncategory = \"read\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
 		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
-	} {
+	}
+	for _, change := range changes {
+		change(substrate)
+	}
+	for name, text := range substrate {
 		path := filepath.Join(y.factory, ".satelle", name)
 		writeFile(t, path, text)
 		if strings.HasPrefix(name, "scripts/") {
@@ -223,7 +228,7 @@ func newYard(t *testing.T, grokSum string) (y *yard) {
 	git(t, y.factory, "commit", "-q", "-m", "Start")
 	git(t, filepath.Dir(y.factory), "clone", "-q", child, filepath.Join(filepath.Dir(y.factory), "child"))
 	y.ok("apply")
-	git(t, y.factory, "clone", "-q", "--bare", y.factory, filepath.Join(repositories, "trial.git"))
+	git(t, y.factory, "clone", "-q", "--bare", y.factory, y.trial)
 	y.login(y.server, y.browser)
 	y.ok("join")
 

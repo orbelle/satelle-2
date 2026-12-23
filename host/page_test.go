@@ -35,6 +35,9 @@ func TestAC7ThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 			names = append(names, m[1])
 		}
 	}
+	for _, m := range regexp.MustCompile(`"(SATELLE[A-Z_]*)=`).FindAllStringSubmatch(read(t, ".", "remotes.go"), -1) {
+		names = append(names, m[1])
+	}
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
 	}

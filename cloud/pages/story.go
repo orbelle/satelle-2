@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -73,9 +74,30 @@ type work struct {
 	listing
 }
 
+type glance struct {
+	Remotes []engine.RemoteStanding
+	Open    []*engine.RemoteRun
+	Off     bool
+	names   []string
+}
+
 func (p page) Work(l listing) work { return work{p, l} }
 
-func overview(*kept, *http.Request) (string, any, bool) { return "Overview", nil, true }
+func (g glance) about() []string { return g.names }
+
+func overview(k *kept, _ *http.Request) (string, any, bool) {
+	g := glance{Remotes: k.applied.RemoteStandings(k.state), Open: k.state.OpenRemotes(), Off: k.state.Off}
+	for _, r := range g.Remotes {
+		g.names = append(g.names, r.Name)
+	}
+	for _, r := range g.Open {
+		g.names = append(g.names, r.ID)
+	}
+	if len(g.names) != 0 {
+		g.names = append(g.names, cloud.Remotes)
+	}
+	return "Overview", g, true
+}
 
 type asks struct {
 	listing

@@ -546,6 +546,8 @@ type offer struct {
 
 	Aside   *ofAside     `json:"aside,omitempty"`
 	Refused []refusedAct `json:"refused,omitempty"`
+
+	Remote string `json:"remote,omitempty"`
 }
 
 type obstacle struct {
@@ -605,6 +607,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 		return f.me(), "", nil
 	}
+	return f.pick(ctx, c, a)
+}
+
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
+	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
 		return "", err.Error(), nil
@@ -614,6 +621,14 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := busy[h.Worker()]
+		kept, over := f.keptBack(h)
+		if over {
+			continue
+		}
+		if kept != "" && len(held[a.Item]) == 0 {
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
+			continue
+		}
 		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())

@@ -297,7 +297,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		if title, content, found = build(k, r); !found {
 			return nil, "", false, ErrNotFound
 		}
-		if on, ok := content.(interface{ about() []string }); ok {
+		if on, ok := content.(interface{ about() []string }); ok && len(on.about()) != 0 {
 			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
 				return nil, "", false, err
 			}

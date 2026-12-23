@@ -178,6 +178,9 @@ func (c call) print(s host.Status) {
 	if s.Joined != nil {
 		c.hosts(s.Joined.Hosts, s.Runs)
 	}
+	if s.Remotes != nil {
+		c.remotes(*s.Remotes, s.Runs)
+	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
 		var rows [][]string
@@ -544,6 +547,31 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and every host that serves does some of it")
 	}
+}
+
+func (c call) remotes(all host.Remotes, runs []host.Line) {
+	c.say("\nremotes")
+	if all.Why != "" {
+		c.say("  %s", all.Why)
+	}
+	for _, name := range all.Names {
+		c.say("  %s", strings.ReplaceAll(name.String(), "\n", " "))
+	}
+	var rows [][]string
+	for _, r := range all.Runs {
+		does := []string{}
+		for _, l := range runs {
+			if r.Host != "" && l.Worker == r.Host {
+				does = append(does, l.Item+" "+l.Step)
+			}
+		}
+		works := ""
+		if r.Host != "" {
+			works = "on " + r.Host + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
+		}
+		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
+	}
+	c.table(rows)
 }
 
 func agentsOf(h cloud.Host) string {

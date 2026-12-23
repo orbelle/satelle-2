@@ -213,6 +213,14 @@ type machine struct {
 	cloud.Host
 	Program cloud.Compared
 	Runs    []line
+	Remote  *engine.RemoteRun
+}
+
+func (m machine) Name() string {
+	if m.ID == 0 {
+		return m.Remote.ID
+	}
+	return m.Host.Name()
 }
 
 type agent struct {
@@ -220,15 +228,28 @@ type agent struct {
 	On []cloud.Agent
 }
 
-func machines(hosts []cloud.Host, runs []line) (all []machine) {
+func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machine) {
+	shown := map[string]bool{}
 	for _, h := range hosts {
-		m := machine{Host: h, Program: h.Compared(hosts)}
+		r := state.Remotes[h.Remote()]
+		if r != nil && !r.Ended.IsZero() {
+			continue
+		}
+		if r != nil {
+			shown[r.ID] = true
+		}
+		m := machine{Host: h, Program: h.Compared(hosts), Remote: r}
 		for _, run := range runs {
 			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
 				m.Runs = append(m.Runs, run)
 			}
 		}
 		all = append(all, m)
+	}
+	for _, r := range state.OpenRemotes() {
+		if !shown[r.ID] {
+			all = append(all, machine{Remote: r})
+		}
 	}
 	return all
 }
@@ -253,10 +274,21 @@ func agents(hosts []cloud.Host, now time.Time) (all []agent) {
 func (p page) Machines() table {
 	t := p.table("machines", "No machine has been seen yet.", "Machine", "Role", "Now", "Places", "Last seen")
 	prime, _ := cloud.PrimeOf(p.Hosts)
-	for _, h := range machines(p.Hosts, p.Status.Runs) {
-		r := p.row(fmt.Sprintf("machine-%d", h.ID), cloud.NameOf(p.Hosts, h.ID))
+	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
+		name := h.Name()
+		if h.ID != 0 {
+			name = cloud.NameOf(p.Hosts, h.ID)
+		}
+		r := p.row(h.key(), name)
 		if runs, of := h.Host.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
 			r.Cells[0].Note = strings.TrimPrefix(runs.Version, "v")
+		}
+		if on := h.Remote; on != nil {
+			about := fmt.Sprintf("remote %s %s, runs for %s", on.Name, on.ID, on.Ran(p.now))
+			if h.ID == 0 {
+				about = fmt.Sprintf("remote %s, runs for %s", on.Name, on.Ran(p.now))
+			}
+			r.Cells[0].Note = strings.TrimPrefix(r.Cells[0].Note+", "+about, ", ")
 		}
 		role, now, places := badge("", "worker"), badge(toneOff, "idle"), none
 		if h.Prime {
@@ -267,6 +299,10 @@ func (p page) Machines() table {
 			now = badge(toneBad, "gone")
 		case len(h.Runs) != 0:
 			now = badge(toneGood, "works")
+		case h.Remote != nil && !h.Remote.Ending.IsZero():
+			now = badge(toneSome, "being stopped")
+		case h.ID == 0:
+			now = badge(toneSome, "coming")
 		case h.Cannot() != "":
 			now = badge(toneBad, "cannot work")
 		}
@@ -282,7 +318,18 @@ func (p page) Machines() table {
 	return t
 }
 
+func (p page) remote(r *engine.RemoteRun) []field {
+	if r == nil {
+		return nil
+	}
+	return []field{{Label: "Remote", Text: r.Name + " " + r.ID + " " + r.Says()}, {Label: "Started by", Text: r.By}, {Label: "Started", At: r.Started},
+		{Label: "Runs for", Text: r.Ran(p.now)}, {Label: "Why", Text: r.Reason}}
+}
+
 func (p page) machine(h machine) []field {
+	if h.ID == 0 {
+		return p.remote(h.Remote)
+	}
 	runs := h.Program
 	var works []point
 	for _, l := range h.Runs {
@@ -305,7 +352,7 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields := []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}
+	fields := append(p.remote(h.Remote), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}...)
 	var less []point
 	for _, why := range append([]string{runs.Unread}, h.TakesLess()...) {
 		if why != "" {

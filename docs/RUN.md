@@ -193,6 +193,56 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
   container did goes on elsewhere from the record. An item with no repository
   is not worked on here, because its files would be lost.
 
+## Remotes
+
+A factory can start such workers by itself when work waits, and stop them when
+there is none. `remotes.NAME` in `satelle.toml` names three scripts and says how
+many and how long: see [Remotes](SUBSTRATE.md#remotes). Satelle knows no
+provider. These scripts use docker on the machine that is prime.
+
+`box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
+variable of `agents.NAME.sign_in`:
+
+```sh
+#!/bin/sh
+set -eu
+export CODER_KEY="$AGENT_KEY"
+docker run --detach --name "$SATELLE_REMOTE" --stop-timeout 30 --env SATELLE_REMOTE --env SATELLE_SERVER \
+  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY satelle-2-worker:COMMIT
+```
+
+`box-check`:
+
+```sh
+#!/bin/sh
+docker info > /dev/null 2>&1 || exit 75
+[ "$(docker inspect --format '{{.State.Running}}' "$SATELLE_REMOTE" 2> /dev/null)" = true ]
+```
+
+`box-stop`:
+
+```sh
+#!/bin/sh
+set -eu
+there=$(docker ps --all --quiet --filter "name=^$SATELLE_REMOTE\$")
+[ -n "$there" ] || exit 0
+docker stop -t 30 "$SATELLE_REMOTE"
+docker rm --volumes "$SATELLE_REMOTE"
+```
+
+- `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
+  stops one. `satelle remote off` starts no more and stops each once it has no
+  work; `satelle remote on` ends that. The page of the factory has the same acts.
+- `satelle status` and the page list them with why each was started, how long it
+  has run and what it does. `satelle log` keeps when each was started and ended.
+- A provider that pauses a quiet machine would pause it in the middle of a long
+  step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
+  for example by running a command in it, and `every` must be shorter than the
+  time after which it is paused. Try this with a step that is quiet for longer
+  than that before you rely on it.
+- While no host is prime nobody stops a remote. Where the provider can end a
+  machine by itself, let `start` tell it to after `SATELLE_REMOTE_LIFE` seconds.
+
 ## Make another machine a worker
 
 In the factory, on a machine that has joined, is signed in and serves it:

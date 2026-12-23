@@ -182,6 +182,8 @@ type ReleasesAnswer struct {
 type MachinesAnswer struct {
 	Machines List[MachineAnswer] `json:"machines"`
 	Agents   List[AgentAnswer]   `json:"agents"`
+	Remotes  string              `json:"remotes,omitempty"`
+	More     more                `json:"more,omitempty"`
 }
 
 type MachineAnswer struct {
@@ -193,6 +195,7 @@ type MachineAnswer struct {
 	Differs    bool      `json:"differs_from_the_prime,omitempty"`
 	Fault      string    `json:"fault,omitempty"`
 	Load       string    `json:"load,omitempty"`
+	Remote     string    `json:"remote,omitempty"`
 	Seen       time.Time `json:"seen,omitzero"`
 	Works      []string  `json:"works_on"`
 	WorksTotal int       `json:"works_on_total"`
@@ -561,6 +564,8 @@ func lines(said ...string) string {
 
 func (m machine) role() string {
 	switch {
+	case m.ID == 0:
+		return "remote"
 	case m.Gone:
 		return "gone"
 	case m.Prime:
@@ -588,8 +593,28 @@ func (m machine) load() string {
 	return ""
 }
 
+func (m machine) remote() string {
+	r := m.Remote
+	if r == nil {
+		return ""
+	}
+	return fmt.Sprintf("remote %s of %s %s, started %s by %s, runs for %s: %s", r.ID, r.Name, r.Says(), r.Started.UTC().Format(time.RFC3339), r.By, r.Ran(time.Now()), r.Reason)
+}
+
+func (m machine) of() string {
+	if m.ID == 0 {
+		return "machine " + m.Remote.ID
+	}
+	return fmt.Sprintf("machine %d", m.ID)
+}
+
+func (m machine) key() string { return strings.Replace(m.of(), " ", "-", 1) }
+
 func (m machine) whole() string {
-	said := []string{m.Name(), m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load()}
+	if m.ID == 0 {
+		return lines(m.Name(), m.role(), m.remote())
+	}
+	said := []string{m.Name(), m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load(), m.remote()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -619,10 +644,15 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 		if err != nil {
 			return Answer{}, err
 		}
-		return Answer{"", MachinesAnswer{
-			Machines: pick(machines(hosts, k.status.Runs), perList, page, func(m machine) MachineAnswer {
-				of := fmt.Sprintf("machine %d", m.ID)
+		a := MachinesAnswer{
+			Machines: pick(machines(hosts, k.status.Runs, k.state), perList, page, func(m machine) MachineAnswer {
+				of := m.of()
 				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
+				a.Remote = a.More.part(m.remote(), sizeReason, of)
+				if m.ID == 0 {
+					a.Machine = m.Name()
+					return a
+				}
 				a.Machine = a.More.part(m.Machine, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
 				a.Program = a.More.part(m.Program.Program, sizeName, of)
@@ -645,8 +675,21 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 				a.Reason = a.More.part(s.on.Reason, sizeBrief, s.of())
 				return a
 			}),
-		}}, nil
+		}
+		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
+		return Answer{"", a}, nil
 	})
+}
+
+func (k *kept) remotes() string {
+	var said []string
+	if k.state.Off {
+		said = append(said, "remotes are switched off")
+	}
+	for _, r := range k.applied.RemoteStandings(k.state) {
+		said = append(said, r.String())
+	}
+	return lines(said...)
 }
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
@@ -675,14 +718,19 @@ func (h *Pages) whole(ctx context.Context, f Factory, k *kept, id, of string) (p
 			return "stories?" + url.Values{"show": {viewQueues}, "open": {"queue-" + name}}.Encode(), k.queues()[i].What, nil
 		}
 		return "", "", missing
+	case cloud.Remotes + " ":
+		if said := k.remotes(); said != "" {
+			return "", said, nil
+		}
+		return "", "", missing
 	case "machine ", "agent ":
 		hosts, err := h.source.Hosts(ctx, f.ID)
 		if err != nil {
 			return "", "", err
 		}
-		for _, m := range machines(hosts, k.status.Runs) {
-			if of == fmt.Sprintf("machine %d", m.ID) {
-				return fmt.Sprintf("?open=machine-%d", m.ID), m.whole(), nil
+		for _, m := range machines(hosts, k.status.Runs, k.state) {
+			if of == m.of() {
+				return "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
 			}
 		}
 		for _, s := range statesOf(hosts, time.Now()) {
