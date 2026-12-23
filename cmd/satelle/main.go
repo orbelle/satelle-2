@@ -25,7 +25,12 @@ const usage = `satelle COMMAND
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs
-  apply                             apply the committed .satelle folder
+  apply                             apply the committed .satelle folder; where the factory names a workflow for that,
+                                    only a step of a story in it does, and applies what the story landed
+  apply --first REASON              for a person at a terminal: the first apply of such a factory
+  apply --repair REASON [--story ID]
+                                    for a person at a terminal: apply without a story, because that workflow cannot
+                                    run; ID is its story that stands still
   story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
                                     factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
@@ -243,7 +248,7 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"apply":        {0, 0, call.apply},
+	"apply":        {0, -1, call.apply},
 	"story new":    {1, 3, call.storyNew},
 	"story revise": {2, 2, call.storyRevise},
 	"story ls":     {0, 2, call.storyList},

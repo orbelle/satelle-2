@@ -20,10 +20,32 @@ type Applying struct {
 	Notes   []string
 }
 
-func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) {
+type Exception struct {
+	As     string
+	Reason string
+	Story  string
+}
+
+func (f *Factory) Apply(ctx context.Context, by Caller, x Exception) (Applying, error) {
+	rule, source, over := f.rule()
+	how := engine.Brought{As: x.As, Reason: veil(x.Reason), Item: x.Story}
+	if by.IsScript() && by.Proven {
+		how.Item = by.Item
+		if done := f.broughtBy(by.Item); done != "" {
+			return Applying{Commit: done, Already: true}, nil
+		}
+	}
 	commit := f.tree().commit(ctx, "HEAD")
 	if commit == "" {
 		return Applying{}, errors.New("the factory repository has no commit to apply")
+	}
+	if rule == nil {
+		over = ""
+	} else {
+		var err error
+		if commit, how, err = f.chosen(ctx, rule, source, commit, how, by.Actor); err != nil {
+			return Applying{}, err
+		}
 	}
 	a := Applying{Commit: commit}
 	set, notes, err := f.load(ctx, commit)
@@ -32,8 +54,13 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 		return a, err
 	}
 	f.Book.View(func(applied engine.Applied, _ engine.State) { a.Already = applied.Current == set.Version() })
-	if a.Already {
+	if a.Already && x.As == "" {
 		return a, nil
+	}
+	if x.As == engine.AsFirst && set.Applies != nil {
+		if err := f.onBranch(ctx, set.Applies.Branch, commit); err != nil {
+			return a, err
+		}
 	}
 	c, err := f.configAt(ctx, commit)
 	if err != nil {
@@ -43,13 +70,16 @@ func (f *Factory) Apply(ctx context.Context, by engine.Actor) (Applying, error) 
 	if err != nil {
 		return a, err
 	}
-	if others, own := f.stranded(ctx, set, c, agents, os.Getenv("SATELLE_ITEM")); len(others)+len(own) != 0 {
+	if others, own := f.stranded(ctx, set, c, agents, by.Item); len(others)+len(own) != 0 {
 		return a, errors.New(strings.Join(append(others, own...), "\n"))
 	}
 	if err := f.keepCommit(ctx, commit); err != nil {
 		return a, err
 	}
-	_, err = f.Book.Apply(set, by)
+	_, err = f.Book.Bring(set, how, over, by.Actor)
+	if errors.Is(err, engine.ErrOvertaken) {
+		err = NotNow{err}
+	}
 	return a, err
 }
 
@@ -211,12 +241,34 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 	}
 	set.People = c.People
 	set.Trial = c.Trial
+	own := ownRepositories(c)
+	if set.Applies = c.Apply; c.Apply != nil && len(own) == 1 {
+		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
+	}
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err
 	}
 	return set, append(notes, unfilled(set, c)...), missing(set, dir, c, agents)
+}
+
+func ownRepositories(c Config) (names []string) {
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		if filepath.Clean(c.Repositories[name].Path) == "." {
+			names = append(names, name)
+		}
+	}
+	return names
+}
+
+func (c Config) holds(names []string) bool {
+	for name, roles := range c.People {
+		if slices.Contains(names, name) || slices.ContainsFunc(roles, func(role string) bool { return slices.Contains(names, role) }) {
+			return true
+		}
+	}
+	return false
 }
 
 func unfilled(set *engine.Set, c Config) []string {
@@ -307,6 +359,14 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	repository := func(at, name string) {
 		if _, ok := c.Repositories[name]; name != "" && !ok {
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
+		}
+	}
+	if c.Apply != nil {
+		if own := ownRepositories(c); len(own) != 1 {
+			faults = append(faults, fmt.Sprintf("%s: apply needs exactly one repository whose path is \".\", which is the factory itself, and there are %d", configFile, len(own)))
+		}
+		if !c.holds(c.Apply.By) {
+			faults = append(faults, fmt.Sprintf("%s: apply.by is %s, and people names nobody who is that", configFile, strings.Join(c.Apply.By, " or ")))
 		}
 	}
 	if c.Trial != nil {

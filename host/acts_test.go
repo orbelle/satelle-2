@@ -54,7 +54,7 @@ func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 		t.Setenv("SATELLE_ITEM", c.item)
 		t.Setenv("SATELLE_GATE", c.gate)
 		t.Setenv("SATELLE_SESSION", c.session)
-		if got, item, err := f.inside(); err != nil || got != c.want || item != c.item {
+		if got, item, proven, err := f.inside(); err != nil || proven || got != c.want || item != c.item {
 			t.Errorf("item %q and session %q are inside %q, and not %q", c.item, c.session, got, c.want)
 		}
 	}

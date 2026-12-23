@@ -87,7 +87,7 @@ func newTrial(t *testing.T) *trial {
 
 func (w *trial) apply() {
 	w.t.Helper()
-	_, err := w.Apply(w.t.Context(), ann)
+	_, err := w.Apply(w.t.Context(), Caller{Actor: ann}, Exception{})
 	must(w.t, err)
 }
 

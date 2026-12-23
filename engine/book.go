@@ -24,6 +24,8 @@ func refuse(format string, args ...any) error { return Refusal(fmt.Sprintf(forma
 var (
 	ErrMoved = errors.New("the ledger has moved on")
 	ErrDone  = errors.New("the ledger already holds this act")
+
+	ErrOvertaken = errors.New("another commit was applied since this one was chosen")
 )
 
 type Store interface {
@@ -219,16 +221,124 @@ func (d decider) open(id string) (view, error) {
 }
 
 func (b *Book) Apply(set *Set, by Actor) (notes []string, err error) {
+	return b.Bring(set, Brought{}, "", by)
+}
+
+func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []string, err error) {
 	if notes, err = Check(set); err != nil {
 		return notes, err
 	}
 	version := set.Version()
 	return notes, b.record(by, func() (entry, error) {
+		if over != "" && over != b.f.applied.Current {
+			return entry{}, ErrOvertaken
+		}
+		cannot, err := b.brings(set, how, by)
+		if err != nil {
+			return entry{}, err
+		}
 		if b.f.applied.Current == version {
 			return entry{}, refuse("these workflows are already applied")
 		}
-		return entry{OpApplied, version, "", appliedEvent{version, set, set.Commit}}, nil
+		how.Cannot = cannot
+		return entry{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}, nil
 	})
+}
+
+func (b *Book) MayBring(how Brought, by Actor) error {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if err := b.sync(); err != nil {
+		return err
+	}
+	_, err := b.brings(&Set{}, how, by)
+	return err
+}
+
+func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error) {
+	current := b.f.applied.set(b.f.applied.Current)
+	rule := current.Applies
+	switch {
+	case b.f.applied.Current == "" && set.Applies != nil:
+		if how.As != AsFirst {
+			return "", refuse("this commit names workflow %s as the one that applies commits of the factory, and nothing is applied yet: the first one is applied in person, with --first REASON", set.Applies.Workflow)
+		}
+		return "", inPerson(set, set.Applies, how, by)
+	case how.As == AsFirst && b.f.applied.Current != "":
+		return "", refuse("commit %s is applied, so this is not the first one", current.Source)
+	case rule == nil && how.As != "":
+		return "", refuse("%s, so this needs no exception", NoneApplies)
+	case rule == nil:
+		return "", nil
+	}
+	instead := fmt.Sprintf("raise a story that workflow %s takes, and its step applies what it landed", rule.Workflow)
+	if how.As == AsRepair {
+		if err := inPerson(current, rule, how, by); err != nil {
+			return "", err
+		}
+		if how.Item == "" {
+			if how.Cannot == "" {
+				return "", refuse("workflow %s can run as far as is known, so there is nothing to repair: %s; or name its story that stands still with --story ID", rule.Workflow, instead)
+			}
+			return how.Cannot, nil
+		}
+		return b.stands(rule, how.Item)
+	}
+	if how.Item == "" || by.Kind != ledger.KindSatelle {
+		return "", refuse("only a step of a story in workflow %s applies a commit of the factory: %s", rule.Workflow, instead)
+	}
+	v, err := b.applier(rule, how.Item)
+	switch {
+	case err != nil:
+		return "", refuse("%v: %s", err, instead)
+	case v.it.Repository != rule.Repository:
+		return "", refuse("%s is for repository %q, and the factory is repository %s: %s", how.Item, v.it.Repository, rule.Repository, instead)
+	case v.it.Open[""].Kind != KindCommand:
+		return "", refuse("no command of a step of %s is under way, and only that applies a commit of the factory", how.Item)
+	case v.it.Revision.ID != how.Revision:
+		return "", refuse("%s is at revision %s and not at %s", how.Item, v.it.Revision.ID, how.Revision)
+	}
+	return "", nil
+}
+
+func inPerson(set *Set, rule *Applies, how Brought, by Actor) error {
+	roles, named := set.People[by.Name]
+	who := Actor{Name: by.Name, Roles: roles}
+	switch {
+	case by.Kind != ledger.KindPerson || !named || !slices.ContainsFunc(rule.By, who.is):
+		return refuse("only %s applies a commit without a story, in person, and %s is not that person", strings.Join(rule.By, " or "), by.Name)
+	case how.Reason == "":
+		return refuse("a commit that is applied without a story needs a reason")
+	}
+	return nil
+}
+
+func (b *Book) applier(rule *Applies, id string) (view, error) {
+	v, err := b.view(id)
+	switch {
+	case err != nil:
+		return v, err
+	case v.it.Trial != nil:
+		return v, refuse("%s is a trial, and a trial puts nothing in force", id)
+	case v.it.Queue != "":
+		return v, refuse("%s is a task, and only a story applies a commit of the factory", id)
+	case v.it.Workflow != rule.Workflow:
+		return v, refuse("%s is in workflow %s, and only workflow %s applies commits of the factory", id, v.it.Workflow, rule.Workflow)
+	}
+	return v, nil
+}
+
+func (b *Book) stands(rule *Applies, id string) (string, error) {
+	v, err := b.applier(rule, id)
+	if err != nil {
+		return "", err
+	}
+	it := v.it
+	if len(it.Open) != 0 || it.Request != nil || it.Paused == nil && !v.step.Park && !it.Stayed {
+		return "", refuse("%s does not stand still at %s, so workflow %s can run: the story applies it, or it is put on hold first", id, it.Step, rule.Workflow)
+	}
+	awaits, _ := v.awaits()
+	return strings.TrimSuffix(fmt.Sprintf("%s is at %s and %s: %s", id, it.Step, awaits, it.Stay), ": "), nil
 }
 
 func (b *Book) Create(id string, c Created, by Actor) error {

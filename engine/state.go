@@ -81,6 +81,7 @@ func (r Revision) equal(o Revision) bool {
 type Applied struct {
 	Current string
 	Sets    map[string]*Set
+	Brought map[string]Brought
 }
 
 func (a Applied) set(version string) *Set {
@@ -248,7 +249,35 @@ type Back struct {
 type appliedEvent struct {
 	Version string
 	Set     *Set
-	Head    Commit `json:",omitzero"`
+	Head    Commit  `json:",omitzero"`
+	Brought Brought `json:",omitzero"`
+}
+
+const (
+	AsFirst  = "first"
+	AsRepair = "repair"
+)
+
+const NoneApplies = "no workflow is named that applies commits of the factory"
+
+type Brought struct {
+	Item     string `json:",omitempty"`
+	Revision string `json:",omitempty"`
+	As       string `json:",omitempty"`
+	Reason   string `json:",omitempty"`
+	Cannot   string `json:",omitempty"`
+}
+
+func (b Brought) String() string {
+	switch {
+	case b.As == AsFirst:
+		return "brought by no story, but in person as the first: " + b.Reason
+	case b.As == AsRepair:
+		return fmt.Sprintf("brought by no story, but in person as a repair: %s (%s)", b.Reason, b.Cannot)
+	case b.Item != "":
+		return "brought by " + b.Item
+	}
+	return "brought by no story"
 }
 
 type Created struct {
@@ -333,7 +362,7 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}}, acts: map[string]made{}, placed: map[string]*Item{}}
+	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}}, acts: map[string]made{}, placed: map[string]*Item{}}
 }
 
 func (f *folder) follow(e ledger.Event) error {
@@ -390,6 +419,7 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v appliedEvent) {
 			f.applied.Current = v.Version
 			f.applied.add(v.Version, v.Set, v.Head)
+			f.applied.Brought[v.Version] = v.Brought
 		})
 	case OpCreated:
 		return with(e, func(v Created) { f.created(e, at, v) })

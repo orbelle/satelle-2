@@ -645,6 +645,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
+		if f.applies(a) {
+			return "what applies commits of the factory runs on the prime", false
+		}
 		if a.Look != nil {
 			return "a waiting story is looked at on the prime", false
 		}
@@ -719,6 +722,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return o.Full, true
 	}
 	return why, full
+}
+
+func (f *Factory) applies(a engine.Action) bool {
+	rule, _, _ := f.rule()
+	return rule != nil && a.Workflow == rule.Workflow && a.Command != "" && a.Gate == ""
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {

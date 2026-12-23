@@ -279,8 +279,8 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	return r, nil
 }
 
-func (p place) within(ctx context.Context, older, newer string) bool {
-	_, err := p.git(ctx, "merge-base", "--is-ancestor", older, newer)
+func (t tree) within(ctx context.Context, older, newer string) bool {
+	_, err := t.git(ctx, "merge-base", "--is-ancestor", older, newer)
 	return err == nil
 }
 
@@ -291,14 +291,14 @@ func (p place) files(ctx context.Context) (string, error) {
 	return p.line(ctx, "write-tree")
 }
 
-func (p place) diff(ctx context.Context, base, head string) (string, error) {
-	return p.git(ctx, "diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
+func (t tree) diff(ctx context.Context, base, head string, paths ...string) (string, error) {
+	return t.git(ctx, append([]string{"diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--"}, paths...)...)
 }
 
 var movesWithTheBase = regexp.MustCompile(`(?m)^(index [0-9a-f]+\.\.[0-9a-f]+|@@ -[0-9,]+ \+[0-9,]+ @@.*)`)
 
-func (p place) change(ctx context.Context, base, head string) (string, error) {
-	diff, err := p.diff(ctx, base, head)
+func (t tree) change(ctx context.Context, base, head string, paths ...string) (string, error) {
+	diff, err := t.diff(ctx, base, head, paths...)
 	if err != nil || diff == "" {
 		return "", err
 	}

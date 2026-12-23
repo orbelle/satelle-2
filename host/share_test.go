@@ -1172,3 +1172,25 @@ func TestAC3ARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	a.until("the first ends", func() bool { return a.ended("sto_1") })
 }
+
+func TestAC2WhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
+	t.Parallel()
+	w := newRuled(t)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "factory"}, ann))
+	has, err := json.Marshal(offer{Items: 2, Has: []string{repositoryOf("factory"), remoteOf("factory")}})
+	must(t, err)
+	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: has}
+	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}, that})
+	const want = "what applies commits of the factory runs on the prime"
+	step := engine.Action{Item: "sto_1", Workflow: "small", Step: "first", Command: "small"}
+	gate, other := step, step
+	gate.Gate, other.Workflow = "seen", "another"
+	for _, c := range []struct {
+		a    engine.Action
+		kept bool
+	}{{step, true}, {gate, false}, {other, false}} {
+		if why, _ := w.unfit(t.Context(), that, c.a, "factory", nil); (why == want) != c.kept {
+			t.Errorf("AC2: %+v on another host: %q", c.a, why)
+		}
+	}
+}

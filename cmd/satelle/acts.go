@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -105,12 +106,41 @@ func (c call) check(dir string) error {
 	return nil
 }
 
+func exception(args []string) (x host.Exception, err error) {
+	if len(args) == 0 {
+		return x, nil
+	}
+	if x.Story, args, err = option(args, "--story"); err != nil {
+		return x, err
+	}
+	if len(args) < 2 {
+		return x, errUsage
+	}
+	x.Reason = strings.Join(args[1:], " ")
+	switch {
+	case args[0] == "--first" && x.Story == "":
+		x.As = engine.AsFirst
+	case args[0] == "--repair":
+		x.As = engine.AsRepair
+	default:
+		return x, errUsage
+	}
+	return x, nil
+}
+
 func (c call) apply(f *host.Factory) error {
+	x, err := exception(c.args)
+	if err != nil {
+		return err
+	}
 	by, err := c.change(f, "apply")
 	if err != nil {
 		return err
 	}
-	a, err := f.Apply(c.ctx, by.Actor)
+	if x.As != "" && (!isTerminal(os.Stdin) || !isTerminal(os.Stdout)) {
+		return fmt.Errorf("apply --%s is refused: it is for a person at a terminal, and this is none", x.As)
+	}
+	a, err := f.Apply(c.ctx, by, x)
 	for _, note := range a.Notes {
 		c.say("note: %s", note)
 	}

@@ -34,6 +34,7 @@ type Config struct {
 	People       map[string][]string
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
+	Apply        *engine.Applies
 }
 
 type Machine struct {
