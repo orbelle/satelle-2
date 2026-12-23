@@ -234,15 +234,15 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
 	s.Runs = []host.Line{
-		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nuc (host 1)"},
-		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)"},
+		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nuc (host 1)", Gate: "tests", Who: "tests@nuc"},
+		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)", Gate: "review", Who: "reviewer@mac"},
 	}
 	var out bytes.Buffer
 	call{out: &out}.print(s)
 	said := out.String()
-	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
-		if want := "gate tests on nuc, gate review on mac"; !strings.Contains(text, want) {
-			t.Errorf("%s does not say %q:\n%s", name, want, text)
+	for text, want := range map[string]string{said: "tests@nuc, reviewer@mac  gate tests, gate review", strings.Join(frame(s, nil, 200, 24), "\n"): "gate tests on nuc, gate review on mac"} {
+		if !strings.Contains(text, want) {
+			t.Errorf("it does not say %q:\n%s", want, text)
 		}
 	}
 	for _, want := range []string{`\nmachines\n +nuc +prime .*does sto_a validate +this machine`, `mac .*does sto_a validate`, `pi .*does nothing now`} {
@@ -254,10 +254,8 @@ func TestStatusAndTheScreenSayWhichHostDoesWhatAC7(t *testing.T) {
 	out.Reset()
 	call{out: &out}.print(s)
 	said = out.String()
-	for name, text := range map[string]string{"status": said, "the screen": strings.Join(frame(s, nil, 200, 24), "\n")} {
-		if want := "gate tests on nuc (machine 1), gate review on mac"; !strings.Contains(text, want) {
-			t.Errorf("AC1: %s does not say %q:\n%s", name, want, text)
-		}
+	if text, want := strings.Join(frame(s, nil, 200, 24), "\n"), "gate tests on nuc (machine 1), gate review on mac"; !strings.Contains(text, want) {
+		t.Errorf("AC1: the screen does not say %q:\n%s", want, text)
 	}
 	for _, want := range []string{`nuc \(machine 1\) +prime .*does sto_a validate`, `mac +stands by .*does sto_a validate`, `nuc \(machine 3\) +stands by .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
@@ -299,11 +297,11 @@ func TestAC4ProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	t.Parallel()
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
-	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)", Who: "coder@mac"}}
 	s.Remotes = &host.Remotes{Runs: []engine.RemoteRun{{ID: "rem_1", Name: "far", Host: "host 2", Started: *ago(time.Hour), Joined: *ago(time.Hour)}}}
 	var people, programs bytes.Buffer
 	call{out: &people}.print(s)
-	for _, want := range []string{"work on mac ", "  on mac, does nothing now"} {
+	for _, want := range []string{"  code  coder@mac    for ", "  on mac, does nothing now"} {
 		if !strings.Contains(people.String(), want) {
 			t.Errorf("people do not read %q:\n%s", want, people.String())
 		}
@@ -546,5 +544,44 @@ func TestAC3AScreenThatCannotReadTheFactoryStillNamesTheVersionThatServes(t *tes
 	}
 	if s, err := look(t.Context(), root, t.TempDir()); err == nil || s.Serves != "" {
 		t.Errorf("when nothing serves, the status names %q, with the fault %v", s.Serves, err)
+	}
+}
+
+func TestAC2StatusHasAColumnForWhoAndWhere(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Runs = []host.Line{
+		{Item: "sto_a", Title: "One", Step: "validate", What: "gate review", Gate: "review", Who: "reviewer@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
+		{Item: "sto_b", Title: "Two", Step: "code", What: "the work of the step", Who: "coder@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
+		{Item: "sto_a", Title: "One", Step: "validate", What: "gate unit", Gate: "unit", Who: "unit@mac", Since: ago(time.Hour), Host: "mac (host 2)"},
+		{Item: "sto_c", Title: "Six", Step: "code", What: "gate unit", Gate: "unit", Who: "unit@mac", Since: ago(time.Minute), Host: "mac (host 2)"},
+		{Item: "sto_c", Title: "Six", Step: "code", What: "the work of the step", Who: "coder@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
+	}
+	var out bytes.Buffer
+	call{out: &out}.print(s)
+	want := `(?m)^runs\n  sto_a  One  validate  reviewer@nuc, unit@mac  gate review, gate unit  for 1h0m\d+s\n  sto_b  Two  code      coder@nuc {32,}for 1m\d+s\n  sto_c  Six  code      unit@mac, coder@nuc {5}gate unit {15}for 1m\d+s$`
+	if said := out.String(); !regexp.MustCompile(want).MatchString(said) || strings.Contains(said, "the work of the step") {
+		t.Errorf("AC2: status is\n%s", said)
+	}
+}
+
+func TestAC6TheListOfMachinesHasBothNames(t *testing.T) {
+	t.Parallel()
+	s := busy(0)
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "omarchy-ann-home", Prime: true, This: true}, {ID: 2, Machine: "omarchy-ann-agents"}, {ID: 3, Machine: "pi"}}
+	s.Joined.Shorts = map[int64]string{1: "home", 2: "agents", 3: "pi"}
+	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "the work of the step", Who: "coder@agents", Since: ago(time.Minute), Host: "omarchy-ann-agents (host 2)"}}
+	var people, programs bytes.Buffer
+	call{out: &people}.print(s)
+	if want := `\nmachines\n  omarchy-ann-home    home    prime .*\n  omarchy-ann-agents  agents  stands by .*\n  pi {26}stands by `; !regexp.MustCompile(want).MatchString(people.String()) {
+		t.Errorf("AC6: the machines are\n%s", people.String())
+	}
+	if err := (call{out: &programs}).encode(s); err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`"Who": "coder@agents"`, `"Host": "omarchy-ann-agents (host 2)"`, `"What": "the work of the step"`, `"2": "agents"`, `"machine": "omarchy-ann-agents"`} {
+		if !strings.Contains(programs.String(), want) {
+			t.Errorf("AC6: programs do not read %s:\n%s", want, programs.String())
+		}
 	}
 }

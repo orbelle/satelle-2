@@ -608,6 +608,7 @@ type offer struct {
 	Refused []refusedAct `json:"refused,omitempty"`
 
 	Remote string `json:"remote,omitempty"`
+	Short  string `json:"short,omitempty"`
 }
 
 type obstacle struct {

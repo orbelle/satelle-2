@@ -15,6 +15,7 @@ import (
 	"sync"
 	"sync/atomic"
 	"time"
+	"unicode"
 
 	"github.com/pelletier/go-toml/v2"
 
@@ -39,6 +40,7 @@ type Config struct {
 	Remotes      map[string]engine.Remote
 	Apply        *engine.Applies
 	Permits      map[string]string
+	Machines     map[string]string
 
 	source string `toml:"-"`
 }
@@ -346,6 +348,17 @@ func configIn(dir string) (Config, error) {
 	}
 	if err := wrongPermits(c.Permits); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
+	}
+	given := map[string]string{}
+	for _, name := range slices.Sorted(maps.Keys(c.Machines)) {
+		short := c.Machines[name]
+		if short == "" || strings.ContainsFunc(short, func(r rune) bool { return r == '@' || unicode.IsSpace(r) }) {
+			return c, fmt.Errorf("%s: machines.%s is %q: a short name is one word without @", configFile, name, short)
+		}
+		if other, twice := given[short]; twice {
+			return c, fmt.Errorf("%s: machines.%s and machines.%s have the same short name %q", configFile, other, name, short)
+		}
+		given[short] = name
 	}
 	return c, nil
 }

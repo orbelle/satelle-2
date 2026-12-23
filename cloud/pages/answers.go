@@ -107,6 +107,7 @@ type LineAnswer struct {
 	Why    string    `json:"why,omitempty"`
 	Since  time.Time `json:"since,omitzero"`
 	Worker string    `json:"worker,omitempty"`
+	Who    string    `json:"who,omitempty"`
 	More   more      `json:"more,omitempty"`
 }
 
@@ -217,6 +218,7 @@ type MachinesAnswer struct {
 type MachineAnswer struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`
+	Short      string    `json:"short,omitempty"`
 	Role       string    `json:"role"`
 	SignedIn   string    `json:"signed_in_as"`
 	Program    string    `json:"program"`
@@ -396,6 +398,9 @@ func (k *kept) lineOf(l line) LineAnswer {
 	a.Step = a.More.cut(l.Step, sizeName, facets[0].name())
 	a.What = a.More.part(l.Says(), sizeBrief, "now")
 	a.Worker = a.More.part(l.Worker, sizeName, "now")
+	if l.Who != "" {
+		a.Who = a.More.part(l.on(k.hosts), sizeName, "now")
+	}
 	a.Why = a.More.cut(l.Why, sizeBrief, fmt.Sprintf("ask %d", l.Ask))
 	return a
 }
@@ -443,7 +448,7 @@ func queueOf(l line) QueueAnswer {
 }
 
 func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above int) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied:      k.status.Applied,
 			Intake:       k.status.Intake,
@@ -496,8 +501,8 @@ func (k *kept) nowOf(id string) string {
 	var said []string
 	for _, l := range k.now[id] {
 		text := strings.TrimSuffix(l.Says()+": "+l.Why, ": ")
-		if l.Worker != "" {
-			text += " (on " + cloud.Called(l.Worker, k.hosts) + ")"
+		if l.Who != "" {
+			text += " (" + l.on(k.hosts) + ", on " + cloud.Called(l.Worker, k.hosts) + ")"
 		}
 		said = append(said, text)
 	}
@@ -702,7 +707,11 @@ func (m machine) whole() string {
 	if m.ID == 0 {
 		return lines(m.Called, m.role(), m.remote())
 	}
-	said := []string{m.Called, m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load(), m.remote()}
+	short := ""
+	if m.Short != m.Called {
+		short = "short name " + m.Short
+	}
+	said := []string{m.Called, short, m.role(), m.signedInAs(), m.Program.Program, m.fault(), m.load(), m.remote()}
 	for _, run := range m.Runs {
 		said = append(said, "works on "+run.Item)
 	}
@@ -738,6 +747,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents int) 
 					return a
 				}
 				a.Machine = a.More.part(m.Machine, sizeName, of)
+				a.Short = a.More.part(m.Short, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
 				a.Program = a.More.part(m.Program.Program, sizeName, of)
 				a.Fault = a.More.part(m.fault(), sizeReason, of)

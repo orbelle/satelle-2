@@ -90,7 +90,7 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 func mark(seen Seen, all bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
-		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}

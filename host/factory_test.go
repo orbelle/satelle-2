@@ -1,6 +1,7 @@
 package host
 
 import (
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -606,5 +607,47 @@ func TestAPermitIsOnePlainSentence(t *testing.T) {
 	}
 	if c, err := config(t, machine+"one = \"Reading the café's service is allowed.\"\n"); err != nil || c.Permits["one"] != "Reading the café's service is allowed." {
 		t.Errorf("%+v %v", c.Permits, err)
+	}
+}
+
+func TestAC4AMachineIsGivenAShortName(t *testing.T) {
+	w := newTrial(t)
+	name, err := os.Hostname()
+	must(t, err)
+	said := func() string { return cloud.Host{Offer: w.offer(t.Context())}.Given() }
+	w.apply()
+	if got := said(); got != "" {
+		t.Errorf("AC4: without a short name the machine says %q", got)
+	}
+	w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\nelsewhere = \"far\"\n[machine]\n", name))
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Names")
+	w.apply()
+	if c, err := w.Config(t.Context()); err != nil || c.Machines[name] != "desk" || c.Machines["elsewhere"] != "far" {
+		t.Errorf("AC4: the names are %v: %v", c.Machines, err)
+	}
+	if got := said(); got != "desk" {
+		t.Errorf("AC4: a machine that offers nothing else says %q", got)
+	}
+	w.role.know([]cloud.Host{{ID: 1, Machine: name}, {ID: 2, Machine: "elsewhere", This: true}})
+	if got := said(); got != "far" {
+		t.Errorf("AC4: the machine that the hub calls elsewhere says %q", got)
+	}
+	w.role.know([]cloud.Host{{ID: 2, Machine: "another", This: true}})
+	if got := said(); got != "" {
+		t.Errorf("AC4: a machine that is given no name says %q", got)
+	}
+}
+
+func TestAC5CheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
+	for text, want := range map[string]string{
+		"b = \"home\"\na = \"home\"": `satelle.toml: machines.a and machines.b have the same short name "home"`,
+		`a = ""`:                     "machines.a is \"\"",
+		`a = "x@y"`:                  "machines.a is \"x@y\"",
+		`a = "my box"`:               "machines.a is \"my box\"",
+	} {
+		w := newTrial(t)
+		w.edit(configFile, "[machine]\n", "[machines]\n"+text+"\n[machine]\n")
+		_, err := Check(w.Root)
+		holds(t, err, want)
 	}
 }

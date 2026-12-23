@@ -83,10 +83,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	prime.Prime = true
 	agent.State = cloud.Failing
 	fails.Agents = []cloud.Agent{agent}
+	named := attic
+	named.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"short":"far"`)
 	limited := nuc
 	agent.State, agent.Until = cloud.AtLimit, now.Add(time.Hour)
 	limited.Agents = []cloud.Agent{agent}
-	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}} {
+	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}} {
 		w.source.beat(hosts...)
 		if w.mark("") == narrow {
 			t.Errorf("AC3: %s does not change the mark", name)

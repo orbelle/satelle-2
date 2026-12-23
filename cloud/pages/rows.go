@@ -171,6 +171,7 @@ func (p page) Held(lines []line) table {
 type machine struct {
 	cloud.Host
 	Called  string
+	Short   string
 	Program cloud.Compared
 	Runs    []line
 	Remote  *engine.RemoteRun
@@ -182,7 +183,7 @@ type agent struct {
 }
 
 func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machine) {
-	shown := map[string]bool{}
+	shown, shorts := map[string]bool{}, cloud.Shorts(hosts)
 	for _, h := range hosts {
 		r := state.Remotes[h.Remote()]
 		if r != nil && !r.Ended.IsZero() {
@@ -191,7 +192,7 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 		if r != nil {
 			shown[r.ID] = true
 		}
-		m := machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Program: h.Compared(hosts), Remote: r}
+		m := machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Program: h.Compared(hosts), Remote: r}
 		for _, run := range runs {
 			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
 				m.Runs = append(m.Runs, run)
@@ -201,7 +202,7 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 	}
 	for _, r := range state.OpenRemotes() {
 		if !shown[r.ID] {
-			all = append(all, machine{Called: r.ID, Remote: r})
+			all = append(all, machine{Called: r.ID, Short: r.ID, Remote: r})
 		}
 	}
 	return all
@@ -229,16 +230,21 @@ func (p page) Machines() table {
 	prime, _ := cloud.PrimeOf(p.Hosts)
 	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(h.key(), h.Called)
+		var notes []string
+		if h.Short != h.Called {
+			notes = append(notes, h.Short)
+		}
 		if runs, of := h.Host.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
-			r.Cells[0].Note = strings.TrimPrefix(runs.Version, "v")
+			notes = append(notes, strings.TrimPrefix(runs.Version, "v"))
 		}
 		if on := h.Remote; on != nil {
 			about := fmt.Sprintf("remote %s %s, runs for %s", on.Name, on.ID, on.Ran(p.now))
 			if h.ID == 0 {
 				about = fmt.Sprintf("remote %s, runs for %s", on.Name, on.Ran(p.now))
 			}
-			r.Cells[0].Note = strings.TrimPrefix(r.Cells[0].Note+", "+about, ", ")
+			notes = append(notes, about)
 		}
+		r.Cells[0].Note = strings.Join(notes, ", ")
 		role, now, places := badge("", "worker"), badge(toneOff, "idle"), none
 		if h.Prime {
 			role = badge(toneGood, "prime")

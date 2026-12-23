@@ -200,3 +200,51 @@ func TestAC4TheMeansAreThePageAnAIClientOrTheTerminal(t *testing.T) {
 		}
 	}
 }
+
+func calls(machine, given string) (h cloud.Host) {
+	h.Machine = machine
+	if given != "" {
+		h.Offer, _ = json.Marshal(map[string]string{"short": given})
+	}
+	return h
+}
+
+func short(t *testing.T, hosts []cloud.Host, want ...string) {
+	t.Helper()
+	for i := range hosts {
+		hosts[i].ID = int64(i + 1)
+	}
+	shorts, seen := cloud.Shorts(hosts), map[string]bool{}
+	for i, h := range hosts {
+		got := shorts[h.ID]
+		if got != want[i] || h.Machine != "" && cloud.Short(h.Name(), hosts) != got || cloud.Short(h.Worker(), hosts) != got {
+			t.Errorf("machine %d, %q, has the short name %q, and not %q", h.ID, h.Machine, got, want[i])
+		}
+		if seen[got] {
+			t.Errorf("AC5: two machines are called %q", got)
+		}
+		seen[got] = true
+	}
+}
+
+func TestAC4AShortNameLeavesOutWhatAllShare(t *testing.T) {
+	t.Parallel()
+	home, agents := calls("omarchy-bobmcallan-home", ""), calls("omarchy-bobmcallan-agents", "")
+	short(t, []cloud.Host{home, agents}, "home", "agents")
+	short(t, []cloud.Host{home}, "home")
+	short(t, []cloud.Host{calls("nuc", "")}, "nuc")
+	short(t, []cloud.Host{calls("a", ""), calls("a-b", "")}, "a", "a-b")
+	short(t, []cloud.Host{home, calls("omarchy-bobmcallan-agents", "far")}, "home", "far")
+	short(t, []cloud.Host{home, agents, {}}, "home", "agents", "machine 3")
+	if got := cloud.Short("desk", []cloud.Host{home}); got != "desk" {
+		t.Errorf("AC4: a machine that is not listed is called %q", got)
+	}
+}
+
+func TestAC5TwoMachinesNeverShareAShortName(t *testing.T) {
+	t.Parallel()
+	short(t, []cloud.Host{calls("a-one", "x"), calls("a-two", "x"), calls("a-three", "")}, "a-one", "a-two", "three")
+	short(t, []cloud.Host{calls("a-one", "two"), calls("a-two", "")}, "a-one", "a-two")
+	short(t, []cloud.Host{calls("one", "x"), calls("two", "x"), calls("three", "one")}, "one", "two", "three")
+	short(t, []cloud.Host{calls("a-nuc", ""), calls("a-nuc", ""), calls("a-mac", "")}, "a-nuc (machine 1)", "a-nuc (machine 2)", "mac")
+}

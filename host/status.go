@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"strings"
 	"time"
@@ -76,7 +77,9 @@ type Line struct {
 	Title  string `json:",omitempty"`
 	Queue  string `json:",omitempty"`
 	Step   string `json:",omitempty"`
+	Gate   string `json:",omitempty"`
 	What   string
+	Who    string     `json:",omitempty"`
 	Do     string     `json:",omitempty"`
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
@@ -259,6 +262,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if err := f.ofOutage(&s, titles); err != nil {
 		return Status{}, err
 	}
+	hosts, here := f.machines(c, joined)
+	if joined != nil {
+		joined.Shorts = cloud.Shorts(hosts)
+		delete(joined.Shorts, 0)
+	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
 			id, away := f.away(l.Worker)
@@ -267,6 +275,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 			if id != 0 && l.Worker != "" {
 				lines[i].Host = f.role.name(id)
+			}
+			if l.Who != "" {
+				at := here
+				if lines[i].Host != "" {
+					at = cloud.Short(lines[i].Host, hosts)
+				}
+				lines[i].Who += "@" + at
 			}
 		}
 	}
@@ -281,6 +296,22 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here string) {
+	if joined != nil {
+		hosts = joined.Hosts
+	}
+	if id := f.role.this(); id != 0 {
+		return hosts, cloud.Shorts(hosts)[id]
+	}
+	name, _ := os.Hostname()
+	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
+		return hosts, name
+	}
+	said, _ := json.Marshal(offer{Short: c.Machines[name]})
+	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
+	return hosts, cloud.Shorts(hosts)[0]
 }
 
 func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
@@ -370,7 +401,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 	if open.Gate != "" {
 		what = "gate " + open.Gate
 	}
-	line := Line{Item: it.ID, Step: it.Step, What: what, Since: &open.Started, Worker: open.Worker}
+	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: what, Since: &open.Started, Worker: open.Worker}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
 		answer := open.Gate
@@ -386,6 +417,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 		s.Waits = append(s.Waits, line)
 		return
 	}
+	line.Who = open.Who()
 	s.Runs = append(s.Runs, line)
 }
 

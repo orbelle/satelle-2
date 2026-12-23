@@ -705,13 +705,13 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.must(w.book.Do(w.next(id), engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place}, "host 7"))
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
-		if body := w.page(page); !strings.Contains(body, "<small>on attic</small>") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+		if body := w.page(page); !strings.Contains(body, `<span title="attic">worthy@attic</span> gate worthy`) || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
 			t.Errorf("AC1: the page of %s says\n%s", id, body)
 		}
 		w.source.hosts = both
-		w.shows(page, "on attic (machine 7)", "Machine attic (machine 7) Hash")
+		w.shows(page, "worthy@attic (machine 7) gate worthy", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
-		w.shows(page, "on machine 7", "Machine "+c.gone+" Hash")
+		w.shows(page, "worthy@machine 7 gate worthy", "Machine "+c.gone+" Hash")
 	}
 }
 
@@ -778,4 +778,42 @@ func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_1", "Factory on commit aaaaaaaaaaaa")
 	w.shows("/f/fac_1/stories/sto_2", "Factory trial of bbbbbbbbbbbb by ann")
 	w.hides("/f/fac_1/stories/sto_3", "on commit")
+}
+
+func atWork(body string) string {
+	_, body, _ = strings.Cut(body, "<h2>Now</h2>")
+	body, _, _ = strings.Cut(body, "</section>")
+	return words(body)
+}
+
+func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		together(set)
+		set.Workflows["essay"].Steps["inking"].Gates[0] = []string{"critic", "rhyme"}
+	})
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "ann-nuc"}, {ID: 7, Machine: "ann-attic"}}
+	w.create("sto_1", engine.Created{Title: "One"})
+	w.toInking("sto_1")
+	a := w.next("sto_1")
+	w.must(w.book.Do(a, machine, "host 4"))
+	path := "/f/fac_1/stories/sto_1"
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "scribe@nuc , since") {
+		t.Errorf("AC3: the page of a story that is worked on says %q", said)
+	}
+	w.finish(a, engine.Passed, "", machine)
+	for _, place := range []string{"host 4", "host 7"} {
+		w.must(w.book.Do(w.next("sto_1"), machine, place))
+	}
+	said := atWork(w.page(path))
+	for _, want := range []string{"grumbler@nuc gate critic, since", "rhyme@attic gate rhyme, since"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
+		}
+	}
+	w.create("sto_2", engine.Created{Title: "Two"})
+	if said := atWork(w.page("/f/fac_1/stories/sto_2")); said == "" || strings.Contains(said, "@") {
+		t.Errorf("AC3: the page of a story that waits says %q", said)
+	}
 }

@@ -489,7 +489,7 @@ func TestAC1ACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return !slices.Contains(o.Has, secretOf("ONE")) })
 	})
 	a.raise("sto_1")
-	a.until("the check runs", func() bool { return exists(filepath.Join(fl.stage, "replies")) })
+	a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
 	if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, a.Root) {
 		t.Fatalf("the check runs in %s", at)
 	}
@@ -513,7 +513,7 @@ func TestAC5ACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
 	fl, a, b := s.asking()
 	b.keeps("a-value-of-one-4712")
 	a.raise("sto_1")
-	a.until("the check runs", func() bool { return exists(filepath.Join(fl.stage, "replies")) })
+	a.until("the check runs", func() bool { at, _ := os.ReadFile(filepath.Join(fl.stage, "replies")); return len(at) > 0 })
 	if at := read(t, fl.stage, "replies"); !strings.HasPrefix(at, b.Root) {
 		t.Fatalf("the check runs in %s", at)
 	}

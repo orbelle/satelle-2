@@ -161,7 +161,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
 	six, _ := told[pages.StoryAnswer](w)(p.Story(ctx, "fac_1", "sto_6", 1, 1, 1))
-	same("where the story is worked on", []string{six.Now}, "gate worthy (on attic)")
+	same("where the story is worked on", []string{six.Now}, "gate worthy (worthy@attic, on attic)")
 	event, _ := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_6", fmt.Sprintf("event %d", six.Ledger.Items[0].Event), 0))
 	if first, _, _ := strings.Cut(event.Text, "\n"); !strings.HasSuffix(first, " on attic") {
 		t.Errorf("AC1: the text of an event: %q", first)
@@ -452,5 +452,26 @@ func TestAC7AnAnswerReadsNoMoreThanWhatIsNew(t *testing.T) {
 	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
 	if w.source.read != 1 || s.Category != "prose" || s.Moved.After(time.Now()) {
 		t.Errorf("AC7: after one event the answer read %d", w.source.read)
+	}
+}
+
+func TestAC6TheAnswersAddTheShortName(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
+	p, ctx := w.answers(), t.Context()
+	o, _ := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+	i := slices.IndexFunc(o.Runs.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_6" })
+	if i < 0 || o.Runs.Items[i].Who != "worthy@nuc" || o.Runs.Items[i].Worker != "host 4" {
+		t.Errorf("AC6: what runs is %+v", o.Runs.Items)
+	}
+	for _, l := range append(o.Waits.Items, o.Person.Items...) {
+		if l.Who != "" {
+			t.Errorf("AC6: %+v waits, and somebody works on it", l)
+		}
+	}
+	m, _ := told[pages.MachinesAnswer](w)(p.Machines(ctx, "fac_1", 1, 1))
+	if got := m.Machines.Items[0]; got.Short != "nuc" || got.Machine != "ann-nuc" {
+		t.Errorf("AC6: the machine is %+v", got)
 	}
 }

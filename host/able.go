@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -313,21 +314,36 @@ func (f *Factory) drains() (items []string) {
 
 func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
 
+func (f *Factory) given(ctx context.Context) string {
+	c, err := f.Config(ctx)
+	if err != nil {
+		return ""
+	}
+	name, _ := os.Hostname()
+	for _, h := range f.role.known() {
+		if h.This {
+			name = cmp.Or(h.Machine, name)
+		}
+	}
+	return c.Machines[name]
+}
+
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
 	refused, drains := f.refusals(), f.drains()
+	short := ""
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains) == 0 {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains) == 0 && short == "" {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote = f.remoteID
+	o.Remote, o.Short = f.remoteID, short
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
