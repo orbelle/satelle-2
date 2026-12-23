@@ -431,6 +431,8 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 	name := "The scriptorium of the northern abbey and all of its many daughter houses"
 	w.source.factories[0].Name = name
 	c, asked := w.chromium(listed)
+	c.Click("#refresh label")
+	c.Wait("!document.querySelector('#refresh input').checked")
 	const boxes = `(() => {
 		const box = s => document.querySelector(s).getBoundingClientRect(), panel = box('.account-panel'), button = box('.account'), inner = document.querySelector('.site-header-inner');
 		const main = document.querySelector('main').getBoundingClientRect(), name = document.querySelector('.factory');

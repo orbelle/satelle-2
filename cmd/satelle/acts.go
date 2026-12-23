@@ -541,7 +541,7 @@ func (c call) join(f *host.Factory) error {
 	}
 	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
 	if len(j.Hosts) > 1 {
-		c.say("the factory has %d hosts: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
+		c.say("the factory has %d machines: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
 	}
 	if len(args) != len(c.args) {
 		c.say("no service was set up: satelle service install, run in this factory, does it later")
@@ -579,7 +579,7 @@ func (c call) handBack(f *host.Factory) error {
 	if err := f.HandBack(c.ctx); err != nil {
 		return err
 	}
-	c.say("this host is prime only when no other can be, until satelle join")
+	c.say("this machine is prime only when no other can be, until satelle join")
 	return nil
 }
 

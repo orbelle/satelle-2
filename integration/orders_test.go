@@ -55,9 +55,9 @@ func TestAStepOnAMachineThatStandsByRaisesAStoryAC7(t *testing.T) {
 	first.ok("join")
 	second.ok("join")
 	prime := first.serve()
-	first.until("the first is prime", func() bool { return strings.Contains(prime.log.String(), "this host is prime") })
+	first.until("the first is prime", func() bool { return strings.Contains(prime.log.String(), "this machine is prime") })
 	other := second.serve()
-	second.until("the second stands by", func() bool { return strings.Contains(other.log.String(), "this host stands by") })
+	second.until("the second stands by", func() bool { return strings.Contains(other.log.String(), "this machine stands by") })
 
 	raise := func(title string) string {
 		file := filepath.Join(first.home, "story.toml")

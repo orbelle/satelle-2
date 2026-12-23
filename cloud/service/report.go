@@ -89,9 +89,22 @@ func (r *Report) add(name string, status int, seconds float64, database use) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	r.requests[answered{name, status}]++
-	at := r.at(name)
+	r.at(name).done(status >= http.StatusInternalServerError, seconds, database)
+}
+
+func (r *Report) Task(ctx context.Context, name string, do func(context.Context) error) error {
+	began := time.Now()
+	held := &request{}
+	err := do(context.WithValue(ctx, requestKey{}, held))
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.at(name).done(err != nil, time.Since(began).Seconds(), held.use)
+	return err
+}
+
+func (at *route) done(failed bool, seconds float64, database use) {
 	at.took(seconds)
-	if status >= http.StatusInternalServerError {
+	if failed {
 		at.errors++
 	}
 	at.database.add(database)

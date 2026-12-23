@@ -17,7 +17,14 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-var web = &http.Client{Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+var web = &http.Client{Transport: transport(), Timeout: time.Minute, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
+
+func transport() *http.Transport {
+	t := http.DefaultTransport.(*http.Transport).Clone()
+	t.HTTP2 = &http.HTTP2Config{SendPingTimeout: 15 * time.Second, PingTimeout: 15 * time.Second}
+	t.IdleConnTimeout = 30 * time.Second
+	return t
+}
 
 func Status(err error) int {
 	var f cloud.Fault

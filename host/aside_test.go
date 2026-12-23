@@ -206,7 +206,7 @@ func TestAC3WhatCannotBeTakenIsInStatusUntilAPersonHasSeenIt(t *testing.T) {
 	got, waits := named(next.Factory)
 	want := map[string]string{"sto_other": "it is for revision r1, and sto_other is at r2", "sto_ended": "it was finished there before", "sto_new": "what ann did (created)", "sto_answered": "what ann did (finished)"}
 	for _, l := range got {
-		if why := want[l.Item]; why == "" || !strings.Contains(l.What, why) || !strings.Contains(l.What, "nuc (host 1)") || l.Step == "" {
+		if why := want[l.Item]; why == "" || !strings.Contains(l.What, why) || !strings.Contains(l.What, "on nuc") || strings.Contains(l.What, "host") || l.Step == "" {
 			t.Errorf("AC3: status names %+v", l)
 		}
 	}

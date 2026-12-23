@@ -44,6 +44,9 @@ var repositoryChecks = []string{
 	"TestAC5DocsNameSatelleServer",
 	"TestTheDocumentsNameTwoServicesAC10",
 	"TestAC3NoMarkdownLinkPointsAtAMissingFile",
+	"TestAC3SpecNamesMachineAndFallbackOnce",
+	"TestAC5NoTextForPeopleUsesAnOldWord",
+	"TestAC5TheCheckFindsAnOldWordAndSparesWhatProgramsRead",
 	"TestAC1MakeCheckRunsNoRaceDetectorAndFinishesWithinFifteenMinutes",
 }
 

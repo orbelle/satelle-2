@@ -185,6 +185,7 @@ type Layout struct {
 	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
 	Factory Link
+	Again   string
 	Account *Account
 
 	Description string

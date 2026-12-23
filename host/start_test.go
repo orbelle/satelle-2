@@ -98,9 +98,9 @@ func TestAC2AStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)
 	}
 	b.serve()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	a.raise("sto_1")
 	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
 }
@@ -114,7 +114,7 @@ func TestAC4NothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	m := s.lone(map[string]string{agentsFile: strings.Replace(coder, "model = \"coder\"", "model = \"slow-to-answer\"", 1)}, begun{})
 	m.remote("")
 	m.serve()
-	m.says("this host is prime under number")
+	m.says("this machine is prime under number")
 	m.raise("sto_1")
 	m.waits("sto_1", "its first checks have not ended")
 	var o offer

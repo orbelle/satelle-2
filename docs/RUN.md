@@ -281,7 +281,7 @@ docker rm --volumes "$SATELLE_REMOTE"
   for example by running a command in it, and `every` must be shorter than the
   time after which it is paused. Try this with a step that is quiet for longer
   than that before you rely on it.
-- While no host is prime nobody stops a remote. Where the provider can end a
+- While no machine is prime nobody stops a remote. Where the provider can end a
   machine by itself, let `start` tell it to after `SATELLE_REMOTE_LIFE` seconds.
 
 ## Make another machine a worker
@@ -306,6 +306,42 @@ satelle worker nuc --trust    # also lets an agent program there trust the folde
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger.
   The command is printed: `sudo loginctl enable-linger NAME`.
+
+## Permit what the auto mode refuses
+
+The auto mode of Claude Code refuses some work outside of a repository that a
+workflow needs. A factory names such work in `satelle.toml`, one plain sentence
+each:
+
+```toml
+[permits]
+weather = "Reading the live weather service of Example with the read-only sign-in of the owner is allowed."
+```
+
+Once that is applied, a person runs this in the factory, at a terminal:
+
+```sh
+satelle claude install automode
+```
+
+- It shows each entry that it would add, change or take away in `autoMode.allow`
+  of `~/.claude/settings.json`, and writes only after a `yes`. An agent cannot
+  run it.
+- What it writes counts in each auto mode session that reads these settings, also
+  outside of the factory. The sessions that Satelle starts do not read them.
+- It changes only what it wrote for this factory. A list that is empty gets
+  `"$defaults"` first, which keeps the built-in rules.
+- The file as it was is beside it, as `settings.json.before-TIME`. Which entries
+  are whose is recorded in `~/.config/satelle/automode/claude.json`, or below
+  `XDG_CONFIG_HOME`.
+- `satelle doctor` says when the settings differ from what the factory asks for.
+  Run the command again then. To take the entries away, drop the sentences,
+  apply, and run it again.
+- Settings that cannot be read are left as they are: mend the file by hand, or
+  copy a `settings.json.before-TIME` over it. A record that cannot be read is
+  moved aside, and the entries that are there then count as yours.
+- A factory that was moved to another folder no longer knows its entries. Remove
+  the old ones by hand.
 
 ## When the server does not answer
 
@@ -392,7 +428,7 @@ often it is told how long to wait.
 
 ## Install a release
 
-A host joins a factory without a source checkout or a Go toolchain. On Linux
+A machine joins a factory without a source checkout or a Go toolchain. On Linux
 or macOS (amd64 or arm64) with curl or wget:
 
 ```bash
@@ -539,11 +575,11 @@ token or a machine is skipped, and `live.sh` then fails. A run that failed can b
 
 ## Where the full suite runs
 
-GitHub runs no tests. Tests run in the factory's stations, on its hosts:
+GitHub runs no tests. Tests run in the factory's stations, on its machines:
 story stations run the fast checks of the changed packages, and the release
 train's `integration-tests` station runs the integration gate on the merged
 candidate before it lands. `make check` runs the full suite (`go vet ./...`
-and `go test -count=1 ./...` with Postgres) on a host, once and without the
+and `go test -count=1 ./...` with Postgres) on a machine, once and without the
 race detector.
 No test run uses the race detector.
 
@@ -554,7 +590,7 @@ the root of the module, which the unit gate runs for every story.
 
 A test whose pass depends on wall time, CPU time or allocation bytes
 carries the build tag `perf`, so `go test ./...` without tags (the story
-gates, `make check`) never runs it, and a busy host
+gates, `make check`) never runs it, and a busy machine
 cannot fail a story on a millisecond.
 `TestAC1NoTestBuiltWithoutThePerfTagMeasuresWallTimeCPUTimeOrAllocation`
 (`perf_tag_test.go`) fails on any test built without the tag
@@ -601,8 +637,8 @@ go test -tags perf -count=1 -v ./engine
 (`go run ./cmd/with-postgres go test -count=1 -timeout 15m ./...`).
 The train may use `make check` as is.
 
-On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
-leaves room for a busy host. The integration package is the longest: its tests
+On a 16-thread machine the suite takes 65 seconds. The 15 minute timeout
+leaves room for a busy machine. The integration package is the longest: its tests
 run in parallel (`t.Parallel()`), each with temporary directories and ports
 of its own. A test starts a hub or a server through `hosted`: the test holds
 the address until it ends, and the program takes a free port itself and says
@@ -614,7 +650,7 @@ one of those, should take its environment through the command it runs
 while another test forks can fail to run with "text file busy"), and
 should poll for a condition rather than sleep for a fixed time.
 A test waits with `testutil.Until`, which returns as soon as the condition
-holds and gives up only after `testutil.Patience`, so that a busy host fails
+holds and gives up only after `testutil.Patience`, so that a busy machine fails
 no test. A package whose tests start programs runs them under
 `testutil.Main`: what a test started ends with the run, also when the run is
 stopped or killed.

@@ -141,7 +141,7 @@ func TestAC5ThePrimeKeepsItsRoleWhileItChangesItsProgram(t *testing.T) {
 	if err := os.Link(filepath.Join(prime.bin, "satelle"), filepath.Join(other.bin, "satelle")); err != nil {
 		t.Fatal(err)
 	}
-	named := regexp.MustCompile(`this host is prime under number \d+`)
+	named := regexp.MustCompile(`this machine is prime under number \d+`)
 	prime.login(server, b)
 	prime.ok("join")
 	first := prime.serve()
@@ -149,7 +149,7 @@ func TestAC5ThePrimeKeepsItsRoleWhileItChangesItsProgram(t *testing.T) {
 	other.login(server, b)
 	other.ok("join")
 	second := other.serve()
-	other.until("the other stands by", func() bool { return strings.Contains(second.log.String(), "and this host stands by") })
+	other.until("the other stands by", func() bool { return strings.Contains(second.log.String(), "and this machine stands by") })
 	prime.story("one")
 
 	if err := os.Rename(stampedProgram(t, "2.9.9"), filepath.Join(prime.bin, "satelle")); err != nil {
@@ -163,7 +163,7 @@ func TestAC5ThePrimeKeepsItsRoleWhileItChangesItsProgram(t *testing.T) {
 		t.Errorf("AC5: serve runs another program: %+v", at)
 	}
 	prime.story("two")
-	if said := second.log.String(); named.MatchString(said) || strings.Contains(said, "no host is prime") {
+	if said := second.log.String(); named.MatchString(said) || strings.Contains(said, "no machine is prime") {
 		t.Errorf("AC5: the other host says\n%s", said)
 	}
 }
@@ -299,7 +299,7 @@ func TestAC7BothKindsOfHostChangeTheirProgramWhileAStandInAgentWorks(t *testing.
 		h.ok("join")
 		serving[name] = h.serve()
 		h.until("it has its role", func() bool {
-			return strings.Contains(serving[name].log.String(), map[string]string{"prime": "this host is prime", "other": "this host stands by"}[name])
+			return strings.Contains(serving[name].log.String(), map[string]string{"prime": "this machine is prime", "other": "this machine stands by"}[name])
 		})
 	}
 	prime.until("each host says what it has", func() bool {

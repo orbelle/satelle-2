@@ -218,6 +218,14 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 	return rows.Err()
 }
 
+func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {
+	id, err := factoryID(ctx, s.pool, account, factory)
+	if err != nil {
+		return cloud.Head{}, err
+	}
+	return headOf(ctx, s.pool, id)
+}
+
 func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cloud.Host, error) {
 	return hosts(ctx, s.pool, account, factory, 0, signedInBy)
 }

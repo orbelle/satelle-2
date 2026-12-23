@@ -108,7 +108,7 @@ func (fl *fleet) works(on *member, id string) {
 func (s *site) namesAnother(m *member) {
 	s.t.Helper()
 	cloudtest.Exec(s.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
-	m.says("this host is prime under number")
+	m.says("this machine is prime under number")
 }
 
 func TestAC1WorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testing.T) {
@@ -138,7 +138,7 @@ func TestAC1WorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testin
 		t.Errorf("AC1: something new was begun after the time of the prime: %+v", begun)
 	}
 	b.cut.Store(false)
-	b.says("no host is prime now")
+	b.says("no machine is prime now")
 	a.cut.Store(false)
 	a.until("both end", func() bool { return a.ended("sto_1") && a.ended("sto_2") })
 	for _, id := range []string{"sto_1", "sto_2"} {
@@ -183,7 +183,7 @@ func TestAC1AServeThatStartsAgainWithAnOldAttemptFollowsTheOtherPrime(t *testing
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	a.raise("sto_old")
 	due, err := a.Book.Due()
 	must(t, err)
@@ -238,9 +238,9 @@ func TestAC1OnlyTheTimeWithoutAPrimeIsTakenFromALimit(t *testing.T) {
 	b.until("an outage is known", func() bool { return !b.at().Unled.IsZero() })
 	from := b.at().Unled.Add(silence)
 	b.cut.Store(false)
-	b.says("no host is prime now")
+	b.says("no machine is prime now")
 	s.passes(70*time.Second, a)
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	b.until("the time is taken from the limits", func() bool { return len(since(b)) == 2 })
 	for _, e := range since(b) {
 		var said engine.Action
@@ -260,7 +260,7 @@ func TestAC1AStartedMachineThatIsAloneWaitsForTheServerToo(t *testing.T) {
 	m := s.lone(nil, begun{})
 	m.remote("")
 	m.serve()
-	m.says("this host is prime under number")
+	m.says("this machine is prime under number")
 	m.cutOff()
 	if m.at().Unled.IsZero() {
 		t.Error("AC1: the time in which it may start nothing counts against the limits")
@@ -285,9 +285,9 @@ func TestAC2TheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("and this host stands by")
+	b.says("and this machine stands by")
 	a.sentAll()
 	a.cutOff()
 	b.cutOff()
@@ -296,11 +296,11 @@ func TestAC2TheEventsOfAnOutageAreSentAndNotSetAside(t *testing.T) {
 	did := a.events0()
 	s.passes(time.Hour, a, b)
 	b.cut.Store(false)
-	b.says("no host is prime now")
+	b.says("no machine is prime now")
 	time.Sleep(again + every)
 	a.cut.Store(false)
 	b.until("the other machine has all of it", func() bool { return len(b.events0()) >= len(did) && b.ended("sto_1") })
-	if !slices.Equal(b.events0()[:len(did)], did) || a.asideCount() != 0 || strings.Contains(b.said.String(), "this host is prime under number") {
+	if !slices.Equal(b.events0()[:len(did)], did) || a.asideCount() != 0 || strings.Contains(b.said.String(), "this machine is prime under number") {
 		t.Errorf("AC2: %d files are set aside, and the other machine says\n%s", a.asideCount(), b.said.String())
 	}
 }
@@ -310,7 +310,7 @@ func TestAC5StatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	a.sentAll()
 	if now, err := a.Status(t.Context()); err != nil || now.Joined.Away != nil || now.Joined.Until == nil {
 		t.Fatalf("AC5: a server that answers: %+v %v", now.Joined, err)

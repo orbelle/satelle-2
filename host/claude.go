@@ -4,6 +4,9 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
 	"regexp"
 	"slices"
 	"strings"
@@ -60,6 +63,57 @@ func claudeTrusts(dir string) error {
 	})
 }
 
+func claudeSettings(data []byte) (settings, mode map[string]any, err error) {
+	settings = map[string]any{}
+	if len(bytes.TrimSpace(data)) != 0 {
+		read := json.NewDecoder(bytes.NewReader(data))
+		read.UseNumber()
+		if err := read.Decode(&settings); err != nil {
+			return nil, nil, fmt.Errorf("it is no JSON object: %w", err)
+		}
+		if settings == nil {
+			return nil, nil, errors.New("it is no JSON object")
+		}
+		if _, err := read.Token(); err != io.EOF {
+			return nil, nil, errors.New("more text follows the JSON object")
+		}
+	}
+	mode, err = table(settings, "autoMode")
+	return settings, mode, err
+}
+
+func claudeAllows(data []byte) ([]string, error) {
+	_, mode, err := claudeSettings(data)
+	if err != nil || mode["allow"] == nil {
+		return nil, err
+	}
+	all, ok := mode["allow"].([]any)
+	list := make([]string, len(all))
+	for i := range all {
+		if list[i], ok = all[i].(string); !ok {
+			break
+		}
+	}
+	if !ok {
+		return nil, errors.New("autoMode.allow is no list of sentences")
+	}
+	return list, nil
+}
+
+func claudeAllow(data []byte, list []string) ([]byte, error) {
+	settings, mode, err := claudeSettings(data)
+	if err != nil {
+		return nil, err
+	}
+	mode["allow"] = list
+	var made bytes.Buffer
+	write := json.NewEncoder(&made)
+	write.SetEscapeHTML(false)
+	write.SetIndent("", "  ")
+	err = write.Encode(settings)
+	return made.Bytes(), err
+}
+
 var claude = adapter{
 	stdin:    func(s session) string { return s.prompt },
 	markers:  []string{"CLAUDECODE", "CLAUDE_CODE_SESSION_ID", "CLAUDE_PROJECT_DIR"},
@@ -68,6 +122,12 @@ var claude = adapter{
 	install:  "curl -fsSL https://claude.ai/install.sh | bash",
 	signIn:   "claude auth login",
 	records:  claudeTrusts,
+	automode: &automode{
+		file:    ".claude/settings.json",
+		builtIn: "$defaults",
+		read:    claudeAllows,
+		write:   claudeAllow,
+	},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}
 		if len(s.writes) != 0 {
