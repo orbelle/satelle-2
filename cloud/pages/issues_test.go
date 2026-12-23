@@ -1,0 +1,243 @@
+package pages_test
+
+import (
+	"encoding/json"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func issuesOf(body string) (keys []string) {
+	return slices.DeleteFunc(entriesOf(body), func(key string) bool { return !strings.HasPrefix(key, "issue-") })
+}
+
+func (w *world) issue(when, key, tone, want string) {
+	w.t.Helper()
+	row := w.line(home, key)
+	if got := words(row); got != want {
+		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
+	}
+	if !strings.Contains(row, `<span class="dot tone-`+tone+`"`) || !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
+		w.t.Errorf("%s: %s has not the colour %s: %s", when, key, tone, row)
+	}
+}
+
+func working(id int64, name string) cloud.Host {
+	return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: time.Now(), Offer: offers("2.3.32", "0123abcd", 12, 12, "")}
+}
+
+func TestNowSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	home4, attic := working(4, "home"), working(7, "attic")
+	before := textsOf(viewsOf(w.page(home)))
+	offer := func(more string) json.RawMessage { return json.RawMessage(`{"items":2` + more + `}`) }
+	for _, c := range []struct {
+		when, kind  string
+		change      func(h *cloud.Host)
+		with, alone string
+		tone        string
+	}{
+		{"gone", "away", func(h *cloud.Host) {
+			h.Gone, h.Serves, h.Seen = true, false, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second)
+		}, "no answer nuc Takes no work, it goes on at home, attic the machine or its serve is off, or it does not reach the server for 3h 4m",
+			"no answer nuc No machine takes work the machine or its serve is off, or it does not reach the server for 3h 4m", "held"},
+		{"with no serve", "away", func(h *cloud.Host) { h.Serves = false }, "not serving nuc Takes no work, it goes on at home, attic its serve does not run —",
+			"not serving nuc No machine takes work its serve does not run —", "held"},
+		{"unable", "away", func(h *cloud.Host) { h.Offer = offer(`,"cannot":"the commit is away"`) }, "cannot work nuc Takes no work, it goes on at home, attic the commit is away —",
+			"cannot work nuc No machine takes work the commit is away —", "held"},
+		{"without a program", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"tool quill":"it is not installed"}`) },
+			"lacks something nuc Has not got tool quill, other machines have it it is not installed —", "lacks something nuc Has not got tool quill, no other machine has it it is not installed —", "held"},
+		{"without two secrets", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"secret ONE":"it is gone","secret TWO":"it is old"}`) },
+			"lacks something nuc Has not got secret ONE, secret TWO, other machines have them it is gone —", "lacks something nuc Has not got secret ONE, secret TWO, no other machine has them it is gone —", "held"},
+		{"loaded", "busy", func(h *cloud.Host) { h.Offer = offers("2.3.32", "0123abcd", 5, 12, "") },
+			"too busy nuc Takes 5 of 12 places cpu use is 93.5% and the most is 80% —", "too busy nuc Takes 5 of 12 places cpu use is 93.5% and the most is 80% —", "waiting"},
+		{"full", "busy", func(h *cloud.Host) { h.Offer = offer(`,"full":"the disk has no room"`) },
+			"too busy nuc Takes nothing new for now the disk has no room —", "too busy nuc Takes nothing new for now the disk has no room —", "waiting"},
+	} {
+		nuc := working(5, "nuc")
+		c.change(&nuc)
+		key := "issue-" + c.kind + "-5"
+		w.source.hosts = []cloud.Host{home4, nuc, attic}
+		w.issue(c.when+" beside others", key, "waiting", c.with)
+		body := w.page(home)
+		w.equal(c.when+", the issues", issuesOf(body), key)
+		if heads := headsOf(body); !slices.Equal(heads, []string{"Issues 1", "Actions 2", "Stopped 1", "Running 1"}) {
+			t.Errorf("%s: the groups of Now are %q", c.when, heads)
+		}
+		if views := textsOf(viewsOf(body)); !slices.Equal(views[:len(before)-2], before[:len(before)-2]) {
+			t.Errorf("%s: the views are %q, and not %q", c.when, views, before)
+		}
+		w.source.hosts = []cloud.Host{nuc}
+		w.issue(c.when+" alone", key, c.tone, c.alone)
+	}
+
+	lacks := working(5, "nuc")
+	lacks.Offer = offer(`,"lacks":{"secret ONE":"it is gone","tool quill":"it is not installed"}`)
+	home4.Offer = offer(`,"lacks":{"tool quill":"it is broken"}`)
+	attic.Gone = true
+	w.source.hosts = []cloud.Host{home4, lacks, attic}
+	w.equal("what stops work is first", issuesOf(w.page(home)), "issue-lacks-4", "issue-lacks-5", "issue-away-7")
+	w.issue("without a thing that nobody has", "issue-lacks-5", "held", "lacks something nuc Has not got secret ONE, tool quill, no other machine has tool quill it is gone —")
+
+	w = newWorld(t)
+	w.source.hosts = []cloud.Host{lacks}
+	w.shows("/f/", "Scriptorium nothing needs a person")
+	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Now", "Running 0", "Machines 1")
+	if row := w.line(opens(home, "issue-lacks-5"), "issue-lacks-5"); !strings.Contains(row, `class="detail"`) || strings.Contains(row, "<form") || w.source.about != 0 {
+		t.Errorf("an open issue asks for an answer, or for %d acts: %s", w.source.about, row)
+	}
+}
+
+func TestNowSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	noon := time.Now().Add(26 * time.Hour)
+	until := "until " + noon.UTC().Format("2 Jan 15:04") + " UTC"
+	agent := func(name, fallback, state string) cloud.Agent {
+		a := cloud.Agent{Name: name, Program: "quill", Model: "goose", Fallback: fallback, State: state, Checked: time.Now()}
+		switch state {
+		case cloud.AtLimit:
+			a.Until, a.Reason = noon, "enough for this week"
+		case cloud.Failing:
+			a.Reason = "nobody is signed in"
+		}
+		return a
+	}
+	const works, limit, fails, unknown = cloud.Working, cloud.AtLimit, cloud.Failing, cloud.Unchecked
+	type crew []cloud.Agent
+	type want struct{ key, tone, says string }
+	for _, c := range []struct {
+		when      string
+		home, nuc crew
+		want      []want
+	}{
+		{"all at work", crew{agent("scribe", "spare", works), agent("spare", "", works)}, crew{agent("scribe", "spare", works), agent("spare", "", works)}, nil},
+		{"not checked", crew{agent("scribe", "", unknown)}, crew{agent("scribe", "", unknown)}, nil},
+		{"one limit on two machines", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", limit), agent("spare", "", works)},
+			[]want{{"issue-limit-scribe", "waiting", "at its limit home , nuc scribe: the fallback spare takes over enough for this week " + until}}},
+		{"a stand-in at its limit too", crew{agent("scribe", "spare", limit), agent("spare", "", limit)}, nil,
+			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now enough for this week " + until},
+				{"issue-limit-spare", "waiting", "at its limit home spare: no work waits for it enough for this week " + until}}},
+		{"a stand-in that nobody checked", crew{agent("scribe", "spare", limit), agent("spare", "", unknown)}, nil,
+			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now enough for this week " + until}}},
+		{"no stand-in", crew{agent("grumbler", "", limit)}, crew{agent("grumbler", "", limit)},
+			[]want{{"issue-limit-grumbler", "held", "at its limit home , nuc grumbler: no other agent can do its work now enough for this week " + until}}},
+		{"out of reach, where a stand-in does not help", crew{agent("scribe", "spare", fails), agent("spare", "", works)}, nil,
+			[]want{{"issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now nobody is signed in —"}}},
+		{"out of reach on one of two machines", crew{agent("scribe", "", works)}, crew{agent("scribe", "", fails)},
+			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe still works at home nobody is signed in —"}}},
+		{"at its limit on one and out of reach on the other", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", fails), agent("spare", "", works)},
+			[]want{{"issue-limit-scribe", "waiting", "at its limit home scribe: the fallback spare takes over enough for this week " + until},
+				{"issue-fails-scribe", "waiting", "unreachable nuc scribe: the fallback spare takes over nobody is signed in —"}}},
+	} {
+		first, second := working(4, "home"), working(5, "nuc")
+		first.Agents, second.Agents = c.home, c.nuc
+		w.source.hosts = []cloud.Host{first, second}
+		var keys []string
+		for _, i := range c.want {
+			keys = append(keys, i.key)
+			w.issue(c.when, i.key, i.tone, i.says)
+		}
+		w.equal(c.when, issuesOf(w.page(home)), keys...)
+	}
+	first, second := working(4, "home"), working(5, "nuc")
+	first.Agents, second.Agents = crew{agent("scribe", "", fails)}, crew{agent("scribe", "", works)}
+	second.Gone = true
+	w.source.hosts = []cloud.Host{first, second}
+	w.issue("when the machine where it worked is gone", "issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now nobody is signed in —")
+}
+
+func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	long := "nobody is signed in. " + strings.Repeat("Sign in there and run it again, ", 20) + "to the end"
+	at := time.Now().Add(time.Hour)
+	first, second, third := working(4, "home"), working(5, "nuc"), working(7, "attic")
+	first.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "spare", State: cloud.AtLimit, Reason: long, Until: at}}
+	second.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "spare", State: cloud.AtLimit, Reason: "the week is full", Until: at}}
+	second.Offer = json.RawMessage(`{"items":2,"lacks":{"secret ONE":"` + long + `"}}`)
+	third.Gone = true
+	w.source.hosts = []cloud.Host{first, second, third}
+	until := "at its limit until " + at.UTC().Format("2006-01-02 15:04") + " UTC: "
+	for _, c := range []struct {
+		key, to, row, text string
+		says               []string
+	}{
+		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
+		{"issue-lacks-5", home + "machines?open=machine-5", "machine-5", "Open the machine nuc", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
+		{"issue-away-7", home + "machines?open=machine-7", "machine-7", "Open the machine attic", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
+	} {
+		if closed := w.closed(c.key); strings.Contains(closed, "to the end") {
+			t.Errorf("the closed row %s holds the whole reason: %s", c.key, closed)
+		}
+		w.has(c.key, w.opened(c.key), c.says...)
+		row := w.line(opens(home, c.key), c.key)
+		if links := linksOf(between(row, `class="opened"`, "</tr>")); len(links) != 0 {
+			t.Errorf("%s has the plain links %v", c.key, links)
+		}
+		to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">([^<]*)</a>`).FindStringSubmatch(row)
+		if to == nil || to[1] != c.to || to[2] != c.text {
+			t.Fatalf("%s leads to %q, and not to %s", c.key, to, c.to)
+		}
+		if opened := w.line(to[1], c.row); !strings.Contains(opened, `class="detail"`) {
+			t.Errorf("%s does not open %s", to[1], c.row)
+		}
+	}
+}
+
+func TestAMachineThatWasSwitchedOffOrTakenOutIsNoIssue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	satelle := engine.Actor{Name: "satelle", Kind: machine.Kind}
+	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	nuc := working(5, "nuc")
+	nuc.Gone, nuc.Serves = true, false
+	check := func(when string, hosts []cloud.Host, want ...string) {
+		t.Helper()
+		w.source.hosts = hosts
+		body := w.page(home)
+		w.equal(when, issuesOf(body), want...)
+		if shown := strings.Contains(body, "<h2>Issues"); shown != (len(want) != 0) {
+			t.Errorf("%s: Now has a group Issues: %t", when, shown)
+		}
+	}
+	check("a machine that does not answer", []cloud.Host{working(4, "home"), nuc}, "issue-away-5")
+	stopped := nuc
+	stopped.Offer = offers("2.3.32", "0123abcd", 2, 12, `,"stops":true`)
+	check("a machine that was switched off", []cloud.Host{working(4, "home"), stopped})
+	stopped.Gone = false
+	check("a machine that was switched off just now", []cloud.Host{working(4, "home"), stopped})
+	check("a machine that was taken out", []cloud.Host{working(4, "home")})
+
+	w.must(w.book.StartRemote("rem_1", "far", "sto_1 waits", satelle))
+	check("a remote that is coming", []cloud.Host{working(4, "home")})
+	w.must(w.book.JoinRemote("rem_1", "host 5", satelle))
+	nuc.Offer = json.RawMessage(`{"items":1,"remote":"rem_1"}`)
+	check("a remote that does not answer", []cloud.Host{working(4, "home"), nuc}, "issue-away-5")
+	w.must(w.book.EndRemote("rem_1", engine.Ending{Reason: "it has no work", Idle: true}, satelle))
+	check("a remote that is being stopped", []cloud.Host{working(4, "home"), nuc})
+}
+
+func TestAnIssueLeavesNowOnceTheTroubleIsOver(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	loaded := working(4, "nuc")
+	loaded.Offer = offers("2.3.32", "0123abcd", 5, 12, "")
+	w.source.beat(loaded)
+	d := w.desk(home)
+	d.is("while the machine is busy", "document.querySelector('#issue-busy-4') && document.querySelector('.group h2').textContent.startsWith('Issues')")
+	d.change(func() { w.source.beat(working(4, "nuc")) })
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Errorf("once the machine is calm the page asks for %q", got)
+	}
+	d.is("once the machine is calm", "!document.querySelector('#issue-busy-4') && !document.querySelector('#main').innerText.includes('Issues')")
+	if got := d.tick(10 * time.Second); got != "changes" {
+		t.Errorf("with nothing new the page asks for %q", got)
+	}
+}

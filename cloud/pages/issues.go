@@ -1,0 +1,206 @@
+package pages
+
+import (
+	"cmp"
+	"fmt"
+	"net/url"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const silent = "the machine or its serve is off, or it does not reach the server"
+
+var issueHeads = []string{"", "Issue", "Where", "What follows", "When"}
+
+type issue struct {
+	key     string
+	name    string
+	badge   string
+	tone    string
+	on      []int64
+	follows string
+	reason  string
+	when    cell
+	fields  []field
+	leads   point
+}
+
+func (p page) Issues() table {
+	t := p.table("issues", "")
+	t.Class, t.Heads = "issues", issueHeads
+	all := machines(p.Hosts, nil, p.state)
+	works := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return !m.Serves || m.Gone || m.Cannot() != "" })
+	var found []issue
+	for _, m := range all {
+		found = append(found, p.ofMachine(m, works)...)
+	}
+	crew := agents(p.Hosts, p.now)
+	for _, a := range crew {
+		found = append(found, p.ofAgent(a, crew, works)...)
+	}
+	slices.SortStableFunc(found, func(a, b issue) int {
+		held := func(i issue) int {
+			if i.tone == toneBad {
+				return 0
+			}
+			return 1
+		}
+		return cmp.Or(held(a)-held(b), strings.Compare(a.name, b.name))
+	})
+	shorts := cloud.Shorts(p.Hosts)
+	for _, i := range found {
+		r := p.row(i.key, i.follows)
+		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
+		stage, who := badge(i.tone, i.badge), cell{Class: "who"}
+		stage.Class = "stage"
+		for _, id := range i.on {
+			who.Names = append(who.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, id), shorts[id])})
+		}
+		i.when.Class = "updated"
+		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when}
+		if r.Open {
+			r.Fields, r.Leads = i.fields, i.leads
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
+func (p page) ofMachine(m machine, works []machine) (found []issue) {
+	if m.ID == 0 || m.Stopped() || m.Remote != nil && !m.Remote.Ending.IsZero() && !m.Remote.Failed {
+		return nil
+	}
+	reasons, load := field{Label: "Why", List: m.less()}, field{Label: "Load", Text: m.measured()}
+	seen := field{Label: "Last answered", At: m.Seen, Seen: m.ID}
+	add := func(kind, badge, tone, follows, reason string) {
+		found = append(found, issue{key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
+			when: cell{Text: none}, fields: []field{reasons, load, seen}, leads: point{Href: p.Base + atMachines + "?" + url.Values{"open": {m.key()}}.Encode(), Text: "Open the machine " + m.Called}})
+	}
+	tone, follows := toneBad, "No machine takes work"
+	if len(works) != 0 {
+		tone, follows = toneSome, "Takes no work, it goes on at "+shortsOf(works)
+	}
+	switch {
+	case m.Gone:
+		reasons = field{Label: "Why", Text: silent}
+		add("away", "no answer", tone, follows, silent)
+		if found[0].when = p.age(m.Seen); !m.Seen.IsZero() {
+			found[0].when.Text = "for "
+		}
+		return found
+	case m.Cannot() != "":
+		add("away", "cannot work", tone, follows, m.Cannot())
+		return found
+	case !m.Serves:
+		add("away", "not serving", tone, follows, "its serve does not run")
+		return found
+	}
+	if lacks := m.Lacks(); len(lacks) != 0 {
+		var names, nowhere []string
+		for _, l := range lacks {
+			names = append(names, l.What)
+			if !slices.ContainsFunc(works, func(o machine) bool {
+				return !slices.ContainsFunc(o.Lacks(), func(other cloud.Lack) bool { return other.What == l.What })
+			}) {
+				nowhere = append(nowhere, l.What)
+			}
+		}
+		them := "it"
+		if len(lacks) > 1 {
+			them = "them"
+		}
+		tone, follows := toneSome, "other machines have "+them
+		if len(nowhere) != 0 {
+			if len(nowhere) != len(names) {
+				them = strings.Join(nowhere, ", ")
+			}
+			tone, follows = toneBad, "no other machine has "+them
+		}
+		add("lacks", "lacks something", tone, "Has not got "+strings.Join(names, ", ")+", "+follows, lacks[0].Why)
+	}
+	if full, l := m.Full(), m.Load(); full != "" {
+		add("busy", "too busy", toneSome, "Takes nothing new for now", full)
+	} else if l != nil && l.Number < l.Most {
+		add("busy", "too busy", toneSome, fmt.Sprintf("Takes %d of %d places", l.Number, l.Most), l.Why)
+	}
+	return found
+}
+
+func (p page) ofAgent(a agent, crew []agent, works []machine) (found []issue) {
+	in := func(name, is string) (on []machine) {
+		i := slices.IndexFunc(crew, func(a agent) bool { return a.Name == name })
+		for _, m := range works {
+			if i >= 0 && state(m.Host, crew[i].Agent, p.now).State == is {
+				on = append(on, m)
+			}
+		}
+		return on
+	}
+	limited := in(a.Name, cloud.AtLimit)
+	tone, follows := toneSome, ""
+	switch at := in(a.Name, cloud.Working); {
+	case len(at) != 0:
+		follows = a.Name + " still works at " + shortsOf(at)
+	case len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0:
+		follows = a.Name + ": the fallback " + a.Fallback + " takes over"
+	case !p.gives(a.Name):
+		follows = a.Name + ": no work waits for it"
+	default:
+		tone, follows = toneBad, a.Name+": no other agent can do its work now"
+	}
+	add := func(kind, badge string, on []machine) {
+		if len(on) == 0 {
+			return
+		}
+		i := issue{key: "issue-" + kind + "-" + a.Name, name: a.Name, badge: badge, tone: tone, follows: follows, when: cell{Text: none},
+			leads: point{Href: p.Base + atAgents + "?" + url.Values{"open": {"agent-" + a.Name}}.Encode(), Text: "Open the agent " + a.Name}}
+		var until time.Time
+		for _, m := range on {
+			at := state(m.Host, a.Agent, p.now)
+			i.on, i.fields, i.reason = append(i.on, m.ID), append(i.fields, p.agent(m.Host, at)), cmp.Or(i.reason, at.Reason)
+			if at.Until.After(until) {
+				until = at.Until
+			}
+		}
+		if kind == "limit" && !until.IsZero() {
+			i.when.Text = "until " + until.UTC().Format("2 Jan 15:04") + " UTC"
+		}
+		i.fields = append(i.fields, field{Label: "Fallback", Text: cmp.Or(a.Fallback, none)})
+		found = append(found, i)
+	}
+	add("limit", "at its limit", limited)
+	add("fails", "unreachable", in(a.Name, cloud.Failing))
+	return found
+}
+
+func (p page) gives(name string) bool {
+	set := p.applied.Sets[p.applied.Current]
+	if set == nil {
+		return false
+	}
+	for _, w := range set.Workflows {
+		for _, s := range w.Steps {
+			if s.Agent == name {
+				return true
+			}
+		}
+	}
+	for _, g := range set.Gates {
+		if slices.Contains(g.Agents, name) {
+			return true
+		}
+	}
+	return set.Actions != nil && slices.ContainsFunc([]*engine.ActionReview{set.Actions.Do, set.Actions.Decide}, func(r *engine.ActionReview) bool { return r != nil && r.Agent == name })
+}
+
+func shortsOf(all []machine) string {
+	var names []string
+	for _, m := range all {
+		names = append(names, m.Short)
+	}
+	return strings.Join(names, ", ")
+}

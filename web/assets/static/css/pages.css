@@ -133,6 +133,11 @@ details .write { margin-top: var(--space-3); }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
+.issues :is(th, thead td) { box-sizing: border-box; }
+.issues thead td { width: clamp(20px, 3cqi, 30px); }
+.issues th:nth-child(2) { width: calc(7.8rem + 1.8cqi); }
+.issues th:nth-child(3) { width: clamp(3.6rem, 11cqi, 11rem); }
+.issues th:nth-child(5) { width: calc(10rem + 1.8cqi); }
 .says div { display: flex; align-items: baseline; gap: var(--space-2); }
 .says div > * { flex: none; }
 .says .turn, .says .quiet { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -209,6 +214,8 @@ details .write { margin-top: var(--space-3); }
   .placed .row .id, .placed .row .who, .placed .row .category { display: none; }
   .placed .row .updated { grid-area: 1 / 3; }
   .placed .row .says { grid-area: 2 / 1 / auto / -1; }
+  .issues .row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; }
+  .issues .row .says { grid-area: 2 / 1 / auto / -1; }
   .seen .row, .crew .row { display: flex; flex-wrap: wrap; }
   .seen .row td, .crew .row td { box-sizing: border-box; max-width: 33%; }
   .seen .row .says, .crew .row .says { flex: 1 0 70%; max-width: 70%; }

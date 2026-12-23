@@ -92,16 +92,28 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
 	})()`
-	const entry = "mark id stage who says category updated"
+	const entry, trouble = "mark id stage who says category updated", "mark stage who says updated"
+	calm := w.source.hosts
+	troubled := calm[0]
+	scribe := troubled.Agents[0]
+	scribe.State, scribe.Reason, scribe.Until = cloud.AtLimit, "enough of it, "+strings.Repeat("and more ", 20), time.Date(2126, 12, 28, 20, 38, 0, 0, time.UTC)
+	troubled.Agents = []cloud.Agent{scribe}
+	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"}`)
+	issues := []string{"issue-busy-4", "issue-lacks-4", "issue-limit-" + scribe.Name}
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
+			home:              {entry, "mark stage updated|says"},
 			home + "running":  {entry, "mark stage updated|says"},
 			home + "stopped":  {entry, "mark stage updated|says"},
 			listed:            {entry, "mark stage updated|says"},
 			home + "machines": {"says version role places updated", "says updated|version role places"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 		} {
+			if w.source.hosts = calm; path == home {
+				w.source.hosts = []cloud.Host{troubled}
+			}
 			w.chosen(c, base, path, "light", width)
+			var seen []string
 			var at struct {
 				Rows []struct {
 					ID           string
@@ -121,6 +133,12 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				lines = want[1]
 			}
 			for _, r := range at.Rows {
+				lines := lines
+				if strings.HasPrefix(r.ID, "issue-") {
+					if seen, lines = append(seen, r.ID), trouble; width < 820 {
+						lines = "mark stage who updated|says"
+					}
+				}
 				if got := strings.Join(r.Lines, "|"); got != lines {
 					t.Errorf("at %d pixels %s of %s has the lines %q, and not %q", width, r.ID, path, got, lines)
 				}
@@ -134,8 +152,12 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 					t.Errorf("at %d pixels %s of %s: %d of %d parts end in dots", width, r.ID, path, r.Cut, r.Says)
 				}
 			}
+			if slices.Sort(seen); path == home && !slices.Equal(seen, issues) {
+				t.Errorf("at %d pixels Now has the issues %q", width, seen)
+			}
 		}
 	}
+	w.source.hosts = calm
 	w.chosen(c, base, home+"running?open=sto_41c29c84", "light", 400)
 	for _, want := range []string{"sto_41c29c84", "scribe", "a category which goes on"} {
 		var there bool

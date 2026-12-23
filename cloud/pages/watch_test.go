@@ -63,12 +63,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	nuc := cloud.Host{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: now, Agents: []cloud.Agent{agent}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
 	attic := cloud.Host{ID: 7, Machine: "attic", Serves: true, Seen: now, Offer: offers("2.3.32", "0123abcd", 2, 2, "")}
 	w.source.beat(nuc, attic)
-	narrow, wide := w.mark(""), w.mark("?all=1")
+	narrow, wide, troubles := w.mark(""), w.mark("?all=1"), w.mark("?less=1")
 
 	beat := attic
 	beat.Seen = now.Add(15 * time.Second)
 	w.source.beat(nuc, beat)
-	if w.mark("") != narrow || w.mark("?all=1") != wide {
+	if w.mark("") != narrow || w.mark("?all=1") != wide || w.mark("?less=1") != troubles {
 		t.Error("AC3: a beat changes the mark")
 	}
 	loaded := nuc
@@ -76,6 +76,15 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	w.source.beat(loaded, attic)
 	if w.mark("") != narrow || w.mark("?all=1") == wide {
 		t.Error("AC3: a load changes the mark of a page that does not show it, or not of one that does")
+	}
+	if w.mark("?less=1") != troubles {
+		t.Error("a new measure of a calm machine changes the mark of Now")
+	}
+	held := attic
+	held.Offer = offers("2.3.32", "0123abcd", 1, 2, "")
+	w.source.beat(nuc, held)
+	if w.mark("") != narrow || w.mark("?less=1") == troubles {
+		t.Error("a machine that takes less changes the mark of a page that does not show it, or not that of Now")
 	}
 
 	gone, prime, fails := attic, attic, nuc

@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	changes = "/f/north/changes"
+	changes = "/f/north/changes?less=1"
 	asking  = "GET /f/{factory}/changes"
 )
 
