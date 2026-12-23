@@ -109,7 +109,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	}
 	if alone == nil {
 		if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
-			return a, fmt.Errorf("the work of %s goes on from %s, which this host does not hold: %w", p.id, a.Revision.ID, err)
+			return a, fmt.Errorf("the work of %s goes on from %s, which this machine does not hold: %w", p.id, a.Revision.ID, err)
 		}
 	}
 	if p, err = f.made(ctx, a.Item); err != nil {
@@ -205,7 +205,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 			Gate, Workflow, Queue, Step, To, Cause string
 		}
 		switch e.Operation {
-		case engine.OpCreated, engine.OpReworded, engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted:
+		case engine.OpCreated, engine.OpTried, engine.OpReworded, engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted:
 			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
 				return false, err
 			}
@@ -214,7 +214,7 @@ func (f *Factory) fixed(id string) (bool, error) {
 			continue
 		}
 		switch e.Operation {
-		case engine.OpCreated:
+		case engine.OpCreated, engine.OpTried:
 			if said.Queue == "" {
 				first = e.Station
 			}
@@ -518,10 +518,14 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 		f.pushed.Store(it.id, it.revision)
 		f.got.Store(it.id, it.revision)
 	}
+	f.shareTrials(ctx, tell)
 	if time.Since(f.swept) < swept {
 		return
 	}
 	f.swept = time.Now()
+	if err := f.sweepTrials(ctx); err != nil && ctx.Err() == nil {
+		tell("the commits of ended trials stay at the git remote: " + err.Error())
+	}
 	c, err := f.Config(ctx)
 	if err != nil {
 		return
@@ -538,9 +542,17 @@ func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
 	if err != nil || r.there(ctx) != nil {
 		return nil
 	}
+	return r.tree().dropShared(ctx, remote, func(ref string) bool {
+		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
+		last := ended[name[:max(0, strings.LastIndex(name, "."))]]
+		return last != "" && r.tree().commit(ctx, last) != ""
+	})
+}
+
+func (t tree) dropShared(ctx context.Context, remote string, gone func(ref string) bool) error {
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
-	list, err := r.tree().git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
+	list, err := t.git(ctx, "ls-remote", "--heads", remote, "refs/heads/satelle/*.*")
 	if err != nil {
 		return err
 	}
@@ -548,15 +560,13 @@ func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
 	none := len(push)
 	for line := range strings.Lines(list) {
 		_, ref, _ := strings.Cut(strings.TrimSpace(line), "\t")
-		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
-		id := name[:max(0, strings.LastIndex(name, "."))]
-		if last, ok := ended[id]; ok && last != "" && r.tree().commit(ctx, last) != "" {
+		if gone(ref) {
 			push = append(push, ref)
 		}
 	}
 	if len(push) == none {
 		return nil
 	}
-	_, err = r.tree().git(ctx, push...)
+	_, err = t.git(ctx, push...)
 	return err
 }

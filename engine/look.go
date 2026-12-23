@@ -21,6 +21,20 @@ func (w Workflow) asks(it *Item) bool {
 	return it.Request != nil || w.Look != nil && it.Waiting[key(w.Look.Gate, 0)]
 }
 
+func (a Applied) Turn(it *Item, gate string) uint64 {
+	switch {
+	case it.Request != nil:
+		return it.Request.seq
+	case a.LooksBy(it, gate):
+		return it.Fresh.Seq
+	}
+	return 0
+}
+
+func (a Applied) LooksBy(it *Item, gate string) bool {
+	return a.set(it.Version).Workflows[it.Workflow].looksBy(gate)
+}
+
 func (v view) look() []Action {
 	l := v.flow.Look
 	if l == nil || !v.applied.waits(v.it) {

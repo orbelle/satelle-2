@@ -5,23 +5,38 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
+	"slices"
 	"strings"
 	"syscall"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const guard = `
 trap '' HUP INT TERM PIPE
 name=$1
 shift
-docker run -d --name "$name" "$@" </dev/null && echo started
-exec >/dev/null 2>&1
-cat
-docker rm -f -v "$name"
+hold() {
+	cat
+	docker rm -f -v "$name" >/dev/null
+}
+if docker create -i --name "$name" "$@" </dev/null && docker start "$name" </dev/null >/dev/null && echo started; then
+	exec >/dev/null 2>&1
+	hold | docker attach "$name"
+else
+	exec >/dev/null 2>&1
+	hold
+fi
 `
 
-func Run(ctx context.Context, name string, args ...string) (id string, remove func(), err error) {
+func Run(ctx context.Context, env []string, name string, args ...string) (id string, remove func(), err error) {
 	cmd := exec.Command("/bin/sh", append([]string{"-c", guard, "guard", name}, args...)...)
+	if env == nil {
+		env = os.Environ()
+	}
+	cmd.Env = slices.DeleteFunc(slices.Clone(env), func(e string) bool { return strings.HasPrefix(e, testutil.ReapEnv+"=") })
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	var stderr bytes.Buffer
 	cmd.Stderr = &stderr

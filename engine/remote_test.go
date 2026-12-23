@@ -1,0 +1,104 @@
+package engine
+
+import (
+	"fmt"
+	"sync"
+	"testing"
+	"time"
+)
+
+func far() *Set {
+	return &Set{Source: "one", People: map[string][]string{"ann": {"owner"}, "bo": {}}, Workflows: map[string]Workflow{"small": {Name: "small", Start: "first",
+		Steps: map[string]Step{"first": {Command: "pass", Pass: "last"}, "last": {End: true}}}}, Rules: Rules{Default: "small"},
+		Remotes: map[string]Remote{"far": {Check: "c", Start: "s", Stop: "e", Key: "K", Most: 2, After: 1, Idle: 1, Life: 2, Silent: 1, Every: 1, Limit: 1, Tries: 2}}}
+}
+
+func TestAC2TheBookStartsNoMoreThanMostAlsoWhileOneIsEnding(t *testing.T) {
+	w := newWorld(t, far())
+	other := w.another("host-2").Book
+	var all sync.WaitGroup
+	for i := range 8 {
+		all.Go(func() {
+			[]*Book{w.book, other}[i%2].StartRemote(fmt.Sprintf("rem_%d", i), "far", "work waits", satelle)
+		})
+	}
+	all.Wait()
+	w.must(w.book.Follow())
+	open := w.book.f.state.OpenRemotes()
+	if len(open) != 2 {
+		t.Fatalf("AC2: two books started %d of 2", len(open))
+	}
+	w.must(w.book.EndRemote(open[0].ID, Ending{Reason: "idle"}, satelle))
+	w.refused(w.book.StartRemote("rem_a", "far", "", satelle), "has 2 of 2 machines")
+	w.refused(w.book.StartRemote("rem_a", "far", "", owner), "has 2 of 2 machines")
+	w.refused(w.book.RemoteEnded(open[1].ID, satelle), "is not being stopped")
+	w.must(w.book.RemoteEnded(open[0].ID, satelle))
+	w.must(w.book.StartRemote("rem_a", "far", "", owner))
+	w.refused(w.book.StartRemote("rem_b", "near", "", owner), "not an applied remote")
+}
+
+func TestAC3ManyFailuresInARowEndTheStartsUntilAPersonBeginsAgain(t *testing.T) {
+	w := newWorld(t, far())
+	fails := func(id string, by Actor) {
+		t.Helper()
+		w.must(w.book.StartRemote(id, "far", "work waits", by))
+		w.must(w.book.EndRemote(id, Ending{Reason: "it never came", Failed: true}, satelle))
+		w.must(w.book.RemoteEnded(id, satelle))
+	}
+	fails("rem_1", satelle)
+	fails("rem_2", satelle)
+	w.refused(w.book.StartRemote("rem_3", "far", "", satelle), "failed 2 times in a row: it never came")
+	fails("rem_3", owner)
+	w.must(w.book.StartRemote("rem_4", "far", "", satelle))
+	w.must(w.book.EndRemote("rem_4", Ending{Reason: "gone", Failed: true}, satelle))
+	w.refused(w.book.StartRemote("rem_5", "far", "", satelle), "failed 2 times in a row: gone")
+	w.must(w.book.SwitchRemotes(false, "", owner))
+	w.refused(w.book.StartRemote("rem_5", "far", "", owner), "switched off")
+	w.refused(w.book.SwitchRemotes(false, "", owner), "switched off already")
+	w.must(w.book.SwitchRemotes(true, "", owner))
+	w.must(w.book.StartRemote("rem_5", "far", "", satelle))
+}
+
+func TestAC5TheTimeAndTheStepARemoteWorkedAreInTheLedger(t *testing.T) {
+	w := newWorld(t, far())
+	w.must(w.book.StartRemote("rem_1", "far", "work waits", satelle))
+	w.must(w.book.JoinRemote("rem_1", "host 7", satelle))
+	w.must(w.book.Create("sto_1", Created{Revision: Revision{ID: "r"}}, owner))
+	due, err := w.book.Due()
+	w.must(err)
+	w.pass(time.Hour)
+	w.must(w.book.Do(due[0], satelle, "host 7"))
+	began := w.now()
+	w.refused(w.book.EndRemote("rem_1", Ending{Idle: true}, satelle), "works on sto_1")
+	r := w.book.f.state.Remotes["rem_1"]
+	if !r.Worked.Equal(began) || r.Did {
+		t.Errorf("AC5: %+v", r)
+	}
+	w.pass(time.Hour)
+	w.must(w.book.Finish(due[0].Answer(Passed, ""), satelle))
+	w.open("host-3")
+	r = w.book.f.state.Remotes["rem_1"]
+	if !r.Worked.Equal(w.now()) || !r.Did {
+		t.Errorf("AC5: the next book says %+v at %s", r, w.now())
+	}
+	w.must(w.book.EndRemote("rem_1", Ending{Idle: true}, satelle))
+}
+
+func TestAC6OnlyThoseWhoMayStartStopAndSwitch(t *testing.T) {
+	set := far()
+	w := newWorld(t, set)
+	stranger := Actor{Name: "eve", Kind: bystander.Kind, Roles: []string{Orchestrator}}
+	w.refused(w.book.StartRemote("rem_1", "far", "", stranger), "eve is not one")
+	w.must(w.book.StartRemote("rem_1", "far", "", bystander))
+	next := far()
+	remote := next.Remotes["far"]
+	remote.By = []string{"owner"}
+	next.Remotes["far"] = remote
+	if _, err := w.book.Apply(next, owner); err != nil {
+		t.Fatal(err)
+	}
+	w.refused(w.book.EndRemote("rem_1", Ending{}, bystander), "by owner, and bo is not one")
+	w.refused(w.book.StartRemote("rem_2", "far", "", bystander), "bo is not one")
+	w.refused(w.book.SwitchRemotes(false, "", bystander), "bo is not one")
+	w.must(w.book.EndRemote("rem_1", Ending{}, owner))
+}

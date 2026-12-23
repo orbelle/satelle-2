@@ -20,6 +20,13 @@ import (
 
 func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	i.t.Helper()
+	server, b, startHub := i.serviceOf()
+	startHub()
+	return server, b
+}
+
+func (i *installed) serviceOf() (server string, b *browsertest.Browser, startHub func() *program) {
+	i.t.Helper()
 	i.db = cloudtest.Empty(i.t)
 	issuer := oidctest.New(i.t, "satelle", "provider-secret-1")
 	serverAddr, hubAddr := freeAddress(i.t), freeAddress(i.t)
@@ -27,11 +34,13 @@ func (i *installed) signInService() (server string, b *browsertest.Browser) {
 	hubProgram, serverProgram := i.services(server, hub, issuer)
 	i.start(serverProgram("serve", "--addr", serverAddr))
 	i.healthy(cloud.ServerName, server)
-	i.start(hubProgram("serve", "--addr", hubAddr))
-	i.healthy(cloud.HubName, hub)
 	b = browsertest.New(i.t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
-	return server, b
+	return server, b, func() *program {
+		p := i.start(hubProgram("serve", "--addr", hubAddr))
+		i.healthy(cloud.HubName, hub)
+		return p
+	}
 }
 
 func (i *installed) serve() *program {
@@ -84,7 +93,8 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		t.Fatalf("status does not name the role of this machine and the page of the factory:\n%s", out)
 	}
 	i.until("the page shows it", func() bool {
-		return regexp.MustCompile(`<td data-label="Role">orchestrates and works</td><td data-label="Signed in by">[^<(]+ \(person\)</td><td data-label="Version">satelle dev [^<]*dev</td>`).MatchString(b.Open(page[1]).Body)
+		h, _ := i.prime()
+		return regexp.MustCompile(`(?s)<span class="badge tone-running">prime</span>.*<dt>Signed in by</dt><dd>[^<(]+ \(person\)</dd><dt>Version</dt><dd><ul class="plain"><li>satelle dev [^<]*dev</li>`).MatchString(b.Open(fmt.Sprintf("%s?open=machine-%d", page[1], h.ID)).Body)
 	})
 }
 

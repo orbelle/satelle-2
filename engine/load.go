@@ -33,6 +33,10 @@ type file struct {
 	Waiting   *Waiting
 }
 
+type UnknownKey string
+
+func (k UnknownKey) Error() string { return string(k) }
+
 func Load(dir string) (*Set, error) {
 	names, err := filepath.Glob(filepath.Join(dir, "*.toml"))
 	if err != nil || len(names) == 0 {
@@ -57,7 +61,7 @@ func (s *Set) add(name string) error {
 		var strict *toml.StrictMissingError
 		if errors.As(err, &strict) {
 			line, _ := strict.Errors[0].Position()
-			return fmt.Errorf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line)
+			return UnknownKey(fmt.Sprintf("unknown key %s on line %d", strings.Join(strict.Errors[0].Key(), "."), line))
 		}
 		return err
 	}

@@ -22,6 +22,7 @@ type Client struct {
 	Redirect string
 	Made     time.Time
 	Renewed  time.Time
+	Changes  []string
 }
 
 type Tokens struct{ Access, Refresh string }
@@ -64,14 +65,16 @@ func (s *Server) issue(ctx context.Context, spend, held, secret, client string, 
 	return t, nil
 }
 
-func (s *Server) Client(ctx context.Context, token string) (id int64, a Account, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT c.id, a.id, a.principal FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.token = $1 AND c.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(token), s.owner.Email).Scan(&id, &a.ID, &a.Principal)
-	return id, a, missing(err)
+func (s *Server) Client(ctx context.Context, token string) (c Client, a Account, err error) {
+	err = s.pool.QueryRow(ctx, `SELECT c.id, c.name, a.id, a.principal FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.token = $1 AND c.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(token), s.owner.Email).Scan(&c.ID, &c.Name, &a.ID, &a.Principal)
+	return c, a, missing(err)
 }
 
 func (s *Server) Clients(ctx context.Context, account int64) ([]Client, error) {
-	rows, err := s.pool.Query(ctx, "SELECT id, name, redirect, made, renewed FROM cloud.clients WHERE account = $1 AND token IS NOT NULL AND until > now() ORDER BY made DESC, id DESC", account)
+	rows, err := s.pool.Query(ctx, `SELECT id, name, redirect, made, renewed,
+		ARRAY(SELECT f.name FROM cloud.client_factories l JOIN cloud.factories f ON f.id = l.factory WHERE l.client = c.id ORDER BY f.name)
+		FROM cloud.clients c WHERE account = $1 AND token IS NOT NULL AND until > now() ORDER BY made DESC, id DESC`, account)
 	if err != nil {
 		return nil, err
 	}
@@ -80,5 +83,16 @@ func (s *Server) Clients(ctx context.Context, account int64) ([]Client, error) {
 
 func (s *Server) EndClient(ctx context.Context, account, id int64) error {
 	_, err := s.pool.Exec(ctx, "DELETE FROM cloud.clients WHERE account = $1 AND id = $2", account, id)
+	return err
+}
+
+func (s *Server) LetChange(ctx context.Context, account, client int64, factory string, yes bool) error {
+	statement := `INSERT INTO cloud.client_factories (client, factory) SELECT c.id, f.id FROM cloud.clients c JOIN cloud.factories f ON f.account = c.account
+		WHERE c.account = $1 AND c.id = $2 AND f.name = $3 ON CONFLICT DO NOTHING`
+	if !yes {
+		statement = `DELETE FROM cloud.client_factories l USING cloud.clients c, cloud.factories f
+			WHERE l.client = c.id AND l.factory = f.id AND c.account = $1 AND f.account = $1 AND c.id = $2 AND f.name = $3`
+	}
+	_, err := s.pool.Exec(ctx, statement, account, client, factory)
 	return err
 }

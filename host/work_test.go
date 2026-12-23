@@ -543,6 +543,20 @@ func TestAC1AStoryGoesToTheNewestCommitUntilWorkRestsOnIt(t *testing.T) {
 			w.startsAt(what, "sto_1", tip, given)
 		})
 	}
+	t.Run("a trial that did its first step", func(t *testing.T) {
+		t.Parallel()
+		w := newStepped(t, manySteps)
+		bare := w.upstream("origin", "main")
+		w.allows("code", "")
+		id := w.tried(w.beside(func() {}))
+		w.does(id, passed)
+		tip := lands(t, bare, "main", "landed")
+		given := w.does(id, passed)
+		if given.Step != "plan" {
+			t.Fatalf("it is at %s", given.Step)
+		}
+		w.startsAt("a trial", id, tip, given)
+	})
 	t.Run("a task that was tested", func(t *testing.T) {
 		t.Parallel()
 		w := newStepped(t, placesFlow, "workflows/rules.toml", "", "workflows/train.toml", "name = \"train\"\nstart = \"merge\"\n[steps.merge]\ncommand = \"small\"\npass = \"publish\"\n"+
@@ -611,7 +625,7 @@ func TestAC1ThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 				last = w.commit(p, "last")
 				return engine.Report{Verdict: engine.Passed}, nil
 			})
-			if r := run.Run(t.Context(), a); last != "" || !strings.Contains(r.Lost, done.ID+", which this host does not hold") {
+			if r := run.Run(t.Context(), a); last != "" || !strings.Contains(r.Lost, done.ID+", which this machine does not hold") {
 				t.Fatalf("it does not wait for the commit of the other host: %+v", r)
 			}
 			git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)

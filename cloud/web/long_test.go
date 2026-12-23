@@ -207,6 +207,7 @@ var routes = map[string]string{
 	"/f/north/":                     "GET /f/{factory}/{$}",
 	"/f/north/needs":                "GET /f/{factory}/needs",
 	"/f/north/stories":              "GET /f/{factory}/stories",
+	"/f/north/new":                  "GET /f/{factory}/new",
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
 }
 
@@ -305,7 +306,7 @@ func TestTheServerKeepsNoMoreThanItsSettingAC6(t *testing.T) {
 func (l *large) sizes() {
 	l.t.Helper()
 	const most = 300 << 10
-	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value=")([^"?]+)"`)
+	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value="(?:(?:person|orchestrator|hold|run|wait)-)?)(sto_[0-9a-f]+)`)
 	stories := map[string]bool{}
 	visited := map[string]bool{}
 	todo := slices.Sorted(maps.Keys(routes))

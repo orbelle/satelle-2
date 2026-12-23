@@ -536,7 +536,7 @@ func TestAC5StatusNamesBothVersionsWhenAHostCannotReadTheAppliedCommit(t *testin
 		m.until("status says why no work goes there", func() bool {
 			now, err := m.Status(t.Context())
 			must(t, err)
-			return slices.ContainsFunc(append(now.Places, now.Waits...), func(l Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "(host 2): "+want) }) ||
+			return slices.ContainsFunc(append(now.Places, now.Waits...), func(l Line) bool { return l.Item == "sto_2" && strings.Contains(l.What, "(machine 2): "+want) }) ||
 				m == b && now.Unread == fault && now.Name == "trial" && m.ofHost(2).Unread == want
 		})
 	}

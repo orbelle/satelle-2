@@ -21,6 +21,7 @@ type Status struct {
 	Version      string
 	Serves       string `json:",omitempty"`
 	Applied      string
+	Commit       engine.Commit
 	Newer        string `json:",omitempty"`
 	Serving      bool
 	Change       *Change `json:",omitempty"`
@@ -41,8 +42,17 @@ type Status struct {
 	Joined       *Joined         `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
+	Others       []Line          `json:",omitempty"`
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
+	Remotes      *Remotes        `json:",omitempty"`
+}
+
+type Remotes struct {
+	Off   bool
+	Why   string `json:",omitempty"`
+	Names []engine.RemoteStanding
+	Runs  []engine.RemoteRun
 }
 
 type Parallel struct {
@@ -68,6 +78,8 @@ type Line struct {
 	Since  *time.Time `json:",omitempty"`
 	Worker string     `json:",omitempty"`
 	Host   string     `json:",omitempty"`
+	Commit string     `json:",omitempty"`
+	Trial  bool       `json:",omitempty"`
 }
 
 type Load struct {
@@ -130,8 +142,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	serving := f.Serving()
 	if joined != nil && !serving {
-		if hosts, err := f.askHosts(ctx, joined.Server, joined.Name); err == nil {
+		asked := time.Now()
+		hosts, err := f.askHosts(ctx, joined.Server, joined.Name)
+		if err == nil {
 			joined.Hosts = hosts
+		}
+		if !unanswered(err) {
+			joined.Away = nil
+		} else if joined.Away == nil {
+			joined.Away = &asked
 		}
 	}
 	var said offer
@@ -147,6 +166,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		f.role.know(joined.Hosts)
+		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
@@ -168,10 +188,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			if aside, ok := engine.SetAside(applied, state, id); ok {
 				asides[id] = aside
 			}
+			if commit := applied.Sets[it.Version].Source; !it.Ended && commit != source {
+				s.Others = append(s.Others, Line{Item: id, Step: it.Step, What: on(commit, it.Trial), Commit: commit, Trial: it.Trial != nil})
+			}
 			for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 				s.open(it, it.Open[k])
 			}
 		}
+		s.Commit = applied.Sets[applied.Current].Commit
 		s.Intake = applied.Intake(state, time.Now())
 		s.Waiting = engine.WaitingStories(applied, state)
 		s.Held = engine.Holding(applied, state, time.Now())
@@ -180,7 +204,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
+		s.remotes(applied, state)
 	})
+	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
+		s.Commit = f.about(ctx, source)
+	}
 	for _, a := range due {
 		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
 		if a.Item != "" && lacks == nil && !rests {
@@ -216,6 +244,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.due(a, asides[a.Item], room)
 	}
+	if err := f.ofOutage(&s, titles); err != nil {
+		return Status{}, err
+	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
 			id, away := f.away(l.Worker)
@@ -232,12 +263,50 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}
 	}
 	return s, nil
+}
+
+func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
+	if s.Joined == nil {
+		return nil
+	}
+	kept, err := f.keptStories()
+	if err != nil {
+		return err
+	}
+	for _, k := range kept {
+		if k.Act == cloud.ActNew {
+			titles[k.ID] = k.Story.Title
+		}
+		s.Waits = append(s.Waits, Line{Item: k.ID, What: k.what() + " waits for the server, and is carried out when this machine is prime again", Since: &k.At})
+	}
+	missed, err := f.missed()
+	if err != nil {
+		return err
+	}
+	for _, m := range missed {
+		s.Person = append(s.Person, Line{Item: m.Item, Step: m.Step, What: m.Reason, Do: fmt.Sprintf("seen %d", m.at)})
+	}
+	waits, err := f.pended()
+	if err != nil {
+		return err
+	}
+	for _, p := range waits {
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), p.host)})
+	}
+	return nil
+}
+
+func on(commit string, trial *engine.Trial) string {
+	if trial != nil {
+		return fmt.Sprintf("trial of commit %.12s", commit)
+	}
+	return fmt.Sprintf("on commit %.12s", commit)
 }
 
 func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, full bool) {
@@ -384,6 +453,25 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 	}
 }
 
+func (s *Status) remotes(applied engine.Applied, state engine.State) {
+	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
+	for _, run := range state.OpenRemotes() {
+		r.Runs = append(r.Runs, *run)
+	}
+	if len(r.Names)+len(r.Runs) == 0 {
+		return
+	}
+	switch {
+	case s.Joined == nil:
+		r.Why = "none is started: " + errNoHub.Error()
+	case r.Off:
+		r.Why = "remotes are switched off"
+	case !s.Serving && !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Prime }):
+		r.Why = "none is started or stopped while no host is prime"
+	}
+	s.Remotes = &r
+}
+
 func (f *Factory) newer(ctx context.Context, applied string) string {
 	t := f.tree()
 	head := t.commit(ctx, "HEAD")
@@ -394,6 +482,11 @@ func (f *Factory) newer(ctx context.Context, applied string) string {
 		return ""
 	}
 	return head
+}
+
+func (f *Factory) CommitOf(it engine.Item) (commit string) {
+	f.Book.View(func(applied engine.Applied, _ engine.State) { commit = applied.Sets[it.Version].Source })
+	return commit
 }
 
 func (f *Factory) Awaits(id string) (awaits string) {

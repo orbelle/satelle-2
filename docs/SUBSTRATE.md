@@ -32,6 +32,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.load.up` | How long all stay within their limits before it takes one item more. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
+| `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
@@ -42,6 +43,90 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
+| `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
+| `trial.secrets` | The secrets that a trial may use. |
+| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
+| `remotes.NAME.start` | The script that starts the machine. |
+| `remotes.NAME.stop` | The script that ends it. |
+| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. |
+| `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
+| `remotes.NAME.most` | How many of these machines may be there at once, at least 1. |
+| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
+| `remotes.NAME.idle` | How long one may have no work before it is stopped. |
+| `remotes.NAME.life` | The longest that one may be there. Longer than `limit`, because `stop` is started that much earlier. |
+| `remotes.NAME.silent` | How long one may take until it can take work, and how long it may not answer after that. |
+| `remotes.NAME.every` | How often `check` runs, and how often a `stop` that failed is tried again. |
+| `remotes.NAME.limit` | How long one of these scripts may take. |
+| `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
+| `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+
+### Remotes
+
+A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
+machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
+`remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
+factory runs a release that knows them. All keys but `secrets` and `by` are needed.
+
+```toml
+[remotes.box]
+check = "box-check"
+start = "box-start"
+stop = "box-stop"
+key = "WORKER_KEY"
+secrets = ["BOX_TOKEN"]
+most = 2
+after = "2m"
+idle = "10m"
+life = "8h"
+silent = "15m"
+every = "1m"
+limit = "5m"
+tries = 3
+
+[secrets.WORKER_KEY]
+command = "read-worker-key"
+
+[secrets.BOX_TOKEN]
+command = "read-box-token"
+```
+
+Only the host that is prime runs the scripts, and only when the factory has joined a server. They run in the root of
+the factory and are given, besides their secrets:
+
+| Variable | What it holds |
+|---|---|
+| `SATELLE_REMOTE` | The ID of this one machine. The machine must have it in the environment of `satelle serve`, or it is never known as the one that was started. |
+| `SATELLE_REMOTE_NAME` | The NAME of the remote. |
+| `SATELLE_SERVER` | The address of the server. |
+| `SATELLE_FACTORY_URL` | The git address of the factory, empty when it has none. |
+| `SATELLE_REMOTE_LIFE` | `life` in seconds, so that the provider can also set an end of its own. |
+| `SATELLE_REMOTE_ITEMS` | The items that it works on now, with a space between them. Empty when it has none. |
+| `SATELLE_AGENT_SIGNIN_KEY` | For `start` alone: the value of `key`. |
+
+| Exit code | `check` | `start` | `stop` |
+|---|---|---|---|
+| 0 | The machine is there. | It was started. | It is not there any more. |
+| 75 | It cannot be told: it looks again. | It was not started. | It is not stopped: it tries again. |
+| any other | It is not there. | It was not started. | It is not stopped: it tries again. |
+
+- `start` runs again with the same `SATELLE_REMOTE` when a new prime cannot know whether it was carried out. It must
+  not make a second machine. `stop` passes also when nothing is there.
+- Hand secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
+  machine can read those. What a script prints is recorded, with the values of the secrets taken out.
+- A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
+  `start` hand it on under the right one.
+- **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
+  `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
+  the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
+  machine that was paused all the same loses its step to another one.
+- A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
+  just joined has 10 seconds to get its first work, also when `idle` is shorter.
+- One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
+  step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
+  starts one, or switches remotes on, begins the count again.
+- What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
+- With the table `parallel` one is started only while more machines let the factory work on more items. While the hard
+  limit or the history holds the number down, none is.
 
 ### How many items a machine takes
 
@@ -97,6 +182,32 @@ when nothing runs. Those that are set aside do not count.
 
 `satelle status` and the page of the factory show how many run and are parked, the number, the hard limit, and what decided
 the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
+
+### A trial of a commit
+
+A trial is one story that runs on a commit of the factory that need not be applied. It is raised with
+`satelle story new FILE --commit COMMIT`: see "Try a commit before it is applied" in RUN.md. The applied
+`satelle.toml` says how far it goes:
+
+```toml
+[trial]
+ends = ["approved"]
+secrets = ["GH_TOKEN"]
+```
+
+Without this table a trial is refused. When the work, needs and gates of a step in `ends` have passed, or `when` skips
+that step, the trial ends there: it goes no further and enters no queue. Each name is a step of some workflow, and
+neither an end nor parked. Without `secrets` a trial uses none.
+
+The workflows, gates, scripts, skills and agents come from the commit. `satelle.toml`, the groups and the limit of
+waiting stories stay those that are applied. What the commit itself says under `trial` does not count.
+
+A commit is refused when its workflow for the story reaches no step in `ends`, passes one by, enters a queue before
+one, or uses a secret that is not listed, and when one of its agents signs in with a variable that no applied agent
+signs in with. `ends` and `secrets` are fixed when the trial is raised: a later apply does not change them.
+
+A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
+it is at work it takes a place like any other story.
 
 ## agents.toml
 
@@ -162,6 +273,7 @@ and `waiting` are each written once.
 | `steps.NAME.writes` | The files the agent may write, as patterns. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.secrets` | The secrets the command is given. |
+| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or its lease has run out. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |
@@ -277,9 +389,9 @@ than the limit can then wait there. See [Put a story on hold](RUN.md#put-a-story
 ### Another repository for a story
 
 `satelle story revise` can give a story another repository while the story is still at its first step, or, with
-`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits by the
-applied rules. Its branch in the earlier repository is kept. A held story that would come straight to the step where
-stories wait needs a place there.
+`waits`, until it leaves the step named there. The story then starts afresh there, in the workflow that fits
+by the rules of the version it is on. Its branch in the earlier repository is kept. A held story that would come
+straight to the step where stories wait needs a place there.
 
 ### An inbox before the backlog
 
@@ -433,7 +545,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_CATEGORY` | Its category. |
 | `SATELLE_TAGS` | Its tags, with a space between them. |
 | `SATELLE_WORKFLOW` | Its workflow. |
-| `SATELLE_VERSION` | The version of the applied workflows it is on. |
+| `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |
 | `SATELLE_GATE` | The gate, when the script is one of a gate. |
 | `SATELLE_ATTEMPT` | The number of the attempt. |
@@ -464,6 +576,8 @@ The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, a
 Both work in the same way on every machine: the prime makes the record, and the command waits for its answer. When no
 prime answers within two minutes, or the machine cannot fetch the applied commit, the command ends with 75, and the
 script passes that on, so that the step is tried again. With `set -e`, `id=$("$SATELLE" story new FILE)` does so.
+On the machine that was prime when the server went away the act is kept until it is prime again: the command prints
+the ID in the same way, says on standard error that it waits for the server, and ends with 0.
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.

@@ -26,9 +26,11 @@ const usage = `satelle COMMAND
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs
   apply                             apply the committed .satelle folder
-  story new FILE                    raise a story from a TOML file
+  story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
+                                    factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
-  story ls                          list the stories and tasks
+  story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
+                                    their results
   story show ID                     show one of them
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
@@ -38,7 +40,13 @@ const usage = `satelle COMMAND
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
   unhold ID [REASON]                take a story off hold; it goes on at the same step
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
+  remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
+                                    by itself
+  remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
+  remote off [REASON]               start no more of them, and stop each once it has no work
+  remote on                         let Satelle start them again
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]
@@ -107,6 +115,9 @@ type call struct {
 }
 
 func main() {
+	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
+		os.Exit(host.Keep(os.Args[2:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
@@ -142,7 +153,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if (name == "story" || name == "key" || name == "service") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -155,7 +166,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if name == "version" && slices.Equal(args, []string{host.Takes}) {
-		_, err := fmt.Fprintln(out, host.Form)
+		_, err := fmt.Fprintln(out, host.Before, host.Form)
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
@@ -241,15 +252,20 @@ type command struct {
 
 var commands = map[string]command{
 	"apply":        {0, 0, call.apply},
-	"story new":    {1, 1, call.storyNew},
+	"story new":    {1, 3, call.storyNew},
 	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 0, call.storyList},
+	"story ls":     {0, 2, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
 	"hold":         {2, -1, call.hold},
 	"unhold":       {1, -1, call.unhold},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
+	"remote start": {1, 1, call.remoteStart},
+	"remote stop":  {1, -1, call.remoteStop},
+	"remote off":   {0, -1, call.remoteOff},
+	"remote on":    {0, 0, call.remoteOn},
 	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},

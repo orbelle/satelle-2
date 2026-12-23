@@ -212,3 +212,22 @@ func TestWaitingLimitNeverRefusesAStoryThatIsThereAC5(t *testing.T) {
 		t.Fatalf("%+v", i)
 	}
 }
+
+func TestAC7TrialsAreNotCountedAsWaitingOrFinished(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allows(limited(t, "min = 1", "max = 9", `last = "4d"`, `window = "2d"`), "aaa", "backlog"))
+	w.create("sto_1", Created{})
+	w.try("sto_2", onTrial(t, "bbb"), Created{})
+	if i := w.intake(); i.Waiting != 1 {
+		t.Fatalf("%+v", i)
+	}
+	w.refused(w.book.Create("sto_3", Created{}, owner), "no new story is taken")
+	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
+	w.settle()
+	if it := w.item("sto_2"); !it.Ended || it.Trial.Result != Passed {
+		t.Fatalf("%+v", it)
+	}
+	if i := w.intake(); i.Waiting != 0 || i.Finished != 0 {
+		t.Fatalf("%+v", i)
+	}
+}
