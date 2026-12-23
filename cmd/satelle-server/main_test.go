@@ -5,6 +5,8 @@ import (
 	"io"
 	"log"
 	"os"
+	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -27,6 +29,9 @@ func opened(t *testing.T) error {
 
 func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T) {
 	d := cloudtest.Empty(t)
+	if !strings.HasPrefix(usage, "usage: satelle-server serve ") {
+		t.Errorf("AC1: the usage begins with %.40q", usage)
+	}
 	settings := map[string]string{
 		"SATELLE_SERVER_BASE_URL": "https://server.example", "SATELLE_SERVER_HUB_URL": "https://hub.example", "SATELLE_SERVER_SITE_URL": "https://site.example",
 		"SATELLE_SERVER_OIDC_ISSUER": "https://issuer.example", "SATELLE_SERVER_OIDC_CLIENT_ID": "id", "SATELLE_SERVER_OIDC_CLIENT_SECRET": "a-secret-value",
@@ -87,6 +92,19 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		os.Setenv("SATELLE_SERVER_DATABASE_URL", address)
 		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: the check that the database can be reached failed") {
 			t.Errorf("AC8: a database that is not there: %v", err)
+		}
+	}
+}
+
+func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
+	program := filepath.Join(t.TempDir(), "satelle-server")
+	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	for _, flag := range []string{"--database-url", "--database", "--db"} {
+		out, err := exec.Command(program, "serve", flag, "postgres://satelle:fixture-secret@127.0.0.1:1/satelle").CombinedOutput()
+		if err == nil || !strings.Contains(string(out), "usage") || strings.Contains(string(out), "fixture-secret") {
+			t.Errorf("AC3: satelle-server serve %s: %v\n%s", flag, err, out)
 		}
 	}
 }

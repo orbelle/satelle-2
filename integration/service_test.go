@@ -14,7 +14,10 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 	w.serveThePages()
 	m := w.machine("one", w.newer)
 	m.stage = m.home
-	m.env = append(m.env, "STAGE="+m.stage, "SHELL=/bin/sh")
+	shell := filepath.Join(m.home, "shell")
+	writeFile(t, shell, "#!/bin/sh\nPATH='"+m.path+"'\nexport PATH\nwhile test \"$1\" != -c; do shift; done\neval \"$2\"\n")
+	m.env = append(m.env, "STAGE="+m.stage, "SHELL="+shell)
+	writeFile(t, filepath.Join(m.home, ".gitconfig"), "[user]\n\tname = Ann\n\temail = ann@example.com\n")
 	if err := os.MkdirAll(filepath.Join(m.stage, "sessions"), 0o700); err != nil {
 		t.Fatal(err)
 	}

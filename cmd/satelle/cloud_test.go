@@ -1,0 +1,279 @@
+package main
+
+import (
+	"crypto/ed25519"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/json"
+	"io/fs"
+	"maps"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type cloudStandIn struct {
+	*httptest.Server
+	mu     sync.Mutex
+	keys   map[string]ed25519.PublicKey
+	hosts  map[string]*cloud.Host
+	prime  int64
+	events map[string][]ledger.Event
+}
+
+func newCloud(t *testing.T) *cloudStandIn {
+	t.Helper()
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}}
+	mux := http.NewServeMux()
+	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
+		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			said, err := answer(r)
+			if fault, is := err.(cloud.Fault); is {
+				w.WriteHeader(fault.Status)
+				said = fault
+			} else if err != nil {
+				w.WriteHeader(http.StatusBadRequest)
+				said = cloud.Fault{Text: err.Error()}
+			}
+			json.NewEncoder(w).Encode(said)
+		})
+	}
+	of := func(pattern string, answer func(r *http.Request, this *cloud.Host, factory string) (any, error)) {
+		handle(pattern, func(r *http.Request) (any, error) {
+			this := s.hosts[strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")]
+			if this == nil {
+				return nil, cloud.Refuse(http.StatusUnauthorized, "the sign-in is not known")
+			}
+			factory := r.URL.Query().Get("factory")
+			if factory != "" && s.events[factory] == nil {
+				return nil, cloud.Refuse(http.StatusNotFound, "there is no factory %s", factory)
+			}
+			return answer(r, this, factory)
+		})
+	}
+	handle("POST "+cloud.DevicePath, func(r *http.Request) (any, error) {
+		var asked cloud.Asked
+		if err := json.NewDecoder(r.Body).Decode(&asked); err != nil {
+			return nil, err
+		}
+		signed := cloud.ByPerson
+		if asked.Device {
+			signed = cloud.ByDevice
+		}
+		return cloud.Device{Code: s.signs(asked.Machine, signed), Word: "BCDF-GHJK", Address: s.URL + "/device"}, nil
+	})
+	handle("POST "+cloud.TokenPath, func(r *http.Request) (any, error) {
+		var redeem cloud.Redeem
+		err := json.NewDecoder(r.Body).Decode(&redeem)
+		return cloud.Credential{Token: redeem.Code, Principal: "ann", Hub: s.URL}, err
+	})
+	handle("POST "+cloud.ChallengePath, func(*http.Request) (any, error) { return cloud.Challenge{Value: "a-challenge"}, nil })
+	handle("POST "+cloud.KeyTokenPath, func(r *http.Request) (any, error) {
+		var signed cloud.Signed
+		var said cloud.Statement
+		if err := json.NewDecoder(r.Body).Decode(&signed); err != nil {
+			return nil, err
+		}
+		if err := json.Unmarshal([]byte(signed.Statement), &said); err != nil {
+			return nil, err
+		}
+		for name, public := range s.keys {
+			if cloud.Fingerprint(public) == said.Key && said.Value == "a-challenge" && ed25519.Verify(public, signed.Message(), signed.Signature) {
+				return cloud.Credential{Token: s.signs(said.Host, cloud.ByKey), Principal: "ann", Hub: s.URL, Key: name}, nil
+			}
+		}
+		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
+	})
+	of("POST "+cloud.FactoriesPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		var join cloud.Join
+		if err := json.NewDecoder(r.Body).Decode(&join); err != nil {
+			return nil, err
+		}
+		if s.events[join.Name] == nil {
+			s.events[join.Name] = []ledger.Event{join.First}
+		}
+		return s.head(join.Name), nil
+	})
+	of("GET "+cloud.HeadPath, func(_ *http.Request, _ *cloud.Host, factory string) (any, error) { return s.head(factory), nil })
+	of("GET "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
+		after, err := strconv.Atoi(r.URL.Query().Get("after"))
+		return s.events[factory][min(max(after, 0), len(s.events[factory])):], err
+	})
+	of("POST "+cloud.EventsPath, func(r *http.Request, _ *cloud.Host, factory string) (any, error) {
+		var more []ledger.Event
+		if err := json.NewDecoder(r.Body).Decode(&more); err != nil {
+			return nil, err
+		}
+		head := s.head(factory)
+		if err := ledger.Continue(head.Sequence, head.Hash, more); err != nil {
+			return nil, err
+		}
+		s.events[factory] = append(s.events[factory], more...)
+		return s.head(factory), nil
+	})
+	of("GET "+cloud.HostsPath, func(_ *http.Request, this *cloud.Host, _ string) (any, error) { return s.seenBy(this), nil })
+	of("POST "+cloud.PrimePath, func(r *http.Request, this *cloud.Host, factory string) (any, error) {
+		var beat cloud.Beat
+		if err := json.NewDecoder(r.Body).Decode(&beat); err != nil {
+			return nil, err
+		}
+		if s.prime == 0 && !beat.Leaves {
+			s.prime = this.ID
+		}
+		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
+		return cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}, nil
+	})
+	s.Server = httptest.NewServer(mux)
+	t.Cleanup(s.Close)
+	return s
+}
+
+func (s *cloudStandIn) signs(machine, how string) (token string) {
+	token = "token-" + rand.Text()
+	s.hosts[token] = &cloud.Host{ID: int64(len(s.hosts) + 1), Machine: machine, Signed: how, Principal: "ann"}
+	return token
+}
+
+func (s *cloudStandIn) head(factory string) cloud.Head {
+	sequence, hash := ledger.Head(s.events[factory])
+	return cloud.Head{Sequence: sequence, Hash: hash}
+}
+
+func (s *cloudStandIn) seenBy(this *cloud.Host) (all []cloud.Host) {
+	for _, h := range slices.SortedFunc(maps.Values(s.hosts), func(a, b *cloud.Host) int { return int(a.ID - b.ID) }) {
+		if h.Seen.IsZero() {
+			continue
+		}
+		known := *h
+		known.This, known.Prime = h == this, h.ID == s.prime
+		all = append(all, known)
+	}
+	return all
+}
+
+func (s *cloudStandIn) newKey(t *testing.T, name string) (private string) {
+	t.Helper()
+	public, key, err := ed25519.GenerateKey(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.keys[name] = public
+	return base64.StdEncoding.EncodeToString(key.Seed())
+}
+
+func (w *world) tells(out string, wants ...string) {
+	w.t.Helper()
+	for _, want := range wants {
+		if !strings.Contains(out, want) {
+			w.t.Errorf("it does not say %q:\n%s", want, out)
+		}
+	}
+}
+
+func (w *world) given() string { return w.read(".config/satelle/factories/list.json") }
+
+func readyToJoin(t *testing.T) (w *world, server string) {
+	t.Helper()
+	w, server = newWorld(t), newCloud(t).URL
+	w.env = append(w.env, "SHELL=/bin/sh")
+	w.ok("login", server)
+	return w, server
+}
+
+func TestAC2JoinLeavesASoundServiceAsItIs(t *testing.T) {
+	t.Parallel()
+	w, _ := readyToJoin(t)
+	w.setting("linger")
+	w.program = filepath.Join(t.TempDir(), "satelle")
+	w.must(os.Link(program, w.program))
+	w.ok("service", "install")
+	w.ok("service", "drop")
+	unit, calls := w.read(".config/systemd/user/satelle.service"), w.changing()
+	sound := func(more ...string) {
+		t.Helper()
+		w.tells(w.ok("join"), append(more, w.factory+" is given to the service", "the service runs, starts at boot, and works for this factory")...)
+		if unit == "" || w.read(".config/systemd/user/satelle.service") != unit || !slices.Equal(w.changing(), calls) || !strings.Contains(w.given(), w.factory) {
+			t.Errorf("join changed the service, or did not give the factory: %v\n%s", w.changing(), w.given())
+		}
+	}
+	sound()
+	w.ok("service", "drop")
+	theirs := w.program
+	w.program = program
+	sound("it runs " + theirs + ", satelle dev")
+}
+
+func TestAC3JoinWithoutTheServiceOnlyJoins(t *testing.T) {
+	t.Parallel()
+	w, server := readyToJoin(t)
+	for _, args := range [][]string{{"join", "--no-service"}, {"join", server, "--no-service"}} {
+		w.tells(w.ok(args...), "joined to "+server, "satelle service install")
+		if _, err := os.Stat(w.unit()); err == nil || len(w.changing()) != 0 || w.given() != "" {
+			t.Errorf("%v set up a service: %v\n%s", args, w.changing(), w.given())
+		}
+	}
+	w.refused("satelle COMMAND", "join", server, "another")
+}
+
+func TestAC4JoinSucceedsWhereNoServiceCanBeInstalled(t *testing.T) {
+	t.Parallel()
+	w, server := readyToJoin(t)
+	w.setting("broken")
+	out := w.ok("join")
+	w.tells(out, "joined to "+server, "Failed to connect to bus", "satelle serve does the work")
+	if _, err := os.Stat(w.unit()); err == nil || strings.Contains(out, "wrote") {
+		t.Errorf("a unit is left, or join says so:\n%s", out)
+	}
+}
+
+func TestLoginWithAKeySignsInAndSaysNoKey(t *testing.T) {
+	t.Parallel()
+	w, server := newWorld(t), newCloud(t)
+	private := server.newKey(t, "setup")
+	vault := filepath.Join(t.TempDir(), "vault")
+	w.write(vault, private+"\n")
+	plain := w.env
+	for how, c := range map[string]struct{ env, args []string }{
+		"the variable": {[]string{"SATELLE_AGENT_SIGNIN_KEY=" + private}, []string{"--key"}},
+		"a command":    {[]string{"VAULT=" + vault}, []string{"--key-from", `cat "$VAULT"`}},
+	} {
+		w.env = append(slices.Clone(plain), c.env...)
+		out := w.ok(append([]string{"login", server.URL}, c.args...)...)
+		if out != "signed in to "+server.URL+" as ann with the key setup" {
+			t.Errorf("login with the key of %s says\n%s", how, out)
+		}
+		w.env = plain
+		out = w.ok("join", "--no-service") + w.ok("status")
+		w.tells(out, "joined to "+server.URL, "signed in as ann with the key setup")
+		files := 0
+		w.must(filepath.WalkDir(w.stage, func(path string, d fs.DirEntry, err error) error {
+			if err != nil || !d.Type().IsRegular() {
+				return err
+			}
+			files++
+			data, err := os.ReadFile(path)
+			if strings.Contains(string(data), private) {
+				t.Errorf("after login with the key of %s, %s holds the private half", how, path)
+			}
+			return err
+		}))
+		if files == 0 || strings.Contains(out, private) {
+			t.Errorf("the private half is said, or nothing was searched: %d files\n%s", files, out)
+		}
+		w.ok("login", server.URL)
+	}
+}

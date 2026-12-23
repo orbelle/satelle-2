@@ -166,8 +166,16 @@ The two workflows below are the ones this factory runs. They are an example, not
 
 ## Tests
 
-- An integration test follows a path a user takes, from the first command to the result they see, through the installed program.
-- Each path is written down first, as the behaviour agreed. A new integration test names its path.
+- An integration test follows a path a user takes, from the first command to the result they see, through the installed programs or the image of the worker, and acts and looks only where a user does.
+- Each path is written down first, as the behaviour agreed. A new integration test names its path. ./integration holds one test for each and no other:
+  1. A person installs satelle, or replaces an older one, and updates it later.
+  2. A person signs a machine in, joins a factory, raises a story on the web, and sees it done and released.
+  3. An AI client raises a story and reads how it goes.
+  4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
+  5. The server is away for a while and comes back, and no work is lost or done twice.
+  6. A machine takes a new release while an agent works, and the work goes on.
+  7. A machine with nobody present becomes a worker, does a story, and leaves.
+  8. The service works for the factories of a machine after it is installed.
 - Anything smaller is a unit test, beside the code.
 - A test that costs more machine time than the faults it finds are worth is removed.
 

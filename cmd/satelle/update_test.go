@@ -4,6 +4,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -63,12 +64,21 @@ func newWorldWith(t *testing.T, script string, changes ...string) *world {
 	if script != "" {
 		data = []byte(strings.ReplaceAll(script, "NEXT", built[newer]))
 	}
+	installer, err := os.ReadFile("../../scripts/install.sh")
+	w.must(err)
 	asset := release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
 	files := map[string]string{
 		"/latest/download/release.json":            `{"version": "v` + newer + `"}`,
 		"/download/v" + newer + "/" + release.Sums: fmt.Sprintf("%x  %s\n", sha256.Sum256(data), asset),
 		"/download/v" + newer + "/" + asset:        string(data),
+		"/download/v" + newer + "/install.sh":      string(installer),
 	}
+	w.env = append(w.env, "SATELLE_RELEASE_BASE="+serveFiles(t, files))
+	return w
+}
+
+func serveFiles(t *testing.T, files map[string]string) (address string) {
+	t.Helper()
 	server := httptest.NewServer(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 		text, found := files[r.URL.Path]
 		if !found {
@@ -78,8 +88,7 @@ func newWorldWith(t *testing.T, script string, changes ...string) *world {
 		out.Write([]byte(text))
 	}))
 	t.Cleanup(server.Close)
-	w.env = append(w.env, "SATELLE_RELEASE_BASE="+server.URL)
-	return w
+	return server.URL
 }
 
 func (w *world) pause(at string) (goOn func()) {
@@ -432,4 +441,47 @@ func TestAC6DoctorFindsNoFaultWhenTheReleasesDoNotAnswer(t *testing.T) {
 	w.refused("nothing is changed", "update")
 	w.env = append(w.env, "SATELLE_ITEM=sto_1", "SATELLE_SESSION=s")
 	w.refused("update is refused: this is an agent's session", "update")
+}
+
+func TestAC1AnUpdateThatFailsItsCheckChangesNothing(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	built, err := stamped()
+	w.must(err)
+	data, err := os.ReadFile(built[newer])
+	w.must(err)
+	asset := release.Asset(release.Platform{OS: runtime.GOOS, Arch: runtime.GOARCH})
+	folder := filepath.Dir(w.program)
+	w.write(w.program+".prev", "the one before that")
+	files := func() map[string]string {
+		held := map[string]string{}
+		entries, err := os.ReadDir(folder)
+		w.must(err)
+		for _, e := range entries {
+			data, err := os.ReadFile(filepath.Join(folder, e.Name()))
+			w.must(err)
+			held[e.Name()] = string(data)
+		}
+		return held
+	}
+	before := files()
+	at := "/download/v" + newer + "/"
+	for name, c := range map[string]struct {
+		want   string
+		served map[string]string
+	}{
+		"a tampered file":   {"the checksum of " + asset, map[string]string{at + release.Sums: fmt.Sprintf("%x  %s\n", sha256.Sum256(data), asset), at + asset: string(data) + "x"}},
+		"a missing sum":     {release.Sums + " has no entry for " + asset, map[string]string{at + release.Sums: "0123  install.sh\n", at + asset: string(data)}},
+		"a failed download": {"404", map[string]string{at + asset: string(data)}},
+	} {
+		c.served["/latest/download/release.json"] = `{"version": "v` + newer + `"}`
+		w.env = append(w.env, "SATELLE_RELEASE_BASE="+serveFiles(t, c.served))
+		out, err := w.run("update")
+		if err == nil || !strings.Contains(out, c.want) || !strings.Contains(out, "nothing is changed") {
+			t.Errorf("AC1: %s: %v\n%s", name, err, out)
+		}
+		if !maps.Equal(files(), before) {
+			t.Errorf("AC1: %s changed the programs", name)
+		}
+	}
 }

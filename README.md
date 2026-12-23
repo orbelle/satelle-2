@@ -135,6 +135,8 @@ A test package that runs Git calls `testutil.RunWithoutGitFsync` (or
 `testutil.DisableGitFsync`) from its `TestMain`, which puts `core.fsync=none` in
 the environment through `GIT_CONFIG_COUNT`, never in a Git configuration file.
 Put unit tests beside the code and integration tests under `integration/`.
+An integration test is one of the eight paths of a user in [SPEC](docs/SPEC.md#tests).
+The test of a detail belongs to its package.
 An integration test starts a command with `commandEnv` (`integration/env_test.go`):
 an environment built from nothing, with `HOME`, the XDG directories, `TMPDIR` and
 `GOTMPDIR` under the test's root, plus the variables the test names. The host's

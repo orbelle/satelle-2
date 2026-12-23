@@ -601,20 +601,23 @@ go test -tags perf -count=1 -v ./engine
 (`go run ./cmd/with-postgres go test -count=1 -timeout 15m ./...`).
 The train may use `make check` as is.
 
-On a 16-thread host the suite takes 65 seconds. The 15 minute timeout
-leaves room for a busy host. The integration package is the longest: its tests
-run in parallel (`t.Parallel()`), each with temporary directories and ports
-of its own. A test starts a hub or a server through `hosted`: the test holds
-the address until it ends, and the program takes a free port itself and says
-which. A test that must change the process environment
-(`t.Setenv`) or that measures a wall-clock budget runs before them, on its
-own. A new integration test should be parallel unless it needs
-one of those, should take its environment through the command it runs
-(`commandEnv`), should write its files with `writeLocked` (a file written
-while another test forks can fail to run with "text file busy"), and
-should poll for a condition rather than sleep for a fixed time.
-A test waits with `testutil.Until`, which returns as soon as the condition
-holds and gives up only after `testutil.Patience`, so that a busy host fails
-no test. A package whose tests start programs runs them under
+The 15 minute timeout leaves room for a busy host. The integration package
+takes about a minute on a 16-thread host. It is the eight paths of a user that
+[SPEC](SPEC.md#tests) lists. They all run in parallel
+(`t.Parallel()`), and at most two of them start containers. They start, watch
+and end programs through `testutil.Start`, which fails the test at once when a
+program that it needs has ended, and lets no program outlive the test. A server
+gets its address from `testutil.Hold`: the test holds the address until it ends,
+and the program takes a free port itself and says which. A path waits with
+`testutil.Await`, which ends when the state is seen and has no limit but that of
+the run. A detail belongs to the tests of its package. A package test that must
+change the process environment (`t.Setenv`) or that measures a wall-clock budget
+runs before the parallel ones, on its own. An integration test takes its
+environment through the command it runs (`commandEnv`) and writes its files with
+`writeLocked` (a file written while another test forks can fail to run with
+"text file busy").
+A package test waits with `testutil.Until`, which returns as soon as the
+condition holds and gives up only after `testutil.Patience`, so that a busy host
+fails no test. A package whose tests start programs runs them under
 `testutil.Main`: what a test started ends with the run, also when the run is
 stopped or killed.

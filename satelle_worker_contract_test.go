@@ -21,7 +21,7 @@ func TestAC1TheWorkerImageHoldsOnlyTheReleaseGitAndWhatTheStartNeeds(t *testing.
 		"FROM debian:bookworm-slim\n",
 		"\nCOPY --chown=10001:10001 --chmod=0755 satelle-linux-amd64 /home/satelle/.local/bin/satelle\n",
 		"\nUSER 10001:10001\n",
-		" SATELLE_FACTORY=/home/satelle/work/factory\n",
+		"\nENV HOME=/home/satelle PATH=/home/satelle/.local/bin:/usr/local/bin:/usr/bin:/bin SATELLE_FACTORY=/home/satelle/work/factory\n",
 		"\nENTRYPOINT [\"/usr/bin/tini\", \"--\", \"/home/satelle/.local/bin/satelle\", \"worker\", \"--start\"]\n",
 	} {
 		if !strings.Contains(file, want) {
@@ -36,7 +36,7 @@ func TestAC1TheWorkerImageHoldsOnlyTheReleaseGitAndWhatTheStartNeeds(t *testing.
 	if want := []string{"ca-certificates", "git", "procps", "tini", "xz-utils"}; !slices.Equal(packages, want) {
 		t.Errorf("AC1: the image installs %v and not %v", packages, want)
 	}
-	for word, most := range map[string]int{"FROM ": 1, "COPY ": 1, "RUN ": 1, "ADD ": 0, "VOLUME": 0, "curl": 0, "wget": 0, "http://": 0, "https://": 1} {
+	for word, most := range map[string]int{"FROM ": 1, "COPY ": 1, "RUN ": 1, "ENV ": 1, "ADD ": 0, "VOLUME": 0, "curl": 0, "wget": 0, "http://": 0, "https://": 1} {
 		if n := strings.Count(file, word); n != most {
 			t.Errorf("AC1: the image has %q %d times and not %d", word, n, most)
 		}

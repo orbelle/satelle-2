@@ -163,6 +163,42 @@ func TestAC4AToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) 
 	}
 }
 
+func TestAC4AC8AWrongKeyOfAnAgentIsNamedAndOnlyItsWorkWaits(t *testing.T) {
+	s := newSite(t, cloudtest.Migrated(t))
+	atHome(t)
+	broken := filepath.Join(os.Getenv("STAGE"), "broken", "with-a-wrong-key")
+	write(t, broken, "Invalid API key")
+	t.Cleanup(func() { os.Remove(broken) })
+	reader := strings.NewReplacer("coder", "reader", "claude", "grok", "one", "two").Replace(coder)
+	m := s.lone(agentWork(agentsFile, strings.Replace(coder, "model = \"coder\"", "model = \"with-a-wrong-key\"", 1)+reader,
+		"workflows/read.toml", strings.NewReplacer("small", "read", "coder", "reader").Replace(works)), begun{})
+	m.remote("")
+	m.serve()
+	m.raise("sto_1")
+	must(t, m.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child", Workflow: "read"}, ann))
+	m.until("the work of the other agent ends", func() bool { return m.ended("sto_2") })
+	m.waits("sto_1", "it has not got agent coder: ", "Invalid API key")
+	named := func(agents []cloud.Agent) bool {
+		is := func(name, state, reason string) bool {
+			return slices.ContainsFunc(agents, func(a cloud.Agent) bool {
+				return a.Name == name && a.State == state && strings.Contains(a.Reason, reason)
+			})
+		}
+		return is("coder", cloud.Failing, "Invalid API key") && is("reader", cloud.Working, "")
+	}
+	m.until("status names the agent and what it said", func() bool {
+		now, err := m.Status(t.Context())
+		must(t, err)
+		return named(now.Agents)
+	})
+	m.until("the hub knows the agent and what it said", func() bool {
+		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool { return h.This && named(h.Agents) })
+	})
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("AC4: it took the work of an agent that cannot sign in")
+	}
+}
+
 func gitHost(t *testing.T, dir string) (address string, refuse *atomic.Pointer[string]) {
 	t.Helper()
 	at, err := exec.Command("git", "--exec-path").Output()

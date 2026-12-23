@@ -7,7 +7,6 @@ import (
 	"os/exec"
 	"path/filepath"
 	"sync/atomic"
-	"syscall"
 	"testing"
 )
 
@@ -78,14 +77,6 @@ func (p *Program) Wait() error {
 func (p *Program) Kill() {
 	p.Cmd.Process.Kill()
 	<-p.ended
-}
-
-func (p *Program) Stop() {
-	p.t.Helper()
-	p.Cmd.Process.Signal(syscall.SIGTERM)
-	if err := p.Wait(); err != nil {
-		p.t.Fatalf("%s did not stop cleanly: %v\n%s", p.name, err, p.Said())
-	}
 }
 
 func KillUnder(t Limited, dir string) {

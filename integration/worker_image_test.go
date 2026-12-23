@@ -1,0 +1,360 @@
+package integration
+
+import (
+	"archive/tar"
+	"bytes"
+	"compress/gzip"
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"html"
+	"io"
+	"net"
+	"net/http"
+	"net/http/cgi"
+	"net/http/httptest"
+	"net/url"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+const (
+	coderKey  = "the-key-of-the-coder-4711"
+	readerKey = "the-key-of-the-reader-0815"
+	gitToken  = "the-token-for-git-2718"
+
+	agentStandIn = `#!/bin/sh
+test "$1" != --version || { echo "PROGRAM 7.1"; exit; }
+case PROGRAM in
+claude)
+	cat > /dev/null
+	say() { printf '{"type":"result","is_error":false,"structured_output":{"verdict":"%s","reason":"%s"}}\n' "$1" "$2"; exit; } ;;
+*) say() { printf '{"type":"result","is_error":false,"result":"{\\"verdict\\":\\"%s\\",\\"reason\\":\\"%s\\"}"}\n' "$1" "$2"; exit; } ;;
+esac
+test "$(printf %s "$OWN" | sha256sum | cut -c 1-64)" = RIGHT || { echo '{"type":"result","is_error":true,"result":"Invalid API key"}'; exit 1; }
+test -z "${OTHER-}${SATELLE_GIT_TOKEN-}${SATELLE_AGENT_SIGNIN_KEY-}" || say failed "it was given what is not its own"
+test -n "${SATELLE_ITEM-}" || say passed ok
+test PROGRAM != claude || echo made > "made-$SATELLE_ITEM"
+say passed "PROGRAM did it"
+`
+	quill = "#!/bin/sh\ntest \"${1-}\" = version && echo quill 3.2 || echo written with a quill\n"
+)
+
+func agentProgram(program, own, right, other string) string {
+	return strings.NewReplacer("PROGRAM", program, "OWN", own, "RIGHT", fmt.Sprintf("%x", sha256.Sum256([]byte(right))), "OTHER", other).Replace(agentStandIn)
+}
+
+func packed(t *testing.T, name, text string) string {
+	t.Helper()
+	var all bytes.Buffer
+	zipped := gzip.NewWriter(&all)
+	tarred := tar.NewWriter(zipped)
+	if err := tarred.WriteHeader(&tar.Header{Name: name, Mode: 0o755, Size: int64(len(text))}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tarred.Write([]byte(text)); err != nil {
+		t.Fatal(err)
+	}
+	if err := tarred.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := zipped.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return all.String()
+}
+
+func dockerCommand(args ...string) *exec.Cmd {
+	cmd := toolchainCommand("docker", args...)
+	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"} {
+		if value, ok := os.LookupEnv(name); ok {
+			cmd.Env = append(cmd.Env, name+"="+value)
+		}
+	}
+	return cmd
+}
+
+func docker(t *testing.T, args ...string) (string, error) {
+	t.Helper()
+	out, err := dockerCommand(args...).CombinedOutput()
+	return strings.TrimSpace(string(out)), err
+}
+
+func dockerOK(t *testing.T, args ...string) string {
+	t.Helper()
+	out, err := docker(t, args...)
+	if err != nil {
+		t.Fatalf("docker %v: %v\n%s", args, err, out)
+	}
+	return out
+}
+
+func dockerRun(t *testing.T, named []string, args ...string) (id string) {
+	t.Helper()
+	id, remove, err := pgtest.Run(t.Context(), append(dockerCommand().Env, named...), "satelle-worker-test-"+strings.ToLower(rand.Text()), args...)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			said, _ := docker(t, "logs", id)
+			t.Logf("the container %s says:\n%s", id, said)
+		}
+		remove()
+	})
+	return id
+}
+
+func (w *world) workerImage() (image string) {
+	t := w.t
+	t.Helper()
+	context := t.TempDir()
+	if err := os.Link(w.newer.program, filepath.Join(context, "satelle-linux-amd64")); err != nil {
+		t.Fatal(err)
+	}
+	image = "satelle-worker-test:" + strings.ToLower(rand.Text())
+	dockerOK(t, "build", "--quiet", "--platform", "linux/"+runtime.GOARCH, "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
+	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
+	return image
+}
+
+func (w *world) reachable(image string, addresses ...string) (network string) {
+	t := w.t
+	t.Helper()
+	sockets, err := os.MkdirTemp("", "relay")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(sockets) })
+	for _, address := range addresses {
+		to, err := url.Parse(address)
+		if err != nil {
+			t.Fatal(err)
+		}
+		l, err := net.Listen("unix", filepath.Join(sockets, to.Port()+".sock"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { l.Close() })
+		go func() {
+			for {
+				from, err := l.Accept()
+				if err != nil {
+					return
+				}
+				go testutil.Pass(from, to.Host)
+			}
+		}()
+	}
+	program := filepath.Join(t.TempDir(), "relay")
+	build := toolchainCommand("go", "build", "-o", program, "./integration/testdata/relay")
+	build.Env, build.Dir = toolchainEnv("CGO_ENABLED=0"), repoRoot(t)
+	if out, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("%v\n%s", err, out)
+	}
+	return "container:" + dockerRun(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", image, "/sockets")
+}
+
+func gitHost(t *testing.T, repositories string) *httptest.Server {
+	t.Helper()
+	at, err := fixtureCommand(t, "git", "--exec-path").Output()
+	if err != nil {
+		t.Fatal(err)
+	}
+	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
+	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, word, _ := r.BasicAuth(); word != gitToken {
+			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
+			w.WriteHeader(http.StatusUnauthorized)
+			return
+		}
+		backend.ServeHTTP(w, r)
+	}))
+	t.Cleanup(host.Close)
+	return host
+}
+
+func shown(body string) string {
+	return strings.Join(strings.Fields(html.UnescapeString(regexp.MustCompile(`<[^>]*>`).ReplaceAllString(body, " "))), " ")
+}
+
+func (w *world) opened(key string) string {
+	w.t.Helper()
+	_, row, _ := strings.Cut(w.open("/f/trial/?open="+key), `<tr class="row" id="`+key+`"`)
+	head, detail, found := strings.Cut(row, `<tr class="detail">`)
+	if !found || strings.Contains(head, `<tr class="row"`) {
+		return ""
+	}
+	detail, _, _ = strings.Cut(detail, "</tr>")
+	return shown(detail)
+}
+
+func (w *world) machinesShown() (keys []string) {
+	w.t.Helper()
+	for _, row := range regexp.MustCompile(`<tr class="row" id="(machine-\d+)"`).FindAllStringSubmatch(w.open("/f/trial/"), -1) {
+		keys = append(keys, row[1])
+	}
+	return keys
+}
+
+func (w *world) machineWith(text string) (key string) {
+	w.t.Helper()
+	keys := w.machinesShown()
+	if i := slices.IndexFunc(keys, func(key string) bool { return strings.Contains(w.opened(key), text) }); i >= 0 {
+		return keys[i]
+	}
+	return ""
+}
+
+func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	image := w.workerImage()
+
+	files := map[string]string{"claude": agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"),
+		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill}
+	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
+	}))
+	t.Cleanup(tools.Close)
+	gits := gitHost(t, w.remotes)
+	tool := func(name, file, more string) string {
+		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, tools.URL, file, sha256.Sum256([]byte(files[file])), more)
+	}
+	flow := func(name, second string) string {
+		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, second)
+	}
+
+	m := w.machine("laptop", w.newer)
+	child, bare := filepath.Join(m.home, "child"), filepath.Join(w.remotes, "child.git")
+	writeFile(t, filepath.Join(child, "README"), "a child\n")
+	git(t, child, "init", "-q", "-b", "main")
+	git(t, child, "add", "--all")
+	git(t, child, "commit", "-q", "-m", "Start")
+	git(t, child, "clone", "-q", "--bare", child, bare)
+	git(t, child, "remote", "add", "origin", bare)
+	git(t, bare, "config", "http.receivepack", "true")
+	m.makeFactory("trial", map[string]string{
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gits.URL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
+			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
+		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]"),
+		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
+		"workflows/held.toml":  flow("held", "command = \"hold\""),
+		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
+		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
+		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
+	})
+	m.login()
+	m.ok("join", "--no-service")
+
+	vault := filepath.Join(m.home, "vault")
+	made := m.command("key", "new", "worker", "--work", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
+	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
+	w.confirmed(made)
+	raw, err := os.ReadFile(vault)
+	if err != nil {
+		t.Fatal(err)
+	}
+	workKey := strings.TrimSpace(string(raw))
+
+	ca := filepath.Join(t.TempDir(), "ca.pem")
+	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	addresses := []string{gits.URL, tools.URL}
+	for _, s := range w.services {
+		addresses = append(addresses, s.URL)
+	}
+	network := w.reachable(image, addresses...)
+	begin := func() (id string) {
+		t.Helper()
+		return dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey},
+			"--network", network, "--volume", ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
+			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
+			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
+	}
+	raises := func(title, category string) string {
+		t.Helper()
+		return w.raisesOnThePage(url.Values{"title": {title}, "category": {category}, "repository": {"child"}, "text": {"a text"}})
+	}
+
+	first := begin()
+	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
+	small := raises("a small one", "small")
+	w.await("the page shows the first story done", func() bool { return w.pageShows(small, "last") })
+
+	held := raises("a held one", "held")
+	var machine string
+	w.await("the page shows the machine at the second step", func() bool {
+		machine = w.machineWith("Works on a held one second")
+		return machine != "" && w.pageShows(held, "second")
+	})
+
+	lines := dockerOK(t, "exec", first, "ps", "-eo", "args")
+	if !strings.Contains(lines, "satelle serve") {
+		t.Errorf("satelle serve is not among\n%s", lines)
+	}
+	places := map[string]string{"a command line": lines, "docker logs": dockerOK(t, "logs", first), "satelle log": dockerOK(t, "exec", first, "satelle", "log", "--json"),
+		"the page": w.open("/f/trial/"), "the page of the machine": w.opened(machine), "the page of the coder": w.opened("agent-coder"), "the page of the reader": w.opened("agent-reader"),
+		"the image": dockerOK(t, "image", "inspect", image), "the history of the image": dockerOK(t, "history", "--no-trunc", image)}
+	for name, secret := range map[string]string{"the key for work": workKey, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
+		for where, text := range places {
+			if text == "" || secret == "" || strings.Contains(text, secret) {
+				t.Errorf("%s holds %s, or one of them is empty", where, name)
+			}
+		}
+		out, err := docker(t, "exec", first, "grep", "-rlF", "-e", secret, "/home/satelle", "/tmp")
+		if left, ok := err.(*exec.ExitError); !ok || left.ExitCode() != 1 {
+			t.Errorf("%s is on the disk, or the disk cannot be searched: %v\n%s", name, err, out)
+		}
+	}
+
+	dockerOK(t, "stop", "-t", "-1", first)
+	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", first); code != "0" {
+		t.Errorf("the container did not end by itself, but with %s", code)
+	}
+	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened(machine), "its serve does not run") })
+
+	second := begin()
+	w.await("the page shows another machine at the second step", func() bool {
+		next := w.machineWith("Works on a held one second")
+		return next != "" && next != machine
+	})
+	dockerOK(t, "exec", second, "touch", "/tmp/open")
+	w.await("the page shows the held story done", func() bool { return w.pageShows(held, "last") })
+	var log record
+	if err := json.Unmarshal([]byte(dockerOK(t, "exec", second, "satelle", "log", "--json")), &log); err != nil {
+		t.Fatal(err)
+	}
+	w.endedOnce(log, small, held)
+	for _, c := range []struct {
+		did, step string
+		times     int
+	}{{"lapsed", "first", 0}, {"lapsed", "second", 1}, {"started", "first", 1}, {"started", "second", 2}} {
+		if n := log.times(held, c.did, c.step); n != c.times {
+			t.Errorf("satelle log holds %q of the step %s %d times and not %d", c.did, c.step, n, c.times)
+		}
+	}
+
+	listed := func() bool { return regexp.MustCompile(`(?m)^worker\s.*for work only`).MatchString(m.ok("key", "ls")) }
+	if !listed() {
+		t.Error("satelle key ls does not show the key for work")
+	}
+	m.ok("key", "revoke", "worker")
+	if listed() {
+		t.Error("satelle key ls still shows the key that was revoked")
+	}
+}

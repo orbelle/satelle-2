@@ -249,6 +249,7 @@ type machine struct {
 	home    string
 	bin     string
 	stage   string
+	path    string
 	env     []string
 	factory string
 	serving *testutil.Program
@@ -259,7 +260,8 @@ func (w *world) machine(name string, r release) *machine {
 	root := filepath.Join(commandRoot(w.t), name)
 	m := &machine{w: w, name: name, home: homeIn(root), bin: filepath.Join(root, "bin"), stage: w.stage}
 	stand := filepath.Join(repoRoot(w.t), "cmd", "satelle", "testdata", "bin")
-	m.env = append(isolatedEnv(w.t, root), "PATH="+m.bin+":"+stand+":"+os.Getenv("PATH"), "STAGE="+w.stage, "SATELLE_RELEASE_BASE="+w.releases)
+	m.path = m.bin + ":" + stand + ":" + os.Getenv("PATH")
+	m.env = append(isolatedEnv(w.t, root), "PATH="+m.path, "STAGE="+w.stage, "SATELLE_RELEASE_BASE="+w.releases)
 	if err := os.MkdirAll(m.bin, 0o700); err != nil {
 		w.t.Fatal(err)
 	}
