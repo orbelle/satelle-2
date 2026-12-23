@@ -126,7 +126,7 @@ func (v view) unsaid(to, reason string) error {
 		return nil
 	}
 	ids := slices.DeleteFunc(v.dependents(), func(id string) bool {
-		return names(reason, id) || slices.Contains(v.applied.set(v.state.Items[id].Version).Depends.MetBy, to)
+		return names(reason, id) || slices.Contains(v.view(v.state.Items[id]).depending().MetBy, to)
 	})
 	if len(ids) == 0 {
 		return nil

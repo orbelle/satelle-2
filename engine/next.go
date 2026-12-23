@@ -76,7 +76,7 @@ func (d decider) waiters() map[string][]string {
 	of := map[string][]string{}
 	for _, id := range d.state.Order {
 		v := d.view(d.state.Items[id])
-		tag := v.set.Depends.Tag
+		tag := v.depending().Tag
 		if tag == "" || !v.toBegin() {
 			continue
 		}
@@ -103,7 +103,7 @@ func Ahead(applied Applied, state State, now time.Time, id string) (awaits strin
 	if awaits, _ = v.awaits(); it.Task != "" {
 		awaits = fmt.Sprintf("waits for %s, which carries it", it.Task)
 	}
-	d := v.set.Depends
+	d := v.depending()
 	if d.Tag == "" || !v.toBegin() {
 		return awaits, nil
 	}
