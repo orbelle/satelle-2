@@ -46,7 +46,7 @@ func (e placed) key() string {
 func queueKey(name string) string { return "queue-" + name }
 
 func (e placed) moves() bool {
-	return e.it != nil && (e.held != nil || slices.ContainsFunc(e.lines, func(l line) bool { return l.Aside }))
+	return e.it != nil && (e.held != nil || e.it.Paused != nil || slices.ContainsFunc(e.lines, func(l line) bool { return l.Aside }))
 }
 
 func (e placed) acts() bool {
@@ -409,7 +409,7 @@ func (p page) beside(e placed) *beside {
 
 func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty, "Story or queue", "ID", "Step", "What", "Machine", "Since")
-	t.Name, t.part = v.Label, v.part
+	t.Name, t.Class, t.part = v.Label, "placed", v.part
 	t.part.query = t.query
 	for _, e := range v.entries {
 		t.Rows = append(t.Rows, p.entry(e))

@@ -525,3 +525,30 @@ func TestAC13Under820TheViewsAreARow(t *testing.T) {
 		}
 	}
 }
+
+func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
+	w := layout(t)
+	w.raise("sto_26a729d0")
+	w.must(w.book.Move("sto_26a729d0", "attic", "", "no ink", patron))
+	c, _ := w.chromium(home)
+	for _, width := range []int{400, 820, 1440} {
+		c.Look(width, 900, "light", "reduce")
+		var at struct {
+			IDs, Steps int
+			Over       []string
+		}
+		c.Run(`document.fonts.ready.then(() => {
+			const cells = [...document.querySelectorAll('.entries .row td')], over = [];
+			for (const cell of cells) {
+				const text = document.createRange();
+				text.selectNodeContents(cell);
+				if (text.getBoundingClientRect().right > cell.getBoundingClientRect().right) over.push(cell.textContent.trim());
+			}
+			for (const badge of document.querySelectorAll('.entries .row .badge')) if (badge.getClientRects()[0].height > 24) over.push(badge.textContent + ' is broken');
+			return {IDs: document.querySelectorAll('.entries .row .id').length, Steps: document.querySelectorAll('.entries .row .badge').length, Over: over};
+		})`, &at)
+		if at.IDs < 4 || at.Steps < 3 || len(at.Over) != 0 {
+			t.Errorf("AC16: at %d pixels %d entries and %d steps are shown, and these run over: %q", width, at.IDs, at.Steps, at.Over)
+		}
+	}
+}

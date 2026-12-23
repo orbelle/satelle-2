@@ -447,6 +447,18 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	}
 }
 
+func TestAC9TheActOfAStoryOnHoldStandsWithIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.must(w.book.Pause("sto_1", "sto_2", time.Time{}, "the same ink", keeper))
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActChange, About: "sto_1", Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
+	w.shows(home+"hold", "On hold 1", "ann asked: change of the story waits")
+}
+
 func TestAC10MachinesStartsWithLoadLimitAndCommit(t *testing.T) {
 	t.Parallel()
 	w := layout(t)

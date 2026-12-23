@@ -122,9 +122,11 @@ details .write { margin-top: var(--space-3); }
 .stories th:nth-child(3) { width: 8rem; }
 .stories th:nth-child(4) { width: 20rem; }
 .stories th:nth-child(5) { width: 9rem; }
-.short { min-width: 48rem; }
+.short { min-width: 44rem; }
 .short th:first-child { width: 30%; }
-.short th:nth-child(4):nth-last-child(3) { width: 26%; }
+.placed th:nth-child(1), .placed th:nth-child(4) { width: 26%; }
+.placed th:nth-child(2) { width: 8rem; }
+.placed th:nth-child(3) { width: 9rem; }
 .rows small { color: var(--muted); }
 .rows td { overflow-wrap: anywhere; }
 .rows tbody tr:hover { background: var(--row-hover); }
