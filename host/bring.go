@@ -149,24 +149,17 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 		_, err := p.feed(ctx, set, "update-ref", "--stdin")
 		return a, err
 	}
-	if err := f.startsAt(ctx, p, tip, a.Revision.ID, set); err != nil {
+	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
 		return a, err
 	}
-	a.Revision = engine.Revision{ID: tip, Base: tip}
-	return a, nil
-}
-
-func (f *Factory) startsAt(ctx context.Context, p place, tip, was, set string) error {
-	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
-		return err
-	}
-	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), was)
+	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), a.Revision.ID)
 	if _, err := p.feed(ctx, set, "update-ref", "--stdin"); err != nil {
-		return err
+		return a, err
 	}
 	f.at.Delete(p.id)
 	f.seen.Delete(p.id)
-	return p.restore(ctx)
+	a.Revision = engine.Revision{ID: tip, Base: tip}
+	return a, p.restore(ctx)
 }
 
 func (f *Factory) steady(id string) (free func()) {
@@ -286,8 +279,22 @@ func (f *Factory) settled(id string) (n int) {
 }
 
 func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
-	if !p.hasCommits() || to.ID == "" {
+	if !p.hasCommits() {
 		return nil
+	}
+	crosses := !p.follows(ctx)
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if to.ID == "" {
+		if !crosses {
+			return nil
+		}
+		tip, err := p.tip(ctx)
+		if err != nil {
+			return err
+		}
+		to = engine.Revision{ID: tip, Base: tip}
 	}
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
@@ -303,7 +310,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		at.revision = p.ref(ctx, p.at())
 	}
 	head := p.commit(ctx, "HEAD")
-	if head == to.ID {
+	if head == to.ID && !crosses {
 		if at != now {
 			free := held || t.work.TryLock()
 			if free && !held {
@@ -319,7 +326,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		f.seen.Delete(p.id)
 		return p.rebase(ctx, to.Base)
 	}
-	if p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
+	if !crosses && (p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many())) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return err
 		}
@@ -347,7 +354,10 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if err := f.mark(ctx, p, at, now, true); err != nil {
 		return err
 	}
-	return p.rebase(ctx, to.Base)
+	if err := p.rebase(ctx, to.Base); err != nil || !crosses {
+		return err
+	}
+	return p.crosses(ctx)
 }
 
 func (f *Factory) resets(ctx context.Context, p place, to string) error {

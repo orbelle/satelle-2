@@ -166,6 +166,11 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 		return p, err
 	}
 	if child.ref(ctx, p.base()) == "" {
+		if !p.follows(ctx) {
+			if err := p.follow(ctx); err != nil {
+				return p, err
+			}
+		}
 		if _, err := child.git(ctx, "update-ref", p.base(), tip); err != nil {
 			return p, err
 		}

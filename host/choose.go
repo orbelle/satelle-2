@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"strings"
@@ -60,7 +61,7 @@ func (f *Factory) choose(ctx context.Context, s setting, a engine.Action, r *eng
 		return nil
 	}
 	fresh := "refs/satelle/new/" + s.id
-	tip, set := "", ""
+	tip := ""
 	if remote, alone := to.remote(ctx); alone != nil {
 		if tip = to.tree().commit(ctx, "refs/heads/"+b.Name); tip == "" {
 			return refuse("repository " + s.name + " has no such branch")
@@ -78,13 +79,33 @@ func (f *Factory) choose(ctx context.Context, s setting, a engine.Action, r *eng
 		if !there {
 			return refuse(fmt.Sprintf("the remote %s of repository %s has no such branch", remote, s.name))
 		}
-		tip, set = to.tree().commit(ctx, fresh), "delete "+fresh+"\n"
+		if tip = to.tree().commit(ctx, fresh); tip == "" {
+			return cmp.Or(ctx.Err(), fmt.Errorf("branch %s of remote %s of repository %s is at no commit", b.Name, remote, s.name))
+		}
 	}
-	it, err := f.item(a.Item)
-	if err != nil {
+	r.Branch, r.Now = b, &engine.Revision{ID: tip, Base: tip}
+	return nil
+}
+
+func (p place) on() string { return "refs/satelle/on/" + p.id }
+
+func (p place) follows(ctx context.Context) bool {
+	ref, _ := p.repository.tree().line(ctx, "symbolic-ref", "--quiet", p.on())
+	return cmp.Or(strings.TrimPrefix(ref, "refs/heads/"), p.repository.preferred()) == p.repository.Branch
+}
+
+func (p place) follow(ctx context.Context) error {
+	args := []string{"symbolic-ref", p.on(), "refs/heads/" + p.repository.Branch}
+	if p.repository.Branch == p.repository.preferred() {
+		args = []string{"symbolic-ref", "--delete", p.on()}
+	}
+	_, err := p.repository.tree().git(ctx, args...)
+	return err
+}
+
+func (p place) crosses(ctx context.Context) error {
+	if _, err := p.git(ctx, "update-ref", p.remoteTip(), p.base()); err != nil {
 		return err
 	}
-	defer f.steady(s.id)()
-	r.Branch = b
-	return f.startsAt(ctx, s.place, tip, it.Revision.ID, fmt.Sprintf("update %s %s\n%s", s.remoteTip(), tip, set))
+	return p.follow(ctx)
 }

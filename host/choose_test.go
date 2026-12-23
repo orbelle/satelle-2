@@ -19,7 +19,12 @@ const (
 
 func newChooser(t *testing.T) *trial {
 	t.Helper()
-	flow := strings.Replace(manySteps, "[steps.plan]\ncommand = \"small\"", "[steps.plan]\nagent = \"coder\"\nskill = \"do\"\nbranches = [\"release/*\"]", 1)
+	return newChooserAt(t, "first")
+}
+
+func newChooserAt(t *testing.T, start string) *trial {
+	t.Helper()
+	flow := strings.Replace(strings.Replace(manySteps, "start = \"first\"", "start = \""+start+"\"", 1), "[steps.plan]\ncommand = \"small\"", "[steps.plan]\nagent = \"coder\"\nskill = \"do\"\nbranches = [\"release/*\"]", 1)
 	w := newStepped(t, flow, "skills/do.md", "Do it.\n", agentsFile, coder)
 	git(t, w.child, "checkout", "--quiet", "-b", fixes)
 	w.commitChild(map[string]string{"old": "1.2\n"})
@@ -194,6 +199,72 @@ func TestAC4TheChosenBranchIsTheBaseInEveryStep(t *testing.T) {
 				t.Errorf("this is left over: %s", left)
 			}
 		})
+	}
+}
+
+func TestAC4AChoiceThatIsNotRecordedMovesNothing(t *testing.T) {
+	t.Parallel()
+	for what, remote := range map[string]bool{"a remote": true, "no remote": false} {
+		t.Run(what, func(t *testing.T) {
+			t.Parallel()
+			w := newChooser(t)
+			git(t, w.child, "branch", "--quiet", "--force", fixes, "main~1")
+			if remote {
+				w.upstream("origin", "main")
+			}
+			main, tip := git(t, w.child, "rev-parse", "main"), git(t, w.child, "rev-parse", fixes)
+			p := w.story("sto_1", "child")
+			w.does("sto_1", verdictOf(engine.Passed))
+			w.does("sto_1", verdictOf(engine.Passed))
+			must(t, w.Book.Move("sto_1", "plan", "", "again", ann))
+			w.recorded("sto_1")
+			a := w.begin("sto_1", w.me())
+			for a.Kind == engine.KindMove {
+				a = w.begin("sto_1", w.me())
+			}
+			r := w.runner(w.says(fixes, fix)).Run(t.Context(), a)
+			if r.Now == nil || r.Now.ID != tip || r.Now.Base != tip {
+				t.Fatalf("the choice gives %+v", r)
+			}
+			must(t, w.Book.Finish(a.Answer(engine.Cannot, "the machine stopped"), satelle))
+			must(t, w.Book.Move("sto_1", "plan", "", "again", ann))
+			w.at.Clear()
+			w.seen.Clear()
+			w.startsAt("without the result", "sto_1", main, w.does("sto_1", func(ctx context.Context, a engine.Action) (engine.Report, error) {
+				if name, commit := w.env(ctx, a, "SATELLE_BASE"), w.env(ctx, a, "SATELLE_BASE_COMMIT"); name != "main" || commit != main {
+					t.Errorf("the step is given %s at %s", name, commit)
+				}
+				return engine.Report{Verdict: engine.Failed}, nil
+			}))
+			must(t, w.Book.Move("sto_1", "plan", "", "again", ann))
+			w.does("sto_1", w.says(fixes, fix))
+			for range 2 {
+				w.recorded("sto_1")
+				if at, base := git(t, p.dir, "rev-parse", "HEAD"), git(t, w.child, "rev-parse", p.base()); at != tip || base != tip {
+					t.Errorf("the worktree is at %s with base %s and not at %s", at, base, tip)
+				}
+				git(t, w.child, "update-ref", p.base(), main)
+				git(t, w.child, "update-ref", "refs/heads/"+p.branch(), main)
+				git(t, w.child, "symbolic-ref", "--delete", p.on())
+			}
+		})
+	}
+}
+
+func TestAC1AStoryThatLeftItsRepositoryComesBackToTheDefault(t *testing.T) {
+	t.Parallel()
+	w := newChooserAt(t, "plan")
+	w.story("sto_1", "child")
+	w.does("sto_1", w.says(fixes, fix))
+	w.recorded("sto_1")
+	it, err := w.item("sto_1")
+	must(t, err)
+	for _, name := range []string{"factory", "child"} {
+		must(t, w.Book.Reword("sto_1", engine.Created{Title: it.Title, Text: it.Text, Repository: name}, ann))
+	}
+	main := git(t, w.child, "rev-parse", "main")
+	if r := w.revision("sto_1"); r.ID != main || r.Base != main {
+		t.Errorf("the story is at %+v and not at %s", r, main)
 	}
 }
 
