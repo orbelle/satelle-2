@@ -282,6 +282,12 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	if !p.hasCommits() || to.ID == "" {
 		return nil
 	}
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	if given {
+		t.refs.Lock()
+		defer t.refs.Unlock()
+	}
 	now := aligned{to.ID, f.settled(p.id)}
 	at := aligned{settled: -1}
 	if found, ok := f.at.Load(p.id); ok {
@@ -289,8 +295,6 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 	} else {
 		at.revision = p.ref(ctx, p.at())
 	}
-	found, _ := f.turns.LoadOrStore(p.id, &turn{})
-	t := found.(*turn)
 	head := p.commit(ctx, "HEAD")
 	if head == to.ID {
 		if at != now {
@@ -305,6 +309,7 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		if !given && at.revision == to.ID {
 			return nil
 		}
+		f.seen.Delete(p.id)
 		return p.rebase(ctx, to.Base)
 	}
 	if p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
@@ -313,7 +318,9 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given,
 		}
 	}
 	if given {
+		t.refs.Unlock()
 		t.work.Lock()
+		t.refs.Lock()
 	} else if !held && !t.work.TryLock() {
 		return fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
 	}

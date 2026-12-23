@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -235,11 +235,34 @@ func TestAC5EveryScriptAndAgentGetsTheNameAndTheCommit(t *testing.T) {
 	}).Run(t.Context(), engine.Action{Item: "sto_2", Kind: engine.KindAgent, Visit: 2, Source: git(t, w.Root, "rev-parse", "HEAD")})
 }
 
-func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
+func pausedLook(t *testing.T, onto, reads string) (looks func(w *trial), goes func()) {
+	t.Helper()
 	real, err := exec.LookPath("git")
 	must(t, err)
 	bin, stage := t.TempDir(), t.TempDir()
-	path := os.Getenv("PATH")
+	write(t, filepath.Join(bin, "git"), "#!/bin/sh\nreal='"+real+"'\nstage='"+stage+"'\npause() {\n\t: > $stage/read\n\twhile [ -e $stage/held ]; do sleep 0.02; done\n}\n"+
+		"case \"$*\" in\n*\" rev-parse HEAD "+onto+" \"*) if mv $stage/hold $stage/held 2> /dev/null; then\n\t"+reads+"\n\texit\nfi ;;\nesac\nexec \"$real\" \"$@\"\n")
+	must(t, os.Chmod(filepath.Join(bin, "git"), 0o755))
+	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	looked := make(chan error, 1)
+	return func(w *trial) {
+			write(t, filepath.Join(stage, "hold"), "")
+			go func() {
+				_, err := w.Revision(context.Background(), "sto_1")
+				looked <- err
+			}()
+			for end := time.Now().Add(time.Minute); !exists(filepath.Join(stage, "read")); time.Sleep(10 * time.Millisecond) {
+				if time.Now().After(end) {
+					t.Fatal("nobody looks")
+				}
+			}
+		}, func() {
+			must(t, os.Remove(filepath.Join(stage, "held")))
+			must(t, <-looked)
+		}
+}
+
+func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 	for what, c := range map[string]struct {
 		reads string
 		steps int
@@ -248,11 +271,7 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 		"the step takes the newest in": {"\"$real\" \"$@\"\n\tpause", 3},
 	} {
 		t.Run(what, func(t *testing.T) {
-			write(t, filepath.Join(bin, "git"), "#!/bin/sh\nreal='"+real+"'\nstage='"+stage+"'\npause() {\n\t: > $stage/read\n\twhile [ -e $stage/held ]; do sleep 0.02; done\n}\n"+
-				"case \"$*\" in\n*\" rev-parse HEAD refs/satelle/tip/sto_1 \"*) if mv $stage/hold $stage/held 2> /dev/null; then\n\t"+c.reads+"\n\texit\nfi ;;\nesac\nexec \"$real\" \"$@\"\n")
-			must(t, os.Chmod(filepath.Join(bin, "git"), 0o755))
-			t.Setenv("PATH", bin+":"+path)
-			must(t, errors.Join(os.RemoveAll(filepath.Join(stage, "read")), os.RemoveAll(filepath.Join(stage, "held"))))
+			looks, goes := pausedLook(t, "refs/satelle/tip/sto_1", c.reads)
 			w := newStepped(t, manySteps)
 			bare := w.upstream("origin", "main")
 			p := w.story("sto_1", "child")
@@ -261,22 +280,9 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 			}
 			w.recorded("sto_1")
 			tip := lands(t, bare, "main", "landed")
-			looked := make(chan error, 1)
-			looks := func() {
-				write(t, filepath.Join(stage, "hold"), "")
-				go func() {
-					_, err := w.Revision(context.Background(), "sto_1")
-					looked <- err
-				}()
-				for end := time.Now().Add(time.Minute); !exists(filepath.Join(stage, "read")); time.Sleep(10 * time.Millisecond) {
-					if time.Now().After(end) {
-						t.Fatal("nobody looks")
-					}
-				}
-			}
 			a := w.begin("sto_1", w.me())
 			if c.steps == 1 {
-				looks()
+				looks(w)
 			}
 			worked := make(chan engine.Report, 1)
 			started := make(chan struct{})
@@ -286,7 +292,7 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 						if _, err := p.git(ctx, "reset", "--quiet", "--hard", p.remoteTip()); err != nil {
 							return engine.Report{}, err
 						}
-						looks()
+						looks(w)
 					}
 					close(started)
 					return engine.Report{Verdict: engine.Passed}, nil
@@ -298,17 +304,57 @@ func TestAC1ALookThatIsUnderWayDoesNotUndoTheNewBase(t *testing.T) {
 			}
 			select {
 			case r = <-worked:
-				must(t, os.Remove(filepath.Join(stage, "held")))
+				goes()
 			case <-time.After(2 * time.Second):
-				must(t, os.Remove(filepath.Join(stage, "held")))
+				goes()
 				r = <-worked
 			}
-			must(t, <-looked)
 			if r.Verdict != engine.Passed {
 				t.Fatalf("%+v", r)
 			}
 			if got := w.revision("sto_1"); got.ID != tip || got.Base != tip || len(got.Paths) != 0 {
 				t.Errorf("the story is at %s with base %s and %v, and not at %s", got.ID, got.Base, got.Paths, tip)
+			}
+		})
+	}
+}
+
+func TestAC1ALookThatIsUnderWayDoesNotUndoTheBaseThatIsBrought(t *testing.T) {
+	for what, reset := range map[string]bool{"with a new revision": true, "with the revision that is here": false} {
+		t.Run(what, func(t *testing.T) {
+			looks, goes := pausedLook(t, "refs/heads/main", "\"$real\" \"$@\"\n\tpause")
+			w := newSmall(t)
+			w.apply()
+			w.role.know([]cloud.Host{{ID: 1, This: true}, {ID: 2}})
+			p := w.story("sto_1", "child")
+			old := git(t, w.child, "rev-parse", "main")
+			landed := w.commit(p, "landed")
+			own := w.commit(p, "own")
+			brings := func(id, base string) error {
+				return w.bring(context.Background(), p, engine.Action{Item: "sto_1", Revision: engine.Revision{ID: id, Base: base}})
+			}
+			if reset {
+				git(t, p.dir, "reset", "--quiet", "--hard", landed)
+				must(t, brings(landed, landed))
+				must(t, w.Book.Revise("sto_1", engine.Revision{ID: landed, Base: landed}, ann))
+				git(t, p.dir, "reset", "--quiet", "--hard", old)
+			} else {
+				must(t, brings(own, old))
+				must(t, w.Book.Revise("sto_1", engine.Revision{ID: own, Base: old}, ann))
+			}
+			looks(w)
+			brought := make(chan error, 1)
+			go func() { brought <- brings(own, landed) }()
+			select {
+			case err := <-brought:
+				goes()
+				must(t, err)
+			case <-time.After(2 * time.Second):
+				goes()
+				must(t, <-brought)
+			}
+			if got := w.revision("sto_1"); got.ID != own || got.Base != landed || !slices.Equal(got.Paths, []string{"own"}) {
+				t.Errorf("the story is at %s with base %s and %v, and not at %s with base %s", got.ID, got.Base, got.Paths, own, landed)
 			}
 		})
 	}
