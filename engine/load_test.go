@@ -90,6 +90,7 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"delivery.toml", `name = "delivery"`, "", "gives it no name"},
 		{"article.toml", `name = "article"`, `name = "delivery"`, "workflow delivery is already written in article.toml"},
 		{"factory.toml", `limit = "5d"`, `limit = "soon"`, "not a length of time"},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ncolour = 1\n\n[depends]", "epics.colour"},
 		{"delivery.toml", `["story-shape"]`, `[7]`, "neither a name nor a list of names"},
 	} {
 		_, err := Load(edited(t, c.file, c.old, c.new))
@@ -103,6 +104,17 @@ func TestCheckPassesTheFourWorkflowsWithNothingToReport(t *testing.T) {
 	notes, err := Check(loaded(t, factoryDir))
 	if err != nil || len(notes) != 0 {
 		t.Fatalf("notes %v, err %v", notes, err)
+	}
+}
+
+func TestAFactoryNamesTheTagOfItsEpicsAndTheirTitles(t *testing.T) {
+	set := loaded(t, edited(t, "factory.toml", "[depends]", "[epics]\ntag = \"aim\"\n\n[epics.titles]\nweb = \"Web pages\"\n\"platform/vault\" = \"The vault\"\n\n[depends]"))
+	want := &Epics{Tag: "aim", Titles: map[string]string{"web": "Web pages", "platform/vault": "The vault"}}
+	if !reflect.DeepEqual(set.Epics, want) {
+		t.Errorf("epics: %+v, want %+v", set.Epics, want)
+	}
+	if notes, err := Check(set); err != nil || len(notes) != 0 {
+		t.Errorf("notes %v, err %v", notes, err)
 	}
 }
 
@@ -123,6 +135,11 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `workflow = "release"`, `workflow = "ship"`, `workflow "ship" does not exist`},
 		{"factory.toml", `agents = ["reviewer"]`, `agents = ["reviewer", "second"]`, "does not say how its agents combine"},
 		{"factory.toml", `met_by = ["done"]`, `met_by = ["code"]`, "not an end of any workflow"},
+		{"factory.toml", "[depends]", "[epics]\n\n[depends]", `epics: tag is ""`},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim:\"\n\n[depends]", `epics: tag is "aim:"`},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"after\"\n\n[depends]", "which is the tag of depends"},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { \"platform//vault\" = \"The vault\" }\n\n[depends]", `"platform//vault", which has an empty part`},
+		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { web = \" \" }\n\n[depends]", `the title of "web" is not one line`},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
 		{"factory.toml", `steps = ["code"`, "at_once = -1\nsteps = [\"code\"", "at_once is -1, which is below 0"},

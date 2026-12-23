@@ -110,7 +110,7 @@ func (v view) looking() *Looking {
 		other := v.state.Items[id]
 		switch {
 		case other == v.it || other.Repository != v.it.Repository:
-		case other.finished() && other.EnteredBy > v.it.Fresh.Seq:
+		case other.Finished() && other.EnteredBy > v.it.Fresh.Seq:
 			l.Finished = append(l.Finished, id)
 		case v.applied.waits(other):
 			l.Beside = append(l.Beside, id)
