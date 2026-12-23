@@ -554,10 +554,12 @@ func TestAC2StatusHasAColumnForWhoAndWhere(t *testing.T) {
 		{Item: "sto_a", Title: "One", Step: "validate", What: "gate review", Gate: "review", Who: "reviewer@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
 		{Item: "sto_b", Title: "Two", Step: "code", What: "the work of the step", Who: "coder@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
 		{Item: "sto_a", Title: "One", Step: "validate", What: "gate unit", Gate: "unit", Who: "unit@mac", Since: ago(time.Hour), Host: "mac (host 2)"},
+		{Item: "sto_c", Title: "Six", Step: "code", What: "gate unit", Gate: "unit", Who: "unit@mac", Since: ago(time.Minute), Host: "mac (host 2)"},
+		{Item: "sto_c", Title: "Six", Step: "code", What: "the work of the step", Who: "coder@nuc", Since: ago(time.Minute), Host: "nuc (host 1)"},
 	}
 	var out bytes.Buffer
 	call{out: &out}.print(s)
-	want := `(?m)^runs\n  sto_a  One  validate  reviewer@nuc, unit@mac  gate review, gate unit  for 1h0m\d+s\n  sto_b  Two  code      coder@nuc {32,}for 1m\d+s$`
+	want := `(?m)^runs\n  sto_a  One  validate  reviewer@nuc, unit@mac  gate review, gate unit  for 1h0m\d+s\n  sto_b  Two  code      coder@nuc {32,}for 1m\d+s\n  sto_c  Six  code      unit@mac, coder@nuc {5}gate unit {15}for 1m\d+s$`
 	if said := out.String(); !regexp.MustCompile(want).MatchString(said) || strings.Contains(said, "the work of the step") {
 		t.Errorf("AC2: status is\n%s", said)
 	}

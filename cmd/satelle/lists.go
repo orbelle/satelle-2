@@ -578,7 +578,7 @@ func running(lines []host.Line) section {
 			part.does = append(part.does, "")
 		} else {
 			part.rows[i][3] += ", " + who
-			part.rows[i][4] = strings.TrimPrefix(part.rows[i][4]+", "+gate, ", ")
+			part.rows[i][4] = strings.Trim(part.rows[i][4]+", "+gate, ", ")
 		}
 		if at, ok := since[l.Item]; l.Since != nil && (!ok || l.Since.Before(at)) {
 			since[l.Item] = *l.Since

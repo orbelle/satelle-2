@@ -302,12 +302,11 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 		return hosts, cloud.Shorts(hosts)[id]
 	}
 	name, _ := os.Hostname()
-	listed := slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name })
-	said, _ := json.Marshal(offer{Short: c.Machines[name]})
-	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
-	if listed {
+	if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == name }) {
 		return hosts, name
 	}
+	said, _ := json.Marshal(offer{Short: c.Machines[name]})
+	hosts = append(slices.Clip(hosts), cloud.Host{Machine: name, Offer: said})
 	return hosts, cloud.Shorts(hosts)[0]
 }
 

@@ -232,6 +232,13 @@ func TestAC1StatusNamesWhoRunsAndWhere(t *testing.T) {
 		if s.Joined != nil && len(s.Joined.Shorts) != len(s.Joined.Hosts) {
 			t.Errorf("AC1: %s: the short names are %v", when, s.Joined.Shorts)
 		}
+		if s.Joined != nil {
+			for id, short := range s.Joined.Shorts {
+				if strings.Contains(short, "(machine") {
+					t.Errorf("AC5: %s: machine %d, whose name no other listed one has, is %q", when, id, short)
+				}
+			}
+		}
 	}
 	says("with no hub", "desk", "")
 	joins := func(hosts ...cloud.Host) {
@@ -242,6 +249,10 @@ func TestAC1StatusNamesWhoRunsAndWhere(t *testing.T) {
 	says("not listed", "desk", "")
 	joins(cloud.Host{ID: 2, Machine: "elsewhere", Offer: json.RawMessage(`{"short":"desk"}`)})
 	says("not listed, with a name that another one has", name, "")
+	joins(cloud.Host{ID: 1, Machine: name, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	says("not listed, with its full name on another one", name, "")
+	joins(cloud.Host{ID: 1, Machine: name}, cloud.Host{ID: 2, Machine: "elsewhere"})
+	says("not listed, with its full name on another one that has sent no short name", name, "")
 	joins(cloud.Host{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)}, cloud.Host{ID: 2, Machine: "elsewhere"})
 	says("listed", "desk", name+" (host 1)")
 }
