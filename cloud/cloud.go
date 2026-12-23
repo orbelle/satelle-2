@@ -70,6 +70,8 @@ const (
 	ActChange   = "change"
 	ActRemote   = "remote"
 	ActSchedule = "schedule"
+	ActHold     = "hold"
+	ActUnhold   = "unhold"
 	Yes         = "yes"
 	No          = "no"
 
@@ -508,8 +510,10 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && (a.Answer == Yes || a.Answer == No)
 	case ActReply:
 		return a.About != "" && a.For != 0 && a.Answer != ""
-	case ActStart:
+	case ActStart, ActUnhold:
 		return a.About != ""
+	case ActHold:
+		return a.About != "" && a.Reason != ""
 	case ActRemote:
 		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
 	case ActSchedule:

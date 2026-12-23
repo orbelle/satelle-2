@@ -6,6 +6,7 @@ import (
 	"errors"
 	"maps"
 	"slices"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -85,6 +86,10 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActStart:
 		_, err := f.Start(a.About, by)
 		return err
+	case cloud.ActHold:
+		return f.Hold(a.About, "", time.Time{}, a.Reason, by)
+	case cloud.ActUnhold:
+		return f.Unhold(a.About, a.Reason, by)
 	case cloud.ActRemote:
 		return f.actOnRemote(a, by)
 	case cloud.ActSchedule:

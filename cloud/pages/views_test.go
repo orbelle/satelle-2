@@ -423,12 +423,12 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.finish(shelf["patron"], engine.Passed, "", patron)
 	w.start("sto_shelf")
 	w.create("sto_tray", engine.Created{Title: "Tray"})
-	w.same("AC9: in Running", w.offersOpened(home+"running", "ann"), "Reason Yes No")
+	w.same("AC9: in Running", w.offersOpened(home+"running", "ann"), "Reason Yes No", "Reason Hold")
 	w.equal("AC9: Running holds", entriesOf(w.page(home+"running")), "sto_both")
 	w.equal("AC9: Actions holds", entriesOf(w.page(home+"needs")), "sto_asks", "queue-monday")
-	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
-	w.same("AC9: on Now", w.offersOpened(home, "ann"), "Reason Yes No", "Start monday", "Reason Yes No")
-	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea")
+	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Start monday")
+	w.same("AC9: on Now", w.offersOpened(home, "ann"), "Reason Yes No", "Reason Hold", "Start monday", "Reason Yes No", "Reason Hold")
+	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold")
 	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	w.post(w.form(home+"queues/monday", "Start monday"))
@@ -766,6 +766,10 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nuc: found nothing to do: no dust")
 	w.same("ann, whom the factory names", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
 	w.same("eve, whom it does not name", w.offers(home, "eve"))
+	for _, path := range []string{listed + "/" + goes, opens(listed+"?show=tasks", goes)} {
+		w.shows(path, goes)
+		w.same("a run that goes, which is a task, at "+path, w.offers(path, "ann"))
+	}
 
 	for text, want := range map[string]cloud.Act{
 		"Start schedule dust on box": {About: "dust", To: cloud.ScheduleStart, At: "box"},

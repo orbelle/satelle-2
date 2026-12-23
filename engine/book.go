@@ -854,18 +854,37 @@ func (v view) resting() error {
 	return nil
 }
 
+func (v view) pausable(by Actor) error {
+	switch {
+	case !by.is(Orchestrator):
+		return refuse("a story is put on hold by a person of the factory or the orchestrator, and %s is neither", by.Name)
+	case v.it.IsTask():
+		return refuse("%s is a task, and only a story is put on hold", v.it.ID)
+	case v.it.Paused != nil:
+		return refuse("%s is already on hold", v.it.ID)
+	}
+	return nil
+}
+
+func (v view) unpausable(by Actor) error {
+	if !by.is(Orchestrator) {
+		return refuse("a hold is taken off by a person of the factory or the orchestrator, and %s is neither", by.Name)
+	}
+	if v.it.Paused == nil {
+		return refuse("%s is not on hold", v.it.ID)
+	}
+	return nil
+}
+
 func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
+		if err := v.pausable(by); err != nil {
+			return entry{}, err
+		}
 		other := v.state.Items[after]
 		switch {
-		case !by.is(Orchestrator):
-			return entry{}, refuse("a story is put on hold by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		case reason == "":
 			return entry{}, refuse("a hold needs a reason")
-		case v.it.IsTask():
-			return entry{}, refuse("%s is a task, and only a story is put on hold", id)
-		case v.it.Paused != nil:
-			return entry{}, refuse("%s is already on hold", id)
 		case after != "" && !until.IsZero():
 			return entry{}, refuse("a hold waits for a story or for a time, not for both")
 		case after == id:
@@ -905,11 +924,8 @@ func (b *Book) Order(ids []string, by Actor) error {
 
 func (b *Book) Unpause(id, reason string, by Actor) error {
 	return b.on(id, by, func(v view) (entry, error) {
-		if !by.is(Orchestrator) {
-			return entry{}, refuse("a hold is taken off by a person of the factory or the orchestrator, and %s is neither", by.Name)
-		}
-		if v.it.Paused == nil {
-			return entry{}, refuse("%s is not on hold", id)
+		if err := v.unpausable(by); err != nil {
+			return entry{}, err
 		}
 		a := v.base("", reason)
 		a.By = by.Name

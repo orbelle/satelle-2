@@ -556,3 +556,46 @@ func TestAnActOfAClientIsRecordedAsTheClientForThePerson(t *testing.T) {
 		t.Errorf("AC1: a client of somebody whom the factory does not name: %+v", e)
 	}
 }
+
+func TestAHoldFromTheWebIsRecordedAsThePersonWithTheReason(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.serve()
+	d.a.raise("sto_1")
+	d.a.asks("sto_1")
+	asks := func(by, id, what, reason string) {
+		t.Helper()
+		d.send(by, cloud.Act{ID: id, What: what, About: "sto_1", Reason: reason})
+	}
+	is := func(id, operation, reason string, held bool) {
+		t.Helper()
+		e := d.settled(id)
+		var said struct{ Reason string }
+		must(t, json.Unmarshal([]byte(e.Evidence), &said))
+		if e.Actor != "bo" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != operation || e.Subject != "sto_1" || said.Reason != reason {
+			t.Errorf("%s: the event is %+v", id, e)
+		}
+		if it, _ := d.a.item("sto_1"); (it.Paused != nil) != held {
+			t.Errorf("%s: the story is on hold: %+v", id, it.Paused)
+		}
+	}
+	asks("eve", "act_eve", cloud.ActHold, "mine")
+	d.refused("act_eve", "eve is not one of the people of this factory")
+	asks("bo", "act_early", cloud.ActUnhold, "")
+	d.refused("act_early", "sto_1 is not on hold")
+	asks("bo", "act_hold", cloud.ActHold, "no paper")
+	is("act_hold", engine.OpPaused, "no paper", true)
+	asks("bo", "act_twice", cloud.ActHold, "no ink")
+	d.refused("act_twice", "sto_1 is already on hold")
+	asks("eve", "act_eve_off", cloud.ActUnhold, "")
+	d.refused("act_eve_off", "eve is not one of the people of this factory")
+	if it, _ := d.a.item("sto_1"); it.Paused == nil || it.Paused.Reason != "no paper" {
+		t.Errorf("what was refused changed the hold: %+v", it.Paused)
+	}
+	asks("bo", "act_off", cloud.ActUnhold, "there is paper")
+	is("act_off", engine.OpUnpaused, "there is paper", false)
+	asks("bo", "act_again", cloud.ActHold, "no ink")
+	is("act_again", engine.OpPaused, "no ink", true)
+	asks("bo", "act_bare", cloud.ActUnhold, "")
+	is("act_bare", engine.OpUnpaused, "", false)
+}

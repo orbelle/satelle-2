@@ -106,7 +106,9 @@
 {{end}}{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
 {{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
 {{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
-{{end}}{{if or (eq .What "remote") (eq .What "schedule")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{else if or (eq .What "hold") (eq .What "unhold")}}
+<label class="why">Reason <input name="reason" autocomplete="off"{{if eq .What "hold"}} required{{end}}></label>
+{{end}}{{if or (eq .What "remote") (eq .What "schedule") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
@@ -195,8 +197,8 @@
 <ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
 {{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
 {{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
-{{end}}{{with $page.Moves .Item.ID}}<section class="panel"><h2>You may move it</h2>
-{{template "forms" .}}</section>
+{{end}}{{$moves := $page.Moves .Item.ID}}{{$holds := $page.Holds .Item.ID}}{{if or $moves $holds}}<section class="panel"><h2>{{if $moves}}You may move it{{else}}Hold{{end}}</h2>
+{{template "forms" $moves}}{{template "forms" $holds}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
 <dt>ID</dt><dd>{{.Item.ID}}</dd>
 <dt>Workflow</dt><dd>{{.Item.Workflow}}</dd>

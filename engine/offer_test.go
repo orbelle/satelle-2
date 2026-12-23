@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -27,6 +28,12 @@ func (w *world) agrees(what string) (moves, answers, starts int) {
 			same := Created{Title: it.Title, Text: it.Text, Category: it.Category, Tags: it.Tags, Repository: it.Repository}
 			if may, err := Rewordable(applied, state, id), w.copied().Reword(id, same, by); fmt.Sprint(may) != fmt.Sprint(err) {
 				w.t.Errorf("AC3: %s: %s is offered to be changed with %v, and changing it says %v", what, id, may, err)
+			}
+			if may, err := Pausable(applied, state, id, by), w.copied().Pause(id, "", time.Time{}, "why", by); fmt.Sprint(may) != fmt.Sprint(err) {
+				w.t.Errorf("%s: %s is offered to hold %s with %v, and holding it says %v", what, by.Name, id, may, err)
+			}
+			if may, err := Unpausable(applied, state, id, by), w.copied().Unpause(id, "", by); fmt.Sprint(may) != fmt.Sprint(err) {
+				w.t.Errorf("%s: %s is offered to take the hold off %s with %v, and taking it off says %v", what, by.Name, id, may, err)
 			}
 			ways := Routes(applied, state, id, by)
 			for to := range applied.Sets[it.Version].Workflows[it.Workflow].Steps {
@@ -86,6 +93,9 @@ func TestAC1WhatIsOfferedIsWhatTheBookTakes(t *testing.T) {
 	if _, answers, starts := w.agrees("asked and queued"); answers == 0 || starts == 0 {
 		t.Errorf("AC1: %d answers and %d starts are offered", answers, starts)
 	}
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "why", orchestrator))
+	w.agrees("a story is on hold")
+	w.must(w.book.Unpause("sto_1", "", orchestrator))
 	w.must(w.book.Move("sto_2", "cancelled", "", "no more", owner))
 	if applied, state := w.fold(); len(Routes(applied, state, "sto_2", owner)) != 0 {
 		t.Error("AC1: a route is offered while a move is judged")
