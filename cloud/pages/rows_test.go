@@ -74,11 +74,18 @@ func busy(t *testing.T) *world {
 	}
 	w.create("sto_6", engine.Created{Title: "Epic"})
 	w.must(w.book.Do(w.next("sto_6"), machine, "host 4"))
+	w.create("sto_7", engine.Created{Title: "Haiku"})
+	w.must(w.book.Pause("sto_7", "", time.Time{}, "no paper", keeper))
+	w.apply(func(set *engine.Set) {
+		monday := set.Queues["monday"]
+		monday.Start = "orchestrator"
+		set.Queues["monday"] = monday
+	})
 	return w
 }
 
 var everyList = map[string][]string{
-	home:                    {"machine-4", "agent-scribe", "run-sto_6-worthy-0", "queue-monday", "wait-sto_5-worthy-0"},
+	home:                    {"machine-4", "agent-scribe", "run-sto_6-worthy-0", "queue-monday", "wait-sto_5-worthy-0", "person-sto_3", "orchestrator-queue-monday", "hold-sto_7"},
 	listed:                  {"s-sto_1"},
 	listed + "?show=queues": {"queue-monday"},
 }
@@ -109,8 +116,14 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 	w.has("AC1: an open run", w.opened("run-sto_6-worthy-0"), "What gate worthy", "Workflow essay", "Started 20", "Machine nuc")
 	w.has("AC1: a closed wait", w.closed("wait-sto_5-worthy-0"), "Untouched haiku sto_5 idea gate worthy has no result")
 	w.has("AC1: an open wait", w.opened("wait-sto_5-worthy-0"), "gate worthy has no result that stands for this revision", "Workflow essay")
-	w.has("AC1: a closed queue", w.closed("queue-monday"), "monday queue monday holds 1", "started by person 1")
-	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by person", "Carries Ballad")
+	w.has("AC1: a closed queue", w.closed("queue-monday"), "monday queue monday holds 1", "started by orchestrator 1")
+	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
+	w.has("AC1: a closed row of what needs a person", w.closed("person-sto_3"), "Lost limerick sto_3 limbo set aside from inking: the ink ran dry")
+	w.has("AC1: an open row of what needs a person", w.opened("person-sto_3"), "the ink ran dry", "Workflow essay")
+	w.has("AC1: a closed row of a queue for the orchestrator", w.closed("orchestrator-queue-monday"), "monday queue monday holds 1", "started by orchestrator —")
+	w.has("AC1: an open row of a queue for the orchestrator", w.opened("orchestrator-queue-monday"), "What queue monday holds 1")
+	w.has("AC1: a closed row of what is on hold", w.closed("hold-sto_7"), "Haiku sto_7 idea on hold until it is taken off: no paper")
+	w.has("AC1: an open row of what is on hold", w.opened("hold-sto_7"), "no paper", "Workflow essay", "Since 20")
 }
 
 func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
@@ -419,6 +432,8 @@ func TestTheWaitingWorkIsASentenceAC7(t *testing.T) {
 		w.must(err)
 		w.shows("/f/fac_1/", c.says)
 	}
+	w.must(w.book.Pause("sto_10m0s", "", time.Time{}, "no paper", keeper))
+	w.shows("/f/fac_1/", "3 stories wait to start, and at most 12 may. 0 finished in the last 10m. On hold: 1.")
 }
 
 func TestEachListOpensWithoutScriptAC8(t *testing.T) {

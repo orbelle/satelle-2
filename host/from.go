@@ -110,10 +110,14 @@ func plain(of, address string) error {
 
 func machineOf(config string) (string, error) {
 	file := struct {
-		Machine map[string]any `toml:"machine"`
-	}{map[string]any{"items": 1}}
+		Machine  map[string]any `toml:"machine,omitempty"`
+		Parallel map[string]any `toml:"parallel,omitempty"`
+	}{Machine: map[string]any{}}
 	if err := toml.Unmarshal([]byte(config), &file); err != nil {
 		return "", err
+	}
+	if file.Machine["items"] == nil && file.Parallel == nil {
+		file.Machine["items"] = 1
 	}
 	text, err := toml.Marshal(file)
 	return string(text), err

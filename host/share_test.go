@@ -889,6 +889,33 @@ func TestAC2AnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	}
 }
 
+func TestAC2ALookStaysOnThePrime(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	text, err := json.Marshal(offer{Items: 9, Has: has})
+	must(t, err)
+	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	if who, why, _ := w.assign(t.Context(), a); who != "host 2" {
+		t.Fatalf("other work goes to %q: %s", who, why)
+	}
+	a.Look = &engine.Looking{}
+	if who, why, _ := w.assign(t.Context(), a); who != "host 1" {
+		t.Errorf("the look goes to %q: %s", who, why)
+	}
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	if who, why, full := w.assign(t.Context(), a); who != "" || !slices.Equal(full, []string{"host 1"}) || !strings.Contains(why, "is looked at on the prime") {
+		t.Errorf("without a place on the prime the look goes to %q, and %v are full: %s", who, full, why)
+	}
+}
+
 func TestAC4AHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")

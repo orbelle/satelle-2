@@ -106,7 +106,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"show", "runs", "waits"} {
+	for _, name := range []string{"show", "person", "orchestrator", "hold", "runs", "waits"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}
@@ -119,6 +119,20 @@ func (p page) row(key, name string) row {
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
+
+func (p page) Person() table {
+	return p.asks("person", "No story or queue needs a person.", p.Status.needs())
+}
+
+func (p page) Orchestrator() table {
+	return p.asks("orchestrator", "Nothing waits for the orchestrator.", p.Status.Orchestrator)
+}
+
+func (p page) OnHold() table { return p.asks("hold", "Nothing is on hold.", p.Status.OnHold) }
+
+func (p page) asks(name, empty string, lines []line) table {
+	return p.work(p.table(name, empty, "Story or queue", "ID", "Step", "What", "Since"), name, lines)
+}
 
 func (p page) Runs() table {
 	t := p.table("runs", "Nothing runs.", "Story", "ID", "Step", "What", "Machine", "Since")
@@ -134,21 +148,32 @@ func (p page) work(t table, kind string, lines []line) table {
 	lines, t.part = cut(lines, some, p.query, t.Name)
 	t.part.query = t.query
 	for _, l := range lines {
-		key := kind + "-" + l.Item
+		key := kind + "-" + cmp.Or(l.Item, "queue-"+l.Queue)
 		if l.Gate != "" {
 			key += fmt.Sprintf("-%s-%d", l.Gate, l.Part)
 		}
-		r := p.row(key, cmp.Or(l.Title, l.Item))
+		r := p.row(key, cmp.Or(l.Title, l.Item, l.Queue))
 		what, _ := shorten(l.What, glimpse)
-		r.Cells = append(r.Cells, cell{Class: "id", Href: p.Story(l.Item), Text: l.Item}, badge("", l.Step), cell{Text: what})
+		id, step := cell{Class: "id"}, cell{}
+		if l.Item != "" {
+			id.Href, id.Text, step = p.Story(l.Item), l.Item, badge("", l.Step)
+		}
+		r.Cells = append(r.Cells, id, step, cell{Text: what})
 		if kind == "run" {
 			r.Cells = append(r.Cells, cell{Text: p.On(l.Worker)})
 		}
 		r.Cells = append(r.Cells, p.age(l.Since))
 		if r.Open {
-			r.Fields = []field{{Label: "What", Text: l.What}, {Label: "Workflow", Text: p.state.Items[l.Item].Workflow}}
+			r.Fields = []field{{Label: "What", Text: l.What}}
+			if l.Item != "" {
+				r.Fields = append(r.Fields, field{Label: "Workflow", Text: p.state.Items[l.Item].Workflow})
+			}
 			if !l.Since.IsZero() {
-				r.Fields = append(r.Fields, field{Label: "Started", At: l.Since})
+				since := "Since"
+				if kind == "run" {
+					since = "Started"
+				}
+				r.Fields = append(r.Fields, field{Label: since, At: l.Since})
 			}
 			if l.Worker != "" {
 				r.Fields = append(r.Fields, field{Label: "Machine", Text: p.On(l.Worker)})
@@ -404,7 +429,11 @@ func sentence(i engine.Intake) string {
 	if i.Waiting == 1 {
 		stories, wait = "story", "waits"
 	}
-	return fmt.Sprintf("%d %s %s to start, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, hours(i.Window))
+	text := fmt.Sprintf("%d %s %s to start, and at most %d may. %d finished in the last %s.", i.Waiting, stories, wait, i.Limit, i.Finished, hours(i.Window))
+	if i.OnHold != 0 {
+		text += fmt.Sprintf(" On hold: %d.", i.OnHold)
+	}
+	return text
 }
 
 type lit struct {

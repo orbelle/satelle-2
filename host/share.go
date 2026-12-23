@@ -526,8 +526,9 @@ type offer struct {
 }
 
 type obstacle struct {
-	why  string
-	full bool
+	why   string
+	full  bool
+	since time.Time
 }
 
 func offered(h cloud.Host) (o offer, ok bool) {
@@ -556,6 +557,19 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	check := a.Kind == engine.KindCheck
+	c, err := f.Config(ctx)
+	if !check {
+		if err != nil {
+			return "", err.Error(), nil
+		}
+		if why := f.paced(c, a); why != "" {
+			full = []string{f.me()}
+			for _, h := range f.role.known() {
+				full = append(full, h.Worker())
+			}
+			return "", why, full
+		}
+	}
 	if !f.role.many() {
 		if !check {
 			why, crowded := f.room(ctx, a)
@@ -573,10 +587,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	var whys []string
-	most, held := 0, f.held()
+	most, busy := 0, f.busy(c)
 	hosts := f.role.known()
 	for _, h := range hosts {
-		why, crowded := f.unfit(ctx, h, a, target, held[h.Worker()])
+		held := busy[h.Worker()]
+		why, crowded := f.unfit(ctx, h, a, target, held)
 		if crowded {
 			full = append(full, h.Worker())
 		}
@@ -585,11 +600,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			continue
 		}
 		o, _ := f.offerOf(h)
-		rank := 2 * (o.Items - len(held[h.Worker()]))
+		rank := 2 * (o.Items - len(held))
 		if h.This {
 			rank++
 		}
-		if len(held[h.Worker()][a.Item]) != 0 || check && h.This {
+		if _, ok := held[a.Item]; ok || check && h.This {
 			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
@@ -616,6 +631,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, false
 	}
 	if !h.This {
+		if a.Look != nil {
+			return "a waiting story is looked at on the prime", false
+		}
 		if !ok && h.Runs() == nil {
 			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
 		}
@@ -680,7 +698,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return f.room(ctx, a)
 	}
 	why, full = f.crowded(ctx, a, held, "it", o.Items)
-	if o.Full != "" && len(held[a.Item]) == 0 && (why == "" || full) {
+	if _, ok := held[a.Item]; o.Full != "" && !ok && (why == "" || full) {
 		return o.Full, true
 	}
 	return why, full

@@ -349,7 +349,7 @@ func (k *kept) stands(it *engine.Item) string {
 	switch {
 	case it.Ended:
 		return "st-terminal"
-	case flow.Steps[it.Step].Park:
+	case flow.Steps[it.Step].Park, it.Paused != nil:
 		return "st-park"
 	case it.Step == flow.Start:
 		return "st-start"

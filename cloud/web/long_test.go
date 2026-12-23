@@ -305,7 +305,7 @@ func TestTheServerKeepsNoMoreThanItsSettingAC6(t *testing.T) {
 func (l *large) sizes() {
 	l.t.Helper()
 	const most = 300 << 10
-	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value=")([^"?]+)"`)
+	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value="(?:(?:person|orchestrator|hold|run|wait)-)?)(sto_[0-9a-f]+)`)
 	stories := map[string]bool{}
 	visited := map[string]bool{}
 	todo := slices.Sorted(maps.Keys(routes))
