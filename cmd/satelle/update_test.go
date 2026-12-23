@@ -172,6 +172,30 @@ func TestAC7ServeIsUpdatedWhileAnAgentWorksAndNothingIsLostOrDoneTwice(t *testin
 	w.stop()
 }
 
+func TestAC5WhatAStepStartedGoesOnUnderTheNewProgramAndEndsWithTheStep(t *testing.T) {
+	t.Parallel()
+	w := newOlderWorld(t)
+	id := w.story("Part one", part("one", "2", "2")+"\nbehave leave")
+	goOn := w.pause("left-" + id)
+	w.serve()
+	left := w.left(id)
+	w.ok("update")
+	w.runsAs(newer)
+	if slices.ContainsFunc(left, gone) || w.times(id, "finished", "code") != 0 {
+		t.Errorf("AC5: a program did not go on through the change: %v", left)
+	}
+	goOn()
+	w.until("the step has finished", func() bool { return w.times(id, "finished", "code") == 1 })
+	if !allGone(left) {
+		t.Errorf("AC5: something of the step is not dead: %v", left)
+	}
+	w.at("done", id)
+	if n := w.times(id, "started", "code"); n != 1 || len(w.entries("", "lapsed")) != 0 {
+		t.Errorf("AC5: the step was started %d times", n)
+	}
+	w.stop()
+}
+
 func TestAC2AStoryIsBegunAndDoneByTheNewProgramWhileTheOldAgentStillWorks(t *testing.T) {
 	t.Parallel()
 	w := newOlderWorld(t)

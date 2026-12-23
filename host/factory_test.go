@@ -3,11 +3,13 @@ package host
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -20,12 +22,12 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 	if head := git(t, w.Root, "rev-parse", "HEAD"); source != head {
 		t.Fatalf("the source is %s and not the commit %s", source, head)
 	}
-	a, err := w.Apply(t.Context(), ann)
+	a, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	if err != nil || !a.Already {
 		t.Fatalf("applying again: %+v %v", a, err)
 	}
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-	_, err = w.Apply(t.Context(), ann)
+	_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, "nowhere")
 	if now, _ := w.source(); now != source {
 		t.Fatal("what was refused is applied")
@@ -43,7 +45,7 @@ func TestAC3ApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 	_, err = w.Book.Apply(set, ann)
 	must(t, err)
 	for _, already := range []bool{false, true} {
-		a, err := w.Apply(t.Context(), ann)
+		a, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 		if err != nil || a.Already != already {
 			t.Errorf("AC3: %+v %v", a, err)
 		}
@@ -85,7 +87,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		_, err := Check(w.Root)
 		holds(t, err, want)
 		git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-		_, err = w.Apply(t.Context(), ann)
+		_, err = w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 		holds(t, err, want)
 		if _, err := w.source(); err == nil {
 			t.Fatalf("%s: it was applied all the same", want)
@@ -94,7 +96,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	w := newTrial(t)
 	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts/pr"), 0o644))
 	git(t, w.Root, "commit", "--quiet", "-am", "Break it")
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, `script "pr", which is not executable`)
 }
 
@@ -141,7 +143,7 @@ func TestApplyRefusesToTakeAwayWhatAnItemUnderWayStillUses(t *testing.T) {
 	w.edit("satelle.toml", "[repositories.child]", "[repositories.kid]")
 	w.edit("satelle.toml", "[repositories.factory]", "[repositories.works]")
 	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, "sto_1 has not ended and still uses agent coder, which agents.toml no longer holds")
 	holds(t, err, "sto_1 has not ended and still uses repository child, which satelle.toml no longer holds")
 	if strings.Contains(err.Error(), "sto_2") {
@@ -192,7 +194,7 @@ func TestAC1CheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 		t.Errorf("AC1: a story that uses neither is named: %v", checked)
 	}
 	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
-	if _, err := w.Apply(t.Context(), ann); err == nil || err.Error() != checked.Error() {
+	if _, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{}); err == nil || err.Error() != checked.Error() {
 		t.Errorf("AC1: apply says %v and check says %v", err, checked)
 	}
 }
@@ -252,7 +254,7 @@ func TestAC4ApplyRefusesWhatChangedSinceTheCheck(t *testing.T) {
 		t.Fatalf("AC4: no story is open, and check says %q %v", notes, err)
 	}
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "a story", Repository: "child"}, ann))
-	_, err := w.Apply(t.Context(), ann)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
 	holds(t, err, losesCoder)
 }
 
@@ -424,6 +426,64 @@ func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
 	}
 }
 
+func config(t *testing.T, text string) (Config, error) {
+	t.Helper()
+	dir := t.TempDir()
+	write(t, filepath.Join(dir, configFile), "name = \"trial\"\n"+text)
+	return configIn(dir)
+}
+
+func TestAC7TheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
+	for text, want := range map[string]string{
+		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
+		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
+		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
+		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
+		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
+		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is missing",
+	} {
+		_, err := config(t, text)
+		holds(t, err, want)
+	}
+	day := engine.Duration(24 * time.Hour)
+	for text, want := range map[string]engine.Parallel{
+		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Waiting: 6},
+		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Waiting: 1},
+	} {
+		if c, err := config(t, text); err != nil || *c.Parallel != want {
+			t.Errorf("AC7: %+v %v", c.Parallel, err)
+		}
+	}
+}
+
+func TestAC2TheHardLimitStandsInForItems(t *testing.T) {
+	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+	for _, c := range []struct {
+		text  string
+		items int
+		load  *Limits
+	}{
+		{"[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 2\n[parallel]\nlimit = 6\n", 2, assumed},
+		{"[machine]\nitems = 9\n[parallel]\nlimit = 6\n", 6, assumed},
+		{"[machine]\nitems = 9\n", 9, nil},
+		{"[machine.pressure]\ncpu = 30\n[parallel]\nlimit = 6\n", 6, nil},
+		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n[parallel]\nlimit = 6\n", 6, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
+	} {
+		got, err := config(t, c.text)
+		if err != nil || got.Machine.Items != c.items || !reflect.DeepEqual(got.Machine.Load, c.load) {
+			t.Errorf("AC2: %q gives %d items and %+v: %v", c.text, got.Machine.Items, got.Machine.Load, err)
+		}
+	}
+	unread := cloud.Measure{Name: cpuUse, Fault: "gone"}
+	if why := assumed.past(unread); why != "" {
+		t.Errorf("AC2: a measure that cannot be read counts against the default: %s", why)
+	}
+	if why := (Limits{CPU: 50}).past(unread); why == "" {
+		t.Error("AC2: a measure with a limit that is written and that cannot be read does not count")
+	}
+}
+
 func (w *trial) begin(id, worker string) engine.Action {
 	w.t.Helper()
 	due, err := w.Book.Due()
@@ -512,4 +572,21 @@ func TestAC1ApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 			t.Errorf("AC1: the ledger names the repositories %v", got)
 		}
 	})
+}
+
+func TestAC2TheGraceIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {
+		w := newTrial(t)
+		w.edit(configFile, "[machine]\n", "[machine]\n"+text)
+		git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Grace")
+		w.apply()
+		if c, err := w.Config(t.Context()); err != nil || c.Machine.grace() != want {
+			t.Errorf("AC2: with %q the grace is %s: %v", text, c.Machine.grace(), err)
+		}
+	}
+	w := newTrial(t)
+	w.edit(configFile, "[machine]\n", "[machine]\nprime_grace = \"-1m\"\n")
+	_, err := configIn(filepath.Join(w.Root, folder))
+	holds(t, err, "is not a length of time")
 }

@@ -235,7 +235,7 @@ func TestAC5AnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 		if started {
 			w.starts(begun{})
 		}
-		agent, err := w.agent(t.Context(), "coder")
+		agent, err := w.agent(t.Context(), "", "coder")
 		must(t, err)
 		c, err := w.Config(t.Context())
 		must(t, err)

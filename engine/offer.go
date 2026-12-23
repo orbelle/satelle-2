@@ -21,12 +21,16 @@ func (a Applied) Person(name string) (Actor, bool) {
 	return Actor{Name: name, Kind: ledger.KindPerson, Roles: append(slices.Clone(roles), Orchestrator)}, named
 }
 
+func Client(name string) Actor {
+	return Actor{Name: name, Kind: ledger.KindAgent, Roles: []string{Orchestrator}}
+}
+
 func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	it := state.Items[id]
-	if it == nil || it.Ended {
+	if it == nil {
 		return nil
 	}
-	v := decider{applied, state, time.Time{}}.view(it)
+	v := deciding(applied, state, time.Time{}).view(it)
 	may := func(to, at string) bool {
 		_, err := v.take(to, at, "", by)
 		return err == nil
@@ -40,7 +44,7 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 			continue
 		}
 		if !may(w.To, "") {
-			steps := applied.set(applied.Current).Workflows[it.Workflow].Steps
+			steps := applied.set(v.onto()).Workflows[it.Workflow].Steps
 			for _, at := range slices.Sorted(maps.Keys(steps)) {
 				if may(w.To, at) {
 					w.At = append(w.At, at)
@@ -56,7 +60,7 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 }
 
 func Rewordable(applied Applied, state State, id string) error {
-	v, err := decider{applied, state, time.Time{}}.open(id)
+	v, err := deciding(applied, state, time.Time{}).open(id)
 	if err != nil {
 		return err
 	}

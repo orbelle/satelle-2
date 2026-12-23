@@ -20,6 +20,8 @@ import (
 	"path"
 	"sort"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 )
 
 //go:embed static
@@ -169,9 +171,16 @@ type Link struct {
 }
 
 type Account struct {
-	Name    string
-	SignOut string
-	Form    string
+	Name     string
+	Email    string
+	Settings string
+	SignOut  string
+	Form     string
+}
+
+func (a Account) Letter() string {
+	first, _ := utf8.DecodeRuneInString(a.Name)
+	return string(unicode.ToUpper(first))
 }
 
 // Layout is what the partials read: {{template "head" .Layout}},
@@ -183,6 +192,7 @@ type Layout struct {
 	Version string // the footer's version stamp; "" shows none
 	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
+	Factory Link
 	Account *Account
 }
 

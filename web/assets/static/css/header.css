@@ -9,7 +9,6 @@
 }
 .site-header-inner {
   display: flex;
-  flex-wrap: wrap;
   gap: 0.75rem 1.5rem;
   align-items: center;
   width: 100%;
@@ -19,12 +18,45 @@
 }
 
 /* ◐ satelle wordmark: the accent mark leads the ink word. */
+.place {
+  flex: 1 1 12rem;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+}
 .brand {
+  position: relative;
+  flex: none;
   font-family: var(--display, inherit);
   font-weight: 600;
   font-size: 1.1rem;
   color: var(--ink);
   text-decoration: none;
+}
+.brand::after {
+  content: "Home";
+  position: absolute;
+  top: 100%;
+  left: 0;
+  z-index: 1;
+  visibility: hidden;
+  margin-top: var(--space-1);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: var(--text-meta);
+  font-weight: 400;
+}
+.brand:hover::after, .brand:focus-visible::after { visibility: visible; }
+.factory {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--ink);
 }
 .mark { color: var(--accent); font-style: normal; }
 .mark .mark-sweep { width: 0.75em; height: 0.75em; vertical-align: -0.07em; }
@@ -38,6 +70,7 @@
   margin-left: auto;
   display: flex;
   flex-wrap: wrap;
+  justify-content: flex-end;
   align-items: center;
   gap: 0.5rem;
 }
@@ -68,6 +101,64 @@
 [data-theme="dark"] .theme-toggle .theme-icon-moon { display: none; }
 [data-theme="dark"] .theme-toggle .theme-icon-sun { display: inline; }
 
+.account {
+  flex: none;
+  width: 32px;
+  height: 32px;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 50%;
+  background: var(--chip);
+  color: var(--ink);
+  font-weight: 600;
+  line-height: 1;
+  cursor: pointer;
+}
+.account:hover { border-color: var(--ink); }
+.account-panel {
+  inset: 4rem var(--gutter) auto auto;
+  box-sizing: border-box;
+  min-width: 13rem;
+  max-width: calc(100vw - 2 * var(--gutter));
+  margin: var(--space-2) 0 0;
+  padding: var(--space-2) 0;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  box-shadow: 0 8px 24px rgb(0 0 0 / 0.18);
+  overflow-wrap: anywhere;
+}
+@supports (anchor-name: --account) {
+  .account { anchor-name: --account; }
+  .account-panel { position-anchor: --account; top: anchor(bottom); right: anchor(right); }
+}
+.account-panel p { margin: 0; padding: 0 var(--space-4); }
+.account-panel .account-name { font-weight: 600; }
+.account-panel .account-email { color: var(--muted); font-size: var(--text-meta); }
+.account-panel hr { margin: var(--space-2) 0; border: 0; border-top: 1px solid var(--line); }
+.account-panel form { margin: 0; }
+.account-panel a, .account-panel form button[type="submit"] {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  box-sizing: border-box;
+  width: 100%;
+  height: auto;
+  padding: var(--space-2) var(--space-4);
+  border: 0;
+  border-radius: 0;
+  background: none;
+  color: var(--ink);
+  font-size: var(--text-base);
+  line-height: 1.6;
+  text-align: left;
+}
+.account-panel a:hover, .account-panel form button[type="submit"]:hover { background: var(--chip); filter: none; }
+.account-panel a:focus-visible, .account-panel form button[type="submit"]:focus-visible { outline-offset: -2px; }
+.account-panel svg { flex: none; width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; }
+
 @media (max-width: 640px) {
-  .site-header nav { margin-left: 0; flex-basis: 100%; }
+  .site-header-inner { flex-wrap: wrap; }
+  .site-header nav { order: 1; margin-left: 0; flex-basis: 100%; justify-content: flex-start; }
 }

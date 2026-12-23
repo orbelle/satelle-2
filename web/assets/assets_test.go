@@ -90,12 +90,29 @@ func TestPartials(t *testing.T) {
 		`href="` + Path("css/header.css") + `"`, `href="` + Path("css/footer.css") + `"`,
 		`<link rel="stylesheet" href="` + Path("css/pages.css") + `">`,
 		`<script src="` + Path("js/site.js") + `"></script>`,
-		`<header class="site-header">`, `<a class="brand" href="/">`,
+		`<header class="site-header">`, `<a class="brand" href="/" aria-label="satelle, home">`,
 		`<a href="/a" class="active" aria-current="page">A</a>`, `<a href="/b">B</a>`,
 		`<footer class="site-footer">`, `href="` + Repository + `"`, "v1.2.3",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("AC7: page lacks %q:\n%s", want, out)
+		}
+	}
+}
+
+func TestTheAccountWithoutAnEmailShowsTheNameAC4(t *testing.T) {
+	p := Page("t", `{{template "header" .}}`)
+	for _, c := range []struct{ name, email, letter string }{{"bob", "bob@example.com", "B"}, {"élodie", "", "É"}} {
+		var b bytes.Buffer
+		if err := p.Execute(&b, Layout{Account: &Account{Name: c.name, Email: c.email}}); err != nil {
+			t.Fatal(err)
+		}
+		out := b.String()
+		if !strings.Contains(out, `aria-label="Account of `+c.name+`">`+c.letter+`</button>`) || !strings.Contains(out, `<p class="account-name">`+c.name+`</p>`) {
+			t.Errorf("AC4: the account of %s:\n%s", c.name, out)
+		}
+		if got := strings.Contains(out, `<p class="account-email">`); got != (c.email != "") {
+			t.Errorf("AC4: the account of %s shows an email: %t", c.name, got)
 		}
 	}
 }

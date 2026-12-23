@@ -12,12 +12,12 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
-func (w *web) keys(out http.ResponseWriter, r *http.Request, s session) error {
+func (w *web) settings(out http.ResponseWriter, r *http.Request, s session) error {
 	keys, err := w.store.Keys(r.Context(), s.ID)
 	if err != nil {
 		return err
 	}
-	return w.show(out, http.StatusOK, view{Page: "keys", Session: &s, Keys: keys})
+	return w.show(out, http.StatusOK, view{Page: "settings", Session: &s, Keys: keys})
 }
 
 func (w *web) revokeKey(out http.ResponseWriter, r *http.Request, s session) error {
@@ -25,7 +25,7 @@ func (w *web) revokeKey(out http.ResponseWriter, r *http.Request, s session) err
 	if err != nil && !errors.Is(err, cloud.ErrNotFound) {
 		return err
 	}
-	http.Redirect(out, r, keysPath, http.StatusSeeOther)
+	http.Redirect(out, r, settingsPath, http.StatusSeeOther)
 	return nil
 }
 

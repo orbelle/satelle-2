@@ -147,3 +147,58 @@ func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 		}
 	}
 }
+
+func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
+	const missing = `workflow delivery, step unit-tests names gate "units", which does not exist`
+	for _, c := range []struct{ file, old, new, want string }{
+		{"factory.toml", "[gates.vet]", "[gates.vet]\nagent_wait = \"1h\"", "gate vet: it has agent_wait, and it has no agents to wait for"},
+		{"delivery.toml", "[steps.unit-tests]", "[steps.unit-tests]\nagent_wait = \"1h\"", "workflow delivery, step unit-tests: it has agent_wait, and neither its work nor its gates have an agent to wait for"},
+		{"delivery.toml", "[steps.unit-tests]\ngates = [\"unit\"]", "[steps.unit-tests]\nagent_wait = \"1h\"\ngates = [\"units\"]", missing},
+		{"delivery.toml", "[steps.approved]", "[steps.approved]\nagent_wait = \"1h\"", ""},
+		{"delivery.toml", "[steps.approval]", "[steps.approval]\nagent_wait = \"1h\"", ""},
+		{"factory.toml", "[gates.review]", "[gates.review]\nagent_wait = \"1h\"", ""},
+	} {
+		got := ""
+		if _, err := Check(loaded(t, edited(t, c.file, c.old, c.new))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.new, got, c.want)
+		}
+	}
+}
+
+func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
+	const fault = ": it has prime, and only the work of an agent or a command is given to a machine"
+	for _, c := range []struct{ step, want string }{
+		{"pr", ""},
+		{"code", ""},
+		{"unit-tests", fault},
+		{"done", fault},
+		{"blocked", fault},
+	} {
+		at := "[steps." + c.step + "]"
+		set := loaded(t, edited(t, "delivery.toml", at, at+"\nprime = true"))
+		if !set.Workflows["delivery"].Steps[c.step].Prime {
+			t.Errorf("%s: the key is not read", c.step)
+		}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		want := c.want
+		if want != "" {
+			want = "workflow delivery, step " + c.step + want
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", c.step, got, want)
+		}
+	}
+	_, err := Check(loaded(t, edited(t, "delivery.toml", "command = \"pr\"", "person = \"reader\"\nprime = true")))
+	if err == nil || !strings.Contains(err.Error(), "step pr"+fault) {
+		t.Errorf("a step of a person: %v", err)
+	}
+	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nprime = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.prime") {
+		t.Errorf("a gate: %v", err)
+	}
+}

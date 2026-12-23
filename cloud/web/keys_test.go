@@ -280,7 +280,7 @@ func TestAC5APersonSeesTheirKeysAndRevokesOneInTheBrowser(t *testing.T) {
 	bob := cloudtest.Person{Subject: "sub-bob", Email: "bob@example.com", Principal: "bob"}
 	bobServer := s.StartServer(bob, "https://hub.example").URL
 	m := newMaker(t, s)
-	if page := m.browser.Open(m.server + "/keys"); !strings.Contains(page.Body, "You have no key") || !strings.Contains(page.Body, `<a href="/keys">Keys</a>`) {
+	if page := m.browser.Open(m.server + "/keys"); !strings.Contains(page.Body, "You have no key") {
 		t.Errorf("AC5: with no key:\n%s", page.Body)
 	}
 	old, first := m.key("old", "")
@@ -508,5 +508,32 @@ func TestAC2AKeyForWorkIsADeviceAndReachesNothingElse(t *testing.T) {
 	var acts int
 	if err := conn.QueryRow(t.Context(), "SELECT count(*) FROM cloud.acts").Scan(&acts); err != nil || acts != 0 {
 		t.Errorf("AC2: %d acts were sent, %v", acts, err)
+	}
+}
+
+func TestSettingsHoldsTheKeysAndSaysWhatTheyAreForAC5(t *testing.T) {
+	t.Parallel()
+	m := newMaker(t, cloudtest.New(t))
+	const what = "<p>A key signs a machine in when nobody is there to confirm it in a browser, such as a remote that is started on demand. Most people need none.</p>"
+	check := func(want string) (page *browsertest.Page) {
+		t.Helper()
+		for _, path := range []string{"/keys", "/settings"} {
+			page = m.browser.Open(m.server + path)
+			header, _, _ := strings.Cut(page.Body, "</header>")
+			if page.Status != http.StatusOK || !strings.Contains(page.Body, "<h1>Settings</h1>") || !strings.Contains(page.Body, what) || !strings.Contains(page.Body, want) {
+				t.Errorf("AC5: %s answers %d, without %q:\n%s", path, page.Status, want, page.Body)
+			}
+			if strings.Contains(header, ">Keys<") || strings.Contains(header, `"/keys"`) || !strings.Contains(header, `<a href="/settings">`) {
+				t.Errorf("AC5: the header of %s:\n%s", path, header)
+			}
+		}
+		return page
+	}
+	check("You have no key.")
+	_, made := m.key("ci", "")
+	page := check("<td>ci</td>")
+	done := m.browser.Follow(m.browser.Submit(page, "/keys", url.Values{"key": {made.Fingerprint}}))
+	if done.URL.Path != "/settings" || !strings.Contains(done.Body, "You have no key.") {
+		t.Errorf("AC5: revoking leads to %s:\n%s", done.URL, done.Body)
 	}
 }

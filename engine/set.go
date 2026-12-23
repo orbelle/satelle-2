@@ -24,37 +24,61 @@ type Set struct {
 	Waiting      *Waiting            `json:",omitempty"`
 	People       map[string][]string `json:",omitempty"`
 	Repositories []string            `json:",omitempty"`
+	Trial        *Trials             `json:",omitempty"`
+	Applies      *Applies            `json:",omitempty"`
+	Commit       Commit              `json:"-"`
+	Remotes      map[string]Remote   `json:",omitempty"`
 	From         map[string]string   `json:"-"`
+}
+
+type Applies struct {
+	Workflow   string
+	By         []string
+	Repository string `toml:"-"`
+	Branch     string `toml:"-"`
 }
 
 type Workflow struct {
 	Name   string
 	Start  string
 	Stuck  string
+	Waits  string `json:",omitempty"`
 	Steps  map[string]Step
 	Routes []Route
+	Look   *Look `json:",omitempty"`
+	Urgent bool  `json:",omitempty"`
+}
+
+type Look struct {
+	Gate     string
+	After    Duration `json:",omitempty"`
+	Finished int      `json:",omitempty"`
+	To       map[string]string
 }
 
 type Step struct {
-	Agent    string
-	Skill    string
-	Command  string
-	Person   string
-	Writes   []string
-	Commands []string
-	Secrets  []string `json:",omitempty"`
-	Needs    []string
-	Gates    [][]string
-	Queue    string
-	Pass     string
-	Fail     string
-	Stuck    string
-	Hold     *Hold
-	Limit    Duration
-	When     When
-	End      bool
-	Park     bool
-	Carried  string
+	Agent     string
+	Skill     string
+	Command   string
+	Prime     bool `json:",omitempty"`
+	Person    string
+	Writes    []string
+	Commands  []string
+	Secrets   []string `json:",omitempty"`
+	Needs     []string
+	Gates     [][]string
+	Queue     string
+	Pass      string
+	Fail      string
+	Stuck     string
+	Hold      *Hold
+	Limit     Duration
+	AgentWait Duration `toml:"agent_wait" json:",omitempty"`
+	When      When
+	End       bool
+	Park      bool
+	For       string `json:",omitempty"`
+	Carried   string
 }
 
 type Hold struct {
@@ -83,6 +107,8 @@ type Gate struct {
 	Carry       bool
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
+	Room        Duration `json:",omitempty"`
+	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 }
 
@@ -98,6 +124,7 @@ type Queue struct {
 
 type Rules struct {
 	Default string
+	Urgent  int `json:",omitempty"`
 	Rule    []Rule
 }
 
@@ -106,11 +133,13 @@ type Rule struct {
 	Tag        string
 	Repository string `json:",omitempty"`
 	Workflow   string
+	Urgent     bool `json:",omitempty"`
 }
 
 type Depends struct {
-	Tag   string
-	MetBy []string `toml:"met_by"`
+	Tag    string
+	MetBy  []string `toml:"met_by"`
+	Passes *int     `json:",omitempty"`
 }
 
 type Group struct {
@@ -140,6 +169,12 @@ type When struct {
 const (
 	Prior = "@prior"
 	Any   = "*"
+)
+
+const (
+	ForPerson       = "person"
+	ForOrchestrator = "orchestrator"
+	ForHold         = "hold"
 )
 
 type Duration time.Duration
@@ -176,12 +211,19 @@ func (s *Set) Version() string {
 }
 
 func (s *Set) Choose(category string, tags []string, repository string) string {
-	for _, r := range s.Rules.Rule {
-		if (When{Category: r.Category, Tag: r.Tag, Repository: r.Repository}).unmet(category, tags, repository, nil) == "" {
-			return r.Workflow
-		}
+	if r := s.rule(category, tags, repository); r != nil {
+		return r.Workflow
 	}
 	return s.Rules.Default
+}
+
+func (s *Set) rule(category string, tags []string, repository string) *Rule {
+	for i, r := range s.Rules.Rule {
+		if (When{Category: r.Category, Tag: r.Tag, Repository: r.Repository}).unmet(category, tags, repository, nil) == "" {
+			return &s.Rules.Rule[i]
+		}
+	}
+	return nil
 }
 
 func (w When) unmet(category string, tags []string, repository string, paths []string) string {
@@ -214,6 +256,40 @@ func (w Workflow) covers(r Route, step string) bool {
 	}
 	s := w.Steps[step]
 	return slices.Contains(r.From, Any) && !s.End && !s.Park
+}
+
+func (w Workflow) Place() string { return cmp.Or(w.Waits, w.Start) }
+
+func (w Workflow) Before(step string) bool {
+	s, ok := w.Steps[step]
+	return ok && w.Place() != w.Start && step != w.Place() && !s.End && !s.Park && w.reach(w.Start, w.Place())[step]
+}
+
+func (w Workflow) reach(from, but string) map[string]bool {
+	seen := map[string]bool{}
+	var reach func(string)
+	reach = func(name string) {
+		if name == "" || name == Prior || name == but || seen[name] {
+			return
+		}
+		seen[name] = true
+		s := w.Steps[name]
+		reach(s.Pass)
+		reach(s.Fail)
+		if s.Hold != nil {
+			reach(s.Hold.To)
+		}
+		if !s.End && !s.Park {
+			reach(cmp.Or(s.Stuck, w.Stuck))
+		}
+		for _, r := range w.Routes {
+			if w.covers(r, name) {
+				reach(r.To)
+			}
+		}
+	}
+	reach(from)
+	return seen
 }
 
 func (s Step) works() bool { return s.Agent != "" || s.Command != "" || s.Person != "" }

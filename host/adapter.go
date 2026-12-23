@@ -17,21 +17,25 @@ import (
 )
 
 type adapter struct {
-	args    func(session) []string
-	stdin   func(session) string
-	inWords bool
-	out     func([]byte, *answer)
-	limit   func(said string, now time.Time) (until time.Time, reached bool)
-	markers []string
-	install string
-	signIn  string
-	trust   *trust
-	records func(dir string) error
+	args     func(session) []string
+	stdin    func(session) string
+	inWords  bool
+	out      func([]byte, *answer)
+	limit    func(said string, now time.Time) (until time.Time, reached bool)
+	markers  []string
+	levels   []string
+	outranks []string
+	install  string
+	signIn   string
+	trust    *trust
+	records  func(dir string) error
 }
 
 type session struct {
 	id       string
+	item     string
 	model    string
+	effort   string
 	dir      string
 	facts    string
 	git      string
@@ -41,6 +45,7 @@ type session struct {
 	commands []string
 	config   Config
 	trusted  []string
+	answers  []string
 }
 
 type answer struct {
@@ -52,6 +57,9 @@ type answer struct {
 	calls   map[string]string
 	limited bool
 	until   time.Time
+	word    string
+	because []string
+	ran     string
 }
 
 var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
@@ -64,14 +72,41 @@ func (a *answer) judged(raw json.RawMessage) {
 	var v struct {
 		Verdict engine.Verdict
 		Reason  string
+		Answer  string
+		Because []string
 	}
 	if json.Unmarshal(raw, &v) == nil && slices.Contains([]engine.Verdict{engine.Passed, engine.Failed, engine.Cannot}, v.Verdict) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
+		a.word, a.because = v.Answer, v.Because
 	}
 }
 
+const becauseOf = "the ID of each story that made it so"
+
 const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
+
+func (s session) schema() string {
+	if len(s.answers) == 0 {
+		return verdictSchema
+	}
+	words, _ := json.Marshal(s.answers)
+	return strings.NewReplacer(`"reason":{"type":"string"}}`, `"reason":{"type":"string"},"answer":{"type":"string","enum":`+string(words)+
+		`},"because":{"type":"array","items":{"type":"string"},"description":"`+becauseOf+`"}}`,
+		`"required":["verdict","reason"]`, `"required":["verdict","reason","answer","because"]`).Replace(verdictSchema)
+}
+
+func (s session) inWords() string {
+	if len(s.answers) == 0 {
+		return verdictInWords
+	}
+	words := make([]string, len(s.answers))
+	for i, word := range s.answers {
+		quoted, _ := json.Marshal(word)
+		words[i] = string(quoted)
+	}
+	return strings.Replace(verdictInWords, `"why"}`, `"why", "answer": `+strings.Join(words, " or ")+`, "because": [`+becauseOf+`]}`, 1)
+}
 
 func (a *answer) judgedInWords(text string) {
 	for at := range text {
@@ -179,13 +214,15 @@ func agentAround() string {
 }
 
 func withoutMarkers(env []string) []string {
+	for _, a := range adapters {
+		env = without(env, a.markers)
+	}
+	return env
+}
+
+func without(env, names []string) []string {
 	return slices.DeleteFunc(env, func(e string) bool {
 		name, _, _ := strings.Cut(e, "=")
-		for _, a := range adapters {
-			if slices.Contains(a.markers, name) {
-				return true
-			}
-		}
-		return false
+		return slices.Contains(names, name)
 	})
 }

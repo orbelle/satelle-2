@@ -37,6 +37,7 @@ func grokTrusts(dir string) error {
 var grok = adapter{
 	inWords: true,
 	markers: []string{"GROK_SESSION_ID"},
+	levels:  []string{"low", "medium", "high", "xhigh", "max"},
 	install: "curl -fsSL https://x.ai/cli/install.sh | bash",
 	signIn:  "grok login",
 	records: grokTrusts,
@@ -48,7 +49,7 @@ var grok = adapter{
 		if len(s.commands) != 0 {
 			tools = append(tools, "run_terminal_cmd")
 		}
-		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), []string{
+		args := slices.Concat([]string{"--cwd", s.dir, "--session-id", s.id}, s.option("--model", s.model), s.option("--reasoning-effort", s.effort), []string{
 			"--output-format", "streaming-messages-json", "--permission-mode", s.mode("dontAsk", "dontAsk", "auto"),
 			"--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", strings.Join(tools, ","),

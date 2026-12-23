@@ -1,5 +1,6 @@
 fact() { printf '%s\n' "$prompt" | sed -n "s/^- $1: //p" | tail -n 1; }
 order() { printf '%s\n' "$prompt" | sed -n "s/^$1 //p"; }
+named() { test $# -lt 4 || printf ',"answer":"%s","because":["%s"]' "$3" "$4"; }
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {
 	mv "$STAGE/kill/$1" "$STAGE/kill/took.$$" 2>/dev/null || return 0
@@ -34,7 +35,8 @@ while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do slee
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
-	say passed "$gate finds nothing wrong"
+	set -- $(order looks)
+	say passed "$gate finds nothing wrong" "$@"
 fi
 if test -n "$writes"; then
 	point "agent-before"
@@ -59,6 +61,9 @@ if test -n "$writes"; then
 	carry-on) refuse ;;
 	hang) sleep 300 ;;
 	fail) refuse; say failed "a test fails" ;;
+	leave)
+		leave "$STAGE/left-$item"
+		while test -e "$STAGE/pause-left-$item"; do sleep 0.1; done ;;
 	leak) echo "$TRIAL_TOKEN" >&2; say passed "the token is $TRIAL_TOKEN" ;;
 	outside-ask) mkdir -p locked; echo x > locked/file; refuse; say cannot "the step needs it" ;;
 	outside) mkdir -p locked; echo x > locked/file ;;

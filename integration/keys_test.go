@@ -2,7 +2,6 @@ package integration
 
 import (
 	"encoding/base64"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/url"
@@ -17,7 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
-	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
@@ -25,15 +23,12 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 	i := install(t)
 	i.db = cloudtest.Empty(t)
 	issuer := oidctest.New(t, "satelle", "provider-secret-1")
-	serverAddr, hubAddr := freeAddress(t), freeAddress(t)
-	server, hub := "http://"+serverAddr, "http://"+hubAddr
-	i.start(i.command("satelle-server", "SATELLE_SERVER_BASE_URL="+server, "SATELLE_SERVER_HUB_URL="+hub, "SATELLE_SERVER_SITE_URL=https://site.example",
-		"SATELLE_SERVER_DATABASE_URL="+i.db.Server, "SATELLE_SERVER_OIDC_ISSUER="+issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
-		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com", "SATELLE_SERVER_OWNER_PRINCIPAL=ann",
-		"SATELLE_SERVER_HUB_LOGIN="+i.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD="+cloudtest.Password)("serve", "--addr", serverAddr))
-	i.healthy("satelle-server", server)
-	i.start(i.command("satelle-hub", "SATELLE_HUB_BASE_URL="+hub, "SATELLE_HUB_DATABASE_URL="+i.db.Hub)("serve", "--addr", hubAddr))
-	i.healthy("satelle-hub", hub)
+	hub, serves := i.services(issuer)
+	server := serves.url
+	for _, h := range []*hosted{serves, hub} {
+		h.start()
+		h.healthy()
+	}
 
 	b := browsertest.New(t, nil)
 	cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
@@ -65,7 +60,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 		if mark == "" || !strings.Contains(asked.Body, strings.ReplaceAll(mark, "+", "&#43;")) || !strings.Contains(asked.Body, name) || !strings.Contains(asked.Body, machine) {
 			t.Errorf("AC1: the page does not show the key %s, %q and %s:\n%s", name, mark, machine, asked.Body)
 		}
-		if err := cmd.Wait(); err != nil {
+		if err := p.wait(); err != nil {
 			t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 		}
 		private = strings.TrimSpace(string(readBytes(t, filepath.Join(vault, name))))
@@ -133,7 +128,7 @@ func TestAC7AnAgentSetsUpAHostWithAKeyAndNobodyPresent(t *testing.T) {
 			}
 		}
 	}
-	if !strings.Contains(said, fmt.Sprintf("requests listening on %s", serverAddr)) {
+	if !strings.Contains(said, "requests listening on 127.0.0.1:") {
 		t.Error("the test kept nothing of what the programs said")
 	}
 }
@@ -146,8 +141,8 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	stage := t.TempDir()
 	at := filepath.Join(first.factory, ".satelle")
 	for name, text := range map[string]string{
-		"scripts/hold":         "#!/bin/sh\nenv > " + stage + "/step.$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n",
-		"scripts/look":         "#!/bin/sh\nenv > " + stage + "/gate.$SATELLE_ITEM\n",
+		"scripts/hold":         "#!/bin/sh\nenv >> " + stage + "/step.$SATELLE_ITEM\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\n",
+		"scripts/look":         "#!/bin/sh\nenv >> " + stage + "/gate.$SATELLE_ITEM\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\ngates = [\"neat\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[gates.neat]\ncommand = \"look\"\n[gates.liked]\nperson = \"reader\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
 	} {
@@ -172,7 +167,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	vault := filepath.Join(t.TempDir(), "remotes")
 	cmd := first.command("satelle")("key", "new", "remotes", "--to", "umask 077; cat > "+vault, "--work", "--factory", "trial")
 	p, asked := first.confirmed(server, b, cmd)
-	if err := cmd.Wait(); err != nil {
+	if err := p.wait(); err != nil {
 		t.Fatalf("AC1: key new: %v\n%s", err, p.log.String())
 	}
 	if !strings.Contains(asked.Body, "They may join the factory trial, take its work, record what they did and leave.") {
@@ -209,7 +204,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	raise := func(title string) string {
 		t.Helper()
 		writeFile(t, file, fmt.Sprintf("title = %q\ntext = \"a text\"\nrepository = \"trial\"\n", title))
-		return first.ok("story", "new", file)
+		return first.raise(file)
 	}
 	ended := func(ids []string) func() bool {
 		return func() bool {
@@ -224,22 +219,29 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		t.Errorf("AC2: a remote lists the keys: %v\n%s", err, out)
 	}
 	before := []string{raise("one"), raise("two"), raise("three")}
+	ran := func(home string, ids []string, kinds ...string) bool {
+		for _, id := range ids {
+			for _, kind := range kinds {
+				env, _ := os.ReadFile(filepath.Join(stage, kind+"."+id))
+				if slices.Contains(strings.Split(string(env), "\n"), "HOME="+home) {
+					return true
+				}
+			}
+		}
+		return false
+	}
 	first.until("each host does a step", func() bool {
-		begun, _ := filepath.Glob(filepath.Join(stage, "step.*"))
-		return len(begun) == 3 && len(first.status().Runs) == 3
+		return ran(first.home, before, "step") && ran(remotes[0].home, before, "step") && ran(remotes[1].home, before, "step") && len(first.status().Runs) == 3
 	})
 	hosts := first.status().Joined.Hosts
-	page := b.Open(server + "/f/trial/").Body
 	if len(hosts) != 3 {
 		t.Fatalf("AC3: the hosts are %+v", hosts)
 	}
 	for _, h := range hosts[1:] {
-		if !strings.Contains(page, h.Name()) || h.Signed != cloud.ByDevice {
+		page := b.Open(fmt.Sprintf("%s/f/trial/?open=machine-%d", server, h.ID)).Body
+		if !strings.Contains(page, ">"+cloud.NameOf(hosts, h.ID)+"</button>") || !strings.Contains(page, "<dd>ann (device)</dd>") || h.Signed != cloud.ByDevice {
 			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Name(), h.Signed)
 		}
-	}
-	if n := strings.Count(page, "ann (device)"); n != 2 {
-		t.Errorf("AC3: the page shows %d devices:\n%s", n, page)
 	}
 	writeFile(t, filepath.Join(stage, "open"), "")
 	first.until("the stories end", ended(before))
@@ -250,24 +252,14 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 	}
 	after := []string{raise("four"), raise("five"), raise("six")}
 	first.until("the prime does the rest", ended(after))
-	did := map[string]int{}
-	for _, e := range first.kept() {
-		var said struct{ Worker string }
-		if e.Operation != engine.OpStarted {
-			continue
-		}
-		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
-			t.Fatal(err)
-		}
-		if slices.Contains(before, e.Subject) {
-			did["before "+said.Worker]++
-		} else {
-			did["after "+said.Worker]++
+	for _, r := range remotes {
+		if ran(r.home, after, "step", "gate") {
+			t.Errorf("AC4: the remote at %s did work after its key was revoked", r.home)
 		}
 	}
-	for _, h := range hosts {
-		if did["before "+h.Worker()] == 0 || !h.This && did["after "+h.Worker()] != 0 {
-			t.Errorf("AC4: %s did %v", h.Name(), did)
+	for _, id := range after {
+		if !ran(first.home, []string{id}, "step") || !ran(first.home, []string{id}, "gate") {
+			t.Errorf("AC4: the prime did not do both the step and the gate of %s", id)
 		}
 	}
 	if out, err := remotes[0].satelle("login", server, "--key"); err == nil || !strings.Contains(out, "the sign-in was refused") {

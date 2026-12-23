@@ -25,16 +25,36 @@ const usage = `satelle COMMAND
   check [DIR]                       check the .satelle folder of DIR, and change nothing;
                                     in a factory or the worktree of a story it also names each open item that would
                                     lose an agent or repository it still needs
-  apply                             apply the committed .satelle folder
-  story new FILE                    raise a story from a TOML file
+  apply                             apply the committed .satelle folder; where the factory names a workflow for that,
+                                    only a step of a story in it does, and applies what the story landed
+  apply --first REASON              for a person at a terminal: the first apply of such a factory
+  apply --repair REASON [--story ID]
+                                    for a person at a terminal: apply without a story, because that workflow cannot
+                                    run; ID is its story that stands still
+  story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
+                                    factory, which need not be applied, and changes nothing for other stories
   story revise ID FILE              replace what a story says with a TOML file
-  story ls                          list the stories and tasks
+  story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
+                                    their results
   story show ID                     show one of them
   move ID STEP [--at STEP] [--adopt] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
+  hold ID [--after STORY | --until TIME] REASON
+                                    put a story on hold where it is; it goes on by itself when STORY has ended or at
+                                    TIME, such as 2026-12-24T15:00, and else when it is taken off
+  unhold ID [REASON]                take a story off hold; it goes on at the same step
+  order ID...                       put stories that are still before the step where stories wait in an order: when
+                                    there is room, the first of them that lacks nothing else goes on; a new order takes
+                                    the place of the last one, and the stories that are not named come last
   answer ID GATE yes|no REASON      answer what a person is asked
+  seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
+  remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
+                                    by itself
+  remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
+  remote off [REASON]               start no more of them, and stop each once it has no work
+  remote on                         let Satelle start them again
   login [--device] URL              sign this machine in to a server; you confirm it in a browser;
                                     --device signs it in only for work
   login URL --key [--key-from COMMAND]
@@ -66,11 +86,12 @@ const usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what runs, what waits, what needs a person
+  status                            what to finish next, what runs, what waits, what needs a person or the orchestrator, and what is on hold
   log [ID]                          the ledger
   doctor                            check everything, and change nothing
   update                            put the newest release in the place of this program, and keep the one before
-                                    beside it; a serve that runs goes on as the new one, and so does what it runs
+                                    beside it; a serve that runs goes on as the new one, and so does what it runs;
+                                    an open screen goes on as the new one too
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
@@ -83,7 +104,10 @@ var (
 	Build   = "dev"
 )
 
-const released = "release"
+const (
+	released = "release"
+	notNow   = 75
+)
 
 var errUsage = errors.New("usage")
 
@@ -99,17 +123,31 @@ type call struct {
 }
 
 func main() {
+	if len(os.Args) > 3 && os.Args[1] == host.Keeping {
+		os.Exit(host.Keep(os.Args[2:]))
+	}
 	ctx, stop := signal.NotifyContext(context.Background(), ends...)
 	defer stop()
 	err := run(ctx, os.Args[1:], os.Stdout)
 	if errors.Is(err, errUsage) {
 		fmt.Fprint(os.Stderr, usage)
-		os.Exit(2)
-	}
-	if err != nil {
+	} else if err != nil {
 		fmt.Fprintln(os.Stderr, "satelle:", host.Veiled(err))
-		os.Exit(1)
 	}
+	os.Exit(exitCode(err))
+}
+
+func exitCode(err error) int {
+	var later host.NotNow
+	switch {
+	case err == nil:
+		return 0
+	case errors.Is(err, errUsage):
+		return 2
+	case errors.As(err, &later):
+		return notNow
+	}
+	return 1
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
@@ -123,7 +161,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
-	if (name == "story" || name == "key" || name == "service") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -136,7 +174,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return err
 	}
 	if name == "version" && slices.Equal(args, []string{host.Takes}) {
-		_, err := fmt.Fprintln(out, host.Form)
+		_, err := fmt.Fprintln(out, host.Before, host.Form)
 		return err
 	}
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
@@ -221,14 +259,22 @@ type command struct {
 }
 
 var commands = map[string]command{
-	"apply":        {0, 0, call.apply},
-	"story new":    {1, 1, call.storyNew},
+	"apply":        {0, -1, call.apply},
+	"story new":    {1, 3, call.storyNew},
 	"story revise": {2, 2, call.storyRevise},
-	"story ls":     {0, 0, call.storyList},
+	"story ls":     {0, 2, call.storyList},
 	"story show":   {1, 1, call.storyShow},
 	"move":         {2, -1, call.move},
+	"hold":         {2, -1, call.hold},
+	"unhold":       {1, -1, call.unhold},
+	"order":        {1, -1, call.order},
 	"answer":       {4, -1, call.answer},
+	"seen":         {1, 1, call.seen},
 	"start":        {1, 1, call.start},
+	"remote start": {1, 1, call.remoteStart},
+	"remote stop":  {1, -1, call.remoteStop},
+	"remote off":   {0, -1, call.remoteOff},
+	"remote on":    {0, 0, call.remoteOn},
 	"join":         {0, 2, call.join},
 	"hand-back":    {0, 0, call.handBack},
 	"serve":        {0, 0, call.serve},

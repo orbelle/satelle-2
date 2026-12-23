@@ -210,7 +210,7 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 		pages = append(pages, b.Open(server+path))
 	}
 	styles := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)">`)
-	links := regexp.MustCompile(`<a href="[^"]*">(?:Start page|About)</a>`)
+	links := regexp.MustCompile(`<a href="[^"]*">(?:Start page|Keys|About)</a>`)
 	want := styles.FindAllString(out.Body, -1)
 	if !strings.Contains(strings.Join(want, ""), assets.Path("css/pages.css")) {
 		t.Errorf("AC12: the sign-in page has the styles %v", want)
@@ -220,15 +220,19 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 		if !slices.Equal(styles.FindAllString(page.Body, -1), want) {
 			t.Errorf("AC12: %s has other styles", page.URL)
 		}
-		for _, part := range []string{`<a class="brand" href="/">`, `<a href="/">Start page</a>`, `<a href="https://satelle.example">About</a>`, `<a class="skip" href="#main">`, "width=device-width"} {
+		home := "/f/"
+		if i == 0 {
+			home = "/"
+		}
+		for _, part := range []string{`<a class="brand" href="` + home + `" aria-label="satelle, home">`, `<a href="https://satelle.example">About</a>`, `<a class="skip" href="#main">`, "width=device-width"} {
 			if !strings.Contains(header, part) {
 				t.Errorf("AC12: the header of %s lacks %s", page.URL, part)
 			}
 		}
-		if len(links.FindAllString(header, -1)) != 2 || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
+		if len(links.FindAllString(header, -1)) != 1 || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
 			t.Errorf("AC12: %s has another frame:\n%s", page.URL, page.Body)
 		}
-		if signed := strings.Contains(header, "Signed in as ann"); signed != (i > 0 && page.URL.Path != "/nothing") {
+		if signed := strings.Contains(header, `aria-label="Account of ann"`); signed != (i > 0) {
 			t.Errorf("AC12: the header of %s names who is signed in: %t", page.URL, signed)
 		}
 	}

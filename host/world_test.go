@@ -1,14 +1,21 @@
 package host
 
 import (
+	"context"
+	"errors"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"syscall"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -17,6 +24,9 @@ var ann = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"ow
 const stage = "../cmd/satelle/testdata"
 
 func TestMain(m *testing.M) {
+	if len(os.Args) > 3 && os.Args[1] == Keeping {
+		os.Exit(Keep(os.Args[2:]))
+	}
 	for name := range adapters {
 		for _, marker := range adapters[name].markers {
 			os.Unsetenv(marker)
@@ -41,11 +51,15 @@ func TestMain(m *testing.M) {
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
 	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	stop := serveShelves()
-	code := pgtest.Main(m)
+	code := testutil.Main(suite{m})
 	stop()
 	os.RemoveAll(home)
 	os.Exit(code)
 }
+
+type suite struct{ m *testing.M }
+
+func (s suite) Run() int { return pgtest.Main(s.m) }
 
 type trial struct {
 	*Factory
@@ -78,7 +92,7 @@ func newTrial(t *testing.T) *trial {
 
 func (w *trial) apply() {
 	w.t.Helper()
-	_, err := w.Apply(w.t.Context(), ann)
+	_, err := w.Apply(w.t.Context(), Caller{Actor: ann}, Exception{})
 	must(w.t, err)
 }
 
@@ -143,4 +157,107 @@ func (w *trial) commit(p place, name string) string {
 	git(w.t, p.dir, "add", "--all")
 	git(w.t, p.dir, "commit", "--quiet", "-m", name)
 	return git(w.t, p.dir, "rev-parse", "HEAD")
+}
+
+func (w *trial) upstream(name, branch string) (bare string) {
+	w.t.Helper()
+	bare = filepath.Join(w.t.TempDir(), "child.git")
+	git(w.t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+	git(w.t, w.child, "remote", "add", name, bare)
+	git(w.t, w.child, "config", "branch."+branch+".remote", name)
+	return bare
+}
+
+func lands(t *testing.T, bare, branch, name string) (commit string) {
+	t.Helper()
+	at := filepath.Join(t.TempDir(), "other")
+	git(t, filepath.Dir(at), "clone", "--quiet", "--branch", branch, bare, at)
+	write(t, filepath.Join(at, name), "x\n")
+	git(t, at, "add", "--all")
+	git(t, at, "commit", "--quiet", "-m", name)
+	git(t, at, "push", "--quiet", "origin", branch)
+	return git(t, at, "rev-parse", "HEAD")
+}
+
+func (w *trial) recorded(id string) engine.Revision {
+	w.t.Helper()
+	r := w.revision(id)
+	var refused engine.Refusal
+	if err := w.Book.Revise(id, r, ann); err != nil && !errors.As(err, &refused) {
+		w.t.Fatal(err)
+	}
+	return r
+}
+
+func verdictOf(v engine.Verdict) runner {
+	return func(context.Context, engine.Action) (engine.Report, error) { return engine.Report{Verdict: v}, nil }
+}
+
+func (w *trial) does(id string, do runner) (given engine.Action) {
+	w.t.Helper()
+	for {
+		w.recorded(id)
+		a := w.begin(id, w.me())
+		if a.Kind == engine.KindMove {
+			continue
+		}
+		if a.Kind == engine.KindPerson {
+			must(w.t, w.Book.Finish(a.Answer(engine.Passed, "yes"), ann))
+			return a
+		}
+		report := w.runner(func(ctx context.Context, a engine.Action) (engine.Report, error) {
+			given = a
+			return do(ctx, a)
+		}).Run(w.t.Context(), a)
+		if report.Lost != "" {
+			w.t.Fatal(report.Lost)
+		}
+		r := a.Answer(report.Verdict, report.Reason)
+		if a.Gate == "" {
+			now := w.revision(id)
+			r.After = &now
+		}
+		must(w.t, w.Book.Finish(r, satelle))
+		return given
+	}
+}
+
+func (w *trial) env(ctx context.Context, a engine.Action, name string) string {
+	w.t.Helper()
+	s, err := w.setting(ctx, a)
+	must(w.t, err)
+	for _, e := range s.env {
+		if value, ok := strings.CutPrefix(e, name+"="); ok {
+			return value
+		}
+	}
+	w.t.Fatalf("%s is not set", name)
+	return ""
+}
+
+func TestARunThatIsToBeKilled(t *testing.T) {
+	if !testutil.ToBeKilled() {
+		return
+	}
+	m := alone(t, agentWork())
+	m.paused("sto_killed")
+	m.serve()
+	m.raise("sto_killed")
+	testutil.Started(t, strconv.Itoa(m.atWork("sto_killed")))
+}
+
+func TestAC5AKilledRunLeavesNoAgent(t *testing.T) {
+	t.Parallel()
+	for _, sig := range []syscall.Signal{syscall.SIGKILL, syscall.SIGTERM} {
+		t.Run(sig.String(), func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			run := exec.Command(os.Args[0], "-test.run=^TestARunThatIsToBeKilled$", "-test.count=1", "-test.timeout=10m")
+			run.Env = append(os.Environ(), "TMPDIR="+dir)
+			agent, err := strconv.Atoi(testutil.Killed(t, run, sig))
+			must(t, err)
+			testutil.Until(t, 100*time.Millisecond, "AC5: the agent ends with the run", func() bool { return dead(agent) && len(testutil.ProcessesUnder(dir)) == 0 },
+				func() string { return fmt.Sprintf("%d was started, and %v run", agent, testutil.ProcessesUnder(dir)) })
+		})
+	}
 }

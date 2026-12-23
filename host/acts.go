@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -19,13 +20,16 @@ type Story struct {
 	Repository string
 }
 
-func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, error) {
-	c, err := f.Config(ctx)
-	if err != nil {
-		return engine.Created{}, err
+func (f *Factory) wording(ctx context.Context, file string) (c Config, s Story, err error) {
+	if c, err = f.Config(ctx); err == nil {
+		err = decode(file, &s)
 	}
-	var s Story
-	if err := decode(file, &s); err != nil {
+	return c, s, err
+}
+
+func (f *Factory) readStory(ctx context.Context, file string) (engine.Created, error) {
+	c, s, err := f.wording(ctx, file)
+	if err != nil {
 		return engine.Created{}, err
 	}
 	story, err := s.judged(c)
@@ -42,11 +46,16 @@ func (s Story) judged(c Config) (engine.Created, error) {
 	if _, ok := c.Repositories[s.Repository]; s.Repository != "" && !ok {
 		return engine.Created{}, engine.Refusal(fmt.Sprintf("repository %q is not in %s", s.Repository, configFile))
 	}
+	v := s.veiled()
+	return engine.Created{Title: v.Title, Text: v.Text, Category: v.Category, Tags: v.Tags, Repository: v.Repository}, nil
+}
+
+func (s Story) veiled() Story {
 	var tags []string
 	for _, tag := range s.Tags {
 		tags = append(tags, veil(tag))
 	}
-	return engine.Created{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}, nil
+	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: tags, Repository: s.Repository}
 }
 
 func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (string, error) {
@@ -96,6 +105,16 @@ func (f *Factory) Move(id, to, at, reason string, by engine.Actor) error {
 func (f *Factory) Adopt(id, step, reason string, by engine.Actor) error {
 	return f.Book.Adopt(id, step, veil(reason), by)
 }
+
+func (f *Factory) Hold(id, after string, until time.Time, reason string, by engine.Actor) error {
+	return f.Book.Pause(id, after, until, veil(reason), by)
+}
+
+func (f *Factory) Unhold(id, reason string, by engine.Actor) error {
+	return f.Book.Unpause(id, veil(reason), by)
+}
+
+func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
 
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	due, err := f.Book.Due()
@@ -167,8 +186,12 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
+	case c.OfTrial && act == "apply":
+		return fmt.Errorf("%s is refused: this is a script of a trial, and a trial puts nothing in force", act)
 	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "story revise":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
+	case c.Kind == ledger.KindAgent && act == "seen":
+		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	}

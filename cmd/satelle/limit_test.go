@@ -151,3 +151,13 @@ func TestAC7AnItemWaitsForTheFirstLimitToEndAndTakesNoPlace(t *testing.T) {
 	}
 	w.stop()
 }
+
+func TestAC4StatusSaysHowLongIsLeftOfTheWaitForAnAgent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/delivery.toml", "skill = \"plan\"", "skill = \"plan\"\nagent_wait = \"1h\"")
+	w.limit("planner-model", "2h")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	w.waits(id, "agent planner is at its limit until ", ", and 59m", " is left of its agent_wait")
+	w.stop()
+}
