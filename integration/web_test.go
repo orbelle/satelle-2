@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
@@ -45,6 +46,13 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
+	list := w.browser.Open(w.server + "/f/")
+	if said := shown(list.Body); !strings.Contains(said, "1 ended in 24 hours, 1 machine") {
+		t.Errorf("the tile of the factory says:\n%s", said)
+	}
+	if page := w.browser.Click(list, "trial"); page.URL.Path != "/f/trial/" || page.Status != http.StatusOK {
+		t.Errorf("the tile leads to %s, which answers %d", page.URL, page.Status)
+	}
 
 	w.await("satelle story ls shows the letter and its release as ended", func() bool { return m.ended(id) })
 	all := m.stories()

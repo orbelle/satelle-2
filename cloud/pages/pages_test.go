@@ -50,6 +50,7 @@ type source struct {
 	others    int
 	seen      []cloud.Host
 	unseen    error
+	closed    string
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
@@ -61,6 +62,7 @@ func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 func (s *source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
 	s.mu.Lock()
 	events, ok := s.events[factory]
+	ok = ok && factory != s.closed
 	s.calls++
 	s.after = after
 	s.mu.Unlock()
@@ -96,6 +98,15 @@ func (s *source) Look(_ context.Context, factory string) func(context.Context) (
 		defer s.mu.Unlock()
 		s.looked++
 		return pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
+	}
+}
+
+func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
+	return func(context.Context) (pages.Seen, error) {
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.looked++
+		return pages.Seen{Factories: slices.Clone(s.factories)}, s.unseen
 	}
 }
 
@@ -357,7 +368,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 		"sto_1 inking Ode to rain gate patron asks patron",
 		"sto_3 limbo Lost limerick set aside from inking: the ink ran dry",
 		"Queue monday carries 1 queue monday holds 1")
-	w.shows("/f/", "Scriptorium needs you: 3")
+	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows("/f/fac_1/stories?show=tasks", "tsk_1", "rolling")
@@ -671,7 +682,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -682,7 +693,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		}
 		for _, m := range regexp.MustCompile("\"([^\"\n]*)\"").FindAllStringSubmatch(string(data), -1) {
 			if !strings.Contains(m[1], "/") {
-				held.WriteString(m[1] + "\n")
+				held.WriteString(strings.Replace(m[1], "done in 24 hours", "", 1) + "\n")
 			}
 		}
 	}

@@ -62,6 +62,17 @@ func (o source) Look(ctx context.Context, factory string) func(context.Context) 
 	}
 }
 
+func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
+	person := sessionOf(ctx)
+	return func(ctx context.Context) (seen pages.Seen, err error) {
+		err = o.report.Task(ctx, service.KindPage, "look", func(ctx context.Context) (err error) {
+			seen.Factories, err = o.Factories(context.WithValue(ctx, sessionKey{}, person))
+			return err
+		})
+		return seen, err
+	}
+}
+
 func (o source) Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error) {
 	return o.reader.Acts(ctx, sessionOf(ctx).ID, factory, about...)
 }

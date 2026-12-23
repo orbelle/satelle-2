@@ -19,11 +19,15 @@ const (
 	unused   = time.Minute
 )
 
-var errUnread = cloud.Refuse(http.StatusServiceUnavailable, "This factory cannot be read now.")
+var (
+	errUnread   = cloud.Refuse(http.StatusServiceUnavailable, "This factory cannot be read now.")
+	errUnlisted = cloud.Refuse(http.StatusServiceUnavailable, "The factories cannot be read now.")
+)
 
 type Seen struct {
-	Head  uint64
-	Hosts []cloud.Host
+	Head      uint64
+	Hosts     []cloud.Host
+	Factories []Factory
 }
 
 type watched struct{ person, factory string }
@@ -41,6 +45,10 @@ type watches struct {
 }
 
 func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
+	return h.look(ctx, factory, h.source.Look(ctx, factory))
+}
+
+func (h *Pages) look(ctx context.Context, factory string, look func(context.Context) (Seen, error)) (Seen, error) {
 	_, person := h.source.Who(ctx)
 	key := watched{person, factory}
 	h.watches.mu.Lock()
@@ -48,7 +56,7 @@ func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
 	if w == nil {
 		w = &watch{first: make(chan struct{})}
 		h.watches.of[key] = w
-		go h.watches.keep(key, w, h.source.Look(ctx, factory))
+		go h.watches.keep(key, w, look)
 	}
 	w.used = time.Now()
 	h.watches.mu.Unlock()
@@ -126,11 +134,15 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	for _, host := range seen.Hosts {
 		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
 	}
+	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), time.Now()), at)
+}
+
+func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {
 	w.Header().Set("Content-Type", "application/json")
 	json.NewEncoder(w).Encode(struct {
 		Mark string               `json:"mark"`
 		Seen map[string]time.Time `json:"seen"`
-	}{mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), time.Now()), at})
+	}{mark, seen})
 }
 
 func (p page) opensMachine() bool {

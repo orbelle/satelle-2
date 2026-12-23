@@ -126,7 +126,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .views *, .labels *, .tabs *, .search *, .picked *, .rows *')) {
+	for (const e of document.querySelectorAll('.site-header *, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);

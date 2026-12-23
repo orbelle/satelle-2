@@ -115,9 +115,16 @@ type folder struct {
 
 func (f folder) Size() string {
 	if f.room != nil {
-		return fmt.Sprintf("%d / %d", f.room.Waiting, f.room.Limit)
+		return fmt.Sprintf("%d / %d", f.number(), f.room.Limit)
 	}
-	return fmt.Sprint(len(f.entries))
+	return fmt.Sprint(f.number())
+}
+
+func (f folder) number() int {
+	if f.room != nil {
+		return f.room.Waiting
+	}
+	return len(f.entries)
 }
 
 type label struct {

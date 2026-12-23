@@ -15,8 +15,8 @@ on GitHub.
 
 - `satelle-server` shows people the [public pages](#the-public-pages), signs them in
   through the OpenID Connect provider (its redirect address is
-  `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the list of factories at
-  `/f/` and the pages of each below it.
+  `SATELLE_SERVER_BASE_URL` + `/auth/callback`), and shows the factories at `/f/`,
+  each as a tile that says how it stands, and the pages of each below it.
 - It answers machines under `/v1/`: it signs them in, takes the ledgers of the
   factories that have joined, and names one machine of each factory prime, by the
   clock of the database. Only the prime's events are taken. It keeps the lease of
@@ -45,7 +45,10 @@ on GitHub.
   one. An asking costs the database the check of the sign-in only. The metrics
   count these looks as the route `look`. A hidden tab asks nothing, and neither
   does a page that saw no mouse, key, click, scroll or touch for a minute. While the
-  server does not answer the pauses grow to 5 minutes.
+  server does not answer the pauses grow to 5 minutes. The list of factories asks
+  `GET /f/changes` in the same way: while somebody has it open, a copy looks every
+  5 seconds at the list and at each factory on it. A factory whose ledger could
+  not be read is tried again about once a minute.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome

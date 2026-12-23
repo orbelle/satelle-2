@@ -123,5 +123,11 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 		if body := w.page("/f/fac_1/"); !strings.Contains(body, `data-mark=""`) {
 			t.Errorf("AC3: with %v the page has a mark", fault)
 		}
+		if rec := w.get("/f/changes"); rec.Code != http.StatusServiceUnavailable {
+			t.Errorf("AC3: with %v an asking for the list answers %d", fault, rec.Code)
+		}
+		if body := w.page("/f/"); !strings.Contains(body, `data-mark=""`) || !strings.Contains(body, "Scriptorium") {
+			t.Errorf("AC3: with %v the list is not shown, or has a mark", fault)
+		}
 	}
 }

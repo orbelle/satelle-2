@@ -73,7 +73,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("the factories", keys(all, func(f pages.FactoryAnswer) string {
 		return fmt.Sprintf("%s %d %t %s", f.Factory, f.Needs, f.Fault != "", f.Page)
 	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
-	w.shows(page, "Scriptorium needs you: 3", "Broken its ledger cannot be read now")
+	w.shows(page, "Scriptorium active last event", "Actions 3", "Broken its ledger cannot be read now")
 
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	w.shows(page, "Now", "Sonnet of dust")

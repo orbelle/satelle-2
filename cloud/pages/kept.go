@@ -22,6 +22,7 @@ type kept struct {
 	id      string
 	head    uint64
 	told    uint64
+	last    time.Time
 	at      time.Time
 	fresh   []ledger.Event
 	book    *engine.Book
@@ -140,7 +141,7 @@ func (k *kept) follow(grow func(int64)) error {
 		if err := k.take(e); err != nil {
 			return err
 		}
-		k.head = e.Sequence
+		k.head, k.last = e.Sequence, moment(e)
 		size += weight(e)
 		if e.Session != "" {
 			k.acts[e.Session] = e
