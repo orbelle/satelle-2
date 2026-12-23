@@ -38,7 +38,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	person := cmp.Or(a.Person, a.By)
 	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(person) })
 	if a.Person != "" {
-		by = engine.Client(a.By)
+		by = engine.Client(a.By, person)
 	}
 	by.Place, by.Act = cloud.Web, a.ID
 	op, err := cloud.OpTakenBack, error(engine.Refusal(cmp.Or(a.BackBy, a.By)+" took it back"))

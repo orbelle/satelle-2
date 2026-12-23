@@ -47,7 +47,7 @@ func (p page) action(it *engine.Item) *action {
 	for i, o := range it.Call.Options {
 		a.Choices = append(a.Choices, choice{o, strconv.Itoa(i + 1)})
 	}
-	if p.named {
+	if p.may(engine.RightAnswer) {
 		f := p.form(cloud.Act{What: cloud.ActReply, About: it.ID, For: it.Call.ID})
 		a.Form, a.Buttons = &f, buttons(it.Call.Call)
 	}

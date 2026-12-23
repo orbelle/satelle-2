@@ -139,9 +139,9 @@ func TestAC3ThePeopleAreThoseOfTheAppliedSet(t *testing.T) {
 	t.Parallel()
 	set := loaded(t, edited(t))
 	before := set.Version()
-	set.People = map[string][]string{}
+	set.People, set.Roles = map[string][]string{}, map[string][]string{}
 	if set.Version() != before {
-		t.Error("AC3: a factory that names nobody has another version")
+		t.Error("AC3: a factory that names nobody and describes no role has another version")
 	}
 	set.People = map[string][]string{"ann": {"owner"}, "bo": {}}
 	w := newWorld(t, set)
@@ -211,7 +211,7 @@ func TestAC4AClientHasNoRoleOfThePerson(t *testing.T) {
 	w := newWorld(t, loaded(t, edited(t, "factory.toml", `start = "auto"`, `start = "person"`, "delivery.toml", `by = ["owner", "orchestrator"]`, `by = ["owner"]`)))
 	w.create("sto_1", Created{Tags: []string{"risk:high"}})
 	w.create("sto_2", Created{})
-	client := Client("owner for ann")
+	client := Client("owner for ann", "ann")
 	if client.Kind != ledger.KindAgent || client.is("owner") || client.is("ann") || !slices.Equal(client.Roles, []string{Orchestrator}) {
 		t.Errorf("AC4: a client that is named like a role is %+v", client)
 	}

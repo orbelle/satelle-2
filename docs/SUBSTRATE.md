@@ -44,7 +44,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `repositories.NAME.branch` | The branch its stories start from and land on, unless a step lets its agent choose another: see "The branch of a story". They start at the newest commit of it at the git remote, which is the remote that git names for this branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
-| `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
+| `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. Once `roles` describes any role, each role here is one of those. |
+| `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `change`, `answer` and `manage`. Without the table `roles` nothing is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
@@ -75,6 +76,53 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 | `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `permits.NAME` | One plain sentence on what the agents may do or read outside of the factory's repositories. It counts only once a person has said yes to it at a terminal: see "Permit what the auto mode refuses" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+
+### What a role may do
+
+A factory describes its roles under `roles`, and gives them to its people under `people`. What the roles are called and
+which rights each has is the choice of the factory. The rights are these:
+
+| Right | What it allows |
+|---|---|
+| `ask` | Raise a request: a story. |
+| `follow` | See the requests that one raised oneself, and what became of them. |
+| `see` | See everything of the factory. It includes `follow`. |
+| `change` | Raise, revise, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, start a queue, and start, stop and hold remotes and schedules. It includes raising a request. |
+| `answer` | Answer an action for the operator, and say yes to what `permits` asks for. |
+| `manage` | Apply the substrate, which holds the members and the settings. |
+
+```toml
+[roles]
+user = ["ask", "follow"]
+developer = ["ask", "follow", "see", "change"]
+admin = ["ask", "follow", "see", "change", "answer", "manage"]
+service = ["ask", "follow"]
+
+[people]
+ann = ["admin"]
+bo = ["developer"]
+cy = ["user"]
+monitor = ["service"]
+```
+
+- An act on the web, in a shell or by an AI client is judged by the machine that carries it out, by the roles that are
+  applied. It is refused with the right that is missing. `see` and `follow` are judged for what `satelle` shows in a
+  shell: `story ls` lists only what the person may see. On the server a factory is still shown to its owner alone.
+- The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
+  both that role and `change`.
+- The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
+  `manage`. No role is called `orchestrator`.
+- An AI client has the rights of the person who connected it, but never `answer` or `manage`.
+- What Satelle does itself, and so what the script of a step raises or applies, needs no right.
+- The ledger says with each act the role by which it was done: the first role of the person, in the order under
+  `people`, that has the right. `satelle log` shows it as `ann as admin`.
+- `satelle apply` by hand needs `manage` for the user name on the machine. Where the table `apply` leaves the apply to a
+  workflow, the step of the story applies, and an apply in person needs `manage` beside `apply.by`.
+- `satelle check` refuses a right that is not in the table, a role under `people` that is not described, and a factory in
+  which nobody has `manage`.
+- A factory that describes no role works as it did before there were rights.
+- This is no wall against a program that runs as the same user on a machine: that one can read the files of the ledger,
+  and an agent session in the shell of a person has the rights of the orchestrator.
 
 ### What a machine is called
 
@@ -1092,8 +1140,8 @@ printf '%s\n\n%s\n' "Release 1.4" "It brings the new search and mends the sign-i
 ## An action for the operator
 
 The agent or the command of a step can end its work with an action in place of a result. The operator, who is any person
-under `people` in `satelle.toml`, does it or decides it, and the step runs again with the answer. A gate asks for no
-action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
+under `people` in `satelle.toml`, and has the right `answer` where the factory describes roles, does it or decides it,
+and the step runs again with the answer. A gate asks for no action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
 [Running a factory](RUN.md).
 
 | Key | What it says |

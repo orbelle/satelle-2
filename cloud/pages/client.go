@@ -78,13 +78,14 @@ type ExampleAnswer struct {
 
 type actors struct {
 	client, person engine.Actor
-	named          bool
+	named, may     bool
 }
 
 func (h *Pages) actors(ctx context.Context, k *kept) (by actors) {
 	client, person := h.source.Who(ctx)
-	by.client = engine.Client(client)
+	by.client = engine.Client(client, person)
 	by.person, by.named = k.applied.Person(person)
+	by.may = by.named && k.applied.May(by.person, engine.RightChange) == nil
 	return by
 }
 
@@ -103,11 +104,11 @@ func (k *kept) alone(a cloud.Act, by actors) bool {
 		}
 		return false
 	}
-	return by.named && may(by.person) && !may(by.client)
+	return by.may && may(by.person) && !may(by.client)
 }
 
 func (k *kept) may(a *StoryAnswer, it *engine.Item, by actors) {
-	if !by.named {
+	if !by.may {
 		return
 	}
 	own := engine.Routes(k.applied, k.state, it.ID, by.client)

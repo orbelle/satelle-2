@@ -33,7 +33,7 @@ func (w *world) ask(a cloud.Act) pages.ActAnswer {
 func (w *world) settles(id string, do func(by engine.Actor) error) {
 	w.t.Helper()
 	i := slices.IndexFunc(w.source.acts, func(a cloud.Act) bool { return a.ID == id })
-	by := engine.Client(w.source.acts[i].By)
+	by := engine.Client(w.source.acts[i].By, w.source.acts[i].Person)
 	by.Place, by.Act = cloud.Web, id
 	w.must(do(by))
 	w.source.acts[i].Event = uint64(len(w.source.events["fac_1"]))

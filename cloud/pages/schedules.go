@@ -41,7 +41,7 @@ func goneOf(hosts []cloud.Host) (gone []string) {
 }
 
 func (p page) Schedules() (all []timetable) {
-	may := p.named && engine.MaySchedule(p.who) == nil
+	may := p.may(engine.RightChange) && engine.MaySchedule(p.who) == nil
 	act := func(name, to, at string) form {
 		return p.form(cloud.Act{What: cloud.ActSchedule, About: name, To: to, At: at})
 	}

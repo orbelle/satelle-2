@@ -205,7 +205,7 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	d.a.raise("sto_1")
 	d.a.asks("sto_1")
 	c := engine.Call{Kind: engine.CallDo, Title: "Open an account", Reason: "The bank asks for a person.", Steps: []string{"Go there"}, Value: "the number"}
-	action, err := d.a.Book.Ask("sto_1", c, engine.Client("an AI client"))
+	action, err := d.a.Book.Ask("sto_1", c, engine.Client("an AI client", "ann"))
 	must(t, err)
 	reply := func(by, id, answer, note string) {
 		d.send(by, cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: action, Answer: answer, Reason: note})
@@ -598,4 +598,61 @@ func TestAHoldFromTheWebIsRecordedAsThePersonWithTheReason(t *testing.T) {
 	is("act_again", engine.OpPaused, "no ink", true)
 	asks("bo", "act_bare", cloud.ActUnhold, "")
 	is("act_bare", engine.OpUnpaused, "", false)
+}
+
+func TestThePrimeRefusesAnActFromTheWebWithTheRightThatIsMissing(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit(configFile, people, `[roles]
+reader = []
+editor = []
+admin = ["ask", "follow", "see", "change", "answer", "manage"]
+developer = ["ask", "follow", "see", "change"]
+user = ["ask", "follow"]
+[people]
+ann = ["reader", "editor", "admin"]
+bo = ["developer"]
+cy = ["user"]
+`)
+	git(t, w.Root, "commit", "--quiet", "-am", "Roles")
+	w.apply()
+	w.story("sto_1", "")
+	it, err := w.item("sto_1")
+	must(t, err)
+	action, err := w.Book.Ask("sto_1", engine.Call{Kind: engine.CallDo, Title: "Sign it", Reason: "It is a contract.", Steps: []string{"Sign"}}, engine.Client("Claude for ann", "ann"))
+	must(t, err)
+	made := func(a cloud.Act) (e ledger.Event, said struct{ Reason, ByRole string }) {
+		t.Helper()
+		a.About = "sto_1"
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		events, err := w.Log("")
+		must(t, err)
+		e = events[len(events)-1]
+		must(t, json.Unmarshal([]byte(e.Evidence), &said))
+		if e.Session != a.ID || e.Actor != a.By || e.Subject != "sto_1" {
+			t.Errorf("the event of %s is %+v", a.ID, e)
+		}
+		return e, said
+	}
+	move := func(id, by, person string) cloud.Act {
+		return cloud.Act{ID: id, By: by, Person: person, What: cloud.ActMove, To: "aside", For: it.EnteredBy}
+	}
+	for _, c := range []struct {
+		act   cloud.Act
+		right string
+	}{
+		{move("act_user", "cy", ""), "change"},
+		{move("act_client", "Claude for cy", "cy"), "change"},
+		{cloud.Act{ID: "act_reply", By: "bo", What: cloud.ActReply, For: action, Answer: engine.ReplyDone}, "answer"},
+	} {
+		if e, said := made(c.act); e.Operation != cloud.OpRefused || !strings.Contains(said.Reason, "this needs the right "+c.right) || said.ByRole != "" {
+			t.Errorf("%s: %s %s, and not a refusal with the right %s", c.act.ID, e.Operation, e.Evidence, c.right)
+		}
+	}
+	if now, _ := w.item("sto_1"); now.EnteredBy != it.EnteredBy || now.Call == nil {
+		t.Errorf("a refused act changed the story: %+v", now)
+	}
+	if e, said := made(move("act_stop", "bo", "")); e.Operation != engine.OpMoved || said.ByRole != "developer" {
+		t.Errorf("a developer moves it: %s %s", e.Operation, e.Evidence)
+	}
 }

@@ -726,7 +726,7 @@ func (w *world) starts(name, machine string, serving ...string) (ids []string) {
 	w.t.Helper()
 	ids, err := w.book.StartSchedule(name, machine, serving, func() (string, error) {
 		return fmt.Sprintf("tsk_run%d", len(w.source.events["fac_1"])), nil
-	}, engine.Client("ann"))
+	}, engine.Client("ann", "ann"))
 	w.must(err)
 	return ids
 }
@@ -792,7 +792,7 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 	if sent := w.post(w.form(home, "Hold schedule dust")); sent.Code == http.StatusSeeOther {
 		t.Error("a hold without a reason is sent")
 	}
-	w.must(w.book.HoldSchedule("dust", "the broom is away", engine.Client("ann")))
+	w.must(w.book.HoldSchedule("dust", "the broom is away", engine.Client("ann", "ann")))
 	w.shows(home, "on hold by ann since", ": the broom is away")
 	w.same("a schedule on hold", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
 }

@@ -43,7 +43,7 @@ without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
-- The name, repositories, people, secrets and server of the source are not
+- The name, repositories, people, roles, secrets and server of the source are not
   taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
@@ -394,7 +394,8 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime, and the action leaves the list once it is carried out. When somebody
   else was first, the page says who and what they answered, and nothing is changed.
-- Whoever is not under `people` sees the action without buttons.
+- Whoever is not under `people` sees the action without buttons, and so does a person without the right `answer` where the
+  factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
 
 For both ways:
 
@@ -403,7 +404,8 @@ For both ways:
 - Each answer closes the action, and the step runs again with the action, the answer and the note. `back` does so too:
   the step answers the question, with a new action if it still needs one.
 - `back` needs a note, and so does `done` when the action names a value to give back.
-- Only a person under `people` in `satelle.toml` replies, and no session of an agent does.
+- Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where the factory describes
+  roles, that person has the right `answer`.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
   the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
   [The files of a factory](SUBSTRATE.md).
@@ -717,6 +719,10 @@ What the client does is recorded as made by the client for you, such as
 `Claude for ann`. An answer or a move that the workflow leaves to a person alone
 is not done by the client. It gets the address of a page where you find what it
 proposed, and there you change it, confirm it or decline it.
+
+Where a factory describes roles, a client may do at most what your roles there allow,
+and never answers an action for the operator or applies settings. See "What a role may do"
+in [The files of a factory](SUBSTRATE.md).
 
 To end the access of a client, open **Connected AI clients** in the menu of the person and
 choose End. It ends at once. A client that has not asked for 30 days signs in again.

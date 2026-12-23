@@ -323,7 +323,7 @@ func TestAC6TheSameKeyIsOneAct(t *testing.T) {
 		t.Errorf("AC6: the same act again is %v, and not %v", again["act"], first["act"])
 	}
 	id := first["act"].(string)
-	by := engine.Client("Made-up client for ann")
+	by := engine.Client("Made-up client for ann", "ann")
 	by.Place, by.Act = cloud.Web, id
 	c.factory.must(c.factory.book.Create("sto_2", engine.Created{Title: "Ode"}, by))
 	c.factory.send()

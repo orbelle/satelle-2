@@ -207,7 +207,7 @@ func EndsWork(e ledger.Event) bool {
 }
 
 func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
-	err = b.on(id, by, func(v view) (entry, error) {
+	err = b.on(id, by, RightChange, func(v view) (entry, error) {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("an action is added by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
@@ -225,7 +225,7 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 }
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightAnswer, func() (entry, error) {
 		if _, named := b.f.applied.Person(by.Name); !named || by.Kind != ledger.KindPerson {
 			return entry{}, refuse("an action is answered by the operator, who is a person of this factory, and %s is not one", by.Name)
 		}
@@ -267,7 +267,7 @@ func (b *Book) Withdraw(action uint64, reason string, by Actor) error {
 }
 
 func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("an action is passed or withdrawn by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}

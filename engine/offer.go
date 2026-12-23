@@ -21,8 +21,8 @@ func (a Applied) Person(name string) (Actor, bool) {
 	return Actor{Name: name, Kind: ledger.KindPerson, Roles: append(slices.Clone(roles), Orchestrator)}, named
 }
 
-func Client(name string) Actor {
-	return Actor{Name: name, Kind: ledger.KindAgent, Roles: []string{Orchestrator}}
+func Client(name, person string) Actor {
+	return Actor{Name: name, Kind: ledger.KindAgent, Roles: []string{Orchestrator}, For: person}
 }
 
 func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {

@@ -67,6 +67,7 @@ type Actor struct {
 	Roles []string `json:",omitempty"`
 	Place string   `json:"-"`
 	Act   string   `json:"-"`
+	For   string   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }

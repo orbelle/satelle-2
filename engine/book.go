@@ -79,7 +79,11 @@ func (b *Book) Restart() error {
 }
 
 func (b *Book) Note(op, item string, payload any, by Actor) error {
-	return b.record(by, func() (entry, error) { return entry{op: op, item: item, payload: payload}, nil })
+	return b.Act("", op, item, payload, by)
+}
+
+func (b *Book) Act(right, op, item string, payload any, by Actor) error {
+	return b.record(by, right, func() (entry, error) { return entry{op: op, item: item, payload: payload}, nil })
 }
 
 func (b *Book) Did(act string) bool {
@@ -94,8 +98,8 @@ type entry struct {
 	payload        any
 }
 
-func (b *Book) on(id string, by Actor, build func(view) (entry, error)) error {
-	return b.record(by, func() (entry, error) {
+func (b *Book) on(id string, by Actor, right string, build func(view) (entry, error)) error {
+	return b.record(by, right, func() (entry, error) {
 		v, err := b.view(id)
 		if err != nil {
 			return entry{}, err
@@ -104,7 +108,7 @@ func (b *Book) on(id string, by Actor, build func(view) (entry, error)) error {
 	})
 }
 
-func (b *Book) record(by Actor, build func() (entry, error)) error {
+func (b *Book) record(by Actor, right string, build func() (entry, error)) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if by.Name == "" || !ledger.ValidKind(by.Kind) {
@@ -117,11 +121,18 @@ func (b *Book) record(by Actor, build func() (entry, error)) error {
 		if _, done := b.f.acts[by.Act]; by.Act != "" && done {
 			return ErrDone
 		}
+		role, err := b.f.applied.role(by, right)
+		if err != nil {
+			return err
+		}
 		n, err := build()
 		if err != nil {
 			return err
 		}
 		evidence, err := json.Marshal(n.payload)
+		if err == nil && role != "" {
+			evidence, err = withRole(evidence, role)
+		}
 		if err != nil {
 			return err
 		}
@@ -235,7 +246,7 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []stri
 		return notes, err
 	}
 	version := set.Version()
-	return notes, b.record(by, func() (entry, error) {
+	return notes, b.record(by, RightManage, func() (entry, error) {
 		if over != "" && over != b.f.applied.Current {
 			return entry{}, ErrOvertaken
 		}
@@ -255,6 +266,9 @@ func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	if err := b.sync(); err != nil {
+		return err
+	}
+	if err := b.f.applied.May(by, RightManage); err != nil {
 		return err
 	}
 	_, err := b.brings(set, how, by)
@@ -348,7 +362,7 @@ func (b *Book) stands(rule *Applies, id string) (string, error) {
 }
 
 func (b *Book) Create(id string, c Created, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightAsk, func() (entry, error) {
 		set := b.f.applied.set(b.f.applied.Current)
 		n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 			Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
@@ -376,7 +390,7 @@ func (b *Book) create(id, step string, c Created) (entry, error) {
 }
 
 func (b *Book) Describe(id, category string, tags []string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		return entry{OpDescribed, id, v.it.Step, Created{Category: category, Tags: tags}}, nil
 	})
 }
@@ -400,11 +414,11 @@ func (v view) rewordable() error {
 }
 
 func (b *Book) Reword(id string, c Created, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) { return v.reword(c) })
+	return b.on(id, by, RightChange, func(v view) (entry, error) { return v.reword(c) })
 }
 
 func (b *Book) RewordSince(id string, worded uint64, c Created, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		if v.it.Worded != worded {
 			return entry{}, refuse("%s was changed since this was asked", id)
 		}
@@ -460,7 +474,7 @@ func (b *Book) Revise(id string, r Revision, by Actor) error {
 }
 
 func (b *Book) revise(id string, r Revision, by Actor, unmoved func(*Item) bool) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		if _, working := v.it.Open[""]; working {
 			return entry{}, refuse("%s is being worked on, so its revision is not settled", id)
 		}
@@ -479,11 +493,11 @@ func (b *Book) Do(a Action, by Actor, worker string) error {
 }
 
 func (b *Book) Start(a Action, by Actor) error {
-	return b.record(by, func() (entry, error) { return b.start(a, by, a.Kind != KindOffer) })
+	return b.record(by, RightChange, func() (entry, error) { return b.start(a, by, a.Kind != KindOffer) })
 }
 
 func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
 			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
 		}
@@ -544,7 +558,7 @@ func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 }
 
 func (b *Book) Finish(r Result, by Actor) error {
-	return b.on(r.Item, by, func(v view) (entry, error) {
+	return b.on(r.Item, by, RightChange, func(v view) (entry, error) {
 		it, what := v.it, "the step's work"
 		if r.Gate != "" {
 			what = WorkOf(r.Gate)
@@ -658,7 +672,7 @@ func (it *Item) branch() string {
 }
 
 func (b *Book) limited(r Result, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, "", func() (entry, error) {
 		it := b.f.state.Items[r.Item]
 		if it == nil {
 			return entry{}, refuse("there is no item %s", r.Item)
@@ -668,7 +682,7 @@ func (b *Book) limited(r Result, by Actor) error {
 }
 
 func (b *Book) await(a Action, reason string, by Actor) error {
-	return b.on(a.Item, by, func(v view) (entry, error) {
+	return b.on(a.Item, by, "", func(v view) (entry, error) {
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
 			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
@@ -677,7 +691,7 @@ func (b *Book) await(a Action, reason string, by Actor) error {
 }
 
 func (b *Book) resume(id string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, "", func(v view) (entry, error) {
 		if len(v.it.Waiting) == 0 {
 			return entry{}, refuse("%s waits for no agent", id)
 		}
@@ -695,7 +709,7 @@ func (b *Book) Away(from time.Time, by Actor) error {
 		}
 	})
 	for _, id := range ids {
-		err := b.on(id, by, func(v view) (entry, error) {
+		err := b.on(id, by, "", func(v view) (entry, error) {
 			return entry{OpResumed, id, v.it.Step, Action{From: &from, Reason: "no machine was prime, and that time counts against no limit"}}, nil
 		})
 		if err != nil && !errors.As(err, new(Refusal)) {
@@ -706,11 +720,11 @@ func (b *Book) Away(from time.Time, by Actor) error {
 }
 
 func (b *Book) Move(id, to, step, reason string, by Actor) error {
-	return b.leaving(id, by, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
+	return b.leaving(id, by, RightChange, func(v view) (entry, error) { return v.admit(v.take(to, step, reason, by)) })
 }
 
-func (b *Book) leaving(id string, by Actor, build func(view) (entry, error)) error {
-	return b.record(by, func() (entry, error) {
+func (b *Book) leaving(id string, by Actor, right string, build func(view) (entry, error)) error {
+	return b.record(by, right, func() (entry, error) {
 		v, err := b.view(id)
 		if err != nil && (v.it == nil || !slices.ContainsFunc(v.flow.Routes, func(r Route) bool { return v.flow.covers(r, v.it.Step) })) {
 			return entry{}, err
@@ -720,7 +734,7 @@ func (b *Book) leaving(id string, by Actor, build func(view) (entry, error)) err
 }
 
 func (b *Book) MoveSince(id string, entered uint64, to, step, reason string, by Actor) error {
-	return b.leaving(id, by, func(v view) (entry, error) {
+	return b.leaving(id, by, RightChange, func(v view) (entry, error) {
 		if v.it.EnteredBy != entered {
 			return entry{}, v.it.Left()
 		}
@@ -814,7 +828,7 @@ func (v view) admit(e entry, err error) (entry, error) {
 }
 
 func (b *Book) Adopt(id, step, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		if err := v.resting(); err != nil {
 			return entry{}, err
 		}
@@ -877,7 +891,7 @@ func (v view) unpausable(by Actor) error {
 }
 
 func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		if err := v.pausable(by); err != nil {
 			return entry{}, err
 		}
@@ -903,7 +917,7 @@ func (b *Book) Pause(id, after string, until time.Time, reason string, by Actor)
 }
 
 func (b *Book) Order(ids []string, by Actor) error {
-	return b.record(by, func() (entry, error) {
+	return b.record(by, RightChange, func() (entry, error) {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("the stories before the step where stories wait are put in order by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
@@ -923,7 +937,7 @@ func (b *Book) Order(ids []string, by Actor) error {
 }
 
 func (b *Book) Unpause(id, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, RightChange, func(v view) (entry, error) {
 		if err := v.unpausable(by); err != nil {
 			return entry{}, err
 		}
@@ -975,7 +989,7 @@ func (b *Book) LapseBut(id, worker, reason string, by Actor, goes func(Action) b
 }
 
 func (b *Book) lose(a Action, reason string, by Actor) error {
-	return b.on(a.Item, by, func(v view) (entry, error) {
+	return b.on(a.Item, by, "", func(v view) (entry, error) {
 		open, ok := v.it.Open[key(a.Gate, a.Part)]
 		if !ok || v.it.Visit != a.Visit || open.Attempt != a.Attempt {
 			return entry{}, refuse("attempt %d for %s is no longer under way", a.Attempt, a.Item)
@@ -985,7 +999,7 @@ func (b *Book) lose(a Action, reason string, by Actor) error {
 }
 
 func (b *Book) Lapse(id, worker, reason string, by Actor) error {
-	return b.on(id, by, func(v view) (entry, error) {
+	return b.on(id, by, "", func(v view) (entry, error) {
 		if !v.it.held(worker) {
 			return entry{}, refuse("worker %s holds nothing of %s", worker, id)
 		}
