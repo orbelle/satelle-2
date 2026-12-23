@@ -3,6 +3,7 @@ package engine
 import (
 	"context"
 	"slices"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -145,5 +146,25 @@ func TestALoopThatLeavesRecordsNothingForWhatGoesOn(t *testing.T) {
 	w.until("sto_1", "done")
 	if did(OpStarted+" plan") != did(OpFinished+" plan") || did(OpLapsed+" plan") != 0 {
 		t.Errorf("the attempt was started %d times, finished %d times and lapsed %d times", did(OpStarted+" plan"), did(OpFinished+" plan"), did(OpLapsed+" plan"))
+	}
+}
+
+func TestWhatRunsIsNotOverBeforeItsResultIsRecorded(t *testing.T) {
+	t.Parallel()
+	w := timed(t)
+	w.create("sto_1", Created{})
+	var looked atomic.Pointer[context.Context]
+	w.loop.Runners[KindCheck] = fake(func(ctx context.Context, _ Action) Report {
+		looked.Store(&ctx)
+		return Report{Verdict: Passed, Reason: "they agree"}
+	})
+	w.loop.Revisions = late{w.loop.Revisions, func() {
+		if ctx := looked.Load(); ctx != nil && (*ctx).Err() != nil && !strings.Contains(w.history("sto_1"), "they agree") {
+			t.Error("the look is over, and its result is not recorded")
+		}
+	}}
+	w.settle()
+	if !strings.Contains(w.history("sto_1"), "they agree") {
+		t.Errorf("the look has no result\n%s", w.history("sto_1"))
 	}
 }

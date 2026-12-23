@@ -254,6 +254,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 }
 
 func (f *Factory) does(a engine.Action) bool {
+	if a.Kind == engine.KindCheck {
+		return f.share.looks(a)
+	}
 	_, away := f.away(a.Worker)
 	return a.Works() && !away && !f.share.carries(a.Event())
 }

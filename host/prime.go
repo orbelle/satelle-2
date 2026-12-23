@@ -35,6 +35,7 @@ type role struct {
 	until   time.Time
 	hosts   []cloud.Host
 	drains  bool
+	led     time.Time
 }
 
 func (r *role) know(hosts []cloud.Host) {
@@ -88,13 +89,19 @@ func (r *role) set(stands, others bool, term uint64, until time.Time) {
 func (r *role) drain(term uint64) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.stands, r.others, r.term, r.until, r.drains = true, true, term, time.Time{}, true
+	r.stands, r.others, r.term, r.until, r.drains, r.led = true, true, term, time.Time{}, true, time.Now()
 }
 
 func (r *role) draining() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
 	return r.drains
+}
+
+func (r *role) leaves() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.drains && time.Since(r.led) < silence
 }
 
 func (r *role) may() (term uint64, may bool) {
@@ -220,7 +227,7 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains, Acts: true, Clients: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true}
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -263,16 +270,18 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, func(id int64) string { return cloud.NameOf(n.Hosts, id) })
+		f.share.told(b, n.Leases, f.awaited(), func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
 	term, _ := f.role.may()
 	leads := n.Yield || n.Prime && s.done != nil && term == n.Term
 	prime, named := cloud.PrimeOf(n.Hosts)
-	if drains = named && !n.Prime && s.done != nil; drains {
+	drains = s.done != nil && !n.Prime && (named || f.role.draining())
+	switch {
+	case drains && named:
 		f.role.drain(n.Term)
-	} else {
+	case !drains:
 		f.role.set(!leads, others, n.Term, until)
 	}
 	if err := f.amend(j, func(now *joined) {
@@ -288,15 +297,18 @@ func (s *shift) take(ctx context.Context) error {
 	switch {
 	case n.Yield:
 		s.tell(fmt.Sprintf("this machine was prime under number %d, and it hands over to a machine that comes first", n.Term))
-		if s.halt() {
-			if err := f.lapse(); err != nil {
+		if s.done != nil {
+			f.role.drain(n.Term)
+			if err := f.sendAs(ctx, n.Term); err != nil {
+				f.role.set(false, others, n.Term, until)
 				return err
 			}
+		} else {
+			if err := f.send(ctx); err != nil {
+				return err
+			}
+			f.role.set(true, true, n.Term, time.Time{})
 		}
-		if err := f.send(ctx); err != nil {
-			return err
-		}
-		f.role.set(true, true, n.Term, time.Time{})
 		if f.share.over() {
 			return nil
 		}

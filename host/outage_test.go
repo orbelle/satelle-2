@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -171,6 +172,7 @@ func TestAC1ThePrimeOfBeforeEndsItsOwnWorkWhenAnotherIsPrime(t *testing.T) {
 	a.opens("sto_1")
 	b.until("the result is taken", func() bool { return b.ended("sto_1") })
 	a.until("it follows the other", func() bool { return slices.Equal(a.events0(), b.events0()) })
+	fl.begins("sto_1", 1)
 	if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" || got[0].Verdict != engine.Passed {
 		t.Errorf("AC1: the result of the prime of before does not count: %+v", got)
 	}
@@ -343,5 +345,219 @@ func TestAC5StatusKnowsSinceWhenTheServerIsAwayAndHowManyEventsWait(t *testing.T
 		if got := unanswered(answered(t.Context(), cloud.Fault{Status: status, Text: "it says"})); got != away {
 			t.Errorf("AC5: a status of %d means that the server is away: %t", status, got)
 		}
+	}
+}
+
+const heldOpen = "echo start $$ >> $stage/$SATELLE_ITEM\nwhile [ ! -e $stage/open-$SATELLE_ITEM ]; do sleep 0.1; done\n"
+
+const endless = " ended without a result"
+
+func (fl *fleet) handsBack() (a, b *member) {
+	fl.t.Helper()
+	a, b = fl.hosts[0], fl.hosts[1]
+	a.sentAll()
+	must(fl.t, a.HandBack(fl.t.Context()))
+	a.says("it hands over to a machine that comes first")
+	b.says("this machine is prime under number")
+	return a, b
+}
+
+func (m *member) lapsedAs(id, why string) (n int) {
+	m.t.Helper()
+	for _, a := range m.did(id, engine.OpLapsed) {
+		if strings.Contains(a.Reason, why) {
+			n++
+		}
+	}
+	return n
+}
+
+func TestWorkGoesOnWhereItRunsWhenTheLeadIsHandedBack(t *testing.T) {
+	t.Parallel()
+	gated := func(gate string) map[string]string {
+		return map[string]string{"small.toml": strings.Replace(askedFlow, "command = \"small\"", "command = \"makes\"", 1), "rules.toml": "[gates.asked]\n" + gate + onlyRule}
+	}
+	made := "echo $SATELLE_ITEM > made-$SATELLE_ITEM\ngit add --all\ngit commit --quiet -m made\n"
+	for name, c := range map[string]struct {
+		flows, scripts map[string]string
+		agent          bool
+	}{
+		"a command":                       {flows: map[string]string{"small.toml": twoSteps, "rules.toml": seen}, scripts: map[string]string{"hold": heldOpen + made, "look": "test -e made-$SATELLE_ITEM\n"}},
+		"an agent":                        {flows: agents(""), agent: true},
+		"a gate":                          {flows: gated("command = \"judge\"\n"), scripts: map[string]string{"makes": made, "judge": heldOpen}},
+		"a look at a gate that was asked": {flows: gated("ask = \"send\"\nanswer = \"reply\"\n"), scripts: map[string]string{"makes": made, "send": "true\n", "reply": heldOpen + "echo it is so\n"}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := s.fleet(2, "", c.flows, c.scripts)
+			a := fl.hosts[0]
+			fl.ready()
+			id, next := "sto_1", "sto_2"
+			begun := func() (pids []int) {
+				data, _ := os.ReadFile(filepath.Join(fl.stage, id))
+				for line := range strings.Lines(string(data)) {
+					pid := 0
+					if n, _ := fmt.Sscanf(line, "start %d", &pid); n == 1 {
+						pids = append(pids, pid)
+					}
+				}
+				return pids
+			}
+			goOn := func() { write(t, filepath.Join(fl.stage, "open-"+id), "") }
+			if c.agent {
+				fl.able("coder")
+				id, next = "sto_back", "sto_after"
+				goOn = a.paused(id)
+				begun = func() []int { return began(id) }
+			}
+			a.raise(id)
+			a.until("it runs", func() bool { return len(begun()) == 1 })
+			pid := begun()[0]
+			a, b := fl.handsBack()
+			starts := func() int { return strings.Count(strings.Join(operations(a.events0(), id), " "), engine.OpStarted) }
+			before := starts()
+			write(t, filepath.Join(fl.stage, "open-"+next), "")
+			b.raise(next)
+			b.until("the new prime does other work", func() bool { return b.ended(next) })
+			for _, did := range b.did(next, engine.OpStarted) {
+				if did.Worker != "host 2" {
+					t.Errorf("%s of new work was begun by %s", did.Step, did.Worker)
+				}
+			}
+			time.Sleep(again + 4*every)
+			if n := len(begun()); n != 1 || dead(pid) || len(b.did(id, engine.OpLapsed)) != 0 {
+				t.Errorf("the work was begun %d times, its process is dead: %v, and it lapsed as %+v", n, dead(pid), b.did(id, engine.OpLapsed))
+			}
+			if _, err := a.item(next); err == nil || starts() != before {
+				t.Error("the machine that handed the lead back starts something, or follows before its work has ended")
+			}
+			goOn()
+			b.until("the item ends", func() bool { return b.ended(id) })
+			var taken []engine.Result
+			for _, r := range b.finished(id, "first") {
+				if r.From != "" {
+					taken = append(taken, r)
+				}
+			}
+			if len(taken) != 1 || taken[0].Verdict != engine.Passed || len(begun()) != 1 {
+				t.Errorf("the work was begun %d times, and what counts is %+v", len(begun()), taken)
+			}
+			a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+		})
+	}
+}
+
+func TestALookIsNotDoneAgainWhileItsResultIsStillToBeRecorded(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": askedFlow, "rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + onlyRule},
+		map[string]string{"small": "true\n", "send": "true\n", "reply": heldOpen + "echo it is so\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	begun := func() int {
+		data, _ := os.ReadFile(filepath.Join(fl.stage, "sto_1"))
+		return strings.Count(string(data), "start")
+	}
+	inHand := func() int {
+		a.share.mu.Lock()
+		defer a.share.mu.Unlock()
+		return len(a.share.hands)
+	}
+	a.raise("sto_1")
+	a.until("it looks", func() bool { return begun() == 1 })
+	a, b := fl.handsBack()
+	a.making.Lock()
+	free := sync.OnceFunc(a.making.Unlock)
+	defer free()
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the look has ended", func() bool { return inHand() == 0 })
+	time.Sleep(again + 4*every)
+	if n := begun(); n != 1 || b.ended("sto_1") || !slices.Contains(a.drains(), "sto_1") {
+		t.Errorf("%d looks were begun before the result of the first was recorded, and the machine that looked names %q", n, a.drains())
+	}
+	free()
+	b.until("the item ends", func() bool { return b.ended("sto_1") })
+	if n := begun(); n != 1 {
+		t.Errorf("%d looks were begun", n)
+	}
+}
+
+func TestTheNextPrimeWaitsForAResultWhoseCommitIsStillOnItsWay(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		away int
+		held func(a *member) bool
+	}{
+		"it is not pushed yet":  {0, func(a *member) bool { return a.asideCount() == 1 }},
+		"it is not fetched yet": {1, func(a *member) bool { return len(a.asidesOf()) == 1 }},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := outageOf(s, "")
+			fl.ready()
+			fl.works(fl.hosts[0], "sto_1")
+			a, b := fl.handsBack()
+			git(t, fl.hosts[c.away].child, "remote", "set-url", "origin", fl.bare+".gone")
+			a.opens("sto_1")
+			a.until("its work has ended", func() bool { return c.held(a) })
+			time.Sleep(again + 4*every)
+			if b.ended("sto_1") || b.lapsedAs("sto_1", "") != 0 {
+				t.Errorf("the next prime did not wait: %+v", b.did("sto_1", engine.OpLapsed))
+			}
+			git(t, fl.hosts[c.away].child, "remote", "set-url", "origin", fl.bare)
+			b.until("the result is taken", func() bool { return b.ended("sto_1") })
+			fl.begins("sto_1", 1)
+			if got := b.finished("sto_1", "first"); len(got) != 1 || got[0].From == "" || b.lapsedAs("sto_1", endless) != 0 {
+				t.Errorf("the result is recorded as %+v, and what lapsed is %+v", got, b.did("sto_1", engine.OpLapsed))
+			}
+		})
+	}
+}
+
+func TestWorkOfAMachineThatHandedTheLeadBackIsStartedAgainWhenItIsNotHeard(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := outageOf(s, "")
+	fl.ready()
+	fl.works(fl.hosts[0], "sto_1")
+	a, b := fl.handsBack()
+	a.cutOff()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET seen = seen - interval '1 minute', serves = serves - interval '1 minute' WHERE host = 1")
+	b.until("the work has lapsed", func() bool { return b.lapsedAs("sto_1", endless) == 1 })
+	b.opens("sto_1")
+	b.until("the next prime does it", func() bool { return b.ended("sto_1") })
+	fl.begins("sto_1", 2)
+	if n := len(b.did("sto_1", engine.OpLapsed)); n != 1 {
+		t.Errorf("the work lapsed %d times", n)
+	}
+}
+
+func TestWorkGoesOnWhenTheLeadComesBackBecauseNoOtherTookIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := outageOf(s, "")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	fl.works(a, "sto_1")
+	a.sentAll()
+	b.cutOff()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET serves = clock_timestamp() + interval '1 hour' WHERE host = 2")
+	must(t, a.HandBack(t.Context()))
+	a.says("no machine is prime now, and what runs here goes on to its end")
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+	a.role.mu.Lock()
+	a.role.led = a.role.led.Add(-silence)
+	a.role.mu.Unlock()
+	a.until("it is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+	if a.ended("sto_1") || a.runs("sto_1") != "host 1" {
+		t.Errorf("the work is with %q", a.runs("sto_1"))
+	}
+	a.opens("sto_1")
+	a.until("the work ends", func() bool { return a.ended("sto_1") })
+	fl.begins("sto_1", 1)
+	if lapsed := a.did("sto_1", engine.OpLapsed); len(lapsed) != 0 {
+		t.Errorf("what lapsed is %+v", lapsed)
 	}
 }
