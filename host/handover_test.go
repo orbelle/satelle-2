@@ -581,3 +581,22 @@ func TestAC1AResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkThatTheNextProgramTakesOverGoesOnWhenItYieldsAtOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "test -e made-$SATELLE_ITEM\n"})
+	fl.works(a, "sto_1")
+	a.sentAll()
+	if r := a.handsOver(); len(r.Work) != 1 {
+		t.Fatalf("%+v was handed over", r.Work)
+	}
+	must(t, a.HandBack(t.Context()))
+	a.serveNext(takes)
+	a.says("it hands over to a host that comes first")
+	b.says("this host is prime under number")
+	time.Sleep(again + 4*every)
+	a.opens("sto_1")
+	b.once("sto_1")
+	fl.begins("sto_1", 1)
+}

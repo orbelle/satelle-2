@@ -1063,7 +1063,7 @@ func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 		s := share{expected: []cloud.Lease{{Event: 7, Turn: checked, Host: 2}}}
 		of := cloud.Lease{ID: 4, Event: 7, Turn: checked, Host: 2, Milliseconds: 1000, Result: result}
 		nobody := cloud.Lease{ID: 5, Event: 8, Turn: checked, Host: 2, Milliseconds: 1000}
-		s.told(cloud.Beat{}, []cloud.Lease{of, nobody}, who)
+		s.told(cloud.Beat{}, []cloud.Lease{of, nobody}, nil, who)
 		if !slices.Equal(s.ends, []int64{5}) {
 			t.Errorf("with the result %q the leases %v are ended", result, s.ends)
 		}
@@ -1073,7 +1073,7 @@ func TestAC5TheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		of.Result = `{"Report":{"Verdict":"passed","Reason":"it is so"}}`
-		s.told(cloud.Beat{}, []cloud.Lease{of}, who)
+		s.told(cloud.Beat{}, []cloud.Lease{of}, nil, who)
 		if p := <-got; p.Lost != "" || p.Report.Reason != "it is so" || len(s.expected) != 0 || !slices.Contains(s.ends, 4) {
 			t.Errorf("%+v came, %v are expected and %v are ended", p, s.expected, s.ends)
 		}
@@ -1534,12 +1534,28 @@ func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
 	gone := cloud.Lease{Event: 7, Host: 9}
 	e := &errand{gone, make(chan parcel, 1)}
 	waiting := share{errands: []*errand{e}}
-	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, func(id int64) string { return cloud.NameOf(nil, id) })
+	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, nil, func(id int64) string { return cloud.NameOf(nil, id) })
 	if got := (<-e.answer).Lost; got != "machine 9 is no longer a machine of this factory" {
 		t.Errorf("AC5: %q", got)
 	}
 	must(t, os.MkdirAll(b.sessionDir("ses_1"), 0o755))
 	if got := b.carryOut(t.Context(), engine.Action{Kind: engine.KindAgent, Session: "ses_1"}).Lost; !strings.HasSuffix(got, "with the serve of its machine") {
 		t.Errorf("AC5: %q", got)
+	}
+}
+
+func TestAStepThatIsBegunAsTheLeadIsHandedBackIsNotRun(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	a := h.begin("host 1")
+	a.Worker = "host 1"
+	h.role.drain(1)
+	ran := 0
+	local := h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+		ran++
+		return engine.Report{Verdict: engine.Passed}, nil
+	})
+	if r := (spread{h.Factory, local}).Run(t.Context(), a); ran != 0 || r.Lost == "" || r.Verdict != engine.Cannot {
+		t.Errorf("it ran %d times, and %+v came back", ran, r)
 	}
 }

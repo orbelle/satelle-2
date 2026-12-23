@@ -276,12 +276,16 @@ func (f *Factory) deliver(ctx context.Context, tell func(string)) {
 }
 
 func (f *Factory) send(ctx context.Context) error {
-	f.syncing.Lock()
-	defer f.syncing.Unlock()
 	term, may := f.role.may()
 	if !may {
 		return nil
 	}
+	return f.sendAs(ctx, term)
+}
+
+func (f *Factory) sendAs(ctx context.Context, term uint64) error {
+	f.syncing.Lock()
+	defer f.syncing.Unlock()
 	j, err := f.joined()
 	if j == nil || err != nil {
 		return err

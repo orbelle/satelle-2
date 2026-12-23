@@ -324,6 +324,9 @@ is a worker in a container: it keeps to its lease as if there were others.
 - When another machine is prime all the same, it takes the results that the old
   one set aside. `satelle status` names each that it cannot take under "needs a
   person", until a person says `satelle seen N`.
+- A machine that hands the lead back ends what runs there, and the new prime
+  waits for the result. When that machine is not heard for 20 seconds, the work
+  is started again.
 - `satelle status` says since when the server is away, whether new work starts,
   and how many events wait to be sent.
 

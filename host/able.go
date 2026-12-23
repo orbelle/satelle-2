@@ -270,31 +270,65 @@ func fault(report engine.Report) error {
 	return nil
 }
 
+func (f *Factory) drains() (items []string) {
+	add := func(id string) {
+		if !slices.Contains(items, id) {
+			items = append(items, id)
+		}
+	}
+	if f.role.draining() {
+		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
+			if f.does(a) {
+				add(a.Item)
+			}
+		}
+	}
+	_, may := f.role.may()
+	if j, err := f.joined(); !may && j != nil && err == nil {
+		events, _ := f.store.Read(j.Sent)
+		for _, e := range events {
+			if e.Operation == engine.OpFinished {
+				add(e.Subject)
+			}
+		}
+	}
+	files, _ := f.unrecorded()
+	for _, a := range files {
+		if _, err := f.store.after(a.last); err == nil {
+			continue
+		}
+		for _, o := range a.results {
+			if o.Result != nil {
+				add(o.Item)
+			}
+		}
+	}
+	if !may {
+		for _, id := range f.share.takenOver() {
+			add(id)
+		}
+	}
+	return items
+}
+
 func (f *Factory) offer(ctx context.Context) json.RawMessage { return f.offerWith(ctx, nil) }
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
 	o.Runs = f.running()
-	refused := f.refusals()
+	refused, drains := f.refusals(), f.drains()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused) == 0 {
+	} else if o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && len(refused)+len(drains) == 0 {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
 	o.Remote = f.remoteID
-	o.Aside, o.Ends, o.Refused = aside, f.ends.Load(), refused
-	if f.role.draining() {
-		for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
-			if f.does(a) {
-				o.Drains = append(o.Drains, a.Item)
-			}
-		}
-	}
+	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

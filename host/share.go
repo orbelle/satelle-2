@@ -119,7 +119,7 @@ func (s *share) beat(b *cloud.Beat) {
 	b.Ends = slices.Clone(s.ends)
 }
 
-func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string) {
+func (s *share) told(b cloud.Beat, leases, comes []cloud.Lease, who func(int64) string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
@@ -143,6 +143,8 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 			if err := json.Unmarshal([]byte(l.Result), &p); err != nil {
 				p = lost("the result of %s cannot be read", who(l.Host))
 			}
+		case l.Milliseconds <= 0 && slices.ContainsFunc(comes, func(c cloud.Lease) bool { return same(c, l) }):
+			return false
 		case l.Milliseconds <= 0:
 			p = lost("the lease of %s ended without a result", who(l.Host))
 			p.ended = true
@@ -161,6 +163,40 @@ func (s *share) told(b cloud.Beat, leases []cloud.Lease, who func(int64) string)
 			s.ends = append(s.ends, l.ID)
 		}
 	}
+}
+
+func (f *Factory) awaited() (leases []cloud.Lease) {
+	list, _ := f.pended()
+	for _, a := range f.Book.Begun(func(engine.Action) bool { return true }) {
+		id, away := f.away(a.Worker)
+		ends := a.Works() && away && slices.ContainsFunc(f.role.known(), func(h cloud.Host) bool { return h.ID == id && drainsOn(h, a.Item) })
+		turn := f.turn(a)
+		if !ends && !slices.ContainsFunc(list, func(p *pended) bool { return p.fits(a, turn) }) {
+			continue
+		}
+		l := cloud.Lease{Event: a.Event(), Turn: attempted}
+		if a.Kind == engine.KindCheck {
+			l.Turn = checked
+		}
+		leases = append(leases, l)
+	}
+	return leases
+}
+
+func drainsOn(h cloud.Host, id string) bool {
+	o, _ := offered(h)
+	return !h.This && !h.Gone && slices.Contains(o.Drains, id)
+}
+
+func (s *share) takenOver() (items []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, h := range s.hands {
+		if h.taken && h.lease.ID == 0 && h.action.Works() {
+			items = append(items, h.action.Item)
+		}
+	}
+	return items
 }
 
 func (s *share) await(ctx context.Context, l cloud.Lease) parcel {
@@ -402,6 +438,10 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
+		if f.role.draining() && !f.share.inHand(a, true) {
+			why := "this machine handed the lead on before the work began"
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
 		r := s.local.Run(ctx, a)
 		if ctx.Err() != nil || !f.role.many() {
 			return r
@@ -582,6 +622,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		return "", err.Error(), nil
 	}
 	check := a.Kind == engine.KindCheck
+	if hosts := f.role.known(); check {
+		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return drainsOn(h, a.Item) }); i >= 0 {
+			return "", fmt.Sprintf("%s still works on %s", cloud.NameOf(hosts, hosts[i].ID), a.Item), nil
+		}
+	}
 	c, err := f.Config(ctx)
 	if !check {
 		if err != nil {

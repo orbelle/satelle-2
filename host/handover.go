@@ -156,6 +156,12 @@ func (s *share) inHand(a engine.Action, taken bool) bool {
 	return slices.ContainsFunc(s.hands, func(h *hand) bool { return sameWork(h.action, a) && (!taken || h.taken && h.lease.ID == 0) })
 }
 
+func (s *share) looks(a engine.Action) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.ContainsFunc(s.hands, func(h *hand) bool { return h.lease.ID == 0 && sameWork(h.action, a) })
+}
+
 func (s *share) atWork() bool {
 	s.mu.Lock()
 	defer s.mu.Unlock()

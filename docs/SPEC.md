@@ -71,7 +71,7 @@ These apply once a factory has a hub.
 - Every joined host is a worker.
 - A host that a person is signed in on is an orchestrator by default. Nobody has to ask for the role, and it can be handed back.
 - Several orchestrators may be on deck. The hub names one of them prime.
-- When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins.
+- When every host is a worker, the hub names one of them prime, and that one orchestrates. It yields when a person's host joins. What runs on a prime that yields goes on there to its end. The next prime takes the result, and does not start that work again while the machine is heard.
 - An orchestrator that is alone starts a worker on its own host, so that work is done.
 - When the prime leaves or stops, the hub names another within one lease period. There are never two. After an outage of the server the machine that was prime is asked first, for a grace time that the factory sets.
 - A remote is a worker started on demand. It signs in as a device, by a code that a person confirms or by a key for work only, joins, works and leaves like any other.
