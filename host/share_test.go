@@ -852,12 +852,14 @@ func TestWorkOfAStoppedAgentReachesTheNextPrimeFromAMachineThatIsNotPrime(t *tes
 	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
 cat > /dev/null
 [ -e half ] || echo half > half
+echo $$ >> ../pids
 [ ! -e ../asleep ] || exec sleep 300
 echo more > more
 echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"ok"}}'
 `)
 	must(t, os.Chmod(filepath.Join(bin, "claude"), 0o755))
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
+	orchestrator := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
 	for name, restarts := range map[string]bool{"it goes on running": false, "it is started again": true} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
@@ -887,19 +889,38 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 				kept = it.Revision.ID
 				return kept != "" && (tree{dir: a.child}).ref(t.Context(), kept+":half") != ""
 			})
-			a.until("the agent works again", a.started("sto_1"))
+			var agents []int
+			a.until("the agent works again", func() bool {
+				agents = pidsIn(t, a.runtime("work", "pids"))
+				return len(agents) == 2
+			})
+			stopped := func() {
+				t.Helper()
+				a.until("the agent is stopped", func() bool { return allDead(agents) })
+			}
+			if !restarts {
+				must(t, a.Hold("sto_1", "", time.Time{}, "it has to wait", orchestrator))
+				stopped()
+			}
 			b.serve()
 			b.says("stands by for work")
 			must(t, a.HandBack(t.Context()))
+			b.until("it is prime", func() bool { _, may := b.role.may(); return may })
+			a.until("it is not prime", func() bool { _, may := a.role.may(); return !may })
+			if restarts {
+				if b.runs("sto_1") == "" || allDead(agents) {
+					t.Fatal("the agent ended before it was stopped")
+				}
+				serveAgain(a)
+				stopped()
+			} else {
+				must(t, b.Unhold("sto_1", "", orchestrator))
+			}
 			b.lists("sto_1", func(s Status) []Line {
 				a.share.hurry.Store(true)
 				b.share.hurry.Store(true)
 				return s.Waits
 			}, kept, "which this machine does not hold")
-			a.until("it is not prime", func() bool { _, may := a.role.may(); return !may && a.runs("sto_1") == "" })
-			if restarts {
-				serveAgain(a)
-			}
 			if got := git(t, fl.bare, "for-each-ref", shared("sto_1", kept)); got != "" {
 				t.Fatalf("the git remote has %s", got)
 			}
