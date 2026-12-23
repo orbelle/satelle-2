@@ -270,13 +270,12 @@ details .write { margin-top: var(--space-3); }
   .seen .row .places { max-width: 52%; }
   .rows .opened { width: auto; padding: 10px 12px 14px; }
   .rows .fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .rows .fields dt { white-space: normal; }
   .rows .fields dd { margin-bottom: var(--space-2); }
   .mail { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: var(--space-4); }
-  .mail .entries, .mail .labels { grid-column: 1; grid-row: auto; }
-  .views { display: flex; overflow-x: auto; border-bottom: 1px solid var(--line); }
-  .views ul { display: flex; flex: none; }
-  .views ul + ul { margin: 0 0 0 var(--space-2); padding: 0 0 0 var(--space-2); border-top: 0; border-left: 1px solid var(--line); }
-  .views a { white-space: nowrap; }
+  .mail .entries { grid-column: 1; grid-row: auto; }
+  .views { display: flex; border-bottom: 1px solid var(--line); }
+  .labels, .find, .views li + li, .views ul + ul, .views:has(ul:first-child > li:first-child > [aria-current]) { display: none; }
   .views a:focus-visible { outline-offset: -2px; }
 }
 
