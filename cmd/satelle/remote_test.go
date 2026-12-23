@@ -7,7 +7,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestAC6ThePersonStartsStopsAndSwitchesRemotesWithACommand(t *testing.T) {
+func TestThePersonStartsStopsAndSwitchesRemotesWithACommand(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for _, name := range []string{"far", "far-key"} {

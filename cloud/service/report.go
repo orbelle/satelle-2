@@ -15,20 +15,38 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
+const (
+	KindPage    = "page"
+	KindMachine = "machine"
+	KindMCP     = "mcp"
+	KindPublic  = "public"
+	KindService = "service"
+)
+
 var bounds = []float64{0.01, 0.05, 0.25, 1, 5, 30}
 
 type Report struct {
 	name     string
 	mu       sync.Mutex
 	requests map[answered]uint64
-	routes   map[string]*route
+	routes   map[place]*route
 	calls    map[call]*route
 }
 
 type call struct{ tool, outcome string }
 
+type place struct{ route, kind string }
+
+func (p place) compare(o place) int {
+	return cmp.Or(strings.Compare(p.route, o.route), strings.Compare(p.kind, o.kind))
+}
+
+func (p place) labels(service string) string {
+	return fmt.Sprintf("service=%q,route=%q,kind=%q", service, p.route, p.kind)
+}
+
 type answered struct {
-	route  string
+	place
 	status int
 }
 
@@ -48,17 +66,26 @@ type use struct {
 }
 
 func NewReport(name string) *Report {
-	return &Report{name: name, requests: map[answered]uint64{}, routes: map[string]*route{}, calls: map[call]*route{}}
+	return &Report{name: name, requests: map[answered]uint64{}, routes: map[place]*route{}, calls: map[call]*route{}}
 }
 
 type request struct {
-	mu  sync.Mutex
-	use use
+	mu   sync.Mutex
+	kind string
+	use  use
 }
 
 type requestKey struct{}
 
 type statementKey struct{}
+
+func Mark(ctx context.Context, kind string) {
+	if held, ok := ctx.Value(requestKey{}).(*request); ok {
+		held.mu.Lock()
+		defer held.mu.Unlock()
+		held.kind = kind
+	}
+}
 
 type statusWriter struct {
 	http.ResponseWriter
@@ -73,32 +100,32 @@ func (w *statusWriter) WriteHeader(status int) {
 func (r *Report) Watch(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		began := time.Now()
-		held := &request{}
+		held := &request{kind: KindService}
 		req = req.WithContext(context.WithValue(req.Context(), requestKey{}, held))
 		out := &statusWriter{ResponseWriter: w}
 		defer func() {
 			held.mu.Lock()
 			defer held.mu.Unlock()
-			r.add(cmp.Or(req.Pattern, "other"), cmp.Or(out.status, http.StatusOK), time.Since(began).Seconds(), held.use)
+			r.add(place{cmp.Or(req.Pattern, "other"), held.kind}, cmp.Or(out.status, http.StatusOK), time.Since(began).Seconds(), held.use)
 		}()
 		next.ServeHTTP(out, req)
 	})
 }
 
-func (r *Report) add(name string, status int, seconds float64, database use) {
+func (r *Report) add(at place, status int, seconds float64, database use) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.requests[answered{name, status}]++
-	r.at(name).done(status >= http.StatusInternalServerError, seconds, database)
+	r.requests[answered{at, status}]++
+	r.at(at).done(status >= http.StatusInternalServerError, seconds, database)
 }
 
-func (r *Report) Task(ctx context.Context, name string, do func(context.Context) error) error {
+func (r *Report) Task(ctx context.Context, kind, name string, do func(context.Context) error) error {
 	began := time.Now()
 	held := &request{}
 	err := do(context.WithValue(ctx, requestKey{}, held))
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.at(name).done(err != nil, time.Since(began).Seconds(), held.use)
+	r.at(place{name, kind}).done(err != nil, time.Since(began).Seconds(), held.use)
 	return err
 }
 
@@ -130,11 +157,11 @@ func (r *Report) Called(tool, outcome string, seconds float64) {
 	r.calls[k].took(seconds)
 }
 
-func (r *Report) at(name string) *route {
-	if r.routes[name] == nil {
-		r.routes[name] = &route{within: make([]uint64, len(bounds))}
+func (r *Report) at(p place) *route {
+	if r.routes[p] == nil {
+		r.routes[p] = &route{within: make([]uint64, len(bounds))}
 	}
-	return r.routes[name]
+	return r.routes[p]
 }
 
 func (u *use) add(more use) {
@@ -162,7 +189,7 @@ func (r *Report) TraceQueryEnd(ctx context.Context, _ *pgx.Conn, end pgx.TraceQu
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	r.at("none").database.add(one)
+	r.at(place{"none", KindService}).database.add(one)
 }
 
 func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
@@ -171,14 +198,14 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 	defer r.mu.Unlock()
 	family(w, "satelle_requests_total", "counter")
 	for _, k := range slices.SortedFunc(maps.Keys(r.requests), func(a, b answered) int {
-		return cmp.Or(strings.Compare(a.route, b.route), a.status-b.status)
+		return cmp.Or(a.compare(b.place), a.status-b.status)
 	}) {
-		fmt.Fprintf(w, "satelle_requests_total{service=%q,route=%q,status=\"%d\"} %d\n", r.name, k.route, k.status, r.requests[k])
+		fmt.Fprintf(w, "satelle_requests_total{%s,status=\"%d\"} %d\n", k.labels(r.name), k.status, r.requests[k])
 	}
-	names := slices.Sorted(maps.Keys(r.routes))
+	places := slices.SortedFunc(maps.Keys(r.routes), place.compare)
 	family(w, "satelle_request_seconds", "histogram")
-	for _, name := range names {
-		r.routes[name].print(w, "satelle_request_seconds", fmt.Sprintf("service=%q,route=%q", r.name, name))
+	for _, p := range places {
+		r.routes[p].print(w, "satelle_request_seconds", p.labels(r.name))
 	}
 	if len(r.calls) != 0 {
 		family(w, "satelle_mcp_call_seconds", "histogram")
@@ -199,8 +226,8 @@ func (r *Report) ServeHTTP(w http.ResponseWriter, _ *http.Request) {
 		{"satelle_database_errors_total", func(at *route) float64 { return float64(at.database.errors) }},
 	} {
 		family(w, f.name, "counter")
-		for _, name := range names {
-			fmt.Fprintf(w, "%s{service=%q,route=%q} %g\n", f.name, r.name, name, f.of(r.routes[name]))
+		for _, p := range places {
+			fmt.Fprintf(w, "%s{%s} %g\n", f.name, p.labels(r.name), f.of(r.routes[p]))
 		}
 	}
 }

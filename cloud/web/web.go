@@ -60,25 +60,36 @@ type web struct {
 	reader   cloud.Reader
 	pages    *pages.Pages
 	limits   limits
+	turns    turns
 	made     map[string]leaf
 }
 
-func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) http.Handler {
-	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}}
+func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) http.Handler {
+	c.Hub = cmp.Or(c.Hub, c.Base)
+	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns()}
 	w.pages = w.newPages()
 	w.made = w.newPublic()
 	mux := http.NewServeMux()
-	page := func(pattern string, do service.Do) { mux.Handle(pattern, w.Handle(do, w.fault)) }
-	page("/", func(http.ResponseWriter, *http.Request) error {
+	at := func(kind, pattern string, next http.Handler) {
+		mux.HandleFunc(pattern, func(out http.ResponseWriter, r *http.Request) {
+			service.Mark(r.Context(), kind)
+			next.ServeHTTP(out, r)
+		})
+	}
+	shows := func(kind, pattern string, do service.Do) { at(kind, pattern, w.turns.gate(w.Handle(do, w.fault))) }
+	page := func(pattern string, do service.Do) { shows(service.KindPage, pattern, do) }
+	client := func(pattern string, do service.Do) { at(service.KindMCP, pattern, w.turns.gate(w.Machine(do))) }
+	machine := func(pattern string, do service.Do) { at(service.KindMachine, pattern, w.Machine(do)) }
+	shows(service.KindService, "/", func(http.ResponseWriter, *http.Request) error {
 		return errNoPage
 	})
 	page("GET /{$}", w.start)
 	for path := range w.made {
-		page("GET "+path, w.public(path))
+		shows(service.KindPublic, "GET "+path, w.public(path))
 	}
-	mux.Handle("GET "+robotsPath, plain("text/plain; charset=utf-8", w.robots()))
-	mux.Handle("GET "+sitemapPath, plain("application/xml; charset=utf-8", w.sitemap()))
-	mux.Handle("GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
+	at(service.KindPublic, "GET "+robotsPath, plain("text/plain; charset=utf-8", w.robots()))
+	at(service.KindPublic, "GET "+sitemapPath, plain("application/xml; charset=utf-8", w.sitemap()))
+	at(service.KindPublic, "GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
 	page("POST "+signOutPath, w.signedIn(w.signOut))
@@ -91,28 +102,33 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	page("POST "+clientsPath, w.signedIn(w.endClient))
 	page("GET "+changePath, w.signedIn(w.askChange))
 	page("POST "+changePath, w.signedIn(w.letChange))
-	page("GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
-	page("POST "+authorizePath, w.signedIn(w.allow))
+	shows(service.KindMCP, "GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
+	shows(service.KindMCP, "POST "+authorizePath, w.signedIn(w.allow))
 	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
 	page("GET "+eventsPath, w.signedIn(w.events))
-	mux.Handle("GET "+assets.Prefix, assets.Handler())
-	mux.Handle("POST "+cloud.DevicePath, w.Machine(w.ask))
-	mux.Handle("POST "+cloud.TokenPath, w.Machine(w.redeem))
-	mux.Handle("POST "+cloud.RevokePath, w.Machine(w.revoke))
-	mux.Handle("GET "+cloud.KeysPath, w.Machine(w.credential(w.listKeys)))
-	mux.Handle("POST "+cloud.KeysPath, w.Machine(w.credential(w.askKey)))
-	mux.Handle("GET "+cloud.KeyPath, w.Machine(w.credential(w.keyMade)))
-	mux.Handle("POST "+cloud.KeyRevokePath, w.Machine(w.credential(w.dropKey)))
-	mux.Handle("POST "+cloud.ChallengePath, w.Machine(w.challenge))
-	mux.Handle("POST "+cloud.KeyTokenPath, w.Machine(w.redeemKey))
-	mux.Handle("GET "+resourcePath, w.Machine(w.resource))
-	mux.Handle("GET "+resourcePath+mcpPath, w.Machine(w.resource))
-	mux.Handle("GET "+issuerPath, w.Machine(w.issuer))
-	mux.Handle("POST "+registerPath, w.Machine(w.register))
-	mux.Handle("POST "+tokenPath, w.Machine(w.token))
-	mux.Handle(mcpPath, w.Machine(w.mcp()))
+	at(service.KindPage, "GET "+assets.Prefix, assets.Handler())
+	mux.Handle("/v1/", machines)
+	machine("GET "+cloud.AddressPath, func(out http.ResponseWriter, _ *http.Request) error {
+		service.Write(out, http.StatusOK, cloud.Address{Hub: w.Hub})
+		return nil
+	})
+	machine("POST "+cloud.DevicePath, w.ask)
+	machine("POST "+cloud.TokenPath, w.redeem)
+	machine("POST "+cloud.RevokePath, w.revoke)
+	machine("GET "+cloud.KeysPath, w.credential(w.listKeys))
+	machine("POST "+cloud.KeysPath, w.credential(w.askKey))
+	machine("GET "+cloud.KeyPath, w.credential(w.keyMade))
+	machine("POST "+cloud.KeyRevokePath, w.credential(w.dropKey))
+	machine("POST "+cloud.ChallengePath, w.challenge)
+	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
+	client("GET "+resourcePath, w.resource)
+	client("GET "+resourcePath+mcpPath, w.resource)
+	client("GET "+issuerPath, w.issuer)
+	client("POST "+registerPath, w.register)
+	client("POST "+tokenPath, w.token)
+	client(mcpPath, w.mcp())
 	return mux
 }
 
@@ -293,6 +309,7 @@ func (w *web) signOut(out http.ResponseWriter, r *http.Request, s session) error
 func (w *web) start(out http.ResponseWriter, r *http.Request) error {
 	s, err := w.session(r)
 	if errors.Is(err, cloud.ErrNotFound) {
+		service.Mark(r.Context(), service.KindPublic)
 		return w.showPublic(out, r, aboutPath, nil)
 	}
 	if err != nil {

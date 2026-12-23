@@ -38,6 +38,8 @@ const (
 	OpUnpaused  = "engine.unpaused"
 	OpAsked     = "engine.asked"
 	OpReplied   = "engine.replied"
+	OpReleased  = "engine.released"
+	OpWithdrawn = "engine.withdrawn"
 )
 
 type Verdict string
@@ -183,9 +185,11 @@ type Item struct {
 	Paused  *Pause
 	Call    *OpenCall
 	Replied *Replied
+	Refused *Replied
 	Rested  time.Duration
 	Trial   *Trial
 
+	Refusals   int
 	PassedOver int
 	Above      *Above
 
@@ -512,7 +516,14 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpRevised:
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
-		return with(e, func(v Result) { f.finished(it, e.Sequence, at, v) })
+		return with(e, func(v Result) {
+			if v.Gate == ReviewGate && it.Call != nil && it.Call.For == ForReview {
+				delete(it.Open, key(v.Gate, v.Part))
+				f.reviewed(it, e, at, v)
+				return
+			}
+			f.finished(it, e.Sequence, at, v)
+		})
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
 	case OpAsked:
@@ -522,9 +533,16 @@ func (f *folder) fold(e ledger.Event) error {
 		}
 		f.asked(it, e, at, v)
 		return nil
-	case OpReplied:
+	case OpReplied, OpReleased, OpWithdrawn:
 		if it.Call == nil {
 			return fmt.Errorf("%s has no open action", it.ID)
+		}
+		switch e.Operation {
+		case OpReleased:
+			it.hands(ForPerson, at)
+			return nil
+		case OpWithdrawn:
+			return with(e, func(v ruling) { it.refused(e, at, v.Reason) })
 		}
 		return with(e, func(v reply) { it.replied(e, at, v) })
 	}
@@ -542,7 +560,7 @@ func (f *folder) fold(e ledger.Event) error {
 		it.tally(counted, flow.asks(it))
 		switch e.Operation {
 		case OpWaited:
-			if flow.asks(it) != (it.Request != nil || flow.looksBy(v.Gate)) {
+			if v.Gate != ReviewGate && flow.asks(it) != (it.Request != nil || flow.looksBy(v.Gate)) {
 				it.resume(at)
 			}
 			if len(it.Waiting) == 0 {
@@ -564,7 +582,8 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
 			it.Place = cmp.Or(v.Worker, it.Place)
-			if v.Look != nil {
+			beside := v.Look != nil || v.Gate == ReviewGate
+			if beside {
 				it.Place = ""
 			} else {
 				it.PassedOver = 0
@@ -577,7 +596,7 @@ func (f *folder) fold(e ledger.Event) error {
 			if v.Gate == "" && v.Kind == KindAgent {
 				it.Authors = append(it.Authors, Author{Session: v.Session, Family: v.Family})
 			}
-			if it.Began.IsZero() && it.Request == nil && v.Look == nil {
+			if it.Began.IsZero() && it.Request == nil && !beside {
 				it.Began = at
 			}
 		case OpLapsed:
@@ -611,10 +630,10 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Version = v.Onto
 			delete(it.Failures, v.Step)
 			delete(it.Failures, v.To)
-			if r := it.Replied; r != nil && r.Step == v.Step {
-				renamed := *r
-				renamed.Step = v.To
-				it.Replied = &renamed
+			for _, had := range []**Replied{&it.Replied, &it.Refused} {
+				if r := *had; r != nil && r.Step == v.Step {
+					*had = r.at(v.To)
+				}
 			}
 			since, over := it.Since, it.PassedOver
 			it.enter(v.To, v.seq, at)
@@ -693,6 +712,7 @@ func (it *Item) enter(step string, seq uint64, at time.Time) {
 	it.Counted = false
 	it.Place = ""
 	it.Rested = 0
+	it.Refusals = 0
 	it.PassedOver = 0
 }
 
@@ -798,6 +818,9 @@ func (it *Item) Has(a Action, since uint64, asks bool) bool {
 	if a.Gate == "" {
 		return it.Work != nil || it.Call != nil
 	}
+	if a.Gate == ReviewGate {
+		return it.Call == nil || it.Call.For != ForReview
+	}
 	r, ok := it.Results[k]
 	return ok && r.Seq > max(since, it.EnteredBy) && r.Revision.ID == a.Revision.ID
 }
@@ -813,9 +836,9 @@ func (it *Item) changed(seq uint64, at time.Time) {
 		return
 	}
 	it.tally(at, true)
-	work, asked, call := it.Work, it.Asked, it.Call
+	work, asked, call, refusals := it.Work, it.Asked, it.Call, it.Refusals
 	it.enter(it.Step, seq, at)
-	it.Asked, it.Call = asked, call
+	it.Asked, it.Call, it.Refusals = asked, call, refusals
 	if work != nil && work.Verdict == Passed {
 		it.Work = work
 	}

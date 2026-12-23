@@ -25,7 +25,7 @@ func calls(dir string) string {
 	return string(data)
 }
 
-func TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
+func TestTheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
 	dir := home(t)
 	t.Setenv("SHELL", "/opt/100% \"sh\" & <co>")
 	t.Setenv("XDG_CONFIG_HOME", filepath.Join(dir, "config"))
@@ -62,7 +62,7 @@ func TestAC1TheUnitAndThePlistHoldAPathWithSpacesAndPercent(t *testing.T) {
 	}
 }
 
-func TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
+func TestSystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
 	const analyze = "/usr/bin/systemd-analyze"
 	if !exists(analyze) {
 		t.Skip("there is no systemd-analyze here")
@@ -89,7 +89,7 @@ func TestAC1SystemdFindsTheProgramOfTheUnitAtAPathWithADollar(t *testing.T) {
 	}
 }
 
-func TestAC1LaunchdIsInstalledStartedAndRemoved(t *testing.T) {
+func TestLaunchdIsInstalledStartedAndRemoved(t *testing.T) {
 	dir := home(t)
 	s := launchd{}
 	did, err := install(t.Context(), s, false)
@@ -124,7 +124,7 @@ func TestAC1LaunchdIsInstalledStartedAndRemoved(t *testing.T) {
 	}
 }
 
-func TestAC4LaunchdNamesTheAutomaticLogin(t *testing.T) {
+func TestLaunchdNamesTheAutomaticLogin(t *testing.T) {
 	dir := home(t)
 	name, err := Username()
 	must(t, err)
@@ -147,7 +147,7 @@ func TestAC4LaunchdNamesTheAutomaticLogin(t *testing.T) {
 	}
 }
 
-func TestAC1TheUnitIsWhereTheManagerLooks(t *testing.T) {
+func TestTheUnitIsWhereTheManagerLooks(t *testing.T) {
 	dir := home(t)
 	const inUnits = "systemd/user/satelle.service"
 	set := filepath.Join(dir, "settings")
@@ -177,7 +177,7 @@ func TestAC1TheUnitIsWhereTheManagerLooks(t *testing.T) {
 	is("the manager does not answer", filepath.Join(set, inUnits))
 }
 
-func TestAC5TheProgramIsReadBackFromTheUnitAndThePlist(t *testing.T) {
+func TestTheProgramIsReadBackFromTheUnitAndThePlist(t *testing.T) {
 	home(t)
 	for _, s := range []system{systemd{}, launchd{}} {
 		for _, program := range []string{"/opt/satelle", `/opt/my 100% "tools" & <co>/a\b\\"c%%/satelle`} {
@@ -195,7 +195,7 @@ func TestAC5TheProgramIsReadBackFromTheUnitAndThePlist(t *testing.T) {
 	}
 }
 
-func TestAC4AFailedFirstInstallLeavesNothing(t *testing.T) {
+func TestAFailedFirstInstallLeavesNothing(t *testing.T) {
 	home(t)
 	t.Setenv("PATH", t.TempDir())
 	did, err := install(t.Context(), systemd{}, false)

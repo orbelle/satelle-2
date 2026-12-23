@@ -46,9 +46,14 @@ type Option struct {
 
 type OpenCall struct {
 	Call
-	ID   uint64
-	At   time.Time
-	Step string
+	ID       uint64
+	At       time.Time
+	Step     string
+	For      string
+	Added    bool
+	Said     string
+	Revision string
+	Review   Outcome
 }
 
 type Replied struct {
@@ -64,6 +69,11 @@ type reply struct {
 	ID     uint64
 	Answer string
 	Note   string `json:",omitempty"`
+}
+
+type ruling struct {
+	ID     uint64
+	Reason string
 }
 
 func ReadCall(data []byte) (*Call, error) {
@@ -174,6 +184,12 @@ func (r Replied) Says() string {
 }
 
 func (c OpenCall) awaits() string {
+	switch c.For {
+	case ForReview:
+		return fmt.Sprintf("waits until action %d is reviewed", c.ID)
+	case ForOrchestrator:
+		return fmt.Sprintf("waits for the orchestrator, action %d: %s", c.ID, c.Title)
+	}
 	return fmt.Sprintf("waits for the operator, action %d: %s", c.ID, c.Title)
 }
 
@@ -208,14 +224,10 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 		if _, named := b.f.applied.Person(by.Name); !named || by.Kind != ledger.KindPerson {
 			return entry{}, refuse("an action is answered by the operator, who is a person of this factory, and %s is not one", by.Name)
 		}
-		i := slices.IndexFunc(b.f.state.Order, func(id string) bool {
-			open := b.f.state.Items[id].Call
-			return open != nil && open.ID == action
-		})
-		if i < 0 {
-			return entry{}, refuse("there is no open action %d", action)
+		it, err := b.f.calls(action, ForPerson)
+		if err != nil {
+			return entry{}, err
 		}
-		it := b.f.state.Items[b.f.state.Order[i]]
 		switch blank := strings.TrimSpace(note) == ""; {
 		case !slices.Contains(it.Call.Answers(), answer):
 			return entry{}, refuse("%q does not answer action %d: the answers are %s", answer, action, strings.Join(it.Call.Answers(), ", "))
@@ -226,6 +238,62 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 		}
 		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
 	})
+}
+
+func (f *folder) calls(action uint64, of string) (*Item, error) {
+	for _, it := range f.state.Items {
+		if it.Call == nil || it.Call.ID != action {
+			continue
+		}
+		if it.Call.For != of {
+			return nil, refuse("action %d is not for this now: %s %s", action, it.ID, it.Call.awaits())
+		}
+		return it, nil
+	}
+	return nil, refuse("there is no open action %d", action)
+}
+
+func (b *Book) Release(action uint64, reason string, by Actor) error {
+	return b.rule(OpReleased, action, reason, by)
+}
+
+func (b *Book) Withdraw(action uint64, reason string, by Actor) error {
+	return b.rule(OpWithdrawn, action, reason, by)
+}
+
+func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
+	return b.record(by, func() (entry, error) {
+		if !by.is(Orchestrator) {
+			return entry{}, refuse("an action is passed or withdrawn by a person of the factory or the orchestrator, and %s is neither", by.Name)
+		}
+		if strings.TrimSpace(reason) == "" {
+			return entry{}, refuse("an action is passed or withdrawn with a reason")
+		}
+		it, err := b.f.calls(action, ForOrchestrator)
+		if err != nil {
+			return entry{}, err
+		}
+		return entry{op, it.ID, it.Step, ruling{action, reason}}, nil
+	})
+}
+
+func Dealt(events []ledger.Event, n int) (dealt []Replied, err error) {
+	asked := map[uint64]Call{}
+	for _, e := range events {
+		switch e.Operation {
+		case OpAsked:
+			err = with(e, func(v Result) { asked[e.Sequence] = *v.Call })
+		case OpReplied:
+			err = with(e, func(v reply) {
+				dealt = append(dealt, Replied{Call: asked[v.ID], ID: v.ID, Step: e.Station, Answer: v.Answer, Note: v.Note, By: e.Actor})
+			})
+		}
+		if err != nil {
+			return nil, err
+		}
+	}
+	slices.Reverse(dealt)
+	return dealt[:min(n, len(dealt))], nil
 }
 
 func (open Attempt) calls(r Result) (*Call, error) {
@@ -247,24 +315,65 @@ func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 		it.resume(at)
 		it.Open = map[string]Attempt{}
 	}
-	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step}
+	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step, For: ForPerson, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision}
+	if f.applied.set(it.Version).Actions.of(v.Call.Kind) != nil {
+		it.Call.For = ForReview
+	}
+}
+
+func (it *Item) hands(to string, at time.Time) *OpenCall {
+	open := *it.Call
+	open.For, open.At = to, at
+	it.Call = &open
+	return it.Call
+}
+
+func (f *folder) reviewed(it *Item, e ledger.Event, at time.Time, v Result) {
+	it.resume(at)
+	if v.Verdict == Passed {
+		it.hands(ForPerson, at)
+		return
+	}
+	if v.Verdict == Failed && !it.Call.Added {
+		if it.Refusals++; it.Refusals < f.applied.set(it.Version).Actions.of(it.Call.Kind).Refusals {
+			it.refused(e, at, v.Reason)
+			return
+		}
+	}
+	it.hands(ForOrchestrator, at).Review = Outcome{Verdict: v.Verdict, Reason: v.Reason}
+}
+
+func (it *Item) refused(e ledger.Event, at time.Time, reason string) {
+	it.Refused = &Replied{Call: it.Call.Call, ID: it.Call.ID, Step: it.Step, Note: reason, By: e.Actor}
+	it.again(e.Sequence, at)
+}
+
+func (it *Item) again(seq uint64, at time.Time) {
+	request, requested, asked, refusals := it.Request, it.Requested, it.Asked, it.Refusals
+	it.enter(it.Step, seq, at)
+	it.Request, it.Requested, it.Asked, it.Refusals = request, requested, asked, refusals
 }
 
 func (it *Item) replied(e ledger.Event, at time.Time, v reply) {
 	it.Replied = &Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor}
-	request, requested, asked := it.Request, it.Requested, it.Asked
-	it.enter(it.Step, e.Sequence, at)
-	it.Request, it.Requested, it.Asked = request, requested, asked
+	it.Refused = nil
+	it.again(e.Sequence, at)
+}
+
+func (r *Replied) at(step string) *Replied {
+	along := *r
+	along.Step = step
+	return &along
 }
 
 func (it *Item) takesAlong(was Step, v Action) {
-	switch r := it.Replied; {
-	case r == nil || r.Step != v.Step:
-	case !was.works() || v.Cause == CauseSkip:
-		along := *r
-		along.Step = v.To
-		it.Replied = &along
-	case v.Cause == CausePass:
-		it.Replied = nil
+	for _, had := range []**Replied{&it.Replied, &it.Refused} {
+		switch r := *had; {
+		case r == nil || r.Step != v.Step:
+		case !was.works() || v.Cause == CauseSkip:
+			*had = r.at(v.To)
+		case v.Cause == CausePass:
+			*had = nil
+		}
 	}
 }

@@ -73,7 +73,7 @@ func (w *trial) counts(id string) map[string]int {
 	return n
 }
 
-func TestAC2AProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
+func TestAProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	open := filepath.Join(t.TempDir(), "open")
@@ -121,7 +121,7 @@ func TestAC2AProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	}
 }
 
-func TestAC5StatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
+func TestStatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -141,7 +141,7 @@ func TestAC5StatusFollowsAProgramThatIsReplacedDuringTheWait(t *testing.T) {
 	}
 }
 
-func TestAC2ALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
+func TestALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
@@ -158,7 +158,7 @@ func TestAC2ALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
 	must(t, <-done)
 }
 
-func TestAC5AHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T) {
+func TestAHostThatStandsByBeginsNothingWhenTheChangeIsTakenBack(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
@@ -285,7 +285,7 @@ func (m *member) starts(id, step string) (n int) {
 	return n
 }
 
-func TestAC2AHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *testing.T) {
+func TestAHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
@@ -313,7 +313,7 @@ func TestAC2AHostThatStandsByEndsTheWorkItWasGivenBeforeItChangesItsProgram(t *t
 	}
 }
 
-func TestAC3WhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
+func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
@@ -366,7 +366,7 @@ func leasesOf(t *testing.T, s *site, where string) []string {
 	return column(t, s.Owner, "SELECT id::text FROM cloud.leases WHERE "+where)
 }
 
-func TestAC5AHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
+func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("", agents(""), nil)
@@ -417,7 +417,7 @@ func TestAC5AHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	}
 }
 
-func TestAC5APrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
+func TestAPrimeThatLosesItsRoleAfterTheHandOverGoesOn(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("", agents(""), nil)
@@ -479,7 +479,7 @@ func (fl *fleet) checksOnce(a *member) {
 	}
 }
 
-func TestAC1ACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
+func TestACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.asking()
@@ -507,7 +507,7 @@ func TestAC1ACheckThatRunsHereStaysHereWhenWhatIsKnownHasRunOut(t *testing.T) {
 	}
 }
 
-func TestAC5ACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
+func TestACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.asking()
@@ -530,7 +530,7 @@ func TestAC5ACheckOnAnotherHostIsAnsweredOnceWhenThePrimeChanges(t *testing.T) {
 	fl.checksOnce(a)
 }
 
-func TestAC5AColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
+func TestAColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	flows := agents("[gates.liked]\nreview = \"do\"\nagents = [\"coder\"]\n")
@@ -564,7 +564,7 @@ func TestAC5AColdReviewOnAHostThatStandsByKeepsItsSession(t *testing.T) {
 	}
 }
 
-func TestAC5AProgramThatBreaksAtTheLastMomentLeavesThePrimeAsItWas(t *testing.T) {
+func TestAProgramThatBreaksAtTheLastMomentLeavesThePrimeAsItWas(t *testing.T) {
 	t.Parallel()
 	m := alone(t, agentWork())
 	asked := filepath.Join(t.TempDir(), "asked")
@@ -583,68 +583,67 @@ func TestAC5AProgramThatBreaksAtTheLastMomentLeavesThePrimeAsItWas(t *testing.T)
 	m.once("sto_last1")
 }
 
-func TestAC5WorkThatWaitsForTheGitRemoteGoesWithTheChange(t *testing.T) {
+func TestWorkThatWaitsForTheGitRemoteOrTheHubGoesWithTheChange(t *testing.T) {
 	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	for _, id := range []string{"sto_1", "sto_2"} {
-		a.raise(id)
-		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+	for _, c := range []struct {
+		name  string
+		away  func(fl *fleet, b *member, away bool)
+		waits func(b *member) bool
+		right func(b *member, r handover) bool
+	}{
+		{"the git remote", func(fl *fleet, _ *member, away bool) {
+			from, to := fl.bare, fl.bare+"-away"
+			if !away {
+				from, to = to, from
+			}
+			must(fl.t, os.Rename(from, to))
+		}, func(b *member) bool {
+			return len(b.share.hands) == 1 && b.share.hands[0].phase == pushing
+		}, func(b *member, r handover) bool {
+			e := r.Work[0]
+			return e.Parcel != nil && e.Parcel.Now != nil && e.Parcel.Report.Verdict == engine.Passed && !e.Since.IsZero() && e.Process == nil &&
+				e.Parcel.Now.ID == git(b.t, b.workDir("sto_2"), "rev-parse", "HEAD")
+		}},
+		{"the hub", func(_ *fleet, b *member, away bool) { b.cut.Store(away) }, func(b *member) bool {
+			for _, t := range b.share.tasks {
+				return t.result != ""
+			}
+			return false
+		}, func(_ *member, r handover) bool {
+			return len(r.Work) == 0 && len(r.Results) == 1 && r.Results[0].Result != ""
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+			for _, id := range []string{"sto_1", "sto_2"} {
+				a.raise(id)
+				a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+			}
+			c.away(fl, b, true)
+			write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+			b.until("the result waits", func() bool {
+				b.share.mu.Lock()
+				defer b.share.mu.Unlock()
+				return c.waits(b)
+			})
+			if r := b.handsOver(); !c.right(b, r) {
+				t.Fatalf("%+v was handed over", r)
+			}
+			b.serveNext(takes)
+			c.away(fl, b, false)
+			a.once("sto_2")
+			if got := read(t, fl.stage, "sto_2"); got != "start\n" {
+				t.Errorf("the script ran as %q", got)
+			}
+			write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+			a.once("sto_1")
+		})
 	}
-	must(t, os.Rename(fl.bare, fl.bare+"-away"))
-	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
-	b.until("the push waits", func() bool {
-		b.share.mu.Lock()
-		defer b.share.mu.Unlock()
-		return len(b.share.hands) == 1 && b.share.hands[0].phase == pushing
-	})
-	r := b.handsOver()
-	if e := r.Work[0]; e.Parcel == nil || e.Parcel.Now == nil || e.Parcel.Report.Verdict != engine.Passed || e.Since.IsZero() || e.Process != nil ||
-		e.Parcel.Now.ID != git(t, b.workDir("sto_2"), "rev-parse", "HEAD") {
-		t.Fatalf("%+v was handed over", e)
-	}
-	b.serveNext(takes)
-	must(t, os.Rename(fl.bare+"-away", fl.bare))
-	a.once("sto_2")
-	if got := read(t, fl.stage, "sto_2"); got != "start\n" {
-		t.Errorf("the script ran as %q", got)
-	}
-	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-	a.once("sto_1")
 }
 
-func TestAC5AResultThatTheHubHasNotTakenGoesWithTheChange(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl, a, b := s.handing("", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
-	for _, id := range []string{"sto_1", "sto_2"} {
-		a.raise(id)
-		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
-	}
-	b.cut.Store(true)
-	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
-	b.until("the result is there", func() bool {
-		b.share.mu.Lock()
-		defer b.share.mu.Unlock()
-		for _, t := range b.share.tasks {
-			return t.result != ""
-		}
-		return false
-	})
-	if r := b.handsOver(); len(r.Work) != 0 || len(r.Results) != 1 || r.Results[0].Result == "" {
-		t.Errorf("%+v was handed over", r)
-	}
-	b.serveNext(takes)
-	b.cut.Store(false)
-	a.once("sto_2")
-	if got := read(t, fl.stage, "sto_2"); got != "start\n" {
-		t.Errorf("the script ran as %q", got)
-	}
-	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
-	a.once("sto_1")
-}
-
-func TestAC2AHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
+func TestAHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n", agents(""),
@@ -668,7 +667,7 @@ func TestAC2AHostIsGivenWorkBeforeItHasLookedAtItselfAgain(t *testing.T) {
 	goOn()
 	a.once("sto_look1")
 }
-func TestAC4AProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
+func TestAProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
 	t.Parallel()
 	path := installed(t, "satelle 2.9.2")
 	open, err := os.OpenFile(path, os.O_WRONLY, 0)
@@ -680,7 +679,7 @@ func TestAC4AProgramThatIsStillHeldOpenIsAskedAgain(t *testing.T) {
 	}
 }
 
-func TestAC1AProgramThatAnswersLateIsTaken(t *testing.T) {
+func TestAProgramThatAnswersLateIsTaken(t *testing.T) {
 	t.Parallel()
 	for name, script := range map[string]string{
 		"it says its version late":       "sleep 3\necho satelle 2.9.2\n",

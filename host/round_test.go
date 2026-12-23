@@ -79,7 +79,7 @@ func (w *trial) applies(commit string) error {
 	return err
 }
 
-func TestAC1ACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
+func TestACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
 	for name, between := range map[string]func(t *testing.T, c *trial, held, next string){
 		"fetched": func(t *testing.T, c *trial, held, next string) {
 			must(t, c.applies(next))
@@ -128,7 +128,7 @@ func TestAC1ACommitFetchedOrAppliedDuringARoundOfWatchIsNoFault(t *testing.T) {
 	}
 }
 
-func TestAC2ACommitAppliedDuringARoundOfLearnIsNoFault(t *testing.T) {
+func TestACommitAppliedDuringARoundOfLearnIsNoFault(t *testing.T) {
 	c, held, next := betweenCommits(t)
 	afterGitNames(t, held, func() error { return c.applies(next) })
 	if err := c.learn(t.Context()); err != nil {
@@ -147,7 +147,7 @@ func TestAC2ACommitAppliedDuringARoundOfLearnIsNoFault(t *testing.T) {
 	}
 }
 
-func TestAC2TheTrialsOfARoundOfLearnAreReadBesideTheCommitOfTheRound(t *testing.T) {
+func TestTheTrialsOfARoundOfLearnAreReadBesideTheCommitOfTheRound(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.allows("first", "")

@@ -53,7 +53,7 @@ func (m *member) aged(text string) (tip string) {
 	return git(m.t, m.child, "rev-parse", "HEAD")
 }
 
-func TestAC2ALookReadsTheCodeOfThatMoment(t *testing.T) {
+func TestALookReadsTheCodeOfThatMoment(t *testing.T) {
 	m := alone(t, map[string]string{"workflows/small.toml": looks + "review = \"do\"\nagents = [\"reader\"]\n", "skills/do.md": "Is it wanted?\n", agentsFile: reader})
 	goOn := m.paused("sto_look")
 	m.serveNext(takes)
@@ -96,7 +96,7 @@ func TestAC2ALookReadsTheCodeOfThatMoment(t *testing.T) {
 	}
 }
 
-func TestAC2AScriptReadsTheCodeOfThatMoment(t *testing.T) {
+func TestAScriptReadsTheCodeOfThatMoment(t *testing.T) {
 	script := "#!/bin/sh\nset -eu\ntest ! -e since\ngit show \"$SATELLE_CODE:since\" > /dev/null\nprintf 'stale\\n%s\\n' \"$SATELLE_FINISHED\" > \"$SATELLE_ANSWER\"\necho \"done by $SATELLE_FINISHED, and $SATELLE_DEPENDENTS goes on beside $SATELLE_BESIDE\"\n"
 	m := alone(t, map[string]string{"workflows/small.toml": looks + "command = \"wanted\"\n", "scripts/wanted": script})
 	m.serveNext(takes)
@@ -109,7 +109,7 @@ func TestAC2AScriptReadsTheCodeOfThatMoment(t *testing.T) {
 	}
 }
 
-func TestAC5AStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
+func TestAStoryThatComesBackHasItsWorktreeAndIsPublishedAgain(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": looks + "command = \"small\"\n"})

@@ -25,10 +25,33 @@ type Set struct {
 	People       map[string][]string `json:",omitempty"`
 	Repositories []string            `json:",omitempty"`
 	Trial        *Trials             `json:",omitempty"`
+	Actions      *Actions            `json:",omitempty"`
 	Applies      *Applies            `json:",omitempty"`
 	Commit       Commit              `json:"-"`
 	Remotes      map[string]Remote   `json:",omitempty"`
 	From         map[string]string   `json:"-"`
+}
+
+type Actions struct {
+	Dealt  int
+	Do     *ActionReview
+	Decide *ActionReview
+}
+
+type ActionReview struct {
+	Agent    string
+	Skill    string
+	Refusals int
+}
+
+func (a *Actions) of(kind string) *ActionReview {
+	switch {
+	case a == nil:
+		return nil
+	case kind == CallDo:
+		return a.Do
+	}
+	return a.Decide
 }
 
 type Applies struct {
@@ -175,12 +198,15 @@ type When struct {
 const (
 	Prior = "@prior"
 	Any   = "*"
+
+	ReviewGate = "@action"
 )
 
 const (
 	ForPerson       = "person"
 	ForOrchestrator = "orchestrator"
 	ForHold         = "hold"
+	ForReview       = "reviewing"
 )
 
 type Duration time.Duration
@@ -307,7 +333,7 @@ func (w Workflow) has(step string) bool {
 }
 
 func (w Workflow) begins(it *Item, a Action) bool {
-	return a.begins() && a.Look == nil && it.Request == nil && !w.Before(it.Step) && (a.Gate == "" || it.Step != w.Place())
+	return a.begins() && a.Look == nil && a.Gate != ReviewGate && it.Request == nil && !w.Before(it.Step) && (a.Gate == "" || it.Step != w.Place())
 }
 
 func (w Workflow) reach(from, but string) map[string]bool {

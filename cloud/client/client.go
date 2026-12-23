@@ -157,7 +157,51 @@ func (s SignIn) ask(ctx context.Context, name, method, address string, body, int
 }
 
 func (s SignIn) hub(ctx context.Context, method, path string, q url.Values, body, into any) error {
-	return s.ask(ctx, cloud.HubName, method, s.Hub+path+"?"+q.Encode(), body, into)
+	asks := func() error {
+		name := cloud.HubName
+		if s.Hub == s.Server {
+			name = cloud.ServerName
+		}
+		return s.ask(ctx, name, method, s.Hub+path+"?"+q.Encode(), body, into)
+	}
+	err := asks()
+	if err == nil || Status(err) != 0 || s.Hub == s.Server {
+		return err
+	}
+	now, unmoved := Moved(ctx, s.Server)
+	if unmoved != nil || now.Hub == s.Hub {
+		return err
+	}
+	s.Hub = now.Hub
+	return asks()
+}
+
+func Moved(ctx context.Context, server string) (SignIn, error) {
+	s, err := SignedIn(server)
+	if err != nil || s.Hub == s.Server {
+		return s, err
+	}
+	var now cloud.Address
+	if ask(ctx, cloud.ServerName, http.MethodGet, server+cloud.AddressPath, "", nil, &now) != nil {
+		return s, nil
+	}
+	hub, err := cloud.Origin(now.Hub)
+	if err != nil {
+		return s, fmt.Errorf("the address of the hub, %q: %w", now.Hub, err)
+	}
+	if hub == s.Hub {
+		return s, nil
+	}
+	err = hold(server, func(path string) error {
+		last, err := SignedIn(server)
+		if err != nil {
+			return err
+		}
+		last.Hub = hub
+		s = last
+		return s.keep(path)
+	})
+	return s, err
 }
 
 func of(factory string) url.Values { return url.Values{"factory": {factory}} }

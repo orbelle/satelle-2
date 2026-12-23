@@ -76,7 +76,7 @@ func TestARevisionIsReadAsANewStoryIsAndMovesItNowhere(t *testing.T) {
 	}
 }
 
-func TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere(t *testing.T) {
+func TestAStoryRevisedToAnotherRepositoryIsDoneThere(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "scripts/story-shape", `test -s "$SATELLE_STORY"`, `grep -q make "$SATELLE_STORY"`,
 		"workflows/factory.toml", "[[workflows.rule]]", "[[workflows.rule]]\nrepository = \"factory\"\nworkflow = \"substrate\"\n\n[[workflows.rule]]",
@@ -101,7 +101,7 @@ func TestAC1AStoryRevisedToAnotherRepositoryIsDoneThere(t *testing.T) {
 	w.stop()
 }
 
-func TestAC5AnItemThatWaitsForAnAnswerTakesNoPlaceAndNoSession(t *testing.T) {
+func TestAnItemThatWaitsForAnAnswerTakesNoPlaceAndNoSession(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1",
 		"workflows/factory.toml", `limit = "5d"`, "limit = \"5d\"\nevery = \"1s\"",

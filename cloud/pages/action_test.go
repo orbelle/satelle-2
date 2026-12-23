@@ -1,0 +1,396 @@
+package pages_test
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"testing/synctest"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	needs   = home + "needs"
+	waiting = `href="/f/fac_1/stories/sto_1">Open the story that waits: Title of sto_1</a>`
+)
+
+var (
+	errand = engine.Call{Kind: engine.CallDo, Title: "Fetch the paper", Reason: "The mill gives it only to a person. It is heavy.", Steps: []string{"Walk to the mill", "Carry it home"},
+		Links: []string{"https://mill.example/paper?size=a4&n=2"}, Command: "\nfor s in a b; do\n  echo \"$s\" '<b>' && true\ndone"}
+	choosing = engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.",
+		Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}, {Title: "Red", Follows: "It shouts."}}}
+)
+
+func valued(c engine.Call, value string) engine.Call {
+	c.Value = value
+	return c
+}
+
+func (w *world) asks(id string, c engine.Call) uint64 {
+	w.t.Helper()
+	w.create(id, engine.Created{Title: "Title of " + id})
+	n, err := w.book.Ask(id, c, keeper)
+	w.must(err)
+	return n
+}
+
+func (w *world) endsWith(id string, c engine.Call) (action uint64) {
+	w.t.Helper()
+	w.create(id, engine.Created{Title: "Title of " + id})
+	w.toInking(id)
+	r := w.start(id).Answer("", "")
+	r.Call = &c
+	w.must(w.book.Finish(r, machine))
+	w.book.View(func(_ engine.Applied, s engine.State) { action = s.Items[id].Call.ID })
+	return action
+}
+
+func (w *world) detail(id string, person ...string) string {
+	w.t.Helper()
+	rec := w.get(needs+"?open="+id, "Person", append(person, "ann")[0])
+	_, detail, found := strings.Cut(rowsOf(rec.Body.String())["s-"+id], `<tr class="detail">`)
+	if !found {
+		w.t.Fatalf("%s is not opened:\n%s", id, rec.Body)
+	}
+	return detail
+}
+
+var (
+	aReply  = regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]*)">(.*?)</form>`)
+	aHidden = regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`)
+	aRadio  = regexp.MustCompile(`<input type="radio" name="option" value="([^"]*)"( checked)?>`)
+	aButton = regexp.MustCompile(`<button type="submit"(?: name="([^"]*)" value="([^"]*)")?( formnovalidate)?>([^<]*)</button>`)
+)
+
+func (w *world) reply(id, button string) offered {
+	w.t.Helper()
+	form := aReply.FindStringSubmatch(w.detail(id))
+	if form == nil {
+		w.t.Fatalf("%s has no form for its action", id)
+	}
+	o := offered{html.UnescapeString(form[1]), url.Values{}, ""}
+	for _, f := range aHidden.FindAllStringSubmatch(form[2], -1) {
+		o.fields.Set(f[1], html.UnescapeString(f[2]))
+	}
+	for _, r := range aRadio.FindAllStringSubmatch(form[2], -1) {
+		if r[2] != "" {
+			o.fields.Set("option", r[1])
+		}
+	}
+	for _, b := range aButton.FindAllStringSubmatch(form[2], -1) {
+		if b[4] == button {
+			if o.text = b[4]; b[1] != "" {
+				o.fields.Set(b[1], b[2])
+			}
+		}
+	}
+	if o.text == "" {
+		w.t.Fatalf("%s has no button %q: %s", id, button, words(form[2]))
+	}
+	return o
+}
+
+func (w *world) refuses(a cloud.Act, do error) {
+	w.t.Helper()
+	if do == nil {
+		w.t.Fatalf("%+v was not refused", a)
+	}
+	w.must(w.book.Note(cloud.OpRefused, a.About, map[string]string{"Reason": do.Error()}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
+}
+
+var bo = engine.Actor{Name: "bo", Kind: ledger.KindPerson}
+
+func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
+		w.create("sto_1", engine.Created{Title: "Ode"})
+		w.toInking("sto_1")
+		run := w.next("sto_1")
+		w.must(w.book.Do(run, machine, "host 7"))
+		time.Sleep(3 * time.Hour)
+		r := run.Answer("", "")
+		r.Call = &errand
+		w.must(w.book.Finish(r, machine))
+		first := len(w.source.events["fac_1"])
+		w.create("sto_2", engine.Created{Title: "Sonnet"})
+		time.Sleep(time.Hour)
+		second, err := w.book.Ask("sto_2", choosing, keeper)
+		w.must(err)
+		asked := time.Now().UTC().Format("2006-01-02 15:04") + " UTC"
+		before := time.Now().Add(-time.Hour).UTC().Format("2006-01-02 15:04") + " UTC"
+		time.Sleep(time.Hour)
+		for _, path := range []string{home, needs} {
+			for key, want := range map[string]string{
+				"s-sto_1": fmt.Sprintf("%d do scribe @ attic Fetch the paper The mill gives it only to a person. %s", first, before),
+				"s-sto_2": fmt.Sprintf("%d decide ann Which ink recommended: Blue %s", second, asked),
+			} {
+				if got := words(w.line(path, key)); got != want {
+					t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
+				}
+			}
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestAnOpenedDoShowsAllThatIsNeededToDoIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	n := w.endsWith("sto_1", errand)
+	detail := w.detail("sto_1")
+	w.has("the opened action", words(detail), errand.Reason, "Walk to the mill Carry it home", "Links, as scribe wrote them "+errand.Links[0], "Command, as scribe wrote it")
+	if links := linksOf(detail); !slices.Contains(links, link{errand.Links[0], errand.Links[0]}) || !strings.Contains(detail, waiting) {
+		t.Errorf("the opened action leads to %q, or not to its story:\n%s", links, detail)
+	}
+	if want := fmt.Sprintf("<pre class=\"text\" id=\"command-%d\">\n%s</pre>", n, errand.Command); !strings.Contains(html.UnescapeString(detail), want) || !strings.Contains(detail, fmt.Sprintf(`data-copy="command-%d" hidden>Copy</button>`, n)) {
+		t.Errorf("the command and its button are not shown:\n%s", detail)
+	}
+}
+
+func TestAnOpenedDecisionShowsWhatFollowsFromEachOption(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	detail := w.detail("sto_1")
+	w.has("the opened decision", words(detail), choosing.Reason, "Black It is dear. Blue recommended It fades. Red It shouts.")
+	if got := fmt.Sprint(aRadio.FindAllStringSubmatch(detail, -1)); strings.Count(got, "checked") != 2 || w.reply("sto_1", "Choose").fields.Get("option") != "2" {
+		t.Errorf("the options are %s", got)
+	}
+	if !strings.Contains(detail, waiting) {
+		t.Errorf("the opened decision does not lead to its story:\n%s", detail)
+	}
+}
+
+func TestAnActionIsAnsweredFromItsRowWithoutScripts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	doing, deciding := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	for _, c := range []struct {
+		id, button string
+		action     uint64
+		says       string
+		want       []string
+	}{
+		{"sto_1", "Done", doing, "Fetch the paper: done", []string{"done"}},
+		{"sto_1", "Cannot do it", doing, "Fetch the paper: cannot", []string{"cannot"}},
+		{"sto_1", "Send back", doing, "Fetch the paper: back", []string{"back"}},
+		{"sto_2", "Choose", deciding, "Which ink: 2: Blue", []string{"2"}},
+		{"sto_2", "Choose", deciding, "Which ink: 3: Red", []string{"3", "option", "3"}},
+		{"sto_2", "None of these", deciding, "Which ink: none", []string{"none"}},
+		{"sto_2", "Send back", deciding, "Which ink: back", []string{"back"}},
+	} {
+		w.source.acts = nil
+		o := w.reply(c.id, c.button)
+		sent := w.post(o, append([]string{"reason", " as I said "}, c.want[1:]...)...)
+		if sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+			t.Fatalf("%s is answered with %d, and sent %+v", c.button, sent.Code, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != cloud.ActReply || a.About != c.id || a.For != c.action || a.Answer != c.want[0] || a.Reason != "as I said" {
+			t.Errorf("%s sent %+v", c.button, a)
+		}
+		says := fmt.Sprintf("ann asked: answer action %d, %s waits", c.action, c.says)
+		w.has("the row while its answer waits", words(w.detail(c.id)), says)
+	}
+	w.source.acts = nil
+	for _, wrong := range [][2]string{{"for", ""}, {"for", "0"}, {"option", ""}, {"option", "\x00"}, {"about", ""}} {
+		if got := w.post(w.reply("sto_2", "Choose"), wrong[0], wrong[1]); got.Code != http.StatusBadRequest || len(w.source.acts) != 0 {
+			t.Errorf("with %s as %q it answers %d, and holds %+v", wrong[0], wrong[1], got.Code, w.source.acts)
+		}
+	}
+}
+
+func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
+	w := newWorld(t)
+	w.asks("sto_1", errand)
+	w.asks("sto_2", valued(errand, "the number of the account"))
+	w.asks("sto_3", choosing)
+	c, _ := w.chromium(needs)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(390, 900, "light", "reduce")
+	button := func(text string) (selector string) {
+		t.Helper()
+		c.Run(fmt.Sprintf(`(() => { const all = [...document.querySelectorAll('.reply button')], i = all.findIndex(b => b.textContent === %q); return '.reply button:nth-of-type(' + (i + 1) + ')'; })()`, text), &selector)
+		return selector
+	}
+	for _, s := range []struct {
+		id, button, label string
+		needs             bool
+	}{
+		{"sto_1", "Done", "Note or question", false}, {"sto_1", "Cannot do it", "Note or question", false}, {"sto_1", "Send back", "Note or question", true},
+		{"sto_2", "Done", "the number of the account", true}, {"sto_2", "Cannot do it", "the number of the account", false}, {"sto_2", "Send back", "the number of the account", true},
+		{"sto_3", "Choose", "Note or question", false}, {"sto_3", "None of these", "Note or question", false}, {"sto_3", "Send back", "Note or question", true},
+	} {
+		w.source.acts = nil
+		c.Open(base + needs + "?open=" + s.id)
+		c.Wait("document.querySelector('.reply') && document.URL.endsWith('open=" + s.id + "')")
+		var fits bool
+		c.Run(fmt.Sprintf("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.reply textarea').labels[0].textContent.trim() === %q", s.label), &fits)
+		if !fits {
+			t.Errorf("%s: the page is wider than the screen, or its field is not %q", s.id, s.label)
+		}
+		if s.id == "sto_3" {
+			c.Click(".reply input[value='3']")
+		}
+		c.Click(button(s.button))
+		if !s.needs {
+			c.Wait("document.URL.includes('/acts/')")
+			if len(w.source.acts) != 1 {
+				t.Errorf("%s of %s sent %+v", s.button, s.id, w.source.acts)
+			}
+			continue
+		}
+		c.Wait("document.activeElement === document.querySelector('.reply textarea')")
+		var stays bool
+		c.Run("document.URL.endsWith('open="+s.id+"') && (!document.querySelector('.reply input[type=radio]') || document.querySelector('.reply input[value=\"3\"]').checked)", &stays)
+		if !stays || len(w.source.acts) != 0 {
+			t.Errorf("%s of %s with no note leaves the page as it was %t, and sent %+v", s.button, s.id, stays, w.source.acts)
+		}
+	}
+}
+
+func TestTheCommandIsCopiedAsItWasWritten(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	n := w.asks("sto_1", errand)
+	d := w.desk(needs + "?open=sto_1")
+	button := fmt.Sprintf("[data-copy=command-%d]", n)
+	copies := func(when string) {
+		t.Helper()
+		d.is(when, fmt.Sprintf("document.querySelector('%s').getClientRects().length === 1", button))
+		d.Run("window.copied = ''; navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }", nil)
+		d.Click(button)
+		d.is(when, fmt.Sprintf("copied === %q", errand.Command))
+		d.tick(2 * time.Second)
+	}
+	copies("at the start")
+	d.Run("window.seen = document.querySelector('"+button+"')", nil)
+	d.change(func() { w.asks("sto_2", choosing) })
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Fatalf("the page asks for %q", got)
+	}
+	d.is("after a refresh", "seen.isConnected && document.querySelector('#s-sto_2')")
+	copies("after a refresh")
+	d.change(func() {
+		w.must(w.book.Reply(n, engine.ReplyCannot, "", patron))
+		n, _ = w.book.Ask("sto_1", errand, keeper)
+	})
+	d.tick(10 * time.Second)
+	button = fmt.Sprintf("[data-copy=command-%d]", n)
+	copies("when a refresh brought another action")
+}
+
+func TestAnAnsweredActionLeavesTheListOnARefresh(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, second := w.asks("sto_1", choosing), w.asks("sto_2", choosing)
+	d := w.desk(needs + "?open=sto_1")
+	d.change(func() { w.must(w.book.Reply(first, "2", "", bo)) })
+	d.tick(10 * time.Second)
+	d.is("the answered one is gone", "!document.querySelector('#s-sto_1') && !document.querySelector('.reply') && document.querySelector('#s-sto_2')")
+
+	d.open(needs + "?open=sto_2")
+	d.Click(".reply input[value='3']")
+	d.Run("document.activeElement.blur()", nil)
+	d.change(func() { w.asks("sto_3", errand) })
+	d.tick(10 * time.Second)
+	d.is("the choice stays", "document.querySelector('#s-sto_3') && document.querySelector('.reply input[value=\"3\"]').checked")
+	d.is("the form is that of the action", fmt.Sprintf("document.querySelector('.reply input[name=for]').value === '%d'", second))
+}
+
+func TestWhoeverIsSecondIsToldWhoAnsweredAndWhat(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, gone := w.asks("sto_1", choosing), w.asks("sto_2", choosing)
+	late := func(id string, action uint64, before func()) string {
+		t.Helper()
+		sent := w.post(w.reply(id, "Choose"))
+		a := w.source.acts[len(w.source.acts)-1]
+		before()
+		w.refuses(a, w.book.Reply(action, a.Answer, "", patron))
+		w.source.acts[len(w.source.acts)-1].Event = uint64(len(w.source.events["fac_1"]))
+		return sent.Header().Get("Location")
+	}
+	at := late("sto_1", first, func() { w.must(w.book.Reply(first, "3", "I like red", bo)) })
+	const why = "bo answered it first: 3: Red, with the note: I like red"
+	w.shows(at, fmt.Sprintf("answer action %d, Which ink: 2: Blue", first), "was refused : "+why)
+	if said := w.told(w.source.acts[0].ID); said.State != "refused" || said.Reason != why {
+		t.Errorf("an AI client is told %+v", said)
+	}
+
+	at = late("sto_2", gone, func() { w.must(w.book.Move("sto_2", "binned", "", "no", patron)) })
+	w.shows(at, fmt.Sprintf("was refused : there is no open action %d", gone))
+	w.hides(at, "answered it first")
+
+	third := w.asks("sto_3", errand)
+	w.post(w.reply("sto_3", "Send back"))
+	a := w.source.acts[len(w.source.acts)-1]
+	w.refuses(a, w.book.Reply(third, a.Answer, "", patron))
+	w.must(w.book.Reply(third, engine.ReplyDone, "", bo))
+	w.shows("/f/fac_1/acts/"+a.ID, "was refused : an action is sent back with a note")
+}
+
+func TestOnlyAPersonOfTheFactoryIsOfferedTheAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", errand)
+	w.asks("sto_2", choosing)
+	for person, may := range map[string]bool{"ann": true, "bo": true, "eve": false} {
+		do, decide := w.detail("sto_1", person), w.detail("sto_2", person)
+		w.has("the do for "+person, words(do), errand.Reason, errand.Steps[1], errand.Links[0], "Command, as ann wrote it")
+		w.has("the decision for "+person, words(decide), choosing.Reason, "Blue recommended It fades.", "Red It shouts.")
+		for _, detail := range []string{do, decide} {
+			for _, part := range []string{"<form", `type="submit"`, "<textarea"} {
+				if strings.Contains(detail, part) != may {
+					t.Errorf("%s is shown %s: %t", person, part, !may)
+				}
+			}
+		}
+		if got := len(aRadio.FindAllString(decide, -1)); got != map[bool]int{true: 3}[may] {
+			t.Errorf("%s is shown %d options to choose", person, got)
+		}
+	}
+}
+
+func TestWhatAnAgentWroteInAnActionStaysTextAndLeadsOnlyToHttps(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const markup = `<img src=x> [here](https://evil.example/) **now**`
+	leads := []string{"https://a.example/x?y=1&z=2#w", "HTTPS://b.example"}
+	stays := []string{"http://c.example/", "javascript:alert(1)", "data:text/html,x", "mailto:ann@example.com", "//d.example/x", "/f/fac_1/", "https:", "https:///x", "https:e.example", "https://%zz/", " https://f.example/", "[g](https://g.example/)"}
+	w.asks("sto_1", engine.Call{Kind: engine.CallDo, Title: "T " + markup, Reason: "R " + markup, Steps: []string{"S " + markup}, Links: append(stays, leads...), Command: "C " + markup, Value: "V " + markup})
+	w.asks("sto_2", engine.Call{Kind: engine.CallDecide, Title: "T", Reason: "R", Options: []engine.Option{{Title: "O " + markup, Follows: "F " + markup, Recommended: true}, {Title: "o", Follows: "f"}}})
+	detail := w.detail("sto_1")
+	for _, l := range linksOf(detail) {
+		if len(leads) == 0 || l.text != leads[0] || !strings.EqualFold(l.href, leads[0]) {
+			t.Fatalf("it leads to %+v", l)
+		}
+		leads = leads[1:]
+	}
+	if len(leads) != 0 {
+		t.Errorf("it does not lead to %q", leads)
+	}
+	for _, address := range stays {
+		if !strings.Contains(html.UnescapeString(detail), "<li>"+address+"</li>") {
+			t.Errorf("%q is not shown as text", address)
+		}
+	}
+	row := w.line(needs, "s-sto_1") + detail + w.line(needs, "s-sto_2") + w.detail("sto_2")
+	if strings.Contains(row, "<img") || strings.Contains(row, "<strong") {
+		t.Errorf("what an agent wrote is markup:\n%s", row)
+	}
+	for _, of := range []string{"T ", "R ", "S ", "C ", "V ", "O ", "F "} {
+		if !strings.Contains(html.UnescapeString(row), of+markup) {
+			t.Errorf("%s is not shown as it was written", of)
+		}
+	}
+}

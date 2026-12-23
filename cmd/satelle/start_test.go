@@ -8,7 +8,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-func TestAC1AC4AC5AC6AnAutoQueueIsStartedOnDemandFromTheCommandLine(t *testing.T) {
+func TestAnAutoQueueIsStartedOnDemandFromTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "min = 1", "min = 3", "workflows/factory.toml", "at_once = 1", "")
 	w.refused("queue release holds nothing that waits", "start", "release")
@@ -50,7 +50,7 @@ func TestAC1AC4AC5AC6AnAutoQueueIsStartedOnDemandFromTheCommandLine(t *testing.T
 	w.stop()
 }
 
-func TestAC2AC3AStartOnDemandIsRefusedWithTheReason(t *testing.T) {
+func TestAStartOnDemandIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "workflows/factory.toml", "min = 1", "min = 3\nby = [\"lawyer\"]", "workflows/release.toml", `command = "merge-candidate"`, `person = "owner"`)
 	one := w.story("Part one", part("one", "2", "2"))

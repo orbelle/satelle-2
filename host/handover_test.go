@@ -148,7 +148,7 @@ func (m *member) once(id string) {
 	}
 }
 
-func TestAC3WhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
+func TestWhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.hands = true
@@ -191,7 +191,7 @@ func (fl *fleet) able(agent string) {
 	})
 }
 
-func TestAC3ASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
+func TestASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
 	t.Parallel()
 	for name, c := range map[string]struct {
 		change func(m *member, id string, r handover)
@@ -235,7 +235,7 @@ func TestAC3ASessionThatCannotBeTakenOverIsEndedAndTheLogSaysWhy(t *testing.T) {
 	}
 }
 
-func TestAC5WorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
+func TestWorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
 	t.Parallel()
 	at := t.TempDir()
 	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\ntouch " + at + "/begun\nexec sleep 300\n"})
@@ -266,7 +266,7 @@ func TestAC5WorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
 	}
 }
 
-func TestAC4TheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
+func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	t.Parallel()
 	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "8s", 1)))
 	id := "sto_limit"
@@ -303,7 +303,7 @@ func TestAC4TheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	}
 }
 
-func TestAC4ASecretCutByTheChangeIsHidden(t *testing.T) {
+func TestASecretCutByTheChangeIsHidden(t *testing.T) {
 	bin, stage := t.TempDir(), t.TempDir()
 	const half, rest = "first-half-4711", "second-half-0815"
 	write(t, filepath.Join(bin, "claude"), `#!/bin/sh
@@ -358,7 +358,7 @@ func (m *member) nothingIsLeft(pid int) {
 	}
 }
 
-func TestAC4ASignalAfterTheHandOverEndsWhatRuns(t *testing.T) {
+func TestASignalAfterTheHandOverEndsWhatRuns(t *testing.T) {
 	t.Parallel()
 	for at, says := range map[string]string{"inside": "what runs is handed over to", "before": "serve goes on as satelle", "after": ""} {
 		cut := func(m *member) {
@@ -421,7 +421,7 @@ func TestAC4ASignalAfterTheHandOverEndsWhatRuns(t *testing.T) {
 	}
 }
 
-func TestAC4AnExecThatFailsEndsWhatRuns(t *testing.T) {
+func TestAnExecThatFailsEndsWhatRuns(t *testing.T) {
 	t.Parallel()
 	m := alone(t, agentWork())
 	m.paused("sto_exec")
@@ -438,7 +438,7 @@ func TestAC4AnExecThatFailsEndsWhatRuns(t *testing.T) {
 	}
 }
 
-func TestAC2WhatHasNotStartedYetDoesNotHoldTheChangeUp(t *testing.T) {
+func TestWhatHasNotStartedYetDoesNotHoldTheChangeUp(t *testing.T) {
 	t.Parallel()
 	stage := t.TempDir()
 	m := alone(t, map[string]string{
@@ -461,7 +461,7 @@ func TestAC2WhatHasNotStartedYetDoesNotHoldTheChangeUp(t *testing.T) {
 	}
 }
 
-func TestAC2APushThatHangsDoesNotHoldTheChangeUp(t *testing.T) {
+func TestAPushThatHangsDoesNotHoldTheChangeUp(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	s.hands = true
@@ -485,7 +485,7 @@ func TestAC2APushThatHangsDoesNotHoldTheChangeUp(t *testing.T) {
 	a.once("sto_1")
 }
 
-func TestAC2ANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
+func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 	t.Parallel()
 	for _, prime := range []bool{true, false} {
 		for _, busy := range []bool{true, false} {
@@ -551,7 +551,7 @@ func TestAC2ANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 	}
 }
 
-func TestAC1AResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
+func TestAResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()

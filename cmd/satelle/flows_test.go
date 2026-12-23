@@ -39,6 +39,14 @@ func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
 		return strings.Count("\n"+w.git(w.child, "worktree", "list", "--porcelain"), "\nworktree ") == 1
 	})
 	w.stop()
+	for _, ref := range strings.Fields(w.git(w.child, "for-each-ref", "--format=%(refname)")) {
+		if files := w.git(w.child, "ls-tree", "-r", "--name-only", ref); strings.Contains(files, ".satelle") {
+			t.Errorf("%s of the child holds the substrate:\n%s", ref, files)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(w.child, ".satelle")); !os.IsNotExist(err) {
+		t.Errorf("the folder of the child holds the substrate: %v", err)
+	}
 }
 
 func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
@@ -100,24 +108,4 @@ func TestAnArticleHasNoRepositoryAndIsSignedOffByAPersonAndFromOutside(t *testin
 		t.Fatalf("the hash of the files is not the revision: %s", got)
 	}
 	w.stop()
-}
-
-func TestTheSubstrateIsNeverCopiedToAChildRepository(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	id := w.story("Add the part one", part("one", "2", "2"))
-	w.serve()
-	w.at("done", id)
-	w.stop()
-	if got := w.onMain("parts/one"); got != "2" {
-		t.Fatalf("main holds %s", got)
-	}
-	for _, ref := range strings.Fields(w.git(w.child, "for-each-ref", "--format=%(refname)")) {
-		if files := w.git(w.child, "ls-tree", "-r", "--name-only", ref); strings.Contains(files, ".satelle") {
-			t.Errorf("%s of the child holds the substrate:\n%s", ref, files)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(w.child, ".satelle")); !os.IsNotExist(err) {
-		t.Errorf("the folder of the child holds the substrate: %v", err)
-	}
 }

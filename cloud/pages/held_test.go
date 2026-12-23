@@ -12,7 +12,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func inboxed(t *testing.T) *world {
+func inboxed(t *testing.T, changes ...func(*engine.Set)) *world {
 	t.Helper()
 	w := newWorld(t)
 	set, err := engine.Load("testdata/factory")
@@ -25,6 +25,9 @@ func inboxed(t *testing.T) *world {
 	set.Workflows["essay"] = essay
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 1, Last: day, Window: day}
+	for _, change := range changes {
+		change(set)
+	}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
 	return w

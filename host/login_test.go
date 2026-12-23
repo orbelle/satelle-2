@@ -8,7 +8,7 @@ import (
 	"time"
 )
 
-func TestAC3AProfileThatPrintsOrHangsDoesNoHarm(t *testing.T) {
+func TestAProfileThatPrintsOrHangsDoesNoHarm(t *testing.T) {
 	dir := t.TempDir()
 	t.Setenv("HOME", dir)
 	t.Setenv("PATH", os.Getenv("PATH"))

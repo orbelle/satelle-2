@@ -13,7 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func TestAC1ASessionThatDidRealWorkCountsAsACheck(t *testing.T) {
+func TestASessionThatDidRealWorkCountsAsACheck(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")
@@ -45,7 +45,7 @@ func TestAC1ASessionThatDidRealWorkCountsAsACheck(t *testing.T) {
 	is(false, cloud.Working)
 }
 
-func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
+func TestAResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	w := newTrial(t)
 	w.edit(agentsFile, "[agents.coder]", "[agents.coder]\ncheck = \"1m\"")
 	git(t, w.Root, "commit", "--quiet", "-am", "Check")
@@ -100,7 +100,7 @@ func TestAC2AResultThatIsTooOldIsRecordedOnceAsNotCheckedLately(t *testing.T) {
 	is(cloud.Unchecked, "", time.Time{})
 }
 
-func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T) {
+func TestWhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")
@@ -127,7 +127,7 @@ func TestAC1WhatAHostLearnsOfAnAgentIsACheckAndNoneIsMadeAtItsLimit(t *testing.T
 	}
 }
 
-func TestAC1AnAgentThatNoStepUsesIsAskedBeforeItsResultIsOld(t *testing.T) {
+func TestAnAgentThatNoStepUsesIsAskedBeforeItsResultIsOld(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")
@@ -166,7 +166,7 @@ func TestAC1AnAgentThatNoStepUsesIsAskedBeforeItsResultIsOld(t *testing.T) {
 	first(coder, failed, time.Hour)
 }
 
-func TestAC4TheLaterOfTwoLimitsStands(t *testing.T) {
+func TestTheLaterOfTwoLimitsStands(t *testing.T) {
 	now := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	a := Agent{Program: "claude", Model: "m", Limit: engine.Duration(30 * time.Minute)}
 	soon, late := now.Add(time.Hour), now.Add(2*time.Hour)
@@ -181,7 +181,7 @@ func TestAC4TheLaterOfTwoLimitsStands(t *testing.T) {
 	}
 }
 
-func TestAC5AnOldAnswerOfAnAgentIsShownAsNotChecked(t *testing.T) {
+func TestAnOldAnswerOfAnAgentIsShownAsNotChecked(t *testing.T) {
 	start := time.Date(2026, 12, 23, 12, 0, 0, 0, time.UTC)
 	a := Agent{Program: "claude", Model: "m", Limit: engine.Duration(30 * time.Minute)}
 	passed := resultOf("coder", a, engine.Report{Verdict: engine.Passed, Reason: "ok"}, start)
@@ -226,7 +226,7 @@ func (w *trial) keptOf(name string) cloud.Agent {
 	return kept[name]
 }
 
-func TestAC3AnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
+func TestAnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")
@@ -262,7 +262,7 @@ func TestAC3AnAgentIsCheckedAgainWhenAskedFor(t *testing.T) {
 	}
 }
 
-func TestAC3ALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
+func TestALimitOfThisMachineAnswersAndOneOfTheLedgerDoesNot(t *testing.T) {
 	w := newTrial(t)
 	w.apply()
 	coder, err := w.agent(t.Context(), "", "coder")

@@ -46,6 +46,7 @@ type row struct {
 	Steps  []reached
 	Fields []field
 	Leads  point
+	Action *action
 	Sent   []sent
 	Do     []form
 }

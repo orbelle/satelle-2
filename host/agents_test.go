@@ -120,65 +120,54 @@ func TestEveryProgramThatAsksHangsOrSaysNothingCouldNotDoIt(t *testing.T) {
 	}
 }
 
-func TestAC2EachProgramGivesANamedAnswer(t *testing.T) {
+func TestEachProgramGivesANamedAnswerAndCanNameABranch(t *testing.T) {
 	w := newTrial(t)
-	for _, program := range []string{"claude", "grok", "agy"} {
-		t.Run(program, func(t *testing.T) {
-			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"}
-			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-			if r.Verdict != engine.Passed || r.Answer != "stale" || !slices.Equal(r.Because, []string{"sto_2"}) {
-				t.Errorf("%+v", r)
-			}
-			told := strings.Join(adapters[program].args(s), " ")
-			if program == "grok" {
-				told = read(t, w.sessionDir(s.id), "prompt.md")
-			}
-			for _, want := range []string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"} {
-				if !strings.Contains(told, want) {
-					t.Errorf("it is not told %s: %s", want, told)
+	for _, c := range []struct {
+		name  string
+		asked session
+		right func(engine.Report) bool
+		told  []string
+		other session
+	}{
+		{"an answer", session{answers: []string{"keep", "stale"}, prompt: "looks stale sto_2\n- item: x\n- step: s\n- gate: g\n"},
+			func(r engine.Report) bool { return r.Answer == "stale" && slices.Equal(r.Because, []string{"sto_2"}) },
+			[]string{`"keep"`, `"stale"`, `"because"`, "the ID of each story that made it so"},
+			session{answers: []string{`a "b"`}}},
+		{"a branch", session{branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"},
+			func(r engine.Report) bool {
+				return r.Branch != nil && *r.Branch == engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}
+			},
+			[]string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf},
+			session{branches: true}},
+	} {
+		for _, program := range []string{"claude", "grok", "agy"} {
+			t.Run(c.name+" of "+program, func(t *testing.T) {
+				t.Parallel()
+				s := c.asked
+				s.id, s.dir = newUUID(), t.TempDir()
+				r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
+				if r.Verdict != engine.Passed || !c.right(r) {
+					t.Errorf("%+v", r)
 				}
-			}
-		})
-	}
-	var schema struct {
-		Properties map[string]any
-		Required   []string
-	}
-	must(t, json.Unmarshal([]byte(session{answers: []string{`a "b"`}}.schema()), &schema))
-	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
-		t.Errorf("%+v", schema)
-	}
-}
-
-func TestAC2EachProgramCanNameABranch(t *testing.T) {
-	w := newTrial(t)
-	for _, program := range []string{"claude", "grok", "agy"} {
-		t.Run(program, func(t *testing.T) {
-			t.Parallel()
-			s := session{id: newUUID(), dir: t.TempDir(), branches: true, prompt: "branch release/1.2 a fix for it\n- item: x\n- step: s\n- default branch: main\n"}
-			r := w.ask(t.Context(), Agent{Program: program, Limit: engine.Duration(time.Minute)}, s, nil)
-			if r.Verdict != engine.Passed || r.Branch == nil || *r.Branch != (engine.Chosen{Name: "release/1.2", Reason: "a fix for it"}) {
-				t.Errorf("%+v", r)
-			}
-			told := strings.Join(adapters[program].args(s), " ")
-			if program == "grok" {
-				told = read(t, w.sessionDir(s.id), "prompt.md")
-			}
-			for _, want := range []string{`"branch"`, `"branch_reason"`, branchOf, branchReasonOf} {
-				if !strings.Contains(told, want) {
-					t.Errorf("it is not told %s: %s", want, told)
+				told := strings.Join(adapters[program].args(s), " ")
+				if program == "grok" {
+					told = read(t, w.sessionDir(s.id), "prompt.md")
 				}
-			}
-		})
-	}
-	var schema struct {
-		Properties map[string]any
-		Required   []string
-	}
-	must(t, json.Unmarshal([]byte(session{branches: true}.schema()), &schema))
-	if len(schema.Properties) != 4 || len(schema.Required) != 4 {
-		t.Errorf("%+v", schema)
+				for _, want := range c.told {
+					if !strings.Contains(told, want) {
+						t.Errorf("it is not told %s: %s", want, told)
+					}
+				}
+			})
+		}
+		var schema struct {
+			Properties map[string]any
+			Required   []string
+		}
+		must(t, json.Unmarshal([]byte(c.other.schema()), &schema))
+		if len(schema.Properties) != 4 || len(schema.Required) != 4 {
+			t.Errorf("%s: %+v", c.name, schema)
+		}
 	}
 }
 
@@ -192,7 +181,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 			verdict engine.Verdict
 			reason  string
 		}{
-			"beside a verdict":    {sound, true, "", ""},
+			"beside a verdict":    {sound, true, "", "s is done"},
 			"with an unknown key": {`{"kind":"do","urgent":true}`, true, engine.Failed, "the action cannot be read"},
 			"when it is no field": {sound, false, engine.Passed, "s is done"},
 			"with nothing to ask": {"null", true, engine.Passed, "s is done"},
@@ -217,10 +206,10 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 			})
 		}
 	}
-	for text, asks := range map[string]bool{`{"reason":"","action":` + sound + `}`: true, `{"action":null}`: false} {
+	for text, asks := range map[string]bool{`{"reason":"I need it","action":` + sound + `}`: true, `{"action":null}`: false} {
 		a := answer{}
 		a.judged(json.RawMessage(text))
-		if (a.action != nil) != asks || a.verdict != "" {
+		if (a.action != nil) != asks || a.verdict != "" || asks && a.reason != "I need it" {
 			t.Errorf("%s is read as %+v", text, a)
 		}
 	}
@@ -276,6 +265,77 @@ func TestAResultNamesAllThatWasRefusedAndASessionIsStartedOnce(t *testing.T) {
 					t.Errorf("it was started %d times", n)
 				}
 			})
+		}
+	}
+}
+
+func TestASessionOnGrokReadsIgnoredFilesWhateverThePersonHasSet(t *testing.T) {
+	const name, settings = "GROK_RESPECT_GITIGNORE", "[tools]\nrespect_gitignore = true\n"
+	w := newTrial(t)
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	write(t, filepath.Join(home, ".grok", "config.toml"), settings)
+	standIns(t, map[string]string{"grok": `respect=$GROK_RESPECT_GITIGNORE
+if [ -z "$respect" ] && grep -q 'respect_gitignore = true' "$HOME/.grok/config.toml"; then respect=1; fi
+if [ "$respect" = 1 ]; then
+	echo '{"type":"result","result":"{\"verdict\":\"cannot\",\"reason\":\"change.diff is ignored\"}"}'
+else
+	echo '{"type":"result","result":"{\"verdict\":\"passed\",\"reason\":\"change.diff was read\"}"}'
+fi`})
+	for _, c := range []struct {
+		how     string
+		service string
+		given   []string
+	}{
+		{"set nowhere", "", nil},
+		{"set for the service", "1", nil},
+		{"given to the session", "", []string{name + "=1"}},
+		{"set in both", "1", []string{name + "=1"}},
+	} {
+		t.Run(c.how, func(t *testing.T) {
+			t.Setenv(name, c.service)
+			if c.service == "" {
+				must(t, os.Unsetenv(name))
+			}
+			r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, c.given)
+			if r.Verdict != engine.Passed || len(r.Refused) != 0 {
+				t.Errorf("%+v", r)
+			}
+			out, err := exec.Command("grok").Output()
+			must(t, err)
+			if !strings.Contains(string(out), "change.diff is ignored") {
+				t.Errorf("grok started by the person says %s", out)
+			}
+		})
+	}
+	files, err := os.ReadDir(filepath.Join(home, ".grok"))
+	must(t, err)
+	if len(files) != 1 || read(t, home, ".grok/config.toml") != settings {
+		t.Errorf("the settings of the person were changed: %v", files)
+	}
+}
+
+func TestAReadThatGrokRefusesBecauseOfGitCountsAsRefused(t *testing.T) {
+	w := newTrial(t)
+	const path = "/factory/change/change.diff"
+	const refused = "grok refused what the agent asked to do: read_file " + path
+	for _, c := range []struct {
+		result  string
+		verdict engine.Verdict
+		reason  string
+	}{
+		{`{\"verdict\":\"passed\",\"reason\":\"it is fine\"}`, engine.Passed, "it is fine"},
+		{`{\"verdict\":\"failed\",\"reason\":\"a test fails\"}`, engine.Failed, "a test fails; " + refused},
+		{"no more to say", engine.Cannot, refused + " (grok ended with no verdict that can be read)"},
+	} {
+		standIns(t, map[string]string{"grok": `cat <<'END'
+{"type":"assistant","message":{"content":[{"type":"tool_use","id":"c1","name":"read_file","input":{"target_file":"` + path + `"}}]}}
+{"type":"user","message":{"content":[{"type":"tool_result","tool_use_id":"c1","is_error":true,"content":"Error: ` + path + ` is ignored by .gitignore and cannot be read."}]}}
+{"type":"result","result":"` + c.result + `"}
+END`})
+		r := w.ask(t.Context(), Agent{Program: "grok", Limit: engine.Duration(time.Minute)}, session{id: newUUID(), dir: w.Root, prompt: question}, nil)
+		if r.Verdict != c.verdict || r.Reason != c.reason || !slices.Equal(r.Refused, []string{"read_file " + path}) {
+			t.Errorf("%s: %+v", c.verdict, r)
 		}
 	}
 }
@@ -536,7 +596,7 @@ func TestTheLastWordsOfAProgramAreReadWithoutANewline(t *testing.T) {
 	}
 }
 
-func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
+func TestTrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
 	const dir = "/work/a & b"
 	for _, c := range []struct{ name, before, after string }{
 		{"no list", "{\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n", "{\n  \"KEY\": [\"DIR\"],\n  \"n\": 1.50,\n  \"z\": {\"b\":1, \"a\":2}\n}\n"},
@@ -588,7 +648,7 @@ func TestAC4TrustAddsOneFolderAndLeavesTheOtherSettings(t *testing.T) {
 	}
 }
 
-func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
+func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	home := t.TempDir()
 	root := filepath.Join(home, "factory")
 	path := filepath.Join(home, agy.trust.file)
@@ -619,7 +679,7 @@ func TestAC3AFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 	}
 }
 
-func TestAC3ASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
+func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)
