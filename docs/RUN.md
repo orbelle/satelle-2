@@ -394,10 +394,14 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 |---|---|
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
-| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. Without it, a pass is read from the standard input. |
+| `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
+- A pass is one line on the standard input, so run the container with
+  `--interactive` and without `--detach`. It is good once: a worker that was
+  started with one cannot be started again with it.
 - It signs in, clones the factory, joins and hands the role of prime back. Until
   that works it tries again every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
@@ -448,6 +452,19 @@ docker stop -t 30 "$SATELLE_REMOTE"
 docker rm --volumes "$SATELLE_REMOTE"
 ```
 
+- Without `remotes.NAME.key` no key for work is needed. The prime asks the server
+  for a pass for each machine, and `box-start` finds it in
+  `SATELLE_AGENT_SIGNIN_PASS` in the place of `SATELLE_AGENT_SIGNIN_KEY`. It hands
+  the pass to `satelle worker --start` on the new machine, by whatever the provider
+  has for the standard input of a program:
+
+  ```sh
+  printf '%s\n' "$SATELLE_AGENT_SIGNIN_PASS" | provider-run "$SATELLE_REMOTE" satelle worker --start
+  ```
+
+  The sign-in ends with the life of that machine. From the moment that its stop is
+  recorded the server refuses it, so it hands nothing back itself, and what it
+  worked on goes on elsewhere once it has ended. The other machines keep theirs.
 - `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
   stops one. `satelle remote off` starts no more and stops each once it has no
   work; `satelle remote on` ends that. The page of the factory has the same acts.
@@ -790,6 +807,7 @@ these paths and no other:
 6. A machine takes a new release while an agent works, and the work goes on.
 7. A machine with nobody present becomes a worker, does a story, and leaves.
 8. The service works for the factories of a machine after it is installed.
+9. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
 
 Anything smaller is a unit test, beside the code.
 

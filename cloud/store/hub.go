@@ -33,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -47,7 +47,7 @@ type Machine struct {
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2 FROM cloud.credentials WHERE hash = $1", hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2 FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works)
 	return m, missing(err)
 }
 

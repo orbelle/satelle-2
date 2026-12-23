@@ -1,14 +1,17 @@
 package host
 
 import (
+	"bufio"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"maps"
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud/client"
 )
@@ -21,6 +24,8 @@ const (
 type Start struct {
 	Server string
 	Key    string
+	Pass   string
+	Remote string
 	From   string
 	Root   string
 }
@@ -107,8 +112,37 @@ func until(ctx context.Context, name string, do func(context.Context) error, tel
 }
 
 func (s Start) signIn(ctx context.Context) error {
-	_, err := client.LoginWithKey(ctx, s.Server, s.Key)
+	if s.Key != "" {
+		_, err := client.LoginWithKey(ctx, s.Server, s.Key)
+		return err
+	}
+	_, err := client.LoginWithPass(ctx, s.Server, s.Pass, s.Remote)
 	return err
+}
+
+func ReadPass(ctx context.Context, in io.Reader) (string, error) {
+	type read struct {
+		pass string
+		err  error
+	}
+	done := make(chan read, 1)
+	go func() {
+		lines := bufio.NewScanner(in)
+		for lines.Scan() {
+			if pass := strings.TrimSpace(lines.Text()); pass != "" {
+				conceal(pass)
+				done <- read{pass: pass}
+				return
+			}
+		}
+		done <- read{err: lines.Err()}
+	}()
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case r := <-done:
+		return r.pass, r.err
+	}
 }
 
 func (s Start) bring(ctx context.Context) error {

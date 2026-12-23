@@ -409,7 +409,10 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		r := c.Remotes[name]
 		at := fmt.Sprintf("%s: remotes.%s", configFile, name)
 		scripts(at, r.Check, r.Start, r.Stop)
-		secret(at, append(slices.Clone(r.Secrets), r.Key)...)
+		secret(at, r.Secrets...)
+		if r.Key != "" {
+			secret(at, r.Key)
+		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		for _, variable := range agents[name].SignIn {

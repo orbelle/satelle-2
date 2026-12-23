@@ -26,7 +26,7 @@ type Holder struct {
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
 	err = s.pool.QueryRow(ctx, `SELECT a.id, a.principal, c.factory FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.hash = $1`, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory)
+		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory)
 	return h, missing(err)
 }
 
@@ -165,7 +165,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if c.Work {
 			as = cloud.ByDevice
 		}
-		if err := credit(ctx, tx, c.Token, replaces, account, said.Host, as, &key, factory); err != nil {
+		if err := credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.key_sign_ins (key, account, machine) VALUES ($1, $2, $3)", key, account, said.Host)

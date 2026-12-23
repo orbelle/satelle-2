@@ -41,6 +41,9 @@ const (
 	PrimePath     = "/v1/prime"
 	HandBackPath  = "/v1/hand-back"
 	OrdersPath    = "/v1/orders"
+	PassesPath    = "/v1/passes"
+	PassEndPath   = "/v1/passes/end"
+	PassTokenPath = "/v1/passes/token"
 
 	signedFor = "satelle login --key\n"
 
@@ -664,6 +667,28 @@ func Fingerprint(public []byte) string {
 type Join struct {
 	Name  string       `json:"name"`
 	First ledger.Event `json:"first"`
+}
+
+type AskPass struct {
+	Factory      string `json:"factory"`
+	Remote       string `json:"remote"`
+	Milliseconds int64  `json:"milliseconds"`
+}
+
+type Pass struct {
+	Pass string `json:"pass"`
+}
+
+type EndPass struct {
+	Factory string `json:"factory"`
+	Remote  string `json:"remote"`
+}
+
+type RedeemPass struct {
+	Pass     string `json:"pass"`
+	Remote   string `json:"remote"`
+	Machine  string `json:"machine"`
+	Replaces string `json:"replaces"`
 }
 
 type Head struct {

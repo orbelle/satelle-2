@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -102,7 +103,7 @@ func wrong(r engine.Remote) string {
 	v := reflect.ValueOf(r)
 	for _, key := range reflect.VisibleFields(v.Type()) {
 		value := v.FieldByIndex(key.Index)
-		if value.Kind() != reflect.Slice && (value.IsZero() || value.CanInt() && value.Int() < 0) {
+		if value.Kind() != reflect.Slice && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
 			return "." + strings.ToLower(key.Name) + " is missing, or is not more than nothing"
 		}
 	}
@@ -448,18 +449,27 @@ func (f *Factory) runs(ctx context.Context, d deed) error {
 		return ctx.Err()
 	}
 	if d.does == willStop {
+		shut := f.shutOut(ctx, d.id)
 		said := f.remoteScript(ctx, d, willStop)
+		var why []string
+		if said.Verdict != engine.Passed {
+			why = append(why, said.Reason)
+		}
+		if shut != nil {
+			why = append(why, "its sign-in is not ended: "+veil(shut.Error()))
+		}
 		switch {
 		case ctx.Err() != nil:
 			return ctx.Err()
-		case said.Verdict == engine.Passed:
+		case len(why) == 0:
 			return f.Book.RemoteEnded(d.id, satelle)
 		}
-		err := f.Book.RemoteFault(d.id, said.Reason, satelle)
+		reason := strings.Join(why, "; ")
+		err := f.Book.RemoteFault(d.id, reason, satelle)
 		if errors.As(err, new(engine.Refusal)) {
 			err = nil
 		}
-		return cmp.Or(err, fmt.Errorf("it is not stopped: %s", said.Reason))
+		return cmp.Or(err, fmt.Errorf("it is not stopped: %s", reason))
 	}
 	said := f.remoteScript(ctx, d, willCheck)
 	switch {
@@ -486,6 +496,47 @@ func (f *Factory) runs(ctx context.Context, d deed) error {
 		return nil
 	}
 	return f.Book.EndRemote(d.id, engine.Ending{Failed: true, Reason: "it was not started: " + said.Reason}, satelle)
+}
+
+func (f *Factory) shutOut(ctx context.Context, id string) error {
+	keyed := false
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		def, _ := applied.Of(state.Remotes[id])
+		keyed = def.Key != ""
+	})
+	if keyed {
+		return nil
+	}
+	s, factory, err := f.atServer()
+	if err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
+	return s.EndRemote(ctx, factory, id)
+}
+
+func (f *Factory) atServer() (s client.SignIn, factory string, err error) {
+	j, err := f.joined()
+	if err != nil || j == nil {
+		return s, "", cmp.Or(err, errNoHub)
+	}
+	s, err = client.SignedIn(j.Server)
+	return s, j.Name, err
+}
+
+func (f *Factory) signsIn(ctx context.Context, r engine.RemoteRun, def engine.Remote, c Config) (string, error) {
+	if def.Key != "" {
+		value, err := f.read(ctx, def.Key, c.Secrets[def.Key])
+		return "SATELLE_AGENT_SIGNIN_KEY=" + value, err
+	}
+	s, factory, err := f.atServer()
+	if err != nil {
+		return "", err
+	}
+	pass, err := s.Pass(ctx, factory, r.ID, time.Until(r.Started.Add(time.Duration(def.Life))))
+	conceal(pass)
+	return "SATELLE_AGENT_SIGNIN_PASS=" + pass, err
 }
 
 func (f *Factory) comes(id string) (comes bool) {
@@ -544,11 +595,11 @@ func (f *Factory) remoteCommand(ctx context.Context, r engine.RemoteRun, def eng
 		env = append(env, name+"="+value)
 	}
 	if starts {
-		value, err := f.read(ctx, def.Key, c.Secrets[def.Key])
+		signIn, err := f.signsIn(ctx, r, def, c)
 		if err != nil {
 			return none, err
 		}
-		env = append(env, "SATELLE_AGENT_SIGNIN_KEY="+value)
+		env = append(env, signIn)
 	}
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
