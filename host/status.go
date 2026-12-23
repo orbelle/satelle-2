@@ -21,7 +21,9 @@ type Status struct {
 	Serves       string `json:",omitempty"`
 	Applied      string
 	Commit       engine.Commit
-	Newer        string `json:",omitempty"`
+	Brought      engine.Brought `json:",omitzero"`
+	Applies      string         `json:",omitempty"`
+	Newer        string         `json:",omitempty"`
 	Serving      bool
 	Change       *Change `json:",omitempty"`
 	Items        int
@@ -196,6 +198,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		s.Commit = applied.Sets[applied.Current].Commit
+		s.Brought = applied.Brought[applied.Current]
+		if rule := applied.Sets[applied.Current].Applies; rule != nil {
+			s.Applies = rule.Workflow
+		}
 		s.Intake = applied.Intake(state, time.Now())
 		s.Waiting = engine.WaitingStories(applied, state)
 		s.Next = engine.WhatNext(applied, state, time.Now())

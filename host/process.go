@@ -116,19 +116,20 @@ type Caller struct {
 	Inside  string
 	Item    string
 	OfTrial bool
+	Proven  bool
 }
 
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
-	inside, item, err := f.inside()
+	inside, item, proven, err := f.inside()
 	switch {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{satelle, inside, item, f.trialOf(item) != ""}, nil
+		return Caller{satelle, inside, item, f.trialOf(item) != "", proven}, nil
 	case inside != "":
-		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != ""}, nil
+		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven}, nil
 	}
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil
@@ -146,7 +147,7 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 	return Caller{Actor: by}, err
 }
 
-func (f *Factory) inside() (inside, item string, err error) {
+func (f *Factory) inside() (inside, item string, proven bool, err error) {
 	rank := []string{"", ofScript, ofGate, ofAgent}
 	kind := 0
 	item = os.Getenv("SATELLE_ITEM")
@@ -161,7 +162,7 @@ func (f *Factory) inside() (inside, item string, err error) {
 	}
 	above, err := ancestors()
 	if err != nil && kind != 3 {
-		return "", "", err
+		return "", "", false, err
 	}
 	for _, file := range f.runningFiles() {
 		of, rest, _ := strings.Cut(filepath.Base(file), "-")
@@ -173,10 +174,11 @@ func (f *Factory) inside() (inside, item string, err error) {
 			kind = max(kind, slices.Index(rank, of))
 			if rest = strings.TrimSuffix(rest, byKeeper); len(rest) > uuidLength {
 				item = rest[:len(rest)-uuidLength-1]
+				proven = same && of == ofScript
 			}
 		}
 	}
-	return rank[kind], item, nil
+	return rank[kind], item, proven, nil
 }
 
 func ancestors() ([]int, error) {

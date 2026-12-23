@@ -52,8 +52,9 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 	t.Parallel()
 	t.Log(outagePath)
 	first := install(t)
-	server, b, startHub := first.serviceOf()
-	hub := startHub()
+	server, b, hub := first.serviceOf()
+	hub.start()
+	hub.healthy()
 	first.makeFactory()
 	stage := t.TempDir()
 	at := filepath.Join(first.factory, ".satelle")
@@ -120,8 +121,7 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 			return len(homes) == 2 && !homes[""] && first.status().Joined.Unsent == 0
 		})
 		gone := time.Now()
-		hub.cmd.Process.Kill()
-		hub.cmd.Wait()
+		hub.kill()
 		watch("the server is known to be away", func() bool { return first.status().Joined.Away != nil && second.status().Joined.Away != nil })
 		now = append(now, raise("kept"))
 		if out := first.ok("status"); !strings.Contains(out, "the server does not answer since ") {
@@ -131,7 +131,8 @@ func TestTwoMachinesComeThroughAnOutageOfTheServerAC6(t *testing.T) {
 		writeFile(t, filepath.Join(stage, "open"), "")
 		watch("the server may come back", func() bool { return time.Now().After(gone.Add(c.back)) })
 		held := slices.Concat(first.kept(), second.kept())
-		hub = startHub()
+		hub.start()
+		hub.healthy()
 		ids = append(ids, now...)
 		watch("every story ends", func() bool {
 			ended := first.ok("story", "ls")
