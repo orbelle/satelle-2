@@ -7,7 +7,9 @@ import (
 	"os"
 	"path/filepath"
 	"testing"
+	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -65,6 +67,37 @@ func differs(got, want image.Image) string {
 	return ""
 }
 
+const stilled = `(() => {
+	const root = document.documentElement;
+	root.setAttribute('data-theme', '%s');
+	root.style.setProperty('--mono', '"Space Grotesk"');
+	document.querySelector('#refresh input').checked = true;
+	for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
+	for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
+	const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
+	while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replace(/\u2588/g, 'H').replace(/\u2591/g, 'o').replace(/[\u2713\u2717\u21a9\u2016\u25b6]/g, 'x');
+	return document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
+})()`
+
+func (w *world) looksAsKept(what, file string, shoot func(path string)) {
+	w.t.Helper()
+	kept := filepath.Join("testdata", "pictures", file)
+	if os.Getenv("SATELLE_TEST_PICTURES") != "" {
+		w.must(os.MkdirAll(filepath.Dir(kept), 0o755))
+		shoot(kept)
+		return
+	}
+	made := filepath.Join(w.t.TempDir(), file)
+	shoot(made)
+	if why := differs(pictured(w.t, made), pictured(w.t, kept)); why != "" {
+		dir, err := os.MkdirTemp("", "satelle-pictures")
+		w.must(err)
+		shown := filepath.Join(dir, file)
+		shoot(shown)
+		w.t.Errorf("%s does not look as %s: %s; it looks as %s", what, kept, why, shown)
+	}
+}
+
 func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	w := layout(t)
 	for _, c := range []struct {
@@ -83,37 +116,70 @@ func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	base := ""
 	c.Run("location.origin", &base)
 	c.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
-	keep := os.Getenv("SATELLE_TEST_PICTURES") != ""
 	for name, path := range map[string]string{"now": home, "waiting": home + "start/idea"} {
 		for _, width := range []int{1440, 400} {
 			for _, scheme := range []string{"light", "dark"} {
 				c.Look(width, 900, scheme, "reduce")
 				c.Open(base + path)
 				c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
-				c.Run(`(() => {
-					const root = document.documentElement;
-					root.setAttribute('data-theme', '`+scheme+`');
-					root.style.setProperty('--mono', '"Space Grotesk"');
-					document.querySelector('#refresh input').checked = true;
-					for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
-					for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
-					return document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
-				})()`, nil)
-				file := fmt.Sprintf("%s-%d-%s.png", name, width, scheme)
-				kept := filepath.Join("testdata", "pictures", file)
-				if keep {
-					w.must(os.MkdirAll(filepath.Dir(kept), 0o755))
-					c.Shoot(kept)
-					continue
-				}
-				made := filepath.Join(t.TempDir(), file)
-				c.Shoot(made)
-				if why := differs(pictured(t, made), pictured(t, kept)); why != "" {
-					dir, err := os.MkdirTemp("", "satelle-pictures")
-					w.must(err)
-					shown := filepath.Join(dir, file)
-					c.Shoot(shown)
-					t.Errorf("AC16: %s does not look as %s: %s; it looks as %s", path, kept, why, shown)
+				c.Run(fmt.Sprintf(stilled, scheme), nil)
+				w.looksAsKept("AC16: "+path, fmt.Sprintf("%s-%d-%s.png", name, width, scheme), c.Shoot)
+			}
+		}
+	}
+}
+
+func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
+	w := laid(t, func(set *engine.Set) {
+		monday := set.Queues["monday"]
+		monday.AtOnce = 0
+		set.Queues["monday"] = monday
+	})
+	for id, what := range map[string]engine.Created{
+		"sto_ode":      {Title: "An ode to rain, in four stanzas, which goes on for as long as an ode to rain may go on", Category: "verse", Repository: "abbey", Tags: []string{"mood:wet", "priority:high"}},
+		"sto_ballad":   {Title: "A ballad on the length of titles, which goes on for as long as a title may go on", Category: "verse", Repository: "abbey", Tags: []string{"mood:dry", "after:sto_ode"}},
+		"sto_epilogue": {Title: "An epilogue", Tags: []string{"after:sto_ballad"}},
+		"sto_first":    {Title: "The first of a book"},
+		"sto_second":   {Title: "The second of a book"},
+		"sto_third":    {Title: "The third of a book"},
+	} {
+		w.create(id, what)
+	}
+	raise := func(id string) {
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+	}
+	queue := func(id string) {
+		raise(id)
+		w.finish(w.toPatron(id), engine.Passed, "", patron)
+		w.start(id)
+	}
+	raise("sto_ode")
+	w.toInking("sto_ode")
+	w.must(w.book.Do(w.next("sto_ode"), machine, "host 4"))
+	raise("sto_ballad")
+	w.must(w.book.Move("sto_ballad", "attic", "", "the ink ran dry. It is on its way, and nobody knows for sure when it will be here, since the road over the hills is closed to every cart", patron))
+	queue("sto_first")
+	queue("sto_second")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	queue("sto_third")
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", Effort: "high", Fallback: "grumbler", State: cloud.Working, Checked: time.Now().Add(-125 * time.Minute)}
+	w.source.hosts = []cloud.Host{
+		{ID: 4, Machine: "ann-nuc", Signed: cloud.ByPerson, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
+		{ID: 7, Machine: "ann-attic", Signed: cloud.ByKey, Principal: "ann", Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
+	}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for name, at := range map[string][2]string{
+		"story": {home + "running", "s-sto_ode"}, "waits": {home + "stopped", "s-sto_ballad"}, "task": {listed + "?show=tasks", "s-tsk_1"},
+		"queue": {home + "needs", "queue-monday"}, "machine": {home + "machines", "machine-4"}, "agent": {home + "agents", "agent-scribe"},
+	} {
+		for state, path := range map[string]string{"closed": at[0], "open": opens(at[0], at[1])} {
+			for _, width := range []int{1440, 400} {
+				for _, scheme := range []string{"light", "dark"} {
+					w.chosen(c, base, path, scheme, width)
+					c.Run(fmt.Sprintf(stilled, scheme), nil)
+					w.looksAsKept(path, fmt.Sprintf("row-%s-%s-%d-%s.png", name, state, width, scheme), func(to string) { c.ShootOf("#of-"+at[1], to) })
 				}
 			}
 		}

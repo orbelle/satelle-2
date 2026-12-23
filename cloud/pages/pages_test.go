@@ -349,14 +349,14 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows(home, "Scriptorium", "Sonnet of dust sto_2 inking the work of the step desk", "Actions 3")
+	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust step inking", "Actions 3")
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
-	w.shows(home+"start/idea", "Untouched haiku sto_5 idea gate worthy has no result that stands for this revision")
-	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "Ballad sto_4 shelf waits in queue monday")
+	w.shows(home+"start/idea", "sto_5 idea Untouched haiku gate worthy has no result that stands for this revision")
+	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf Ballad waits in queue monday")
 	w.shows(home+"needs",
-		"Ode to rain sto_1 inking gate patron asks patron", "Reason Yes No",
-		"Lost limerick sto_3 limbo set aside from inking: the ink ran dry", "Reason Move to inking", "Reason Move to binned",
-		"monday Queue queue monday holds 1")
+		"sto_1 inking Ode to rain gate patron asks patron",
+		"sto_3 limbo Lost limerick set aside from inking: the ink ran dry",
+		"Queue monday carries 1 queue monday holds 1")
 	w.shows("/f/", "Scriptorium needs you: 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
@@ -648,7 +648,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	for path, want := range map[string][]string{
 		"/f/fac_1/":              {"inking", "monday", "idea"},
 		"/f/fac_1/machines":      {"Atelier"},
-		"/f/fac_1/stories":       {"essay", "inking", "limbo", "shelf", "idea"},
+		"/f/fac_1/stories":       {"inking", "limbo", "shelf", "idea"},
 		"/f/fac_1/stories/sto_4": {"essay", "critic", "worthy", "patron", "printed"},
 	} {
 		w.shows(path, want...)
@@ -773,8 +773,9 @@ func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
 	apply(strings.Repeat("c", 40), "The next one")
 	w.create("sto_3", engine.Created{Title: "Ballad"})
 	w.shows(home+"machines", "applied cccccccccccc of ", ": The next one", "2026")
-	w.shows("/f/fac_1/stories", "Ode to rain on commit aaaaaaaaaaaa", "Sonnet of dust trial of bbbbbbbbbbbb")
-	w.hides("/f/fac_1/stories", "commit cccccccccccc")
+	w.shows("/f/fac_1/stories?open=sto_1", "Factory on commit aaaaaaaaaaaa")
+	w.shows("/f/fac_1/stories?open=sto_2", "Factory trial of bbbbbbbbbbbb")
+	w.hides("/f/fac_1/stories?open=sto_3", "Factory", "commit cccccccccccc")
 	w.shows("/f/fac_1/stories/sto_1", "Factory on commit aaaaaaaaaaaa")
 	w.shows("/f/fac_1/stories/sto_2", "Factory trial of bbbbbbbbbbbb by ann")
 	w.hides("/f/fac_1/stories/sto_3", "on commit")

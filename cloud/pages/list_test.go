@@ -35,6 +35,7 @@ var (
 	rowID   = regexp.MustCompile(`<tr class="row" id="s-([^"]+)">`)
 	stepBox = regexp.MustCompile(`(?s)<li class="([^"]*)"[^>]*>(.*?)</li>`)
 	chipped = regexp.MustCompile(`(?s)<(?:button|span) class="chip[^>]*>(.*?)</(?:button|span)>`)
+	remark  = regexp.MustCompile(`(?s)<span class="quiet">(.*?)</span>`)
 )
 
 func ids(body string) []string {
@@ -53,20 +54,30 @@ func texts(found [][]string) []string {
 	return out
 }
 
-var present = regexp.MustCompile(`<li class="here[^"]*" aria-current="step" title="([^"]*)">`)
-
-func titled(row string) string {
-	if m := present.FindStringSubmatch(row); m != nil {
+func says(row string) string {
+	if m := remark.FindStringSubmatch(row); m != nil {
 		return html.UnescapeString(m[1])
 	}
 	return ""
 }
 
-func boxes(row string) []string { return texts(stepBox.FindAllStringSubmatch(row, -1)) }
+func boxes(row string) []string {
+	reached := slices.DeleteFunc(stepBox.FindAllStringSubmatch(row, -1), func(m []string) bool { return m[1] == "ahead" && !strings.Contains(m[2], "<b") })
+	return texts(reached)
+}
+
+func (w *world) unfolded(query, id string) string {
+	w.t.Helper()
+	_, detail, ok := strings.Cut(rowsOf(w.page(opens(listed+query, id)))["s-"+id], `<tr class="detail">`)
+	if !ok {
+		w.t.Fatalf("%s does not open", id)
+	}
+	return detail
+}
 
 func (w *world) boxed(when, id string, want ...string) {
 	w.t.Helper()
-	if got := boxes(w.row("?ended=1", id)); !slices.Equal(got, want) {
+	if got := boxes(w.unfolded("?ended=1", id)); !slices.Equal(got, want) {
 		w.t.Errorf("AC2: %s the progress is %q, and not %q", when, got, want)
 	}
 }
@@ -75,17 +86,16 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w := newWorld(t)
 	w.create("sto_1", engine.Created{Title: "Ode to rain", Category: "verse", Repository: "attic", Tags: []string{"priority:high", "long"}})
 	w.toInking("sto_1")
-	if title := titled(w.row("", "sto_1")); title != "waits for a machine: the step names it" {
-		t.Errorf("AC1: with no machine the row says %q", title)
+	if said := says(w.row("", "sto_1")); said != "the step names it" {
+		t.Errorf("AC1: with no machine the row says %q", said)
 	}
-	w.shows(listed+"?open=sto_1", "Open story → waits for a machine: the step names it")
 	work := w.start("sto_1")
 	body := w.page(listed)
 	if got := ids(body); !slices.Equal(got, []string{"sto_1"}) {
 		t.Fatalf("AC1: the rows are %v", got)
 	}
 	row := w.rowOf(body, "sto_1")
-	if got, want := texts(chipped.FindAllStringSubmatch(row, -1)), []string{"category:verse", "workflow:essay", "assignee:scribe", "repository:attic", "priority:high", "tag:long"}; !slices.Equal(got, want) {
+	if got, want := texts(chipped.FindAllStringSubmatch(row, -1)), []string{"verse"}; !slices.Equal(got, want) {
 		t.Errorf("AC1: the chips are %q, and not %q", got, want)
 	}
 	moved := ""
@@ -94,31 +104,34 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 			moved = e.At[:len("2026-12-22T01:02:03")]
 		}
 	}
-	for _, want := range []string{">Ode to rain</button>", ">sto_1</button>", `<time data-ago datetime="` + moved + `Z">`} {
+	for _, want := range []string{">Ode to rain</button>", ">sto_1</a>", `<time data-ago datetime="` + moved + `Z">`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("AC1: the row lacks %s:\n%s", want, row)
 		}
 	}
-	if title := titled(row); title != "the work of the step on desk" {
-		t.Errorf("AC1: the row does not name the machine: %q", title)
+	if text := words(row); !strings.Contains(text, "scribe @ desk") || says(row) != "step inking" {
+		t.Errorf("AC1: the row does not name the agent, the machine and the step: %s", text)
+	}
+	if got, want := texts(chipped.FindAllStringSubmatch(w.unfolded("", "sto_1"), -1)), []string{"priority:high", "tag:long", "verse"}; !slices.Equal(got, want) {
+		t.Errorf("AC1: the chips of the opened row are %q, and not %q", got, want)
 	}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
 	for _, query := range []string{"", "?open=sto_1"} {
-		if body := w.page(listed + query); titled(w.rowOf(body, "sto_1")) != "gate critic on attic" || query != "" && !strings.Contains(words(body), "on attic , since") {
+		if body := w.page(listed + query); !strings.Contains(words(w.rowOf(body, "sto_1")), "grumbler @ attic Ode to rain gate critic") || query != "" && !strings.Contains(words(body), "Machine attic, since") {
 			t.Errorf("AC1: %q does not show the name of the host: %s", query, words(body))
 		}
 	}
 	tag := w.get(listed).Header().Get("ETag")
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "cellar"}}
-	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || titled(w.rowOf(again.Body.String(), "sto_1")) != "gate critic on cellar" {
+	if again := w.get(listed, "If-None-Match", tag); again.Code != http.StatusOK || !strings.Contains(words(w.rowOf(again.Body.String(), "sto_1")), "grumbler @ cellar") {
 		t.Errorf("AC1: after the host has a new name the list answers %d", again.Code)
 	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
-	if row := w.row("", "sto_1"); !strings.HasPrefix(titled(row), "gate patron asks patron") || !strings.Contains(words(row), "assignee :patron") {
+	if row := w.row("", "sto_1"); says(row) != "gate patron asks patron" {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
 	}
 }
@@ -219,8 +232,6 @@ func TestAPassedGateLeavesTheProgressWhenItsResultDoesAC2(t *testing.T) {
 	w.boxed("once described", "sto_1", "idea ✓ passed 1", "inking ✓ passed 2")
 }
 
-var onlyBoxes = regexp.MustCompile(`<td><ol class="boxes">(?:<li [^>]*>(?:[^<]|</?[bi][ >]|</[bi]>)*</li>)+</ol></td>\s*<td class="updated">`)
-
 func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
 	w := filled(t)
 	w.create("sto_6", engine.Created{Title: "Epilogue", Tags: []string{"after:sto_5"}})
@@ -229,27 +240,21 @@ func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
 	w.must(w.book.Do(w.offer(), patron, ""))
 	body := w.page(listed)
 	for id, want := range map[string]string{
-		"sto_1": "gate patron asks patron: gate patron has no result that stands for this revision",
-		"sto_2": "the work of the step on desk",
+		"sto_1": "gate patron asks patron",
+		"sto_2": "step inking",
 		"sto_3": "set aside from inking: the ink ran dry",
 		"sto_4": "carried by tsk_1",
 		"sto_7": "waits for sto_5, which is at idea",
 	} {
-		row := w.rowOf(body, id)
-		if moves := strings.Contains(row, `class="here busy"`); moves != (id == "sto_2") {
+		if moves := strings.Contains(w.unfolded("", id), `class="here busy"`); moves != (id == "sto_2") {
 			t.Errorf("AC2: %s moves: %t", id, moves)
 		}
-		if got := titled(row); got != want {
-			t.Errorf("AC2: the box of %s has the title %q, and not %q", id, got, want)
+		if got := says(w.rowOf(body, id)); got != want {
+			t.Errorf("AC2: the row of %s says %q, and not %q", id, got, want)
 		}
-		if strings.Contains(words(row), want) || !onlyBoxes.MatchString(row) {
-			t.Errorf("AC2: the progress of %s holds more than its boxes: %s", id, row)
-		}
-		what, why, _ := strings.Cut(want, ": ")
-		w.shows(listed+"?open="+id, "Open story → "+what, why)
 	}
 	w = filled(t)
-	if row := w.row("", "sto_4"); strings.Contains(row, "busy") || titled(row) != "waits in queue monday" {
+	if row := w.row("", "sto_4"); strings.Contains(w.unfolded("", "sto_4"), "busy") || says(row) != "waits in queue monday" {
 		t.Errorf("AC2: a story in a queue shows %s", words(row))
 	}
 }
@@ -332,16 +337,14 @@ func TestTheCountIsShownOfAllAC1(t *testing.T) {
 
 func TestAStoryIsReachedWithoutScriptAC4(t *testing.T) {
 	b, page := filled(t).browse(listed)
-	_, held, _ := strings.Cut(page.Body, `<form class="list" method="get" action="/f/fac_1/stories">`)
-	held, _, _ = strings.Cut(held, "</form>")
-	if button := `name="open" value="sto_1" formaction="#s-sto_1" aria-expanded="false">Ode to rain</button>`; !strings.Contains(held, button) {
-		t.Fatalf("AC4: the row has no button that opens it:\n%s", held)
+	if button := `name="open" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="false">Ode to rain</button>`; !strings.Contains(page.Body, `<form class="list" id="finds" method="get" action="/f/fac_1/stories">`) || !strings.Contains(page.Body, button) {
+		t.Fatalf("AC4: the row has no button that opens it:\n%s", page.Body)
 	}
 	opened := b.Open(page.URL.String() + "?open=sto_1")
-	if !strings.Contains(opened.Body, `name="shut" value="sto_1" formaction="#s-sto_1" aria-expanded="true">Ode to rain</button>`) {
+	if !strings.Contains(opened.Body, `name="shut" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="true">Ode to rain</button>`) {
 		t.Error("AC4: the opened row does not say that it is open")
 	}
-	if story := b.Click(opened, "Open story →"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, "<h1>Ode to rain</h1>") {
+	if story := b.Click(opened, "Open the story"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, "<h1>Ode to rain</h1>") {
 		t.Errorf("AC4: the opened row leads to %s", story.URL)
 	}
 }
@@ -351,7 +354,7 @@ func TestTheStatusIsABadgeOfItsStateAC5(t *testing.T) {
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
 	body := w.page(listed + "?ended=1")
 	for id, want := range map[string][2]string{"sto_5": {"st-start", "idea"}, "sto_2": {"st-active", "inking"}, "sto_3": {"st-park", "limbo"}, "sto_1": {"st-terminal", "binned"}} {
-		if row, badge := w.rowOf(body, id), `<button class="badge `+want[0]+`" name="step" value="`+want[1]+`">`+want[1]+`</button>`; !strings.Contains(row, badge) {
+		if row, badge := w.rowOf(body, id), `<button class="badge `+want[0]+`" name="step" value="`+want[1]+`" form="finds">`+want[1]+`</button>`; !strings.Contains(row, badge) {
 			t.Errorf("AC5: %s lacks %s: %s", id, badge, row)
 		}
 	}
@@ -363,7 +366,7 @@ func TestAnEpicShowsItsChildrenAC3(t *testing.T) {
 		w.create(fmt.Sprintf("sto_%d", i), engine.Created{Tags: tags})
 	}
 	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
-	if !strings.Contains(w.row("", "sto_0"), `name="tag" value="epic:night"`) {
+	if !strings.Contains(w.unfolded("", "sto_0"), `name="tag" value="epic:night"`) {
 		t.Fatal("AC3: the epic of a story is not a chip that filters")
 	}
 	body := w.page(listed + "?tag=epic:night")
@@ -402,7 +405,7 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 			t.Errorf("AC3: the opened row loses %s", want)
 		}
 	}
-	if row := w.rowOf(body, "tsk_100"); !strings.Contains(row, `name="shut" value="tsk_100" formaction="#s-tsk_100" aria-expanded="true"`) {
+	if row := w.rowOf(body, "tsk_100"); !strings.Contains(row, `name="shut" value="tsk_100" formaction="#s-tsk_100" form="finds" aria-expanded="true"`) {
 		t.Errorf("AC3: the opened row is not closed by its button: %s", row)
 	}
 	if strings.Contains(body, "open=") || strings.Contains(body, "page=2") {
@@ -437,7 +440,7 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 func TestStoriesTasksAndQueuesAreToldApartAC4(t *testing.T) {
 	w := filled(t)
 	w.shows(listed, "All 5", "Stories 5", "Tasks 0", "Queues 1")
-	w.shows(listed+"?show=queues&open=queue-monday", "monday queue monday holds 1", "Ballad")
+	w.shows(listed+"?show=queues&open=queue-monday", "monday carries 1 queue monday holds 1", "Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows(listed, "All 6", "Stories 5", "Tasks 1", "Queues 1")
 	if got := ids(w.page(listed + "?show=stories")); slices.Contains(got, "tsk_1") || len(got) != 5 {
@@ -456,7 +459,7 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 		tags = append(tags, fmt.Sprintf("tag-%d:%s", i, strings.Repeat("<&>", 60)))
 	}
 	for i := range 101 {
-		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Tags: tags, Text: strings.Repeat("<b>", 5000)})
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Category: strings.Repeat("<&>", 200), Tags: tags, Text: strings.Repeat("<b>", 5000)})
 	}
 	query := "?q=" + strings.Repeat("long+", 2000) + "&ended=1&open=sto_000"
 	for _, tag := range tags {

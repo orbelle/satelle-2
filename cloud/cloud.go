@@ -173,6 +173,12 @@ func (h Host) Given() string {
 	return said.Short
 }
 
+func (h Host) Waits() map[string]string {
+	var said struct{ Waits map[string]string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Waits
+}
+
 func Shorts(hosts []Host) map[int64]string {
 	var names [][]string
 	for _, h := range hosts {

@@ -16,6 +16,8 @@ import (
 const (
 	lights  = 15
 	light   = "\u2588"
+	free    = "\u2591"
+	above   = "above-"
 	none    = "—"
 	glimpse = 120
 
@@ -41,32 +43,38 @@ type row struct {
 	Value  string
 	Cells  []cell
 	Open   bool
-	Story  *detail
-	Beside *beside
+	Steps  []reached
 	Fields []field
-	short  []cell
+	Leads  point
+	Sent   []sent
+	Do     []form
 }
 
 type cell struct {
-	Class string
-	Copy  string
-	Turn  string
-	Href  string
-	Text  string
-	Note  string
-	Badge *chip
-	Chips []chip
-	More  int
-	Boxes []reached
-	Now   []line
-	Ago   time.Time
-	Age   string
-	Seen  int64
+	Class   string
+	Turn    string
+	Href    string
+	Text    string
+	Tone    string
+	Carries int
+	Says    string
+	Badge   *chip
+	Chips   []chip
+	Names   [][]chip
+	Lights  []lit
+	Ago     time.Time
+	Age     string
+	Seen    int64
 }
 
 type field struct {
 	Label string
+	Class string
 	Text  string
+	More  string
+	Copy  string
+	Names [][]chip
+	Chips []chip
 	At    time.Time
 	Age   string
 	Seen  int64
@@ -80,27 +88,6 @@ type point struct {
 	Note string
 }
 
-type drawn struct {
-	Page page
-	table
-}
-
-type boxed struct {
-	Page page
-	Cell cell
-}
-
-type unfolded struct {
-	Page  page
-	Story *detail
-}
-
-func (p page) Draw(t table) drawn { return drawn{p, t} }
-
-func (p page) Boxed(c cell) boxed { return boxed{p, c} }
-
-func (p page) Told(d *detail) unfolded { return unfolded{p, d} }
-
 func (t table) Keeps() (kept []chip) {
 	for _, name := range slices.Sorted(maps.Keys(t.query)) {
 		kept = append(kept, chip{Name: name, Value: t.query.Get(name)})
@@ -109,7 +96,7 @@ func (t table) Keeps() (kept []chip) {
 }
 
 func (p page) table(name, empty string, heads ...string) table {
-	t := table{Name: name, Form: "list-" + name, Class: "short", Heads: heads, Empty: empty, query: url.Values{}}
+	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
 	for _, name := range []string{"show", "actions", "stopped", "running", "page", "above"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
@@ -119,53 +106,32 @@ func (p page) table(name, empty string, heads ...string) table {
 }
 
 func (p page) row(key, name string) row {
-	return row{Key: key, Value: key, Open: p.query.Get("open") == key, Cells: []cell{{Turn: name}}}
+	return row{Key: key, Value: key, Open: p.query.Get("open") == key, Cells: []cell{{Class: "says", Turn: name}}}
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
 
+func (t *table) lists(heads []string) { t.Class, t.Heads = "placed", heads }
+
 func (p page) LetIn() table {
-	t := p.table("above", "No story was let in above the limit.", "Story", "ID", "Step", "Why", "Since")
+	t := p.table("above", "No story was let in above the limit.")
 	var shown []engine.Above
 	shown, t.part = cut(p.Status.Next.Above, some, p.query, t.Name)
 	t.part.query = t.query
+	var all []placed
 	for _, a := range shown {
-		why, _ := shorten(a.Reason, glimpse)
-		t.Rows = append(t.Rows, p.about(t.Name, a.ID, a.Title, a.Step, a.At, cell{Text: why}, field{Label: "Why", Text: a.Reason}))
+		all = append(all, p.kept.placed[a.ID])
 	}
-	return t
-}
-
-func (p page) about(list, id, title, step string, since time.Time, says cell, whole field) row {
-	r := p.row(list+"-"+id, cmp.Or(title, id))
-	r.Cells = append(r.Cells, cell{Class: "id", Href: p.Story(id), Text: id}, badge("", step), says, p.age(since))
-	if r.Open {
-		r.Fields = []field{whole, {Label: "Workflow", Text: p.state.Items[id].Workflow}, {Label: "Since", At: since}}
-	}
-	return r
+	return p.entries(t, above, all)
 }
 
 func (p page) Held(lines []line) table {
-	t := p.table("queues", "No queue holds anything.", "Queue", "What", "Carries")
+	var all []placed
 	for _, l := range lines {
-		r := p.row(queueKey(l.Queue), l.Queue)
-		what, _ := shorten(l.What, glimpse)
-		r.Cells = append(r.Cells, cell{Text: what}, cell{Text: fmt.Sprint(len(l.Carries)), Href: p.Base + atQueue + url.PathEscape(l.Queue)})
-		if r.Open {
-			held := field{Label: "Carries"}
-			var shown []engine.Carried
-			shown, held.part = cut(l.Carries, some, p.query, "carried")
-			held.part.query = maps.Clone(t.query)
-			held.part.query.Set("open", r.Key)
-			held.at = "#" + url.PathEscape(r.Key)
-			for _, c := range shown {
-				held.List = append(held.List, point{Href: p.Story(c.Item), Text: p.Title(c.Item)})
-			}
-			r.Fields = []field{{Label: "What", Text: l.What}, held}
-		}
-		t.Rows = append(t.Rows, r)
+		e, _ := p.entry(queueKey(l.Queue))
+		all = append(all, e)
 	}
-	return t
+	return p.entries(p.table("queues", "No queue holds anything."), "", all)
 }
 
 type machine struct {
@@ -225,50 +191,59 @@ func agents(hosts []cloud.Host, now time.Time) (all []agent) {
 	return all
 }
 
+func (m machine) state() cell {
+	switch {
+	case m.Gone:
+		return badge(toneBad, "gone")
+	case len(m.Runs) != 0:
+		return badge(toneGood, "works")
+	case m.Remote != nil && !m.Remote.Ending.IsZero():
+		return badge(toneSome, "being stopped")
+	case m.ID == 0:
+		return badge(toneSome, "coming")
+	case m.Cannot() != "":
+		return badge(toneBad, "cannot work")
+	}
+	return badge(toneOff, "idle")
+}
+
+func (m machine) places() cell {
+	c := cell{Class: "places", Text: none}
+	if m.Load() == nil {
+		return c
+	}
+	places := m.Places()
+	c.Text = fmt.Sprintf("%d / %d", len(m.Runs), places)
+	c.Lights = load{Items: min(len(m.Runs), places), Full: places, State: "normal"}.Meter()
+	for i, l := range c.Lights {
+		if l.Level == "dim" {
+			c.Lights[i] = lit{"free", strings.ReplaceAll(l.Blocks, light, free)}
+		}
+	}
+	return c
+}
+
 func (p page) Machines() table {
-	t := p.table("machines", "No machine has been seen yet.", "Machine", "Role", "Now", "Places", "Last seen")
-	prime, _ := cloud.PrimeOf(p.Hosts)
+	t := p.table("machines", "No machine has been seen yet.", "Machine", "Version", "Role", "Places", "Last seen")
+	t.Class = "seen"
 	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(h.key(), h.Called)
-		var notes []string
-		if h.Short != h.Called {
-			notes = append(notes, h.Short)
+		version, role := none, badge("", "worker")
+		if runs := h.Host.Runs(); runs != nil {
+			version = strings.TrimPrefix(runs.Version, "v")
 		}
-		if runs, of := h.Host.Runs(), prime.Runs(); runs != nil && of != nil && runs.Version != of.Version {
-			notes = append(notes, strings.TrimPrefix(runs.Version, "v"))
-		}
-		if on := h.Remote; on != nil {
-			about := fmt.Sprintf("remote %s %s, runs for %s", on.Name, on.ID, on.Ran(p.now))
-			if h.ID == 0 {
-				about = fmt.Sprintf("remote %s, runs for %s", on.Name, on.Ran(p.now))
-			}
-			notes = append(notes, about)
-		}
-		r.Cells[0].Note = strings.Join(notes, ", ")
-		role, now, places := badge("", "worker"), badge(toneOff, "idle"), none
 		if h.Prime {
 			role = badge(toneGood, "prime")
 		}
-		switch {
-		case h.Gone:
-			now = badge(toneBad, "gone")
-		case len(h.Runs) != 0:
-			now = badge(toneGood, "works")
-		case h.Remote != nil && !h.Remote.Ending.IsZero():
-			now = badge(toneSome, "being stopped")
-		case h.ID == 0:
-			now = badge(toneSome, "coming")
-		case h.Cannot() != "":
-			now = badge(toneBad, "cannot work")
-		}
-		if n := h.Places(); n != 0 {
-			places = fmt.Sprint(n)
-		}
+		role.Class = "role"
 		last := p.age(h.Seen)
 		last.Seen = h.ID
-		r.Cells = append(r.Cells, role, now, cell{Text: fmt.Sprintf("%d / %s", len(h.Runs), places)}, last)
+		r.Cells = append(r.Cells, cell{Class: "version", Text: version}, role, h.places(), last)
 		if r.Open {
 			r.Fields = p.machine(h)
+			if h.ID != 0 {
+				r.Leads = point{Href: p.search(ofMachine, h.Called), Text: "Its stories"}
+			}
 		}
 		t.Rows = append(t.Rows, r)
 	}
@@ -284,8 +259,12 @@ func (p page) remote(r *engine.RemoteRun) []field {
 }
 
 func (p page) machine(h machine) []field {
+	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
 	if h.ID == 0 {
-		return p.remote(h.Remote)
+		return append(fields, p.remote(h.Remote)...)
+	}
+	if h.Short != h.Called {
+		fields = append(fields, field{Label: "Short name", Text: h.Short})
 	}
 	runs := h.Program
 	var works []point
@@ -309,7 +288,7 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields := append(p.remote(h.Remote), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}...)
+	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: load}, {Label: "Works on", List: works}}...)
 	var less []point
 	for _, why := range append([]string{runs.Unread}, h.TakesLess()...) {
 		if why != "" {
@@ -326,18 +305,25 @@ func (p page) machine(h machine) []field {
 }
 
 func (p page) Agents() table {
-	t := p.table("agents", "No agent is known yet.", "Agent", "Program", "Model", "Fallback", "State")
+	t := p.table("agents", "No agent is known yet.", "Agent", "State", "Machines", "Program", "Model")
+	t.Class = "crew"
 	for _, a := range agents(p.Hosts, p.now) {
 		r := p.row("agent-"+a.Name, a.Name)
-		found, serving := map[string]int{}, 0
+		if r.Open {
+			r.Fields = []field{{Label: "Effort", Text: cmp.Or(a.Effort, none)}, {Label: "Fallback", Text: cmp.Or(a.Fallback, none)}}
+			r.Leads = point{Href: p.search(ofAssignee, a.Name), Text: "Its stories"}
+		}
+		found, serving, on := map[string]int{}, 0, cell{Class: "on"}
 		for i, h := range p.Hosts {
-			on := a.On[i]
 			if h.Serves && !h.Gone && h.Cannot() == "" {
 				serving++
-				found[on.State]++
+				found[a.On[i].State]++
+			}
+			if !h.Gone && slices.ContainsFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name }) {
+				on.Names = append(on.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, h.ID), cloud.Shorts(p.Hosts)[h.ID])})
 			}
 			if r.Open {
-				r.Fields = append(r.Fields, p.agent(h, on))
+				r.Fields = append(r.Fields, p.agent(h, a.On[i]))
 			}
 		}
 		all := badge(toneOff, "not checked yet")
@@ -351,11 +337,11 @@ func (p page) Agents() table {
 		case found[cloud.Failing] != 0:
 			all = badge(toneBad, "fails")
 		}
-		model := cell{Text: a.Model}
-		if a.Effort != "" {
-			model.Note = "effort " + a.Effort
+		all.Class = "state"
+		if len(on.Names) == 0 {
+			on.Text = none
 		}
-		r.Cells = append(r.Cells, cell{Text: a.Program}, model, cell{Text: cmp.Or(a.Fallback, none)}, all)
+		r.Cells = append(r.Cells, all, on, cell{Text: a.Program}, cell{Text: a.Model})
 		t.Rows = append(t.Rows, r)
 	}
 	return t

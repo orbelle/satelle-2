@@ -261,6 +261,7 @@ type Filter struct {
 	Assignee   string
 	Repository string
 	Tags       []string
+	Machine    string
 	Ended      bool
 }
 
@@ -513,7 +514,7 @@ func (k *kept) rowOf(it *engine.Item) RowAnswer {
 	a := RowAnswer{Story: it.ID, Ended: it.Ended, Moved: it.Entered.UTC(), Carries: len(it.Carries), TagsTotal: len(it.Tags)}
 	a.Title = a.More.cut(it.Title, sizeTitle, "title")
 	for i, into := range []*string{&a.Step, &a.Category, &a.Workflow, &a.Assignee, &a.Repository} {
-		*into = a.More.cut(strings.Join(facets[i].of(it), "\n"), sizeName, facets[i].name())
+		*into = a.More.cut(strings.Join(facets[i].of(it, k.hosts), "\n"), sizeName, facets[i].name())
 	}
 	for _, tag := range it.Tags[:min(tagsShown, len(it.Tags))] {
 		a.Tags = append(a.Tags, a.More.part(tag, sizeName, "tags"))
@@ -528,7 +529,7 @@ func (k *kept) rowOf(it *engine.Item) RowAnswer {
 func (f Filter) query() (url.Values, error) {
 	q := url.Values{}
 	picked := 0
-	for i, values := range [][]string{{f.Step}, {f.Category}, {f.Workflow}, {f.Assignee}, {f.Repository}, f.Tags} {
+	for i, values := range [][]string{{f.Step}, {f.Category}, {f.Workflow}, {f.Assignee}, {f.Repository}, f.Tags, {f.Machine}} {
 		for _, value := range values {
 			if len(value) > longest {
 				return nil, refuse("A filter may hold %d bytes at most.", longest)
@@ -555,7 +556,7 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 	q.Set("page", outer(asked, size, rows))
 	_, content, _ := stories(k, asking(ctx, "", q))
 	l := content.(*list)
-	return l, inside(l.rows(), l.part, rows, size, asked, func(r row) RowAnswer { return k.rowOf(k.state.Items[r.Value]) })
+	return l, inside(l.items(), l.part, rows, size, asked, k.rowOf)
 }
 
 func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int) (Answer, error) {
@@ -871,7 +872,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	}
 	for _, f := range facets {
 		if of == f.name() {
-			return page, strings.Join(f.of(it), "\n"), nil
+			return page, strings.Join(f.of(it, k.hosts), "\n"), nil
 		}
 	}
 	switch kind + " " {

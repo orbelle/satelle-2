@@ -52,13 +52,13 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.shows(needs, "Nothing needs a person.")
 	w.toPatron("sto_1")
 
-	const heads = " Story or queue ID Step What Machine Since "
-	w.shows(needs, "Actions 1"+heads+"Ode sto_1 inking gate patron asks patron")
-	w.shows(stopped, "Stopped 2"+heads+"Elegy sto_2 limbo set aside from inking: the ink ran dry", "monday Queue queue monday holds 1 and waits to be started by orchestrator")
-	w.shows(hold, "On hold 1"+heads+"Haiku sto_3 idea on hold until it is taken off: no paper")
+	const heads = " ID Step Who Title Category Age "
+	w.shows(needs, "Actions 1"+heads+"sto_1 inking Ode gate patron asks patron")
+	w.shows(stopped, "Stopped 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
 	w.shows("/f/", "Scriptorium needs you: 1")
-	w.same("AC2: ann", w.offers(needs, "ann"), "Reason Yes No")
-	w.same("AC2: ann", w.offers(stopped, "ann"), "Reason Move to inking", "Reason Move to binned")
+	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No")
+	w.same("AC2: ann", w.offersOpened(stopped, "ann"), "Reason Move to inking", "Reason Move to binned", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
@@ -68,7 +68,7 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	}
 
 	w.post(w.form(stopped, "Move to inking"), "reason", "there is ink")
-	w.shows(stopped, "ann asked: move to inking waits")
+	w.shows(stopped+"?open=sto_2", "ann asked: move to inking waits")
 }
 
 func TestAC2AnAIClientReadsThreeLists(t *testing.T) {

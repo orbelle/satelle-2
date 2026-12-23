@@ -275,9 +275,27 @@ these that holds:
 Now shows Actions, Stopped and Running. A view with nothing in it is left out,
 except Now and Running. Machines starts with the applied commit, the limit of
 stories and the load of the groups. The search looks through all views, and each
-category and tag under them opens it. A story is raised by an agent session, at
-the command line or by an AI client, and not on a page. It is changed on its own
-page.
+category and tag under them opens it.
+
+Each entry is one line, and two on a narrow screen: a dot in the colour of its
+view, the ID, the step, who works on it at which machine, the title with why it
+waits or what runs, the category and the age. A click opens the entry in place.
+The opened part holds:
+
+- the steps of the workflow, with those that are done and the present one marked
+- the reason, with More when the page of the story holds more of it
+- what it waits for next, with each item that a tag of `depends` still names
+- the repository, the tags, and how many items it holds back
+- the stories that a task or a queue carries
+- a link to the story, and the forms for a move, an answer or the start of a queue
+
+A machine shows a light for each of its places, up to 15, and an agent the
+machines that have it. A click on a machine, an agent, a category or a tag opens
+the search with it: `stories?machine=NAME` finds what a machine works on, as the
+filter `machine` of the tool `stories` does for an AI client.
+
+A story is raised by an agent session, at the command line or by an AI client,
+and not on a page. It is changed on its own page.
 
 ## Finish what holds the most back
 

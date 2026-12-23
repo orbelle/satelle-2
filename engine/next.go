@@ -77,8 +77,7 @@ func (d decider) waiters() map[string][]string {
 	for _, id := range d.state.Order {
 		v := d.view(d.state.Items[id])
 		tag := v.set.Depends.Tag
-		if v.it.Ended || tag == "" ||
-			!v.held() && !(v.it.Step == v.flow.Place() && v.it.Began.IsZero()) && !(v.step.Park && v.it.Prior == v.flow.Place()) {
+		if tag == "" || !v.toBegin() {
 			continue
 		}
 		for _, t := range v.it.Tags {
@@ -89,6 +88,32 @@ func (d decider) waiters() map[string][]string {
 	}
 	d.known.waiters = of
 	return of
+}
+
+func (v view) toBegin() bool {
+	return !v.it.Ended && (v.held() || v.it.Step == v.flow.Place() && v.it.Began.IsZero() || v.step.Park && v.it.Prior == v.flow.Place())
+}
+
+func Ahead(applied Applied, state State, now time.Time, id string) (awaits string, on []string) {
+	it := state.Items[id]
+	if it == nil || it.Ended {
+		return "", nil
+	}
+	v := deciding(applied, state, now).view(it)
+	if awaits, _ = v.awaits(); it.Task != "" {
+		awaits = fmt.Sprintf("waits for %s, which carries it", it.Task)
+	}
+	d := v.set.Depends
+	if d.Tag == "" || !v.toBegin() {
+		return awaits, nil
+	}
+	for _, tag := range it.Tags {
+		other, ok := strings.CutPrefix(tag, d.Tag+":")
+		if ok && !v.met(other) && !slices.Contains(on, other) {
+			on = append(on, other)
+		}
+	}
+	return awaits, on
 }
 
 func (d decider) holds(it *Item) int {

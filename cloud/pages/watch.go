@@ -94,6 +94,9 @@ func mark(seen Seen, all bool, now time.Time) string {
 		for _, a := range h.Agents {
 			said = append(said, a.Until.After(now))
 		}
+		if h.Prime {
+			said = append(said, h.Waits())
+		}
 		if all {
 			said = append(said, h.TakesLess())
 			if l := h.Load(); l != nil {

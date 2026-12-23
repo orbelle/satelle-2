@@ -49,12 +49,12 @@ func TestAC3ThePageOfTheMachinesShowsThatThereIsNoRoom(t *testing.T) {
 	w.finish(w.start("sto_4"), engine.Failed, "three are enough", machine)
 	w.shows(at, "idea is full, says gate wall: three are enough 1 waiting for room, the first in line first: sto_4",
 		"ready to start: 1, waiting for another story: 2, let in above the limit: 1",
-		"Let in above the limit 1 Story ID Step Why Since Haiku sto_3 idea it is short")
+		"Let in above the limit 1 ID Step Who Title Category Age sto_3 idea Haiku waits for sto_2, which is at idea")
 	o, _ := told[pages.OverviewAnswer](w)(w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	if o.Ready != 1 || o.Dependent != 2 || o.Full == nil || o.Full.Reason != "three are enough" || o.Full.Waits != 1 || o.Next.Total != 2 || o.Next.Items[0].Story != "sto_1" || o.Next.Items[0].Holds != 2 || o.Above.Items[0].Reason != "it is short" {
 		t.Errorf("AC3: %+v", o)
 	}
-	w.has("AC3: an open row of what was let in", w.opened("above-sto_3"), "Why it is short", "Workflow essay", "Since 20")
+	w.has("AC3: an open row of what was let in", w.opened("above-sto_3"), "Let in it is short, 20")
 }
 
 func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {

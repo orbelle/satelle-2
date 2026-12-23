@@ -4,27 +4,26 @@ import (
 	"cmp"
 	"fmt"
 	"hash/fnv"
-	"html/template"
 	"maps"
 	"net/http"
 	"net/url"
 	"slices"
 	"strings"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
 	longest  = 200
 	most     = 10
-	crowded  = 600
-	perChip  = 40
 	why      = 160
 	clipped  = 100
-	passage  = 2000
 	hues     = 9
 	firstHue = 170
 	hueStep  = 10
+
+	finds = "finds"
 
 	viewAll     = ""
 	viewStories = "stories"
@@ -34,18 +33,27 @@ const (
 
 type facet struct {
 	label string
-	of    func(*engine.Item) []string
+	of    func(*engine.Item, []cloud.Host) []string
 	dress func(*chip)
 }
 
-var facets = []facet{
-	{"Step", func(it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Key = "status" }},
-	{"Category", func(it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }},
-	{"Workflow", func(it *engine.Item) []string { return []string{it.Workflow} }, hue},
-	{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }},
-	{"Repository", func(it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}},
-	{"Tag", func(it *engine.Item) []string { return it.Tags }, split},
-}
+var (
+	ofStep     = facet{"Step", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Step} }, func(c *chip) { c.Key = "status" }}
+	ofCategory = facet{"Category", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
+	ofAssignee = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
+	ofTag      = facet{"Tag", func(it *engine.Item, _ []cloud.Host) []string { return it.Tags }, split}
+	ofMachine  = facet{"Machine", workers, func(*chip) {}}
+
+	facets = []facet{
+		ofStep,
+		ofCategory,
+		{"Workflow", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Workflow} }, hue},
+		ofAssignee,
+		{"Repository", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Repository} }, func(*chip) {}},
+		ofTag,
+		ofMachine,
+	}
+)
 
 type chip struct {
 	Name  string
@@ -53,6 +61,10 @@ type chip struct {
 	Key   string
 	Text  string
 	Class string
+	Look  string
+	Href  string
+	Form  string
+	Whole string
 }
 
 func hue(c *chip) {
@@ -67,7 +79,7 @@ func split(c *chip) {
 	}
 }
 
-func assignees(it *engine.Item) []string {
+func assignees(it *engine.Item, _ []cloud.Host) []string {
 	var who []string
 	for _, a := range it.Open {
 		who = append(who, cmp.Or(a.Agent, a.Person))
@@ -84,10 +96,26 @@ func (f facet) chip(value string) chip {
 	return c
 }
 
-func chips(it *engine.Item) []chip {
+func (k *kept) search(f facet, value string) string {
+	return k.to(atStories + "?" + url.Values{f.name(): {value}}.Encode())
+}
+
+func (p page) label(f facet, value string) chip {
+	c := f.chip(value)
+	if l, ok := p.Content.(*list); ok && l.Show != viewQueues {
+		c.Form = finds
+	} else {
+		c.Href = p.search(f, value)
+	}
+	return c
+}
+
+func (p page) search(f facet, value string) string { return p.kept.search(f, value) }
+
+func chips(it *engine.Item, hosts []cloud.Host) []chip {
 	var out []chip
 	for _, f := range facets {
-		for _, value := range f.of(it) {
+		for _, value := range f.of(it, hosts) {
 			if value != "" {
 				out = append(out, f.chip(value))
 			}
@@ -110,16 +138,6 @@ type reached struct {
 	Signs []sign
 }
 
-type detail struct {
-	ID      string
-	Now     []line
-	Chips   []chip
-	Text    string
-	Cut     bool
-	Carries []engine.Carried
-	More    int
-}
-
 type tab struct {
 	Label  string
 	Href   string
@@ -136,7 +154,7 @@ type found struct {
 	Label string
 	Href  string
 	Count int
-	Table table
+	holds []placed
 }
 
 type list struct {
@@ -155,7 +173,10 @@ type list struct {
 	Queues  []line
 	part
 	query url.Values
+	names []string
 }
+
+func (l *list) about() []string { return l.names }
 
 func within(s string, size int) string {
 	if len(s) > size {
@@ -218,11 +239,11 @@ func (l *list) changed(change func(url.Values)) string {
 	return "?" + q.Encode()
 }
 
-func (l *list) fits(it *engine.Item) bool {
+func (l *list) fits(it *engine.Item, hosts []cloud.Host) bool {
 	if l.Words == "" && len(l.Picked) == 0 {
 		return true
 	}
-	all := chips(it)
+	all := chips(it, hosts)
 	for _, p := range l.Picked {
 		if !slices.Contains(all, p.chip) {
 			return false
@@ -238,7 +259,7 @@ func (l *list) fits(it *engine.Item) bool {
 
 func stories(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{}
+	l := &list{names: k.opens(r)}
 	l.read(q)
 	queues := k.queues()
 	tabs := map[string]*tab{
@@ -268,29 +289,23 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	}
 	var all []hit
 	var groups []found
-	add := func(g found, items []*engine.Item) {
-		for _, it := range items {
-			if (l.Show == viewAll || l.Show == kindOf(it)) && l.fits(it) {
-				all = append(all, hit{it, len(groups)})
+	add := func(g found, entries []placed) {
+		for _, e := range entries {
+			if e.it != nil && (l.Show == viewAll || l.Show == kindOf(e.it)) && l.fits(e.it, k.hosts) {
+				all = append(all, hit{e, len(groups)})
 				g.Count++
 			}
 		}
 		groups = append(groups, g)
 	}
 	for _, f := range k.views {
-		var items []*engine.Item
-		for _, e := range f.entries {
-			if e.it != nil {
-				items = append(items, e.it)
-			}
-		}
-		add(found{Label: f.Label, Href: k.to(f.at)}, items)
+		add(found{Label: f.Label, Href: k.to(f.at)}, f.entries)
 	}
 	open := len(all)
-	var ended []*engine.Item
+	var ended []placed
 	for _, id := range slices.Backward(k.state.Order) {
 		if it := k.state.Items[id]; it.Ended {
-			ended = append(ended, it)
+			ended = append(ended, placed{it: it, view: "Ended"})
 		}
 	}
 	add(found{Label: "Ended"}, ended)
@@ -298,26 +313,23 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 		all = all[:open]
 	}
 	at.Set("page", q.Get("page"))
-	opened := q.Get("open")
-	if i := slices.IndexFunc(all, func(h hit) bool { return h.it.ID == cmp.Or(opened, q.Get("shut")) }); i >= 0 {
+	if i := slices.IndexFunc(all, func(h hit) bool { return h.key() == cmp.Or(q.Get("open"), q.Get("shut")) }); i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
 	all, l.part = cut(all, rows, at, "page")
 	last := -1
 	for _, h := range all {
 		if h.group != last {
-			g := groups[h.group]
-			g.Table = table{Name: g.Label, Class: "stories", Heads: []string{"ID", "Title", "Status", "Progress", "Updated"}}
-			l.Groups, last = append(l.Groups, g), h.group
+			l.Groups, last = append(l.Groups, groups[h.group]), h.group
 		}
-		t := &l.Groups[len(l.Groups)-1].Table
-		t.Rows = append(t.Rows, k.row(h.it, h.it.ID == opened))
+		g := &l.Groups[len(l.Groups)-1]
+		g.holds = append(g.holds, h.placed)
 	}
 	return "Stories", l, true
 }
 
 type hit struct {
-	it    *engine.Item
+	placed
 	group int
 }
 
@@ -328,20 +340,27 @@ func kindOf(it *engine.Item) string {
 	return viewStories
 }
 
-func (l *list) rows() (all []row) {
+func (l *list) items() (all []*engine.Item) {
 	for _, g := range l.Groups {
-		all = append(all, g.Table.Rows...)
+		for _, e := range g.holds {
+			all = append(all, e.it)
+		}
 	}
 	return all
 }
 
-func (l *list) shorten() {
-	l.Short = true
-	for _, g := range l.Groups {
-		for i, r := range g.Table.Rows {
-			g.Table.Rows[i] = row{Cells: r.short}
-		}
+func (p page) Found(g found) table {
+	l := p.Content.(*list)
+	t := table{Name: g.Label, Form: finds, query: l.query}
+	if !l.Short {
+		return p.entries(t, "", g.holds)
 	}
+	t.lists(entryHeads)
+	for _, e := range g.holds {
+		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
+		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", Text: e.it.ID}, {Class: "stage", Text: e.it.Step}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
+	}
+	return t
 }
 
 func (k *kept) queues() []line {
@@ -361,38 +380,6 @@ func (k *kept) queues() []line {
 	return out
 }
 
-func (k *kept) row(it *engine.Item, open bool) row {
-	all := chips(it)
-	step := all[0]
-	step.Class = k.stands(it)
-	all = all[1:]
-	title := cell{Turn: cmp.Or(it.Title, it.ID), Note: k.mark(it)}
-	size := 0
-	for i, c := range all {
-		if size += perChip + len(template.HTMLEscapeString(c.Value)); size > crowded {
-			title.More = len(all) - i
-			break
-		}
-		title.Chips = append(title.Chips, c)
-	}
-	progress := cell{Boxes: k.progress(it)}
-	for _, l := range k.now[it.ID] {
-		text, _ := shorten(strings.TrimSuffix(l.Says()+": "+l.Why, ": "), why)
-		progress.Now = append(progress.Now, line{What: text, Worker: l.Worker})
-	}
-	moved := cell{Class: "updated", Ago: it.Entered}
-	out := row{Key: "s-" + it.ID, Value: it.ID, Open: open, Cells: []cell{{Class: "id", Copy: it.ID}, title, {Badge: &step}, progress, moved}}
-	short, _ := shorten(title.Turn, clipped)
-	out.short = []cell{{Class: "id", Text: it.ID}, {Class: "brief", Href: page{Base: Address(k.id)}.Story(it.ID), Text: short, Note: title.Note}, {Text: step.Text}, {}, moved}
-	if open {
-		d := &detail{ID: it.ID, Now: k.now[it.ID], Chips: all, Carries: it.Carries[:min(some, len(it.Carries))]}
-		d.Text, d.Cut = shorten(it.Text, passage)
-		d.More = len(it.Carries) - len(d.Carries)
-		out.Story = d
-	}
-	return out
-}
-
 func (k *kept) stands(it *engine.Item) string {
 	flow := k.workflow(it)
 	switch {
@@ -406,11 +393,15 @@ func (k *kept) stands(it *engine.Item) string {
 	return "st-active"
 }
 
-func workers(it *engine.Item) []string {
+func busy(it *engine.Item) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a engine.Attempt) bool { return a.Worker != "" })
+}
+
+func workers(it *engine.Item, hosts []cloud.Host) []string {
 	var out []string
 	for _, a := range it.Open {
 		if a.Worker != "" {
-			out = append(out, a.Worker)
+			out = append(out, cloud.Called(a.Worker, hosts))
 		}
 	}
 	slices.Sort(out)
@@ -418,29 +409,44 @@ func workers(it *engine.Item) []string {
 }
 
 func (k *kept) progress(it *engine.Item) []reached {
-	trail := slices.Clone(k.trails[it.ID])
 	flow := k.workflow(it)
 	chain := steps(flow, flow.Start)
-	place := func(b *box) int {
-		if i := slices.Index(chain, b.Step); i >= 0 {
-			return i
-		}
-		return len(chain)
+	at := slices.Index(chain, it.Step)
+	if at < 0 {
+		at = slices.Index(chain, it.Prior)
 	}
-	slices.SortStableFunc(trail, func(a, b *box) int { return place(a) - place(b) })
+	if it.Ended || at < 0 {
+		at = len(chain)
+	}
+	trail := k.trails[it.ID]
 	var out []reached
-	for _, b := range trail {
-		s := reached{Step: b.Step, Here: b.Step == it.Step && !it.Ended}
+	add := func(b *box, class string) {
+		s := reached{Step: b.Step, Class: class, Here: b.Step == it.Step && !it.Ended}
 		gates := b.gates
 		if s.Here {
 			gates = k.book.Standing(it.ID)
 			s.Class = "here"
-			if len(workers(it)) != 0 {
+			if busy(it) {
 				s.Class = "here busy"
 			}
 		}
 		s.Signs = b.signs(it, gates, s.Here)
 		out = append(out, s)
+	}
+	for i, step := range chain {
+		switch j := slices.IndexFunc(trail, func(b *box) bool { return b.Step == step }); {
+		case j >= 0 && i < at && !trail[j].Skipped:
+			add(trail[j], "past")
+		case j >= 0:
+			add(trail[j], "ahead")
+		case !it.Ended:
+			add(&box{Step: step}, "ahead")
+		}
+	}
+	for _, b := range trail {
+		if !slices.Contains(chain, b.Step) {
+			add(b, "")
+		}
 	}
 	return out
 }
