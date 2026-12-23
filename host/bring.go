@@ -82,12 +82,182 @@ func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 	if err != nil {
 		return err
 	}
-	return f.align(ctx, p, a.Revision, &a)
+	return f.align(ctx, p, a.Revision, true, false)
 }
 
 func (p place) at() string { return "refs/satelle/at/" + p.id }
 
 func (p place) left(commit string) string { return "refs/satelle/left/" + p.id + "/" + commit }
+
+func (p place) remoteTip() string { return "refs/satelle/tip/" + p.id }
+
+func (p place) onto(ctx context.Context) string {
+	if p.ref(ctx, p.remoteTip()) != "" {
+		return p.remoteTip()
+	}
+	return "refs/heads/" + p.repository.Branch
+}
+
+func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, error) {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return a, ctx.Err()
+	}
+	remote, alone := p.repository.remote(ctx)
+	if ctx.Err() != nil {
+		return a, ctx.Err()
+	}
+	if alone == nil {
+		if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
+			return a, fmt.Errorf("the work of %s goes on from %s, which this machine does not hold: %w", p.id, a.Revision.ID, err)
+		}
+	}
+	if p, err = f.made(ctx, a.Item); err != nil {
+		return a, ctx.Err()
+	}
+	fresh := "refs/satelle/new/" + p.id
+	if alone == nil {
+		err = p.repository.latest(ctx, remote, fresh)
+	}
+	defer f.steady(p.id)()
+	if alone != nil {
+		return a, p.drop(ctx, p.remoteTip())
+	}
+	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
+		return a, err
+	}
+	if err != nil {
+		return a, fmt.Errorf("the newest commit of branch %s of repository %s is not known, and its remote %s is asked again: %w", p.repository.Branch, p.name, remote, err)
+	}
+	tip := p.commit(ctx, fresh)
+	if tip == "" {
+		return a, cmp.Or(ctx.Err(), fmt.Errorf("branch %s of remote %s of repository %s is at no commit", p.repository.Branch, remote, p.name))
+	}
+	set := fmt.Sprintf("update %s %s\ndelete %s\n", p.remoteTip(), tip, fresh)
+	moves := p.commit(ctx, "HEAD") == p.ref(ctx, p.base()) && p.ref(ctx, p.start(a.Visit)) == ""
+	if moves {
+		fixed, err := f.fixed(p.id)
+		if err != nil {
+			return a, err
+		}
+		moves = !fixed
+	}
+	if err := ctx.Err(); err != nil {
+		return a, err
+	}
+	if !moves {
+		_, err := p.feed(ctx, set, "update-ref", "--stdin")
+		return a, err
+	}
+	if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
+		return a, err
+	}
+	set += fmt.Sprintf("update %s %s\nupdate refs/heads/%s %s\nupdate %s %s\n", p.base(), tip, p.branch(), tip, p.at(), a.Revision.ID)
+	if _, err := p.feed(ctx, set, "update-ref", "--stdin"); err != nil {
+		return a, err
+	}
+	f.at.Delete(p.id)
+	f.seen.Delete(p.id)
+	a.Revision = engine.Revision{ID: tip, Base: tip}
+	return a, p.restore(ctx)
+}
+
+func (f *Factory) steady(id string) (free func()) {
+	found, _ := f.turns.LoadOrStore(id, &turn{})
+	t := found.(*turn)
+	t.refs.Lock()
+	return t.refs.Unlock
+}
+
+func (r Repository) latest(ctx context.Context, remote, to string) error {
+	asked, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
+	_, err := r.tree().git(asked, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
+		"+refs/heads/"+r.Branch+":"+to)
+	if err != nil && ctx.Err() == nil && asked.Err() != nil {
+		return fmt.Errorf("there was no answer within %s", trying)
+	}
+	return err
+}
+
+func (f *Factory) fixed(id string) (bool, error) {
+	events, err := f.Log(id)
+	if err != nil {
+		return false, err
+	}
+	var flow engine.Workflow
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		if it := state.Items[id]; it != nil && applied.Sets[it.Version] != nil {
+			flow = applied.Sets[it.Version].Workflows[it.Workflow]
+		}
+	})
+	var rests []string
+	var first, passed string
+	early := func(step string) bool {
+		return first != "" && (step == first || step == flow.Place() || flow.Before(step))
+	}
+	kinds := map[int]engine.Kind{}
+	for _, e := range events {
+		var said struct {
+			Kind                                   engine.Kind
+			Verdict                                engine.Verdict
+			Attempt                                int
+			Gate, Workflow, Queue, Step, To, Cause string
+		}
+		switch e.Operation {
+		case engine.OpCreated, engine.OpTried, engine.OpReworded, engine.OpStarted, engine.OpFinished, engine.OpMoved, engine.OpAdopted:
+			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+				return false, err
+			}
+		}
+		if said.Gate != "" {
+			continue
+		}
+		switch e.Operation {
+		case engine.OpCreated, engine.OpTried:
+			if said.Queue == "" {
+				first = e.Station
+			}
+		case engine.OpReworded:
+			if said.Workflow != "" {
+				rests, passed, first = nil, "", e.Station
+			}
+		case engine.OpStarted:
+			kinds[said.Attempt], passed = said.Kind, ""
+		case engine.OpFinished:
+			passed = ""
+			if said.Verdict == engine.Passed && kinds[said.Attempt] != engine.KindPerson && !early(e.Station) {
+				passed = e.Station
+			}
+		case engine.OpMoved, engine.OpAdopted:
+			if said.Cause == engine.CausePass && passed != "" && passed == said.Step {
+				rests = append(rests, passed)
+			}
+			if i := slices.Index(rests, said.To); i >= 0 {
+				rests = rests[:i]
+			}
+			if early(said.To) {
+				rests = nil
+			}
+			passed = ""
+		}
+	}
+	return len(rests) != 0, nil
+}
+
+func (f *Factory) caughtUp(ctx context.Context, a engine.Action) error {
+	p, err := f.place(ctx, a.Item)
+	if err != nil || !p.hasCommits() {
+		return err
+	}
+	defer f.steady(p.id)()
+	head := p.commit(ctx, "HEAD")
+	if head == "" || head == a.Revision.ID || head != p.ref(ctx, p.remoteTip()) {
+		return nil
+	}
+	defer f.seen.Delete(p.id)
+	return p.rebase(ctx, head)
+}
 
 func (p place) known() string { return p.dir + ".known" }
 
@@ -108,9 +278,15 @@ func (f *Factory) settled(id string) (n int) {
 	return n
 }
 
-func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given *engine.Action) error {
+func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given, held bool) error {
 	if !p.hasCommits() || to.ID == "" {
 		return nil
+	}
+	found, _ := f.turns.LoadOrStore(p.id, &turn{})
+	t := found.(*turn)
+	if given {
+		t.refs.Lock()
+		defer t.refs.Unlock()
 	}
 	now := aligned{to.ID, f.settled(p.id)}
 	at := aligned{settled: -1}
@@ -119,35 +295,38 @@ func (f *Factory) align(ctx context.Context, p place, to engine.Revision, given 
 	} else {
 		at.revision = p.ref(ctx, p.at())
 	}
-	found, _ := f.turns.LoadOrStore(p.id, &turn{})
-	t := found.(*turn)
 	head := p.commit(ctx, "HEAD")
 	if head == to.ID {
 		if at != now {
-			free := t.work.TryLock()
-			if free {
+			free := held || t.work.TryLock()
+			if free && !held {
 				defer t.work.Unlock()
 			}
 			if err := f.mark(ctx, p, at, now, free); err != nil {
 				return err
 			}
 		}
-		if given == nil && at.revision == to.ID {
+		if !given && at.revision == to.ID {
 			return nil
 		}
+		f.seen.Delete(p.id)
 		return p.rebase(ctx, to.Base)
 	}
-	if p.within(ctx, to.ID, head) || given == nil && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
+	if p.within(ctx, to.ID, head) || !given && (at.revision == to.ID || at.revision == "" && !f.role.many()) {
 		if elsewhere, err := f.elsewhere(p, at.revision); err != nil || !elsewhere {
 			return err
 		}
 	}
-	if given != nil {
+	if given {
+		t.refs.Unlock()
 		t.work.Lock()
-	} else if !t.work.TryLock() {
+		t.refs.Lock()
+	} else if !held && !t.work.TryLock() {
 		return fmt.Errorf("%s is at %s, and work on another revision is still being stopped here", p.id, to.ID)
 	}
-	defer t.work.Unlock()
+	if !held {
+		defer t.work.Unlock()
+	}
 	f.seen.Delete(p.id)
 	if err := p.unlock(ctx); err != nil {
 		return err
@@ -176,13 +355,17 @@ func (f *Factory) resets(ctx context.Context, p place, to string) error {
 	return nil
 }
 
-func (f *Factory) returns(ctx context.Context, p place, to string) error {
+func (f *Factory) returns(ctx context.Context, p place, to engine.Revision) error {
 	found, _ := f.turns.LoadOrStore(p.id, &turn{})
 	t := found.(*turn)
 	t.work.Lock()
 	defer t.work.Unlock()
+	defer f.steady(p.id)()
 	f.seen.Delete(p.id)
-	return errors.Join(p.unlock(ctx), f.resets(ctx, p, to))
+	if err := errors.Join(p.unlock(ctx), f.resets(ctx, p, to.ID)); err != nil {
+		return err
+	}
+	return p.rebase(ctx, to.Base)
 }
 
 func (f *Factory) mark(ctx context.Context, p place, at, now aligned, free bool) error {

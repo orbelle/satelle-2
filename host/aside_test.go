@@ -103,7 +103,7 @@ func TestAC3AFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	}
 	a.asked.Store(&asked)
 	a.cutOff()
-	git(t, a.child, "remote", "set-url", "origin", fl.bare+".gone")
+	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	a.opens("sto_1")
 	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
 	s.namesAnother(b)
@@ -116,7 +116,7 @@ func TestAC3AFileIsNamedOnlyTogetherWithItsResults(t *testing.T) {
 	if early != 0 || len(b.asidesOf()) != 0 {
 		t.Fatalf("AC3: a file is named %d times before its commit is at the git remote, and the ledger holds %+v", early, b.asidesOf())
 	}
-	git(t, a.child, "remote", "set-url", "origin", fl.bare)
+	git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
 	b.until("its results are taken", func() bool { return b.ended("sto_1") })
 	said := b.asidesOf()
 	mu.Lock()
@@ -277,7 +277,7 @@ func (fl *fleet) endsAside(keeps bool) (a, b *member) {
 	a.sentAll()
 	a.cutOff()
 	if keeps {
-		git(fl.t, a.child, "remote", "set-url", "origin", fl.bare+".gone")
+		git(fl.t, a.child, "remote", "set-url", "--push", "origin", fl.bare+".gone")
 	}
 	a.opens("sto_1")
 	a.until("the prime of before ends it", func() bool { return a.ended("sto_1") })
@@ -301,7 +301,7 @@ func TestAC3AResultThatIsNamedTogetherWithThePrimeIsTakenBeforeAPlaceIsGiven(t *
 			if keeps {
 				time.Sleep(again + 4*every)
 				fl.begins("sto_1", 1)
-				git(t, a.child, "remote", "set-url", "origin", fl.bare)
+				git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
 			}
 			a.until("the result is taken", func() bool { return a.ended("sto_1") })
 			fl.begins("sto_1", 1)

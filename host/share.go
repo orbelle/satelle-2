@@ -335,6 +335,9 @@ func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	} else {
 		r = f.runners[a.Kind].Run(ctx, a)
 	}
+	if r.Lost != "" {
+		return parcel{Lost: r.Lost, Unfit: true}
+	}
 	now, err := f.Revision(ctx, a.Item)
 	if err != nil {
 		return stays(err)
@@ -403,6 +406,12 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	host, away := f.away(who)
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
+		if r.Lost != "" {
+			if ctx.Err() == nil {
+				f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
+			}
+			return r
+		}
 		if ctx.Err() != nil || !f.role.many() {
 			return r
 		}
@@ -468,7 +477,7 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 	}
 	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
 	if a.Revision.ID != "" && p.hasCommits() {
-		if err := f.returns(ctx, p, a.Revision.ID); err != nil {
+		if err := f.returns(ctx, p, a.Revision); err != nil {
 			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
 		}
 	}
@@ -597,6 +606,9 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 	}
 	if !f.role.many() {
 		if !check {
+			if why := f.passedOver(a, f.me()); why != "" {
+				return "", why, nil
+			}
 			why, crowded := f.room(ctx, a)
 			if crowded {
 				full = []string{f.me()}
@@ -728,10 +740,8 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "it has not said that it has " + need, false
 		}
 	}
-	for _, of := range []refusal{{a.Item, a.Step, h.Worker()}, {worker: h.Worker()}} {
-		if b, ok := f.gaveBack.Load(of); ok && time.Now().Before(b.(back).until) {
-			return "it is passed over for now: " + b.(back).why, false
-		}
+	if why := f.passedOver(a, h.Worker()); why != "" {
+		return "it is passed over for now: " + why, false
 	}
 	if !h.This {
 		if why := f.unsent(a, target); why != "" {
@@ -754,6 +764,15 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 func (f *Factory) applies(a engine.Action) bool {
 	rule, _, _ := f.rule()
 	return rule != nil && a.Workflow == rule.Workflow && a.Command != "" && a.Gate == ""
+}
+
+func (f *Factory) passedOver(a engine.Action, who string) string {
+	for _, of := range []refusal{{a.Item, a.Step, who}, {worker: who}} {
+		if b, ok := f.gaveBack.Load(of); ok && time.Now().Before(b.(back).until) {
+			return b.(back).why
+		}
+	}
+	return ""
 }
 
 func (f *Factory) unsent(a engine.Action, target string) string {

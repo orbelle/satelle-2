@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
@@ -155,4 +156,39 @@ func TestStatusReadsTheLoadThatServeLeft(t *testing.T) {
 	if m := look().Machine; m != nil {
 		t.Errorf("serve is stopped, and status shows %+v", m)
 	}
+}
+
+func TestAC4StatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
+	t.Parallel()
+	w := newStepped(t, strings.Replace(manySteps, "to = \"plan\"\n", "to = \"plan\"\ngates = [\"review\"]\n", 1))
+	w.story("sto_1", "child")
+	w.recorded("sto_1")
+	held, err := w.lock()
+	must(t, err)
+	defer held.Close()
+	says := func(want string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if len(s.Waits) != 1 || s.Waits[0].What != want {
+			t.Errorf("status says %+v and not %q", s.Waits, want)
+		}
+	}
+	w.begin("sto_1", worker)
+	must(t, w.Book.Lapse("sto_1", worker, "the remote does not answer", satelle))
+	says("the remote does not answer")
+	must(t, w.Book.Move("sto_1", "plan", "", "go on", ann))
+	due, err := w.Book.Due()
+	must(t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Gate != "" })
+	if i < 0 {
+		t.Fatalf("no gate judges the move: %+v", due)
+	}
+	must(t, w.Book.Do(due[i], satelle, worker))
+	if why, err := w.lapsed("sto_1"); err != nil || why != "the remote does not answer" {
+		t.Errorf("while a gate judges a move, the reason is %q, %v", why, err)
+	}
+	must(t, w.Book.Finish(due[i].Answer(engine.Passed, ""), satelle))
+	w.begin("sto_1", w.me())
+	says("the step names it")
 }

@@ -37,17 +37,33 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 	count(a.Item, 1)
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
-	let := t.work.RUnlock
 	if a.Kind == engine.KindAgent {
-		let = t.work.Unlock
 		t.work.Lock()
 	} else {
 		t.work.RLock()
+		t.files.RLock()
 	}
 	return func() {
-		let()
+		if a.Kind == engine.KindAgent {
+			t.work.Unlock()
+		} else {
+			t.files.RUnlock()
+			t.work.RUnlock()
+		}
 		count(a.Item, -1)
 	}
+}
+
+func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, error) {
+	if a.Kind != engine.KindAgent {
+		found, _ := f.turns.LoadOrStore(a.Item, &turn{})
+		t := found.(*turn)
+		t.files.RUnlock()
+		defer t.files.RLock()
+		t.files.Lock()
+		defer t.files.Unlock()
+	}
+	return f.newest(ctx, a)
 }
 
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
@@ -67,12 +83,24 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if a.Revision.ID == "" && h.at() == nil {
 		a.Revision, err = c.f.Revision(ctx, a.Item)
 	}
+	if err == nil && a.Gate == "" && h.at() == nil {
+		if a, err = c.f.renew(ctx, a); err != nil {
+			if !h.goes(after) {
+				return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+			}
+			why := veil(err.Error())
+			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
+		}
+	}
 	var r engine.Report
 	if err == nil {
 		r, err = c.do(ctx, a)
 	}
 	if !h.goes(after) {
 		return engine.Report{Verdict: engine.Cannot, Reason: errHanded.Error()}
+	}
+	if err == nil && a.Gate == "" {
+		err = c.f.caughtUp(ctx, a)
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
@@ -108,6 +136,8 @@ func (f *Factory) working(id string) bool {
 
 type turn struct {
 	work     sync.RWMutex
+	files    sync.RWMutex
+	refs     sync.Mutex
 	mu       sync.Mutex
 	commands int
 }
@@ -181,7 +211,12 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE_CARRIED_REVISIONS=" + strings.Join(carried, " "),
 	}
 	if s.hasCommits() {
-		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch, "SATELLE_BRANCH="+s.branch())
+		base := s.base()
+		if a.Gate == "" {
+			base = s.onto(ctx)
+		}
+		s.env = append(s.env, "SATELLE_REPOSITORY="+s.repository.Path, "SATELLE_BASE="+s.repository.Branch,
+			"SATELLE_BASE_COMMIT="+s.commit(ctx, base), "SATELLE_BRANCH="+s.branch())
 	}
 	return s, nil
 }

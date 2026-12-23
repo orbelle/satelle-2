@@ -38,7 +38,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `parallel.least` | How many stories must have ended with the same number at work before that number tells anything, at least 3. Without it 5. |
 | `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
-| `repositories.NAME.branch` | The branch its stories start from. |
+| `repositories.NAME.branch` | The branch its stories start from: at the newest commit of it at the git remote, which is the remote that git names for that branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. |
@@ -687,7 +687,8 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ATTEMPT` | The number of the attempt. |
 | `SATELLE_REVISION` | The revision that is judged or worked on: a commit, or the hash of the files. |
 | `SATELLE_REPOSITORY` | The path of the repository, not its name. |
-| `SATELLE_BASE` | The branch of the repository that the story started from. |
+| `SATELLE_BASE` | The name of the branch of the repository that the story started from. Land on it, publish it, and open a pull request against it. The local branch of that name may be behind the remote. |
+| `SATELLE_BASE_COMMIT` | The commit to compare with, as in `git diff "$SATELLE_BASE_COMMIT...HEAD"`. For a gate it is the base of the story. For the work of a step it is the newest commit of the branch, which is also the one to take in. Without a remote it is a commit of the local branch. |
 | `SATELLE_BRANCH` | The branch of the story. |
 | `SATELLE_CARRIES` | The items that a task carries, with a space between them. |
 | `SATELLE_CARRIED_REVISIONS` | Their revisions, in the same order. |

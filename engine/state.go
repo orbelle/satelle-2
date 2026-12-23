@@ -74,6 +74,8 @@ type Revision struct {
 	Paths  []string `json:",omitempty"`
 }
 
+func (r Revision) bare() bool { return r.ID != "" && r.ID == r.Base }
+
 func (r Revision) equal(o Revision) bool {
 	return r.ID == o.ID && r.Base == o.Base && r.Change == o.Change && slices.Equal(r.Paths, o.Paths)
 }
@@ -767,11 +769,13 @@ func (it *Item) revise(r Revision, seq uint64, at time.Time) {
 	if same {
 		return
 	}
-	for _, a := range it.Authors {
-		it.Sessions = include(it.Sessions, a.Session)
-		it.Families = include(it.Families, a.Family)
+	if !r.bare() {
+		for _, a := range it.Authors {
+			it.Sessions = include(it.Sessions, a.Session)
+			it.Families = include(it.Families, a.Family)
+		}
+		it.Authors = nil
 	}
-	it.Authors = nil
 	maps.DeleteFunc(it.Open, func(k string, _ Attempt) bool { return k != "" })
 	it.Since = at
 	it.changed(seq, at)
@@ -814,7 +818,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	if v.After != nil {
-		if v.After.ID != it.Revision.ID {
+		if v.After.ID != it.Revision.ID && !v.After.bare() {
 			it.Families = include(it.Families, v.Family)
 		}
 		it.revise(*v.After, seq, at)
@@ -852,12 +856,16 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
-	switch {
-	case v.After == nil:
-	case v.After.ID == it.Revision.ID:
+	if v.After == nil {
+		return
+	}
+	same := v.After.ID == it.Revision.ID
+	if same || v.After.bare() {
 		it.Authors = slices.DeleteFunc(it.Authors, func(a Author) bool { return a.Session == open.Session })
-	default:
+	} else {
 		it.Sessions = include(it.Sessions, v.Session)
+	}
+	if !same {
 		it.revise(*v.After, seq, at)
 	}
 }

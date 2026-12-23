@@ -227,6 +227,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err != nil {
 		return engine.Revision{}, err
 	}
+	defer f.steady(id)()
 	it, err := f.item(id)
 	if err != nil {
 		return engine.Revision{}, err
@@ -234,7 +235,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err := p.holds(ctx, it.Revision.ID); err != nil && p.hasCommits() {
 		return engine.Revision{}, err
 	}
-	if err := f.align(ctx, p, it.Revision, nil); err != nil {
+	if err := f.align(ctx, p, it.Revision, false, false); err != nil {
 		return engine.Revision{}, err
 	}
 	if !p.hasCommits() {
@@ -250,7 +251,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", files)
 		return engine.Revision{ID: files, Paths: names(list)}, err
 	}
-	out, err := p.git(ctx, "rev-parse", "HEAD", "refs/heads/"+p.repository.Branch, p.base())
+	out, err := p.git(ctx, "rev-parse", "HEAD", p.onto(ctx), p.base())
 	if err != nil {
 		return engine.Revision{}, err
 	}
@@ -260,11 +261,15 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		return last.(look).revision, nil
 	}
 	shared, err := p.line(ctx, "merge-base", head, tip)
-	if err == nil && shared != head && shared != base && !(f.role.many() && p.within(ctx, shared, base)) {
-		if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
-			return engine.Revision{}, err
+	if err == nil && shared != base {
+		astray := !p.within(ctx, base, head)
+		ahead := shared != head && !(f.role.many() && p.within(ctx, shared, base))
+		if astray || ahead {
+			if _, err := p.git(ctx, "update-ref", p.base(), shared); err != nil {
+				return engine.Revision{}, err
+			}
+			base = shared
 		}
-		base = shared
 	}
 	r := engine.Revision{ID: head, Base: base}
 	if r.Change, err = p.change(ctx, base, head); err != nil {
@@ -337,16 +342,22 @@ func (p place) begin(ctx context.Context, start, revision string) error {
 }
 
 func (p place) taken(ctx context.Context, start string) (from string, clashes []string, err error) {
-	tip, err := p.tip(ctx)
+	local, err := p.tip(ctx)
 	if err != nil {
 		return "", nil, err
 	}
-	sides := []string{"merge-base", tip, "HEAD"}
+	sides := []string{"HEAD"}
 	if merging := p.commit(ctx, "MERGE_HEAD"); merging != "" {
 		sides = append(sides, merging)
 	}
-	came, err := p.line(ctx, sides...)
-	if err != nil || p.within(ctx, came, start) {
+	came := ""
+	for _, tip := range []string{p.onto(ctx), local} {
+		at, err := p.line(ctx, append([]string{"merge-base", tip}, sides...)...)
+		if err == nil && (came == "" || p.within(ctx, came, at)) {
+			came = at
+		}
+	}
+	if came == "" || p.within(ctx, came, start) {
 		return start, nil, nil
 	}
 	out, err := p.feed(ctx, start+" "+came+"\n", "merge-tree", "--stdin", "--name-only", "--no-messages")
@@ -361,11 +372,7 @@ func (p place) taken(ctx context.Context, start string) (from string, clashes []
 }
 
 func (p place) back(ctx context.Context, start string) error {
-	tip, err := p.tip(ctx)
-	if err != nil {
-		return err
-	}
-	base, err := p.line(ctx, "merge-base", start, tip)
+	base, err := p.line(ctx, "merge-base", start, p.onto(ctx))
 	if err != nil {
 		return err
 	}
