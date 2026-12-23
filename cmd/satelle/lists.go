@@ -178,6 +178,9 @@ func (c call) print(s host.Status) {
 	if s.Joined != nil {
 		c.hosts(s.Joined.Hosts, s.Runs)
 	}
+	if s.Remotes != nil {
+		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
+	}
 	if len(s.Load) != 0 {
 		c.say("\nload")
 		var rows [][]string
@@ -459,7 +462,7 @@ func lacking(s host.Status) section {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {
-				add(h.Called(s.Joined.Hosts), h.Lacks())
+				add(cloud.NameOf(s.Joined.Hosts, h.ID), h.Lacks())
 			}
 		}
 	}
@@ -546,13 +549,38 @@ func (c call) hosts(hosts []cloud.Host, runs []host.Line) {
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{h.Called(hosts), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
+		rows = append(rows, []string{cloud.NameOf(hosts, h.ID), role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and every machine that serves does some of it")
 	}
+}
+
+func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
+	c.say("\nremotes")
+	if all.Why != "" {
+		c.say("  %s", all.Why)
+	}
+	for _, name := range all.Names {
+		c.say("  %s", strings.ReplaceAll(name.String(), "\n", " "))
+	}
+	var rows [][]string
+	for _, r := range all.Runs {
+		does := []string{}
+		for _, l := range runs {
+			if r.Host != "" && l.Worker == r.Host {
+				does = append(does, l.Item+" "+l.Step)
+			}
+		}
+		works := ""
+		if r.Host != "" {
+			works = "on " + cloud.Called(r.Host, hosts) + ", does " + cmp.Or(strings.Join(does, ", "), "nothing now")
+		}
+		rows = append(rows, []string{r.ID, r.Name, r.Says(), "started " + clock(r.Started) + " by " + r.By, "runs for " + r.Ran(time.Now()), works, r.Reason})
+	}
+	c.table(rows)
 }
 
 func agentsOf(h cloud.Host) string {

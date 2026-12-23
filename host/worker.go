@@ -830,7 +830,7 @@ func (w *newWorker) seen(ctx context.Context) error {
 	for end := time.Now().Add(toShow); ; wait(ctx, every) {
 		hosts, err := w.f.askHosts(ctx, w.Server, w.Name)
 		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This && h.Serves && len(h.Agents) == len(agents) }); i >= 0 {
-			w.ok(what, hosts[i].Called(hosts)+" works for "+w.Name+": "+w.Server+cloud.PageOf(w.Name))
+			w.ok(what, cloud.NameOf(hosts, hosts[i].ID)+" works for "+w.Name+": "+w.Server+cloud.PageOf(w.Name))
 			return nil
 		}
 		if ctx.Err() != nil || time.Now().After(end) {

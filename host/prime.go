@@ -30,6 +30,7 @@ type role struct {
 	started bool
 	stands  bool
 	others  bool
+	hires   bool
 	term    uint64
 	until   time.Time
 	hosts   []cloud.Host
@@ -48,7 +49,17 @@ func (r *role) known() []cloud.Host {
 	return r.hosts
 }
 
-func (r *role) many() bool { return r.started || len(r.known()) > 1 }
+func (r *role) many() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.started || r.hires || len(r.hosts) > 1
+}
+
+func (r *role) hiring() bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.hires
+}
 
 func (r *role) this() int64 {
 	for _, h := range r.known() {
@@ -66,10 +77,6 @@ func (r *role) name(id int64) string {
 		}
 	}
 	return cloud.Host{ID: id}.Worker()
-}
-
-func (r *role) called(id int64) string {
-	return cloud.Called(cloud.Host{ID: id}.Worker(), r.known())
 }
 
 func (r *role) set(stands, others bool, term uint64, until time.Time) {
@@ -256,7 +263,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.next = asked.Add(brisk)
 	}
 	if n.Prime && !n.Yield && b.Term == n.Term {
-		f.share.told(b, n.Leases, f.role.called)
+		f.share.told(b, n.Leases, func(id int64) string { return cloud.NameOf(n.Hosts, id) })
 	}
 	until := asked.Add(left)
 	others := len(n.Hosts) > 1
@@ -326,7 +333,7 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	who := "no machine is prime now"
 	if named {
-		who = fmt.Sprintf("%s is prime under number %d", prime.Called(n.Hosts), n.Term)
+		who = fmt.Sprintf("%s is prime under number %d", cloud.NameOf(n.Hosts, prime.ID), n.Term)
 	}
 	if drains {
 		s.tell(who + ", and what runs here goes on to its end")
@@ -539,8 +546,8 @@ func (f *Factory) record(hosts []cloud.Host) error {
 			if known {
 				continue
 			}
-			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, h.Called(hosts), a.File)
-			if err := f.Book.Note(OpAside, "", setAside{h.Name(), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
+			why := fmt.Sprintf("%d events of %s never reached the hub before another machine was prime, and they are kept there in %s", a.Events, cloud.NameOf(hosts, h.ID), a.File)
+			if err := f.Book.Note(OpAside, "", setAside{cloud.NameOf(hosts, h.ID), a.File, a.Events, why, resultsOf(h, a.File)}, satelle); err != nil {
 				return err
 			}
 		}
@@ -585,11 +592,11 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	case err != nil:
 		who := "no machine was"
 		if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.Prime }); i >= 0 {
-			who = j.Hosts[i].Called(j.Hosts) + " was"
+			who = cloud.NameOf(j.Hosts, j.Hosts[i].ID) + " was"
 		}
 		return fmt.Errorf("%s is refused here: only the prime changes the factory, %s prime when the hub last answered, and now: %w", act, who, err)
 	case prime >= 0 && !hosts[prime].This:
-		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, hosts[prime].Called(hosts))
+		return fmt.Errorf("%s is refused here: %s is prime for this factory, so run it there", act, cloud.NameOf(hosts, hosts[prime].ID))
 	case prime >= 0 && j.others():
 		return fmt.Errorf("%s is refused here: this machine is prime and its serve has not taken the factory over yet, so run it again when satelle status says that serve runs", act)
 	case prime < 0 && slices.ContainsFunc(hosts, func(h cloud.Host) bool { return !h.This }):

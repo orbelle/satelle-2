@@ -93,7 +93,8 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		t.Fatalf("status does not name the role of this machine and the page of the factory:\n%s", out)
 	}
 	i.until("the page shows it", func() bool {
-		return regexp.MustCompile(`<td data-label="Role">orchestrates and works</td><td data-label="Signed in by">[^<(]+ \(person\)</td><td data-label="Version">satelle dev [^<]*dev</td>`).MatchString(b.Open(page[1]).Body)
+		h, _ := i.prime()
+		return regexp.MustCompile(`(?s)<span class="badge tone-running">prime</span>.*<dt>Signed in by</dt><dd>[^<(]+ \(person\)</dd><dt>Version</dt><dd><ul class="plain"><li>satelle dev [^<]*dev</li>`).MatchString(b.Open(fmt.Sprintf("%s?open=machine-%d", page[1], h.ID)).Body)
 	})
 }
 
@@ -145,7 +146,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 		h.until("the others know of the story", at(h, "second"))
 		name, _ := h.prime()
 		for _, act := range [][]string{{"apply"}, {"story", "new", file}, {"story", "revise", id, file}, {"move", id, "last"}, {"answer", id, "g", "yes", "ok"}, {"start", "q"}} {
-			if out, err := h.satelle(act...); err == nil || !strings.Contains(out, name.Called(h.status().Joined.Hosts)+" is prime for this factory") {
+			if out, err := h.satelle(act...); err == nil || !strings.Contains(out, cloud.NameOf(h.status().Joined.Hosts, name.ID)+" is prime for this factory") {
 				t.Errorf("AC6: %v on a host that stands by: %v\n%s", act, err, out)
 			}
 		}

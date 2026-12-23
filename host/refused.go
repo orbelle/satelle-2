@@ -108,7 +108,7 @@ func (f *Factory) noteRefusals(hosts []cloud.Host) error {
 				continue
 			}
 			var refused engine.Refusal
-			if err := f.noteRefused(r, h.Name()); err != nil && !errors.As(err, &refused) {
+			if err := f.noteRefused(r, cloud.NameOf(hosts, h.ID)); err != nil && !errors.As(err, &refused) {
 				return err
 			}
 		}

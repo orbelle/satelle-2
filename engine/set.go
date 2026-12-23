@@ -26,6 +26,7 @@ type Set struct {
 	Repositories []string            `json:",omitempty"`
 	Trial        *Trials             `json:",omitempty"`
 	Commit       Commit              `json:"-"`
+	Remotes      map[string]Remote   `json:",omitempty"`
 	From         map[string]string   `json:"-"`
 }
 

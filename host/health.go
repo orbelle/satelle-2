@@ -161,8 +161,7 @@ func (f *Factory) watch(ctx context.Context, tell func(string)) {
 	w := &watch{f: f, began: time.Now(), tell: tell, asking: map[string]bool{}}
 	defer w.all.Wait()
 	for {
-		lacks := f.lacks(ctx)
-		if err := w.look(ctx); err != nil && ctx.Err() == nil && lacks == nil && f.lacks(ctx) == nil {
+		if err := w.look(ctx); err != nil && ctx.Err() == nil {
 			tell("the agents cannot be checked: " + err.Error())
 		}
 		select {
@@ -186,6 +185,9 @@ func (w *watch) look(ctx context.Context) error {
 	source, err := w.f.source()
 	if err != nil {
 		return err
+	}
+	if w.f.lacksAt(ctx, source) != nil {
+		return nil
 	}
 	c, err := w.f.configAt(ctx, source)
 	if err != nil {

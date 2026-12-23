@@ -437,7 +437,7 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 func TestStoriesTasksAndQueuesAreToldApartAC4(t *testing.T) {
 	w := filled(t)
 	w.shows(listed, "Stories 5", "Tasks 0", "Queues 1")
-	w.shows(listed+"?show=queues", "monday queue monday holds 1", "Ballad")
+	w.shows(listed+"?show=queues&open=queue-monday", "monday queue monday holds 1", "Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows(listed, "Stories 5", "Tasks 1", "Queues 1")
 	if got := ids(w.page(listed)); slices.Contains(got, "tsk_1") || len(got) != 5 {

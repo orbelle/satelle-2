@@ -127,11 +127,10 @@ func TestAC1AMachineIsCalledByItsNameAndByItsNumberOnlyWhenTwoShareIt(t *testing
 	nuc, mac := cloud.Host{ID: 1, Machine: "nuc"}, cloud.Host{ID: 2, Machine: "mac"}
 	one, two := []cloud.Host{nuc, mac}, []cloud.Host{nuc, mac, {ID: 3, Machine: "nuc"}}
 	for _, c := range []struct{ got, want string }{
-		{nuc.Called(one), "nuc"},
-		{nuc.Called(two), "nuc (machine 1)"},
-		{mac.Called(two), "mac"},
-		{nuc.Called(nil), "nuc"},
-		{cloud.Host{ID: 7}.Called(one), "machine 7"},
+		{cloud.NameOf(one, nuc.ID), "nuc"},
+		{cloud.NameOf(two, nuc.ID), "nuc (machine 1)"},
+		{cloud.NameOf(two, mac.ID), "mac"},
+		{cloud.NameOf(one, 7), "machine 7"},
 		{cloud.Called("nuc (host 1)", one), "nuc"},
 		{cloud.Called("nuc (host 1)", two), "nuc (machine 1)"},
 		{cloud.Called("nuc (host 9)", one), "nuc (machine 9)"},
@@ -174,6 +173,16 @@ func TestAC4TheProtocolKeepsItsWords(t *testing.T) {
 		slices.Sort(c.keys)
 		if got := slices.Sorted(maps.Keys(said)); !slices.Equal(got, c.keys) {
 			t.Errorf("%T has the keys %q and not %q", c.value, got, c.keys)
+		}
+	}
+}
+
+func TestAMachineIsNumberedOnlyWhenItsNameIsSharedAC5(t *testing.T) {
+	t.Parallel()
+	hosts := []cloud.Host{{ID: 4, Machine: "nuc"}, {ID: 7, Machine: "attic"}, {ID: 9, Machine: "nuc"}}
+	for id, want := range map[int64]string{4: "nuc (machine 4)", 7: "attic", 9: "nuc (machine 9)", 11: "machine 11"} {
+		if got := cloud.NameOf(hosts, id); got != want {
+			t.Errorf("AC5: machine %d is called %q, and not %q", id, got, want)
 		}
 	}
 }

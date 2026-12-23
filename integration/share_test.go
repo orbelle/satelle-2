@@ -82,17 +82,20 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 	out := first.ok("status")
 	machines := first.status().Joined.Hosts
 	for _, h := range machines {
-		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "on "+h.Called(machines)) {
-			t.Errorf("AC7: status does not say %q of %s:\n%s", want, h.Called(machines), out)
+		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "on "+cloud.NameOf(machines, h.ID)) {
+			t.Errorf("AC7: status does not say %q of %s:\n%s", want, cloud.NameOf(machines, h.ID), out)
 		}
 	}
 	if !strings.Contains(out, "it works on 1 of 1 items") {
 		t.Errorf("AC5: status does not say why the others wait:\n%s", out)
 	}
 	first.until("the page says which host does what", func() bool {
-		page := b.Open(server + "/f/trial/").Body
 		return !slices.ContainsFunc(runs, func(l host.Line) bool {
-			return !strings.Contains(page, `<td data-label="Works on"><a href="/f/trial/stories/`+l.Item+`">`)
+			key := "machine-" + strings.TrimPrefix(l.Worker, "host ")
+			_, opened, _ := strings.Cut(b.Open(server+"/f/trial/?open="+key).Body, `<tr class="row" id="`+key+`"`)
+			_, opened, _ = strings.Cut(opened, `<tr class="detail">`)
+			opened, _, _ = strings.Cut(opened, "</tr>")
+			return !strings.Contains(opened, `<a href="/f/trial/stories/`+l.Item+`">`)
 		})
 	})
 

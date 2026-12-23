@@ -114,6 +114,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
 	}
+	f.hires()
 	f.takeOver(ctx, before, mine, unread, tell)
 	files, spared := f.taken()
 	for _, file := range f.runningFiles() {
@@ -177,6 +178,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			f.followPrime(tidying, program, tell)
 		}
 	})
+	often(looking, func() { f.tend(tidying, tell, beside.Go) })
 	err = s.run(ctx)
 	cut := !f.share.over() && f.share.holds()
 	f.share.stop()
@@ -219,6 +221,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Ends:  func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
+			f.seeks(ctx, a, who, why)
 			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
 				tell(err.Error())
 			}
@@ -237,6 +240,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Tell: tell,
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
+			if err != nil {
+				f.remotes.sought.Delete(a.Item)
+			}
 			var waits engine.Waits
 			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
 				if err := f.meets(a.Item, err.Error(), false); err != nil {

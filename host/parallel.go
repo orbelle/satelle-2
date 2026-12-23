@@ -82,22 +82,16 @@ func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 	return busy
 }
 
-func (f *Factory) paced(c Config, a engine.Action) (why string) {
-	if c.Parallel == nil {
-		return ""
-	}
+func (f *Factory) atWork(c Config) map[string]bool {
 	working := map[string]bool{}
 	for _, items := range f.busy(c) {
 		for id := range items {
 			working[id] = true
 		}
 	}
-	if working[a.Item] {
-		return ""
-	}
 	f.mu.Lock()
 	for id := range f.live {
-		working[id] = id != a.Item
+		working[id] = true
 	}
 	f.mu.Unlock()
 	for _, h := range f.role.known() {
@@ -107,6 +101,19 @@ func (f *Factory) paced(c Config, a engine.Action) (why string) {
 			}
 		}
 	}
+	return working
+}
+
+func (f *Factory) paced(c Config, a engine.Action) (why string) {
+	if c.Parallel == nil {
+		return ""
+	}
+	for _, items := range f.busy(c) {
+		if _, ok := items[a.Item]; ok {
+			return ""
+		}
+	}
+	working := f.atWork(c)
 	delete(working, a.Item)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		most := c.Parallel.Now(state.Pace).Number
@@ -152,7 +159,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 			}
 		}
 		number += takes
-		whys = append(whys, says(h.Called(hosts), takes, most, l))
+		whys = append(whys, says(cloud.NameOf(hosts, h.ID), takes, most, l))
 	}
 	return number, strings.Join(whys, "; ")
 }

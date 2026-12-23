@@ -46,6 +46,22 @@ func TestAConfigurationThatCannotBeReadIsNoMissingRole(t *testing.T) {
 	}
 }
 
+func TestTheItemOfACallerIsReadFromWhatItsKeeperRegistered(t *testing.T) {
+	f := &Factory{Root: t.TempDir()}
+	for _, name := range []string{"SATELLE_ITEM", "SATELLE_GATE", "SATELLE_SESSION"} {
+		t.Setenv(name, "")
+	}
+	for _, item := range []string{"sto_1", ""} {
+		file, _, err := f.registered(ofScript, item)
+		must(t, err)
+		must(t, register(file))
+		if inside, got, err := f.inside(); err != nil || inside != ofScript || got != item {
+			t.Errorf("it is inside %q of %q, and not of %q: %v", inside, got, item, err)
+		}
+		must(t, os.Remove(file))
+	}
+}
+
 func TestACallerIsKnownByItsMarkEvenOutsideTheProcessTree(t *testing.T) {
 	f := &Factory{Root: t.TempDir()}
 	for _, c := range []struct{ item, gate, session, want string }{

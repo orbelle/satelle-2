@@ -405,8 +405,8 @@ func TestAC7ThePageAndStatusShowTheWorkerWithItsAgents(t *testing.T) {
 		h := r.host()
 		return h.Serves && len(h.Agents) == 1 && h.Agents[0].State == cloud.Working
 	})
-	name := r.host().Called(r.status().Joined.Hosts)
-	r.says("AC7", r.ok("status"), name, "its agents: steady working")
-	page := r.browser.Open(r.server + "/f/trial/")
-	r.says("AC7", page.Body, "<tr><td>"+name+"</td>", "<td>steady</td>", "<li>"+name+": working")
+	shown := cloud.NameOf(r.status().Joined.Hosts, r.host().ID)
+	r.says("AC7", r.ok("status"), shown, "its agents: steady working")
+	page := r.browser.Open(r.server + "/f/trial/?open=agent-steady")
+	r.says("AC7", page.Body, `aria-expanded="false">`+shown+"</button>", `aria-expanded="true">steady</button>`, "<dt>"+shown+"</dt><dd>works, checked")
 }

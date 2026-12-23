@@ -34,6 +34,7 @@ type member struct {
 	server string
 	line   string
 	cut    atomic.Bool
+	under  atomic.Int64
 	asked  atomic.Pointer[func(*http.Request)]
 	said   cloudtest.Log
 	stop   func()
@@ -65,6 +66,8 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
 	hub := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		m.under.Add(1)
+		defer m.under.Add(-1)
 		if m.cut.Load() {
 			w.WriteHeader(http.StatusBadGateway)
 			return
@@ -311,7 +314,7 @@ func TestAC5APrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWo
 	a.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) && a.ended("sto_3") })
 	time.Sleep(6 * time.Second)
 	files, _ := filepath.Glob(a.runtime(asideFile + "*"))
-	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(host 1)") {
+	if len(files) != 1 || len(said) != 1 || said[0].File != files[0] || said[0].Events != len(lost) || !strings.Contains(said[0].Host, "(machine 1)") {
 		t.Fatalf("AC5: %d events were lost, the files are %v, and the ledger says %+v", len(lost), files, said)
 	}
 	if n := strings.Count(strings.Join(operations(b.events0(), ""), " "), OpAside); n != 1 {

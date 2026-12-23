@@ -1,10 +1,12 @@
 package host
 
 import (
+	"bytes"
 	"cmp"
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -170,8 +172,22 @@ func TestAC1AC2AC5AStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitCome
 	write(t, filepath.Join(filepath.Dir(b.Root), "one"), value+"\n")
 	b.able.forget(secretOf("ONE"))
 	git(t, filepath.Dir(b.Root), "clone", "--quiet", fl.bare, "moon")
-	for _, id := range []string{"sto_1", "sto_2"} {
-		a.until(id+" ends", func() bool { return a.ended(id) })
+	ids := []string{"sto_1", "sto_2"}
+	count := func(done func(string) bool) (n int) {
+		for _, id := range ids {
+			if done(id) {
+				n++
+			}
+		}
+		return n
+	}
+	for n := 1; n <= len(ids); n++ {
+		a.until(fmt.Sprintf("%d of the two are begun", n), func() bool {
+			return count(func(id string) bool { return len(a.did(id, engine.OpStarted)) != 0 }) >= n
+		})
+		a.until(fmt.Sprintf("%d of the two have ended", n), func() bool { return count(a.ended) >= n })
+	}
+	for _, id := range ids {
 		first := a.did(id, engine.OpStarted)[0]
 		if first.Worker != "host 2" || first.Step != "first" {
 			t.Errorf("AC5: the first step of %s was given to %q", id, first.Worker)
@@ -236,11 +252,10 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 		m.lists("sto_3", func(s Status) []Line { return s.Places }, "(machine 1): this machine works on 1 of 1 items", "(machine 2): it works on 1 of 1 items")
 	}
 
-	b.cut.Store(true)
+	b.cutOff()
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	write(t, filepath.Join(fl.stage, "open-sto_3"), "")
 	a.until("the prime ends its own", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
-	time.Sleep(brisk)
 	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
 	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
@@ -269,6 +284,58 @@ func TestAC3AStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testi
 	}
 }
 
+const leaves = "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hold
+
+const parks = "[steps.parked]\npark = true\n[[route]]\nfrom = [\"*\"]\nto = \"parked\"\n"
+
+func (s *site) leaving() (fl *fleet, left map[string][]int) {
+	s.t.Helper()
+	fl = s.fleet(2, "", map[string]string{"small.toml": twoSteps + parks, "rules.toml": seen}, map[string]string{"hold": leaves, "look": "test -e made-$SATELLE_ITEM\n"})
+	a := fl.hosts[0]
+	fl.ready()
+	left = map[string][]int{}
+	for i, id := range []string{"sto_1", "sto_2"} {
+		a.raise(id)
+		a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+		if who := a.runs(id); who != fmt.Sprintf("host %d", i+1) {
+			s.t.Fatalf("%s is with %s", id, who)
+		}
+		left[id] = pidsIn(s.t, filepath.Join(fl.stage, "left-"+id+"-1"))
+	}
+	return fl, left
+}
+
+func TestAC2ALapsedLeaseEndsWhatTheStepStartedOnItsHost(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, left := s.leaving()
+	a, b := fl.hosts[0], fl.hosts[1]
+	b.cut.Store(true)
+	a.until("the lease has ended", func() bool {
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp() WHERE host = 2", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+		return len(a.did("sto_2", engine.OpLapsed)) == 1
+	})
+	b.cut.Store(false)
+	b.until("what the step started has ended", func() bool { return allDead(left["sto_2"]) })
+	if slices.ContainsFunc(left["sto_1"], dead) {
+		t.Error("AC6: a program of another step was ended")
+	}
+}
+
+func TestAC3AMoveEndsWhatTheStepStarted(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, left := s.leaving()
+	a := fl.hosts[0]
+	for _, id := range []string{"sto_2", "sto_1"} {
+		must(t, a.Book.Move(id, "parked", "", "it waits", ann))
+		a.until("what "+id+" started has ended", func() bool { return allDead(left[id]) })
+		if id == "sto_2" && slices.ContainsFunc(left["sto_1"], dead) {
+			t.Error("AC6: a program of another step was ended")
+		}
+	}
+}
+
 func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -282,13 +349,19 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 	reached, release := sync.OnceFunc(func() { close(held) }), sync.OnceFunc(func() { close(open) })
 	t.Cleanup(release)
 	asked := func(r *http.Request) {
-		if r.URL.Path == cloud.PrimePath {
+		if r.URL.Path != cloud.PrimePath {
+			return
+		}
+		var b cloud.Beat
+		body, err := io.ReadAll(r.Body)
+		if r.Body = io.NopCloser(bytes.NewReader(body)); err == nil && json.Unmarshal(body, &b) == nil && len(b.Gives) != 0 {
 			reached()
 			<-open
 		}
 	}
 	a.asked.Store(&asked)
-	a.until("a beat of the prime is held", func() bool {
+	a.raise("sto_2")
+	a.until("the beat that gives the second to the other host is held", func() bool {
 		select {
 		case <-held:
 			return true
@@ -297,8 +370,6 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 		}
 	})
 	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 2")
-	a.raise("sto_2")
-	a.until("the prime gives the second to the host that is gone", func() bool { return a.runs("sto_2") == "host 2" })
 	release()
 	for _, id := range []string{"sto_1", "sto_2"} {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
@@ -1159,7 +1230,7 @@ func TestAC3ARefusalOnAnotherHostReachesTheLedgerOnce(t *testing.T) {
 	}
 	noted := func() (n int) {
 		for _, e := range a.events0() {
-			if e.Operation == OpRefused && e.Subject == "sto_1" && strings.HasSuffix(e.Host, "(host 2)") && strings.Contains(e.Evidence, "trial is refused") {
+			if e.Operation == OpRefused && e.Subject == "sto_1" && strings.HasSuffix(e.Host, "(machine 2)") && strings.Contains(e.Evidence, "trial is refused") {
 				n++
 			}
 		}
@@ -1402,4 +1473,40 @@ func TestAC4AC6AStepForThePrimeRunsThereOnceWithTheWorkOfTheOtherMachine(t *test
 		t.Errorf("AC4: the first step was %s on %s", first.Step, first.Worker)
 	}
 	fl.open("sto_1")
+}
+
+func TestTheReasonsInTheLedgerSayMachineAC5(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", a.started("sto_1"))
+	a.raise("sto_2")
+	a.until("the other works on the second", func() bool { return a.runs("sto_2") == "host 2" })
+	name := a.role.known()[0].Machine
+	a.raise("sto_3")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, name+" (machine 1): ", name+" (machine 2): ")
+	b.cutOff()
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.leases SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp() WHERE host = 2")
+	a.until("the lease has ended", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+	if got, want := a.did("sto_2", engine.OpLapsed)[0].Reason, "the lease of "+name+" (machine 2) ended without a result"; got != want {
+		t.Errorf("AC5: the ledger says %q, and not %q", got, want)
+	}
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
+
+	gone := cloud.Lease{Event: 7, Host: 9}
+	e := &errand{gone, make(chan parcel, 1)}
+	waiting := share{errands: []*errand{e}}
+	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, func(id int64) string { return cloud.NameOf(nil, id) })
+	if got := (<-e.answer).Lost; got != "machine 9 is no longer a machine of this factory" {
+		t.Errorf("AC5: %q", got)
+	}
+	must(t, os.MkdirAll(b.sessionDir("ses_1"), 0o755))
+	if got := b.carryOut(t.Context(), engine.Action{Kind: engine.KindAgent, Session: "ses_1"}).Lost; !strings.HasSuffix(got, "with the serve of its machine") {
+		t.Errorf("AC5: %q", got)
+	}
 }

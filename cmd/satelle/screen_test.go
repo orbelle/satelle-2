@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -262,15 +263,18 @@ func TestAC4ProgramsStillReadTheNamesTheyKnow(t *testing.T) {
 	s := busy(0)
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"})
 	s.Runs = []host.Line{{Item: "sto_a", Step: "code", What: "work", Since: ago(time.Minute), Host: "mac (host 2)"}}
+	s.Remotes = &host.Remotes{Runs: []engine.RemoteRun{{ID: "rem_1", Name: "far", Host: "host 2", Started: *ago(time.Hour), Joined: *ago(time.Hour)}}}
 	var people, programs bytes.Buffer
 	call{out: &people}.print(s)
-	if !strings.Contains(people.String(), "work on mac ") {
-		t.Errorf("people read\n%s", people.String())
+	for _, want := range []string{"work on mac ", "  on mac, does nothing now"} {
+		if !strings.Contains(people.String(), want) {
+			t.Errorf("people do not read %q:\n%s", want, people.String())
+		}
 	}
 	if err := (call{out: &programs}).encode(s); err != nil {
 		t.Fatal(err)
 	}
-	for _, want := range []string{`"Host": "mac (host 2)"`, `"Hosts": [`, `"machine": "mac"`} {
+	for _, want := range []string{`"Host": "mac (host 2)"`, `"Host": "host 2"`, `"Hosts": [`, `"machine": "mac"`} {
 		if !strings.Contains(programs.String(), want) {
 			t.Errorf("programs do not read %s:\n%s", want, programs.String())
 		}

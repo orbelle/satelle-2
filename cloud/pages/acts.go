@@ -54,8 +54,22 @@ func (s sent) Says() string {
 		return strings.TrimSpace("new story " + s.Name())
 	case cloud.ActChange:
 		return "change of the story"
+	case cloud.ActRemote:
+		return remoteAct(s.Act)
 	}
 	return s.What + " " + s.About
+}
+
+func remoteAct(a cloud.Act) string {
+	if a.About == cloud.Remotes {
+		return "switch remotes " + a.To
+	}
+	return a.To + " remote " + a.About
+}
+
+func (f form) Says() string {
+	text := remoteAct(f.Act)
+	return strings.ToUpper(text[:1]) + text[1:]
 }
 
 func (s sent) Name() string {
@@ -87,13 +101,6 @@ func (p page) form(a cloud.Act, ways ...string) form {
 func (p page) Known(id string) bool { return p.state.Items[id] != nil }
 
 func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state, time.Now(), id) }
-
-func (page) Did(what string) string {
-	if op, ok := strings.CutPrefix(what, "host."); ok {
-		return "machine." + op
-	}
-	return what
-}
 
 func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
@@ -129,6 +136,31 @@ func (p page) Starts(l line) []form {
 	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
 }
 
+func (p page) RemoteStarts(name string) []form {
+	if !p.named || p.state.Off || engine.MayRemote(p.applied, name, p.who) != nil {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: name, To: cloud.RemoteStart})}
+}
+
+func (p page) RemoteStops(r *engine.RemoteRun) []form {
+	if !p.named || !r.Ending.IsZero() || engine.MayStop(p.applied, r, p.who) != nil {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: r.ID, To: cloud.RemoteStop})}
+}
+
+func (p page) RemoteSwitch() []form {
+	if !p.named || engine.MaySwitch(p.applied, p.who) != nil {
+		return nil
+	}
+	to := cloud.RemoteOff
+	if p.state.Off {
+		to = cloud.RemoteOn
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: cloud.Remotes, To: to})}
+}
+
 func (p page) Sent(about string) (shown []sent) {
 	of := p.of(about)
 	for i, a := range of {
@@ -158,7 +190,7 @@ func (p page) sent(a cloud.Act) sent {
 	case settled:
 		s.State = stateMade
 	default:
-		s.Beyond = !slices.ContainsFunc(p.Hosts, func(h machine) bool { return h.Prime })
+		s.Beyond = !slices.ContainsFunc(p.Hosts, func(h cloud.Host) bool { return h.Prime })
 	}
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject

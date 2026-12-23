@@ -41,7 +41,7 @@ func (m *member) at() joined {
 func (m *member) cutOff() {
 	m.t.Helper()
 	m.cut.Store(true)
-	m.until("it knows that the server is away", func() bool { return !m.at().Away.IsZero() })
+	m.until("no request of it is under way, and it knows that the server is away", func() bool { return m.under.Load() == 0 && !m.at().Away.IsZero() })
 }
 
 func (s *site) passes(d time.Duration, members ...*member) {

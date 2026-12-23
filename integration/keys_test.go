@@ -237,17 +237,14 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		return ran(first.home, before, "step") && ran(remotes[0].home, before, "step") && ran(remotes[1].home, before, "step") && len(first.status().Runs) == 3
 	})
 	hosts := first.status().Joined.Hosts
-	page := b.Open(server + "/f/trial/").Body
 	if len(hosts) != 3 {
 		t.Fatalf("AC3: the hosts are %+v", hosts)
 	}
 	for _, h := range hosts[1:] {
-		if !strings.Contains(page, h.Called(hosts)) || h.Signed != cloud.ByDevice {
-			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Called(hosts), h.Signed)
+		page := b.Open(fmt.Sprintf("%s/f/trial/?open=machine-%d", server, h.ID)).Body
+		if !strings.Contains(page, ">"+cloud.NameOf(hosts, h.ID)+"</button>") || !strings.Contains(page, "<dd>ann (device)</dd>") || h.Signed != cloud.ByDevice {
+			t.Errorf("AC3: the page does not name %s, which signed in as a %s", cloud.NameOf(hosts, h.ID), h.Signed)
 		}
-	}
-	if n := strings.Count(page, "ann (device)"); n != 2 {
-		t.Errorf("AC3: the page shows %d devices:\n%s", n, page)
 	}
 	writeFile(t, filepath.Join(stage, "open"), "")
 	first.until("the stories end", ended(before))
