@@ -365,7 +365,7 @@ func TestAnEntryOpenedInTheSearchCanBeMoved(t *testing.T) {
 	c.Wait("document.querySelector('.opened input[name=reason]')")
 	c.Run("document.querySelector('.opened input[name=reason]').value = 'there is ink'", nil)
 	c.Click(".opened form button")
-	c.Wait("location.pathname.startsWith('/f/fac_1/acts/')")
+	c.Wait("location.pathname === '/f/fac_1/now'")
 	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActMove || w.source.acts[0].About != "sto_3" || w.source.acts[0].To != "inking" || w.source.acts[0].Reason != "there is ink" {
 		t.Errorf("the search sent %+v", w.source.acts)
 	}

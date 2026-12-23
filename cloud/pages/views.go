@@ -264,12 +264,16 @@ func (v viewed) about() []string {
 
 type current struct {
 	base   string
+	sent   []string
 	Groups []viewed
 }
 
 func (c current) here() string { return c.base }
 
 func (c current) about() (names []string) {
+	for _, id := range c.sent {
+		names = append(names, strings.TrimPrefix(id, unseen))
+	}
 	for _, v := range c.Groups {
 		names = append(names, v.about()...)
 	}
@@ -277,7 +281,7 @@ func (c current) about() (names []string) {
 }
 
 func now(k *kept, r *http.Request) (string, any, bool) {
-	c := current{base: k.to("")}
+	c := current{base: k.to(""), sent: sentBy(r)}
 	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InStopped, "stopped"}, {engine.InRunning, "running"}} {
 		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
 		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
@@ -398,6 +402,12 @@ func (p page) entries(t table, prefix string, all []placed) table {
 		r.Cells = p.closed(e)
 		if r.Open {
 			p.unfold(&r, e, t)
+			if _, waits := p.pending(e); waits {
+				r.Do = nil
+				if r.Action != nil {
+					r.Action.Form, r.Action.Buttons = nil, nil
+				}
+			}
 		}
 		t.Rows = append(t.Rows, r)
 	}
@@ -471,6 +481,7 @@ func (p page) asks(e placed) []cell {
 			title.Says, _ = shorten("recommended: "+o.Title, why)
 		}
 	}
+	title.Says = p.awaits(e, title.Says)
 	kind := badge("", call.Kind)
 	kind.Class = "stage"
 	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.asker(e.it)}, title, {Class: "category"}, e.age()}
@@ -483,6 +494,7 @@ func (p page) closed(e placed) []cell {
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
 	title := cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}
 	title.Says, _ = shorten(opening(p.reason(e)), why)
+	title.Says = p.awaits(e, title.Says)
 	if it := e.it; it != nil {
 		c := p.label(ofStep, it.Step)
 		if c.Form == "" {

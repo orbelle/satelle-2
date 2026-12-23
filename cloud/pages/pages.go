@@ -88,6 +88,7 @@ type page struct {
 	Status  status
 	Hosts   []cloud.Host
 	Content any
+	Lines   []notice
 	applied engine.Applied
 	state   engine.State
 	settled map[string]ledger.Event
@@ -132,6 +133,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
 	for _, kind := range []string{engine.InActions, engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
@@ -273,7 +275,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, err := k.page(h, f, template, build, r, func(all bool) string {
+		body, tag, err := k.page(h, f, template, build, w, r, func(all bool) string {
 			if unseen != nil {
 				return ""
 			}
@@ -287,7 +289,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.Request, mark func(all bool) string) (body []byte, tag string, err error) {
+func (k *kept) page(h *Pages, f Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all bool) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
@@ -344,6 +346,16 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	if template == "act" && p.waits() {
 		p.Layout.Again = again
 	}
+	ids := sentBy(r)
+	left := ids
+	switch {
+	case template == "now" && r.Header.Get(refreshes) != "":
+		p.Lines, _ = p.lines(ids, true)
+	case template == "now":
+		p.Lines, left = p.lines(ids, false)
+	case template == "act" && p.Asked().State == stateRefused:
+		left = without(ids, p.Asked().ID)
+	}
 	all := template == "machines" && p.opensMachine()
 	if p.Mark, p.Ask = mark(all), p.Base+"changes"; all {
 		p.Ask += "?all=1"
@@ -355,6 +367,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	}
 	if err != nil {
 		return nil, "", err
+	}
+	if !slices.Equal(ids, left) {
+		h.remember(w, f.ID, left)
 	}
 	tag = tagOf(bytes.Replace(body, []byte(p.Mark), nil, 1))
 	if template == "stories" {

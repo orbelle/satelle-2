@@ -130,9 +130,9 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	const story = "/f/fac_1/stories/sto_3"
 	f := w.form(story, "Move to inking")
 	sent := w.post(f, "reason", "try again")
-	at := sent.Header().Get("Location")
-	if sent.Code != http.StatusSeeOther || at != f.action || len(w.source.acts) != 1 {
-		t.Fatalf("AC2: %d %s %+v", sent.Code, at, w.source.acts)
+	at := f.action
+	if to := sent.Header().Get("Location"); sent.Code != http.StatusSeeOther || to != home+"now" || len(w.source.acts) != 1 {
+		t.Fatalf("AC2: %d %s %+v", sent.Code, to, w.source.acts)
 	}
 	a := w.source.acts[0]
 	if a.What != cloud.ActMove || a.About != "sto_3" || a.To != "inking" || a.For == 0 || a.Reason != "try again" {
@@ -296,8 +296,9 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 		"Switch remotes off":    {About: cloud.Remotes, To: cloud.RemoteOff},
 	} {
 		w.source.acts = nil
-		if sent := w.post(w.form(home, text)); sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
-			t.Fatalf("AC6: %s is answered with %d, and sent %+v", text, sent.Code, w.source.acts)
+		f := w.form(home, text)
+		if sent := w.post(f); sent.Code != http.StatusSeeOther || sent.Header().Get("Location") != f.action || len(w.source.acts) != 1 {
+			t.Fatalf("AC6: %s is answered with %d %v, and sent %+v", text, sent.Code, sent.Header(), w.source.acts)
 		}
 		if a := w.source.acts[0]; a.What != cloud.ActRemote || a.About != want.About || a.To != want.To {
 			t.Errorf("AC6: %s sent %+v", text, a)

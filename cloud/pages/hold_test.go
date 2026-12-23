@@ -228,6 +228,8 @@ func TestAHoldIsSentOnlyWithAReasonAndTakingItOffNeedsNone(t *testing.T) {
 	for _, reason := range []string{"", "  "} {
 		if got := w.post(hold, "reason", reason); got.Code != http.StatusBadRequest || !strings.Contains(got.Body.String(), "A hold needs a reason.") {
 			t.Errorf("a hold with the reason %q answers %d: %s", reason, got.Code, got.Body)
+		} else if got.Header().Get("Set-Cookie") != "" || got.Header().Get("Location") != "" {
+			t.Errorf("a hold that was not sent is remembered, or leads away: %v", got.Header())
 		}
 	}
 	if len(w.source.acts) != 0 {

@@ -71,12 +71,16 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
 	page, action := c.story()
 	sent := c.browser.Submit(page, action, url.Values{"reason": {"no more"}})
-	waits := c.browser.Follow(sent)
+	now := c.browser.Follow(sent)
+	if now.URL.Path != "/f/north/now" || !regexp.MustCompile(`waits for a machine to take it</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(now.Body) {
+		t.Errorf("after it was sent the person is at %s:\n%s", now.URL, now.Body)
+	}
+	waits := c.browser.Open(c.server + action)
 	if sent.Status != http.StatusSeeOther || waits.URL.Path != action || !strings.Contains(waits.Body, `<noscript><meta http-equiv="refresh" content="2"></noscript>`) || waits.Header.Get("Refresh") != "" ||
 		!regexp.MustCompile(`waits</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(waits.Body) {
 		t.Fatalf("AC5: %d, and then %s with %v:\n%s", sent.Status, waits.URL, waits.Header, waits.Body)
 	}
-	if again := c.browser.Submit(page, action, url.Values{"reason": {"again"}}); again.Header.Get("Location") != action || c.stored() != 1 {
+	if again := c.browser.Submit(page, action, url.Values{"reason": {"again"}}); again.Header.Get("Location") != "/f/north/now" || c.stored() != 1 {
 		t.Errorf("AC4: a form that is sent twice leads to %s, and %d acts are stored", again.Header.Get("Location"), c.stored())
 	}
 	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.server+action, nil)

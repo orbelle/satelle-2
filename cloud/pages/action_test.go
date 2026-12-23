@@ -243,7 +243,7 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		}
 		c.Click(button(s.button))
 		if !s.needs {
-			c.Wait("document.URL.includes('/acts/')")
+			c.Wait("location.pathname === '/f/fac_1/now'")
 			if len(w.source.acts) != 1 {
 				t.Errorf("%s of %s sent %+v", s.button, s.id, w.source.acts)
 			}
@@ -313,12 +313,13 @@ func TestWhoeverIsSecondIsToldWhoAnsweredAndWhat(t *testing.T) {
 	first, gone := w.asks("sto_1", choosing), w.asks("sto_2", choosing)
 	late := func(id string, action uint64, before func()) string {
 		t.Helper()
-		sent := w.post(w.reply(id, "Choose"))
+		o := w.reply(id, "Choose")
+		w.post(o)
 		a := w.source.acts[len(w.source.acts)-1]
 		before()
 		w.refuses(a, w.book.Reply(action, a.Answer, "", patron))
 		w.source.acts[len(w.source.acts)-1].Event = uint64(len(w.source.events["fac_1"]))
-		return sent.Header().Get("Location")
+		return o.action
 	}
 	at := late("sto_1", first, func() { w.must(w.book.Reply(first, "3", "I like red", bo)) })
 	const why = "bo answered it first: 3: Red, with the note: I like red"
