@@ -348,6 +348,9 @@ func (c *checker) rules() {
 			}
 		}
 	}
+	if s.Applies != nil {
+		c.applies(s.Applies)
+	}
 	for _, g := range s.Groups {
 		if g.AtOnce < 0 {
 			c.faults.add("group %s: at_once is %d, which is below 0", g.Name, g.AtOnce)
@@ -357,6 +360,23 @@ func (c *checker) rules() {
 				c.faults.add("group %s names step %q, which does not exist", g.Name, name)
 			}
 		}
+	}
+}
+
+func (c *checker) applies(a *Applies) {
+	w, ok := c.set.Workflows[a.Workflow]
+	switch {
+	case !ok:
+		c.faults.add("the workflow that applies commits of the factory is %q, which does not exist", a.Workflow)
+	case !slices.ContainsFunc(slices.Collect(maps.Values(w.Steps)), func(s Step) bool { return s.Command != "" }):
+		c.faults.add("workflow %s has no step with a command, and only such a step applies a commit of the factory", a.Workflow)
+	case c.queued(a.Workflow):
+		c.faults.add("a queue starts workflow %s, and only a story applies a commit of the factory", a.Workflow)
+	case c.set.Rules.Default != a.Workflow && !slices.ContainsFunc(c.set.Rules.Rule, func(r Rule) bool { return r.Workflow == a.Workflow }):
+		c.faults.add("neither the default nor a rule of workflows leads a story to workflow %s, which applies commits of the factory", a.Workflow)
+	}
+	if len(a.By) == 0 {
+		c.faults.add("nobody is named who applies a commit of the factory in person")
 	}
 }
 

@@ -37,6 +37,7 @@ type Config struct {
 	Secrets      map[string]Secret
 	Trial        *engine.Trials
 	Remotes      map[string]engine.Remote
+	Apply        *engine.Applies
 
 	source string `toml:"-"`
 }

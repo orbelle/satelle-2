@@ -158,6 +158,7 @@ func (c call) print(s host.Status) {
 	for _, line := range head(s) {
 		c.say("%s", line)
 	}
+	c.say("%s", brought(s))
 	for _, part := range sections(s) {
 		c.say("\n%s", part.title)
 		if part.under != nil {
@@ -206,6 +207,9 @@ func head(s host.Status) []string {
 	newer := "no newer commit waits"
 	if s.Newer != "" {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
+		if s.Applies != "" {
+			newer = fmt.Sprintf("a newer commit %.12s waits: a story of workflow %s applies it", s.Newer, s.Applies)
+		}
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
 	if s.Items == 0 || s.Parallel != nil {
@@ -295,6 +299,14 @@ func applied(s host.Status) string {
 	}
 	if s.Commit.Title != "" {
 		text += ": " + s.Commit.Title
+	}
+	return text
+}
+
+func brought(s host.Status) string {
+	text := "the applied commit was " + s.Brought.String()
+	if s.Applies == "" {
+		text += ", and " + engine.NoneApplies
 	}
 	return text
 }
@@ -668,6 +680,7 @@ func (c call) entries(list []entry) {
 		var said struct {
 			Gate, Command, Agent, To, Verdict, Reason, Host, State, Act, Source, Commit string
 			Set                                                                         struct{ Source string }
+			Brought                                                                     engine.Brought
 		}
 		json.Unmarshal(e.Evidence, &said)
 		what := []string{e.Did}
@@ -691,6 +704,7 @@ func (c call) entries(list []entry) {
 		item := e.Item
 		if e.Did == "applied" {
 			item = ""
+			what = append(what, "commit", said.Set.Source+",", said.Brought.String())
 		}
 		rows = append(rows, []string{fmt.Sprint(e.Sequence), clock(at), e.Actor, item, e.Step, strings.Join(what, " "), said.Reason})
 	}

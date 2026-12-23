@@ -59,6 +59,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.limit` | How long one of these scripts may take. |
 | `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
 | `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+| `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
+| `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
 
 ### Remotes
 
@@ -273,7 +275,7 @@ and `waiting` are each written once.
 | `steps.NAME.skill` | The skill the agent is given. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
-| `steps.NAME.writes` | The files the agent may write, as patterns. |
+| `steps.NAME.writes` | The files the agent may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or its lease has run out. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -731,6 +733,150 @@ nothing is changed, also when the story was changed in between. Another text is 
 
 What the script prints is the reason: the last line when it passed, and the last 40 lines otherwise. A script of a
 secret that ends with anything but 0, or prints nothing, could not read it.
+
+## Only a story applies the substrate
+
+A factory can name the workflow that applies its substrate, so that no change of the process comes into force without
+the review and the approval which that workflow has:
+
+```toml
+[apply]
+workflow = "substrate"
+by = ["owner"]
+
+[secrets.GH_TOKEN]
+command = "gh-token"
+
+[repositories.factory]
+path = "."
+branch = "main"
+secrets = ["GH_TOKEN"]
+
+[people]
+ann = ["owner"]
+```
+
+- `satelle apply` then works only as the command of a step of an open story in that workflow. By hand, or from another
+  workflow, it is refused. That step runs on the prime.
+- It applies the commit which the story landed, on the branch of the one repository whose `path` is `.`: at the git
+  remote where there is one, and else in the repository itself. What changed in `.satelle` since the applied commit must
+  be the change of the story, whether it was landed by a fast-forward, a merge, a squash or a rebase. What came to the
+  branch after it is not taken along.
+- The setting that counts is the applied one. A commit that removes or changes it is applied by a story of the workflow
+  that is in force. A factory that adds the table to a substrate which is already applied does that with `satelle apply`.
+- A commit that was put on the branch without a story is in the way: the step fails and lists what is there. Another
+  story that landed first is applied first. For a commit of no story, raise a story in that workflow which takes it back.
+- `satelle check` refuses a workflow that no rule leads to, that a queue starts, or that has no step with a command. That it
+  has a review and an approval is for the factory to see to.
+- The ledger names the story of each applied commit. `satelle status` and `satelle doctor` say when no story brought it,
+  and when no workflow is named. Neither stops work.
+
+A person who is in `apply.by` can apply without a story in two cases, at a terminal and with a reason, and the ledger
+says so: the first apply of a factory, and a repair when the workflow itself cannot run. RUN.md has the commands. The commit
+is then the one that is checked out, and it must be on that branch too. An agent's session is refused. This keeps apart what
+satelle can tell apart, and is no wall against a program of the same user that hides what it is.
+
+A program from before this key cannot read the file: set it only when every machine runs a release that knows it.
+
+This workflow has a review, a pull request and an approval:
+
+```toml
+name = "substrate"
+start = "refresh"
+stuck = "blocked"
+
+[steps.refresh]
+command = "refresh"
+pass = "propose"
+
+[steps.propose]
+agent = "coder"
+skill = "substrate"
+writes = [".satelle/**"]
+gates = ["substrate-review"]
+pass = "approval"
+fail = "propose"
+
+[steps.approval]
+gates = ["substrate-pull-request"]
+pass = "land"
+fail = "propose"
+
+[steps.land]
+command = "land"
+pass = "apply"
+fail = "refresh"
+
+[steps.apply]
+command = "apply"
+pass = "done"
+fail = "blocked"
+
+[steps.done]
+end = true
+
+[steps.blocked]
+park = true
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["blocked"]
+to = "@prior"
+
+[[route]]
+from = ["*", "blocked"]
+to = "cancelled"
+by = ["owner"]
+
+[gates.substrate-review]
+review = "substrate-review"
+agents = ["reviewer"]
+other_family = true
+
+[gates.substrate-pull-request]
+ask = "pr-ask"
+answer = "pr-answer"
+every = "1m"
+limit = "5d"
+secrets = ["GH_TOKEN"]
+
+[[workflows.rule]]
+repository = "factory"
+workflow = "substrate"
+```
+
+The scripts `pr-ask`, `pr-answer` and `gh-token` are those of the next section. `.satelle/scripts/refresh` takes in what others landed:
+
+```sh
+#!/bin/sh
+set -eu
+git fetch --quiet origin "$SATELLE_BASE" || exit 75
+git merge --quiet --no-edit FETCH_HEAD || { git merge --abort; echo "$SATELLE_BASE does not merge into the story"; exit 75; }
+```
+
+`.satelle/scripts/land` puts the approved commit itself on the branch. When the branch has moved on it fails, and the story
+goes back to `refresh`, to be reviewed and approved again:
+
+```sh
+#!/bin/sh
+set -eu
+git fetch --quiet origin "$SATELLE_BASE" || exit 75
+if git merge-base --is-ancestor "$SATELLE_REVISION" FETCH_HEAD; then
+	echo "$SATELLE_REVISION is already on $SATELLE_BASE"
+	exit 0
+fi
+git merge-base --is-ancestor FETCH_HEAD "$SATELLE_REVISION" || { echo "$SATELLE_BASE has moved on"; exit 1; }
+git push --quiet origin "$SATELLE_REVISION:refs/heads/$SATELLE_BASE" || exit 75
+```
+
+`.satelle/scripts/apply` applies it. It can be run again: what this story already applied stays as it is.
+
+```sh
+#!/bin/sh
+exec "$SATELLE" apply
+```
 
 ## An approval on a GitHub pull request
 

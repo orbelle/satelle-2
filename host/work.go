@@ -279,8 +279,8 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	return r, nil
 }
 
-func (p place) within(ctx context.Context, older, newer string) bool {
-	_, err := p.git(ctx, "merge-base", "--is-ancestor", older, newer)
+func (t tree) within(ctx context.Context, older, newer string) bool {
+	_, err := t.git(ctx, "merge-base", "--is-ancestor", older, newer)
 	return err == nil
 }
 
@@ -291,14 +291,14 @@ func (p place) files(ctx context.Context) (string, error) {
 	return p.line(ctx, "write-tree")
 }
 
-func (p place) diff(ctx context.Context, base, head string) (string, error) {
-	return p.git(ctx, "diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head)
+func (t tree) diff(ctx context.Context, base, head string, paths ...string) (string, error) {
+	return t.git(ctx, append([]string{"diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--"}, paths...)...)
 }
 
 var movesWithTheBase = regexp.MustCompile(`(?m)^(index [0-9a-f]+\.\.[0-9a-f]+|@@ -[0-9,]+ \+[0-9,]+ @@.*)`)
 
-func (p place) change(ctx context.Context, base, head string) (string, error) {
-	diff, err := p.diff(ctx, base, head)
+func (t tree) change(ctx context.Context, base, head string, paths ...string) (string, error) {
+	diff, err := t.diff(ctx, base, head, paths...)
 	if err != nil || diff == "" {
 		return "", err
 	}
@@ -336,20 +336,70 @@ func (p place) begin(ctx context.Context, start, revision string) error {
 	return err
 }
 
-func (p place) keep(ctx context.Context, start string, writes []string, message string) (outside []string, err error) {
+func (p place) taken(ctx context.Context, start string) (from string, clashes []string, err error) {
+	tip, err := p.tip(ctx)
+	if err != nil {
+		return "", nil, err
+	}
+	sides := []string{"merge-base", tip, "HEAD"}
+	if merging := p.commit(ctx, "MERGE_HEAD"); merging != "" {
+		sides = append(sides, merging)
+	}
+	came, err := p.line(ctx, sides...)
+	if err != nil || p.within(ctx, came, start) {
+		return start, nil, nil
+	}
+	out, err := p.feed(ctx, start+" "+came+"\n", "merge-tree", "--stdin", "--name-only", "--no-messages")
+	if err != nil {
+		return "", nil, err
+	}
+	merged := names(out)
+	if len(merged) < 2 {
+		return "", nil, fmt.Errorf("git merge-tree in %s gave no tree: %q", p.dir, out)
+	}
+	return merged[1], merged[2:], nil
+}
+
+func (p place) back(ctx context.Context, start string) error {
+	tip, err := p.tip(ctx)
+	if err != nil {
+		return err
+	}
+	base, err := p.line(ctx, "merge-base", start, tip)
+	if err != nil {
+		return err
+	}
+	for _, args := range [][]string{{"reset", "--quiet", "--hard", start}, {"clean", "--quiet", "-d", "--force", "--force"},
+		{"update-ref", p.base(), base}, {"update-ref", "-d", start}} {
+		if _, err := p.git(ctx, args...); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (p place) keep(ctx context.Context, start string, writes []string, message string) (outside, clashed []string, err error) {
+	from := start
 	if p.hasCommits() {
 		if _, err := p.git(ctx, "symbolic-ref", "HEAD", "refs/heads/"+p.branch()); err != nil {
-			return nil, err
+			return nil, nil, err
 		}
 		if _, err := p.git(ctx, "add", "--all", "."); err != nil {
-			return nil, err
+			return nil, nil, err
+		}
+		if from, clashed, err = p.taken(ctx, start); err != nil {
+			return nil, nil, err
+		}
+		clashed = slices.DeleteFunc(clashed, func(name string) bool { return covers(writes, name) })
+		if len(clashed) != 0 {
+			return nil, clashed, p.back(ctx, start)
 		}
 	} else if _, err := p.files(ctx); err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	list, err := p.git(ctx, "diff-index", "--cached", "-r", "-z", "--name-only", "--no-renames", start)
+	list, err := p.git(ctx, "diff-index", "--cached", "-r", "-z", "--name-only", "--no-renames", from)
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
 	for _, name := range names(list) {
 		if !covers(writes, name) {
@@ -357,25 +407,25 @@ func (p place) keep(ctx context.Context, start string, writes []string, message 
 		}
 	}
 	if len(outside) != 0 {
-		if _, err := p.feed(ctx, strings.Join(outside, "\x00"), "--literal-pathspecs", "restore", "--source="+start, "--staged", "--worktree",
+		if _, err := p.feed(ctx, strings.Join(outside, "\x00"), "--literal-pathspecs", "restore", "--source="+from, "--staged", "--worktree",
 			"--pathspec-from-file=-", "--pathspec-file-nul"); err != nil {
-			return outside, err
+			return outside, nil, err
 		}
 	}
 	if p.hasCommits() {
 		changed, err := p.git(ctx, "diff-index", "--cached", "--name-only", "HEAD")
 		if err != nil {
-			return outside, err
+			return outside, nil, err
 		}
 		if changed != "" {
 			if _, err := p.feed(ctx, message, "-c", "user.name=Satelle", "-c", "user.email=satelle@localhost",
 				"commit", "--quiet", "--no-verify", "--cleanup=verbatim", "--file=-"); err != nil {
-				return outside, err
+				return outside, nil, err
 			}
 		}
 	}
 	_, err = p.git(ctx, "update-ref", "-d", start)
-	return outside, err
+	return outside, nil, err
 }
 
 var globs = strings.NewReplacer(`\*\*/`, `(.*/)?`, `\*\*`, `.*`, `\*`, `[^/]*`, `\?`, `[^/]`)
