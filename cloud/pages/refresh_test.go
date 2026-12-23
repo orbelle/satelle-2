@@ -30,6 +30,7 @@ const clock = `(() => {
 	const settled = async () => {
 		for (let quiet = 0; quiet < 5 && document.querySelector('#refresh [aria-disabled]') && !window.slow; quiet = flights ? 0 : quiet + 1) await new Promise(done => later(done, 20));
 	};
+	window.addEventListener('mousemove', e => { window.mouse = {screenX: e.screenX, screenY: e.screenY}; }, true);
 	window.tick = async wait => {
 		const end = now + wait;
 		for (;;) {
@@ -141,10 +142,22 @@ func (d *desk) is(what, script string) {
 	}
 }
 
+func (d *desk) move(selector string) {
+	d.w.t.Helper()
+	d.Run("window.was = window.mouse", nil)
+	d.Hover(selector)
+	d.Wait("window.mouse && (!was || mouse.screenX !== was.screenX || mouse.screenY !== was.screenY)")
+}
+
 const (
 	bar   = "document.querySelector('#refresh')"
 	now   = bar + ".querySelector('button')"
 	quiet = "!" + now + ".hasAttribute('aria-disabled')"
+	arrow = "getComputedStyle(" + now + ".querySelector('svg'))"
+	usual = now + ".title === 'Refresh now' && " + now + ".getAttribute('aria-label') === 'Refresh now' && !" + orange
+	pause = now + ".title === 'Refresh now, the refresh is paused' && " + now + ".getAttribute('aria-label') === " + now + ".title && " + orange
+
+	orange = "['rgb(194, 65, 12)', 'rgb(224, 133, 95)'].includes(getComputedStyle(" + now + ").color)"
 )
 
 func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
@@ -161,12 +174,12 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 			d.is(at, `(() => {
 				const main = document.querySelector('#main'), pad = parseFloat(getComputedStyle(main).paddingRight), right = main.getBoundingClientRect().right - pad;
 				const bar = document.querySelector('#refresh').getBoundingClientRect(), title = document.querySelector('#main h1').getBoundingClientRect();
-				const parts = [...document.querySelectorAll('#refresh > span:first-child, #refresh label, #refresh button')].map(e => e.getBoundingClientRect());
-				return Math.abs(bar.right - right) < 2 && bar.top <= title.top + 1 && parts.length === 3 && parts.every(r => r.width > 10 && r.height > 10 && r.right <= innerWidth) && parts[2].right > right - 2;
+				const parts = [...document.querySelectorAll('#refresh > span:first-child, #refresh button')].map(e => e.getBoundingClientRect());
+				return Math.abs(bar.right - right) < 2 && bar.top <= title.top + 1 && parts.length === 2 && Math.abs(parts[0].top + parts[0].bottom - parts[1].top - parts[1].bottom) < 4 && parts[0].right < parts[1].left && parts[1].left - parts[0].right < 20 && parts.every(r => r.width > 10 && r.height > 10 && r.right <= innerWidth) && parts[1].right > right - 2;
 			})()`)
 			d.is(at, "document.documentElement.scrollWidth <= innerWidth && "+bar+".querySelector('a').hidden")
 			d.tick(3 * time.Second)
-			d.is(at, bar+".innerText.replace(/\\s+/g, ' ').startsWith('Shown 3s ago Refresh by itself')")
+			d.is(at, bar+".innerText.trim() === 'Shown 3s ago'")
 		}
 	}
 }
@@ -174,15 +187,17 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 func TestTheButtonAsksOnceAndSaysSoOnceAC2(t *testing.T) {
 	t.Parallel()
 	d := filled(t).desk(home)
+	d.is("AC2: the button is an arrow with a name", usual+" && "+now+".textContent === '' && "+now+".querySelector('svg')")
 	hold := make(chan struct{})
 	d.serve(0, hold)
 	for range 3 {
 		d.Click("#refresh button")
 	}
 	d.is("AC2: while the page asks", now+".getAttribute('aria-disabled') === 'true' && document.activeElement === "+now)
-	d.is("AC2: the spinner turns", "getComputedStyle(document.querySelector('.spinner')).animationName === 'turning'")
+	d.is("AC2: the arrow turns", arrow+".animationName === 'turning'")
 	d.Look(1600, 1000, "light", "reduce")
-	d.is("AC2: the spinner stands still", "getComputedStyle(document.querySelector('.spinner')).animationName === 'none'")
+	d.is("AC2: the arrow stands still for who wants no motion", arrow+".animationName === 'none'")
+	d.Look(1600, 1000, "light", "no-preference")
 	d.serve(0, nil)
 	close(hold)
 	d.Run("tick(999)", nil)
@@ -194,8 +209,11 @@ func TestTheButtonAsksOnceAndSaysSoOnceAC2(t *testing.T) {
 		t.Errorf("AC2: four presses close together ask for %q", got)
 	}
 	d.is("AC2: a screen reader is told once", "said.join() === 'The page is up to date.' && document.activeElement === "+now)
-	d.is("AC2: the spinner is there while the page asks only", "getComputedStyle(document.querySelector('.spinner')).visibility === 'hidden'")
-	d.Click("#refresh button")
+	d.is("AC2: the arrow turns while the page asks only", arrow+".animationName === 'none'")
+	d.Run("[...document.querySelectorAll('.views a')].at(-1).focus()", nil)
+	d.Press("Tab")
+	d.is("AC2: the keyboard reaches the button", "document.activeElement === "+now)
+	d.Press("Enter")
 	d.Run("tick(1000)", nil)
 	d.Wait(quiet)
 	d.is("AC2: the next press is told too", "said.length === 2")
@@ -255,10 +273,19 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 	t.Parallel()
 	d := filled(t).desk(home)
+	places := []string{"#main h1", "#refresh span"}
+	use := func() {
+		t.Helper()
+		d.move(places[0])
+		slices.Reverse(places)
+	}
 	after := func(what string, wait time.Duration) {
 		t.Helper()
-		if early := d.tick(wait - time.Millisecond); early != "" {
-			t.Errorf("AC4: %s: it asks for %q before %s", what, early, wait)
+		for left := wait - time.Millisecond; left > 0; left -= 30 * time.Second {
+			use()
+			if early := d.tick(min(left, 30*time.Second)); early != "" {
+				t.Errorf("AC4: %s: it asks for %q before %s", what, early, wait)
+			}
 		}
 		if got := d.tick(time.Millisecond); got != "changes" {
 			t.Errorf("AC4: %s: after %s it asks for %q", what, wait, got)
@@ -272,8 +299,13 @@ func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 		t.Errorf("AC4: a hidden page asks for %q", got)
 	}
 	d.Run("leave(false)", nil)
+	d.is("AC4: shown again after ten minutes", pause)
+	if got := d.tick(time.Minute); got != "" {
+		t.Errorf("AC4: a page that is shown again and not used asks for %q", got)
+	}
+	use()
 	if got := d.tick(0); got != "changes" {
-		t.Errorf("AC4: a page that is shown again asks for %q", got)
+		t.Errorf("AC4: a page that is shown again and used asks for %q", got)
 	}
 	d.tick(4 * time.Second)
 	d.Run("leave(true); leave(false)", nil)
@@ -292,6 +324,18 @@ func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 	for range 2 {
 		after("a silent server", 300*time.Second)
 	}
+	if got := d.tick(2 * time.Minute); got != "" {
+		t.Errorf("AC7: while it rests and the server is silent the page asks for %q", got)
+	}
+	d.is("AC7: it rests", pause)
+	after("used again while the server is silent", 180*time.Second)
+	if got := d.tick(6 * time.Minute); got != "" {
+		t.Errorf("AC7: while it rests for longer than it waits the page asks for %q", got)
+	}
+	use()
+	if got := d.tick(0); got != "changes" {
+		t.Errorf("AC7: used again after it waited long enough the page asks for %q", got)
+	}
 	d.is("AC4: it is said once", "said.length === 1 && "+quiet)
 	d.serve(http.StatusSeeOther, nil)
 	after("a sign-in that has ended", 300*time.Second)
@@ -305,11 +349,14 @@ func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
 	defer close(hold)
 	d.serve(0, hold)
 	d.Run("window.slow = true", nil)
+	use()
 	d.tick(10 * time.Second)
 	d.is("AC4: it waits for the answer", now+".hasAttribute('aria-disabled')")
 	for _, wait := range []time.Duration{20 * time.Second, 40 * time.Second} {
+		use()
 		d.tick(20 * time.Second)
 		d.Wait(quiet + " && !" + line + ".hidden")
+		use()
 		d.tick(wait - time.Millisecond)
 		d.is(fmt.Sprintf("AC4: less than %s after a server that hangs", wait), quiet)
 		d.tick(time.Millisecond)
@@ -424,40 +471,101 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	refreshed("a story is being written", "form.isConnected && form.querySelector('[name=title]').value === 'An idea' && form.text.value === 'It goes' && form.seed.value === seed && !form.querySelector('option[value=\"brand new\"]')")
 }
 
-func TestTheSwitchIsOnAndIsKeptAC6(t *testing.T) {
+func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 	t.Parallel()
-	d := filled(t).desk(home)
-	const box = "document.querySelector('#refresh input')"
-	d.is("AC6: at first", box+".checked")
-	d.Click("#refresh label")
-	d.is("AC6: after a click", "!"+box+".checked")
-	if got := d.tick(5 * time.Minute); got != "" {
-		t.Errorf("AC6: a page that is switched off asks for %q", got)
+	w := filled(t)
+	for i := range 20 {
+		w.create(fmt.Sprintf("sto_1%02d", i), engine.Created{Title: fmt.Sprintf("Verse %d", i), Category: "verse"})
 	}
-	d.open(listed)
-	d.is("AC6: on the next page", "!"+box+".checked")
-	if got := d.tick(5 * time.Minute); got != "" {
-		t.Errorf("AC6: the next page asks for %q", got)
+	d := w.desk(home)
+	d.Look(1600, 600, "light", "reduce")
+	d.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
+	d.open(listed + "?category=verse")
+	asks := func(what string, wait time.Duration, want string) {
+		t.Helper()
+		if got := d.tick(wait); got != want {
+			t.Errorf("%s: within %s the page asks for %q, and not %q", what, wait, got, want)
+		}
 	}
-	d.Click("#refresh button")
+	rests := func(what string, left time.Duration, want string) {
+		t.Helper()
+		asks(what, left-time.Millisecond, want)
+		d.is(what+": just before the minute is over", usual)
+		asks(what, time.Millisecond, "")
+		d.is(what+": once the minute is over", pause)
+		asks(what+": while it rests", 10*time.Minute, "")
+	}
+	const frames = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
+	touch := func() { d.Run("document.body.dispatchEvent(new Event('touchstart', {bubbles: true}))", nil) }
+
+	for range 5 {
+		asks("AC3: a page that was opened", 10*time.Second-time.Millisecond, "")
+		asks("AC3: a page that was opened", time.Millisecond, "changes")
+	}
+	rests("AC4: a page that was only opened", 10*time.Second, "")
+	d.is("AC5: the age counts on", bar+".innerText.trim() === 'Shown 10m 10s ago'")
+	for scheme, colour := range map[string]string{"light": "rgb(194, 65, 12)", "dark": "rgb(224, 133, 95)"} {
+		d.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+		d.is("AC5: the button in the look "+scheme, "getComputedStyle("+now+").color === '"+colour+"'")
+	}
+
+	const minute = "changes changes changes changes changes"
+	for _, sign := range []struct {
+		what string
+		give func()
+	}{
+		{"the mouse moves", func() { d.move("#main h1") }},
+		{"a click", func() { d.Click("#main h1") }},
+		{"a key", func() { d.Press("Escape") }},
+		{"a scroll", func() { d.Run("scrollBy({top: 40, behavior: 'instant'})", nil) }},
+		{"a touch", touch},
+	} {
+		sign.give()
+		d.Wait(usual)
+		asks("AC6: "+sign.what, 0, "changes")
+		rests("AC4: "+sign.what, time.Minute, minute)
+	}
+
+	d.Run("scrollBy({top: document.querySelector('#s-sto_104').getBoundingClientRect().top - 200, behavior: 'instant'}); "+frames, nil)
+	d.Wait(usual)
+	asks("AC6: a scroll to a row", 0, "changes")
+	d.Run("window.place = scrollY", nil)
+	d.change(func() {
+		w.create("sto_999", engine.Created{Title: "The newest", Category: "verse"})
+		w.toPatron("sto_999")
+	})
+	asks("AC3: a row comes in above", 10*time.Second, "changes page")
+	d.Run(frames, nil)
+	d.is("AC4: the page scrolled by itself", "scrollY > place")
+	d.Run("document.body.dispatchEvent(new MouseEvent('mousemove', {bubbles: true, ...mouse}))", nil)
+	rests("AC4: the page moves under a mouse that is still", 50*time.Second, "changes changes changes changes")
+
+	touch()
+	asks("AC6: a touch", 5*time.Second, "changes")
+	touch()
+	asks("AC4: used again after 5 seconds", time.Minute, minute+" changes")
+	d.is("AC4: a minute after the last sign", pause)
+	touch()
+	d.is("AC6: used again 5 seconds after the last asking", usual)
+	asks("AC6: what is shown is younger than 10 seconds", 5*time.Second-time.Millisecond, "")
+	asks("AC6: what is shown is 10 seconds old", time.Millisecond, "changes")
+	rests("AC4: after that", 55*time.Second, minute)
+
+	d.Run(now+".focus({preventScroll: true})", nil)
+	d.Press("Enter")
 	d.Run("tick(1000)", nil)
 	d.Wait(quiet)
+	d.is("AC6: a press ends the pause", usual)
 	if got := d.requests(); got != "page" {
-		t.Errorf("AC6: the button asks for %q", got)
+		t.Errorf("AC6: a press while the page rests asks for %q", got)
 	}
-	d.Click("#refresh label")
-	if got := d.tick(10 * time.Second); got != "changes" {
-		t.Errorf("AC6: a page that is switched on again asks for %q", got)
-	}
-	d.open(home)
-	d.is("AC6: on again", box+".checked")
 }
 
 func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	b, page := w.browse(listed + "?category=verse&open=sto_1")
-	for _, want := range []string{`<span hidden>Shown <time></time> ago</span>`, `<label hidden><input type="checkbox"`, `<button type="button" hidden>`, `<a href="">Refresh</a>`} {
+	for _, want := range []string{"<span hidden>Shown <time></time> ago</span>\n<a href=\"\">Refresh</a><button type=\"button\" hidden "} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC7: without scripts the page lacks %s", want)
 		}

@@ -1,8 +1,7 @@
 {{define "time"}}{{if not .IsZero}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}{{end}}
 
 {{define "fresh"}}<div class="fresh" id="refresh" data-ask="{{.Ask}}" data-mark="{{.Mark}}"><span hidden>Shown <time></time> ago</span>
-<label hidden><input type="checkbox" autocomplete="off"> Refresh by itself</label>
-<a href="">Refresh</a><button type="button" hidden><span class="spinner" aria-hidden="true"></span>Refresh now</button>
+<a href="">Refresh</a><button type="button" hidden aria-label="Refresh now" title="Refresh now"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M20 12a8 8 0 1 1-2.3-5.7L20 8.6M20 3.6v5h-5"/></svg></button>
 <span class="said" role="status"></span><p class="tone-held" hidden></p></div>{{end}}
 
 {{define "open"}}{{template "top" .}}<div class="mail">

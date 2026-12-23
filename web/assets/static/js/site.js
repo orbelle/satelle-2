@@ -233,6 +233,9 @@
     }
   }
 
+  // Where the page scrolled to by itself, which is no sign of a person.
+  var kept;
+
   // Changes the page, and leaves what is read where it is.
   function still(change) {
     if (!scrollY) {
@@ -254,17 +257,18 @@
     if (moved.length) {
       scrollBy({ top: moved[Math.floor(moved.length / 2)], behavior: 'instant' });
     }
+    kept = scrollY;
   }
 
   function refresh(bar) {
     var beat = 10000;
     var longest = 300000;
     var patience = 20000;
+    var idle = 60000;
     var news = 'New data is shown.';
     var main = document.getElementById('main');
     var link = bar.querySelector('a');
     var button = bar.querySelector('button');
-    var choice = bar.querySelector('input');
     var time = bar.querySelector('time');
     var told = bar.querySelector('.said');
     var fault = bar.querySelector('p');
@@ -274,7 +278,11 @@
     var wait = beat;
     var busy = false;
     var held = null;
+    var used = began;
+    var resting = false;
+    var place = '';
     var timer;
+    var watcher;
 
     function shown() {
       time.setAttribute('data-ago', '');
@@ -285,8 +293,59 @@
 
     function plan(pause) {
       clearTimeout(timer);
-      if (choice.checked && !document.hidden && !busy) {
-        timer = setTimeout(ask, Math.max(0, began + pause - Date.now()));
+      if (!resting && !document.hidden && !busy) {
+        timer = setTimeout(next, Math.max(0, began + pause - Date.now()));
+      }
+    }
+
+    // A computer that slept may come here before the watcher does.
+    function next() {
+      watch();
+      if (!resting) {
+        ask();
+      }
+    }
+
+    // Rests once nobody has used the page for a minute.
+    function watch() {
+      clearTimeout(watcher);
+      var left = used + idle - Date.now();
+      if (left > 0) {
+        watcher = setTimeout(watch, left);
+      } else {
+        clearTimeout(timer);
+        rest(true);
+      }
+    }
+
+    function rest(on) {
+      resting = on;
+      button.classList.toggle('paused', on);
+      button.title = on ? 'Refresh now, the refresh is paused' : 'Refresh now';
+      button.setAttribute('aria-label', button.title);
+    }
+
+    function use() {
+      used = Date.now();
+      if (resting) {
+        rest(false);
+        watch();
+        plan(wait);
+      }
+    }
+
+    // A browser may send a move when the page moves under a mouse that is still.
+    function moved(event) {
+      var at = event.screenX + ' ' + event.screenY;
+      if (at !== place) {
+        place = at;
+        use();
+      }
+    }
+
+    function scrolled(event) {
+      if (event.target !== document || scrollY !== kept) {
+        use();
       }
     }
 
@@ -378,9 +437,7 @@
       began = Date.now();
       wait = Math.min(longest, wait * 2);
       var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' : 'The server does not answer.';
-      if (choice.checked) {
-        text += ' This page goes on when it can.';
-      }
+      text += ' This page goes on when it can.';
       var first = fault.hidden || fault.textContent !== text;
       still(function () {
         fault.textContent = text;
@@ -435,23 +492,18 @@
       });
     }
 
-    try {
-      choice.checked = localStorage.getItem('satelle-refresh') !== 'off';
-    } catch (e) {
-      choice.checked = true;
-    }
-    choice.parentNode.hidden = button.hidden = false;
+    button.hidden = false;
     link.hidden = true;
-    choice.addEventListener('change', function () {
-      try {
-        localStorage.setItem('satelle-refresh', choice.checked ? 'on' : 'off');
-      } catch (e) {
-        /* the choice still applies for this page view */
-      }
+    button.addEventListener('click', press);
+    ['mousedown', 'click', 'keydown', 'keyup', 'wheel', 'touchstart', 'touchmove'].forEach(function (sign) {
+      document.addEventListener(sign, use, { capture: true, passive: true });
+    });
+    document.addEventListener('mousemove', moved, { capture: true, passive: true });
+    document.addEventListener('scroll', scrolled, { capture: true, passive: true });
+    document.addEventListener('visibilitychange', function () {
+      watch();
       plan(wait);
     });
-    button.addEventListener('click', press);
-    document.addEventListener('visibilitychange', function () { plan(wait); });
     document.addEventListener('selectionchange', function () {
       if (put() && !busy) {
         told.textContent = news;
@@ -459,6 +511,7 @@
     });
     addEventListener('pageshow', function (event) {
       if (event.persisted) {
+        use();
         old();
       }
     });
@@ -469,6 +522,7 @@
       plan(0);
     }
 
+    watch();
     var way = performance.getEntriesByType('navigation')[0];
     if (way && way.type === 'back_forward') {
       old();
