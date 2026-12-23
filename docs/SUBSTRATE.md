@@ -162,7 +162,7 @@ and `waiting` are each written once.
 | `steps.NAME.writes` | The files the agent may write, as patterns. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.secrets` | The secrets the command is given. |
-| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or its lease has run out. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
 | `steps.NAME.queue` | The queue the item then waits in. |

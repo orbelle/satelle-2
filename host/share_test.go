@@ -1156,18 +1156,57 @@ func TestAC3AStepForThePrimeWaitsForItAndTheNextPrimeDoesIt(t *testing.T) {
 	b.didOnce(fl.stage, "sto_2", "host 2")
 }
 
-func TestAC3AStepForThePrimeIsNotLeftWithAMachineThatIsNotPrimeAnyMore(t *testing.T) {
+func TestAC3AStepForThePrimeEndsOnTheEarlierPrimeBeforeTheNextOneDoesIt(t *testing.T) {
 	t.Parallel()
-	w := newSmall(t)
-	w.two(offer{Items: 9})
-	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
-	defer cancel()
-	r := spread{f: w.Factory}.Run(ctx, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Worker: "host 2", Prime: true})
-	if r.Verdict != engine.Cannot || r.Lost != r.Reason || !strings.Contains(r.Lost, "only the prime does this step") || !strings.Contains(r.Lost, "(host 2) is not prime any more") {
-		t.Errorf("AC3: the report is %+v", r)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl, a, b := s.handing("", map[string]string{
+		"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"alone\"\nprime = true\npass = \"last\"\n[steps.last]\nend = true\n",
+		"rules.toml": onlyRule,
+	}, map[string]string{"alone": "if [ -e $stage/pid ]; then\n\tif kill -0 $(cat $stage/pid); then echo both > $stage/both; fi\n\texit 0\nfi\necho $$ > $stage/new\nmv $stage/new $stage/pid\nwhile [ ! -e $stage/open ]; do sleep 0.1; done\n"})
+	t.Cleanup(func() { write(t, filepath.Join(fl.stage, "open"), "") })
+	a.raise("sto_1")
+	a.until("the step runs", func() bool { return exists(filepath.Join(fl.stage, "pid")) })
+	a.until("all is sent", func() bool { j, err := a.Joined(); return err == nil && j.Unsent == 0 })
+	a.hears = func(said string) {
+		if strings.Contains(said, "is handed over to") {
+			a.cut.Store(true)
+			a.role.set(true, true, 1, time.Time{})
+		}
 	}
-	if ctx.Err() != nil || len(w.share.errands) != 0 {
-		t.Errorf("AC3: it waited for the other machine: %v, %v", ctx.Err(), w.share.errands)
+	a.handsOver()
+	a.hears = nil
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	b.says("this host is prime under number")
+	a.cut.Store(false)
+	a.serveNext(takes)
+	b.until("the next prime ends the story", func() bool { return b.ended("sto_1") })
+	var who []string
+	for _, begun := range b.did("sto_1", engine.OpStarted) {
+		who = append(who, begun.Worker)
+	}
+	if !slices.Equal(who, []string{"host 1", "host 2"}) {
+		t.Errorf("AC3: the step was started on %v", who)
+	}
+	if exists(filepath.Join(fl.stage, "both")) {
+		t.Error("AC3: the step ran on both machines at once")
+	}
+}
+
+func TestAC3AStepForThePrimeIsNotRunUnderALease(t *testing.T) {
+	t.Parallel()
+	h := newAhead(t)
+	ran := 0
+	h.runners = map[engine.Kind]engine.Runner{engine.KindCommand: h.runner(func(context.Context, engine.Action) (engine.Report, error) {
+		ran++
+		return engine.Report{Verdict: engine.Passed}, nil
+	})}
+	a := engine.Action{Item: "sto_1", Kind: engine.KindCommand, Revision: h.now, Prime: true}
+	if p := h.carryOut(t.Context(), a); ran != 0 || p.Unfit || !strings.Contains(p.Lost, "only the prime does this step") {
+		t.Errorf("AC3: it ran %d times, and %+v came back", ran, p)
+	}
+	made := &hand{f: h.Factory, parcel: &parcel{Report: engine.Report{Verdict: engine.Passed}, Now: &h.now}}
+	if p := h.carryOut(context.WithValue(t.Context(), inHand{}, made), a); ran != 0 || p.Lost != "" || p.Report.Verdict != engine.Passed {
+		t.Errorf("AC3: what it had made as the prime does not count: it ran %d times, and %+v came back", ran, p)
 	}
 }
 

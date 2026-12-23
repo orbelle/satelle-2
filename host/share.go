@@ -278,6 +278,12 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 
 func (f *Factory) carryOut(ctx context.Context, a engine.Action) parcel {
 	h := handOf(ctx)
+	if a.Prime && (h == nil || h.parcel == nil) {
+		if c := h.at(); c != nil {
+			c.end()
+		}
+		return lost("%s, and this machine is not prime any more", onlyPrime)
+	}
 	source, err := f.source()
 	if err == nil {
 		err = f.hold(ctx, source)
@@ -384,10 +390,6 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		}
 	}
 	host, away := f.away(who)
-	if away && a.Prime {
-		why := fmt.Sprintf("%s, and %s is not prime any more", onlyPrime, f.role.name(host))
-		return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
-	}
 	if !away && !f.share.carries(a.Event()) {
 		r := s.local.Run(ctx, a)
 		if ctx.Err() != nil || !f.role.many() {
