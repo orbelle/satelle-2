@@ -1458,7 +1458,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 		sought bool
 	}{{other, true}, {step, false}} {
 		w.seeks(t.Context(), c.a, "", "it waits")
-		if _, sought := w.remotes.sought.Load("sto_1"); sought != c.sought {
+		if _, sought := w.remotes.sought.Load(pieceOf(c.a)); sought != c.sought {
 			t.Errorf("AC2: %+v seeks a machine more: %v", c.a, sought)
 		}
 	}
@@ -1503,6 +1503,136 @@ func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
 	hosts[1].Serves = false
 	w.role.know(hosts)
 	refused("when the other does not serve")
+}
+
+func (w *trial) withLabels() {
+	w.t.Helper()
+	w.edit(configFile, "[machine]", strings.Replace(labelled(farAway, "x"), "[remotes.far]", "[remotes.x]", 1)+
+		strings.SplitN(strings.Replace(labelled(farAway, "y"), "[remotes.far]", "[remotes.y]", 1), "[secrets", 2)[0]+"[machine]")
+	scripts := map[string]string{}
+	for name, text := range farScripts() {
+		scripts["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(scripts)
+	must(w.t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	hosts := []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	for i, name := range []string{"x", "y"} {
+		id := "rem_" + name
+		host := cloud.Host{ID: int64(i + 2), Serves: true}
+		must(w.t, w.Book.StartRemote(id, name, "", satelle))
+		must(w.t, w.Book.JoinRemote(id, host.Worker(), satelle))
+		text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
+		must(w.t, err)
+		host.Offer = text
+		hosts = append(hosts, host)
+	}
+	w.role.know(hosts)
+}
+
+func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.withLabels()
+	all := w.role.known()
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	gate, check := step, step
+	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
+	for what, a := range map[string]engine.Action{"the step": step, "a gate": gate, "a look for an answer": check} {
+		for _, c := range []struct {
+			labels []string
+			hosts  []cloud.Host
+			who    []string
+			why    string
+		}{
+			{nil, all, []string{"host 1"}, ""},
+			{[]string{"x"}, all, []string{"host 2"}, ""},
+			{[]string{"y"}, all, []string{"host 3"}, ""},
+			{[]string{"x", "y"}, all, []string{"host 2", "host 3"}, ""},
+			{[]string{"y"}, all[:2], []string{""}, noLabel},
+			{[]string{"x"}, all[:1], []string{""}, noLabel},
+		} {
+			w.role.know(c.hosts)
+			a.Labels = c.labels
+			if who, why, _ := w.assign(t.Context(), a); !slices.Contains(c.who, who) || !strings.Contains(why, c.why) {
+				t.Errorf("%s with the labels %v goes to %q, and not to one of %q: %s", what, c.labels, who, c.who, why)
+			}
+		}
+	}
+	w.role.know(all)
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	step.Labels = nil
+	if who, why, full := w.assign(t.Context(), step); who != "" || !slices.Equal(full, []string{"host 1"}) || strings.Count(why, onlyLabel) != 2 {
+		t.Errorf("without a place on the prime work without a label goes to %q, and %v are full: %s", who, full, why)
+	}
+	w.role.know(all[:2])
+	step.Labels = []string{"y"}
+	if who, _, full := w.assign(t.Context(), step); who != "" || len(full) != 0 {
+		t.Errorf("work for a label that no machine has goes to %q, and holds others back at %v", who, full)
+	}
+	w.remoteID = "rem_x"
+	step.Labels = nil
+	w.count("sto_2", -1)
+	w.count("sto_3", -1)
+	w.role.know(all[:1])
+	w.role.hires = true
+	if who, why, _ := w.assign(t.Context(), step); who != "" || !strings.Contains(why, onlyLabel) {
+		t.Errorf("a prime with a label takes work without one as %q: %s", who, why)
+	}
+}
+
+func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.withLabels()
+	all := w.role.known()
+	w.role.know([]cloud.Host{all[0], all[2]})
+	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Attempt: 1, Labels: []string{"x"}, LabelWait: engine.Duration(time.Hour)}
+	goes := func(what, want string) {
+		t.Helper()
+		if who, why, _ := w.assign(t.Context(), a); who != want {
+			t.Errorf("%s: it goes to %q, and not to %q: %s", what, who, want, why)
+		}
+	}
+	passes := func(d time.Duration) {
+		w.labelled.Range(func(of, found any) bool {
+			l := found.(labelWait)
+			l.since = l.since.Add(-d)
+			w.labelled.Store(of, l)
+			return true
+		})
+	}
+	goes("at once", "")
+	passes(30 * time.Minute)
+	goes("before its time", "")
+	passes(30 * time.Minute)
+	goes("after its time", "host 1")
+	a.Attempt = 2
+	goes("a new attempt", "")
+	passes(time.Hour)
+	w.role.know(all)
+	goes("a machine with the label is there", "host 2")
+	w.role.know([]cloud.Host{all[0], all[2]})
+	goes("it is gone again", "")
+	passes(time.Hour)
+	w.role.know(all[2:])
+	w.role.hires = true
+	goes("only a machine with another label is there", "")
+	w.role.hires = false
+
+	a.LabelWait = 0
+	w.role.know(all[:1])
+	goes("without a time", "")
+	passes(1000 * time.Hour)
+	goes("without a time, long after", "")
+	a.LabelWait, a.Attempt = engine.Duration(time.Hour), 3
+	goes("the only machine, at once", "")
+	passes(time.Hour)
+	goes("the only machine, after its time", w.me())
 }
 
 func TestAStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {

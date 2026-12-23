@@ -149,6 +149,7 @@ type Factory struct {
 	runners  map[engine.Kind]engine.Runner
 	waits    sync.Map
 	gaveBack sync.Map
+	labelled sync.Map
 	at       sync.Map
 	pushed   sync.Map
 	got      sync.Map

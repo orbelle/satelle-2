@@ -95,7 +95,9 @@ type Step struct {
 	Skill      string
 	Principles []string `json:",omitempty"`
 	Command    string
-	Prime      bool `json:",omitempty"`
+	Prime      bool     `json:",omitempty"`
+	Labels     []string `json:",omitempty"`
+	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
 	Person     string
 	Writes     []string
 	Commands   []string
@@ -138,6 +140,8 @@ type Gate struct {
 	Ask         string
 	Answer      string
 	Secrets     []string `json:",omitempty"`
+	Labels      []string `json:",omitempty"`
+	LabelWait   Duration `toml:"label_wait" json:",omitempty"`
 	Agents      []string
 	Evidence    []string `json:",omitzero"`
 	Combine     string

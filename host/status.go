@@ -207,6 +207,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	lost := map[string]engine.Item{}
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
+	limited := map[piece]bool{}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
 			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
@@ -244,6 +245,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				s.open(it, it.Open[k])
 			}
 		}
+		for _, a := range due {
+			if it := state.Items[a.Item]; it != nil && it.AwaitsAgent(a) {
+				limited[pieceOf(a)] = true
+			}
+		}
 		s.Commit = applied.Sets[applied.Current].Commit
 		s.Brought = applied.Brought[applied.Current]
 		if rule := applied.Sets[applied.Current].Applies; rule != nil {
@@ -269,6 +275,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Commit = f.about(ctx, source)
 	}
 	var alone []string
+	answers := map[piece]string{}
 	for _, a := range due {
 		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
 		if a.Item != "" && lacks == nil && !rests {
@@ -294,10 +301,23 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		case !prime:
 			room = "is due, and no machine is prime now"
 		case f.role.many():
-			room = cmp.Or(said.Waits[a.Item], a.Reason)
+			why := said.Waits[a.Item]
+			if a.Kind == engine.KindCheck && why != "" && len(a.Labels) != 0 {
+				answers[pieceOf(a)] = forLabel(a, why)
+			}
+			if !limited[pieceOf(a)] {
+				why = forLabel(a, why)
+			}
+			room = cmp.Or(why, a.Reason)
 			full = a.Works() && slices.Contains(said.Places, a.Item)
 		default:
 			room, full = f.obstacle(ctx, a)
+			if a.Kind == engine.KindCheck && !engine.Fits(a.Labels, nil, f.isLate(a)) {
+				answers[pieceOf(a)] = forLabel(a, noLabel)
+			}
+			if !limited[pieceOf(a)] {
+				room = forLabel(a, room)
+			}
 			if room == "" && serving && a.Works() && a.Gate == "" {
 				if room, err = f.lapsed(a.Item); err != nil {
 					return Status{}, err
@@ -338,8 +358,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	f.nameWho(s.Views, hosts, here)
 	for i, l := range s.Waits {
-		if l.Since != nil && said.Waits[l.Item] != "" {
-			s.Waits[i].What += ", and nobody looks for it: " + said.Waits[l.Item]
+		if why := cmp.Or(answers[piece{l.Item, l.Gate, 0}], said.Waits[l.Item]); l.Since != nil && why != "" {
+			s.Waits[i].What += ", and nobody looks for it: " + why
 		}
 	}
 	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others} {
@@ -510,7 +530,21 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
+	if !engine.Fits(a.Labels, nil, f.isLate(a)) {
+		return noLabel, false
+	}
 	return f.room(ctx, a)
+}
+
+func forLabel(a engine.Action, why string) string {
+	if why == "" || len(a.Labels) == 0 {
+		return why
+	}
+	why = "waits for " + a.Awaits() + ": " + why
+	if a.Works() && a.Gate != "" {
+		return engine.WorkOf(a.Gate) + " " + why
+	}
+	return why
 }
 
 func (f *Factory) lapsed(id string) (why string, err error) {
@@ -605,7 +639,7 @@ func (s *Status) list(of string, line Line) {
 }
 
 func (s *Status) place(line Line) {
-	if !slices.ContainsFunc(s.Places, func(l Line) bool { return l.Item == line.Item }) {
+	if !slices.ContainsFunc(s.Places, func(l Line) bool { return l.Item == line.Item && l.What == line.What }) {
 		s.Places = append(s.Places, line)
 	}
 }

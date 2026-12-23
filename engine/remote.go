@@ -37,6 +37,7 @@ type Remote struct {
 	Limit   Duration
 	Tries   int
 	By      []string `json:",omitempty"`
+	Labels  []string `json:",omitempty"`
 }
 
 type RemoteRun struct {
@@ -85,6 +86,15 @@ func (a Applied) Remotes() map[string]Remote { return a.set(a.Current).Remotes }
 func (a Applied) Of(r *RemoteRun) (Remote, string) {
 	set := a.set(r.Version)
 	return set.Remotes[r.Name], set.Source
+}
+
+func (a Applied) Labels(s State, id string) []string {
+	r := s.Remotes[id]
+	if r == nil {
+		return nil
+	}
+	def, _ := a.Of(r)
+	return def.Labels
 }
 
 func (s State) OpenRemotes() (open []*RemoteRun) {

@@ -72,10 +72,12 @@ func (r *remotes) forget(which func(id string, m mind) bool) {
 }
 
 type awaited struct {
-	item  string
-	visit int
-	why   string
-	since time.Time
+	item   string
+	visit  int
+	why    string
+	since  time.Time
+	labels []string
+	late   bool
 }
 
 type scene struct {
@@ -125,7 +127,7 @@ func (c Config) onlyRemotes(secret string) (only bool) {
 }
 
 func (s scene) decide() (deeds []deed) {
-	coming := 0
+	var coming [][]string
 	for _, r := range s.state.OpenRemotes() {
 		def, _ := s.applied.Of(r)
 		m := s.mind(r.ID)
@@ -138,7 +140,7 @@ func (s scene) decide() (deeds []deed) {
 		}
 		d, waits := s.lives(r, def, m)
 		if waits {
-			coming++
+			coming = append(coming, def.Labels)
 		}
 		switch {
 		case d.does != "":
@@ -156,11 +158,17 @@ func (s scene) decide() (deeds []deed) {
 	for _, name := range slices.Sorted(maps.Keys(s.applied.Remotes())) {
 		def := s.applied.Remotes()[name]
 		waits := s.waited(def)
-		for open := s.state.OpenOf(name); len(waits) > coming && open < def.Most && s.state.Failures[name].Row < def.Tries; open++ {
-			w := waits[coming]
+		for _, labels := range coming {
+			if i := slices.IndexFunc(waits, func(w awaited) bool { return w.fits(labels) }); i >= 0 {
+				waits = slices.Delete(waits, i, i+1)
+			}
+		}
+		waits = taken(waits, def)
+		for open := s.state.OpenOf(name); len(waits) != 0 && open < def.Most && s.state.Failures[name].Row < def.Tries; open++ {
+			w := waits[0]
 			deeds = append(deeds, deed{does: willStart, name: name,
 				ending: engine.Ending{Reason: fmt.Sprintf("%s waits since %s, and no machine takes it: %s", w.item, w.since.UTC().Format(time.RFC3339), w.why)}})
-			coming++
+			waits, coming = waits[1:], append(coming, def.Labels)
 		}
 	}
 	return deeds
@@ -168,6 +176,12 @@ func (s scene) decide() (deeds []deed) {
 
 func (s scene) waited(def engine.Remote) []awaited {
 	return slices.DeleteFunc(slices.Clone(s.waits), func(w awaited) bool { return s.now.Sub(w.since) < time.Duration(def.After) })
+}
+
+func (w awaited) fits(labels []string) bool { return engine.Fits(w.labels, labels, w.late) }
+
+func taken(waits []awaited, def engine.Remote) []awaited {
+	return slices.DeleteFunc(waits, func(w awaited) bool { return !w.fits(def.Labels) })
 }
 
 func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, comes bool) {
@@ -208,7 +222,7 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	idle := !r.Comes() && !works && (s.state.Off || !fresh && past(def.Idle, since))
 	switch {
 	case idle && kept:
-		d, comes = ends(!r.Did && len(s.waited(def)) != 0, "it had no work for %s", def.Idle)
+		d, comes = ends(!r.Did && len(taken(s.waited(def), def)) != 0, "it had no work for %s", def.Idle)
 		d.ending.Idle = true
 		return d, comes
 	case idle:
@@ -257,14 +271,17 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 
 func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
 	if who != "" || !f.short(ctx, a) {
-		f.remotes.sought.Delete(a.Item)
+		f.remotes.sought.Delete(pieceOf(a))
 		return
 	}
-	now := awaited{a.Item, a.Visit, why, time.Now()}
-	if was, ok := f.remotes.sought.Load(a.Item); ok && was.(awaited).visit == a.Visit {
+	if awaits := a.Awaits(); awaits != "" {
+		why = "it waits for " + awaits + ": " + why
+	}
+	now := awaited{a.Item, a.Visit, why, time.Now(), a.Labels, f.isLate(a)}
+	if was, ok := f.remotes.sought.Load(pieceOf(a)); ok && was.(awaited).visit == a.Visit {
 		now.since = was.(awaited).since
 	}
-	f.remotes.sought.Store(a.Item, now)
+	f.remotes.sought.Store(pieceOf(a), now)
 }
 
 func (f *Factory) short(ctx context.Context, a engine.Action) bool {
@@ -278,14 +295,14 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 	if err != nil {
 		return false
 	}
-	if f.paced(c, a) != "" {
+	if a.Kind != engine.KindCheck && f.paced(c, a) != "" {
 		byLoad := false
 		f.Book.View(func(_ engine.Applied, state engine.State) { byLoad = c.Parallel.Now(state.Pace).By == engine.ByLoad })
 		if !byLoad {
 			return false
 		}
 	}
-	who, _, _ := f.pick(ctx, c, a)
+	who, _, _ := f.pick(ctx, c, a, f.isLate(a))
 	return who == ""
 }
 
@@ -307,20 +324,27 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 		})
 	}
 	for _, a := range due {
-		found, ok := f.remotes.sought.Load(a.Item)
-		if !ok || !a.Works() || found.(awaited).visit != a.Visit || slices.ContainsFunc(waits, func(w awaited) bool { return w.item == a.Item }) {
+		check := a.Kind == engine.KindCheck && len(a.Labels) != 0
+		found, ok := f.remotes.sought.Load(pieceOf(a))
+		if !ok || !a.Works() && !check || found.(awaited).visit != a.Visit {
+			continue
+		}
+		w := found.(awaited)
+		if i := slices.IndexFunc(waits, func(o awaited) bool { return o.item == a.Item && slices.Equal(o.labels, w.labels) }); i >= 0 {
+			waits[i].late = waits[i].late || w.late
 			continue
 		}
 		if target, err := f.target(a.Item); err != nil || target == "" || f.unsent(a, target) != "" {
 			continue
 		}
-		if !working[a.Item] {
+		if !check && !working[a.Item] {
 			if free <= 0 {
 				continue
 			}
 			free--
+			working[a.Item] = true
 		}
-		waits = append(waits, found.(awaited))
+		waits = append(waits, w)
 	}
 	return waits
 }

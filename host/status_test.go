@@ -103,6 +103,64 @@ func TestStatusListsWhatWaitsForAPlaceInItsOrder(t *testing.T) {
 	}
 }
 
+func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.edit(configFile, "[machine]", labelled(farAway, "x", "y")+"[machine]")
+	const last = "pass = \"last\"\n[steps.last]\nend = true\n"
+	files := map[string]string{
+		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ngates = [[\"one\", \"two\"]]\n" + last,
+		"workflows/asked.toml": "name = \"asked\"\nstart = \"first\"\n[steps.first]\ngates = [\"asked\"]\n" + last,
+		"workflows/heavy.toml": "name = \"heavy\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nlabels = [\"x\"]\nlabel_wait = \"1h\"\n" + last,
+		"workflows/plain.toml": "name = \"plain\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\n" + last,
+		"workflows/rules.toml": "[gates.one]\ncommand = \"small\"\nlabels = [\"x\"]\n[gates.two]\ncommand = \"small\"\nlabels = [\"y\"]\n" +
+			"[gates.asked]\nask = \"small\"\nanswer = \"small\"\nlabels = [\"y\"]\n[[workflows.rule]]\nworkflow = \"small\"\n"}
+	for name, text := range farScripts() {
+		files["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(files)
+	for id, workflow := range map[string]string{"sto_gates": "small", "sto_asked": "asked", "sto_heavy": "heavy", "sto_plain": "plain"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: workflow}, ann))
+		_, err := w.made(t.Context(), id)
+		must(t, err)
+		w.recorded(id)
+	}
+	ask := w.begin("sto_asked", worker)
+	must(t, w.Book.Finish(ask.Answer(engine.Passed, ""), satelle))
+	says := func(when, why string, plain string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		got := map[string][]string{}
+		for _, l := range s.Waits {
+			got[l.Item] = append(got[l.Item], l.What)
+		}
+		for id, want := range map[string][]string{
+			"sto_gates": {"gate one waits for a machine with the label x: " + why, "gate two waits for a machine with the label y: " + why},
+			"sto_asked": {"gate asked waits for an answer from outside, and nobody looks for it: waits for a machine with the label y: " + why},
+			"sto_heavy": {"waits for a machine with the label x, or one without a label once 1h0m0s are over: " + why},
+			"sto_plain": {plain},
+		} {
+			if !slices.Equal(got[id], want) {
+				t.Errorf("%s: status says of %s %q, and not %q", when, id, got[id], want)
+			}
+		}
+	}
+	says("with one machine", noLabel, "is due, and serve is not running")
+	why := map[string]string{}
+	for _, id := range []string{"sto_gates", "sto_asked", "sto_heavy", "sto_plain"} {
+		why[id] = "no machine"
+	}
+	offers, err := json.Marshal(offer{Items: 1, Waits: why})
+	must(t, err)
+	name, err := os.Hostname()
+	must(t, err)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true}, {ID: 2, Machine: "prime", Prime: true, Serves: true, Offer: offers}}}
+	}))
+	says("with a prime", "no machine", "no machine")
+}
+
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

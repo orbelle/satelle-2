@@ -216,6 +216,46 @@ func TestAScheduleThatCannotRunIsRefused(t *testing.T) {
 	}
 }
 
+func TestTheTaskOfEachMachineIsRefusedWhereALabelKeepsAMachineFromIt(t *testing.T) {
+	t.Parallel()
+	const both = "\nlabels = [\"heavy\", \"signer\"]"
+	labelled := func(more string) string {
+		text := strings.Replace(upkeep, "command = \"clean\"", "command = \"clean\""+more, 1)
+		return strings.Replace(text, "command = \"report\"", "command = \"report\""+more, 1)
+	}
+	const at = "schedule tidy: workflow upkeep, step "
+	missing := func(where, remote string) string {
+		return at + where + ": it names no label of remote " + remote + ", and each machine from it has a task of its own"
+	}
+	waits := func(where string) string {
+		return at + where + ": it has labels and no label_wait, and each machine without a label has a task of its own"
+	}
+	gate := func(more string) string {
+		return strings.Replace(labelled(both+"\nlabel_wait = \"1s\""), "command = \"swept\"", "command = \"swept\""+more, 1)
+	}
+	for name, c := range map[string]struct {
+		text string
+		want []string
+	}{
+		"for the factory":        {upkeep + hourly, nil},
+		"every label and a time": {labelled(both+"\nlabel_wait = \"1s\"") + eachMachine, nil},
+		"no label":               {upkeep + eachMachine, []string{missing("clean", "box"), missing("clean", "safe"), missing("report", "box"), missing("report", "safe")}},
+		"one label":              {labelled("\nlabels = [\"heavy\"]\nlabel_wait = \"1s\"") + eachMachine, []string{missing("clean", "safe"), missing("report", "safe")}},
+		"no time":                {labelled(both) + eachMachine, []string{waits("clean"), waits("report")}},
+		"a gate with its own":    {gate("\nlabels = [\"heavy\"]") + eachMachine, []string{missing("clean, gate swept", "safe"), waits("clean, gate swept")}},
+	} {
+		set := scheduling(t, c.text)
+		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "safe": {Labels: []string{"signer"}}, "plain": {}}
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if want := strings.Join(c.want, "\n"); got != want {
+			t.Errorf("%s: %q, want %q", name, got, want)
+		}
+	}
+}
+
 func TestAScheduleForMachinesMakesOneTaskForEachThatServes(t *testing.T) {
 	t.Parallel()
 	w := newUpkept(t, upkeep+eachMachine)

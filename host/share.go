@@ -33,6 +33,11 @@ const (
 
 const onlyPrime = "only the prime does this step"
 
+const (
+	noLabel   = "it has not got a label of this work"
+	onlyLabel = "it takes only work that names its label"
+)
+
 type parcel struct {
 	Report engine.Report
 	Barred bool             `json:",omitempty"`
@@ -515,6 +520,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 			who = cloud.Host{ID: at}.Worker()
 		} else {
 			who, why, _ = f.assign(ctx, a)
+			if len(a.Labels) != 0 {
+				f.seeks(ctx, a, who, why)
+			}
 		}
 		if f.waits.Store(a.Item, obstacle{why: why}); who == "" {
 			return engine.Report{Verdict: engine.Cannot, Reason: why, Lost: why}
@@ -742,9 +750,13 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			return "", why, full
 		}
 	}
+	late := f.late(a)
 	if !f.role.many() {
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil
+		}
+		if !engine.Fits(a.Labels, nil, late) {
+			return "", noLabel, nil
 		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
@@ -760,17 +772,65 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 		}
 		return f.me(), "", nil
 	}
-	return f.pick(ctx, c, a)
+	return f.pick(ctx, c, a, late)
 }
 
-func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why string, full []string) {
+type piece struct {
+	item, gate string
+	part       int
+}
+
+func pieceOf(a engine.Action) piece { return piece{a.Item, a.Gate, a.Part} }
+
+type pieceNow struct {
+	visit, attempt int
+	kind           engine.Kind
+	revision       string
+}
+
+func nowOf(a engine.Action) pieceNow { return pieceNow{a.Visit, a.Attempt, a.Kind, a.Revision.ID} }
+
+type labelWait struct {
+	of    pieceNow
+	since time.Time
+}
+
+func (f *Factory) late(a engine.Action) bool {
+	if len(a.Labels) == 0 || a.LabelWait == 0 {
+		return false
+	}
+	if was, ok := f.labelled.Load(pieceOf(a)); !ok || was.(labelWait).of != nowOf(a) {
+		f.labelled.Store(pieceOf(a), labelWait{nowOf(a), time.Now()})
+	}
+	return f.isLate(a)
+}
+
+func (f *Factory) isLate(a engine.Action) bool {
+	found, ok := f.labelled.Load(pieceOf(a))
+	if !ok || a.LabelWait == 0 {
+		return false
+	}
+	w := found.(labelWait)
+	return w.of == nowOf(a) && time.Since(w.since) >= time.Duration(a.LabelWait)
+}
+
+func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
+	id := h.Remote()
+	if h.This {
+		id = f.remoteID
+	}
+	f.Book.View(func(applied engine.Applied, state engine.State) { labels = applied.Labels(state, id) })
+	return labels
+}
+
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
 		return "", err.Error(), nil
 	}
 	var whys []string
-	most, busy := 0, f.busy(c)
+	most, busy, labelled := 0, f.busy(c), false
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := busy[h.Worker()]
@@ -780,6 +840,15 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 		}
 		if kept != "" && len(held[a.Item]) == 0 {
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
+			continue
+		}
+		labels := f.labelsOf(h)
+		if !engine.Fits(a.Labels, labels, late) {
+			why := noLabel
+			if len(a.Labels) == 0 {
+				why = onlyLabel
+			}
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
 		why, crowded := f.unfit(ctx, h, a, target, held)
@@ -799,11 +868,14 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action) (who, why
 			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
-			who, most = h.Worker(), rank
+			who, most, labelled = h.Worker(), rank, len(labels) != 0
 		}
 	}
 	if who == "" {
 		return "", strings.Join(whys, "; "), full
+	}
+	if labelled {
+		f.labelled.Delete(pieceOf(a))
 	}
 	return who, "", nil
 }
