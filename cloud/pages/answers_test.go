@@ -74,13 +74,16 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.shows(page, "Scriptorium needs you: 3", "Broken its ledger cannot be read now")
 
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+	w.shows(page, "Now", "Sonnet of dust")
+	w.shows(home+"machines", "Atelier", "2 of 4, busy")
 	for _, l := range append(slices.Clone(o.Runs.Items), o.Waits.Items...) {
-		w.shows(page, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
+		at := map[string]string{"sto_4": "queues/monday", "sto_5": "start/idea"}[l.Story]
+		w.shows(home+at, strings.TrimSpace(l.Title+" "+l.Story+" "+l.Step+" "+strings.TrimPrefix(l.What, "waits for a machine: ")))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
 	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "Ode to rain inking gate patron asks patron", "set aside from inking: the ink ran dry")
+	w.shows(o.Person.Page, "Ode to rain sto_1 inking gate patron asks patron", "set aside from inking: the ink ran dry")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -91,13 +94,13 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		by   pages.Filter
 		want []string
 	}{
-		{pages.Filter{}, []string{"sto_6", "sto_4", "sto_3", "sto_2", "sto_1"}},
-		{pages.Filter{Ended: true}, []string{"sto_6", "sto_4", "sto_3", "sto_2", "sto_1", "sto_5"}},
+		{pages.Filter{}, []string{"sto_1", "sto_3", "sto_2", "sto_6", "sto_4"}},
+		{pages.Filter{Ended: true}, []string{"sto_1", "sto_3", "sto_2", "sto_6", "sto_4", "sto_5"}},
 		{pages.Filter{Words: "POURS rain"}, []string{"sto_1"}},
 		{pages.Filter{Words: "sonnet", Workflow: "essay"}, []string{"sto_2"}},
 		{pages.Filter{Workflow: "press"}, nil},
 		{pages.Filter{Step: "limbo"}, []string{"sto_3"}},
-		{pages.Filter{Category: "verse"}, []string{"sto_4", "sto_3", "sto_1"}},
+		{pages.Filter{Category: "verse"}, []string{"sto_1", "sto_3", "sto_4"}},
 		{pages.Filter{Repository: "none"}, nil},
 		{pages.Filter{Assignee: "patron"}, []string{"sto_1"}},
 		{pages.Filter{Category: "verse", Tags: []string{"mood:wet", "long"}}, []string{"sto_1"}},
@@ -155,7 +158,8 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("the agents", keys(m.Agents, func(a pages.AgentAnswer) string {
 		return fmt.Sprint(a.Agent, " ", a.Machine, " ", a.State, " ", a.Reason)
 	}), "scribe 4 working ", "scribe 7 failing no ink")
-	w.shows(page, "nuc prime idle", "attic worker works", "scribe quill goose clerk")
+	w.shows(page, "nuc prime idle", "attic worker works")
+	w.shows(home+"agents", "scribe quill goose clerk")
 	w.source.hosts[1].Serves = true
 	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "What queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
@@ -223,17 +227,18 @@ func walk[T any](w *world, what string, key, shown func(T) string, ask func(page
 		if l.Page != "" {
 			address = l.Page
 		}
+		leads := strings.Contains(l.Page, "?open=")
 		if l.Number != page {
 			w.t.Errorf("AC5: page %d of %s calls itself %d", page, what, l.Number)
 		}
 		address, _, _ = strings.Cut(address, "#")
 		body := w.page(address)
-		for _, one := range l.Items {
+		for i, one := range l.Items {
 			if seen[key(one)] {
 				w.t.Errorf("AC5: %s holds %s twice", what, key(one))
 			}
 			seen[key(one)] = true
-			if !strings.Contains(body, shown(one)) {
+			if (i == 0 || !leads) && !strings.Contains(body, shown(one)) {
 				w.t.Errorf("AC5: %s does not show %s of %s", address, shown(one), what)
 			}
 		}
@@ -324,7 +329,7 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 	id := func(l pages.LineAnswer) string { return l.Story + l.Queue }
 	link := func(l pages.LineAnswer) string {
 		if l.Story == "" {
-			return "<h2>" + l.Queue + "</h2>"
+			return `id="queue-` + l.Queue + `"`
 		}
 		return "stories/" + l.Story + `"`
 	}

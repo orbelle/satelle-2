@@ -4,7 +4,6 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -14,7 +13,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func TestAPersonRaisesAndChangesAStoryFromThePagesAC6(t *testing.T) {
+func TestAPersonChangesAStoryFromItsPageAC6(t *testing.T) {
 	t.Parallel()
 	i := install(t)
 	server, b := i.signInService()
@@ -34,16 +33,19 @@ func TestAPersonRaisesAndChangesAStoryFromThePagesAC6(t *testing.T) {
 	i.ok("join")
 	i.serve()
 
-	var stories *browsertest.Page
-	i.until("the stories lead to the form", func() bool {
-		stories = b.Open(server + "/f/trial/stories")
-		_, ok := stories.Link("New story")
+	file := filepath.Join(i.home, "letter.toml")
+	writeFile(t, file, "title = \"A letter\"\ntext = \"Dear **reader**\"\ncategory = \"letter\"\nrepository = \"trial\"\ntags = [\"kind:short\"]\n")
+	id := i.raise(file)
+	address := server + "/f/trial/stories/" + id
+	var story *browsertest.Page
+	i.until("the page of the story has its form", func() bool {
+		story = b.Open(address)
+		_, ok := story.Form(story.URL.Path)
 		return ok
 	})
-	form := b.Click(stories, "New story")
-	for _, want := range []string{`<option value="trial">`, `<option value="letter">`} {
-		if !strings.Contains(form.Body, want) {
-			t.Errorf("AC6: the form does not offer %s:\n%s", want, form.Body)
+	for _, want := range []string{`<option value="trial"`, `<option value="letter"`} {
+		if !strings.Contains(story.Body, want) {
+			t.Errorf("AC6: the form does not offer %s:\n%s", want, story.Body)
 		}
 	}
 	does := func(page *browsertest.Page, action string, typed url.Values) *browsertest.Page {
@@ -67,12 +69,6 @@ func TestAPersonRaisesAndChangesAStoryFromThePagesAC6(t *testing.T) {
 		})
 		return last
 	}
-	made := does(form, "/f/trial/new", url.Values{"title": {"A letter"}, "category": {"letter"}, "repository": {"trial"}, "tag": {"kind:short", ""}, "text": {"Dear **reader**"}})
-	story := b.Click(made, "A letter")
-	id := regexp.MustCompile(`sto_\w+$`).FindString(story.URL.Path)
-	if id == "" || !strings.Contains(i.ok("story", "ls"), id) {
-		t.Fatalf("AC6: the new story is at %s", story.URL)
-	}
 	changed := does(story, story.URL.Path, url.Values{"title": {"A longer letter"}, "category": {"letter"}, "repository": {"trial"}, "tag": {"kind:long"}, "text": {"Dearest **reader**"}})
 	story = b.Click(changed, "A longer letter")
 	for _, want := range []string{"<h1>A longer letter</h1>", "Dearest <strong>reader</strong>", "kind:long"} {
@@ -91,7 +87,7 @@ func TestAPersonRaisesAndChangesAStoryFromThePagesAC6(t *testing.T) {
 			t.Errorf("AC6: the ledger holds %+v", e)
 		}
 	}
-	if !slices.Equal(did, []string{"engine.created", "engine.reworded"}) {
+	if !slices.Equal(did, []string{"engine.reworded"}) {
 		t.Errorf("AC6: a person did %v", did)
 	}
 }

@@ -171,8 +171,8 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
-- `satelle status`, the screen, Overview, Needs You and the AI clients list under
-  "on hold" what each one waits for and since when. "For the orchestrator" is
+- `satelle status`, the screen, the view On hold of the pages and the AI clients
+  list under "on hold" what each one waits for and since when. "For the orchestrator" is
   what a parked step or a queue leaves to the orchestrator. Only "needs a person"
   is counted as needing a person. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
@@ -182,12 +182,13 @@ earlier program refuses a ledger with a record that it does not know.
 
 ## Finish what holds the most back
 
-`satelle status`, the screen and Overview start with "finish next": the stories
+`satelle status` and the screen start with "finish next": the stories
 that others wait for, with how many each holds back, its step and for how long.
 One that is stopped or needs a person stands first. When a gate of the factory
 says that there is no more room, the list says so with the reason of the gate, and
 names the stories that wait for room. `satelle status --json` has all of it under
-`Next`.
+`Next`. The pages have no such list: there, what holds the most back is the first
+in its view.
 
 ```sh
 satelle order sto_3 sto_1
@@ -387,7 +388,8 @@ End. It ends at once. A client that has not asked for 30 days signs in again.
 | `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
-same. A client may ask 60 times at once and then once a second. When it asks more
+same. The entries of a list of `overview` can stand in several views; it then names
+the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
 often it is told how long to wait.
 
 ## Install a release

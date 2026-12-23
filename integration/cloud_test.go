@@ -236,14 +236,14 @@ func (i *installed) readPages(issuer *oidctest.Issuer, server string, sent func(
 	i.until("the letter is sent", sent)
 	b := browsertest.New(i.t, nil)
 	overview := cloudtest.SignIn(b, issuer, server, cloudtest.Ann, "/")
-	if overview.URL.Path != "/f/trial/" || !strings.Contains(overview.Body, "What needs a person: 1") {
+	if overview.URL.Path != "/f/trial/" || !strings.Contains(overview.Body, `Actions <span class="count">1</span>`) {
 		i.t.Fatalf("AC14 of the pages: the person came to %s with %d:\n%s", overview.URL, overview.Status, overview.Body)
 	}
-	needs := b.Click(overview, "What needs a person: 1")
+	needs := b.Click(overview, "Actions 1")
 	if !strings.Contains(needs.Body, "gate liked asks reader") || strings.Contains(needs.Body, "satelle answer") || strings.Contains(needs.Body, "/acts/") {
 		i.t.Errorf("AC14 of the pages: what needs a person:\n%s", needs.Body)
 	}
-	story := b.Click(needs, "A letter")
+	story := b.Click(needs, id)
 	for _, want := range []string{"<h1>A letter</h1>", "Dear reader", `<li aria-current="step">draft</li>`, `<td>neat</td><td data-label="Judged by">work</td><td data-label="Verdict">passed</td>`, `<td>liked</td><td data-label="Judged by">reader</td><td data-label="Verdict">under way</td>`} {
 		if !strings.Contains(story.Body, want) {
 			i.t.Errorf("AC14 of the pages: the story does not show %s:\n%s", want, story.Body)
@@ -423,7 +423,7 @@ func TestAMachineSignsInJoinsItsFactoryAndTheServerKeepsItsLedger(t *testing.T) 
 	i.story("two")
 	i.until("events wait", func() bool { return i.status().Joined.Unsent > 0 })
 	other := browsertest.New(t, nil)
-	if page := cloudtest.SignIn(other, issuer, server, cloudtest.Ann, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "<h1>trial</h1>") {
+	if page := cloudtest.SignIn(other, issuer, server, cloudtest.Ann, "/"); page.Status != http.StatusOK || !strings.Contains(page.Body, "<h1>Now</h1>") {
 		t.Errorf("AC9: with the hub stopped, the server answers %d\n%s", page.Status, page.Body)
 	}
 	if f := i.finding("satelle-hub"); f.Works || !strings.Contains(f.Fix, "satelle-hub serve") {

@@ -18,6 +18,8 @@ const home = "/f/fac_1/"
 
 var aRow = regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>(?:\s*<tr class="detail">.*?</tr>)?`)
 
+var ofForm = regexp.MustCompile(` form="list-[a-z]+"`)
+
 var record = regexp.MustCompile(`(?s)<pre class="text">.*?</pre>`)
 
 func rowsOf(body string) map[string]string {
@@ -38,14 +40,35 @@ func (w *world) line(path, key string) string {
 	return found
 }
 
+func where(key string) string {
+	kind, _, _ := strings.Cut(key, "-")
+	if at := map[string]string{"machine": "machines", "above": "machines", "agent": "agents", "queue": "stories?show=queues"}[kind]; at != "" {
+		return home + at
+	}
+	return home
+}
+
+func opens(path, key string) string {
+	sign := "?"
+	if strings.Contains(path, "?") {
+		sign = "&"
+	}
+	return path + sign + "open=" + strings.TrimPrefix(key, "s-")
+}
+
 func (w *world) closed(key string) string {
 	w.t.Helper()
-	return words(w.line(home, key))
+	return words(w.line(where(key), key))
 }
 
 func (w *world) opened(key string) string {
 	w.t.Helper()
-	_, detail, _ := strings.Cut(w.line(home+"?open="+key, key), `<tr class="detail">`)
+	return w.openedAt(where(key), key)
+}
+
+func (w *world) openedAt(path, key string) string {
+	w.t.Helper()
+	_, detail, _ := strings.Cut(w.line(opens(path, key), key), `<tr class="detail">`)
 	return words(detail)
 }
 
@@ -85,8 +108,13 @@ func busy(t *testing.T) *world {
 }
 
 var everyList = map[string][]string{
-	home:                    {"machine-4", "agent-scribe", "run-sto_6-worthy-0", "queue-monday", "wait-sto_5-worthy-0", "person-sto_3", "orchestrator-queue-monday", "hold-sto_7"},
-	listed:                  {"s-sto_1"},
+	home:                    {"s-sto_3", "queue-monday", "s-sto_6"},
+	home + "hold":           {"s-sto_7"},
+	home + "start/idea":     {"s-sto_5"},
+	home + "queues/monday":  {"s-sto_4"},
+	home + "machines":       {"machine-4"},
+	home + "agents":         {"agent-scribe"},
+	listed + "?q=ode":       {"s-sto_1"},
 	listed + "?show=queues": {"queue-monday"},
 }
 
@@ -106,24 +134,24 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			t.Errorf("AC1: %s has %d lists of rows, and not %d", path, n, len(keys))
 		}
 		for _, key := range keys {
-			row, value := rowsOf(body)[key], strings.TrimPrefix(key, "s-")
+			row, value := ofForm.ReplaceAllString(rowsOf(body)[key], ""), strings.TrimPrefix(key, "s-")
 			if want := `<button class="turn" name="open" value="` + value + `" formaction="#` + key + `" aria-expanded="false">`; strings.Count(row, `class="turn"`) != 1 || !strings.Contains(row, want) || strings.Contains(row, `class="detail"`) {
 				t.Errorf("AC1: the closed row %s of %s is %s", key, path, row)
 			}
 		}
 	}
-	w.has("AC1: a closed run", w.closed("run-sto_6-worthy-0"), "Epic sto_6 idea gate worthy nuc")
-	w.has("AC1: an open run", w.opened("run-sto_6-worthy-0"), "What gate worthy", "Workflow essay", "Started 20", "Machine nuc")
-	w.has("AC1: a closed wait", w.closed("wait-sto_5-worthy-0"), "Untouched haiku sto_5 idea gate worthy has no result")
-	w.has("AC1: an open wait", w.opened("wait-sto_5-worthy-0"), "gate worthy has no result that stands for this revision", "Workflow essay")
+	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "Epic sto_6 idea gate worthy nuc")
+	w.has("AC1: an open run", w.opened("s-sto_6"), "What gate worthy", "Workflow essay", "Started 20", "Machine nuc")
+	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "Untouched haiku sto_5 idea gate worthy has no result")
+	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Workflow essay")
 	w.has("AC1: a closed queue", w.closed("queue-monday"), "monday queue monday holds 1", "started by orchestrator 1")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
-	w.has("AC1: a closed row of what needs a person", w.closed("person-sto_3"), "Lost limerick sto_3 limbo set aside from inking: the ink ran dry")
-	w.has("AC1: an open row of what needs a person", w.opened("person-sto_3"), "the ink ran dry", "Workflow essay")
-	w.has("AC1: a closed row of a queue for the orchestrator", w.closed("orchestrator-queue-monday"), "monday queue monday holds 1", "started by orchestrator —")
-	w.has("AC1: an open row of a queue for the orchestrator", w.opened("orchestrator-queue-monday"), "What queue monday holds 1")
-	w.has("AC1: a closed row of what is on hold", w.closed("hold-sto_7"), "Haiku sto_7 idea on hold until it is taken off: no paper")
-	w.has("AC1: an open row of what is on hold", w.opened("hold-sto_7"), "no paper", "Workflow essay", "Since 20")
+	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "Lost limerick sto_3 limbo set aside from inking: the ink ran dry")
+	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Workflow essay")
+	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "monday Queue queue monday holds 1", "started by orchestrator —")
+	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "What queue monday holds 1")
+	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "Haiku sto_7 idea on hold until it is taken off: no paper")
+	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "no paper", "Workflow essay", "Since 20")
 }
 
 func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
@@ -140,11 +168,11 @@ func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
 		w.finish(w.toPatron(id), engine.Passed, "", patron)
 		w.start(id)
 	}
-	body := w.page(home + "?waits=2&open=queue-monday")
-	if !strings.Contains(body, `<input type="hidden" name="waits" value="2">`) || !strings.Contains(body, "Newer") {
+	body := w.page(home + "queues/monday?open=sto_027")
+	if !strings.Contains(body, `aria-expanded="true"`) || !strings.Contains(body, "Newer") {
 		t.Error("AC1: a list that is opened goes back to its first page")
 	}
-	b, page := w.browse(home + "?open=queue-monday")
+	b, page := w.browse(listed + "?show=queues&open=queue-monday")
 	seen := map[string]bool{}
 	for i, want := range []int{25, 5} {
 		row := rowsOf(page.Body)["queue-monday"]
@@ -181,7 +209,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		}
 	}
 	w.has("AC2: a machine that is gone", w.closed("machine-11"), "cellar worker gone 0 / — ")
-	open := w.line(home+"?open=machine-4", "machine-4")
+	open := w.line(home+"machines?open=machine-4", "machine-4")
 	w.has("AC2: the open row", words(open), "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <small>idea</small>`)
@@ -249,7 +277,7 @@ func TestAnOpenMachineNamesWhatItLacksAndWhyAC2(t *testing.T) {
 	} {
 		w.has("AC2: "+key, w.opened(key), want)
 	}
-	w.hides(home+"?open=machine-4", "shown elsewhere")
+	w.hides(home+"machines?open=machine-4", "shown elsewhere")
 }
 
 func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
@@ -262,7 +290,7 @@ func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
 		{"v2.3.31", "fedc3210", "2.3.31", "commit fedc3210 release differs from the prime"},
 	} {
 		w.source.hosts[1].Offer = offers(c.version, c.commit, 2, 2, "")
-		body := w.page(home)
+		body := w.page(home + "machines")
 		row := rowsOf(body)["machine-7"]
 		if strings.Contains(row, "<small>") != (c.closed != "") || !strings.Contains(row, "</button> <small>"+c.closed+"</small>") && c.closed != "" {
 			t.Errorf("AC3: with %+v the closed row is %s", c, row)
@@ -341,7 +369,7 @@ func TestAnAgentHasOneStateOverAllMachinesAC4(t *testing.T) {
 		t.Errorf("AC4: a limit that is over is shown: %s", open)
 	}
 	w.source.hosts = nil
-	w.has("AC4: with no machine", w.page(home), "No agent is known yet.", "No machine has been seen yet.")
+	w.has("AC4: with no machine", w.page(home+"agents")+w.page(home+"machines"), "No agent is known yet.", "No machine has been seen yet.")
 }
 
 func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
@@ -371,8 +399,10 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "nuc", Serves: true})
 	w.source.hosts[0].Agents = append(w.source.hosts[0].Agents, cloud.Agent{Name: "lone", Program: "quill", Model: "goose", State: cloud.Working})
 	paths := []string{home, home + "needs", listed, listed + "?show=queues", listed + "/sto_6", listed + "?open=sto_6"}
-	for key := range rowsOf(w.page(home)) {
-		paths = append(paths, home+"?open="+key)
+	for path, keys := range everyList {
+		for _, key := range keys {
+			paths = append(paths, path, opens(path, key))
+		}
 	}
 	opened := 0
 	for _, e := range w.source.events["fac_1"] {
@@ -392,8 +422,10 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 			t.Errorf("AC5: %s says %q: %s", path, m, text)
 		}
 	}
-	w.shows(home, "Machines", "Fallback", "nuc (machine 4)", "nuc (machine 9)", "gate worthy nuc (machine 4)")
-	w.hides(home, "attic (")
+	w.shows(home, "Machines", "gate worthy nuc (machine 4)")
+	w.shows(home+"agents", "Fallback")
+	w.shows(home+"machines", "nuc (machine 4)", "nuc (machine 9)")
+	w.hides(home+"machines", "attic (")
 	w.shows(listed+"/sto_6", "gate worthy on nuc (machine 4)")
 	w.shows(listed+"?open=sto_6", "gate worthy on nuc (machine 4) , since")
 	w.has("AC5: an agent with no fallback", w.closed("agent-lone"), "quill goose — ")
@@ -428,7 +460,7 @@ func TestTheLoadIsAMeterOfLightsAC6(t *testing.T) {
 		for i := range c.items {
 			w.create(fmt.Sprintf("sto_%d", i), engine.Created{})
 		}
-		body := w.page("/f/fac_1/")
+		body := w.page(home + "machines")
 		if !strings.Contains(body, `<span class="meter" aria-hidden="true">`+c.meter+`</span><small class="tone-`) || !strings.Contains(body, `">`+c.says+`</small>`) {
 			_, load, _ := strings.Cut(body, "<h2>Load</h2>")
 			load, _, _ = strings.Cut(load, "</section>")
@@ -451,10 +483,10 @@ func TestTheWaitingWorkIsASentenceAC7(t *testing.T) {
 		set.Waiting = &engine.Waiting{Min: 12, Max: 12, Last: engine.Duration(c.window), Window: engine.Duration(c.window)}
 		_, err = w.book.Apply(set, patron)
 		w.must(err)
-		w.shows("/f/fac_1/", c.says)
+		w.shows(home+"machines", c.says)
 	}
 	w.must(w.book.Pause("sto_10m0s", "", time.Time{}, "no paper", keeper))
-	w.shows("/f/fac_1/", "3 stories wait to start, and at most 12 may. 0 finished in the last 10m. On hold: 1.")
+	w.shows(home+"machines", "3 stories wait to start, and at most 12 may. 0 finished in the last 10m. On hold: 1.")
 }
 
 func TestEachListOpensWithoutScriptAC8(t *testing.T) {
@@ -464,24 +496,19 @@ func TestEachListOpensWithoutScriptAC8(t *testing.T) {
 	for path, keys := range everyList {
 		for _, key := range keys {
 			w.source.read, w.source.asked = 0, 0
-			sent := "open=" + strings.TrimPrefix(key, "s-")
-			if at := strings.Index(path, "?"); at >= 0 {
-				sent = path[at+1:] + "&" + sent
-			}
-			bare, _, _ := strings.Cut(path, "?")
-			opened := b.Open(start.URL.Scheme + "://" + start.URL.Host + bare + "?" + sent)
+			opened := b.Open(start.URL.Scheme + "://" + start.URL.Host + opens(path, key))
 			if n := strings.Count(opened.Body, `class="detail"`); n != 1 || w.source.read != 0 || w.source.asked != 1 {
 				t.Errorf("AC8: opening %s of %s shows %d details, reads %d events and asks for the machines %d times", key, path, n, w.source.read, w.source.asked)
 			}
-			row := rowsOf(opened.Body)[key]
+			row := ofForm.ReplaceAllString(rowsOf(opened.Body)[key], "")
 			if !strings.Contains(row, `name="shut" value="`+strings.TrimPrefix(key, "s-")+`" formaction="#`+key+`" aria-expanded="true">`) {
 				t.Errorf("AC8: the open row %s cannot be shut: %s", key, row)
 			}
 		}
 	}
-	for id, want := range map[string]int{"sto_5": 0, "sto_6": 1} {
+	for _, id := range []string{"sto_5", "sto_6"} {
 		w.source.asked = 0
-		if w.page(listed + "/" + id); w.source.asked != want {
+		if w.page(listed + "/" + id); w.source.asked != 1 {
 			t.Errorf("AC8: the page of %s asks for the machines %d times", id, w.source.asked)
 		}
 	}
@@ -522,7 +549,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 
 	c.Open(base + home)
 	c.Wait("document.URL.endsWith('" + home + "')")
-	c.Click("#run-sto_6-worthy-0 .id a")
+	c.Click("#s-sto_6 .id a")
 	c.Wait("location.pathname.endsWith('/stories/sto_6')")
 
 	const styles = `(() => { const of = (e, names) => names.map(n => getComputedStyle(e).getPropertyValue(n)).join(' ');
@@ -530,7 +557,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.turn'), ['font-size', 'color', 'text-decoration-line']),
 			of(row.querySelector('.badge'), ['font-size', 'padding', 'border-radius', 'text-transform', 'letter-spacing'])); })()`
 	var ours, theirs []string
-	c.Open(base + home)
+	c.Open(base + home + "machines")
 	c.Wait("document.querySelector('#machine-4')")
 	c.Run(styles, &ours)
 	c.Open(base + listed)
@@ -541,9 +568,17 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	}
 
 	dir := os.Getenv("SATELLE_TEST_SHOTS")
-	for _, key := range append([]string{""}, everyList[home]...) {
-		c.Open(base + home + "?open=" + key)
-		c.Wait("document.URL.endsWith('open=" + key + "') && document.querySelectorAll('tr.detail').length === " + map[bool]string{true: "0", false: "1"}[key == ""])
+	paths := []string{home, home + "machines"}
+	for path, keys := range everyList {
+		if !strings.HasPrefix(path, listed) {
+			for _, key := range keys {
+				paths = append(paths, opens(path, key))
+			}
+		}
+	}
+	for n, key := range paths {
+		c.Open(base + key)
+		c.Wait("document.URL.endsWith('" + key + "') && document.querySelectorAll('tr.detail').length === " + map[bool]string{true: "1", false: "0"}[strings.Contains(key, "open=")])
 		for _, width := range []int{390, 1600} {
 			for _, scheme := range []string{"light", "dark"} {
 				c.Look(width, 1400, scheme, "reduce")
@@ -562,12 +597,12 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 				c.Run(`(() => { const probe = document.createElement('i'); document.body.append(probe);
 					const bad = Object.entries({normal: 'running', busy: 'waiting', over: 'held', dim: 'parked'}).filter(([level, token]) => { probe.style.color = 'var(--state-' + token + ')';
 						return [...document.querySelectorAll('.seg-' + level)].some(e => getComputedStyle(e).color !== getComputedStyle(probe).color); }).join(' ');
-					probe.remove(); const s = getComputedStyle(document.querySelector('.meter')); return bad + s.letterSpacing + (s.fontFamily.includes('mono') ? '' : ' not mono'); })()`, &lights)
-				if lights != "1px" {
+					probe.remove(); const meter = document.querySelector('.meter'); if (!meter) return bad; const s = getComputedStyle(meter); return bad + s.letterSpacing + (s.fontFamily.includes('mono') ? '' : ' not mono'); })()`, &lights)
+				if want := map[bool]string{true: "1px"}[strings.Contains(key, "machines")]; lights != want {
 					t.Errorf("AC6: %s the lights are %q", at, lights)
 				}
 				if dir != "" {
-					c.Shoot(filepath.Join(dir, fmt.Sprintf("home-%s-%d-%s.png", key, width, scheme)))
+					c.Shoot(filepath.Join(dir, fmt.Sprintf("view-%d-%d-%s.png", n, width, scheme)))
 				}
 			}
 		}

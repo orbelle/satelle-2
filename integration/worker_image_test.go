@@ -114,6 +114,7 @@ type yard struct {
 	*installed
 	server  string
 	browser *browsertest.Browser
+	client  *assistant
 	image   string
 	relay   string
 	ca      string
@@ -320,29 +321,22 @@ func (c *container) open() {
 	dockerOK(c.t, "exec", c.id, "touch", "/tmp/open")
 }
 
-func (y *yard) raise(category string) (id string) {
+func (y *yard) raise(category string) string {
 	y.t.Helper()
 	title := fmt.Sprintf("a %s one, %s", category, rand.Text())
-	at, typed := cloud.PageOf("trial")+"new", url.Values{"title": {title}, "category": {category}, "repository": {"child"}, "text": {"a text"}}
-	var form *browsertest.Page
-	y.comes("the page takes a story", func() bool {
-		form = y.browser.Open(y.server + at)
-		return strings.Contains(form.Body, `value="child"`)
-	})
-	preview := y.browser.Submit(form, at, typed)
-	typed.Set("do", "send")
-	if sent := y.browser.Submit(preview, at, typed); sent.Status != http.StatusSeeOther {
-		y.t.Fatalf("the page answers %d:\n%s", sent.Status, sent.Body)
+	story := map[string]any{"key": title, "title": title, "category": category, "repository": "child", "text": "a text"}
+	if y.client == nil {
+		y.client = y.assistant(y.server, y.browser)
 	}
-	y.comes("the story is raised", func() bool {
-		for _, e := range y.readBack(y.browser, y.server) {
-			if e.Operation == engine.OpCreated && strings.Contains(e.Evidence, title) {
-				id = e.Subject
-			}
+	var act told
+	y.comes("the server takes a story", func() bool {
+		said, fault := y.client.calls("raise", story)
+		if page := regexp.MustCompile(`http://\S+/clients/change\?\S+`).FindString(said); fault && page != "" {
+			y.browser.Submit(y.browser.Open(page), "/clients/change", url.Values{"decision": {"allow"}})
 		}
-		return id != ""
+		return !fault && json.Unmarshal([]byte(said), &act) == nil
 	})
-	return id
+	return y.client.carriedOut(act.Data.Act).Data.Story
 }
 
 func (y *yard) comes(what string, done func() bool) {
@@ -352,12 +346,16 @@ func (y *yard) comes(what string, done func() bool) {
 
 func (y *yard) page() string {
 	y.t.Helper()
-	return shown(y.browser.Open(y.server + cloud.PageOf("trial")).Body)
+	text := ""
+	for _, view := range []string{"", "stories", "machines", "agents"} {
+		text += shown(y.browser.Open(y.server+cloud.PageOf("trial")+view).Body) + "\n"
+	}
+	return text
 }
 
-func (y *yard) opened(key string) string {
+func (y *yard) opened(view, key string) string {
 	y.t.Helper()
-	body := y.browser.Open(y.server + cloud.PageOf("trial") + "?open=" + key).Body
+	body := y.browser.Open(y.server + cloud.PageOf("trial") + view + "?open=" + key).Body
 	_, row, _ := strings.Cut(body, `<tr class="row" id="`+key+`"`)
 	head, detail, found := strings.Cut(row, `<tr class="detail">`)
 	if !found || strings.Contains(head, `<tr class="row"`) {
@@ -369,7 +367,7 @@ func (y *yard) opened(key string) string {
 
 func (y *yard) machine(who string) string {
 	y.t.Helper()
-	return y.opened("machine-" + strings.TrimPrefix(who, "host "))
+	return y.opened("machines", "machine-"+strings.TrimPrefix(who, "host "))
 }
 
 func shown(body string) string {
@@ -481,7 +479,7 @@ func TestAC2AC8AContainerJoinsAndDrivesAStoryWithNobodyPresent(t *testing.T) {
 	if machine := y.machine(y.worker(id, "first")); !strings.Contains(machine, "Works on") || strings.Contains(machine, "has not got") {
 		t.Errorf("AC4: the page says of the machine %s", machine)
 	}
-	if coder := y.opened("agent-coder"); !strings.Contains(coder, "works, checked") {
+	if coder := y.opened("agents", "agent-coder"); !strings.Contains(coder, "works, checked") {
 		t.Errorf("AC4: the page says of the agent %s", coder)
 	}
 	if status := c.status(); strings.Contains(status, "lack") || strings.Contains(status, "not working") {
@@ -500,7 +498,7 @@ func TestAC4AC8AMissingAgentIsNamedOnThePageAndInStatus(t *testing.T) {
 	y.comes("the work of the other agent ends", func() bool { return y.ended(held) })
 	why := regexp.MustCompile(`grok is not installed on this machine: the sha256 of https://\S+/grok.tar.gz is [0-9a-f]{64}, and tools.toml says ` + wrong)
 	y.comes("the page names the agent and the cause", func() bool {
-		return regexp.MustCompile(`fails: ` + why.String() + `, checked `).MatchString(y.opened("agent-reader"))
+		return regexp.MustCompile(`fails: ` + why.String() + `, checked `).MatchString(y.opened("agents", "agent-reader"))
 	})
 	if status := c.status(); !regexp.MustCompile(`agents not working.*\n +reader +failing +` + why.String()).MatchString(status) {
 		t.Errorf("AC4: status says\n%s", status)
@@ -526,7 +524,7 @@ func TestAC4AC8AWrongKeyIsNamed(t *testing.T) {
 	c := y.begin("CODER_KEY=a-wrong-key-of-the-coder")
 	id := y.raise("small")
 	y.comes("the page names the agent and what it said", func() bool {
-		return regexp.MustCompile(`fails: .*Invalid API key.*, checked `).MatchString(y.opened("agent-coder"))
+		return regexp.MustCompile(`fails: .*Invalid API key.*, checked `).MatchString(y.opened("agents", "agent-coder"))
 	})
 	y.comes("status names the agent, and why the story waits", func() bool {
 		status := c.status()
@@ -553,7 +551,7 @@ func TestAC5NoSecretIsInTheImageALogTheLedgerOrACommandLine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page() + y.machine(y.worker(id, "first")) + y.opened("agent-coder") + y.opened("agent-reader"),
+	for where, text := range map[string]string{"a command line": lines, "the log": c.logs(), "the ledger": string(events), "the page": y.page() + y.machine(y.worker(id, "first")) + y.opened("agents", "agent-coder") + y.opened("agents", "agent-reader"),
 		"the image": dockerOK(t, "image", "inspect", y.image) + dockerOK(t, "history", "--no-trunc", y.image)} {
 		for name, secret := range map[string]string{"the key for work": y.key, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 			if strings.Contains(text, secret) {

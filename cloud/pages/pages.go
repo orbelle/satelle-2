@@ -88,11 +88,15 @@ type page struct {
 	state   engine.State
 	settled map[string]ledger.Event
 	acts    []cloud.Act
+	views   []folder
+	groups  []labels
 	who     engine.Actor
 	named   bool
 	offers  offers
 	query   url.Values
 	now     time.Time
+
+	machines, agents int
 }
 
 func (p page) Title(id string) string {
@@ -121,13 +125,18 @@ func New(source Source, site Site, most int64) *Pages {
 	h := &Pages{source: source, site: site, most: most, kept: map[Factory]*kept{}, mux: mux}
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("overview", overview))
-	mux.HandleFunc("GET "+Root+"{factory}/needs", h.page("needs", needs))
+	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
+	for _, kind := range []string{atActions, atRunning, atStopped, atHold, atWaiting} {
+		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
+	}
+	for _, kind := range []string{atBefore, atStart, atQueue} {
+		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"{name}", h.page("view", view(kind)))
+	}
+	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.page("story", story))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
-	mux.HandleFunc("GET "+Root+"{factory}/new", h.page("new", blank))
-	mux.HandleFunc("POST "+Root+"{factory}/new", h.write("new", blank))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.page("act", act))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
@@ -276,13 +285,12 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	}
 	l := h.layout(r, "")
 	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
-	var hosts []cloud.Host
-	if template == "overview" || template == "stories" || k.worked(r.PathValue("item")) {
-		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
-			return nil, "", false, err
-		}
+	hosts, err := h.source.Hosts(r.Context(), f.ID)
+	if err != nil {
+		return nil, "", false, err
 	}
-	asked, err := keyOf(l, r, hosts)
+	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
+	asked, err := keyOf(l, r, hosts, seen, known)
 	if err != nil {
 		return nil, "", false, err
 	}
@@ -306,7 +314,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 			}
 		}
 		head := k.head
-		if !later(acts, head) {
+		if template != "story" && template != "act" || !later(acts, head) {
 			break
 		}
 		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
@@ -317,22 +325,12 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 		}
 	}
 	l.Title = title + " · " + f.Name
-	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Content: content,
+	p := page{Layout: l, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, groups: k.groups, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, query: r.URL.Query(), now: time.Now()}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	if waits = p.waits(); waits && hosts == nil {
-		if hosts, err = h.source.Hosts(r.Context(), f.ID); err != nil {
-			return nil, "", false, err
-		}
-	}
-	p.Hosts = hosts
-	p.Nav = append([]assets.Link{
-		{Href: p.Base, Label: "Overview", Active: template == "overview"},
-		{Href: p.Base + "needs", Label: "Needs You", Active: template == "needs"},
-		{Href: p.Base + "stories", Label: "Stories", Active: template == "stories" || template == "new"},
-	}, p.Nav...)
+	waits = p.waits()
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
 		l.shorten()
@@ -351,16 +349,12 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	return body, tag, waits, nil
 }
 
-func (k *kept) worked(id string) bool {
-	return slices.ContainsFunc(k.now[id], func(l line) bool { return l.Worker != "" })
-}
-
-func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host) ([32]byte, error) {
+func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host, counts ...int) ([32]byte, error) {
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
 		names[i] = h.Name()
 	}
-	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names})
+	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names, counts})
 	return sha256.Sum256(data), err
 }
 

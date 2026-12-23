@@ -12,7 +12,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -38,102 +37,6 @@ func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
 	}
 	return list[(page-1)*size : min(page*size, len(list))], p
 }
-
-type listing struct {
-	Lines []line
-	part
-}
-
-func portion(lines []line, query url.Values, name string) (l listing) {
-	l.Lines, l.part = cut(lines, some, query, name)
-	return l
-}
-
-func carried(lines []line, query url.Values, name string) ([]line, part) {
-	type held struct {
-		line int
-		engine.Carried
-	}
-	var all []held
-	lines = slices.Clone(lines)
-	for i := range lines {
-		for _, c := range lines[i].Carries {
-			all = append(all, held{i, c})
-		}
-		lines[i].Carries = nil
-	}
-	shown, p := cut(all, some, query, name)
-	for _, h := range shown {
-		lines[h.line].Carries = append(lines[h.line].Carries, h.Carried)
-	}
-	return lines, p
-}
-
-type work struct {
-	Page page
-	listing
-}
-
-type glance struct {
-	Line    []string
-	Remotes []engine.RemoteStanding
-	Open    []*engine.RemoteRun
-	Off     bool
-	names   []string
-}
-
-func (p page) Work(l listing) work { return work{p, l} }
-
-func (g glance) about() []string { return g.names }
-
-func overview(k *kept, _ *http.Request) (string, any, bool) {
-	g := glance{Remotes: k.applied.RemoteStandings(k.state), Open: k.state.OpenRemotes(), Off: k.state.Off}
-	if full := k.status.Next.Full; full != nil {
-		g.Line = full.Waits[:min(some, len(full.Waits))]
-	}
-	for _, r := range g.Remotes {
-		g.names = append(g.names, r.Name)
-	}
-	for _, r := range g.Open {
-		g.names = append(g.names, r.ID)
-	}
-	if len(g.names) != 0 {
-		g.names = append(g.names, cloud.Remotes)
-	}
-	return "Overview", g, true
-}
-
-type asks struct {
-	listing
-	Carried      part
-	Held         []engine.Held
-	Holds        part
-	Orchestrator listing
-	Taken        part
-	OnHold       listing
-	names        []string
-}
-
-func needs(k *kept, r *http.Request) (string, any, bool) {
-	q := r.URL.Query()
-	a := asks{listing: portion(k.status.Person, q, "page"), Orchestrator: portion(k.status.Orchestrator, q, "orchestrator"), OnHold: portion(k.status.OnHold, q, "hold")}
-	a.Lines, a.Carried = carried(a.Lines, q, "carried")
-	a.Orchestrator.Lines, a.Taken = carried(a.Orchestrator.Lines, q, "taken")
-	a.Held, a.Holds = cut(k.status.Held, some, q, "held")
-	for _, h := range a.Held {
-		a.names = append(a.names, h.ID)
-	}
-	return "Needs You", a.on(k.status.Early), true
-}
-
-func (a asks) on(early []line) asks {
-	for _, l := range slices.Concat(a.Lines, a.Orchestrator.Lines, a.OnHold.Lines, early) {
-		a.names = append(a.names, cmp.Or(l.Item, l.Queue))
-	}
-	return a
-}
-
-func (a asks) about() []string { return a.names }
 
 func (t told) about() []string { return []string{t.Item.ID} }
 

@@ -70,7 +70,7 @@ func TestAPersonRunsAStoryAndAReleaseFromThePagesAC8(t *testing.T) {
 	does(story, "Move to aside", url.Values{"reason": {"not today"}})
 	does(story, "Move to draft", url.Values{"reason": {"today"}})
 	does(needs, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
-	does(needs, "Start post", nil)
+	does(server+"/f/trial/queues/post", "Start post", nil)
 	i.until("the letter is sent", func() bool {
 		return strings.Contains(b.Open(story).Body, `<li aria-current="step">sent</li>`)
 	})

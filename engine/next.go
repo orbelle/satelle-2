@@ -111,6 +111,20 @@ func (d decider) holds(it *Item) int {
 	return len(seen) - len(from)
 }
 
+func HoldsBack(applied Applied, state State) map[string]int {
+	d := deciding(applied, state, time.Time{})
+	all := map[string]int{}
+	for id, it := range state.Items {
+		if it.Ended {
+			continue
+		}
+		if n := d.holds(it); n != 0 {
+			all[id] = n
+		}
+	}
+	return all
+}
+
 func (d decider) passes() *int {
 	return d.applied.set(d.applied.Current).Depends.Passes
 }

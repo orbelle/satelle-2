@@ -792,3 +792,19 @@ func TestAC6ATrialHoldsNobodyUp(t *testing.T) {
 	y.same("the order with a story", y.order()[0], "root")
 	y.same("held back by a story", y.next().Stories[0].Holds, 1)
 }
+
+func TestAC18HoldsBackCountsStoriesAndTasks(t *testing.T) {
+	t.Parallel()
+	y := newYard(t, 1000)
+	y.letIn("root")
+	y.letIn("mid", "after:root")
+	y.letIn("leaf", "after:mid")
+	y.letIn("alone")
+	y.letIn("over", "after:alone")
+	y.must(y.book.Move("over", "gone", "", "no", bystander))
+	applied, state := y.fold()
+	task := state.Items["leaf"]
+	y.same("held back", HoldsBack(applied, state), map[string]int{"root": 2, "mid": 1})
+	task.Carries = []Carried{{Item: "root"}}
+	y.same("held back by what a task carries", HoldsBack(applied, state)["leaf"], 1)
+}

@@ -247,7 +247,7 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 		set := k.applied.Sets[k.applied.Current]
 		if set == nil {
 			a.Note = "No workflow is applied in this factory, so it takes no story."
-			return Answer{"new", a}, nil
+			return Answer{atStories, a}, nil
 		}
 		names := []string{}
 		for _, r := range set.Rules.Rule {
@@ -262,7 +262,7 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 		if a.Example = k.example(set); a.Example == nil {
 			a.Note = "No story of this factory has passed its first gates as they are now, so there is no example."
 		}
-		return Answer{"new", a}, nil
+		return Answer{atStories, a}, nil
 	})
 }
 

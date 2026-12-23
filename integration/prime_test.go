@@ -89,7 +89,7 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 	}
 	i.until("the page shows it", func() bool {
 		h, _ := i.prime()
-		return regexp.MustCompile(`(?s)<span class="badge tone-running">prime</span>.*<dt>Signed in by</dt><dd>[^<(]+ \(person\)</dd><dt>Version</dt><dd><ul class="plain"><li>satelle dev [^<]*dev</li>`).MatchString(b.Open(fmt.Sprintf("%s?open=machine-%d", page[1], h.ID)).Body)
+		return regexp.MustCompile(`(?s)<span class="badge tone-running">prime</span>.*<dt>Signed in by</dt><dd>[^<(]+ \(person\)</dd><dt>Version</dt><dd><ul class="plain"><li>satelle dev [^<]*dev</li>`).MatchString(b.Open(fmt.Sprintf("%smachines?open=machine-%d", page[1], h.ID)).Body)
 	})
 }
 

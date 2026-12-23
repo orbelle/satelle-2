@@ -73,13 +73,14 @@ func (w *world) same(what string, got []string, want ...string) {
 	}
 }
 
-func TestAC1AStoryOffersItsRoutesAndNeedsYouItsAnswersAndQueues(t *testing.T) {
+func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	w.same("AC1: a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"), "Reason Move to binned")
 	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned")
 	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC1: Needs You", w.offers("/f/fac_1/needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC1: Actions", w.offers(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
@@ -99,10 +100,11 @@ func TestAC1AStoryOffersItsRoutesAndNeedsYouItsAnswersAndQueues(t *testing.T) {
 	set.Groups = nil
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "What needs a person: 2")
-	w.shows("/f/fac_1/needs", "monday may be started now queue monday holds 1 and starts with 2")
+	w.shows(home, "Actions 2")
+	w.shows(home+"queues/monday", "queue monday holds 1 and starts with 2")
 	got := w.offers("/f/fac_1/needs", "ann")
-	w.same("AC1: Needs You with an early queue and a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC1: a step that is gone", got, "Reason Yes No", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned")
+	w.same("AC1: an early queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 }
 
 func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
@@ -150,31 +152,18 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 func TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	const needs = "/f/fac_1/needs"
-	w.post(w.form("/f/fac_1/stories/sto_2", "Move to binned"))
-	w.post(w.form("/f/fac_1/stories/sto_3", "Move to binned"))
-	old, settled := w.source.acts[0], w.source.acts[1]
-	by := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web}
-	by.Act = old.ID
-	w.must(w.book.Note(cloud.OpRefused, "sto_2", map[string]string{"Reason": "not yet"}, by))
-	w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
-	w.hides(needs, "Sonnet of dust", "not yet")
-
+	const story = listed + "/sto_3"
+	w.post(w.form(story, "Move to inking"))
+	settled := w.source.acts[0]
 	w.source.settles = func() {
-		by.Act = settled.ID
-		w.must(w.book.MoveSince("sto_3", settled.For, settled.To, "", "", by))
-		w.source.acts[1].Event = uint64(len(w.source.events["fac_1"]))
-		w.finish(w.book.Begun(func(a engine.Action) bool { return a.Item == "sto_2" })[0], engine.Passed, "", machine)
-		w.finish(w.start("sto_2"), engine.Passed, "", machine)
-		w.start("sto_2")
+		w.must(w.book.MoveSince("sto_3", settled.For, settled.To, "", "", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web, Act: settled.ID}))
+		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
 	}
-	raced := w.page(needs)
-	for _, want := range []string{"Sonnet of dust", "ann asked: move to binned was refused : not yet"} {
-		if !strings.Contains(words(raced), want) {
-			t.Errorf("AC4: the page that was read twice does not show %q:\n%s", want, words(raced))
-		}
+	raced := w.page(story)
+	if !strings.Contains(words(raced), "ann asked: move to inking was carried out") {
+		t.Errorf("AC4: the page that was read twice does not show what came in between:\n%s", words(raced))
 	}
-	if got, want := fmt.Sprint(forms(raced)), fmt.Sprint(forms(w.page(needs))); got != want {
+	if got, want := fmt.Sprint(forms(raced)), fmt.Sprint(forms(w.page(story))); got != want {
 		t.Errorf("AC4: the page that was read twice asks for %s, and the next one for %s", got, want)
 	}
 }
@@ -183,10 +172,12 @@ func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned")
-	w.same("AC3: ann", w.offers("/f/fac_1/needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned", "Start monday")
+	w.same("AC3: ann", w.offers(home+"needs", "ann"), "Reason Yes No", "Reason Move to inking", "Reason Move to binned")
+	w.same("AC3: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_3", "bo"), "Reason Move to inking")
-	w.same("AC3: bo", w.offers("/f/fac_1/needs", "bo"), "Reason Move to inking", "Start monday")
-	for _, path := range []string{"/f/fac_1/needs", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
+	w.same("AC3: bo", w.offers(home+"needs", "bo"), "Reason Move to inking")
+	w.same("AC3: bo", w.offers(home+"queues/monday", "bo"), "Start monday")
+	for _, path := range []string{home, home + "needs", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
 		w.same("AC3: eve, whom the factory does not name", w.offers(path, "eve"))
 		w.hides(path, "satelle move", "satelle answer", "satelle start", "REASON")
 	}
@@ -238,7 +229,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	const home = "/f/fac_1/"
+	const home = "/f/fac_1/machines"
 	w.hides(home, "Remotes")
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}

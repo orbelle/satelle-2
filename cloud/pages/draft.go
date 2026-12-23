@@ -1,9 +1,7 @@
 package pages
 
 import (
-	"cmp"
 	"context"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -89,27 +87,13 @@ func (draft) Spare() []struct{} { return make([]struct{}, spare) }
 
 func (d draft) Shown() template.HTML { return markdown(d.Text) }
 
-func (p page) Named() bool { return p.named }
-
 func (p page) dress(d draft) *draft {
-	d.Action = p.Base + "new"
-	if d.About != "" {
-		d.Action = p.Story(d.About)
-	}
+	d.Action = p.Story(d.About)
 	d.Token, d.Offers = p.Account.Form, p.offers
 	if d.Repository != "" && !slices.Contains(d.Offers.Repositories, d.Repository) {
 		d.Offers.Repositories = append(slices.Clone(d.Offers.Repositories), d.Repository)
 	}
 	return &d
-}
-
-type fresh struct{ typed *draft }
-
-func (p page) New(f fresh) *draft {
-	if !p.named {
-		return nil
-	}
-	return p.dress(*cmp.Or(f.typed, &draft{Seed: rand.Text()}))
 }
 
 func (p page) Change(t told) *draft {
@@ -130,7 +114,7 @@ func (page) wording(it *engine.Item, seed string) draft {
 }
 
 func (p page) Again(s sent) *draft {
-	if s.Story == nil || p.Account == nil || s.State != stateRefused && s.State != stateBack {
+	if s.Story == nil || s.About == "" || p.Account == nil || s.State != stateRefused && s.State != stateBack {
 		return nil
 	}
 	d := draft{Story: *s.Story, About: s.About, For: s.For, Seed: s.ID}
@@ -168,18 +152,11 @@ func tidy(s cloud.Story) cloud.Story {
 }
 
 func (d draft) act(who string) (cloud.Act, error) {
-	a := cloud.Act{What: cloud.ActNew, About: d.About, For: d.For, Story: &d.Story}
-	if d.About != "" {
-		a.What = cloud.ActChange
-	}
+	a := cloud.Act{What: cloud.ActChange, About: d.About, For: d.For, Story: &d.Story}
 	data, err := json.Marshal([]any{who, d.Seed, a})
 	sum := sha256.Sum256(data)
 	a.ID = "act_" + hex.EncodeToString(sum[:16])
 	return a, err
-}
-
-func blank(_ *kept, r *http.Request) (string, any, bool) {
-	return "New story", fresh{typed(r)}, true
 }
 
 func typed(r *http.Request) *draft {

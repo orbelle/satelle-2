@@ -36,6 +36,8 @@ type source struct {
 	events    map[string][]ledger.Event
 	hosts     []cloud.Host
 	calls     int
+	listed    int
+	about     int
 	read      int
 	after     uint64
 	asked     int
@@ -47,6 +49,7 @@ type source struct {
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
+	s.listed++
 	return s.factories, nil
 }
 
@@ -83,6 +86,7 @@ func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 }
 
 func (s *source) Acts(_ context.Context, _ string, about ...string) (found []cloud.Act, _ error) {
+	s.about++
 	if settles := s.settles; settles != nil {
 		s.settles = nil
 		settles()
@@ -324,17 +328,14 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows("/f/fac_1/",
-		"Scriptorium", "Atelier", "2 of 4, busy",
-		"Sonnet of dust sto_2 inking the work of the step desk",
-		"monday queue monday holds 1 and waits to be started by person 1",
-		"Untouched haiku sto_5 idea gate worthy has no result that stands for this revision",
-		"Ballad sto_4 shelf waits in queue monday",
-		"What needs a person: 3")
-	w.shows("/f/fac_1/needs",
-		"Ode to rain inking gate patron asks patron", "Reason Yes No",
-		"Lost limerick limbo set aside from inking: the ink ran dry", "Reason Move to inking", "Reason Move to binned",
-		"monday queue monday holds 1", "Start monday")
+	w.shows(home, "Scriptorium", "Sonnet of dust sto_2 inking the work of the step desk", "Actions 3")
+	w.shows(home+"machines", "Atelier", "2 of 4, busy")
+	w.shows(home+"start/idea", "Untouched haiku sto_5 idea gate worthy has no result that stands for this revision")
+	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "Ballad sto_4 shelf waits in queue monday")
+	w.shows(home+"needs",
+		"Ode to rain sto_1 inking gate patron asks patron", "Reason Yes No",
+		"Lost limerick sto_3 limbo set aside from inking: the ink ran dry", "Reason Move to inking", "Reason Move to binned",
+		"monday Queue queue monday holds 1")
 	w.shows("/f/", "Scriptorium needs you: 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
@@ -394,11 +395,11 @@ func TestALongListIsCutAndKeepsItsFilterAC2(t *testing.T) {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Category: "verse"})
 	}
 	b, page := w.browse("/f/fac_1/stories?category=verse")
-	if strings.Contains(page.Body, "sto_000") || !strings.Contains(page.Body, "sto_100") {
-		t.Error("AC2: the first page does not hold the newest stories only")
+	if strings.Contains(page.Body, "sto_100") || !strings.Contains(page.Body, "sto_000") {
+		t.Error("AC2: the first page does not hold the first stories only")
 	}
 	older := b.Click(page, "Older")
-	if !strings.Contains(older.Body, "sto_000") || strings.Contains(older.Body, "sto_100") || !strings.Contains(older.Body, `type="hidden" name="category" value="verse"`) {
+	if !strings.Contains(older.Body, "sto_100") || strings.Contains(older.Body, "sto_000") || !strings.Contains(older.Body, `type="hidden" name="category" value="verse"`) {
 		t.Errorf("AC2: the older page is wrong: %s", older.URL)
 	}
 }
@@ -435,28 +436,6 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	}
 }
 
-func TestNeedsYouIsALinkWithoutANumberAC1(t *testing.T) {
-	w := newWorld(t)
-	w.create("sto_1", engine.Created{Title: "Ode"})
-	check := func() {
-		t.Helper()
-		for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/new"} {
-			if head := header(w.page(path)); !regexp.MustCompile(`<a href="/f/fac_1/needs"[^>]*>Needs You</a>`).MatchString(head) {
-				t.Errorf("AC1: the header of %s does not lead to Needs You without a number:\n%s", path, head)
-			}
-		}
-	}
-	check()
-	w.shows("/f/fac_1/", "Nothing needs a person.")
-	w.shows("/f/fac_1/needs", "Nothing needs a person.")
-	w.shows("/f/", "nothing needs a person")
-	w.toPatron("sto_1")
-	check()
-	w.shows("/f/fac_1/", "What needs a person: 1")
-	w.shows("/f/", "needs you: 1")
-	w.hides("/f/fac_1/needs", "Nothing needs a person.")
-}
-
 func header(body string) string {
 	head, _, _ := strings.Cut(body, "</header>")
 	_, head, _ = strings.Cut(head, "<header")
@@ -466,9 +445,9 @@ func header(body string) string {
 func TestEachPageOfAFactoryNamesItAC3(t *testing.T) {
 	w := filled(t)
 	w.source.acts = append(w.source.acts, cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()})
-	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/new", "/f/fac_1/acts/act_" + strings.Repeat("a", 32)} {
+	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/machines", "/f/fac_1/acts/act_" + strings.Repeat("a", 32)} {
 		head := header(w.page(path))
-		if !strings.Contains(words(head), "satelle - Scriptorium Overview") || !strings.Contains(head, `<a class="factory" href="/f/fac_1/" title="Scriptorium">Scriptorium</a>`) {
+		if !strings.Contains(words(head), "satelle - Scriptorium ") || !strings.Contains(head, `<a class="factory" href="/f/fac_1/" title="Scriptorium">Scriptorium</a>`) {
 			t.Errorf("AC3: the header of %s does not name its factory:\n%s", path, head)
 		}
 	}
@@ -509,7 +488,7 @@ func TestOnlyNewEventsAreReadAC5(t *testing.T) {
 func TestAPageIsUnchangedByAnEventItDoesNotShowAC5(t *testing.T) {
 	w := filled(t)
 	tag := w.get("/f/fac_1/stories/sto_2").Header().Get("ETag")
-	w.must(w.book.Describe("sto_5", "verse", nil, patron))
+	w.must(w.book.Reword("sto_5", engine.Created{Title: "Untouched haiku", Text: "It is long."}, patron))
 	if code := w.get("/f/fac_1/stories/sto_2", "If-None-Match", tag).Code; code != http.StatusNotModified {
 		t.Errorf("AC5: the page of another story answered %d", code)
 	}
@@ -526,7 +505,7 @@ func TestAFactoryIsForgottenWhenNobodyReadsItAC13(t *testing.T) {
 			time.Sleep(step.wait)
 			synctest.Wait()
 			w.source.read = 0
-			w.shows("/f/fac_1/", "What needs a person: 3")
+			w.shows("/f/fac_1/", "Actions 3")
 			if w.source.read != step.read {
 				t.Errorf("AC13: a page that is read %s after the last one read %d events, and not %d", step.wait, w.source.read, step.read)
 			}
@@ -583,7 +562,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 	}
 	visit(page)
 	home := visit(b.Click(page, "Scriptorium"))
-	visit(b.Click(home, "What needs a person: 3"))
+	visit(b.Click(home, "Actions 3"))
 	visit(b.Click(home, "sto_2"))
 	visit(b.Open(home.URL.String() + "stories?q=ode"))
 	var css strings.Builder
@@ -599,7 +578,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 
 func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 	w := filled(t)
-	for _, path := range []string{"", "/", "/needs", "/stories", "/stories/sto_1"} {
+	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/stories", "/stories/sto_1"} {
 		hidden, missing := w.get("/f/fac_2"+path), w.get("/f/fac_9"+path)
 		if path == "" {
 			if hidden.Code != missing.Code || strings.ReplaceAll(hidden.Body.String(), "fac_2", "fac_9") != missing.Body.String() {
@@ -625,7 +604,8 @@ func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	w := filled(t)
 	for path, want := range map[string][]string{
-		"/f/fac_1/":              {"Atelier", "inking", "monday"},
+		"/f/fac_1/":              {"inking", "monday", "idea"},
+		"/f/fac_1/machines":      {"Atelier"},
 		"/f/fac_1/stories":       {"essay", "inking", "limbo", "shelf", "idea"},
 		"/f/fac_1/stories/sto_4": {"essay", "critic", "worthy", "patron", "printed"},
 	} {
@@ -649,7 +629,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "rows.go", "story.go", "views.go", "acts.go", "draft.go", "answers.go", "client.go", "markdown.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -676,7 +656,7 @@ var beaten = time.Date(2026, 12, 22, 1, 2, 3, 0, time.UTC)
 func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "hard limit")
+	w.hides(home+"machines", "hard limit")
 	for _, c := range []struct {
 		pace engine.Pace
 		want string
@@ -686,28 +666,28 @@ func TestAC5TheFactoryPageShowsTheNumberAndWhatDecidedIt(t *testing.T) {
 		{engine.Pace{Number: 4, Limit: 6, History: 4, By: engine.ByHistory, Reason: "5 at once finished no more"}, "at most 4 now of the hard limit 6, by history: 5 at once finished no more"},
 	} {
 		w.must(w.book.Note(engine.OpParallel, "", c.pace, machine))
-		w.shows("/f/fac_1/", "Load 1 run and 0 are parked, "+c.want)
+		w.shows(home+"machines", "Load 1 run and 0 are parked, "+c.want)
 	}
 	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Reason: "parallel is not set any more"}, machine))
-	w.hides("/f/fac_1/", "hard limit")
+	w.hides(home+"machines", "hard limit")
 }
 
 func TestTheOverviewShowsTheLimitOfWaitingStoriesAC6(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.hides("/f/fac_1/", "to start,")
+	w.hides(home+"machines", "to start,")
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
 	day := engine.Duration(24 * time.Hour)
 	set.Waiting = &engine.Waiting{Min: 1, Max: 9, Last: 3 * day, Window: day}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	w.shows("/f/fac_1/", "1 story waits to start, and at most 1 may. 0 finished in the last 24h.")
+	w.shows(home+"machines", "1 story waits to start, and at most 1 may. 0 finished in the last 24h.")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
 	w.start("sto_4")
-	w.shows("/f/fac_1/", "1 story waits to start, and at most 3 may. 1 finished in the last 24h.")
+	w.shows(home+"machines", "1 story waits to start, and at most 3 may. 1 finished in the last 24h.")
 }
 
 func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
@@ -726,11 +706,11 @@ func TestAC9ThePagesShowTheAppliedCommitAndMarkStoriesOnAnother(t *testing.T) {
 	apply(strings.Repeat("a", 40), "The first one")
 	w.create("sto_1", engine.Created{Title: "Ode to rain"})
 	w.must(w.book.Try("sto_2", engine.Created{Title: "Sonnet of dust", Revision: engine.Revision{ID: "rev-2"}}, apply(strings.Repeat("b", 40), ""), patron))
-	w.shows("/f/fac_1/", "applied aaaaaaaaaaaa of ", ": The first one")
+	w.shows(home+"machines", "applied aaaaaaaaaaaa of ", ": The first one")
 	w.hides("/f/fac_1/stories", "on aaaaaaaaaaaa", "on commit aaaaaaaaaaaa")
 	apply(strings.Repeat("c", 40), "The next one")
 	w.create("sto_3", engine.Created{Title: "Ballad"})
-	w.shows("/f/fac_1/", "applied cccccccccccc of ", ": The next one", "2026")
+	w.shows(home+"machines", "applied cccccccccccc of ", ": The next one", "2026")
 	w.shows("/f/fac_1/stories", "Ode to rain on commit aaaaaaaaaaaa", "Sonnet of dust trial of bbbbbbbbbbbb")
 	w.hides("/f/fac_1/stories", "commit cccccccccccc")
 	w.shows("/f/fac_1/stories/sto_1", "Factory on commit aaaaaaaaaaaa")

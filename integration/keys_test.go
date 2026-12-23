@@ -238,7 +238,7 @@ func TestTwoRemotesWorkWithOneKeyForWorkUntilItIsRevoked(t *testing.T) {
 		t.Fatalf("AC3: the hosts are %+v", hosts)
 	}
 	for _, h := range hosts[1:] {
-		page := b.Open(fmt.Sprintf("%s/f/trial/?open=machine-%d", server, h.ID)).Body
+		page := b.Open(fmt.Sprintf("%s/f/trial/machines?open=machine-%d", server, h.ID)).Body
 		if !strings.Contains(page, ">"+cloud.NameOf(hosts, h.ID)+"</button>") || !strings.Contains(page, "<dd>ann (device)</dd>") || h.Signed != cloud.ByDevice {
 			t.Errorf("AC3: the page does not name %s, which signed in as a %s", h.Name(), h.Signed)
 		}
