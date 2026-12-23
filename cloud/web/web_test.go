@@ -60,7 +60,7 @@ func TestAC3OnlyTheOwnersVerifiedEmailSignsIn(t *testing.T) {
 		if page.Status != http.StatusForbidden || !strings.Contains(page.Body, "only the owner of this server may use it") {
 			t.Errorf("AC3: %s: %d\n%s", name, page.Status, page.Body)
 		}
-		if start := b.Open(server + "/"); !strings.Contains(start.Body, homeLine) {
+		if start := b.Open(server + "/"); !offersSignIn(start) {
 			t.Errorf("AC3: %s has a session:\n%s", name, start.Body)
 		}
 	}
@@ -108,8 +108,8 @@ func TestAC3RedirectsGoOnlyToPathsOfTheServer(t *testing.T) {
 	s := cloudtest.New(t)
 	server := s.StartServer(cloudtest.Ann, "https://hub.example").URL
 	for to, want := range map[string]string{
-		"/device": "/device", "/events?factory=a%20b": "/events?factory=a%20b", "": "/", "https://evil.example": "/", "//evil.example": "/",
-		"/\\evil.example": "/", "/\t/evil.example": "/", "evil": "/", "javascript:alert(1)": "/", "http:/evil.example": "/",
+		"/device": "/device", "/events?factory=a%20b": "/events?factory=a%20b", "/": "/", "": "/f/", "https://evil.example": "/f/", "//evil.example": "/f/",
+		"/\\evil.example": "/f/", "/\t/evil.example": "/f/", "evil": "/f/", "javascript:alert(1)": "/f/", "http:/evil.example": "/f/",
 	} {
 		b := browsertest.New(t, nil)
 		s.Issuer.SignIn(oidctest.Identity{Subject: "sub-ann", Email: "ann@example.com", EmailVerified: true})
@@ -149,7 +149,7 @@ func TestAC3AFormFromAnotherSiteIsRefusedAndSignOutEndsTheSession(t *testing.T) 
 		t.Errorf("AC3: sign out: %d", out.Status)
 	}
 	b.SetCookie(server, session)
-	if page := b.Open(server + "/"); !strings.Contains(page.Body, homeLine) {
+	if page := b.Open(server + "/"); !offersSignIn(page) {
 		t.Errorf("AC3: the session goes on after its sign-out:\n%s", page.Body)
 	}
 }
@@ -212,7 +212,7 @@ func signedIn(t *testing.T, server, hub string, b *browsertest.Browser) client.S
 	return client.SignIn{Server: server, Hub: hub, Principal: got.Principal, Token: got.Token}
 }
 
-func TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame(t *testing.T) {
+func TestAC7TheListShowsTheFactoriesOfItsAccountAndACopyServesTheSame(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
@@ -230,29 +230,28 @@ func TestAC7TheStartPageListsTheFactoriesOfItsAccountAndACopyServesTheSame(t *te
 	if head, err := machine.Send(t.Context(), "a & b", 0, events[1:]); err != nil || head.Sequence != 3 {
 		t.Fatalf("%+v %v", head, err)
 	}
-	page := b.Open(server + "/")
-	link, ok := page.Link("3")
-	if !ok || !strings.Contains(page.Body, `<a href="/f/a%20&amp;%20b/">a &amp; b</a></td><td data-label="Last event">2026-12-22 01:02:03 UTC</td>`) {
-		t.Fatalf("AC7: the start page:\n%s", page.Body)
+	const link = "/events?factory=a+%26+b"
+	if page := b.Open(server + "/f/"); !strings.Contains(page.Body, `<a href="/f/a%20&amp;%20b/">a &amp; b</a>`) || !strings.Contains(page.Body, `<a href="/f/other/">other</a>`) {
+		t.Fatalf("AC7: the list:\n%s", page.Body)
 	}
 	b.SetCookie(copied, b.Cookie(server, "satelle-session"))
 	for _, at := range []string{server, copied} {
 		var got []ledger.Event
-		if answer := b.Open(at + link.String()); json.Unmarshal([]byte(answer.Body), &got) != nil || !slices.Equal(got, events) {
+		if answer := b.Open(at + link); json.Unmarshal([]byte(answer.Body), &got) != nil || !slices.Equal(got, events) {
 			t.Errorf("AC7: %s reads %d %s", at, answer.Status, answer.Body)
 		}
 	}
-	if answer := b.Open(server + link.String() + "&after=3"); answer.Body != "[]\n" {
+	if answer := b.Open(server + link + "&after=3"); answer.Body != "[]\n" {
 		t.Errorf("AC7: after the last event: %s", answer.Body)
 	}
 	other := s.SignIn(bobs, bob)
-	if page := other.Open(bobs + "/"); strings.Contains(page.Body, "a &amp; b") {
+	if page := other.Open(bobs + "/f/"); page.Status != http.StatusOK || strings.Contains(page.Body, "a &amp; b") {
 		t.Errorf("AC7: bob sees the factory of ann:\n%s", page.Body)
 	}
-	if answer := other.Open(bobs + link.String()); answer.Status != http.StatusNotFound {
+	if answer := other.Open(bobs + link); answer.Status != http.StatusNotFound {
 		t.Errorf("AC7: bob reads the factory of ann: %d %s", answer.Status, answer.Body)
 	}
-	if answer := browsertest.New(t, nil).Open(server + link.String()); answer.Status != http.StatusSeeOther {
+	if answer := browsertest.New(t, nil).Open(server + link); answer.Status != http.StatusSeeOther {
 		t.Errorf("AC7: nobody reads the factory of ann: %d %s", answer.Status, answer.Body)
 	}
 }

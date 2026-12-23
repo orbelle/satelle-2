@@ -83,10 +83,14 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	shows(service.KindService, "/", func(http.ResponseWriter, *http.Request) error {
 		return errNoPage
 	})
-	page("GET /{$}", w.start)
 	for path := range w.made {
-		shows(service.KindPublic, "GET "+path, w.public(path))
+		pattern := "GET " + path
+		if path == homePath {
+			pattern += "{$}"
+		}
+		shows(service.KindPublic, pattern, w.public(path))
 	}
+	at(service.KindPublic, "GET "+aboutPath, http.RedirectHandler(homePath, http.StatusMovedPermanently))
 	at(service.KindPublic, "GET "+robotsPath, plain("text/plain; charset=utf-8", w.robots()))
 	at(service.KindPublic, "GET "+sitemapPath, plain("application/xml; charset=utf-8", w.sitemap()))
 	at(service.KindPublic, "GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
@@ -167,7 +171,7 @@ func local(to string) string {
 	u, err := url.Parse(to)
 	if err != nil || u.Scheme != "" || u.Host != "" || !strings.HasPrefix(to, "/") || strings.HasPrefix(to, "//") ||
 		strings.ContainsFunc(to, func(r rune) bool { return r == '\\' || unicode.IsControl(r) }) {
-		return "/"
+		return pages.Root
 	}
 	return to
 }
@@ -195,7 +199,7 @@ func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) erro
 	return func(out http.ResponseWriter, r *http.Request) error {
 		s, err := w.session(r)
 		if errors.Is(err, cloud.ErrNotFound) {
-			to := "/"
+			to := pages.Root
 			if r.Method == http.MethodGet {
 				to = r.URL.RequestURI()
 			}
@@ -302,28 +306,8 @@ func (w *web) signOut(out http.ResponseWriter, r *http.Request, s session) error
 		return err
 	}
 	w.set(out, "session", "", 0)
-	http.Redirect(out, r, "/", http.StatusSeeOther)
+	http.Redirect(out, r, homePath, http.StatusSeeOther)
 	return nil
-}
-
-func (w *web) start(out http.ResponseWriter, r *http.Request) error {
-	s, err := w.session(r)
-	if errors.Is(err, cloud.ErrNotFound) {
-		service.Mark(r.Context(), service.KindPublic)
-		return w.showPublic(out, r, aboutPath, nil)
-	}
-	if err != nil {
-		return err
-	}
-	factories, err := w.reader.Factories(r.Context(), s.ID)
-	if err != nil {
-		return err
-	}
-	if len(factories) == 1 {
-		http.Redirect(out, r, pages.Address(factories[0].Name), http.StatusSeeOther)
-		return nil
-	}
-	return w.show(out, http.StatusOK, view{Page: "factories", Session: &s, Factories: factories})
 }
 
 func (w *web) events(out http.ResponseWriter, r *http.Request, s session) error {

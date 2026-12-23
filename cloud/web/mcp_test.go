@@ -440,15 +440,16 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 	if status, _, _ := rpc(t, server, token, "tools/list", `{}`); status != http.StatusOK {
 		t.Fatalf("AC2: a client that was allowed is answered %d", status)
 	}
-	if device := b.Open(server + "/device"); !strings.Contains(device.Body, `<a href="/clients">Clients</a>`) {
+	if device := b.Open(server + "/device"); !strings.Contains(device.Body, `Connected AI clients</a>`) || !strings.Contains(device.Body, `<a href="/clients">`) {
 		t.Errorf("AC2: the pages do not lead to the clients:\n%s", device.Body)
 	}
 	list := b.Open(server + "/clients")
-	if !strings.Contains(list.Body, "<td>Trial</td>") || !strings.Contains(list.Body, "client.example") {
+	const said = "<h1>Connected AI clients</h1>\n<p>A connected AI client is a program, such as Claude on the web, that you let read your factories by MCP.</p>"
+	if !strings.Contains(list.Body, said) || !strings.Contains(list.Body, "<td>Trial</td>") || !strings.Contains(list.Body, "client.example") {
 		t.Errorf("AC2: the list of clients:\n%s", list.Body)
 	}
 	number := regexp.MustCompile(`name="client" value="(\d+)"`).FindStringSubmatch(list.Body)
-	if ended := b.Follow(b.Submit(list, "/clients", url.Values{"client": {number[1]}})); !strings.Contains(ended.Body, "No AI client has access") || !strings.Contains(ended.Body, server+"/mcp") {
+	if ended := b.Follow(b.Submit(list, "/clients", url.Values{"client": {number[1]}})); !strings.Contains(ended.Body, said) || !strings.Contains(ended.Body, "No AI client has access") || !strings.Contains(ended.Body, server+"/mcp") {
 		t.Errorf("AC2: after the end the list holds\n%s", ended.Body)
 	}
 	if status, _, _ := rpc(t, server, token, "tools/list", `{}`); status != http.StatusUnauthorized {

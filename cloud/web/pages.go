@@ -3,8 +3,8 @@ package web
 import (
 	"bytes"
 	"net/http"
-	"net/url"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -51,12 +51,6 @@ func (view) Authorize() string { return authorizePath }
 
 func (view) Where(redirect string) string { return where(redirect) }
 
-func (view) Address(factory string) string { return pages.Address(factory) }
-
-func (view) Events(factory string) string {
-	return eventsPath + "?" + url.Values{"factory": {factory}}.Encode()
-}
-
 func (view) Time(at time.Time) string {
 	if at.IsZero() {
 		return "not known"
@@ -68,13 +62,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
-{{else if eq .Page "factories"}}<h1>Factories</h1>
-{{if .Factories}}<section class="panel"><table class="grid-table stack">
-<thead><tr><th scope="col">Factory</th><th scope="col">Last event</th><th scope="col">Events</th></tr></thead>
-<tbody>{{range .Factories}}<tr><td><a href="{{$.Address .Name}}">{{.Name}}</a></td><td data-label="Last event">{{$.Time .Last}}</td><td data-label="Events"><a href="{{$.Events .Name}}">{{.Events}}</a></td></tr>
-{{end}}</tbody></table></section>
-{{else}}<p>No factory has joined yet. In a factory, run <code>satelle join</code>.</p>
-{{end}}{{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
+{{else if eq .Page "device"}}<h1>Confirm what a machine asks</h1>
 <form class="filters" method="post" action="{{.Device}}"><input type="hidden" name="form" value="{{.Form}}">
 <label>The code that the machine shows <input name="user_code" autocomplete="off" autofocus required></label>
 <button type="submit">Go on</button></form>
@@ -96,7 +84,8 @@ var templates = assets.Page("page", `{{template "top" .}}
 <tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
-{{end}}{{else if eq .Page "clients"}}<h1>Clients</h1>
+{{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
+<p>A connected AI client is a program, such as Claude on the web, that you let read your factories by MCP.</p>
 {{if .Clients}}<p>These AI clients read the factories of {{.Session.Principal}}. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">May change</th><th scope="col">End</th></tr></thead>
@@ -108,7 +97,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <ul><li>It may raise a story, change one, move one, start a queue, and take back what it asked.</li>
 <li>Each act is recorded as made by the client for {{$.Session.Principal}}.</li>
 <li>What the workflow leaves to a person waits for you on a page, and the client cannot do it.</li>
-<li>It may change no other factory by this. You can end it at any time under <a href="{{$.ClientsPage}}">Clients</a>.</li></ul>
+<li>It may change no other factory by this. You can end it at any time under <a href="{{$.ClientsPage}}">Connected AI clients</a>.</li></ul>
 <form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{.ID}}"><input type="hidden" name="factory" value="{{$.Factory}}">
 <button type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>
@@ -116,7 +105,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>{{if .Name}}A client that calls itself <strong>{{.Name}}</strong>{{else}}A client that gave no name{{end}} asks to read what {{$.Session.Principal}} may see. Its access goes to <strong>{{$.Where .To}}</strong>. Allow it only if you started this yourself, and that is where you want it to go.</p>
 <ul><li>It may read every factory of {{$.Session.Principal}}: stories, gates, ledgers, releases, machines and agents.</li>
 <li>This gives it no access to change anything. For that it has to ask you apart, for each factory.</li>
-<li>You can end its access at any time under <a href="{{$.ClientsPage}}">Clients</a>.</li></ul>
+<li>You can end its access at any time under <a href="{{$.ClientsPage}}">Connected AI clients</a>.</li></ul>
 <form method="post" action="{{$.Authorize}}"><input type="hidden" name="form" value="{{$.Form}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <button type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>
@@ -124,17 +113,18 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>You can close this page.</p>
 {{end}}{{template "bottom" .}}`)
 
-var visitorNav = []assets.Link{{Href: installPath, Label: "Install"}, {Href: docsPath, Label: "Docs"}, {Href: blogPath, Label: "Blog"}}
-
-func (w *web) layout(s *session) assets.Layout {
-	l := assets.Layout{Title: "Satelle", Home: "/", Version: w.Version, Styles: []string{"css/pages.css"}}
+func (w *web) layout(s *session, path string) assets.Layout {
+	l := assets.Layout{Title: "Satelle", Home: homePath, Version: w.Version, Styles: []string{"css/pages.css"}, GitHub: true,
+		Nav: []assets.Link{{Href: installPath, Label: "Install"}, {Href: docsPath, Label: "Docs"}, {Href: blogPath, Label: "Blog"}}}
 	if s == nil {
-		l.Nav, l.GitHub, l.Last = visitorNav, true, assets.Link{Href: signInPath, Label: "Sign in"}
-		return l
+		l.Last = assets.Link{Href: signInPath, Label: "Sign in"}
+	} else {
+		l.Nav = append([]assets.Link{{Href: pages.Root, Label: "Factories"}}, l.Nav...)
+		l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, Clients: clientsPath, SignOut: signOutPath, Form: s.form()}
 	}
-	l.Home = pages.Root
-	l.Nav = []assets.Link{{Href: clientsPath, Label: "Clients"}, {Href: aboutPath, Label: "About"}}
-	l.Account = &assets.Account{Name: s.Principal, Email: s.Email, Settings: settingsPath, SignOut: signOutPath, Form: s.form()}
+	for i, link := range l.Nav {
+		l.Nav[i].Active = path == link.Href || strings.HasPrefix(path, strings.TrimSuffix(link.Href, "/")+"/")
+	}
 	return l
 }
 
@@ -145,7 +135,7 @@ func (w *web) strict(out http.ResponseWriter) {
 }
 
 func (w *web) show(out http.ResponseWriter, status int, v view) error {
-	v.Layout = w.layout(v.Session)
+	v.Layout = w.layout(v.Session, "")
 	var body bytes.Buffer
 	if err := templates.Execute(&body, v); err != nil {
 		return err

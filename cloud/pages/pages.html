@@ -28,7 +28,7 @@
 {{if .Content}}<ul class="plain">
 {{range .Content}}<li><a href="{{.Href}}">{{.Name}}</a>
 {{if .Fault}}<span class="tone-held">its ledger cannot be read now</span>{{else if .Needs}}<span class="tone-waiting">needs you: {{.Needs}}</span>{{else}}<span class="quiet">nothing needs a person</span>{{end}}</li>
-{{end}}</ul>{{else}}<p>There is no factory that you may see.</p>{{end}}
+{{end}}</ul>{{else}}<p>No factory has joined yet. In a factory, run <code>satelle join</code>.</p>{{end}}
 {{template "bottom" .}}{{end}}
 
 {{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}

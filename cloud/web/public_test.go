@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"cmp"
 	"encoding/xml"
 	"fmt"
 	"html"
@@ -16,7 +17,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/blog"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
-	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -26,7 +26,7 @@ const homeLine = `<h1>You raise the story. <span class="wordmark">`
 
 var (
 	posts, postsFault = blog.Posts()
-	publicPaths       = append([]string{"/", "/about", "/install", "/docs", "/blog"}, postPaths()...)
+	publicPaths       = append([]string{"/", "/install", "/docs", "/blog"}, postPaths()...)
 )
 
 func postPaths() (paths []string) {
@@ -46,6 +46,11 @@ func headerOf(page *browsertest.Page) string {
 	_, header, _ := strings.Cut(page.Body, "<header")
 	header, _, _ = strings.Cut(header, "</header>")
 	return header
+}
+
+func offersSignIn(page *browsertest.Page) bool {
+	header := headerOf(page)
+	return strings.Contains(header, ">Sign in</a>") && !strings.Contains(header, `class="account"`)
 }
 
 func without(page *browsertest.Page) string { return strings.Replace(page.Body, headerOf(page), "", 1) }
@@ -171,9 +176,9 @@ func TestTheHeaderOfThePublicPagesAC4(t *testing.T) {
 			t.Errorf("AC4: the header of %s for a visitor:\n%s", path, header)
 		}
 	}
-	for _, path := range publicPaths[1:] {
+	for _, path := range publicPaths {
 		header := headerOf(ann.Open(server + path))
-		if got, want := in(header), []string{"/f/", "/install", "/docs", "/blog", assets.Repository, "theme-toggle", "/f/", "account", "/settings"}; !slices.Equal(got, want) {
+		if got, want := in(header), []string{"/", "/f/", "/install", "/docs", "/blog", assets.Repository, "theme-toggle", "account", "/settings", "/clients"}; !slices.Equal(got, want) {
 			t.Errorf("AC4: the header of %s for ann holds %q", path, got)
 		}
 		if !strings.Contains(header, `aria-label="Account of ann"`) || !strings.Contains(header, ">Factories</a>") || strings.Contains(header, "Sign in") {
@@ -195,35 +200,31 @@ func TestTheHeaderOfThePublicPagesAC4(t *testing.T) {
 	}
 }
 
-func TestASignedInPersonFindsTheirFactoriesAtTheStartAC5(t *testing.T) {
+func TestAPersonWhoSignsInArrivesAtTheirFactories(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
 	server := s.StartServer(cloudtest.Ann, hub).URL
-	ann := s.SignIn(server, cloudtest.Ann)
-	machine := signedIn(t, server, hub, ann)
-	joined(t, machine, "north")
-	joined(t, machine, "south")
-	start := ann.Open(server + "/")
-	if !strings.Contains(start.Body, "<h1>Factories</h1>") || !strings.Contains(headerOf(start), `<a href="/about">About</a>`) {
-		t.Errorf("AC5: ann finds at /:\n%s", start.Body)
+	joined(t, signedIn(t, server, hub, s.SignIn(server, cloudtest.Ann)), "north")
+
+	b := browsertest.New(t, nil)
+	s.Issuer.SignIn(annIdentity)
+	if page := b.Follow(b.Open(server + "/f/north/stories")); page.URL.Path != "/f/north/stories" || page.Status != http.StatusOK {
+		t.Errorf("a sign-in that began at the stories of north ends at %s with %d", page.URL, page.Status)
 	}
-	for who, b := range map[string]*browsertest.Browser{"a visitor": browsertest.New(t, nil), "ann": ann} {
-		if page := b.Open(server + "/about"); page.Status != http.StatusOK || !strings.Contains(page.Body, homeLine) {
-			t.Errorf("AC5: %s finds at /about: %d", who, page.Status)
-		}
-	}
-	if header := headerOf(ann.Open(server + "/f/north/")); !strings.Contains(header, `<a href="/about">About</a>`) {
-		t.Errorf("AC5: About on a page of a factory does not lead to /about:\n%s", header)
+	gone := browsertest.New(t, nil)
+	if page := gone.Post(gone.Open(server+"/install"), "/keys", nil); page.Status != http.StatusSeeOther || page.Header.Get("Location") != "/auth/login?to=%2Ff%2F" {
+		t.Errorf("a form without a session leads to %s with %d", page.Header.Get("Location"), page.Status)
 	}
 
 	c := browsertest.NewChromium(t)
 	c.Look(1200, 900, "light", "reduce")
 	c.Open(server + "/")
 	c.Wait("location.pathname === '/' && document.querySelector('.hero h1')")
-	s.Issuer.SignIn(oidctest.Identity{Subject: cloudtest.Ann.Subject, Email: cloudtest.Ann.Email, EmailVerified: true})
 	c.Click("a[href='/auth/login']")
-	c.Wait("location.pathname === '/' && document.querySelector('.account') && document.querySelector('main a[href=\"/f/north/\"]')")
+	c.Wait("location.pathname === '/f/' && document.querySelector('.account') && document.querySelector('main a[href=\"/f/north/\"]')")
+	c.Click(".brand")
+	c.Wait("location.pathname === '/' && document.querySelector('.hero h1') && document.querySelector('.account')")
 }
 
 func TestTheAddressForAnAIClientAnswersAC6(t *testing.T) {
@@ -258,22 +259,27 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 			t.Errorf("AC7: %s answers %d %v", path, page.Status, page.Header)
 		}
 	}
-	if kept["/"].Body != kept["/about"].Body {
-		t.Error("AC7: / is not the page of /about")
+	leadsHome := func(who string, b *browsertest.Browser) {
+		t.Helper()
+		if page := b.Open(server + "/about"); page.Status != http.StatusMovedPermanently || page.Header.Get("Location") != "/" {
+			t.Errorf("/about leads %s to %q with %d", who, page.Header.Get("Location"), page.Status)
+		}
 	}
+	leadsHome("a visitor", visitor)
 	metrics := func() string {
 		rec := httptest.NewRecorder()
 		s.Report.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
 		return rec.Body.String()
 	}
-	routes := map[string]int{"{$}": 2, "robots.txt": 1, "sitemap.xml": 1, "blog/feed.xml": 1}
+	type answered struct{ status, times int }
+	routes := map[string]answered{"{$}": {200, 2}, "about": {301, 1}, "robots.txt": {200, 1}, "sitemap.xml": {200, 1}, "blog/feed.xml": {200, 1}}
 	for _, path := range publicPaths[1:] {
-		routes[path[1:]] = 2
+		routes[path[1:]] = answered{200, 2}
 	}
-	for route, times := range routes {
+	for route, want := range routes {
 		label := `{service="satelle-server",route="GET /` + route + `",kind="public"`
 		testutil.Until(t, 10*time.Millisecond, "the requests of /"+route+" are counted", func() bool {
-			return strings.Contains(metrics(), fmt.Sprintf("satelle_requests_total%s,status=\"200\"} %d\n", label, times))
+			return strings.Contains(metrics(), fmt.Sprintf("satelle_requests_total%s,status=\"%d\"} %d\n", label, want.status, want.times))
 		}, nil)
 		if !strings.Contains(metrics(), "satelle_database_statements_total"+label+"} 0\n") {
 			t.Errorf("AC7: /%s asks the database for a visitor:\n%s", route, metrics())
@@ -296,24 +302,22 @@ func TestThePublicPagesAskNothingOfTheDatabaseAC7(t *testing.T) {
 		if old.Body != kept[path].Body {
 			t.Errorf("AC7: a person whose session ended does not see the page of a visitor at %s", path)
 		}
-		if path == "/" {
-			continue
-		}
 		hers := ann.Open(server + path)
 		check("ann", path, "no-store", hers)
 		if without(hers) != without(kept[path]) || !strings.Contains(headerOf(hers), "ann@example.com") {
 			t.Errorf("AC7: %s for ann differs in more than its header", path)
 		}
 	}
+	leadsHome("ann", ann)
 	cloudtest.Exec(t, s.Owner, "ALTER TABLE cloud.sessions RENAME TO away")
-	for _, path := range publicPaths[1:] {
+	for _, path := range publicPaths {
 		page := ann.Open(server + path)
 		check("ann without a database", path, "no-store", page)
 		if page.Body != kept[path].Body {
 			t.Errorf("AC7: %s without a database is not the page of a visitor", path)
 		}
 	}
-	if !strings.Contains(s.Log.String(), "/about is shown as to a visitor: ") {
+	if !strings.Contains(s.Log.String(), "/install is shown as to a visitor: ") {
 		t.Errorf("AC7: the log does not say that the database failed:\n%s", s.Log.String())
 	}
 }
@@ -328,7 +332,7 @@ func TestThePublicPagesInABrowserAC8(t *testing.T) {
 		for _, width := range []int{360, 1200} {
 			for scheme, ground := range map[string]string{"light": "rgb(251, 251, 250)", "dark": "rgb(14, 16, 19)"} {
 				c.Look(width, 900, scheme, "reduce")
-				for _, path := range publicPaths[1:] {
+				for _, path := range publicPaths {
 					c.Open(server + path)
 					c.Wait("location.pathname === '" + path + "'")
 					var wide []string
@@ -340,14 +344,14 @@ func TestThePublicPagesInABrowserAC8(t *testing.T) {
 					c.Wait("[...document.querySelectorAll('pre code, .terminal span')].every(e => e.checkVisibility({opacityProperty: true}) && e.textContent)")
 					c.Wait("document.getAnimations().length === 0")
 					if shots != "" && scripts {
-						c.Shoot(filepath.Join(shots, strings.ReplaceAll(path[1:], "/", "-")+"-"+scheme+"-"+map[int]string{360: "narrow", 1200: "wide"}[width]+".png"))
+						c.Shoot(filepath.Join(shots, cmp.Or(strings.ReplaceAll(path[1:], "/", "-"), "home")+"-"+scheme+"-"+map[int]string{360: "narrow", 1200: "wide"}[width]+".png"))
 					}
 				}
 			}
 		}
 	}
 	c.Look(1200, 900, "light", "no-preference")
-	c.Open(server + "/about?motion")
+	c.Open(server + "/?motion")
 	c.Wait("document.querySelectorAll('.terminal pre span').length === document.getAnimations().filter(a => a.animationName === 'said' && a.effect.getTiming().iterations === 1).length")
 }
 

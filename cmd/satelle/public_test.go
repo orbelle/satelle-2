@@ -84,7 +84,7 @@ func TestEachCommandOfTheInstallPageWorks(t *testing.T) {
 		t.Errorf("AC2: the commands of the second terminal: %v\n%s", err, seen)
 	}
 
-	_, screen, _ := strings.Cut(open("/about"), `<figure class="terminal">`)
+	_, screen, _ := strings.Cut(open("/"), `<figure class="terminal">`)
 	_, screen, _ = strings.Cut(screen, "<pre>")
 	screen, _, _ = strings.Cut(screen, "</pre>")
 	said := evened(string(raised) + "\n" + w.ok("log"))
@@ -109,7 +109,7 @@ func TestEachCommandOfTheInstallPageWorks(t *testing.T) {
 
 	help := w.ok("help")
 	named := 0
-	for _, path := range []string{"/about", "/install", "/docs"} {
+	for _, path := range []string{"/", "/install", "/docs"} {
 		for _, m := range codeOnAPage.FindAllStringSubmatch(open(path), -1) {
 			for _, line := range strings.Split(html.UnescapeString(m[1]), "\n") {
 				if command := satelleCommand.FindString(line); command != "" {

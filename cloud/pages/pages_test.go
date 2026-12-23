@@ -188,7 +188,7 @@ type world struct {
 var site = pages.Site{
 	Layout: func(r *http.Request) assets.Layout {
 		who := cmp.Or(r.Header.Get("Person"), "ann")
-		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, Email: who + "@example.com", Settings: "/settings", SignOut: "/auth/logout", Form: "token"}}
+		return assets.Layout{Home: "/", Styles: []string{"css/pages.css"}, Account: &assets.Account{Name: who, Email: who + "@example.com", Settings: "/settings", Clients: "/clients", SignOut: "/auth/logout", Form: "token"}}
 	},
 	Fault: func(w http.ResponseWriter, _ *http.Request, err error) {
 		status := http.StatusInternalServerError

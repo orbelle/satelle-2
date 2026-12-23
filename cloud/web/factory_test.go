@@ -92,8 +92,8 @@ func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) 
 	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</button>") {
 		t.Errorf("AC9: the sign-in came back at %s with %d:\n%s", page.URL, page.Status, page.Body)
 	}
-	if page := b.Follow(b.Open(server + "/")); page.URL.EscapedPath() != "/f/a%20&%20b%2Fc/" || !strings.Contains(page.Body, `title="a &amp; b/c">a &amp; b/c</a>`) {
-		t.Errorf("AC10: the start page does not open the only factory, but %s:\n%s", page.URL, page.Body)
+	if page := b.Open(server + "/f/"); page.Status != http.StatusOK || !strings.Contains(page.Body, `<a href="/f/a%20&amp;%20b%2Fc/">a &amp; b/c</a>`) {
+		t.Errorf("AC10: the list with the only factory answers %d:\n%s", page.Status, page.Body)
 	}
 	if out := b.Submit(page, "/auth/logout", nil); out.Status != http.StatusSeeOther || b.Open(server+asked).Status != http.StatusSeeOther {
 		t.Errorf("AC9: after a sign-out from a page of the factory it is still shown: %d", out.Status)
@@ -140,7 +140,7 @@ func TestAPageKeptFromAnEarlierSessionIsNotCurrentAC9(t *testing.T) {
 	}
 }
 
-func TestTheStartPageLinksEachFactoryAC10(t *testing.T) {
+func TestTheListLinksEachFactory(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
@@ -150,13 +150,13 @@ func TestTheStartPageLinksEachFactoryAC10(t *testing.T) {
 	for _, name := range []string{"north", "south"} {
 		joined(t, machine, name)
 	}
-	start := b.Open(server + "/")
-	if start.Status != http.StatusOK {
-		t.Fatalf("AC10: with two factories the start page answers %d", start.Status)
+	list := b.Open(server + "/f/")
+	if list.Status != http.StatusOK {
+		t.Fatalf("with two factories the list answers %d", list.Status)
 	}
 	for _, name := range []string{"north", "south"} {
-		if page := b.Click(start, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, `title="`+name+`">`+name+"</a>") {
-			t.Errorf("AC10: the link of %s leads to %s:\n%s", name, page.URL, page.Body)
+		if page := b.Click(list, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, `title="`+name+`">`+name+"</a>") {
+			t.Errorf("the link of %s leads to %s:\n%s", name, page.URL, page.Body)
 		}
 	}
 }
@@ -199,18 +199,18 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 	out := browsertest.New(t, nil).Open(server + "/nothing")
 	b := s.SignIn(server, cloudtest.Ann)
 	machine := signedIn(t, server, hub, b)
-	none := b.Open(server + "/")
+	none := b.Open(server + "/f/")
 	if !strings.Contains(none.Body, "No factory has joined yet") {
-		t.Fatalf("AC12: the start page:\n%s", none.Body)
+		t.Fatalf("AC12: the empty list:\n%s", none.Body)
 	}
 	joined(t, machine, "north")
 	joined(t, machine, "south")
 	pages := []*browsertest.Page{out, none}
-	for _, path := range []string{"/", "/device", "/nothing", "/f/", "/f/north/", "/f/north/needs", "/f/north/stories", "/f/nothing/"} {
+	for _, path := range []string{"/device", "/nothing", "/f/", "/f/north/", "/f/north/needs", "/f/north/stories", "/f/nothing/"} {
 		pages = append(pages, b.Open(server+path))
 	}
 	styles := regexp.MustCompile(`<link rel="stylesheet" href="([^"]+)">`)
-	links := regexp.MustCompile(`<a href="[^"]*">(?:Start page|Keys|About)</a>`)
+	links := regexp.MustCompile(`<a href="[^"]*">(?:Start page|Keys|About|Clients)</a>`)
 	want := styles.FindAllString(out.Body, -1)
 	if !strings.Contains(strings.Join(want, ""), assets.Path("css/pages.css")) {
 		t.Errorf("AC12: the sign-in page has the styles %v", want)
@@ -220,16 +220,12 @@ func TestThePagesLookLikeOneSiteAC12(t *testing.T) {
 		if !slices.Equal(styles.FindAllString(page.Body, -1), want) {
 			t.Errorf("AC12: %s has other styles", page.URL)
 		}
-		home, about := "/f/", 1
-		if i == 0 {
-			home, about = "/", 0
-		}
-		for _, part := range []string{`<a class="brand" href="` + home + `" aria-label="satelle, home">`, `<a class="skip" href="#main">`, "width=device-width"} {
+		for _, part := range []string{`<a class="brand" href="/" aria-label="satelle, home">`, `<a class="skip" href="#main">`, "width=device-width"} {
 			if !strings.Contains(header, part) {
 				t.Errorf("AC12: the header of %s lacks %s", page.URL, part)
 			}
 		}
-		if len(links.FindAllString(header, -1)) != about || strings.Count(header, `<a href="/about">About</a>`) != about || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
+		if links.MatchString(header) || !strings.Contains(page.Body, `<main id="main" class="dash" tabindex="-1">`) {
 			t.Errorf("AC12: %s has another frame:\n%s", page.URL, page.Body)
 		}
 		if signed := strings.Contains(header, `aria-label="Account of ann"`); signed != (i > 0) {
