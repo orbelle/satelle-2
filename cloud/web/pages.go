@@ -124,7 +124,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>You can close this page.</p>
 {{end}}{{template "bottom" .}}`)
 
-var visitorNav = []assets.Link{{Href: installPath, Label: "Install"}, {Href: docsPath, Label: "Docs"}}
+var visitorNav = []assets.Link{{Href: installPath, Label: "Install"}, {Href: docsPath, Label: "Docs"}, {Href: blogPath, Label: "Blog"}}
 
 func (w *web) layout(s *session) assets.Layout {
 	l := assets.Layout{Title: "Satelle", Home: "/", Version: w.Version, Styles: []string{"css/pages.css"}}

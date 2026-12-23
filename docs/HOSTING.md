@@ -69,12 +69,28 @@ on GitHub.
 
 ## The public pages
 
-`satelle-server` shows `/about`, `/install` and `/docs` to everybody, and at `/` the
+`satelle-server` shows `/about`, `/install`, `/docs` and `/blog` to everybody, and at `/` the
 page of `/about` to a person who is not signed in. `/robots.txt` and
 `/sitemap.xml` name them to search engines. They are made once when the server
 starts, need no setting, and ask nothing of the database for a visitor. A browser
 may keep a visitor's page for five minutes. A page with the name of a signed-in
 person on it is never kept.
+
+`/blog` lists the posts, the newest first, `/blog/SLUG` shows one, and
+`/blog/feed.xml` is their Atom feed. A post is a file `SLUG.md` in `cloud/blog/posts`.
+It begins with its title, date and summary, and its text in Markdown follows:
+
+```
+---
+title: A harness, not an opinion
+date: 2026-10-28
+summary: One sentence for the list and the feed.
+---
+
+The text.
+```
+
+A new post needs no change of code, and is shown from the next release on.
 
 `SATELLE_SERVER_SITE_URL` is no longer read. A server that still has it starts, and
 it can be removed.

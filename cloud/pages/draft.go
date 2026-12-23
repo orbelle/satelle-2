@@ -87,7 +87,7 @@ type draft struct {
 
 func (draft) Spare() []struct{} { return make([]struct{}, spare) }
 
-func (d draft) Shown() template.HTML { return markdown(d.Text) }
+func (d draft) Shown() template.HTML { return Markdown(d.Text) }
 
 func (p page) Named() bool { return p.named }
 

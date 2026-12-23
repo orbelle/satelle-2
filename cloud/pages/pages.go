@@ -109,7 +109,7 @@ func (p page) On(worker string) string {
 	return cloud.Called(worker, p.Hosts)
 }
 
-func (page) Markdown(text string) template.HTML { return markdown(text) }
+func (page) Markdown(text string) template.HTML { return Markdown(text) }
 
 func (p page) Story(id string) string { return p.Base + "stories/" + url.PathEscape(id) }
 

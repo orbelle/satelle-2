@@ -41,6 +41,7 @@ func TestAC4MarkdownIsShownAndNothingInItRuns(t *testing.T) {
 		"![a *cat*](https://a.example/cat)": `<p>a <em>cat</em> (https://a.example/cat)</p>`,
 		"<div>\nhello\n\n*there*":           "&lt;div&gt;\nhello\n",
 		"a <b>bold</b> word":                "a &lt;b&gt;bold&lt;/b&gt; word",
+		"| a | b |\n|:-:|--:|\n| *c* | d |": "<table>\n<thead>\n<tr>\n<th>a</th>\n<th>b</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><em>c</em></td>\n<td>d</td>\n</tr>\n</tbody>\n</table>",
 		"<!-- a\n\nb -->":                   "&lt;!-- a\n\nb --&gt;",
 	} {
 		if got := show(text); !strings.Contains(got, want) {
@@ -49,13 +50,14 @@ func TestAC4MarkdownIsShownAndNothingInItRuns(t *testing.T) {
 	}
 
 	tag := regexp.MustCompile(`<[^>]*>?`)
-	plain := []string{"p", "br", "em", "strong", "code", "pre", "h1", "ul", "ol", "li", "blockquote"}
+	plain := []string{"p", "br", "em", "strong", "code", "pre", "h1", "ul", "ol", "li", "blockquote", "table", "thead", "tbody", "tr", "th", "td"}
 	for _, text := range []string{
 		"<script>alert(1)</script>", "a <script>alert(1)</script>", "<img src=x onerror=alert(1)>", "a <img src=x onerror=alert(1)>", "<iframe src=\"https://a.example\"></iframe>", "a <svg/onload=alert(1)>",
 		"[a](javascript:alert(1))", "[a](JaVaScRiPt:alert(1))", "[a](<java\tscript:alert(1)>)", "[a](&#106;avascript:alert(1))", "[a](javascript&colon;alert(1))", "[a](\\javascript:alert(1))", "[a](<\x01javascript:alert(1)>)",
 		"[a][b]\n\n[b]: javascript:alert(1)", "[a](vbscript:x)", "[a](file:///etc/passwd)", "[a](data:text/html,x)", "[a](data:image/png;base64,eA)", "<javascript:alert(1)>", "<data:image/png;base64,eA>",
 		"![a](https://a.example/x.png)", "![a](javascript:alert(1))", "![a\" onerror=\"alert(1)](x)", "![<script>](x)", "> `<script>`\n\n***<b onclick=x>***",
 		"[a](x\"onclick=\"alert(1))", "[a](x '\" onclick=\"alert(1)')", "```\" onclick=\"alert(1)\nx\n```", "# a {onclick=alert(1)}",
+		"| a |\n|:-:|\n| <script>alert(1)</script> |\n| <img src=x onerror=alert(1)> |\n| [a](javascript:alert(1)) |",
 	} {
 		got := show(text)
 		for _, m := range tag.FindAllString(got, -1) {

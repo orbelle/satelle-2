@@ -58,6 +58,8 @@ details .write { margin-top: var(--space-3); }
 .md p, .md ul, .md ol, .md pre, .md blockquote { margin: 0 0 var(--space-3); }
 .md li p { margin: 0; }
 .md pre { overflow-x: auto; padding: var(--space-3); border: 1px solid var(--line); border-radius: 8px; overflow-wrap: normal; }
+.md table { display: block; overflow-x: auto; margin: 0 0 var(--space-3); border-collapse: collapse; overflow-wrap: normal; }
+.md th, .md td { padding: var(--space-1) var(--space-2); border: 1px solid var(--line); text-align: left; vertical-align: top; }
 .md blockquote { padding-left: var(--space-3); border-left: 3px solid var(--line); color: var(--muted); }
 
 .tabs { display: flex; flex-wrap: wrap; gap: var(--space-4); margin: 0 0 var(--space-3); }

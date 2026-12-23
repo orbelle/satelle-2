@@ -78,6 +78,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server) ht
 	}
 	mux.Handle("GET "+robotsPath, plain("text/plain; charset=utf-8", w.robots()))
 	mux.Handle("GET "+sitemapPath, plain("application/xml; charset=utf-8", w.sitemap()))
+	mux.Handle("GET "+feedPath, plain("application/atom+xml; charset=utf-8", w.feed()))
 	page("GET "+signInPath, w.signIn)
 	page("GET "+callbackPath, w.callback)
 	page("POST "+signOutPath, w.signedIn(w.signOut))
