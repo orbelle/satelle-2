@@ -33,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil

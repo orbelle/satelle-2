@@ -16,6 +16,7 @@ type file struct {
 	Start string
 	Stuck string
 	Waits string
+	Look  *Look
 	Steps map[string]struct {
 		Step
 		Gates []any
@@ -72,7 +73,7 @@ func (s *Set) add(name string) error {
 		if s.Workflows[f.Name], err = f.workflow(); err != nil {
 			return err
 		}
-	} else if f.Start != "" || f.Stuck != "" || f.Waits != "" || len(f.Steps) != 0 || len(f.Route) != 0 {
+	} else if f.Start != "" || f.Stuck != "" || f.Waits != "" || f.Look != nil || len(f.Steps) != 0 || len(f.Route) != 0 {
 		return errors.New("it describes a workflow and gives it no name")
 	}
 	for k, g := range f.Gates {
@@ -100,7 +101,7 @@ func (s *Set) add(name string) error {
 }
 
 func (f file) workflow() (Workflow, error) {
-	w := Workflow{Name: f.Name, Start: f.Start, Stuck: f.Stuck, Waits: f.Waits, Steps: map[string]Step{}}
+	w := Workflow{Name: f.Name, Start: f.Start, Stuck: f.Stuck, Waits: f.Waits, Look: f.Look, Steps: map[string]Step{}}
 	var err error
 	for name, s := range f.Steps {
 		if s.Step.Gates, err = groups(s.Gates); err != nil {

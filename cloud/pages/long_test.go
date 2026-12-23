@@ -58,7 +58,7 @@ func TestEveryLongListOfStoriesIsCutAndLinksToTheRestAC4(t *testing.T) {
 		}
 	}
 	b, start := w.browse("/f/fac_1/")
-	for path, want := range map[string]int{"/f/fac_1/": 100, "/f/fac_1/needs": 60, "/f/fac_1/stories": all} {
+	for path, want := range map[string]int{"/f/fac_1/": all, "/f/fac_1/needs": 60, "/f/fac_1/stories": all} {
 		seen, visited := map[string]bool{}, map[string]bool{}
 		for todo := []string{start.URL.Scheme + "://" + start.URL.Host + path}; len(todo) != 0; todo = todo[1:] {
 			if visited[todo[0]] {

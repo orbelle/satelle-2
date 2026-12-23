@@ -185,11 +185,14 @@ func head(s host.Status) []string {
 		newer = fmt.Sprintf("a newer commit %.12s waits: satelle apply", s.Newer)
 	}
 	most := fmt.Sprintf("at most %d items at once, ", s.Items)
-	if s.Items == 0 {
+	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
 	lines := []string{fmt.Sprintf("%s: %s, %sapplied %.12s", s.Name, serve, most, s.Applied)}
 	lines = append(append(lines, versions(s)...), newer)
+	if s.Parallel != nil {
+		lines = append(lines, s.Parallel.String())
+	}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
@@ -317,6 +320,24 @@ func moves(h engine.Held) (lines []string) {
 	return lines
 }
 
+func waiting(stories []engine.Waited) section {
+	s := section{title: "waiting stories"}
+	ago := func(at time.Time) string { return time.Since(at).Round(time.Second).String() + " ago" }
+	for _, w := range stories {
+		looked := "never looked at"
+		if w.Looked != nil {
+			answer := w.Answer
+			if w.Verdict == engine.Cannot {
+				answer = "could not be judged"
+			}
+			looked = "looked at " + ago(*w.Looked) + ": " + answer
+		}
+		s.rows = append(s.rows, []string{w.ID, w.Title, w.Step, "raised " + ago(w.Raised), looked})
+		s.does = append(s.does, "")
+	}
+	return s
+}
+
 func sections(s host.Status) (parts []section) {
 	if len(s.Held) != 0 {
 		parts = append(parts, holds(s.Held))
@@ -324,7 +345,8 @@ func sections(s host.Status) (parts []section) {
 	for _, part := range []struct {
 		title string
 		lines []host.Line
-	}{{"runs", stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person}} {
+	}{{"runs", stories(s.Runs, machinesIn(s))}, {"waits for a place", s.Places}, {"waits", s.Waits}, {"queues", s.Queues}, {"needs a person", s.Person},
+		{"for the orchestrator", s.Orchestrator}, {"on hold", s.OnHold}} {
 		if len(part.lines) == 0 {
 			continue
 		}
@@ -338,6 +360,9 @@ func sections(s host.Status) (parts []section) {
 			shown.does = append(shown.does, l.Do)
 		}
 		parts = append(parts, shown)
+	}
+	if len(s.Waiting) != 0 {
+		parts = append(parts, waiting(s.Waiting))
 	}
 	ill, old := section{title: "agents not working"}, section{title: "agents not checked lately"}
 	for _, a := range s.Agents {

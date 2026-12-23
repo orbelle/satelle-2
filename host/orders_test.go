@@ -1,0 +1,352 @@
+package host
+
+import (
+	"errors"
+	"net/http"
+	"path/filepath"
+	"slices"
+	"strings"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const enough = 40 * time.Second
+
+func newNotes(t *testing.T) *trial {
+	t.Helper()
+	w := newLetters(t)
+	at := filepath.Join(w.Root, folder, "workflows")
+	write(t, filepath.Join(at, "note.toml"), "name = \"note\"\nstart = \"held\"\n[steps.held]\nqueue = \"shelf\"\npass = \"kept\"\n[steps.kept]\nend = true\n[queues.shelf]\nworkflow = \"small\"\nstart = \"person\"\nmin = 1\n")
+	write(t, filepath.Join(at, "rules.toml"), "[workflows]\ndefault = \"letters\"\n[[workflows.rule]]\nworkflow = \"note\"\ncategory = \"note\"\n")
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Notes")
+	w.apply()
+	return w
+}
+
+func notes(t *testing.T) (s *site, a, b *member) {
+	t.Helper()
+	s = newSite(t, cloudtest.Migrated(t))
+	a, b = s.pairOf(newNotes(t))
+	return s, a, b
+}
+
+func standing(t *testing.T) (s *site, a, b *member) {
+	t.Helper()
+	s, a, b = notes(t)
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("and this machine stands by")
+	b.whenOrdering(a, func() {})
+	return s, a, b
+}
+
+func (m *member) whenOrdering(prime *member, then func()) {
+	asked := func(r *http.Request) {
+		if r.URL.Path == cloud.OrdersPath {
+			prime.share.hurry.Store(true)
+			then()
+		}
+	}
+	m.asked.Store(&asked)
+}
+
+func wordsIn(t *testing.T, text string) string {
+	t.Helper()
+	file := filepath.Join(t.TempDir(), "story.toml")
+	write(t, file, text)
+	return file
+}
+
+func noted(t *testing.T, title string) string {
+	t.Helper()
+	return wordsIn(t, "title = \""+title+"\"\ntext = \"a text\"\ncategory = \"note\"\nrepository = \"child\"\n")
+}
+
+func (m *member) runNew(item, file string) (string, error) {
+	return m.fromScript(m.t.Context(), item, "story new", "", file, enough)
+}
+
+func (m *member) runRevise(item, id, file string) error {
+	_, err := m.fromScript(m.t.Context(), item, "story revise", id, file, enough)
+	return err
+}
+
+func byScripts(events []ledger.Event) (found []ledger.Event) {
+	for _, e := range events {
+		if strings.HasPrefix(e.Session, "run_") {
+			found = append(found, e)
+		}
+	}
+	return found
+}
+
+func TestAC1AScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
+	t.Parallel()
+	_, a, b := standing(t)
+	one, two := noted(t, "one"), noted(t, "two")
+	for name, m := range map[string]*member{"a host that stands by": b, "the prime": a} {
+		id, err := m.runNew("sto_of_"+m.Root, one)
+		must(t, err)
+		it, err := a.item(id)
+		if err != nil || !strings.HasPrefix(id, "sto_") || it.Title != "one" || it.Text != "a text" || it.Workflow != "note" || it.Repository != "child" {
+			t.Fatalf("AC1: from %s the prime has %q %+v %v", name, id, it, err)
+		}
+		must(t, m.runRevise("sto_of_"+m.Root, id, two))
+		if it, _ := a.item(id); it.Title != "two" {
+			t.Errorf("AC1: from %s the story is revised to %q", name, it.Title)
+		}
+	}
+}
+
+func TestAC2OnlyThePrimeWritesWhatAScriptElsewhereAsks(t *testing.T) {
+	t.Parallel()
+	s, a, b := standing(t)
+	id, err := b.runNew("sto_caller", noted(t, "one"))
+	must(t, err)
+	must(t, b.runRevise("sto_caller", id, noted(t, "two")))
+	b.until("both hold one ledger", func() bool { return slices.Equal(a.events0(), b.events0()) })
+	events := b.events0()
+	must(t, ledger.Verify(events))
+	made := byScripts(events)
+	if len(made) != 2 || made[0].Operation != engine.OpCreated || made[1].Operation != engine.OpReworded || made[0].Subject != id || made[1].Subject != id || made[0].Actor != "satelle" {
+		t.Errorf("AC2: the acts are recorded as %+v", made)
+	}
+	if wrote := column(t, s.Owner, "SELECT DISTINCT host::text FROM cloud.events WHERE event LIKE '%\"run\\_%'"); !slices.Equal(wrote, []string{"1"}) {
+		t.Errorf("AC2: hosts %v wrote them", wrote)
+	}
+	for _, m := range []*member{a, b} {
+		if files, _ := filepath.Glob(m.runtime(asideFile + "*")); len(files) != 0 {
+			t.Errorf("AC2: events were set aside in %v", files)
+		}
+	}
+}
+
+func TestAC3ARefusalOfThePrimeReachesTheScriptWithItsReason(t *testing.T) {
+	t.Parallel()
+	_, a, b := standing(t)
+	for _, id := range []string{"sto_asked", "sto_aside", "sto_ended"} {
+		a.raise(id)
+		a.asks(id)
+	}
+	must(t, a.Book.Move("sto_aside", "aside", "", "stop", ann))
+	editor := ann
+	editor.Roles = []string{"editor"}
+	must(t, a.Book.Move("sto_ended", "burnt", "", "stop", editor))
+	refused := func(act, id, text, want string) {
+		t.Helper()
+		file, n := wordsIn(t, text), len(byScripts(a.events0()))
+		_, there := b.fromScript(t.Context(), "sto_caller", act, id, file, enough)
+		_, here := a.fromScript(t.Context(), "sto_caller", act, id, file, enough)
+		var refusal engine.Refusal
+		if !errors.As(there, &refusal) || !strings.Contains(there.Error(), want) || here == nil || there.Error() != here.Error() {
+			t.Errorf("AC3: %s %s says %v on a host that stands by and %v on the prime, and not %q", act, id, there, here, want)
+		}
+		if now := len(byScripts(a.events0())); now != n {
+			t.Errorf("AC3: %s %s was refused and made %d events", act, id, now-n)
+		}
+	}
+	const same = "title = \"sto_asked\"\nrepository = \"child\"\n"
+	refused("story new", "", "text = \"no title\"\n", "title is missing")
+	refused("story new", "", "title = \"far\"\nrepository = \"moon\"\n", `repository "moon" is not in satelle.toml`)
+	refused("story revise", "sto_aside", "text = \"no title\"\n", "title is missing")
+	refused("story revise", "sto_aside", "title = \"far\"\nrepository = \"moon\"\n", `repository "moon" is not in satelle.toml`)
+	refused("story revise", "sto_none", same, "there is no item sto_none")
+	refused("story revise", "", same, "there is no item")
+	refused("story revise", "sto_ended", same, "sto_ended ended at burnt")
+	refused("story revise", "sto_asked", same, "sto_asked cannot be revised while gate liked is under way")
+	refused("story revise", "sto_aside", "title = \"moved\"\nrepository = \"factory\"\n", "only a story that has not left step draft is given another")
+	must(t, a.Book.Move("sto_asked", "aside", "", "stop", ann))
+	if err := b.runRevise("sto_caller", "sto_asked", wordsIn(t, same)); err != nil || len(byScripts(a.events0())) != 1 {
+		t.Errorf("AC3: once the cause is gone the same order is refused: %v", err)
+	}
+
+	a.edit("workflows/rules.toml", "[workflows]", "[waiting]\nmin = 1\nmax = 1\nlast = \"2d\"\nwindow = \"1d\"\n[workflows]")
+	git(t, a.Root, "commit", "--quiet", "-am", "Limit the backlog")
+	a.apply()
+	id, err := b.runNew("sto_caller", noted(t, "one"))
+	must(t, err)
+	refused("story new", "", "title = \"two\"\n", "no new story is taken: ")
+	_, err = a.Start("shelf", ann)
+	must(t, err)
+	a.until("the story that waits has ended", func() bool { return a.ended(id) })
+	_, err = b.runNew("sto_caller", wordsIn(t, "title = \"two\"\n"))
+	must(t, err)
+}
+
+func TestAC3ThePrimeVeilsWhatAnOrderHolds(t *testing.T) {
+	t.Parallel()
+	const value = "the-word-of-the-order"
+	conceal(value)
+	w := newNotes(t)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Category: "note", Repository: "child"}, ann))
+	story := &cloud.Story{Title: "Dear " + value, Text: value, Category: "note", Tags: []string{"for:" + value}, Repository: "child"}
+	answers, err := w.orders(t.Context(), []cloud.Order{{ID: "run_far", What: cloud.ActNew, Story: &cloud.Story{Title: "far", Repository: value}}})
+	must(t, err)
+	if len(answers) != 1 || strings.Contains(answers[0].Refused, value) || !strings.Contains(answers[0].Refused, hidden) {
+		t.Errorf("AC3: the answer is %+v", answers)
+	}
+	for _, o := range []cloud.Order{{ID: "run_new", What: cloud.ActNew, Story: story}, {ID: "run_change", What: cloud.ActChange, About: "sto_1", Story: story}} {
+		_, _, err := w.do(t.Context(), o)
+		must(t, err)
+	}
+	events, err := w.store.Read(0)
+	must(t, err)
+	made := byScripts(events)
+	for _, e := range made {
+		if strings.Contains(e.Evidence, value) || !strings.Contains(e.Evidence, "Dear "+hidden) {
+			t.Errorf("AC3: the ledger holds %s", e.Evidence)
+		}
+	}
+	if len(made) != 2 {
+		t.Errorf("AC3: %d events were made", len(made))
+	}
+}
+
+func TestAC4AnOrderWhoseAnswerWasLostIsDoneOnce(t *testing.T) {
+	t.Parallel()
+	_, a, b := standing(t)
+	a.raise("sto_caller")
+	a.asks("sto_caller")
+	losing := func(act, id, file string) {
+		t.Helper()
+		n := len(byScripts(a.events0()))
+		b.whenOrdering(a, func() { b.cut.Store(true) })
+		_, err := b.fromScript(t.Context(), "sto_caller", act, id, file, 3*time.Second)
+		var later NotNow
+		if !errors.As(err, &later) {
+			t.Fatalf("AC4: %s with a lost answer: %v", act, err)
+		}
+		a.until("the prime has done it", func() bool { return len(byScripts(a.events0())) == n+1 })
+		b.whenOrdering(a, func() {})
+		b.cut.Store(false)
+	}
+	one, two := noted(t, "one"), noted(t, "two")
+	losing("story new", "", one)
+	id := byScripts(a.events0())[0].Subject
+	again := func(m *member, when string) {
+		t.Helper()
+		got, err := m.runNew("sto_caller", one)
+		if err != nil || got != id {
+			t.Errorf("AC4: %s it is %q %v, and not %s", when, got, err, id)
+		}
+	}
+	again(b, "when the script runs again")
+	again(b, "when the answer was given and lost")
+	losing("story revise", id, two)
+	must(t, a.Book.Reword(id, engine.Created{Title: "of a person", Category: "note", Repository: "child"}, ann))
+	must(t, b.runRevise("sto_caller", id, two))
+	again(a, "on the prime")
+	must(t, a.runRevise("sto_caller", id, two))
+	must(t, a.Book.Move("sto_caller", "aside", "", "it could not be done", ann))
+	must(t, a.Book.Move("sto_caller", "draft", "", "again", ann))
+	again(b, "after the item was resumed")
+	_, err := a.Start("shelf", ann)
+	must(t, err)
+	a.until("the story ends", func() bool { return a.ended(id) })
+	must(t, b.runRevise("sto_caller", id, two))
+	b.until("all of it is on the other host", func() bool { return slices.Equal(a.events0(), b.events0()) })
+	a.stop()
+	b.says("this machine is prime under number")
+	again(b, "under the next prime")
+	must(t, b.runRevise("sto_caller", id, two))
+	made := byScripts(b.events0())
+	if len(made) != 2 || made[0].Operation != engine.OpCreated || made[1].Operation != engine.OpReworded {
+		t.Errorf("AC4: the acts are recorded as %+v", made)
+	}
+	if it, _ := b.item(id); it.Title != "of a person" {
+		t.Errorf("AC4: the words of the person became %q", it.Title)
+	}
+}
+
+func TestAC5AScriptWaitsForAPrimeUpToALimit(t *testing.T) {
+	t.Parallel()
+	_, a, b := notes(t)
+	file := noted(t, "one")
+	short := func(want string) {
+		t.Helper()
+		_, err := b.fromScript(t.Context(), "sto_caller", "story new", "", file, 2*time.Second)
+		var later NotNow
+		if !errors.As(err, &later) {
+			t.Fatalf("AC5: %v", err)
+		}
+		holds(t, err, want)
+	}
+	var asked atomic.Int32
+	b.whenOrdering(a, func() { asked.Add(1) })
+	short("no machine is prime now")
+	if n := asked.Load(); n < 2 {
+		t.Errorf("AC5: it asked %d times and did not wait", n)
+	}
+	b.cut.Store(true)
+	short("502 Bad Gateway")
+	b.cut.Store(false)
+	done := make(chan error, 1)
+	var id string
+	go func() {
+		var err error
+		id, err = b.runNew("sto_caller", file)
+		done <- err
+	}()
+	time.Sleep(2 * time.Second)
+	a.serve()
+	must(t, <-done)
+	if _, err := a.item(id); err != nil {
+		t.Errorf("AC5: when a prime came: %v", err)
+	}
+}
+
+func TestAC5AScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing.T) {
+	t.Parallel()
+	_, a, b := standing(t)
+	origin := git(t, b.Root, "remote", "get-url", "origin")
+	git(t, b.Root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
+	write(t, filepath.Join(a.Root, folder, "more"), "more\n")
+	git(t, a.Root, "add", "--all")
+	git(t, a.Root, "commit", "--quiet", "-m", "More")
+	a.apply()
+	now, err := a.source()
+	must(t, err)
+	b.until("the other host knows what is applied", func() bool { source, _ := b.source(); return source == now })
+	file := noted(t, "one")
+	_, err = b.runNew("sto_caller", file)
+	var later NotNow
+	if !errors.As(err, &later) {
+		t.Errorf("AC5: without the applied commit it ends with %v", err)
+	}
+	git(t, b.Root, "remote", "set-url", "origin", origin)
+	if _, err := b.runNew("sto_caller", file); err != nil {
+		t.Errorf("AC1: once the commit can be fetched it ends with %v", err)
+	}
+}
+
+func TestAC6ThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
+	t.Parallel()
+	_, a, b := standing(t)
+	a.raise("sto_1")
+	a.asks("sto_1")
+	n := len(a.events0())
+	j, err := b.joined()
+	must(t, err)
+	for _, what := range []string{cloud.ActMove, cloud.ActAnswer, cloud.ActStart, "apply", ""} {
+		var got cloud.Answer
+		b.until("the prime answers "+what, func() bool {
+			got, err = j.order(t.Context(), cloud.Order{ID: "run_" + what, What: what, About: "sto_1", Story: &cloud.Story{Title: "one"}})
+			must(t, err)
+			return got.Refused != "" || got.Story != ""
+		})
+		if got.Story != "" || !strings.Contains(got.Refused, "a script may not order") {
+			t.Errorf("AC6: %q is answered with %+v", what, got)
+		}
+	}
+	if now := len(a.events0()); now != n {
+		t.Errorf("AC6: orders that are refused made %d events", now-n)
+	}
+}

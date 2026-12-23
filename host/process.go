@@ -101,6 +101,8 @@ type Caller struct {
 	Inside string
 }
 
+func (c Caller) IsScript() bool { return c.Inside == ofScript }
+
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 	inside, err := f.inside()
 	switch {
