@@ -377,6 +377,17 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 	}
 	for _, c := range cases {
 		person, waits := of(s.Person, c.id), of(slices.Concat(s.Waits, s.Places), c.id)
+		var listed []string
+		for _, v := range s.Views {
+			for _, e := range v.Entries {
+				if e.ID == c.id {
+					listed = append(listed, v.Kind)
+				}
+			}
+		}
+		if (c.machine != "") != slices.Equal(listed, []string{engine.InActions}) || len(listed) != 1 {
+			t.Errorf("%s is listed in %v", c.id, listed)
+		}
 		if c.machine == "" {
 			if len(person) != 0 || len(waits) == 0 {
 				t.Errorf("%s needs a person for %+v, and waits for %+v", c.id, person, waits)

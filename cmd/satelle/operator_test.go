@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os/user"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -45,11 +46,14 @@ func TestAnAgentAsksAndGoesOnWithTheAnswerOfTheOperator(t *testing.T) {
 	if slices.ContainsFunc(slices.Concat(s.Waits, s.Person, s.Runs, s.Places), func(l host.Line) bool { return l.Item == id }) {
 		t.Errorf("the item is listed again: %+v", s)
 	}
-	for _, want := range []string{"\nactions for the operator\n  " + fmt.Sprint(open.ID) + "  Which part  " + id + "  decide  for ", "\n    1: the red one: it is dear\n",
+	for _, want := range []string{fmt.Sprintf("\n    action %d, decide: Which part\n    both cost money\n", open.ID), "\n    1: the red one: it is dear\n",
 		"\n    2: the blue one: it is slow (recommended)\n", fmt.Sprintf("\n    satelle reply %d 1|2|none|back NOTE", open.ID)} {
 		if !strings.Contains(said, want) {
 			t.Errorf("status does not say %q:\n%s", want, said)
 		}
+	}
+	if !regexp.MustCompile(`\nActions \d+\n(?:    .*\n|  \S.*\n)*?  ` + id + `  plan +.*Part asked .*\n    action ` + fmt.Sprint(open.ID) + `, decide`).MatchString(said) {
+		t.Errorf("status does not list the item under Actions:\n%s", said)
 	}
 	w.ok("reply", fmt.Sprint(open.ID), "2", "take", "the", "slow", "one")
 	w.at("done", id)
@@ -178,7 +182,7 @@ esac
 			}
 			return open.ID != 0
 		})
-		f.tells(f.ok("status"), fmt.Sprintf("  %d  %s  %s  %s", open.ID, title, id, open.Kind))
+		f.tells(f.ok("status"), "\nActions 1\n  "+id+"  ", fmt.Sprintf("\n    action %d, %s: %s\n", open.ID, open.Kind, title))
 		return open
 	}
 	f.ok("reply", fmt.Sprint(reads("Which colour").ID), "2", "the calm one")

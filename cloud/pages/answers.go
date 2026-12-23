@@ -612,7 +612,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
 		k.may(&a, t.Item, h.actors(ctx, k))
-		return Answer{"stories/" + url.PathEscape(id) + t.To(t.Number), a}, nil
+		return Answer{cloud.StoryAt(id) + t.To(t.Number), a}, nil
 	})
 }
 
@@ -846,7 +846,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	if err != nil {
 		return "", "", err
 	}
-	page = "stories/" + url.PathEscape(id)
+	page = cloud.StoryAt(id)
 	it := t.Item
 	switch of {
 	case "text":

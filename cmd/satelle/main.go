@@ -91,7 +91,8 @@ var usage = `satelle COMMAND
   service add [DIR]                 give the service the factory of DIR; join does that too
   service drop [DIR]                take that factory from the service
   service run                       be the service; systemd or launchd runs this
-  status                            what to finish next, what runs, what waits, what needs a person or the orchestrator, and what is on hold
+  status                            what needs a person, what is stopped, what runs and what waits, in the categories of
+                                    the web, with the detail
   log [ID]                          the ledger
 ` + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands

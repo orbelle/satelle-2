@@ -21,10 +21,12 @@ workflow. Write the workflows under `.satelle` and commit them before
 `apply`. `satelle check .` in a worktree of a story fails when an open item
 would lose what it still needs.
 
-Under "runs", `satelle status` has a line for each story that is worked on: its
-step, who works on it and where, as in `coder@home`, the gate that is judged,
-and for how long. "machines" lists the full name of each machine beside its
-short one. See "What a machine is called" in SUBSTRATE.md.
+`satelle status` lists the open work in the categories of
+[the pages](#the-pages-of-a-factory), and what is known of each entry under it.
+Under Running, a story has its step, who works on it and where, as in
+`coder@home`, its title and for how long; the gate that is judged stands under it.
+"machines" lists the full name of each machine beside its short one. See "What a
+machine is called" in SUBSTRATE.md.
 
 `satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
@@ -95,7 +97,7 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
-- `satelle answer` is for a gate or a step that `satelle status` lists as asking a person, and
+- `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
 
 ## Try a commit before it is applied
@@ -167,7 +169,7 @@ second machine joins the same factory from its own checkout in the same way.
 - A machine that holds the commit which the ledger names for an open item pushes
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
-  `satelle status` under "needs a person", with the machine that did the work.
+  `satelle status` under Actions, with the machine that did the work.
 - `satelle logout URL` ends the sign-in of a machine that is given away.
 
 To set up a machine with nobody there, make a key once on a machine that is
@@ -251,10 +253,10 @@ satelle unhold sto_1
   Without either it waits until it is taken off. `unhold` ends any hold.
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
-- `satelle status`, the screen, the view On hold of the pages and the AI clients
-  list under "on hold" what each one waits for and since when. "For the orchestrator" is
-  what a parked step or a queue leaves to the orchestrator. Only "needs a person"
-  is counted as needing a person. A parked step says with `for` in which list
+- `satelle status`, the view On hold of the pages and the AI clients say what
+  each one waits for and since when; the screen has their number. Stopped is
+  what a parked step or a queue leaves to the orchestrator. Only Actions is
+  counted as needing a person. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
 Update every machine of the factory and its server before the first hold. An
@@ -303,8 +305,8 @@ and not on a page. It is changed on its own page.
 
 ## Actions for the operator
 
-An item can need something that no agent can do, or a decision. `satelle status` then lists an action under "actions
-for the operator", with its ID, item, kind and title, and all that is needed to deal with it.
+An item can need something that no agent can do, or a decision. `satelle status` then lists the item under
+Actions, and under it the ID, the kind and the title of the action, and all that is needed to deal with it.
 
 ```sh
 satelle reply 412 done
@@ -332,15 +334,36 @@ satelle ask sto_1 action.toml
 Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
 program refuses a ledger with a record that it does not know.
 
+## The factory on one screen
+
+`satelle` without a command, in a terminal, shows what happens now, until `q` ends
+it. A change is on it within three seconds.
+
+- The first line has the name of the factory, whether it is served, the version
+  that serves, and the places taken on each machine, as in `home 2/12`.
+- Under it stands one line for each of these that holds: the factory is not
+  served, the server does not answer, events wait to be sent for more than a
+  minute, an agent does not work, a machine lacks something, a machine runs
+  another version.
+- Actions, Stopped and Running are the views of the pages, with a line for each
+  entry: ID, step, who works on it and where, title, and for how long. Running
+  starts with what began last. When there is no room for all, the oldest are left
+  out and a line says how many.
+- Latest has the newest events of the ledger, as many as fit.
+- The last line has the number in each other view.
+
+In a factory that has joined a server, its name, each ID and each number is a link
+to its page, in a terminal that opens links (OSC 8). The detail is on the pages
+and in `satelle status`.
+
 ## Finish what holds the most back
 
-`satelle status` and the screen start with "finish next": the stories
-that others wait for, with how many each holds back, its step and for how long.
-One that is stopped or needs a person stands first. When a gate of the factory
-says that there is no more room, the list says so with the reason of the gate, and
-names the stories that wait for room. `satelle status --json` has all of it under
-`Next`. The pages have no such list: there, what holds the most back is the first
-in its view.
+There is no list of what to finish next. In the views 5 to 8 of the pages, and in
+`satelle status`, what holds the most back is the first, and of those that hold back
+as many, the one raised first. `satelle status` says under each story how many it
+holds back. When a gate of the factory says that there is no more room, the lines at
+the top say so with the reason of the gate, and name the stories that wait for room.
+`satelle status --json` has all of it under `Next`.
 
 ```sh
 satelle order sto_3 sto_1
@@ -350,8 +373,8 @@ satelle order sto_3 sto_1
   before the step where stories wait in an order. When there is room, the first of
   them that is approved goes on. The others follow, the oldest first.
 - A new order takes the place of the last one.
-- "Let in above the limit" names each open story that the gate let in although
-  there was no room, and why.
+- "Let in above the limit" stands under each open story that the gate let in
+  although there was no room, with the reason.
 
 How a factory limits its waiting stories, and which it calls urgent, is in
 [SUBSTRATE.md](SUBSTRATE.md).
@@ -512,8 +535,8 @@ is a worker in a container: it keeps to its lease as if there were others.
 - `satelle story new` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
 - When another machine is prime all the same, it takes the results that the old
-  one set aside. `satelle status` names each that it cannot take under "needs a
-  person", until a person says `satelle seen N`.
+  one set aside. `satelle status` names each that it cannot take under "only
+  on this machine", until a person says `satelle seen N`.
 - A machine that hands the lead back ends what runs there, and the new prime
   waits for the result. When that machine is not heard for 20 seconds, the work
   is started again.
@@ -643,8 +666,8 @@ satelle update
   lease has lapsed, and when the story is moved away. On Linux that holds also
   for a program in a session of its own; elsewhere only the process group ends.
 - A terminal screen that is open goes on as the new program within seconds, in
-  the same terminal. When it cannot, it keeps working, and its last line says
-  that a newer version is installed and how to go on with it. When `serve` on
+  the same terminal. When it cannot, it keeps working, and a line under its
+  first one says that a newer version is installed and how to go on with it. When `serve` on
   this machine runs another version, the screen and `satelle status` name both.
   A screen of a release from before this one does not follow: end it with `q`
   and open it again once.

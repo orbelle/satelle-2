@@ -408,6 +408,15 @@ func (h Host) Compared(hosts []Host) Compared {
 
 func PageOf(factory string) string { return "/f/" + url.PathEscape(factory) + "/" }
 
+func StoryAt(id string) string { return "stories/" + url.PathEscape(id) }
+
+func ViewAt(kind, name string) string {
+	if name == "" {
+		return kind
+	}
+	return kind + "/" + url.PathEscape(name)
+}
+
 func (h Host) Name() string { return fmt.Sprintf("%s (host %d)", h.Machine, h.ID) }
 
 var recorded = regexp.MustCompile(`^(?:(.+) \(host (\d+)\)|host (\d+))$`)

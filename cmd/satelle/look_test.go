@@ -17,7 +17,7 @@ func TestAC7StatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
 	w.ok("move", gone, "dropped", "not wanted")
 	shows := func(looked string) {
 		t.Helper()
-		want := `(?m)^waiting stories\n  ` + id + `  Part one  backlog  raised \d+s ago  ` + looked + `$`
+		want := `(?m)^backlog 1\n  ` + id + `  backlog  Part one  \d+[sm]\n(    .*\n)*    raised \d+[sm] ago, ` + looked + `$`
 		if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) || regexp.MustCompile(gone).MatchString(out) {
 			t.Fatalf("status is\n%s", out)
 		}
@@ -47,7 +47,7 @@ func TestAC7StatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
 	if s := of(); s.Answer != "keep" || s.Verdict != engine.Passed {
 		t.Fatalf("%+v", s)
 	}
-	want := `(?m)^  ` + id + `  Part one  backlog  raised \d+s ago  looked at \d+s ago: keep$`
+	want := `(?m)^  ` + id + `  backlog  Part one  \d+[sm]\n(    .*\n)*    raised \d+[sm] ago, looked at \d+[sm] ago: keep$`
 	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
 		t.Fatalf("status is\n%s", out)
 	}

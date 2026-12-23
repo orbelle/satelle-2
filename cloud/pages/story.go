@@ -122,15 +122,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 }
 
 func steps(flow engine.Workflow, at string) []string {
-	var out []string
-	for step := flow.Start; step != "" && !slices.Contains(out, step); {
-		out = append(out, step)
-		next := flow.Steps[step].Pass
-		if next == "" && flow.Before(step) {
-			next = flow.Place()
-		}
-		step = next
-	}
+	out := flow.Chain()
 	if !slices.Contains(out, at) {
 		out = append(out, at)
 	}

@@ -37,6 +37,7 @@ type Joined struct {
 	Away     *time.Time       `json:",omitempty"`
 	Until    *time.Time       `json:",omitempty"`
 	Started  bool             `json:",omitempty"`
+	sent     uint64
 }
 
 type joined struct {
@@ -244,7 +245,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Started: f.role.started}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Started: f.role.started, sent: at.Sent}
 	if !at.Away.IsZero() {
 		j.Away = &at.Away
 	}

@@ -41,9 +41,6 @@ func TestWaitingLimitIsShownByStatusAC6(t *testing.T) {
 	if out := w.ok("status"); !strings.Contains(out, "\n"+line+"\n") {
 		t.Fatal(out)
 	}
-	if rows := frame(s, nil, 80, 24); !slices.Contains(rows, line) {
-		t.Fatal(strings.Join(rows, "\n"))
-	}
 	if slices.ContainsFunc(s.Waits, func(l host.Line) bool { return l.Item == "" }) {
 		t.Fatalf("%+v", s.Waits)
 	}
