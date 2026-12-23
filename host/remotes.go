@@ -268,7 +268,7 @@ func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
 }
 
 func (f *Factory) short(ctx context.Context, a engine.Action) bool {
-	if a.Look != nil || a.Prime || !f.role.hiring() {
+	if a.Look != nil || a.Prime || f.applies(a) || !f.role.hiring() {
 		return false
 	}
 	c, err := f.Config(ctx)

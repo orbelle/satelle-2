@@ -60,7 +60,7 @@ This document is the only statement of how Satelle behaves. Where the code, help
 ## One machine
 
 - A factory on one machine needs no hub, sign-in or network. The machine keeps the ledger and is both orchestrator and worker.
-- An agent session there acts as the orchestrator, in its own name. It sets up, applies, starts and runs the factory with nobody at the machine. It does not answer what a workflow asks of a person.
+- An agent session there acts as the orchestrator, in its own name. It sets up, applies, starts and runs the factory with nobody at the machine. It does not answer what a workflow asks of a person. When the factory names a workflow that applies its substrate, a story applies it and not the session, and the first apply is a person's.
 - It uses the same binary, workflows, gates and records as a factory on many machines. There is no second way of working to maintain.
 - It becomes a factory on many machines by moving its ledger to a hub once. Nothing recorded is lost.
 
@@ -118,6 +118,8 @@ A workflow is substrate. The kernel holds no workflow, step or gate name, and wo
 - Only Satelle moves a story, only along a route the workflow has, and only when that route's gates have passed.
 - A story that fails a step goes to the step the workflow names, with the evidence.
 - A result counts only for the exact revision it judged, so a workflow can require that what it releases is exactly what was tested and approved.
+
+A factory can name the workflow that applies its substrate. The kernel then takes a commit only from the command of a step of an open story in that workflow, and only the change that this story landed on the branch of the factory's repository. The applied setting counts, never the one in the commit. A person whom the factory names can apply without a story in two cases, with a reason that is recorded: the first apply, and a repair when that workflow cannot run. Whether the workflow has a review or an approval is the factory's to decide.
 
 A workflow is built from these and nothing else:
 

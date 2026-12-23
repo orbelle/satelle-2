@@ -46,6 +46,22 @@ without one it is what the source has checked out.
   the two later.
 - A `.satelle` folder that is already there is never overwritten.
 
+### When only a story applies the substrate
+
+A factory can name a workflow that applies its substrate: see "Only a story applies the substrate" in
+[The files of a factory](SUBSTRATE.md). `satelle apply` by hand is then refused, but for two cases. Both are for a person
+who is in `apply.by`, at a terminal, with a reason that goes into the ledger:
+
+```sh
+satelle apply --first "a new factory"                               # nothing is applied yet
+satelle apply --repair "the script land is broken" --story sto_1    # the workflow itself cannot run
+```
+
+- Both apply the commit that is checked out. It must be on the branch of the factory, at the git remote where there is one.
+- A repair is taken when this program cannot load the applied commit, or when `--story` names an open story of that
+  workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
+  does not stop by itself, put it on hold first with `satelle hold ID REASON`.
+
 ## Try a commit before it is applied
 
 A change of the substrate can be tried by a real story while every other story stays on the applied commit:
