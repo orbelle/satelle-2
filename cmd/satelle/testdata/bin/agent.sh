@@ -3,6 +3,7 @@ order() { printf '%s\n' "$prompt" | sed -n "s/^$1 //p"; }
 named() {
 	test $# -lt 4 || printf ',"answer":"%s","because":["%s"]' "$3" "$4"
 	asks
+	gives
 	test -n "$(fact 'default branch')" || return 0
 	set -- $(order branch)
 	test $# = 0 || { branch=$1; shift; printf ',"branch":"%s","branch_reason":"%s"' "$branch" "$*"; }
@@ -11,6 +12,10 @@ asks() {
 	set -- "$(fact 'answer of the operator')" "$(order "asks-$step$gate")"
 	test -z "$1" && test -n "$2" || return 0
 	printf ',"action":%s' "$2"
+}
+gives() {
+	set -- "$(order "gives-$step$gate")"
+	test -z "$1" || printf ',%s' "$1"
 }
 note() { echo "$*" >> "$STAGE/notes"; }
 point() {

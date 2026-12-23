@@ -83,6 +83,7 @@ type Action struct {
 	Backlog     *Backlog   `json:",omitempty"`
 	Schedule    string     `json:",omitempty"`
 	Words       []string   `json:",omitempty"`
+	Raises      *Raises    `json:",omitempty"`
 	Passes      []string   `json:",omitempty"`
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
@@ -246,6 +247,9 @@ func (v view) next() []Action {
 	}
 	if v.step.Queue == "" && !began.IsZero() && len(it.Waiting) == 0 && v.over(v.step.Limit, began) {
 		return v.ranOut()
+	}
+	if v.step.Stories != nil {
+		return v.gathers()
 	}
 	returned := it.Queued != nil && it.Queued.Revision.ID == it.Revision.ID
 	if returned && it.Queued.Verdict != Passed {
@@ -436,6 +440,7 @@ func (v view) do() Action {
 	a.Writes = s.Writes
 	a.Commands = s.Commands
 	a.Branches = s.Branches
+	a.Raises = s.Raises
 	if v.it.Run != nil {
 		a.Schedule = v.it.Run.Schedule
 		if v.it.Step == v.flow.Start {

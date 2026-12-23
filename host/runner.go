@@ -320,6 +320,15 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	commands := engine.Commands{Base: s.config.environ(), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
+	if a.Raises != nil {
+		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
+			ended(file)
+			os.RemoveAll(scratch)
+			return nil, nil, false, err
+		}
+		commands.Env = append(commands.Env, "SATELLE_RAISE="+filepath.Join(scratch, raiseFolder), "SATELLE_JOIN="+filepath.Join(scratch, joinFile),
+			"SATELLE_STORIES="+strings.Join(s.item.Stories, " "))
+	}
 	named := a
 	named.Command = filepath.Base(a.Command)
 	c := &child{file: file, scratch: scratch}
@@ -359,7 +368,13 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	defer os.RemoveAll(c.scratch)
 	code, err := c.outcome()
 	a.Command = filepath.Base(a.Command)
-	return engine.Commands{Hide: veil}.Read(a, c.scratch, code, err), nil
+	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
+	if a.Raises != nil && r.Verdict == engine.Passed {
+		if r.Stories, err = f.writtenStories(c.scratch); err != nil {
+			r.Verdict, r.Reason = engine.Failed, err.Error()
+		}
+	}
+	return r, nil
 }
 
 func (f *Factory) agent(ctx context.Context, item, name string) (Agent, error) {
@@ -445,6 +460,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	made.config = s.config
 	made.writes = a.Writes
 	made.actions = a.Kind == engine.KindAgent
+	made.raises = a.Raises
 	for _, name := range a.Commands {
 		made.commands = append(made.commands, scriptIn(s.substrate, name))
 	}
@@ -491,6 +507,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		{"items carried", strings.Join(carries, ", ")},
 	}
 	facts = append(facts, review...)
+	if r := a.Raises; r != nil {
+		facts = append(facts, fact{"workflows that new stories may come to", strings.Join(r.Workflows, ", ")}, fact{"most stories that the item may have", strconv.Itoa(r.Most)})
+		f.Book.View(func(_ engine.Applied, state engine.State) {
+			facts = append(facts, eachOf("story that the item already has", s.item.Stories, state)...)
+		})
+	}
 	if b := s.item.Branch; b != nil {
 		facts = append(facts, fact{"branch", fmt.Sprintf("%s, and not the default %s: %s", b.Name, s.repository.preferred(), indented(b.Reason))})
 	}
@@ -600,7 +622,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	var agent Agent
-	made := session{actions: true}
+	made := session{actions: true, raises: a.Raises}
 	var env []string
 	var s setting
 	var err error

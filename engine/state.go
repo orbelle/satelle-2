@@ -59,6 +59,7 @@ const (
 	CauseSkip    = "skip"
 	CauseRequest = "request"
 	CauseLook    = "look"
+	CauseNone    = "none"
 )
 
 type Actor struct {
@@ -154,6 +155,9 @@ type Item struct {
 	Branch     *Chosen
 	Worded     uint64
 	Raised     Raised
+	Origin     Origin
+	From       []string
+	Stories    []string
 
 	Step      string
 	Prior     string
@@ -242,6 +246,12 @@ type Raised struct {
 	Kind string
 	Host string
 	At   time.Time
+	Item string `json:",omitempty"`
+}
+
+type Origin struct {
+	Source string `json:",omitempty"`
+	Name   string `json:",omitempty"`
 }
 
 type Author struct {
@@ -346,6 +356,8 @@ type Created struct {
 	Withdrawn  bool      `json:",omitempty"`
 	Schedule   string    `json:",omitempty"`
 	On         string    `json:",omitempty"`
+	Origin     Origin    `json:",omitzero"`
+	From       string    `json:",omitempty"`
 }
 
 type Wording struct {
@@ -370,6 +382,7 @@ type Report struct {
 	Branch  *Chosen  `json:",omitempty"`
 	Call    *Call    `json:",omitempty"`
 	Wording *Wording `json:",omitempty"`
+	Stories *Given   `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -541,6 +554,9 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
 			it.Leads = ""
+			if v.Origin != (Origin{}) {
+				it.Origin = v.Origin
+			}
 			if v.Withdrawn {
 				it.Request = nil
 			}
@@ -704,8 +720,8 @@ func (f *folder) fold(e ledger.Event) error {
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at},
-		Tries:  map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From}, Origin: v.Origin,
+		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	if v.Schedule != "" {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
 	}
@@ -713,6 +729,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
+	if from := f.state.Items[v.From]; from != nil {
+		it.joins(from)
+	}
 	var homes, branches []string
 	homeless := false
 	for _, c := range v.Carries {
@@ -988,6 +1007,13 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		if story := f.state.Items[a.Item]; story != nil && a.Refused == "" {
 			it.Carries = append(slices.Clone(it.Carries), story.carried())
 			story.carriedBy(it)
+		}
+	}
+	if v.Stories != nil {
+		for _, id := range v.Stories.Open {
+			if story := f.state.Items[id]; story != nil {
+				story.joins(it)
+			}
 		}
 	}
 }

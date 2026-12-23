@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +55,7 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 func TestThePageNamesEveryKeyOfAStoryFileAndNoOther(t *testing.T) {
 	var keys []string
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[Story]()) {
-		keys = append(keys, strings.ToLower(field.Name))
+		keys = append(keys, cmp.Or(field.Tag.Get("toml"), strings.ToLower(field.Name)))
 	}
 	file := filepath.Join(t.TempDir(), "story.toml")
 	for _, key := range keys {

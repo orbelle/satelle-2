@@ -252,7 +252,7 @@ func outcomes(common, lost []ledger.Event, me string) (found []outcome, unsent [
 			if err := json.Unmarshal([]byte(e.Evidence), &c); err != nil {
 				return err
 			}
-			acts = acts || c.Queue == "" && c.Schedule == ""
+			acts = acts || c.Queue == "" && c.Schedule == "" && c.From == ""
 		case engine.OpStarted:
 			var a engine.Action
 			if err := json.Unmarshal([]byte(e.Evidence), &a); err != nil {

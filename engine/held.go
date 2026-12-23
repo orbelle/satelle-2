@@ -103,6 +103,8 @@ func (v view) awaits() (what string, asks bool) {
 		return "waits for a change", true
 	case reason != "":
 		return reason, false
+	case v.step.Stories != nil && len(v.open()) != 0:
+		return v.awaitsStories(), false
 	}
 	var wants []string
 	judged := func(groups [][]string) {

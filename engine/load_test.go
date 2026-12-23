@@ -135,6 +135,39 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 			t.Errorf("%s with %q: %v, want %q", c.file, c.new, err, c.want)
 		}
 	}
+	const waiting = "it has stories, and a step that waits for them has no agent"
+	for _, c := range []struct{ old, new, want string }{
+		{"agent = \"planner\"\nskill = \"sort\"", "person = \"owner\"", "step sort: it has raises, and only an agent or a command gives stories"},
+		{"raises = {", "gates = [\"vet\"]\nraises = {", "step sort: it has raises and gates"},
+		{`workflows = ["chore"]`, `workflows = []`, "step sort: raises needs workflows, and a most of at least 1"},
+		{"most = 3", "most = 0", "step sort: raises needs workflows, and a most of at least 1"},
+		{`workflows = ["chore"]`, `workflows = ["chores"]`, `step sort: raises names workflow "chores", which does not exist`},
+		{`workflows = ["chore"]`, `workflows = ["article"]`, "step sort: raises names workflow article, and neither the default nor a rule of workflows leads a story there"},
+		{`done = ["done"]`, `done = []`, "step processed: stories needs both of its keys, and the step a pass"},
+		{`, cancelled = "dropped"`, "", "step processed: stories needs both of its keys, and the step a pass"},
+		{"pass = \"closed\"\n", "", "step processed: stories needs both of its keys, and the step a pass"},
+		{`done = ["done"]`, `done = ["todo"]`, `step processed: stories names "todo", which is not an end of any workflow`},
+		{`cancelled = "dropped"`, `cancelled = "gone"`, `step processed names step "gone", which does not exist`},
+		{"stories = {", "command = \"vet\"\nstories = {", "step processed: " + waiting},
+		{"stories = {", "raises = { workflows = [\"chore\"], most = 1 }\nstories = {", "step processed: " + waiting},
+		{"stories = {", "queue = \"release\"\nstories = {", "step processed: " + waiting},
+		{"stories = {", "gates = [\"vet\"]\nstories = {", "step processed: " + waiting},
+		{"stories = {", "needs = [\"vet\"]\nstories = {", "step processed: " + waiting},
+		{"stories = {", "fail = \"dropped\"\nstories = {", "step processed: " + waiting},
+		{"stories = {", "hold = { rounds = 1, to = \"dropped\" }\nstories = {", "step processed: " + waiting},
+		{"stories = {", "park = true\nstories = {", "step processed: " + waiting},
+		{"raises = { workflows = [\"chore\"], most = 3 }\n", "", "step processed: it has stories, and no step of the workflow has raises"},
+	} {
+		if _, err := Check(requests(t, "request.toml", c.old, c.new)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("a request with %q: %v, want %q", c.new, err, c.want)
+		}
+	}
+}
+
+func TestCheckTakesAnInboxThatRaisesStories(t *testing.T) {
+	if notes, err := Check(requests(t)); err != nil || len(notes) != 0 {
+		t.Errorf("notes %v, err %v", notes, err)
+	}
 }
 
 func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {

@@ -336,6 +336,10 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.when.tag` | The same for a tag. |
 | `steps.NAME.when.repository` | The same for the repository of the item. A task has the repository of what it carries. |
 | `steps.NAME.when.paths` | The same for the changed files: one of them fits one of these patterns. |
+| `steps.NAME.raises.workflows` | The agent or the command of this step may give back new stories, and these are the workflows that they may come to. The default or a rule of `workflows` leads there. Only for a step with `agent` or `command`, and without `gates`. See "An item that becomes stories". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.raises.most` | The most stories that one item may have in all, raised and joined, at least 1. |
+| `steps.NAME.stories.done` | The step only waits, until every story of the item has ended. These are the ends of any workflow that count as done. When at least one story is at one of them, the item goes on by `pass`. Such a step has no work, no gates and no queue, and another step of its workflow has `raises`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.stories.cancelled` | The step to go to when none of them is done, or when the item has no stories. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
 | `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
@@ -904,6 +908,116 @@ judged and let in again. A story that later work sent back to `backlog` has left
 So held stories need a parked step of their own when another one has a route straight into later work, and with several
 steps before the backlog a story is sent back from there to the first of them.
 
+### An item that becomes stories
+
+A step can turn its item into stories, in any repository of the factory, and a later step can wait until they have
+ended. Two keys do that, and the names of the steps are the choice of the factory.
+
+A step with `raises` gives back new stories and names open ones:
+
+- A command writes one story file for each new story to the folder `SATELLE_RAISE`, and the IDs of open stories to the
+  file `SATELLE_JOIN`. An agent is told what is allowed and gives both in its answer, as `stories` with the keys of a story
+  file, and `joins`.
+- Each story is raised as `satelle story new` raises one: the rules choose its workflow, it starts at the first step there,
+  its gates judge it, and the limit of `waiting` holds for all of them together.
+- When one of them cannot be raised or joined, none is, and the step has failed with the reason. That is so when a file
+  has an unknown key or no title, when the repository is not one of the factory, when the workflow is not in
+  `raises.workflows`, when there is no room, and when the item would have more than `raises.most`.
+- A story that is joined is open, is no task and no trial, and does not have the item among its own stories.
+- They are recorded together with the result of the step. A step that is done again after a crash, or on another
+  machine, raises none of them twice.
+- They count only when the step passes.
+
+A step with `raises` has no `gates`, because its stories would be there before a gate judged them. To have the list
+judged first, let one step write it, with its gates, and a script at the next step raise it.
+
+A step with `stories` waits for the stories of the item, also for one that is on hold or parked. Then the item goes on by
+itself. An item can have stories in this way at more than one step, and they all count.
+
+In this example a story of category `request` is an inbox. Its text holds one wish on each line, or the ID of a story that
+is open already:
+
+```toml
+name = "request"
+start = "new"
+
+[steps.new]
+command = "sort"
+raises = { workflows = ["delivery"], most = 8 }
+pass = "processed"
+
+[steps.processed]
+stories = { done = ["done"], cancelled = "dropped" }
+pass = "closed"
+
+[steps.closed]
+end = true
+
+[steps.dropped]
+end = true
+```
+
+```toml
+name = "delivery"
+start = "backlog"
+
+[steps.backlog]
+command = "build"
+pass = "done"
+
+[steps.done]
+end = true
+
+[steps.cancelled]
+end = true
+
+[[route]]
+from = ["*"]
+to = "cancelled"
+
+[workflows]
+default = "delivery"
+
+[[workflows.rule]]
+category = "request"
+workflow = "request"
+```
+
+`.satelle/scripts/sort`, where `shop` is a repository of the factory:
+
+```sh
+#!/bin/sh
+set -eu
+n=0
+while IFS= read -r line || [ -n "$line" ]; do
+	case $line in
+	"") ;;
+	sto_*) echo "$line" >> "$SATELLE_JOIN" ;;
+	*)
+		n=$((n + 1))
+		printf "title = '%s'\nrepository = 'shop'\n" "$line" > "$SATELLE_RAISE/$(printf %02d "$n").toml"
+		;;
+	esac
+done < "$SATELLE_STORY"
+echo "$n new stories"
+```
+
+A request is raised with a file such as this one:
+
+```toml
+title = "Two wishes for the shop"
+text = """
+Show the price with tax
+Send the bill by mail
+"""
+category = "request"
+source = "slack"
+source_name = "#shop"
+```
+
+`satelle story show ID` names for the request its source and its stories with their steps, and for each story the item
+that it came from. `satelle story ls --json` and `satelle status --json` give both.
+
 ### Which version an item goes by
 
 An item is raised on the version that is applied then. When its first work is due and another version is in force, it
@@ -1003,6 +1117,8 @@ has not begun, and goes on in the applied workflow.
 | `category` | One word, which the rules of `workflows` and every `when` can match. |
 | `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
+| `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
+| `source_name` | The name there, such as the channel, the ticket or the person. |
 
 ## What a script is given
 
@@ -1035,6 +1151,9 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ANSWER` | For the gate of `look`: a file for the answer on its first line, and after it the IDs of the stories that made it so. For a gate with `room`: a file for `room` or `above`, which can be left empty. For the command of the first step of a task that a schedule started: a file for `nothing` or `done`, which can be left empty. See "Schedules". It counts only when the script passes. |
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
 | `SATELLE_WORDING` | For the command of a task's step: a file for the title and the text of the task. It counts only when the script ends with 0. See "A title for a task". |
+| `SATELLE_RAISE` | For the command of a step with `raises`: an empty folder. Each file in it whose name ends in `.toml` is a story file, and is raised as a story of the item. It counts only when the script ends with 0. See "An item that becomes stories". |
+| `SATELLE_JOIN` | For the same command: a file for the IDs of open stories that already do what is asked, one on each line. |
+| `SATELLE_STORIES` | For the same command: the stories that the item already has, with a space between them. |
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
 | `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |
 | `SATELLE_REPLY_NOTE` | The note that came with the answer. |
@@ -1068,6 +1187,9 @@ the ID in the same way, says on standard error that it waits for the server, and
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.
+
+A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
+`SATELLE_RAISE`.
 
 ## A title for a task
 

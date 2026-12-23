@@ -19,6 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -162,6 +163,24 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 	for want, events := range map[int][]ledger.Event{batch: make([]ledger.Event, batch+1), 1: {large, large, large}, 3: make([]ledger.Event, 3), 0: nil} {
 		if got := len(next(events)); got != want {
 			t.Errorf("a batch of %d events holds %d, and not %d", len(events), got, want)
+		}
+	}
+	plain, result := ledger.Event{}, ledger.Event{Operation: engine.OpFinished}
+	raised := ledger.Event{Operation: engine.OpCreated, Evidence: `{"Title":"one","From":"sto_1"}`}
+	wide := raised
+	wide.Evidence = `{"From":"sto_1","Text":"` + large.Evidence + `"}`
+	for name, c := range map[string]struct {
+		events []ledger.Event
+		want   int
+	}{
+		"at the most events":       {slices.Concat(make([]ledger.Event, batch-1), []ledger.Event{result, raised, raised}), batch - 1},
+		"at the largest size":      {[]ledger.Event{large, result, wide, raised}, 1},
+		"larger than a batch":      {[]ledger.Event{result, wide, wide, wide, plain}, 4},
+		"whole and with a story":   {[]ledger.Event{result, raised, plain}, 3},
+		"a story of nobody's step": {[]ledger.Event{large, {Operation: engine.OpCreated, Evidence: `{"Title":"one"}`}, large}, 2},
+	} {
+		if got := len(next(c.events)); got != c.want {
+			t.Errorf("a result and its stories, %s: a batch holds %d events, and not %d", name, got, c.want)
 		}
 	}
 }

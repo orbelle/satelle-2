@@ -324,14 +324,27 @@ func (f *Factory) sendAs(ctx context.Context, term uint64) error {
 }
 
 func next(events []ledger.Event) []ledger.Event {
-	size := 0
+	size, whole, full := 0, 0, false
 	for i, e := range events {
+		if !ofResult(e) {
+			if whole = i; full {
+				return events[:i]
+			}
+		}
 		text, _ := json.Marshal(e)
-		if size += len(text); i == batch || i != 0 && size > batchSize {
-			return events[:i]
+		if size += len(text); i >= batch || i != 0 && size > batchSize {
+			if whole != 0 {
+				return events[:whole]
+			}
+			full = true
 		}
 	}
 	return events
+}
+
+func ofResult(e ledger.Event) bool {
+	var c struct{ From string }
+	return e.Operation == engine.OpCreated && json.Unmarshal([]byte(e.Evidence), &c) == nil && c.From != ""
 }
 
 func MachineMayAct(root, act string) error {

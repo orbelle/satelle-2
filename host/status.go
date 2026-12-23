@@ -260,6 +260,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
 		s.Views = engine.Views(applied, state, due, time.Now(), gone)
+		linked(s.Views, state)
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}

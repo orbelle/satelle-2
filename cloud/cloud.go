@@ -532,6 +532,8 @@ type Story struct {
 	Category   string   `json:"category,omitempty"`
 	Tags       []string `json:"tags,omitempty"`
 	Repository string   `json:"repository,omitempty"`
+	Source     string   `json:"source,omitempty"`
+	SourceName string   `json:"source_name,omitempty"`
 }
 
 type Order struct {

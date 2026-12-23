@@ -82,9 +82,12 @@ func (w Waiting) letsIn(category string, tags []string) string {
 	return ""
 }
 
-func (d decider) room(refusal, category string, tags []string) (note string, err error) {
+func (d decider) room(refusal, category string, tags []string, ahead int) (note string, err error) {
 	i := d.applied.Intake(d.state, d.now)
-	if i == nil || i.Waiting < i.Limit {
+	if i == nil {
+		return "", nil
+	}
+	if i.Waiting += ahead; i.Waiting < i.Limit {
 		return "", nil
 	}
 	rule := d.applied.set(d.applied.Current).Waiting.letsIn(category, tags)
@@ -98,7 +101,7 @@ func (v view) joins(flow Workflow, to, category string, tags []string) (note str
 	if s := flow.Steps[to]; !v.held() && !v.step.End || v.it.Trial != nil || s.End || s.Park || flow.Before(to) {
 		return "", nil
 	}
-	return v.room("no place at "+to, category, tags)
+	return v.room("no place at "+to, category, tags, 0)
 }
 
 func (v view) judgesRoom(groups [][]string) string {
