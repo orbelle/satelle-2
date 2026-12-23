@@ -89,11 +89,11 @@ func (p place) at() string { return "refs/satelle/at/" + p.id }
 
 func (p place) left(commit string) string { return "refs/satelle/left/" + p.id + "/" + commit }
 
-func (p place) tip() string { return "refs/satelle/tip/" + p.id }
+func (p place) remoteTip() string { return "refs/satelle/tip/" + p.id }
 
 func (p place) onto(ctx context.Context) string {
-	if p.ref(ctx, p.tip()) != "" {
-		return p.tip()
+	if p.ref(ctx, p.remoteTip()) != "" {
+		return p.remoteTip()
 	}
 	return "refs/heads/" + p.repository.Branch
 }
@@ -116,7 +116,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 		return a, ctx.Err()
 	}
 	if alone != nil {
-		return a, p.drop(ctx, p.tip())
+		return a, p.drop(ctx, p.remoteTip())
 	}
 	if err := f.align(ctx, p, a.Revision, false, true); err != nil {
 		return a, err
@@ -129,7 +129,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	if tip == "" {
 		return a, cmp.Or(ctx.Err(), fmt.Errorf("branch %s of remote %s of repository %s is at no commit", p.repository.Branch, remote, p.name))
 	}
-	set := fmt.Sprintf("update %s %s\ndelete %s\n", p.tip(), tip, fresh)
+	set := fmt.Sprintf("update %s %s\ndelete %s\n", p.remoteTip(), tip, fresh)
 	moves := p.commit(ctx, "HEAD") == p.ref(ctx, p.base()) && p.ref(ctx, p.start(a.Visit)) == ""
 	if moves {
 		fixed, err := f.fixed(p.id)
@@ -240,7 +240,7 @@ func (f *Factory) caughtUp(ctx context.Context, a engine.Action) error {
 		return err
 	}
 	head := p.commit(ctx, "HEAD")
-	if head == "" || head == a.Revision.ID || head != p.ref(ctx, p.tip()) {
+	if head == "" || head == a.Revision.ID || head != p.ref(ctx, p.remoteTip()) {
 		return nil
 	}
 	defer f.seen.Delete(p.id)
