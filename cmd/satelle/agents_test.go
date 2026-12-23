@@ -88,7 +88,11 @@ func TestWorkAndReviewsByAgyEndWithAVerdictAndTheLedgerNamesWhatWasRefused(t *te
 		return session
 	}
 	judged(made, "code", "", "read_url example.com", "command curl example.com")
-	args := w.read("sessions/" + judged(dropped, "", "cancel-review", "read_url example.com") + ".args")
+	reviewer := "sessions/" + judged(dropped, "", "cancel-review", "read_url example.com")
+	if listed := w.read(reviewer + ".listing"); !strings.Contains(listed, ".hidden\n") || !strings.Contains(listed, "parts/\n") {
+		t.Errorf("the reviewer listed the checkout with the command it was told, and got\n%s", listed)
+	}
+	args := w.read(reviewer + ".args")
 	if !strings.Contains(args, "read_file("+w.child+"/.git)") {
 		t.Errorf("the reviewer was started with\n%s", args)
 	}

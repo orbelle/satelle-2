@@ -27,6 +27,13 @@ func TestMain(m *testing.M) {
 	if len(os.Args) > 3 && os.Args[1] == Keeping {
 		os.Exit(Keep(os.Args[2:]))
 	}
+	if len(os.Args) > 1 && os.Args[1] == FindsFiles {
+		if err := Files(os.Stdout, os.Args[2:]); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	for name := range adapters {
 		for _, marker := range adapters[name].markers {
 			os.Unsetenv(marker)

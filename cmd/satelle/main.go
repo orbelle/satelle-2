@@ -161,6 +161,9 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	name := args[0]
 	args = args[1:]
+	if name == host.FindsFiles {
+		return host.Files(out, args)
+	}
 	if slices.Contains(host.Automodes(), name) {
 		if strings.Join(args, " ") != installAutomode {
 			return errUsage

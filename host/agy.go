@@ -3,6 +3,8 @@ package host
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -16,9 +18,57 @@ var (
 	agyRefusal = regexp.MustCompile(`(?s)\bPermission denied for (\w+)\((.*)\)`)
 	agyLimit   = regexp.MustCompile(`(?i)\bquota (reached|exhausted)\b`)
 	agyResets  = regexp.MustCompile(`(?i)\bresets in ((?:\d+[dhms] ?)+)`)
+	agyPlain   = regexp.MustCompile(`^[\w./:=@%+,~-]+$`)
+	agyEscaped = regexp.MustCompile(`[^\w./:=@+,~-]`)
 )
 
 var agyTrust = &trust{file: ".gemini/antigravity-cli/settings.json", key: "trustedWorkspaces"}
+
+const agyTold = `- how to list a folder: %[1]s list FOLDER
+- how to search all files under a folder: %[1]s search 'EXPRESSION' FOLDER (EXPRESSION is a regular expression of Go in single quotes, with \x27 for a single quote in it; the answer is PATH:LINE:TEXT for each line that matches)
+- which commands run: only these two, each written as it is here, alone and on one line, with nothing joined to it; put a FOLDER with a space in its name in single quotes
+`
+
+func agyFolders(s session) []string {
+	folders := []string{filepath.Dir(s.file), s.dir}
+	if s.git != "" {
+		folders = append(folders, s.git)
+	}
+	return folders
+}
+
+func agyFinds(s session) string {
+	program, err := os.Executable()
+	if len(s.commands) != 0 || err != nil || !agyPlain.MatchString(program) {
+		return ""
+	}
+	words := []string{"PATH=", program, FindsFiles}
+	for _, folder := range agyFolders(s) {
+		words = append(words, agyEscaped.ReplaceAllStringFunc(folder, func(c string) string {
+			escaped := ""
+			for _, b := range []byte(c) {
+				escaped += fmt.Sprintf("%%%02X", b)
+			}
+			return escaped
+		}))
+	}
+	return strings.Join(append(words, "--"), " ")
+}
+
+func agyOther(text string) string {
+	if len(text) == 1 {
+		return "(?:[^" + regexp.QuoteMeta(text) + "]|$)"
+	}
+	left, right := text[:len(text)/2], text[len(text)/2:]
+	return "(?:" + agyOther(left) + "|" + regexp.QuoteMeta(left) + agyOther(right) + ")"
+}
+
+func agyCommands(expressions ...string) (rules []string) {
+	for _, expression := range expressions {
+		rules = append(rules, "command(regex:(?s)"+expression+")", "unsandboxed(regex:(?s)"+expression+")")
+	}
+	return rules
+}
 
 var agy = adapter{
 	markers: []string{"GEMINI_CLI", "GEMINI_SESSION_ID"},
@@ -28,6 +78,9 @@ var agy = adapter{
 	trust:   agyTrust,
 	records: agyTrust.record,
 	stdin: func(s session) string {
+		if finds := agyFinds(s); finds != "" {
+			s.prompt = strings.TrimSuffix(s.prompt, "\n") + "\n" + fmt.Sprintf(agyTold, finds)
+		}
 		var line bytes.Buffer
 		write := json.NewEncoder(&line)
 		write.SetEscapeHTML(false)
@@ -35,9 +88,9 @@ var agy = adapter{
 		return line.String()
 	},
 	args: func(s session) []string {
-		allow := []string{"read_file(" + filepath.Dir(s.file) + ")", "read_file(" + s.dir + ")"}
-		if s.git != "" {
-			allow = append(allow, "read_file("+s.git+")")
+		var allow []string
+		for _, folder := range agyFolders(s) {
+			allow = append(allow, "read_file("+folder+")")
 		}
 		for _, pattern := range s.writes {
 			if at := strings.IndexAny(pattern, "*?"); at >= 0 {
@@ -46,14 +99,23 @@ var agy = adapter{
 			allow = append(allow, "write_file("+filepath.Join(s.dir, pattern)+")")
 		}
 		deny := []string{"read_url(*)", "execute_url(*)", "mcp(*)"}
-		if len(s.commands) == 0 {
+		finds := agyFinds(s)
+		if len(s.commands) == 0 && finds == "" {
 			deny = append(deny, "command(*)")
 		}
 		if len(s.writes) == 0 {
 			deny = append(deny, "write_file(*)")
 		}
-		settings, _ := json.Marshal(map[string]any{"permissions": map[string][]string{
-			"allow": append(allow, s.rules(nil, "", "command")...), "deny": deny}})
+		allow = append(allow, s.rules(nil, "", "command")...)
+		set := map[string]any{}
+		if finds != "" {
+			allow = append(allow, agyCommands(regexp.QuoteMeta(finds)+" .*")...)
+			deny = append(deny, agyCommands(`\S+`, agyOther(finds+" ")+".*",
+				`(?:[^']|'[^']*')*[^\w\x20./:=@%+,~'-].*`, `(?:[^']|'[^']*')*'[^']*`)...)
+			set["toolPermission"] = "request-review"
+		}
+		set["permissions"] = map[string][]string{"allow": allow, "deny": deny}
+		settings, _ := json.Marshal(set)
 		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
 			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
