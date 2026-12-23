@@ -18,11 +18,13 @@ type Looking struct {
 func (w Workflow) looksBy(gate string) bool { return w.Look != nil && w.Look.Gate == gate }
 
 func (w Workflow) asks(it *Item) bool {
-	return it.Request != nil || w.Look != nil && it.Waiting[key(w.Look.Gate, 0)]
+	return it.Call == nil && (it.Request != nil || w.Look != nil && it.Waiting[key(w.Look.Gate, 0)])
 }
 
 func (a Applied) Turn(it *Item, gate string) uint64 {
 	switch {
+	case gate == ReviewGate && it.Call != nil:
+		return it.Call.ID
 	case it.Request != nil:
 		return it.Request.seq
 	case a.LooksBy(it, gate):

@@ -24,6 +24,9 @@ func Needs(applied Applied, state State, id string, brings bool, queued func(str
 func (r reach) walk(it *Item, brings bool) {
 	v := r.view(it)
 	settled := brings
+	if it.Call != nil && it.Call.For == ForReview {
+		r.reviewers(v.set.Actions)
+	}
 	fits := func(w When) bool {
 		if !settled {
 			w.Paths = nil
@@ -65,6 +68,9 @@ func (r reach) walk(it *Item, brings bool) {
 		if !brings || !here {
 			r.names[s.Agent] = true
 			judged(s.Needs...)
+			if s.Agent != "" || s.Command != "" {
+				r.reviewers(v.set.Actions)
+			}
 		}
 		if s.revises() && !(here && it.Work != nil) {
 			settled = false
@@ -92,6 +98,14 @@ func (r reach) walk(it *Item, brings bool) {
 				judged(slices.Concat(route.Gates...)...)
 				next = append(next, route.To)
 			}
+		}
+	}
+}
+
+func (r reach) reviewers(a *Actions) {
+	for _, kind := range []string{CallDo, CallDecide} {
+		if by := a.of(kind); by != nil {
+			r.names[by.Agent] = true
 		}
 	}
 }

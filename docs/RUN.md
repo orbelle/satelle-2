@@ -303,12 +303,28 @@ satelle ask sto_1 action.toml
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
   the answer. An item has one open action at most. The keys of the file are in "An action for the operator" in
   [The files of a factory](SUBSTRATE.md).
+- A factory can have an agent review each action first: see "A review of an action" in
+  [The files of a factory](SUBSTRATE.md). The operator then sees an action once it has passed. Until then the item is
+  under "runs" or "waits".
+- An action that its review did not let through, and that does not go back to its step, is listed under "for the
+  orchestrator", with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
+  two things with it, and gives a reason:
+
+  ```sh
+  satelle action pass 412 "the review missed that it needs a key"
+  satelle action withdraw 412 "use the account that is there"
+  ```
+
+  `pass` lets it through to the operator without another review. `withdraw` ends it, and the step runs again with the
+  reason, also when the action was made with `satelle ask`.
+- The ledger has each review, pass and withdrawal with its reason, and `satelle log` shows them.
 - A move of the item takes its open action away, and so does the wish for one that gates judge first.
 - The ledger keeps the action, who asked, who answered, the answer and the note. So a note never holds a secret: say
   where it is kept instead.
 
 Update every machine of the factory and its server to a release that knows actions before the first one. An earlier
-program refuses a ledger with a record that it does not know.
+program refuses a ledger with a record that it does not know. The same holds for the review of actions: update every
+machine and the server before the first one.
 
 ## Finish what holds the most back
 

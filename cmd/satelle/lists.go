@@ -430,27 +430,48 @@ func actions(open []host.Action) section {
 	for _, a := range open {
 		s.rows = append(s.rows, []string{fmt.Sprint(a.ID), a.Title, a.Item, a.Kind, "for " + time.Since(a.Since).Round(time.Second).String()})
 		s.does = append(s.does, "")
-		under := []string{a.Reason}
-		for i, step := range a.Steps {
-			under = append(under, fmt.Sprintf("%d. %s", i+1, step))
-		}
-		under = append(under, a.Links...)
-		if a.Command != "" {
-			under = append(append(under, "to copy:"), strings.Split(strings.Trim(a.Command, "\n"), "\n")...)
-		}
-		if a.Value != "" {
-			under = append(under, "give back in the note: "+a.Value)
-		}
-		for i, o := range a.Options {
-			line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
-			if o.Recommended {
-				line += " (recommended)"
-			}
-			under = append(under, line)
-		}
-		s.under = append(s.under, append(under, fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|"))))
+		s.under = append(s.under, append(textOf(a), fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|"))))
 	}
 	return s
+}
+
+func textOf(a host.Action) []string {
+	under := []string{a.Reason}
+	for i, step := range a.Steps {
+		under = append(under, fmt.Sprintf("%d. %s", i+1, step))
+	}
+	under = append(under, a.Links...)
+	if a.Command != "" {
+		under = append(append(under, "to copy:"), strings.Split(strings.Trim(a.Command, "\n"), "\n")...)
+	}
+	if a.Value != "" {
+		under = append(under, "give back in the note: "+a.Value)
+	}
+	for i, o := range a.Options {
+		line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
+		if o.Recommended {
+			line += " (recommended)"
+		}
+		under = append(under, line)
+	}
+	return under
+}
+
+func forOrchestrator(s *section, lines []host.Line) {
+	if !slices.ContainsFunc(lines, func(l host.Line) bool { return l.Action != nil }) {
+		return
+	}
+	for i, l := range lines {
+		var under []string
+		if a := l.Action; a != nil {
+			s.rows[i][3] = fmt.Sprintf("action %d: %s", a.ID, a.Title)
+			under = append([]string{l.What}, textOf(*a)...)
+		}
+		if l.Do != "" {
+			under = append(under, "satelle "+l.Do)
+		}
+		s.under = append(s.under, under)
+	}
 }
 
 func finish(n engine.Next) (next, above section) {
@@ -508,6 +529,7 @@ func sections(s host.Status) (parts []section) {
 			shown.rows = append(shown.rows, []string{l.Item + l.Queue, l.Title, l.Step, l.What, since})
 			shown.does = append(shown.does, l.Do)
 		}
+		forOrchestrator(&shown, part.lines)
 		parts = append(parts, shown)
 	}
 	if len(s.Waiting) != 0 {
@@ -605,7 +627,7 @@ func running(lines []host.Line) section {
 	for _, l := range lines {
 		who, gate := cmp.Or(l.Who, l.What), ""
 		if l.Who != "" && l.Gate != "" {
-			gate = "gate " + l.Gate
+			gate = engine.WorkOf(l.Gate)
 		}
 		i := slices.IndexFunc(part.rows, func(row []string) bool { return row[0] == l.Item })
 		if i < 0 {
@@ -803,6 +825,8 @@ func (c call) entries(list []entry, known []cloud.Host) {
 		case "replied":
 			what = append(what, fmt.Sprint(said.ID), said.Answer)
 			said.Reason = said.Note
+		case "released", "withdrawn":
+			what = append(what, fmt.Sprint(said.ID))
 		}
 		item := e.Item
 		if e.Did == "applied" {

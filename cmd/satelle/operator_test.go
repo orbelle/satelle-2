@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -205,4 +206,104 @@ esac
 		t.Errorf("the server holds %q", did)
 	}
 	f.stop()
+}
+
+func reviewed(kind, refusals string) string {
+	return "items = 1\n\n[actions." + kind + "]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = " + refusals
+}
+
+func (w *world) prompts(has ...string) (n int) {
+	w.t.Helper()
+	files, err := filepath.Glob(filepath.Join(w.stage, "sessions", "*.prompt"))
+	w.must(err)
+	for _, file := range files {
+		text := w.read("sessions/" + filepath.Base(file))
+		if !slices.ContainsFunc(has, func(part string) bool { return !strings.Contains(text, part) }) {
+			n++
+		}
+	}
+	return n
+}
+
+func (w *world) logs(id string, want ...string) {
+	w.t.Helper()
+	log := w.ok("log", id)
+	for _, line := range want {
+		if !strings.Contains(log, line) {
+			w.t.Errorf("the log does not say %q:\n%s", line, log)
+		}
+	}
+}
+
+func TestAnActionReachesTheOperatorOnceAReviewerLetsItThrough(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", reviewed("decide", "2"))
+	pause := filepath.Join(w.stage, "pause-plan@action")
+	w.write(pause, "")
+	w.write(filepath.Join(w.stage, "verdicts-@action"), "failed say what each one costs\npassed only a person can pay\n")
+	id := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
+	w.serve()
+	w.until("the reviewer reads", func() bool {
+		return slices.ContainsFunc(w.status().Runs, func(l host.Line) bool { return l.Item == id && l.What == "reviewing the action" })
+	})
+	if s, said := w.status(), w.ok("status"); len(s.Actions)+len(s.Orchestrator)+len(s.Person) != 0 || strings.Contains(said, "actions for the operator") || strings.Contains(said, "Which part") {
+		t.Errorf("before its review the action is shown: %+v\n%s", s.Actions, said)
+	}
+	w.must(os.Remove(pause))
+	open := w.action(id)
+	if open.Title != "Which part" {
+		t.Errorf("status lists %+v", open)
+	}
+	if n := w.prompts("- gate: @action", "- item: "+id, "The child needs the part asked.", "title = 'Which part'", "step plan ended with the action on revision"); n != 2 {
+		t.Errorf("%d reviewers were given the action, the story and the result", n)
+	}
+	if n := w.prompts("- step: plan", "- why it was refused: say what each one costs\n"); n != 1 {
+		t.Errorf("the step was told %d times why it was refused", n)
+	}
+	w.ok("reply", fmt.Sprint(open.ID), "2")
+	w.at("done", id)
+	w.logs(id, "finished @action failed", "say what each one costs", "finished @action passed", "only a person can pay")
+	w.stop()
+}
+
+func TestTheOrchestratorPassesOrWithdrawsAnActionThatWasRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", reviewed("do", "1"))
+	w.write(filepath.Join(w.stage, "verdicts-@action"), "failed an agent can run it\nfailed an agent can run it\n")
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	first, second := w.story("Part first", part("first", "2", "2")), w.story("Part second", part("second", "2", "2"))
+	withdrawn, passed := w.ok("ask", first, file), w.ok("ask", second, file)
+	w.serve()
+	var s host.Status
+	w.until("both were refused", func() bool { s = w.status(); return len(s.Orchestrator) == 2 })
+	if a := s.Orchestrator[0].Action; len(s.Actions) != 0 || a == nil || a.Title != "Run the script" || !strings.Contains(s.Orchestrator[0].What, "an agent can run it") {
+		t.Errorf("status lists %+v and %+v", s.Actions, s.Orchestrator)
+	}
+	said := w.ok("status")
+	for _, want := range []string{"\nfor the orchestrator\n", "action " + passed + ": Run the script", "    action " + passed + " was reviewed: failed: an agent can run it\n    it needs a hand\n    1. Copy it\n",
+		"    satelle action pass|withdraw " + passed + " REASON"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("status does not say %q:\n%s", want, said)
+		}
+	}
+	env := w.env
+	w.env = append(slices.Clone(env), "SATELLE_SESSION=x")
+	w.refused("action pass is refused: this is an agent's session", "action", "pass", passed, "mine")
+	w.refused("action withdraw is refused: this is an agent's session", "action", "withdraw", passed, "mine")
+	w.env = append(slices.Clone(env), "CLAUDECODE=1")
+	w.ok("action", "withdraw", withdrawn, "run", "it", "yourself")
+	w.env = env
+	w.ok("action", "pass", passed, "it", "needs", "a", "key")
+	if open := w.action(second); fmt.Sprint(open.ID) != passed {
+		t.Errorf("the operator is given %+v", open)
+	}
+	w.ok("reply", passed, "done", "7")
+	w.at("done", first, second)
+	if n := w.prompts("- item: "+first, "- step: plan", "- why it was refused: run it yourself\n"); n != 1 {
+		t.Errorf("the step was told %d times why its action was withdrawn", n)
+	}
+	w.logs(first, "finished @action failed", "withdrawn "+withdrawn, "run it yourself")
+	w.logs(second, "released "+passed, "it needs a key")
+	w.stop()
 }

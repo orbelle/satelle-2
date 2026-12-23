@@ -397,10 +397,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: "the work of the step", Since: open.Started, Worker: open.Worker}
-	if open.Gate != "" {
-		l.What = "gate " + open.Gate
-	}
+	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker}
 	switch {
 	case open.Kind == engine.KindPerson:
 		l.What += " asks " + open.Person

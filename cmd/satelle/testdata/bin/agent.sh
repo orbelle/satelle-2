@@ -46,6 +46,12 @@ while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do slee
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
+	if test -s "$STAGE/verdicts-$gate"; then
+		read -r verdict reason < "$STAGE/verdicts-$gate"
+		sed 1d "$STAGE/verdicts-$gate" > "$STAGE/verdicts.$$"
+		mv "$STAGE/verdicts.$$" "$STAGE/verdicts-$gate"
+		say "$verdict" "$reason"
+	fi
 	set -- $(order looks)
 	say passed "$gate finds nothing wrong" "$@"
 fi

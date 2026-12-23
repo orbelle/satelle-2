@@ -1,0 +1,147 @@
+package host
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+var conductor = engine.Actor{Name: ann.Name, Kind: ann.Kind, Roles: []string{engine.Orchestrator}}
+
+const judgedDo = "items = 2\n[people]\nann = []\n[actions]\ndealt = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 2\n"
+
+func (w *trial) nextOf(id string) engine.Action {
+	w.t.Helper()
+	due, err := w.Book.Due()
+	must(w.t, err)
+	i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+	if i < 0 {
+		w.t.Fatalf("nothing is due for %s: %+v", id, due)
+	}
+	return due[i]
+}
+
+func (w *trial) reported(id string, r engine.Report) engine.Action {
+	w.t.Helper()
+	a := w.nextOf(id)
+	must(w.t, w.Book.Do(a, satelle, worker))
+	result := a.Answer("", "")
+	result.Report = r
+	result.Session = newUUID()
+	must(w.t, w.Book.Finish(result, satelle))
+	return a
+}
+
+func (w *trial) given(a engine.Action) string {
+	w.t.Helper()
+	a.Session = newUUID()
+	if r := w.runner(w.cold).Run(w.t.Context(), a); r.Verdict != engine.Passed {
+		w.t.Fatalf("%+v", r)
+	}
+	return read(w.t, w.sessionDir(a.Session), "prompt.md")
+}
+
+func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *testing.T) {
+	toDo := &engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
+	for _, dealt := range []bool{true, false} {
+		w := newTrial(t)
+		w.edit(configFile, "items = 2\n", judgedDo)
+		if !dealt {
+			w.edit(configFile, "dealt = 2\n", "")
+		}
+		w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
+		git(t, w.Root, "commit", "--quiet", "-am", "Review what is to be done")
+		w.apply()
+		w.story("sto_1", "child")
+		at := w.revision("sto_1")
+		must(t, w.Book.Revise("sto_1", at, satelle))
+		for _, before := range [][3]string{{"sto_2", "none", "neither"}, {"sto_3", "2", ""}, {"sto_4", "back", "what does it cost?"}} {
+			w.story(before[0], "child")
+			id, err := w.Book.Ask(before[0], engine.Call{Kind: "decide", Title: "Which for " + before[0], Reason: "it costs money",
+				Options: []engine.Option{{Title: "red", Follows: "it is dear"}, {Title: "blue", Follows: "it is slow", Recommended: true}}}, conductor)
+			must(t, err)
+			must(t, w.Reply(id, before[1], before[2], ann))
+		}
+		w.reported("sto_1", engine.Report{Reason: "the plan needs a yes", Call: toDo})
+		review := w.nextOf("sto_1")
+		want := "Judge whether the plan answers the story.\n\n# a story\n\na text\n\n# Evidence\n\n- step plan ended with the action on revision " + at.ID + ": the plan needs a yes\n\n# Facts\n\n" +
+			"- item: sto_1\n- workflow: delivery\n- step: plan\n- gate: @action\n- attempt: 1\n- revision: " + at.ID + "\n" +
+			"- action to judge: kind = 'do'\n  title = 'Approve it'\n  reason = 'only a person may'\n  steps = ['Open the link']\n- action asked for by: planner\n"
+		if dealt {
+			options := "\n  option 1: red: it is dear\n  option 2: blue: it is slow (recommended)\n  answer: "
+			want += "- action that the operator dealt with: title: Which for sto_4" + options + "back\n  note: what does it cost?\n" +
+				"- action that the operator dealt with: title: Which for sto_3" + options + "2: blue\n"
+		}
+		if got := w.given(review); got != want+verdictInWords {
+			t.Errorf("the reviewer was told\n%s\nand not\n%s", got, want)
+		}
+
+		w.reported("sto_1", engine.Report{Verdict: engine.Failed, Reason: "the author may do it"})
+		again := w.nextOf("sto_1")
+		if again.Kind != engine.KindAgent || again.Step != "plan" {
+			t.Fatalf("after the refusal this is due: %+v", again)
+		}
+		again.Family = "gemini"
+		s, _, made, err := w.session(t.Context(), again)
+		must(t, err)
+		if !strings.Contains(made.prompt, "- action that was refused before the operator saw it: kind = 'do'\n  title = 'Approve it'\n") ||
+			!strings.Contains(made.prompt, "- why it was refused: the author may do it\n") || strings.Contains(made.prompt, engine.ReviewGate) {
+			t.Errorf("the step that runs again is told\n%s", made.prompt)
+		}
+		if !slices.Contains(s.env, "SATELLE_REFUSED_REASON=the author may do it") || !slices.Contains(s.env, "SATELLE_REFUSED="+w.runtime("stories", "sto_1.refused.toml")) ||
+			!strings.Contains(read(t, w.runtime("stories"), "sto_1.refused.toml"), "title = 'Approve it'") {
+			t.Errorf("a script that runs again is given %q", s.env)
+		}
+		w.reported("sto_1", engine.Report{Verdict: engine.Passed})
+		if _, _, made, err = w.session(t.Context(), w.nextOf("sto_1")); err != nil || strings.Contains(made.prompt, "the author may do it") {
+			t.Errorf("a gate of the step is told of the review: %v\n%s", err, made.prompt)
+		}
+	}
+}
+
+func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
+	t.Parallel()
+	w := newRouted(t)
+	w.put(map[string]string{agentsFile: reader, "skills/do.md": "Is it for a person?\n",
+		configFile: strings.Replace(read(t, w.Root, folder+"/"+configFile), "items = 2\n", "items = 2\n[people]\nann = []\n[actions.do]\nagent = \"reader\"\nskill = \"do\"\nrefusals = 1\n", 1)})
+	must(t, w.Book.Create("sto_2", engine.Created{Title: "sto_2", Repository: "child"}, ann))
+	must(t, w.Book.Revise("sto_2", engine.Revision{ID: "r1"}, satelle))
+	call := engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
+	asks := func(w *trial) {
+		t.Helper()
+		_, err := w.Book.Ask("sto_2", call, conductor)
+		must(t, err)
+	}
+	before := w.newest()
+	asks(w)
+	common, err := w.store.Read(0)
+	must(t, err)
+	w.reported("sto_2", engine.Report{Verdict: engine.Passed, Reason: "only a person can"})
+	if found := w.lostAfter(before); len(found) != 2 || found[1].Result != nil || !strings.Contains(found[1].Why, "an action that was set aside too") {
+		t.Errorf("the review of an action that is not in the ledger of the others is kept as %+v", found)
+	}
+	for name, another := range map[string]bool{"the same action": false, "another action": true} {
+		next := w.clone()
+		must(t, next.store.Append(common))
+		must(t, next.Book.Follow())
+		must(t, next.Book.Note(OpAside, "", setAside{Host: "nuc", File: "one", Events: 2, Results: w.lostAfter(len(common))}, satelle))
+		if another {
+			must(t, next.Book.Move("sto_2", "last", "", "it is done", ann))
+			must(t, next.Book.Note(engine.OpDeclined, "sto_2", engine.Action{}, satelle))
+			asks(next)
+		}
+		a := next.nextOf("sto_2")
+		r, _, _ := next.had(t.Context(), a)
+		if a.Gate != engine.ReviewGate || (r != nil) == another || r != nil && r.Reason != "only a person can" {
+			t.Errorf("%s: for %+v the review that was set aside gives %+v", name, a, r)
+		}
+		must(t, next.settleAsides())
+		list, err := next.missed()
+		must(t, err)
+		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nuc and is not taken: the action that it judged is not open any more") {
+			t.Errorf("%s: it is named as %+v", name, list)
+		}
+	}
+}

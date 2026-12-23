@@ -83,7 +83,7 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	w := newTrial(t)
 	const action = "kind = \"do\"\ntitle = \"use s3cret-value-1234\"\nreason = \"s3cret-value-1234\"\nsteps = [\"s3cret-value-1234\"]\nlinks = [\"s3cret-value-1234\"]\ncommand = \"s3cret-value-1234\"\nvalue = \"s3cret-value-1234\"\n"
 	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; exit 0")
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []")
+	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []\n[actions]\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1")
 	git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 	w.apply()
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
@@ -118,6 +118,22 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	r = w.runner(func(context.Context, engine.Action) (engine.Report, error) { return agent, nil }).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Revision: w.revision("sto_1")})
 	if r.Call == nil || r.Call.Title != hidden || r.Call.Options[0] != (engine.Option{Title: hidden, Follows: hidden}) {
 		t.Errorf("the action of an agent says %+v", r.Call)
+	}
+
+	const quoted = "s3cret 'with' \"quotes\""
+	t.Setenv("TRIAL_SECRET", quoted)
+	first, err := w.Book.Ask("sto_1", engine.Call{Kind: "do", Title: "first " + quoted, Reason: "r", Steps: []string{"a"}}, by)
+	must(t, err)
+	must(t, w.Book.Reply(first, engine.ReplyDone, "note "+quoted, by))
+	_, err = w.Book.Ask("sto_1", engine.Call{Kind: "decide", Title: "second " + quoted, Reason: quoted,
+		Options: []engine.Option{{Title: quoted, Follows: quoted}, {Title: "b", Follows: "c", Recommended: true}}}, by)
+	must(t, err)
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
+	told := w.given(w.nextOf("sto_1"))
+	for _, want := range []string{"title = 'second [hidden]'", "reason = '[hidden]'", "follows = '[hidden]'", "title: first [hidden]", "note: note [hidden]"} {
+		if strings.Contains(told, "s3cret") || !strings.Contains(told, want) {
+			t.Errorf("the prompt of the review does not hold %q:\n%s", want, told)
+		}
 	}
 }
 
