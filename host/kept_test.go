@@ -26,9 +26,9 @@ func TestAC4AStoryIsKeptInAnOutageAndCarriedOutOnce(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	a, b := s.pair()
 	a.serve()
-	a.says("this host is prime under number")
+	a.says("this machine is prime under number")
 	b.serve()
-	b.says("and this host stands by")
+	b.says("and this machine stands by")
 	a.raise("sto_there")
 	a.until("it ends", func() bool { return a.ended("sto_there") })
 	a.sentAll()
@@ -244,7 +244,7 @@ func TestAC4AnOldOutageKeepsNothingWaitingWhenServeDoesNotRun(t *testing.T) {
 	}
 	a.cut.Store(false)
 	err := a.MayChange(t.Context(), "story revise")
-	if holds(t, err, "no host is prime now"); errors.As(err, &away) {
+	if holds(t, err, "no machine is prime now"); errors.As(err, &away) {
 		t.Errorf("AC4: the server answers, and the story is kept: %v", err)
 	}
 }

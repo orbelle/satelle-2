@@ -79,7 +79,7 @@ func TestAPersonsHostIsPrimeWithoutBeingAskedAC8(t *testing.T) {
 		h, found := i.prime()
 		return found && h.This && h.Signed == cloud.ByPerson
 	})
-	if out := i.ok("status"); !regexp.MustCompile(`\(host \d+\)\s+prime\s+signed in as a person\s+seen .*this host`).MatchString(out) || strings.Contains(out, "stand by") {
+	if out := i.ok("status"); !regexp.MustCompile(`(?m)^machines\n  \S+\s+prime\s+signed in as a person\s+seen .*this machine`).MatchString(out) || strings.Contains(out, "stand by") {
 		t.Errorf("AC6: status says\n%s", out)
 	}
 	out := i.ok("status")
@@ -141,14 +141,14 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 		h.until("the others know of the story", at(h, "second"))
 		name, _ := h.prime()
 		for _, act := range [][]string{{"apply"}, {"story", "new", file}, {"story", "revise", id, file}, {"move", id, "last"}, {"answer", id, "g", "yes", "ok"}, {"start", "q"}} {
-			if out, err := h.satelle(act...); err == nil || !strings.Contains(out, name.Name()+" is prime for this factory") {
+			if out, err := h.satelle(act...); err == nil || !strings.Contains(out, cloud.NameOf(h.status().Joined.Hosts, name.ID)+" is prime for this factory") {
 				t.Errorf("AC6: %v on a host that stands by: %v\n%s", act, err, out)
 			}
 		}
 		for _, read := range [][]string{{"status"}, {"story", "ls"}, {"story", "show", id}, {"log"}} {
 			h.ok(read...)
 		}
-		if out := h.ok("status"); !strings.Contains(out, "signed in as a device") || !strings.Contains(out, "every host that serves does some of it") {
+		if out := h.ok("status"); !strings.Contains(out, "signed in as a device") || !strings.Contains(out, "every machine that serves does some of it") {
 			t.Errorf("AC6: status says\n%s", out)
 		}
 	}
@@ -187,7 +187,7 @@ func TestAnotherDeviceEndsTheStoryOfAPrimeThatIsKilledAC8(t *testing.T) {
 	}
 
 	back := prime.serve()
-	prime.until("the killed one stands by", func() bool { return strings.Contains(back.log.String(), "and this host stands by") })
+	prime.until("the killed one stands by", func() bool { return strings.Contains(back.log.String(), "and this machine stands by") })
 	prime.until("and has the record", at(prime, "last"))
 	if primeOf(hosts) != next {
 		t.Error("AC8: the host that came back is prime")
@@ -213,14 +213,14 @@ func TestAMachineThatWasAwayBringsItsFactoryUpToDateAndDoesAStoryAC5(t *testing.
 	first.login(server, b)
 	first.ok("join")
 	at := first.serve()
-	first.until("the first is prime", func() bool { return strings.Contains(at.log.String(), "this host is prime") })
+	first.until("the first is prime", func() bool { return strings.Contains(at.log.String(), "this machine is prime") })
 	second := first.another()
 	git(t, second.factory, "remote", "set-url", "origin", bare)
 	git(t, second.factory, "remote", "set-branches", "origin", "main")
 	second.login(server, b, "--device")
 	second.ok("join")
 	away := second.serve()
-	second.until("the second stands by", func() bool { return strings.Contains(away.log.String(), "this host stands by") })
+	second.until("the second stands by", func() bool { return strings.Contains(away.log.String(), "this machine stands by") })
 	second.stop(away)
 
 	stage := t.TempDir()

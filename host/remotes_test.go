@@ -519,7 +519,7 @@ func TestAC3TheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
 	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
 	a.until("the start runs", func() bool { return fl.calls("start", r.ID) == 1 })
 	a.stop()
-	b.says("this host is prime under number")
+	b.says("this machine is prime under number")
 	r = b.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
 	if fl.calls("start", "rem_") != 1 || fl.calls("stop", r.ID) != 1 || exists(filepath.Join(fl.stage, "there-"+r.ID)) {
 		t.Errorf("AC3: %s", read(t, fl.stage, "calls"))

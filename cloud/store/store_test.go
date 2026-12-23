@@ -359,6 +359,12 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	if got, err := reader.Events(t.Context(), ann, "trial", 2); err != nil || !slices.Equal(got, events[2:]) {
 		t.Errorf("AC7: after 2: %+v %v", got, err)
 	}
+	if head, err := reader.Head(t.Context(), ann, "trial"); err != nil || head.Sequence != 4 {
+		t.Errorf("AC7: the last event of the factory is %+v %v", head, err)
+	}
+	if _, err := reader.Head(t.Context(), bob, "a second"); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("AC7: the last event of a factory of another account: %v", err)
+	}
 	if _, err := reader.Events(t.Context(), bob, "a second", 0); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("AC7: a factory of another account: %v", err)
 	}

@@ -355,7 +355,7 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	refused := cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActChange, About: "sto_5", Story: &story, Made: time.Now()}
 	w.source.acts = append(w.source.acts, refused)
 	w.refuse(refused, "the story is under way")
-	c, _ := w.chromium(quiet)
+	c, _ := w.chromium(untouched)
 	base := ""
 	c.Run("location.origin", &base)
 	narrow := func(at string) {
@@ -374,7 +374,7 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 	}
 	const reaches = `(() => { const e = document.activeElement, s = getComputedStyle(e);
 		return {Name: e.name || e.textContent, Form: !!e.closest('.write') || e.tagName === 'SUMMARY', Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2}; })()`
-	for _, path := range []string{quiet, "/f/fac_1/acts/" + refused.ID} {
+	for _, path := range []string{untouched, "/f/fac_1/acts/" + refused.ID} {
 		c.Open(base + path)
 		c.Wait("location.pathname === '" + path + "' && document.querySelector('.write')")
 		if strings.Contains(path, "sto_5") {
@@ -408,8 +408,8 @@ func TestAC5TheFormsWorkAt390PixelsAndWithTheKeyboard(t *testing.T) {
 		}
 	}
 
-	c.Open(base + quiet)
-	c.Wait("location.pathname === '" + quiet + "' && document.querySelector('.write')")
+	c.Open(base + untouched)
+	c.Wait("location.pathname === '" + untouched + "' && document.querySelector('.write')")
 	c.Run("document.querySelector('.write').parentElement.open = true", nil)
 	c.Run("(() => { const f = document.querySelector('.write'); f.text.value = "+fmt.Sprintf("%q", story.Text)+"; f.querySelector('[name=title]').value = 'By hand'; f.querySelector('[name=title]').focus(); })()", nil)
 	c.Press("Enter")
@@ -432,6 +432,8 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 	name := "The scriptorium of the northern abbey and all of its many daughter houses"
 	w.source.factories[0].Name = name
 	c, asked := w.chromium(listed)
+	c.Click("#refresh label")
+	c.Wait("!document.querySelector('#refresh input').checked")
 	const boxes = `(() => {
 		const box = s => document.querySelector(s).getBoundingClientRect(), panel = box('.account-panel'), button = box('.account'), inner = document.querySelector('.site-header-inner');
 		const main = document.querySelector('main').getBoundingClientRect(), name = document.querySelector('.factory');

@@ -16,7 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const quiet = listed + "/sto_5"
+const untouched = listed + "/sto_5"
 
 type written struct {
 	action string
@@ -108,7 +108,7 @@ func TestAC1TheFormOfAStoryOffersWhatTheFactoryKnows(t *testing.T) {
 	set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1, Categories: []string{"urgent"}, Tags: []string{"now"}}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
-	f := w.written(w.page(quiet))
+	f := w.written(w.page(untouched))
 	for _, name := range []string{"title", "category", "repository", "tag", "text"} {
 		if !strings.Contains(f.body, ` name="`+name+`"`) {
 			t.Errorf("AC1: the form has no field %s", name)
@@ -126,7 +126,7 @@ func TestAC1TheFormOfAStoryOffersWhatTheFactoryKnows(t *testing.T) {
 func TestAC2TheRefusalShowsTheReasonAndAllThatWasTyped(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	typed := w.written(w.page(quiet)).with(poem)
+	typed := w.written(w.page(untouched)).with(poem)
 	sent := w.submit(typed, true)
 	at := sent.Header().Get("Location")
 	if sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 || at != "/f/fac_1/acts/"+w.source.acts[0].ID {
@@ -152,13 +152,13 @@ func TestAC2TheRefusalShowsTheReasonAndAllThatWasTyped(t *testing.T) {
 	w.refuse(a, "the story is under way")
 	w.shows(at, "It was refused : the story is under way")
 	f := w.written(w.page(at))
-	if !f.holds(poem) || f.action != quiet {
+	if !f.holds(poem) || f.action != untouched {
 		t.Errorf("AC2: what was typed is lost: %s %v", f.action, f.fields)
 	}
 	if got := w.submit(f, true).Header().Get("Location"); got == at || len(w.source.acts) != 3 {
 		t.Errorf("AC2: sent again it is the act that was refused: %s", got)
 	}
-	bad := w.written(w.page(quiet)).with(cloud.Story{Title: "a\x00b"})
+	bad := w.written(w.page(untouched)).with(cloud.Story{Title: "a\x00b"})
 	if got := w.submit(bad, true); got.Code != http.StatusBadRequest || len(w.source.acts) != 3 {
 		t.Errorf("AC2: what is no text answers %d", got.Code)
 	}
@@ -170,19 +170,19 @@ func TestAC3AStoryHasTheFormOnlyWhenItCanBeChanged(t *testing.T) {
 	const busy = "/f/fac_1/stories/sto_2"
 	w.must(w.book.Reword("sto_5", engine.Created{Title: poem.Title, Text: poem.Text, Category: poem.Category, Tags: poem.Tags, Repository: poem.Repository}, patron))
 	w.must(w.book.Revise("sto_5", engine.Revision{ID: "rev"}, patron))
-	first := w.get(quiet)
+	first := w.get(untouched)
 	f := w.written(first.Body.String())
-	if !f.holds(poem) || f.action != quiet || !strings.Contains(first.Body.String(), "<details><summary>Change it</summary>") {
+	if !f.holds(poem) || f.action != untouched || !strings.Contains(first.Body.String(), "<details><summary>Change it</summary>") {
 		t.Errorf("AC3: the form holds %s %v", f.action, f.fields)
 	}
-	if again := w.get(quiet, "If-None-Match", first.Header().Get("ETag")); again.Code != http.StatusNotModified {
+	if again := w.get(untouched, "If-None-Match", first.Header().Get("ETag")); again.Code != http.StatusNotModified {
 		t.Errorf("AC3: the page of a story that has not changed answers %d", again.Code)
 	}
 	if writeForm.MatchString(w.page(busy)) {
 		t.Error("AC3: a story that is worked on has the form")
 	}
 	w.shows(busy, "sto_2 cannot be revised while the work of step inking is under way")
-	if body := w.get(quiet, "Person", "eve").Body.String(); writeForm.MatchString(body) || strings.Contains(body, "Change it") {
+	if body := w.get(untouched, "Person", "eve").Body.String(); writeForm.MatchString(body) || strings.Contains(body, "Change it") {
 		t.Error("AC3: eve, whom the factory does not name, has the form")
 	}
 
@@ -202,12 +202,12 @@ func TestAC3AStoryHasTheFormOnlyWhenItCanBeChanged(t *testing.T) {
 	if a.What != cloud.ActChange || a.About != "sto_5" || fmt.Sprint(a.For) != f.fields.Get("for") || fmt.Sprint(*a.Story) != fmt.Sprint(changed) {
 		t.Errorf("AC3: the act is %+v with %+v", a, a.Story)
 	}
-	w.shows(quiet, "ann asked: change of the story waits")
+	w.shows(untouched, "ann asked: change of the story waits")
 	w.refuse(a, "gate worthy is under way")
-	if again := w.written(w.page(sent.Header().Get("Location"))); !again.holds(changed) || again.action != quiet {
+	if again := w.written(w.page(sent.Header().Get("Location"))); !again.holds(changed) || again.action != untouched {
 		t.Errorf("AC3: the page of the refusal holds %s %v", again.action, again.fields)
 	}
-	w.shows(quiet, "ann asked: change of the story was refused : gate worthy is under way")
+	w.shows(untouched, "ann asked: change of the story was refused : gate worthy is under way")
 	f.fields.Del("for")
 	if got := w.submit(f, true); got.Code != http.StatusBadRequest || len(w.source.acts) != 1 {
 		t.Errorf("AC3: a change that does not say what it was made for answers %d", got.Code)

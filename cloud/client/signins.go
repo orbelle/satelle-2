@@ -36,7 +36,7 @@ func Folder(name string) (string, error) {
 	folder := filepath.Join(base, "satelle", name)
 	for at := folder; at != filepath.Dir(at); at = filepath.Dir(at) {
 		if _, err := os.Stat(filepath.Join(at, ".satelle", "satelle.toml")); err == nil {
-			return "", fmt.Errorf("%s is in the factory %s, and a sign-in is never kept in one: set XDG_CONFIG_HOME to another folder", folder, at)
+			return "", fmt.Errorf("%s is in the factory %s, and what Satelle keeps for a user is never in one: set XDG_CONFIG_HOME to another folder", folder, at)
 		}
 	}
 	return folder, nil

@@ -82,17 +82,19 @@ func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)
+	c.Run("localStorage.setItem('satelle-refresh', 'off')", nil)
 	keep := os.Getenv("SATELLE_TEST_PICTURES") != ""
 	for name, path := range map[string]string{"now": home, "waiting": home + "start/idea"} {
 		for _, width := range []int{1440, 400} {
 			for _, scheme := range []string{"light", "dark"} {
 				c.Look(width, 900, scheme, "reduce")
 				c.Open(base + path)
-				c.Wait("location.pathname === '" + path + "' && document.querySelector('.mail')")
+				c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
 				c.Run(`(() => {
 					const root = document.documentElement;
 					root.setAttribute('data-theme', '`+scheme+`');
 					root.style.setProperty('--mono', '"Space Grotesk"');
+					document.querySelector('#refresh input').checked = true;
 					for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
 					for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
 					return document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));

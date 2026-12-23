@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"html/template"
 	"net/http"
 	"net/url"
@@ -36,6 +35,7 @@ type Source interface {
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error
 	TakeBack(ctx context.Context, factory, act string) error
+	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
 	Who(ctx context.Context) (client, person string)
 	SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error
 	TakeBackFor(ctx context.Context, factory, act string) error
@@ -68,19 +68,22 @@ const (
 )
 
 type Pages struct {
-	source Source
-	site   Site
-	most   int64
-	mu     sync.Mutex
-	kept   map[Factory]*kept
-	turn   uint64
-	mux    *http.ServeMux
+	source  Source
+	site    Site
+	most    int64
+	mu      sync.Mutex
+	kept    map[Factory]*kept
+	turn    uint64
+	mux     *http.ServeMux
+	watches watches
 }
 
 type page struct {
 	assets.Layout
 	Name    string
 	Base    string
+	Mark    string
+	Ask     string
 	Status  status
 	Hosts   []cloud.Host
 	Content any
@@ -107,11 +110,7 @@ func (p page) Title(id string) string {
 }
 
 func (p page) On(worker string) string {
-	var id int64
-	if _, err := fmt.Sscanf(worker, "host %d", &id); err != nil {
-		return worker
-	}
-	return cloud.NameOf(p.Hosts, id)
+	return cloud.Called(worker, p.Hosts)
 }
 
 func (page) Markdown(text string) template.HTML { return markdown(text) }
@@ -122,10 +121,11 @@ type build func(k *kept, r *http.Request) (title string, content any, found bool
 
 func New(source Source, site Site, most int64) *Pages {
 	mux := http.NewServeMux()
-	h := &Pages{source: source, site: site, most: most, kept: map[Factory]*kept{}, mux: mux}
+	h := &Pages{source: source, site: site, most: most, kept: map[Factory]*kept{}, mux: mux, watches: watches{of: map[watched]*watch{}}}
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.page("now", now))
+	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
 	for _, kind := range []string{atActions, atRunning, atStopped, atHold, atWaiting} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
 	}
@@ -144,7 +144,7 @@ func New(source Source, site Site, most int64) *Pages {
 }
 
 func (h *Pages) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	w.Header().Set("Content-Security-Policy", assets.CSP+"; form-action 'self'")
+	w.Header().Set("Content-Security-Policy", assets.CSP+"; connect-src 'self'; form-action 'self'")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Referrer-Policy", "same-origin")
 	w.Header().Set("Cache-Control", "private, no-cache")
@@ -263,39 +263,42 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 			h.site.Fault(w, r, err)
 			return
 		}
+		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, waits, err := k.page(h, f, template, build, r)
+		body, tag, err := k.page(h, f, template, build, r, func(all bool) string {
+			if unseen != nil {
+				return ""
+			}
+			return mark(seen, all, time.Now())
+		})
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
-		}
-		if template == "act" && waits {
-			w.Header().Set("Refresh", again)
 		}
 		answer(w, r, body, tag)
 	}
 }
 
-func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.Request) (body []byte, tag string, waits bool, err error) {
+func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.Request, mark func(all bool) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
-		return nil, "", false, err
+		return nil, "", err
 	}
 	l := h.layout(r, "")
 	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
 	hosts, err := h.source.Hosts(r.Context(), f.ID)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", err
 	}
 	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
 	asked, err := keyOf(l, r, hosts, seen, known)
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", err
 	}
 	if tag := k.sent[asked]; tag != "" && template == "stories" && holds(r, tag) {
-		return nil, tag, false, nil
+		return nil, tag, nil
 	}
 	var title string
 	var content any
@@ -303,14 +306,14 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	for {
 		var found bool
 		if title, content, found = build(k, r); !found {
-			return nil, "", false, ErrNotFound
+			return nil, "", ErrNotFound
 		}
 		if on, ok := content.(interface{ about() []string }); ok && len(on.about()) != 0 {
 			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
-				return nil, "", false, err
+				return nil, "", err
 			}
 			if template == "act" && len(acts) == 0 {
-				return nil, "", false, ErrNotFound
+				return nil, "", ErrNotFound
 			}
 		}
 		head := k.head
@@ -318,7 +321,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 			break
 		}
 		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
-			return nil, "", false, err
+			return nil, "", err
 		}
 		if k.head == head {
 			break
@@ -330,29 +333,39 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, r *http.R
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	waits = p.waits()
+	if template == "act" && p.waits() {
+		p.Layout.Again = again
+	}
+	all := template == "machines" && p.opensMachine()
+	if p.Mark, p.Ask = mark(all), p.Base+"changes"; all {
+		p.Ask += "?all=1"
+	}
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {
 		l.shorten()
 		body, err = render(template, p)
 	}
 	if err != nil {
-		return nil, "", false, err
+		return nil, "", err
 	}
-	tag = tagOf(body)
+	tag = tagOf(bytes.Replace(body, []byte(p.Mark), nil, 1))
 	if template == "stories" {
 		if len(k.sent) >= tags {
 			clear(k.sent)
 		}
 		k.sent[asked] = tag
 	}
-	return body, tag, waits, nil
+	return body, tag, nil
+}
+
+func (k *kept) worked(id string) bool {
+	return slices.ContainsFunc(k.now[id], func(l line) bool { return l.Worker != "" })
 }
 
 func keyOf(l assets.Layout, r *http.Request, hosts []cloud.Host, counts ...int) ([32]byte, error) {
 	names := make([]string, len(hosts))
 	for i, h := range hosts {
-		names[i] = h.Name()
+		names[i] = cloud.NameOf(hosts, h.ID)
 	}
 	data, err := json.Marshal([]any{l, r.URL.Path, r.URL.RawQuery, names, counts})
 	return sha256.Sum256(data), err
@@ -373,8 +386,12 @@ func render(template string, p page) ([]byte, error) {
 }
 
 func tagOf(body []byte) string {
-	sum := sha256.Sum256(body)
-	return `"` + hex.EncodeToString(sum[:16]) + `"`
+	return `"` + digest(body) + `"`
+}
+
+func digest(data []byte) string {
+	sum := sha256.Sum256(data)
+	return hex.EncodeToString(sum[:16])
 }
 
 func holds(r *http.Request, tag string) bool {

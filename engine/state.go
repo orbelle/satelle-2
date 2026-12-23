@@ -407,7 +407,11 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if e.Operation == OpParallel {
-		if err := with(e, func(v Pace) { f.state.Pace = v }); err != nil {
+		at, err := time.Parse(time.RFC3339Nano, e.At)
+		if err == nil {
+			err = with(e, func(v Pace) { f.state.Pace = v.after(f.state.Pace, at) })
+		}
+		if err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}

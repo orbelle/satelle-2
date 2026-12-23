@@ -282,7 +282,7 @@ func (t *toolbox) fill() {
 		Tag        []string `json:"tag,omitempty" jsonschema:"tags that the story must all carry"`
 		Ended      bool     `json:"ended,omitempty" jsonschema:"also list the stories that ended"`
 	}
-	add(t, "stories", "Stories of a factory", "Lists the stories of a factory in the order of its page: by the view they stand in, and then those that ended, the last to end first. Every filter that is given must fit.",
+	add(t, "stories", "Stories of a factory", "Lists the stories of a factory in the order of its page: by view, and then those that ended, the last to end first. Every filter that is given must fit.",
 		func(ctx context.Context, in stories) (pages.Answer, error) {
 			return t.pages.Stories(ctx, in.Factory, pages.Filter{Words: in.Words, Step: in.Step, Category: in.Category, Workflow: in.Workflow,
 				Assignee: in.Assignee, Repository: in.Repository, Tags: in.Tag, Ended: in.Ended}, in.Page)

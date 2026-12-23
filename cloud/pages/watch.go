@@ -1,0 +1,132 @@
+package pages
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"slices"
+	"strconv"
+	"sync"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+)
+
+const (
+	pause    = 5 * time.Second
+	patience = 10 * time.Second
+	unused   = time.Minute
+)
+
+var errUnread = cloud.Refuse(http.StatusServiceUnavailable, "This factory cannot be read now.")
+
+type Seen struct {
+	Head  uint64
+	Hosts []cloud.Host
+}
+
+type watched struct{ person, factory string }
+
+type watch struct {
+	first chan struct{}
+	seen  Seen
+	err   error
+	used  time.Time
+}
+
+type watches struct {
+	mu sync.Mutex
+	of map[watched]*watch
+}
+
+func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
+	_, person := h.source.Who(ctx)
+	key := watched{person, factory}
+	h.watches.mu.Lock()
+	w := h.watches.of[key]
+	if w == nil {
+		w = &watch{first: make(chan struct{})}
+		h.watches.of[key] = w
+		go h.watches.keep(key, w, h.source.Look(ctx, factory))
+	}
+	w.used = time.Now()
+	h.watches.mu.Unlock()
+	select {
+	case <-w.first:
+	case <-ctx.Done():
+		return Seen{}, ctx.Err()
+	}
+	h.watches.mu.Lock()
+	defer h.watches.mu.Unlock()
+	return w.seen, w.err
+}
+
+func (all *watches) keep(key watched, w *watch, look func(context.Context) (Seen, error)) {
+	for all.look(key, w, look) {
+		time.Sleep(pause)
+	}
+}
+
+func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen, error)) bool {
+	ctx, cancel := context.WithTimeout(context.Background(), patience)
+	defer cancel()
+	seen, err := look(ctx)
+	all.mu.Lock()
+	defer all.mu.Unlock()
+	w.seen, w.err = seen, err
+	select {
+	case <-w.first:
+	default:
+		close(w.first)
+	}
+	if errors.Is(err, cloud.ErrNotFound) || time.Since(w.used) >= unused {
+		delete(all.of, key)
+		return false
+	}
+	return true
+}
+
+func mark(seen Seen, all bool, now time.Time) string {
+	said := []any{seen.Head}
+	for _, h := range seen.Hosts {
+		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		for _, a := range h.Agents {
+			said = append(said, a.Until.After(now))
+		}
+		if all {
+			said = append(said, h.TakesLess())
+			if l := h.Load(); l != nil {
+				said = append(said, l.Measured())
+			}
+		}
+	}
+	data, _ := json.Marshal(said)
+	return digest(data)
+}
+
+func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
+	w.Header().Set("Cache-Control", "no-store")
+	seen, err := h.seen(r.Context(), r.PathValue("factory"))
+	if err != nil {
+		fault := error(errUnread)
+		if errors.Is(err, cloud.ErrNotFound) {
+			fault = ErrNotFound
+		}
+		h.site.Fault(w, r, fault)
+		return
+	}
+	at := map[string]time.Time{}
+	for _, host := range seen.Hosts {
+		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
+	}
+	w.Header().Set("Content-Type", "application/json")
+	json.NewEncoder(w).Encode(struct {
+		Mark string               `json:"mark"`
+		Seen map[string]time.Time `json:"seen"`
+	}{mark(seen, r.URL.Query().Has("all"), time.Now()), at})
+}
+
+func (p page) opensMachine() bool {
+	return slices.ContainsFunc(machines(p.Hosts, nil, p.state), func(m machine) bool { return m.key() == p.query.Get("open") })
+}

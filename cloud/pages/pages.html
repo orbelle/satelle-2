@@ -1,10 +1,15 @@
 {{define "time"}}{{if not .IsZero}}<time datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}{{end}}
 
+{{define "fresh"}}<div class="fresh" id="refresh" data-ask="{{.Ask}}" data-mark="{{.Mark}}"><span hidden>Shown <time></time> ago</span>
+<label hidden><input type="checkbox" autocomplete="off"> Refresh by itself</label>
+<a href="">Refresh</a><button type="button" hidden><span class="spinner" aria-hidden="true"></span>Refresh now</button>
+<span class="said" role="status"></span><p class="tone-held" hidden></p></div>{{end}}
+
 {{define "open"}}{{template "top" .}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
 {{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}{{end}}</nav>
-<div class="entries">{{end}}
+<div class="entries">{{template "fresh" .}}{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
@@ -29,20 +34,20 @@
 {{define "cell"}}{{with .Copy}}<button type="button" class="copies" id="i-{{.}}" data-copy="i-{{.}}" title="Copy">{{.}}</button>{{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{if or .Chips .More}}
 <div class="chips">{{range .Chips}}{{template "chip" .}} {{end}}{{with .More}}<span class="quiet">+{{.}}</span>{{end}}</div>{{end}}{{with .Badge}}{{if .Name}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}">{{.Text}}</button>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
-{{define "aged"}}<time data-ago datetime="{{.Ago.UTC.Format "2006-01-02T15:04:05Z"}}" title="{{.Ago.UTC.Format "2006-01-02 15:04"}} UTC">{{.Age}}</time>{{end}}
+{{define "aged"}}<time data-ago{{with .Seen}} data-seen="{{.}}"{{end}} datetime="{{.Ago.UTC.Format "2006-01-02T15:04:05Z"}}" title="{{.Ago.UTC.Format "2006-01-02 15:04"}} UTC">{{.Age}}</time>{{end}}
 
 {{define "boxes"}}{{$page := .Page}}{{$now := .Cell.Now}}<ol class="boxes">{{range .Cell.Boxes}}<li class="{{.Class}}"{{if .Here}} aria-current="step"{{if $now}} title="{{range $i, $line := $now}}{{if $i}}; {{end}}{{.What}}{{with .Worker}} on {{$page.On .}}{{end}}{{end}}"{{end}}{{end}}>{{.Step}}{{range .Signs}} <b class="{{.Class}}">{{.Sign}}<i> {{.Word}} </i>{{.Text}}</b>{{end}}</li>{{end}}</ol>{{end}}
 
-{{define "fields"}}<dl class="fields">{{range .}}<dt>{{.Label}}</dt><dd>{{.Text}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{template "time" .At}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}</dl>{{end}}
+{{define "fields"}}<dl class="fields">{{range .}}<dt>{{.Label}}</dt><dd>{{.Text}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}</dl>{{end}}
 
 {{define "rows"}}{{$page := .Page}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead><tr>{{range .Heads}}<th scope="col">{{.}}</th>{{end}}</tr></thead>
-<tbody>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{with .Turn}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}"{{with $form}} form="{{.}}"{{end}} aria-expanded="{{$row.Open}}">{{.}}</button>{{end}}{{if .Boxes}}{{template "boxes" ($page.Boxed .)}}{{else}}{{template "cell" .}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{with .Turn}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}"{{with $form}} form="{{.}}"{{end}} aria-expanded="{{$row.Open}}">{{.}}</button>{{end}}{{if .Boxes}}{{template "boxes" ($page.Boxed .)}}{{else}}{{template "cell" .}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Story}}{{template "detail" ($page.Told .)}}{{else}}{{template "fields" .Fields}}{{end}}</div></td></tr>
 {{end}}{{with .Beside}}<tr class="beside"><td colspan="{{$wide}}"><div class="opened">{{template "beside" .}}</div></td></tr>
-{{end}}{{end}}</tbody></table></div>
+{{end}}</tbody>
+{{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
 {{define "beside"}}{{$page := .Page}}{{with .Held}}<p>raised by {{.Raised.By}} through {{$page.Means .Raised}}, {{template "ago" .Raised.At}}</p>
@@ -213,7 +218,7 @@
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
 {{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
-{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{.}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
+{{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}
 {{template "close" .}}{{end}}

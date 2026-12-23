@@ -25,7 +25,7 @@ const (
 	signedInBy = "(SELECT a.principal FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE f.id = h.factory)"
 )
 
-var ErrNotPrime = errors.New("this host is not prime under that number")
+var ErrNotPrime = errors.New("this machine is not prime under that number")
 
 func fenced(err error) error {
 	var refused *pgconn.PgError

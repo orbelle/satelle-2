@@ -477,7 +477,7 @@ func (f *Factory) had(ctx context.Context, a engine.Action) (*engine.Report, eng
 		if now.ID != a.Revision.ID {
 			got, waits := f.brought(ctx, p, now.ID)
 			if waits {
-				f.waits.Store(a.Item, obstacle{why: fmt.Sprintf("commit %.12s of %s is fetched", now.ID, p.host)})
+				f.waits.Store(a.Item, obstacle{why: fmt.Sprintf("commit %.12s of %s is fetched", now.ID, cloud.Called(p.host, f.role.known()))})
 				return nil, engine.Action{}, true
 			}
 			if !got {
@@ -614,7 +614,7 @@ func (f *Factory) settleAsides() error {
 		if !there[about] {
 			about = ""
 		}
-		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), p.host, why[p.Event])
+		reason := fmt.Sprintf("%s was set aside on %s and is not taken: %s", p.what(), cloud.Called(p.host, f.role.known()), why[p.Event])
 		if err := f.Book.Note(OpNotTaken, about, notTaken{p.Item, p.Step, p.Gate, p.host, p.Event, reason}, satelle); err != nil {
 			return err
 		}

@@ -11,6 +11,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -34,6 +35,7 @@ type kept struct {
 	now     map[string][]line
 	views   []folder
 	groups  []labels
+	hosts   []cloud.Host
 	sent    map[[32]byte]string
 	idle    *time.Timer
 	used    uint64

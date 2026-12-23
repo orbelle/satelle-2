@@ -57,7 +57,7 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		h.ok("join")
 		serving[h] = h.serve()
 		h.until("it has its role", func() bool {
-			return strings.Contains(serving[h].log.String(), []string{"this host is prime", "this host stands by"}[min(i, 1)])
+			return strings.Contains(serving[h].log.String(), []string{"this machine is prime", "this machine stands by"}[min(i, 1)])
 		})
 	}
 	var ids []string
@@ -80,9 +80,10 @@ func TestThreeHostsShareSixStoriesAndOneIsKilledInTheMiddleOfAStepAC8(t *testing
 		t.Fatalf("AC8: the work is shared as %+v", runs)
 	}
 	out := first.ok("status")
-	for _, h := range first.status().Joined.Hosts {
-		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "on "+h.Name()) {
-			t.Errorf("AC7: status does not say %q of %s:\n%s", want, h.Name(), out)
+	machines := first.status().Joined.Hosts
+	for _, h := range machines {
+		if want := "does " + works[h.Worker()] + " first"; !strings.Contains(out, want) || !strings.Contains(out, "on "+cloud.NameOf(machines, h.ID)) {
+			t.Errorf("AC7: status does not say %q of %s:\n%s", want, cloud.NameOf(machines, h.ID), out)
 		}
 	}
 	if !strings.Contains(out, "it works on 1 of 1 items") {

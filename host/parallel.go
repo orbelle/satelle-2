@@ -16,6 +16,7 @@ const patient = time.Minute
 func assume(p *engine.Parallel) string {
 	p.History = cmp.Or(p.History, engine.Duration(7*24*time.Hour))
 	p.Least = cmp.Or(p.Least, 5)
+	p.Raise = cmp.Or(p.Raise, engine.Duration(6*time.Hour))
 	p.Waiting = cmp.Or(p.Waiting, p.Limit)
 	switch {
 	case p.Limit < 1:
@@ -146,7 +147,8 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 		return f.number(c), says("this machine", f.number(c), c.Machine.Items, f.loaded())
 	}
 	var whys []string
-	for _, h := range f.role.known() {
+	hosts := f.role.known()
+	for _, h := range hosts {
 		takes, most, l := f.number(c), c.Machine.Items, f.loaded()
 		if !h.This {
 			o, ok := offered(h)
@@ -159,7 +161,7 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 			}
 		}
 		number += takes
-		whys = append(whys, says(h.Name(), takes, most, l))
+		whys = append(whys, says(cloud.NameOf(hosts, h.ID), takes, most, l))
 	}
 	return number, strings.Join(whys, "; ")
 }
