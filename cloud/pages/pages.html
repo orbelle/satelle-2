@@ -417,7 +417,8 @@
 {{template "close" .}}{{end}}
 
 {{define "story"}}{{template "open" .}}{{template "find" .}}
-{{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
+{{$page := .}}{{$content := .Content}}{{with .Content}}<a class="back" href="{{$page.Back .Item}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a>
+<h1>{{or .Item.Title .Item.ID}}</h1>
 {{template "stand" ($page.Stand .Item)}}
 {{$calls := $page.Calls .Item}}{{if $calls.Rows}}<section class="group"><h2>Action</h2>
 {{template "list" $calls}}</section>

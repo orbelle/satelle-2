@@ -22,7 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
-func (w *world) chromium(path string) (*browsertest.Chromium, *atomic.Int64) {
+func (w *world) chromium(path string, switches ...string) (*browsertest.Chromium, *atomic.Int64) {
 	w.t.Helper()
 	asked := &atomic.Int64{}
 	mux := http.NewServeMux()
@@ -33,7 +33,7 @@ func (w *world) chromium(path string) (*browsertest.Chromium, *atomic.Int64) {
 	})
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
-	c := browsertest.NewChromium(w.t)
+	c := browsertest.NewChromium(w.t, switches...)
 	c.Look(1600, 1000, "light", "no-preference")
 	c.Open(ts.URL + path)
 	return c, asked
@@ -1242,5 +1242,191 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 				}
 			}
 		}
+	}
+}
+
+const crowd = 30
+
+func lengthy(t *testing.T) *world {
+	t.Helper()
+	w := laid(t, func(set *engine.Set) {
+		set.Epics = &engine.Epics{Tag: "aim"}
+		set.Repositories = nil
+		for i := range crowd {
+			set.Repositories = append(set.Repositories, fmt.Sprintf("shelf-%02d", i))
+		}
+	})
+	host := working(4, "nuc")
+	for i := range crowd {
+		id := fmt.Sprintf("sto_%02d", i)
+		w.create(id, engine.Created{Title: "Title of " + id, Tags: []string{fmt.Sprintf("aim:%02d", i), "aim:14"}})
+		_, err := w.book.Ask(id, errand, keeper)
+		w.must(err)
+		host.Agents = append(host.Agents, cloud.Agent{Name: fmt.Sprintf("scribe-%02d", i), Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten})
+	}
+	w.source.hosts = []cloud.Host{host}
+	return w
+}
+
+const recorded = `document.addEventListener('click', e => {
+	const line = e.target.closest('tbody')?.querySelector('tr.row');
+	if (line) sessionStorage.setItem('line', JSON.stringify({id: line.id, top: line.getBoundingClientRect().top, at: location.pathname + location.search}));
+}, true)`
+
+const (
+	movedBy = "(l => document.getElementById(l.id).getBoundingClientRect().top - l.top)(JSON.parse(sessionStorage.getItem('line')))"
+	painted = "new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true))))"
+	settled = "!document.querySelector('#refresh [aria-disabled]')"
+)
+
+func unmoved(t *testing.T, c *browsertest.Chromium, what string) {
+	t.Helper()
+	by := 0.0
+	c.Run(painted, nil)
+	if c.Run(movedBy, &by); math.Abs(by) > 1 {
+		t.Errorf("%s: the line moved by %.1f pixels", what, by)
+	}
+}
+
+func stands(key string, open bool) string {
+	return fmt.Sprintf(`(row => row?.querySelector('.turn').ariaExpanded === '%t' && Boolean(row.nextElementSibling?.matches('.detail')) === %[1]t)(document.getElementById('%s'))`, open, key)
+}
+
+func TestAPressedLineStaysWhereItIsInEveryList(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Before(recorded)
+	c.Look(1200, 500, "light", "no-preference")
+	for path, keys := range map[string][]string{
+		home:            {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_24"},
+		needs:           {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_24"},
+		listed:          {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_29"},
+		epics:           {"epic-14", "in-14:sto_12", "in-14:sto_05", "epic-29"},
+		performance:     {"repository-shelf-12", "repository-shelf-15", "repository-shelf-09", "repository-shelf-29"},
+		home + "agents": {"agent-scribe-12", "agent-scribe-15", "agent-scribe-09", "agent-scribe-29"},
+	} {
+		c.Open(base + path)
+		c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])') && !document.querySelector('.detail')")
+		c.Run("window.stays = true", nil)
+		press := func(key string, open bool) {
+			t.Helper()
+			c.Click(`[id="` + key + `"] td:last-child`)
+			c.Wait(settled + " && " + stands(key, open))
+			what := fmt.Sprintf("%s: %s, open %t", path, key, open)
+			unmoved(t, c, what)
+			fits := false
+			if c.Run(fmt.Sprintf(`(row => { const at = row.getBoundingClientRect(), detail = row.nextElementSibling;
+				return stays && scrollY > 0 && at.top >= 0 && at.bottom <= innerHeight && (!%t || Math.abs(detail.getBoundingClientRect().top - at.bottom) <= 1); })(document.getElementById('%s'))`, open, key), &fits); !fits {
+				t.Errorf("%s: the line is not in view on the same page with its row below it", what)
+			}
+		}
+		middle, last := keys[0], keys[len(keys)-1]
+		for _, key := range keys {
+			press(key, true)
+		}
+		for _, key := range keys {
+			c.Wait(stands(key, true))
+		}
+		press(last, false)
+		press(middle, false)
+	}
+}
+
+func TestALinkToAnOpenRowShowsItBelowTheLinesBeforeIt(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	c, _ := w.chromium(listed)
+	base := originOf(c)
+	c.Look(1200, 500, "light", "no-preference")
+	const row = "s-sto_14"
+	seen := func(what string, open bool) {
+		t.Helper()
+		c.Wait("scrollY > 0 && " + stands(row, open))
+		c.Run("document.fonts.ready.then(() => true)", nil)
+		in := false
+		if c.Run(`(() => { const rows = [...document.querySelectorAll('tr.row')], i = rows.findIndex(e => e.id === '`+row+`'), at = rows[i].getBoundingClientRect();
+			return rows[i - 2].getBoundingClientRect().top >= 0 && at.top > innerHeight / 10 && at.bottom < innerHeight * 9 / 10; })()`, &in); !in {
+			t.Errorf("%s: the row is not in view below the lines before it", what)
+		}
+	}
+	c.Click("#" + row + " .turn")
+	c.Wait(stands(row, true))
+	address := ""
+	if c.Run("document.URL", &address); !strings.Contains(address, "open=sto_14") {
+		t.Fatalf("the address %s does not name the open row", address)
+	}
+	follow := func(to string) {
+		t.Helper()
+		c.Open(base + home + "agents")
+		c.Wait("location.pathname.endsWith('/agents')")
+		c.Open(to)
+	}
+	follow(address)
+	seen("the address of the open row", true)
+	follow(base + opens(listed, row))
+	seen("an address without a fragment", true)
+	c.Scripts(false)
+	follow(address)
+	seen("without scripts the address of the open row", true)
+	c.Click("#" + row + " .turn")
+	seen("without scripts a row that is closed", false)
+	c.Click("#" + row + " .turn")
+	seen("without scripts a row that is opened", true)
+}
+
+func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	for name, switches := range map[string][]string{"as it is": nil, "without its page cache": {"--disable-features=BackForwardCache"}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			c, _ := w.chromium(listed, switches...)
+			base := originOf(c)
+			c.Before(recorded)
+			c.Look(1200, 500, "light", "no-preference")
+			c.Open(base + listed + "?tag=aim:14")
+			ready := "location.pathname === '" + listed + "' && document.querySelector('#refresh button:not([hidden])') && " + settled
+			c.Wait(ready)
+			press := func(key string, open bool) {
+				t.Helper()
+				c.Click("#" + key + " .turn")
+				c.Wait(settled + " && " + stands(key, open))
+			}
+			there := func(what string) {
+				t.Helper()
+				c.Run("document.querySelector('#s-sto_14 + .detail .open-story').click()", nil)
+				c.Wait("location.pathname.endsWith('/stories/sto_14') && document.querySelector('.back')")
+				above := false
+				if c.Run("document.querySelector('.back').getBoundingClientRect().bottom <= document.querySelector('h1').getBoundingClientRect().top && !document.querySelector('#s-sto_12')", &above); !above {
+					t.Errorf("%s: the page of the story does not stand alone with the arrow above its title", what)
+				}
+			}
+			back := func(what string) {
+				t.Helper()
+				c.Wait(ready + " && " + stands("s-sto_14", true))
+				unmoved(t, c, what)
+				same := false
+				if c.Run("location.pathname + location.search === JSON.parse(sessionStorage.getItem('line')).at", &same); !same {
+					t.Errorf("%s: it is another list", what)
+				}
+			}
+			both := func(what string) {
+				t.Helper()
+				there(what)
+				c.Click(".back")
+				back(what + ", by the arrow")
+				there(what)
+				c.Run("setTimeout(() => history.back())", nil)
+				back(what + ", by the browser")
+			}
+			press("s-sto_14", true)
+			c.Run("scrollBy({top: 37, behavior: 'instant'})", nil)
+			both("from the middle")
+			press("s-sto_29", true)
+			press("s-sto_29", false)
+			both("from below the end of the list")
+		})
 	}
 }

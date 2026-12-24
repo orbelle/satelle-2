@@ -402,8 +402,25 @@ func (k *kept) entry(key string) (placed, bool) {
 	return placed{}, false
 }
 
-func (k *kept) opens(r *http.Request) []string {
-	key := r.URL.Query().Get("open")
+func pointed[T any](q url.Values, list []T, key func(T) string) int {
+	for _, name := range []string{"open", "shut"} {
+		for _, value := range slices.Backward(q[name]) {
+			if i := slices.IndexFunc(list, func(e T) bool { return key(e) == value }); i >= 0 {
+				return i
+			}
+		}
+	}
+	return -1
+}
+
+func (k *kept) opens(keys ...string) (names []string) {
+	for _, key := range keys {
+		names = append(names, k.about(key)...)
+	}
+	return names
+}
+
+func (k *kept) about(key string) []string {
 	if _, id, ok := nested(key); ok {
 		key = id
 	}
@@ -459,16 +476,17 @@ func (v viewed) Size() string { return fmt.Sprint(v.number() - v.answers) }
 
 func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 	q := r.URL.Query()
-	key := cmp.Or(q.Get("open"), q.Get("shut"))
-	if i := slices.IndexFunc(f.entries, func(e placed) bool { return e.key() == key }); i >= 0 {
+	if i := pointed(q, f.entries, placed.key); i >= 0 {
 		q.Set(param, fmt.Sprint(i/some+1))
 	}
 	v := viewed{folder: f, Param: param}
 	if f.at != "" {
 		v.Href = k.to(f.at)
 	}
-	if slices.ContainsFunc(f.entries, func(e placed) bool { return e.key() == key }) {
-		v.names = k.opens(r)
+	for _, key := range q["open"] {
+		if slices.ContainsFunc(f.entries, func(e placed) bool { return e.key() == key }) {
+			v.names = append(v.names, k.about(key)...)
+		}
 	}
 	v.entries, v.part = cut(f.entries, some, q, param)
 	return v

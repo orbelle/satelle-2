@@ -813,3 +813,59 @@ func TestTheCountOfTheLastDayGoesDownWithoutAnAnswerOfTheServer(t *testing.T) {
 		t.Errorf("while the page rests it asks for %q", got)
 	}
 }
+
+func TestARefreshKeepsThePlaceEveryOpenRowAndWhatIsTypedInThem(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	d := w.desk(needs)
+	d.Look(1200, 500, "light", "no-preference")
+	for _, id := range []string{"sto_10", "sto_14"} {
+		d.Click("#s-" + id + " td:last-child")
+		d.Wait(quiet + " && " + stands("s-"+id, true))
+		d.Run("document.querySelector('#of-s-"+id+" textarea').value = 'half of "+id+"'", nil)
+	}
+	const typed = "document.querySelector('#of-s-%[1]s textarea')?.value === 'half of %[1]s'"
+	d.Run("(() => { window.line = document.querySelector('#s-sto_14'); scrollBy({top: line.getBoundingClientRect().top - 200, behavior: 'instant'}); window.place = line.getBoundingClientRect().top; })()", nil)
+	d.requests()
+	d.change(func() {
+		w.must(w.book.Move("sto_01", "binned", "", "no", patron))
+		w.asks("sto_new", errand)
+	})
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Errorf("after ten seconds the page asks for %q", got)
+	}
+	d.is("the new page came", "!document.querySelector('#s-sto_01')")
+	d.is("the place", "scrollY > 0 && Math.abs(line.getBoundingClientRect().top - place) <= 1")
+	d.is("the first open row", stands("s-sto_10", true)+" && "+fmt.Sprintf(typed, "sto_10"))
+	d.is("the second open row", stands("s-sto_14", true)+" && "+fmt.Sprintf(typed, "sto_14"))
+	d.Click("#s-sto_10 td:last-child")
+	d.Wait(quiet + " && " + stands("s-sto_10", false))
+	d.is("once the first is closed, the second", stands("s-sto_14", true)+" && "+fmt.Sprintf(typed, "sto_14"))
+}
+
+func TestARowPressedWhileTheServerIsSilentOpensOnceItAnswers(t *testing.T) {
+	t.Parallel()
+	d := lengthy(t).desk(needs)
+	const fault = "document.querySelector('#refresh p')"
+	d.serve(http.StatusServiceUnavailable, nil)
+	d.Click("#s-sto_10 td:last-child")
+	d.Wait(quiet + " && !" + fault + ".hidden")
+	d.is("nothing is open while the server is silent", "!document.querySelector('.detail')")
+	d.serve(0, nil)
+	d.tick(20 * time.Second)
+	d.Wait(quiet + " && " + stands("s-sto_10", true))
+	d.is("the fault is gone", fault+".hidden")
+
+	hold := make(chan struct{})
+	d.serve(0, hold)
+	d.Run("window.slow = true", nil)
+	d.tick(10 * time.Second)
+	d.is("the page asks", "!("+quiet+")")
+	for _, id := range []string{"sto_12", "sto_14"} {
+		d.Click("#s-" + id + " td:last-child")
+	}
+	d.serve(0, nil)
+	close(hold)
+	d.Wait(quiet + " && " + stands("s-sto_12", true) + " && " + stands("s-sto_14", true))
+	d.is("the row that was open stays so", stands("s-sto_10", true))
+}
