@@ -101,7 +101,7 @@ func (p page) unconfirmed(act string) (what string, asks bool) {
 		return "", false
 	}
 	for _, l := range p.kept.now[it.ID] {
-		if l.Ask > e.Sequence && len(p.Answers(l)) != 0 && !p.answered(l) {
+		if l.Ask > e.Sequence && len(p.Answers(l)) != 0 {
 			return l.What, true
 		}
 	}
@@ -114,25 +114,52 @@ func (p page) answered(l line) bool {
 	})
 }
 
+func replies(a cloud.Act) bool { return a.What == cloud.ActReply || a.What == cloud.ActAnswer }
+
+func (p page) replying(e placed) (first sent, all bool) {
+	if e.it == nil || e.kind == engine.InRunning {
+		return sent{}, false
+	}
+	of := p.of(e.it.ID)
+	for _, question := range questions(e.it) {
+		i := slices.IndexFunc(of, func(a cloud.Act) bool { return replies(a) && a.For == question && p.sent(a).State == stateWaits })
+		if i < 0 {
+			return sent{}, false
+		}
+		if !all {
+			first, all = p.sent(of[i]), true
+		}
+	}
+	return first, all
+}
+
 func (p page) pending(e placed) (sent, bool) {
+	if s, ok := p.replying(e); ok {
+		return s, true
+	}
 	if _, ok := p.Content.(current); !ok {
 		return sent{}, false
 	}
 	for _, a := range p.of(e.about()) {
-		if s := p.sent(a); homeward(a.What) && s.State == stateWaits {
+		if s := p.sent(a); homeward(a.What) && !replies(a) && s.State == stateWaits {
 			return s, true
 		}
 	}
 	return sent{}, false
 }
 
-func (p page) awaits(e placed, says string) string {
-	if s, ok := p.pending(e); ok && p.mine(s.Act) {
-		state := "waits for a machine: "
-		if s.Back {
-			state = "is being taken back: "
-		}
-		says, _ = shorten(state+s.Says(), why)
+func (p page) awaits(e placed) (says string, waits bool) {
+	s, ok := p.pending(e)
+	if !ok || !replies(s.Act) && !p.mine(s.Act) {
+		return "", false
 	}
-	return says
+	state := "waits for a machine: "
+	switch {
+	case s.Back:
+		state = "is being taken back: "
+	case replies(s.Act):
+		state = "answered by " + s.By + ", " + state
+	}
+	says, _ = shorten(state+s.Says(), why)
+	return says, true
 }

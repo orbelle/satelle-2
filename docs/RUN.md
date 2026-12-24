@@ -366,7 +366,7 @@ these views, by the first that holds:
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
 7. A view for each queue.
-8. Waiting: the rest.
+8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit, how many stories wait to start and how many
 may, and the load of the groups. It also lists each schedule with its last
@@ -417,7 +417,9 @@ sent and for which item, links to the page of what was sent, and says that it wa
 machine to take it, that it was refused and why, or that the person has to confirm it.
 Until a machine took it, its entry on Active has no form. Only the browser that sent it shows
 the line, and only to the person who did. The line goes when Active is opened or loaded
-again after a machine took it. The line of a refusal goes once its page was opened.
+again after a machine took it. The line of a refusal goes once its page was opened. When an
+answer was refused, the line says that it does not count and why, and the action is back in
+its place.
 
 The line of an answer to an action stays for as long as the answer can be taken back, and has
 the button Take back. Once work on the item has begun, the next refresh takes the button
@@ -676,9 +678,12 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   Send back always needs a note.
 - Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
   followed. Read a command before you run it.
-- The answer goes to the machine that is prime, and the action leaves the list once it is carried out. You are back at
-  Active at once, and there the action has no form while the answer waits. When somebody
-  else was first, the page says who and what they answered, and nothing is changed.
+- The answer goes to the machine that is prime. You are back at Active at once, and from that page on the action is
+  in no list and no number, for everybody. Until the machine took the answer, the item is under Waiting on the page
+  Stories. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
+  When somebody else was first, the page says who and what they answered, and nothing is changed.
+- While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
+  place of the buttons, and leaves the list as soon as a machine is prime again.
 - Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
   where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
 
@@ -694,9 +699,9 @@ For both ways:
   record of its own.
 - On the web an answer has the button Take back wherever it is shown as sent: in the line at the top of Active, in the
   opened row of the item, on the page of the item and on the page of the answer. It works before a machine has taken
-  the answer and after it. You are back at Active, and there the action has its form again once the answer is taken
-  back. When work began before the page knew it, the line says that it is too late, what began and when, and the
-  answer stands. That line goes once the page of the answer was opened.
+  the answer and after it. You are back at Active, and there the action is in the list at once. It has its form again
+  once no machine holds the answer any more. When work began before the page knew it, the line says that it is too
+  late, what began and when, and the answer stands. That line goes once the page of the answer was opened.
 - The ledger on the page of the item says which action was asked, which option was chosen with what note, and that the
   answer was taken back, each with who and when. An answer that was taken back before a machine had it is one record,
   which says both.

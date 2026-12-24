@@ -55,6 +55,12 @@ type kept struct {
 	until   time.Time
 	runs    map[string][]string
 	figures map[int]map[string]*record
+
+	asks     []string
+	heard    []cloud.Act
+	given    map[uint64]cloud.Act
+	answered map[uint64]cloud.Act
+	again    map[string]*engine.OpenCall
 }
 
 type judge struct {
@@ -128,7 +134,11 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 }
 
 func (k *kept) lists(due []engine.Action) {
-	k.due = due
+	k.due, k.asks = due, k.toAsk()
+	k.given, k.again = k.waiting()
+	if k.answered = nil; k.led {
+		k.answered = k.given
+	}
 	k.status = k.summary(due)
 	k.known = k.offers()
 	k.now = map[string][]line{}
@@ -139,6 +149,88 @@ func (k *kept) lists(due []engine.Action) {
 	}
 	k.sort(due)
 	k.sent = map[[32]byte]string{}
+}
+
+func questions(it *engine.Item) (all []uint64) {
+	if it.Ended {
+		return nil
+	}
+	if it.Call != nil && it.Call.For == engine.ForPerson && it.Paused == nil {
+		all = append(all, it.Call.ID)
+	}
+	for _, open := range it.Open {
+		if open.Kind == engine.KindPerson {
+			all = append(all, open.Event())
+		}
+	}
+	slices.Sort(all)
+	return all
+}
+
+func (k *kept) toAsk() (about []string) {
+	for _, id := range k.state.Order {
+		it := k.state.Items[id]
+		if len(questions(it)) != 0 {
+			about = append(about, id)
+		} else if n := len(it.Given); n != 0 && !it.Ended && it.Given[n-1].Over == "" {
+			about = append(about, k.answer(it)...)
+		}
+	}
+	return about
+}
+
+func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.OpenCall) {
+	given, again = map[uint64]cloud.Act{}, map[string]*engine.OpenCall{}
+	waits := func(id string) bool {
+		a, found := actOf(k.heard, id)
+		_, settled := k.acts[id]
+		return found && !settled && !a.Waiting() && !a.Back
+	}
+	for _, a := range k.heard {
+		it := k.state.Items[a.About]
+		if it == nil || !waits(a.ID) {
+			continue
+		}
+		if a.What == cloud.ActTakeBack {
+			g, found := givenAt(it, cmp.Or(a.For, k.acts[a.To].Sequence))
+			if found && g.Over == "" && !it.Ended && it.Paused == nil && g.Asked().For == engine.ForPerson {
+				again[it.ID] = g.Asked()
+			}
+			continue
+		}
+		if _, first := given[a.For]; !first && replies(a) && slices.Contains(questions(it), a.For) && !waits(cloud.BackOf(a.ID)) {
+			given[a.For] = a
+		}
+	}
+	return given, again
+}
+
+func (k *kept) heed(acts []cloud.Act) (changed bool) {
+	k.heard = acts
+	given, again := k.waiting()
+	if maps.EqualFunc(given, k.given, func(a, b cloud.Act) bool { return a.ID == b.ID }) && maps.EqualFunc(again, k.again, func(a, b *engine.OpenCall) bool { return a.ID == b.ID }) &&
+		(len(given) == 0 || k.led == (len(k.answered) != 0)) {
+		return false
+	}
+	k.lists(k.due)
+	return true
+}
+
+func (k *kept) replying(it *engine.Item) (says string, all bool) {
+	for _, question := range questions(it) {
+		a, answered := k.answered[question]
+		if !answered {
+			return "", false
+		}
+		if says == "" {
+			says = "the answer of " + a.By + " waits for a machine"
+		}
+	}
+	return says, says != ""
+}
+
+func reopened(c *engine.OpenCall) string {
+	return fmt.Sprintf("action %d is open again: %s", c.ID, c.Title)
 }
 
 func (k *kept) follow(grow func(int64)) error {
@@ -417,13 +509,32 @@ func (k *kept) summary(due []engine.Action) status {
 		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
 	}
 	shown, held := map[string]bool{}, map[string]bool{}
-	for _, h := range s.Held {
+	for i, h := range s.Held {
 		held[h.ID] = true
+		if says, all := k.replying(k.state.Items[h.ID]); all {
+			s.Held[i].Awaits, s.Held[i].Asks = says, false
+		}
+		if call := k.again[h.ID]; call != nil {
+			s.Held[i].Awaits, s.Held[i].Asks = reopened(call), true
+		}
 	}
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
 		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
+			if _, answered := k.answered[it.Open[key].Event()]; answered {
+				shown[id] = true
+				continue
+			}
 			shown[id] = s.open(it, it.Open[key]) || shown[id]
+		}
+		l := line{Item: id, Title: it.Title, Step: it.Step}
+		if call := k.again[id]; call != nil && !held[id] {
+			l.What, l.Since, l.Aside = reopened(call), call.At, true
+			s.Person = append(s.Person, l)
+		}
+		if says, all := k.replying(it); all && !held[id] && !busy(it) {
+			l.What = says
+			s.Waits = append(s.Waits, l)
 		}
 	}
 	for _, a := range due {
@@ -443,12 +554,13 @@ func (k *kept) summary(due []engine.Action) status {
 		}
 		it := k.state.Items[a.Item]
 		aside, set := engine.SetAside(k.applied, k.state, a.Item)
+		_, answered := k.replying(it)
 		l := line{Item: a.Item, Title: it.Title, Step: a.Step, Gate: a.Gate, Part: a.Part, What: a.Reason, Due: a.Kind != engine.KindWait, due: a}
 		if left, ok := k.book.Left(a); ok {
 			l.Left = fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
 		}
 		switch {
-		case a.Kind == engine.KindCheck, a.Kind == engine.KindWait && held[a.Item]:
+		case a.Kind == engine.KindCheck, k.again[a.Item] != nil, a.Kind == engine.KindWait && (held[a.Item] || answered):
 		case a.Kind == engine.KindWait && set:
 			l.Aside, l.Since = true, aside.Since
 			s.list(aside.For, l)

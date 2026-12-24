@@ -140,7 +140,14 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	done := w.carriedOut(w.browser.Submit(page, action[1], url.Values{"option": {"1"}, "reason": {"it lasts"}}))
+	sent := w.browser.Submit(page, action[1], url.Values{"option": {"1"}, "reason": {"it lasts"}})
+	if body := w.open("/f/trial/needs"); strings.Contains(body, "Which ink") {
+		t.Errorf("the first page after the answer still lists the decision:\n%s", shown(body))
+	}
+	if said := shown(w.open("/f/")); !strings.Contains(said, "Actions 0") {
+		t.Errorf("after the answer the tile of the factory says:\n%s", said)
+	}
+	done := w.carriedOut(sent)
 	if !strings.Contains(shown(done.Body), "Which ink: 1: Black") {
 		t.Errorf("the page does not say what was chosen:\n%s", shown(done.Body))
 	}

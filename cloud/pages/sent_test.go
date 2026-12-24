@@ -83,6 +83,7 @@ func as(a cloud.Act) engine.Actor {
 func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
+	w.source.beat(working(4, "nuc"))
 	action := w.asks("sto_6", choosing)
 	w.create("sto_7", engine.Created{Title: "Haiku"})
 	w.must(w.book.Pause("sto_7", "", time.Time{}, "no paper", keeper))
@@ -110,6 +111,9 @@ func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T
 		all = append([]string{"Sent for " + c.subject + ": " + c.says + " waits for a machine to take it , since"}, all...)
 		now := r.Follow(r.sends(c.path, c.button, c.values))
 		r.lines(c.button, now, all...)
+		if line := aLine.FindString(now.Body); strings.Contains(strings.ToLower(line), "confirm") || strings.Contains(line, `name="answer"`) {
+			t.Errorf("%s: the line asks for more: %s", c.button, line)
+		}
 		page := r.Click(now, c.says)
 		if page.URL.Path != home+"acts/"+w.last().ID || !strings.Contains(page.Body, "Take back") {
 			t.Errorf("%s: the line leads to %s:\n%s", c.button, page.URL, words(page.Body))
@@ -165,7 +169,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		t.Errorf("the row that nobody answered is %q", closed)
 	}
 	others := rowsOf(w.get(opens(atNow, "s-sto_6"), "Person", "bo").Body.String())["s-sto_6"]
-	if !strings.Contains(others, "ann asked") || strings.Contains(others, `name="what"`) || strings.Contains(others, "waits for a machine") {
+	if !strings.Contains(others, "ann asked") || strings.Contains(others, `name="what"`) || !strings.Contains(words(others), "answered by ann, waits for a machine: answer action") {
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
@@ -217,7 +221,7 @@ func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.
 
 	refused := sends(".reply button")
 	refreshes(func() { w.refuse(refused, "the shop is closed") })
-	line("after the refusal", refused, "was refused: the shop is closed")
+	line("after the refusal", refused, "was refused and does not count: the shop is closed")
 
 	d.open(listed + "/sto_2")
 	d.Run("[...document.querySelectorAll('form.filters')].find(f => f.elements.to?.value === 'limbo').id = 'moves'", nil)
@@ -355,7 +359,19 @@ func offersBack(body string, a cloud.Act) bool {
 
 func TestAnAnswerCanBeTakenBackWhereverItIsShownAsSent(t *testing.T) {
 	t.Parallel()
+	for name, prime := range map[string]bool{"with a prime": true, "with no prime": false} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			takenBackWhereverItIsShown(t, prime)
+		})
+	}
+}
+
+func takenBackWhereverItIsShown(t *testing.T, prime bool) {
 	w := newWorld(t)
+	if prime {
+		w.source.beat(working(4, "nuc"))
+	}
 	action := w.asks("sto_1", choosing)
 	r := w.reader()
 	reply := r.answers("sto_1", "1")
@@ -371,7 +387,7 @@ func TestAnAnswerCanBeTakenBackWhereverItIsShownAsSent(t *testing.T) {
 				t.Errorf("%s %s offers it to eve, whom the factory does not name", when, path)
 			}
 		}
-		if path := opens(needs, "s-sto_1"); when == "before a machine took it," && !offersBack(r.Open(r.base+path).Body, reply) {
+		if path := opens(needs, "s-sto_1"); !prime && when == "before a machine took it," && !offersBack(r.Open(r.base+path).Body, reply) {
 			t.Errorf("the opened row of the action has no button")
 		}
 	}

@@ -201,10 +201,13 @@ func (k *kept) sort(due []engine.Action) {
 			}
 			f.entries = append(f.entries, placed{it: k.state.Items[e.ID], lines: lines, held: held[e.ID], kind: v.Kind, view: v.Label, holds: back[e.ID]})
 		}
+		k.views = append(k.views, f)
+	}
+	k.shift()
+	for _, f := range k.views {
 		for _, e := range f.entries {
 			k.placed[e.key()] = e
 		}
-		k.views = append(k.views, f)
 	}
 	k.open = 0
 	categories, tags, carried := map[string]int{}, map[string]int{}, map[string]int{}
@@ -225,6 +228,57 @@ func (k *kept) sort(due []engine.Action) {
 	}
 	k.groups = []labels{k.labels("Categories", ofCategory, categories, func(string) bool { return false }), k.labels("Tags", ofTag, tags, func(tag string) bool { return carried[tag] < 2 })}
 	k.epics = k.counted()
+}
+
+func (k *kept) shift() {
+	if len(k.answered)+len(k.again) == 0 {
+		return
+	}
+	var opened, answered []placed
+	for i := range k.views {
+		f := &k.views[i]
+		f.entries = slices.DeleteFunc(f.entries, func(e placed) bool {
+			if e.it == nil || e.it.Ended {
+				return false
+			}
+			if call := k.again[e.it.ID]; call != nil {
+				it := *e.it
+				it.Call, e.it = call, &it
+				opened = append(opened, e)
+				return true
+			}
+			_, all := k.replying(e.it)
+			if all = all && f.kind == engine.InActions; all {
+				answered = append(answered, e)
+			}
+			return all
+		})
+	}
+	move := func(f *folder, all []placed, place func(e placed) int) {
+		if len(all) == 0 {
+			return
+		}
+		for _, e := range all {
+			e.kind, e.view = f.kind, f.Label
+			f.entries = append(f.entries, e)
+		}
+		slices.SortStableFunc(f.entries, func(a, b placed) int { return place(a) - place(b) })
+	}
+	order := map[string]int{}
+	for i, id := range k.state.Order {
+		order[id] = i
+	}
+	needs := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == engine.InActions })
+	move(&k.views[needs], opened, func(e placed) int {
+		switch {
+		case e.it == nil:
+			return 2 * len(order)
+		case e.it.Call != nil && e.it.Call.Mark != "":
+			return order[e.it.ID]
+		}
+		return len(order) + order[e.it.ID]
+	})
+	move(&k.views[len(k.views)-1], answered, func(e placed) int { return -e.holds })
 }
 
 func (k *kept) tags(it *engine.Item) []string {
@@ -468,7 +522,9 @@ func (p page) entries(t table, prefix string, all []placed) table {
 		if r.Open {
 			p.unfold(&r, e, t)
 			if _, waits := p.pending(e); waits {
-				r.Do = nil
+				if _, active := p.Content.(current); active {
+					r.Do = nil
+				}
 				if r.Action != nil {
 					r.Action.Form, r.Action.Buttons = nil, nil
 				}
@@ -546,8 +602,10 @@ func (p page) asks(e placed) []cell {
 			title.Says, _ = shorten("recommended: "+o.Title, why)
 		}
 	}
-	title.Says = p.awaits(e, title.Says)
-	if s, ok := p.pending(e); call.Unmarked() && !(ok && p.mine(s.Act)) {
+	says, waits := p.awaits(e)
+	if waits {
+		title.Says = says
+	} else if call.Unmarked() {
 		title.Waits = "waits for the orchestrator"
 	}
 	kind := badge("", call.Kind)
@@ -562,7 +620,9 @@ func (p page) closed(e placed) []cell {
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
 	title := cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}
 	title.Says, _ = shorten(opening(p.reason(e)), why)
-	title.Says = p.awaits(e, title.Says)
+	if says, waits := p.awaits(e); waits {
+		title.Says = says
+	}
 	if it := e.it; it != nil {
 		c := p.label(ofStep, it.Step)
 		if c.Form == "" {
@@ -612,7 +672,8 @@ func (p page) unfold(r *row, e placed, t table) {
 	it := e.it
 	if it != nil {
 		r.Steps = p.kept.progress(it)
-		if next := p.next(it); next.Text != "" {
+		_, waits := p.replying(e)
+		if next := p.next(it); next.Text != "" && !waits {
 			add(next)
 		}
 		add(field{Label: "Repository", Text: cmp.Or(it.Repository, none)})

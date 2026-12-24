@@ -104,6 +104,10 @@ func (h *Pages) tile(ctx context.Context, f Factory) tile {
 		return t
 	}
 	k.meet(hosts)
+	if _, _, err := h.hear(ctx, k); err != nil {
+		t.Fault = true
+		return t
+	}
 	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts()
 	t.ends, t.Word = k.ended(time.Now())
 	return t

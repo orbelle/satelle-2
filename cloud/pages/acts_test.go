@@ -238,6 +238,8 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	if len(w.source.acts) != 1 || w.source.acts[0].Answer != "yes" || fmt.Sprint(w.source.acts[0].For) != yes.fields.Get("for") {
 		t.Errorf("AC4: one form that is sent three times is %+v", w.source.acts)
 	}
+	w.same("AC4: a question whose answer waits", w.offers(story, "ann"), "Reason Move to binned", "Reason Hold")
+	w.refuse(w.source.acts[0], "the shop is closed")
 	if again := w.form(story, "Yes No"); again.action == yes.action {
 		t.Error("AC4: a later page asks for the same act")
 	}

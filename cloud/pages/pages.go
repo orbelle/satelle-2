@@ -246,7 +246,29 @@ func (h *Pages) listed(ctx context.Context, f Factory) listed {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	err := k.refresh(ctx, h.source, h.grow(k))
+	if err == nil && len(k.asks) != 0 {
+		err = h.meets(ctx, k)
+	}
 	return listed{f, Address(f.ID), k.status.Needs(), err != nil}
+}
+
+func (h *Pages) hear(ctx context.Context, k *kept, about ...string) (acts []cloud.Act, changed bool, err error) {
+	if names := slices.Concat(k.asks, about); len(names) != 0 {
+		if acts, err = h.source.Acts(ctx, k.id, names...); err != nil {
+			return nil, false, err
+		}
+	}
+	return acts, k.heed(acts), nil
+}
+
+func (h *Pages) meets(ctx context.Context, k *kept) error {
+	hosts, err := h.source.Hosts(ctx, k.id)
+	if err != nil {
+		return err
+	}
+	k.meet(hosts)
+	_, _, err = h.hear(ctx, k)
+	return err
 }
 
 func (h *Pages) find(ctx context.Context, name, right string) (Factory, error) {
@@ -330,7 +352,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		return nil, "", err
 	}
 	if tag := k.sent[key]; tag != "" && template == "stories" && holds(r, tag) {
-		return nil, tag, nil
+		if _, changed, err := h.hear(r.Context(), k); err != nil || !changed {
+			return nil, tag, err
+		}
 	}
 	var title string
 	var content any
@@ -340,15 +364,21 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		if title, content, found = build(k, r); !found {
 			return nil, "", ErrNotFound
 		}
-		if on, ok := content.(interface{ about() []string }); ok && len(on.about()) != 0 {
-			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
-				return nil, "", err
+		var about []string
+		if on, ok := content.(interface{ about() []string }); ok {
+			about = on.about()
+		}
+		var changed bool
+		if acts, changed, err = h.hear(r.Context(), k, about...); err != nil {
+			return nil, "", err
+		}
+		if on, ok := content.(asked); ok {
+			if _, found := actOf(acts, on.id); !found {
+				return nil, "", ErrNotFound
 			}
-			if on, ok := content.(asked); ok {
-				if _, found := actOf(acts, on.id); !found {
-					return nil, "", ErrNotFound
-				}
-			}
+		}
+		if changed {
+			title, content, _ = build(k, r)
 		}
 		head := k.head
 		if template != "story" && template != "act" || !later(acts, head) {
@@ -367,7 +397,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
-	if template == "act" && p.waits() {
+	if template == "act" && p.Asked().State == stateWaits {
 		p.Layout.Again = again
 	}
 	ids := sentBy(r)

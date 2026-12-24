@@ -102,6 +102,8 @@ type GivenAnswer struct {
 	undone  bool
 }
 
+func (g GivenAnswer) Asked() *OpenCall { return g.call }
+
 type takenBack struct {
 	ID     uint64
 	Reply  uint64
