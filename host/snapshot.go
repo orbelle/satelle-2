@@ -180,11 +180,11 @@ func (f *Factory) keepState() error {
 	if err := f.Book.Follow(); err != nil {
 		return err
 	}
-	anew := f.Book.Anew()
 	kept, err := f.Book.Keep()
 	if err != nil {
 		return err
 	}
+	anew := f.Book.Anew()
 	aside, err := f.asidesAt(kept.Sequence)
 	if err != nil || !f.store.holds(kept.Sequence, kept.Hash) {
 		return err
@@ -202,7 +202,8 @@ func (f *Factory) keepState() error {
 		return err
 	}
 	path := f.runtime(stateFile)
-	if err := r.write(path, anew, kept, aside); err == nil {
+	failed := r.write(path, anew, kept, aside)
+	if failed == nil {
 		return nil
 	}
 	if s, err := openShelf(path); err == nil {
@@ -216,6 +217,9 @@ func (f *Factory) keepState() error {
 		if err := os.Remove(path + end); err != nil && !errors.Is(err, os.ErrNotExist) {
 			return err
 		}
+	}
+	if !anew {
+		return failed
 	}
 	r.found = stateHead{}
 	return r.write(path, true, kept, aside)

@@ -149,19 +149,49 @@ func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testin
 	if now, err := w.keptAt(); err != nil || now != first {
 		t.Errorf("it is written again after two events: %+v, %v", now, err)
 	}
+	last := w.manyEventsCome()
+	w.readsLikeTheLedger("mine")
+	if now, err := w.keptAt(); err != nil || now.sequence != last {
+		t.Errorf("it is kept at %+v, %v, and the ledger has %d events", now, err, last)
+	}
+	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() || f.Book.Later() != 0 {
+		t.Error("what was written again is not used")
+	}
+}
+
+func (w *trial) manyEventsCome() uint64 {
+	w.t.Helper()
 	events, err := w.store.Read(0)
-	must(t, err)
+	must(w.t, err)
 	n := len(events)
 	for range stateAfter {
 		events = ledger.Append(events, ledger.Event{At: events[0].At, Actor: "satelle", ActorKind: ledger.KindSatelle, Operation: "host.checked", Evidence: "{}"})
 	}
-	must(t, w.store.Append(events[n:]))
+	must(w.t, w.store.Append(events[n:]))
+	return uint64(len(events))
+}
+
+func TestAnEndedStoryIsStillThereAfterTheKeptStateCouldNotBeWrittenAgain(t *testing.T) {
+	t.Parallel()
+	w := newKept(t)
 	w.readsLikeTheLedger("mine")
-	if now, err := w.keptAt(); err != nil || now.sequence != uint64(len(events)) {
-		t.Errorf("it is kept at %+v, %v, and the ledger has %d events", now, err, len(events))
+	s, err := openStore(w.runtime(stateFile), "rw")
+	must(t, err)
+	_, err = s.db.Exec("CREATE TRIGGER damaged BEFORE INSERT ON head BEGIN SELECT RAISE(ABORT, 'damaged'); END")
+	must(t, errors.Join(err, s.Close()))
+	last := w.manyEventsCome()
+	f, err := Read(w.Root, "mine")
+	must(t, err)
+	if f.Book.Anew() {
+		t.Fatal("the kept state is not used, so this shows nothing")
 	}
-	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() || f.Book.Later() != 0 {
-		t.Error("what was written again is not used")
+	must(t, f.Close())
+	w.readsLikeTheLedger("mine")
+	if now, err := w.keptAt(); err != nil || now.sequence != last {
+		t.Errorf("it is kept at %+v, %v, and the ledger has %d events", now, err, last)
+	}
+	if f := w.readsLikeTheLedger("mine"); f.Book.Anew() {
+		t.Error("the whole ledger is read each time after it")
 	}
 }
 
