@@ -304,7 +304,7 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 	coloured("once the operator answered theirs", 1, false)
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
 	coloured("once both are answered", 2, false)
-	who("once both are answered", "decide — Which ink answered by ann, waits for a machine: ", false)
+	who("once both are answered", "decide next Which ink answered by ann, waits for a machine: ", false)
 }
 
 func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T) {

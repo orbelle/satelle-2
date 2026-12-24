@@ -25,6 +25,9 @@ const (
 
 	finds = "finds"
 
+	quietStep = "at-step"
+	byFault   = "stopped by a fault"
+
 	kindStory = "story"
 	kindTask  = "task"
 )
@@ -36,14 +39,14 @@ type facet struct {
 }
 
 var (
-	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(*chip) {}}
+	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(c *chip) { c.Class = quietStep }}
 	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
 	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
 	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
 	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
 	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
-	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(*chip) {}}
+	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(c *chip) { c.Class = quietStep }}
 	ofQueue      = facet{label: "Queue"}
 	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
@@ -124,6 +127,13 @@ func (p page) linked(it *engine.Item, f facet, value string) chip {
 	return c
 }
 
+func (p page) stopped(it *engine.Item, c chip) chip {
+	if engine.Faulted(p.applied, p.state, it.ID) {
+		c.Class, c.Text, c.Whole = c.Class+" "+toneBad, "! "+c.Text, byFault
+	}
+	return c
+}
+
 func (p page) Labelled(it *engine.Item, tags []string) (all []chip) {
 	add := func(f facet, values ...string) {
 		for _, value := range values {
@@ -178,10 +188,7 @@ type stand struct {
 }
 
 func (p page) Stand(it *engine.Item) *stand {
-	s, w := &stand{Step: p.label(it, ofStep, it.Step)}, p.kept.where(it)
-	if busy(it) {
-		s.Step.Class = "busy"
-	}
+	s, w := &stand{Step: p.stopped(it, p.label(it, ofStep, it.Step))}, p.kept.where(it)
 	if w.of != 0 {
 		s.Place = fmt.Sprintf("%d of %d", w.at, w.of)
 	}
@@ -463,7 +470,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if !it.Ended || it.Run.Nothing() || failed[id] {
 			continue
 		}
-		e := placed{it: it, view: ended.Label}
+		e := placed{it: it}
 		if !l.covers(k, e) {
 			continue
 		}
@@ -542,9 +549,28 @@ func (p page) Found(g found) table {
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", ID: e.it.ID}, {Class: "stage", Text: e.it.Step, Label: ofStep.name()}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
+		t.Rows = append(t.Rows, row{Cells: []cell{{Class: "id", ID: e.it.ID}, p.shortly(e.it), {Class: "who", Names: worded(p.awaited(e)), Label: "who"}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
 	}
 	return t
+}
+
+func (p page) shortly(it *engine.Item) cell {
+	c := cell{Class: "stage", Text: it.Step, Label: ofStep.name()}
+	if s := p.stopped(it, ofStep.chip(it.Step)); s.Whole != "" {
+		c.Text, c.Badge = "", &s
+	}
+	return c
+}
+
+func worded(who [][]chip) (all [][]chip) {
+	for _, name := range who {
+		words := chip{Look: "name", Class: name[0].Class, Text: name[0].Text}
+		for _, part := range name[1:] {
+			words.Class, words.Text = "", words.Text+"@"+part.Text
+		}
+		all = append(all, []chip{words})
+	}
+	return all
 }
 
 func (k *kept) queues() []line {
@@ -562,19 +588,6 @@ func (k *kept) queues() []line {
 		out = append(out, held[name])
 	}
 	return out
-}
-
-func (k *kept) stands(it *engine.Item) string {
-	flow := k.workflow(it)
-	switch {
-	case it.Ended:
-		return "st-terminal"
-	case flow.Steps[it.Step].Park, it.Paused != nil:
-		return "st-park"
-	case it.Step == flow.Start:
-		return "st-start"
-	}
-	return "st-active"
 }
 
 func busy(it *engine.Item) bool {

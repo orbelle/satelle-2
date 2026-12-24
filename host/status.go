@@ -511,8 +511,8 @@ func (s *Status) needs(ids []string, items map[string]engine.Item) {
 			}
 			e.Runs, e.Since = nil, items[e.ID].Since
 			to := engine.InActions
-			if items[e.ID].Trial != nil {
-				to = engine.InStopped
+			if e.Stands = engine.Operator; items[e.ID].Trial != nil {
+				to, e.Stands = engine.InStopped, engine.Orchestrator
 			}
 			moved[to] = append(moved[to], e)
 			return v.Kind != engine.InRunning

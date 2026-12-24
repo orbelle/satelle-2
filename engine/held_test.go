@@ -386,3 +386,72 @@ func TestAMoveIsForTheOrchestratorWhereTheWorkflowLetsItMove(t *testing.T) {
 		t.Error("a task of a schedule at a step for a person does not wait for the operator")
 	}
 }
+
+func TestOnlyWorkThatFailedIsStoppedByAFault(t *testing.T) {
+	t.Parallel()
+	y := viewsYard(t, func(set *Set) {
+		flow := set.Workflows["line"]
+		flow.Steps["press"] = Step{Command: "build", Fail: "aside"}
+		flow.Steps["strict"] = Step{Command: "build", Hold: &Hold{Rounds: 1, To: "shelf"}, Fail: "strict"}
+		flow.Steps["again"] = Step{Command: "build", Fail: "loose"}
+		for _, to := range []string{"press", "strict", "again"} {
+			flow.Routes = append(flow.Routes, Route{From: []string{"yard"}, To: to})
+		}
+		set.Workflows["line"] = flow
+	})
+	check := func(when, id string, want bool) {
+		t.Helper()
+		applied, state := y.fold()
+		if got := Faulted(applied, state, id); got != want {
+			t.Errorf("%s: %s is stopped by a fault: %t\n%s", when, id, got, y.history(id))
+		}
+	}
+	brings := func(id, step string) {
+		t.Helper()
+		y.create(id, Created{})
+		y.must(y.book.Revise(id, Revision{ID: "made"}, satelle))
+		y.must(y.book.Move(id, "yard", "", "in", owner))
+		if step != "yard" {
+			y.must(y.book.Move(id, step, "", "on", owner))
+		}
+	}
+	ends := func(id string, verdict Verdict) {
+		t.Helper()
+		work := y.due(KindCommand, id)[0]
+		y.must(y.book.Do(work, satelle, "host 1"))
+		check("while it runs", id, false)
+		y.must(y.book.Finish(work.Answer(verdict, "no"), satelle))
+		y.must(y.book.Do(slices.Concat(y.due(KindMove, id), y.due(KindStay, id))[0], satelle, ""))
+	}
+	for _, c := range []struct {
+		when, id, step string
+		verdict        Verdict
+		at             string
+		want           bool
+	}{
+		{"a failure that leads to a parked step", "sto_press", "press", Failed, "aside", true},
+		{"a failure that stays", "sto_loose", "loose", Failed, "loose", true},
+		{"a check that cannot judge", "sto_cannot", "loose", Cannot, "aside", true},
+		{"the last round of a hold", "sto_strict", "strict", Failed, "shelf", true},
+		{"a failure that goes back to work", "sto_again", "again", Failed, "loose", false},
+	} {
+		brings(c.id, c.step)
+		check("before it began", c.id, false)
+		ends(c.id, c.verdict)
+		y.at(c.id, c.at)
+		check(c.when, c.id, c.want)
+	}
+	y.asks("sto_loose", toDo())
+	check("with an open action", "sto_loose", false)
+	y.must(y.book.Pause("sto_press", "", time.Time{}, "later", orchestrator))
+	check("on hold", "sto_press", false)
+	brings("sto_hand", "aside")
+	check("moved to a parked step by hand", "sto_hand", false)
+
+	full := newYard(t, 0)
+	full.raise("sto_full")
+	full.at("sto_full", "door")
+	if applied, state := full.fold(); full.asked == nil || Faulted(applied, state, "sto_full") {
+		t.Errorf("a full backlog is a fault, or was not asked: %v", full.asked)
+	}
+}

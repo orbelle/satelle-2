@@ -244,7 +244,7 @@ func TestAPassedGateLeavesTheProgressWhenItsResultDoesAC2(t *testing.T) {
 	w.checked("once described", "sto_1", "2 of 3 passed")
 }
 
-func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
+func TestARowSaysWhatRunsOrWhatItWaitsFor(t *testing.T) {
 	w := filled(t)
 	w.create("sto_6", engine.Created{Title: "Epilogue", Tags: []string{"after:sto_5"}})
 	w.apply(func(set *engine.Set) { set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}} })
@@ -258,15 +258,12 @@ func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
 		"sto_4": "carried by tsk_1",
 		"sto_7": "waits for sto_5, which is at idea",
 	} {
-		if moves := strings.Contains(w.unfolded("", id), `class="chip busy" name="step" value="inking"`); moves != (id == "sto_2") {
-			t.Errorf("AC2: %s moves: %t", id, moves)
-		}
 		if got := says(w.rowOf(body, id)); got != want {
 			t.Errorf("AC2: the row of %s says %q, and not %q", id, got, want)
 		}
 	}
 	w = filled(t)
-	if row := w.row("", "sto_4"); strings.Contains(w.unfolded("", "sto_4"), "busy") || says(row) != "waits in queue monday" {
+	if row := w.row("", "sto_4"); says(row) != "waits in queue monday" {
 		t.Errorf("AC2: a story in a queue shows %s", words(row))
 	}
 }
@@ -361,13 +358,30 @@ func TestAStoryIsReachedWithoutScriptAC4(t *testing.T) {
 	}
 }
 
-func TestTheStatusIsABadgeOfItsStateAC5(t *testing.T) {
+func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
+	t.Parallel()
 	w := filled(t)
+	w.must(w.book.Pause("sto_5", "", time.Time{}, "no paper", keeper))
+	w.create("sto_early", engine.Created{Title: "Early"})
+	w.start("sto_early")
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
+	w.apply(func(set *engine.Set) {
+		essay := set.Workflows["essay"]
+		essay.Start, essay.Waits = "porch", "idea"
+		essay.Steps["porch"] = engine.Step{Pass: "idea"}
+		set.Workflows["essay"] = essay
+	})
+	w.create("sto_late", engine.Created{Title: "Late"})
+	w.must(w.book.Do(w.next("sto_late"), machine, ""))
+	w.book.View(func(_ engine.Applied, state engine.State) {
+		if early, late := state.Items["sto_early"], state.Items["sto_late"]; early.Step != late.Step || early.Version == late.Version {
+			t.Fatalf("%s is at %s of %s, and %s at %s of %s", early.ID, early.Step, early.Version, late.ID, late.Step, late.Version)
+		}
+	})
 	body := w.page(listed + "?ended=1")
-	for id, want := range map[string][2]string{"sto_5": {"st-start", "idea"}, "sto_2": {"st-active", "inking"}, "sto_3": {"st-park", "limbo"}, "sto_1": {"st-terminal", "binned"}} {
-		if row, badge := w.rowOf(body, id), `<button class="badge `+want[0]+`" name="step" value="`+want[1]+`" form="finds">`+want[1]+`</button>`; !strings.Contains(row, badge) {
-			t.Errorf("AC5: %s lacks %s: %s", id, badge, row)
+	for id, step := range map[string]string{"sto_early": "idea", "sto_late": "idea", "sto_2": "inking", "sto_5": "idea", "sto_1": "binned"} {
+		if row, badge := w.rowOf(body, id), `<button class="badge at-step" name="step" value="`+step+`" form="finds">`+step+`</button>`; !strings.Contains(row, badge) {
+			t.Errorf("%s lacks %s: %s", id, badge, row)
 		}
 	}
 }

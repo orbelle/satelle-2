@@ -5,7 +5,7 @@ an agent does not work: reviewer@nuc is failing
 ␛]8;;https://satelle.example/f/trial/needs␛\Actions ␛]8;;␛\␛[33m␛]8;;https://satelle.example/f/trial/needs␛\3␛]8;;␛\␛[39m
   ␛]8;;https://satelle.example/f/trial/stories/sto_asks␛\sto_asks␛]8;;␛\   agree        ␛[33moperator␛[39m                  Is the starter factory…  35m
   ␛]8;;https://satelle.example/f/trial/queues/release␛\release␛]8;;␛\                 ␛[33moperator␛[39m                  queue release holds 2 …
-  ␛]8;;https://satelle.example/f/trial/stories/sto_stops␛\sto_stops␛]8;;␛\  blocked      orchestrator              A story stays apart un…   1h
+  ␛]8;;https://satelle.example/f/trial/stories/sto_stops␛\sto_stops␛]8;;␛\  ␛[31m! blocked␛[39m    orchestrator              A story stays apart un…   1h
 ␛]8;;https://satelle.example/f/trial/running␛\Running ␛]8;;␛\␛]8;;https://satelle.example/f/trial/running␛\3␛]8;;␛\
   ␛]8;;https://satelle.example/f/trial/stories/sto_gates␛\sto_gates␛]8;;␛\  validate     unit@home, reviewer@home  A full backlog makes t…  32s
   ␛]8;;https://satelle.example/f/trial/stories/tsk_1␛\tsk_1␛]8;;␛\      integration  integration@nuc                                     9m

@@ -737,7 +737,7 @@ func TestNoNameOfAWorkflowIsInTheCode(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			if file == "call.go" && text == ReplyDone {
+			if file == "call.go" && text == ReplyDone || file == "views.go" && text == StandsBacklog {
 				return true
 			}
 			for _, w := range append(word.FindAllString(text, -1), text) {

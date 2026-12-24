@@ -86,7 +86,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	if !plain {
 		t.Error("AC3: the title is not plain text in the colour of the text")
 	}
-	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .mark", "#s-sto_6 .quiet", "#s-sto_6 .turn"} {
+	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .quiet", "#s-sto_6 .turn"} {
 		c.Click(target)
 		c.Wait(open)
 		c.Click(target)
@@ -128,7 +128,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *')) {
+	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .where *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -157,14 +157,10 @@ func TestTheListIsReadableAC5(t *testing.T) {
 			c.Look(width, 1000, scheme, "reduce")
 			at := fmt.Sprintf("AC5: at %d pixels, %s,", width, scheme)
 			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
-			var sideways, still bool
+			var sideways bool
 			c.Run("document.documentElement.scrollWidth > innerWidth", &sideways)
 			if sideways {
 				t.Errorf("%s the page scrolls sideways", at)
-			}
-			c.Run("getComputedStyle(document.querySelector('.busy')).animationName === 'none'", &still)
-			if !still {
-				t.Errorf("%s the list moves for one who asks for less motion", at)
 			}
 			var bad []string
 			if c.Run(unreadable, &bad); len(bad) != 0 {
@@ -176,16 +172,10 @@ func TestTheListIsReadableAC5(t *testing.T) {
 				t.Errorf("%s the screenshot is wrong: %v %v", at, info, err)
 			}
 			shots = append(shots, path)
-			c.Look(width, 1000, scheme, "no-preference")
-			moves := ""
-			c.Run("(s => s.animationName + ' ' + s.animationDuration)(getComputedStyle(document.querySelector('.busy')))", &moves)
-			if moves != "working 1.4s" {
-				t.Errorf("%s the step that is worked on moves as %q", at, moves)
-			}
 		}
 	}
 	c.Run("document.querySelector('#main').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "badge st-active": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "badge at-step": true}
 	for range 80 {
 		c.Press("Tab")
 		var at struct {
@@ -258,7 +248,7 @@ const measured = `(() => {
 })()`
 
 type palette struct {
-	ink, muted, ours, line, chip, hover, expand, accent, warn string
+	ink, muted, ours, line, chip, hover, expand, accent, fault string
 }
 
 func mixed(colour, share, with string) string {
@@ -274,8 +264,8 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	c.Run("location.origin", &base)
 	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
 	palettes := map[string]palette{
-		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", warn: "#9a6b00"},
-		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", warn: "#e0a622"},
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", fault: "#b42318"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", fault: "#f47067"},
 	}
 	for scheme, p := range palettes {
 		if p.ours != p.muted {
@@ -305,11 +295,9 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
 			chip(".rows .chip.kv-category", "#b9863f"),
 			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
-			chip(`.where .chip[name="step"]`, "#6a9fb5"),
-			badge("st-start", "#6366f1"),
-			badge("st-active", p.warn),
-			badge("st-park", "#e74c3c"),
-			badge("st-terminal", p.ours),
+			chip(".where .chip.at-step", p.ours),
+			badge("at-step:not(.tone-held)", p.ours),
+			badge("at-step.tone-held", p.fault),
 			{".rows .detail > td", map[string]string{"padding": "0", "background-color": p.expand}},
 			{".rows .open-story", map[string]string{"font-size": "12.5px", "font-weight": "600", "color": p.accent}},
 			{".search input", map[string]string{"font-size": "13.5px"}},
@@ -317,7 +305,6 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		filters := []look{
-			chip(".where .busy", p.accent),
 			{".picked", map[string]string{"margin-top": "8px", "margin-bottom": "12px", "gap": "6px"}},
 			picked(".picked .standard", "dashed", "transparent", p.ours),
 			picked(".picked .kv-category", "solid", p.chip, p.ink),
@@ -1296,12 +1283,12 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for path, want := range map[string]map[string]string{
-		home:              {"s-sto_1": "action: who:", "s-sto_2": "step:", "issue-fails-scribe": "issue: machine:"},
+		home:              {"s-sto_1": "action: who:", "s-sto_2": "step: who:", "issue-fails-scribe": "issue: machine:"},
 		home + "machines": {"machine-4": "role:"},
 		home + "agents":   {"agent-scribe": "state: machine:"},
 		home + "status":   {"machine-4": "role:", "machine-5": "state: role:", "agent-scribe": "state: machine:"},
 		membersAt:         {"member-bo": "role:", "invitation-7": "state: role:"},
-		asked:             {"s-ask_1": "status:"},
+		asked:             {"s-ask_1": "status: who:"},
 	} {
 		for _, width := range []int{400, 1440} {
 			w.chosen(c, base, path, "light", width)

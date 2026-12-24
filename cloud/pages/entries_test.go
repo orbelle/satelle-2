@@ -97,7 +97,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
 	})()`
-	const entry, trouble = "mark id stage who says category updated", "mark stage who says updated clears"
+	const entry, trouble = "id stage who says category updated", "stage who says updated clears"
 	calm := w.source.hosts
 	troubled := calm[0]
 	scribe := troubled.Agents[0]
@@ -107,10 +107,10 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 	issues := []string{"issue-lacks-4", "issue-limit-" + scribe.Name, "issue-room"}
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
-			home:              {entry, "mark stage updated|says"},
-			filter("running"): {entry, "mark stage updated|says"},
-			filter("stopped"): {entry, "mark stage updated|says"},
-			listed:            {entry, "mark stage updated|says"},
+			home:              {entry, "stage who updated|says"},
+			filter("running"): {entry, "stage who updated|says"},
+			filter("stopped"): {entry, "stage who updated|says"},
+			listed:            {entry, "stage who updated|says"},
 			home + "machines": {"says alias whose version role places updated", "says alias updated|whose version role places"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
@@ -142,7 +142,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				lines := lines
 				if strings.HasPrefix(r.ID, "issue-") {
 					if seen, lines = append(seen, r.ID), trouble; width < 820 {
-						if lines = "mark stage who updated|says"; r.ID != "issue-lacks-4" {
+						if lines = "stage who updated|says"; r.ID != "issue-lacks-4" {
 							lines += " clears"
 						}
 					}
@@ -151,9 +151,6 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 					if lines = "says state until on  "; width < 820 {
 						lines = "says state|until on  "
 					}
-				}
-				if width < 820 && (r.ID == "s-sto_26a729d0" || r.ID == "s-sto_5ba3c6f0") {
-					lines = "mark stage who updated|says"
 				}
 				if got := strings.Join(r.Lines, "|"); got != lines {
 					t.Errorf("at %d pixels %s of %s has the lines %q, and not %q", width, r.ID, path, got, lines)
@@ -184,47 +181,60 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 	}
 }
 
-func TestTheDotHasTheColourOfItsView(t *testing.T) {
+func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 	w := layout(t)
 	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 6, 6, "")
 	w.create("sto_ends", engine.Created{Title: "Ends"})
 	w.work("sto_ends")
 	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
+	w.raise("sto_fault")
+	w.toInking("sto_fault")
+	w.finish(w.start("sto_fault"), engine.Failed, "the ink ran dry", machine)
+	w.start("sto_fault")
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	want := map[string]string{"sto_runs": "running", "sto_stopped": "parked", "sto_hold": "waiting", "sto_before": "waiting", "sto_asks": "parked", "sto_start": "parked", "sto_queue": "parked",
-		"sto_waits": "parked", "sto_ends": "parked"}
-	for _, scheme := range []string{"light", "dark"} {
-		seen := map[string]int{}
-		for _, path := range []string{home, filter("running"), filter("stopped"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting"), listed + "?ended=1"} {
-			w.chosen(c, base, path, scheme, 1440)
-			var got map[string]string
-			c.Run(`(() => { const probe = document.createElement('i'), all = {}; document.body.append(probe);
-				for (const row of document.querySelectorAll('tr.row[id^=s-]')) {
-					const dot = getComputedStyle(row.querySelector('.dot'));
-					all[row.id.slice(2)] = ['running', 'held', 'waiting', 'parked'].filter(state => { probe.style.color = 'var(--state-' + state + ')'; return getComputedStyle(probe).color === dot.backgroundColor; }).join(' ') + (parseFloat(dot.width) > 5 ? '' : ' is not there');
-				}
-				return all; })()`, &got)
-			for _, id := range []string{"sto_stopped", "sto_queue", "sto_waits"} {
-				if _, there := got[id]; !there || id != "sto_stopped" && path != home {
-					continue
-				}
-				var plain bool
-				c.Run(`(() => { const badge = document.querySelector('#s-`+id+` .stage .badge'), probe = badge.cloneNode(true); probe.className = 'badge'; badge.after(probe);
-					const look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor + s.borderColor; }, same = look(badge) === look(probe); probe.remove(); return same; })()`, &plain)
-				if !plain {
-					t.Errorf("%s: the step of %s on %s has the colour of a state", scheme, id, path)
-				}
-			}
-			for id, tone := range got {
-				if seen[id]++; tone != want[id] {
-					t.Errorf("%s: the dot of %s on %s has the colour %q, and not %q", scheme, id, path, tone, want[id])
-				}
-			}
+	type label struct{ ID, Colour, Text, Title string }
+	const looked = `(() => {
+		const main = document.querySelector('main'), look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor; };
+		const all = [];
+		for (const e of document.querySelectorAll('tr.row[id^=s-] .stage .badge.at-step, .where .at-step')) {
+			const kind = e.classList.contains('badge') ? 'badge' : 'chip', as = value => { const probe = document.createElement('span'); probe.className = kind; probe.style.setProperty(kind === 'badge' ? '--badge-c' : '--kv', value); e.after(probe); const found = look(probe); probe.remove(); return found; };
+			const own = look(e), row = e.closest('tr.row') || e.closest('tr.detail')?.previousElementSibling;
+			all.push({ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Colour: own === as('var(--muted)') ? 'quiet' : own === as('var(--state-held)') ? 'red' : own, Text: e.textContent, Title: e.title});
 		}
-		for id := range want {
-			if seen[id] == 0 {
-				t.Errorf("%s: %s is on no page", scheme, id)
+		return all; })()`
+	fault := "sto_fault"
+	for _, scheme := range []string{"light", "dark"} {
+		for path, holds := range map[string][]string{
+			home:                        {fault, "sto_stopped", "sto_runs", "sto_waits"},
+			home + "needs":              {fault, "sto_stopped"},
+			listed + "?ended=1":         {fault, "sto_before", "sto_start", "sto_runs", "sto_stopped", "sto_hold", "sto_queue", "sto_waits", "sto_ends"},
+			listed + "?step=limbo":      {fault},
+			listed + "?step=inking":     {"sto_runs", "sto_waits"},
+			opens(listed, "s-"+fault):   {fault, "sto_start"},
+			opens(listed, "s-sto_runs"): {fault, "sto_runs"},
+			listed + "/" + fault:        {fault},
+			listed + "/sto_stopped":     {"sto_stopped"},
+		} {
+			c.Look(1440, 900, scheme, "reduce")
+			c.Open(base + path)
+			c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete' && document.querySelector('.at-step')", path))
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+			var got []label
+			c.Run(looked, &got)
+			for _, id := range holds {
+				if !slices.ContainsFunc(got, func(l label) bool { return l.ID == id }) {
+					t.Errorf("%s: %s shows no step of %s", scheme, path, id)
+				}
+			}
+			for _, l := range got {
+				colour, title := "quiet", ""
+				if strings.HasSuffix(l.Text, "limbo") {
+					colour, title = "red", "stopped by a fault"
+				}
+				if l.Colour != colour || l.Title != title || strings.Contains(l.Text, "! ") != (colour == "red") {
+					t.Errorf("%s: on %s the step %q of %s is %s and says %q, and not %s and %q", scheme, path, l.Text, l.ID, l.Colour, l.Title, colour, title)
+				}
 			}
 		}
 		w.chosen(c, base, home+"machines", scheme, 1440)
@@ -235,6 +245,113 @@ func TestTheDotHasTheColourOfItsView(t *testing.T) {
 			t.Errorf("%s: the lights of a machine have more than one colour", scheme)
 		}
 	}
+}
+
+func whoIn(row string) string {
+	return strings.ReplaceAll(words(between(row, `<td class="who" data-label="who">`, "</td>")), " @ ", "@")
+}
+
+func TestWhoSaysInEveryListHowAnItemStands(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.create("sto_ends", engine.Created{Title: "Ends"})
+	w.work("sto_ends")
+	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
+	w.raise("sto_told")
+	_, err := w.book.Tell("sto_told", "Hold it", keeper)
+	w.must(err)
+	want := map[string]string{"sto_before": "backlog", "sto_start": "backlog", "sto_runs": "scribe@desk", "sto_asks": "operator", "sto_stopped": "orchestrator", "sto_hold": "on hold",
+		"sto_queue": "next", "sto_waits": "next", "sto_ends": "binned", "sto_told": "orchestrator"}
+	seen := map[string]int{}
+	for _, path := range []string{home, home + "needs", listed + "?ended=1", filter("running"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting")} {
+		for key, row := range rowsOf(w.page(path)) {
+			id, item := strings.CutPrefix(key, "s-")
+			if !item {
+				continue
+			}
+			if seen[id]++; whoIn(row) != want[id] {
+				t.Errorf("on %s Who of %s says %q, and not %q", path, id, whoIn(row), want[id])
+			}
+			if amber := strings.Contains(row, `class="name tone-waiting"`); amber != (want[id] == "operator") {
+				t.Errorf("on %s Who of %s is in amber: %t", path, id, amber)
+			}
+		}
+	}
+	for id := range want {
+		if seen[id] < 1 {
+			t.Errorf("%s is in no list", id)
+		}
+	}
+
+	w = pressed(t)
+	for id, who := range map[string]string{"sto_queued": "next", "sto_runs": "next", "sto_later": "backlog"} {
+		if row := w.line(epics+"?open=epic-web", "in-web:"+id); whoIn(row) != who {
+			t.Errorf("in its epic Who of %s says %q, and not %q", id, whoIn(row), who)
+		}
+	}
+	w = wished(t)
+	w.must(w.book.Pause("ask_4", "", time.Time{}, "later", keeper))
+	body := w.page(asked + "?ended=1")
+	for id, who := range map[string]string{"ask_1": "next", "ask_2": "spurned", "ask_4": "on hold"} {
+		if got := whoIn(w.rowOf(body, id)); got != who {
+			t.Errorf("in the inbox Who of %s says %q, and not %q", id, got, who)
+		}
+	}
+}
+
+func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
+	t.Parallel()
+	check := func(w *world, paths ...string) {
+		t.Helper()
+		for _, path := range paths {
+			body := w.page(path)
+			rows, tables := rowsOf(body), regexp.MustCompile(`(?s)<thead>.*?</thead>`).FindAllString(body, -1)
+			if len(rows) == 0 {
+				t.Errorf("%s has no row", path)
+			}
+			for key, row := range rows {
+				if strings.Contains(row, `class="dot`) {
+					t.Errorf("on %s the row %s has a dot: %s", path, key, row)
+				}
+			}
+			for _, head := range tables {
+				if strings.Contains(head, "<tr><td>") {
+					t.Errorf("%s begins with a column without a heading: %s", path, head)
+				}
+			}
+		}
+	}
+	w := layout(t)
+	w.create("sto_ends", engine.Created{Title: "Ends"})
+	w.work("sto_ends")
+	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
+	check(w, home, listed+"?ended=1", filter("running"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting"))
+	nuc := w.source.hosts[0]
+	scribe := nuc.Agents[0]
+	scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour)
+	nuc.Agents = []cloud.Agent{scribe}
+	nuc.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"lacks":{"tool quill":"it is not installed"}`)
+	w.source.hosts = []cloud.Host{nuc}
+	if heads := headsOf(w.page(home)); len(heads) < 4 || !strings.HasPrefix(heads[0], "Issues") {
+		t.Errorf("Active has the parts %q, and no Issues", heads)
+	}
+	check(w, home)
+	for _, path := range []string{home + "status", "/f/"} {
+		if !strings.Contains(w.page(path), `class="dot tone-`) {
+			t.Errorf("%s has lost its dot", path)
+		}
+	}
+	check(pressed(t), epics+"?open=epic-web")
+	check(wished(t), asked)
+
+	w = newWorld(t)
+	w.source.beat(working(4, "nuc"))
+	w.asks("sto_1", choosing)
+	w.post(w.reply("sto_1", "Choose"), "option", "3")
+	if body := w.page(home + "needs"); !strings.Contains(words(body), "answered") {
+		t.Errorf("Actions has no answered row: %s", words(body))
+	}
+	check(w, home+"needs")
 }
 
 func TestAClosedRowSaysWhyItWaitsOrWhatRuns(t *testing.T) {
@@ -289,9 +406,6 @@ func (w *world) stepped(when, id, want string) {
 		w.t.Fatalf("%s the row of %s does not say where it stands", when, id)
 	}
 	got := strings.ReplaceAll(words(m[1]), " :", ":")
-	if strings.Contains(m[1], "chip busy") {
-		got += " busy"
-	}
 	if got != want {
 		w.t.Errorf("%s the row of %s says %q, and not %q", when, id, got, want)
 	}
@@ -313,11 +427,11 @@ func TestAnOpenedEntryNamesItsStepItsPlaceAndTheNextOne(t *testing.T) {
 	w.toInking("sto_1")
 	w.stepped("one step on", "sto_1", "step:inking 2 of 4 next:shelf")
 	work := w.start("sto_1")
-	w.stepped("at work", "sto_1", "step:inking 2 of 4 next:shelf busy")
+	w.stepped("at work", "sto_1", "step:inking 2 of 4 next:shelf")
 	w.finish(work, engine.Passed, "", machine)
 	w.finish(w.start("sto_1"), engine.Failed, "it does not scan", machine)
 	w.start("sto_1")
-	w.stepped("set aside", "sto_1", "step:limbo")
+	w.stepped("set aside", "sto_1", "step:! limbo")
 	w.must(w.book.Move("sto_1", "inking", "", "there is ink", patron))
 	w.must(w.book.Move("sto_1", "idea", "", "from the start", patron))
 	w.stepped("sent back", "sto_1", "step:idea 1 of 4 next:inking")

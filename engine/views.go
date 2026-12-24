@@ -19,6 +19,12 @@ const (
 	InNext    = "next"
 )
 
+const (
+	StandsBacklog = "backlog"
+	StandsOnHold  = "on hold"
+	StandsNext    = "next"
+)
+
 type View struct {
 	Kind    string
 	Name    string `json:",omitempty"`
@@ -28,15 +34,17 @@ type View struct {
 }
 
 type Entry struct {
-	ID    string    `json:",omitempty"`
-	Title string    `json:",omitempty"`
-	Step  string    `json:",omitempty"`
-	Queue string    `json:",omitempty"`
-	What  string    `json:",omitempty"`
-	Asks  string    `json:",omitempty"`
-	Runs  []Working `json:",omitempty"`
-	Since time.Time `json:",omitzero"`
-	Call  *OpenCall `json:"-"`
+	ID     string    `json:",omitempty"`
+	Title  string    `json:",omitempty"`
+	Step   string    `json:",omitempty"`
+	Queue  string    `json:",omitempty"`
+	What   string    `json:",omitempty"`
+	Asks   string    `json:",omitempty"`
+	Stands string    `json:",omitempty"`
+	Runs   []Working `json:",omitempty"`
+	Since  time.Time `json:",omitzero"`
+	Call   *OpenCall `json:"-"`
+	Fault  bool      `json:"-"`
 
 	Origin  Origin   `json:",omitzero"`
 	From    []string `json:",omitempty"`
@@ -58,15 +66,14 @@ type Working struct {
 }
 
 type viewing struct {
-	applied Applied
-	state   State
-	held    map[string]bool
-	asides  map[string]Aside
-	queued  map[string]string
+	decider
+	held   map[string]bool
+	asides map[string]Aside
+	queued map[string]string
 }
 
 func Views(applied Applied, state State, due []Action, now time.Time, gone []string) []View {
-	v := viewing{applied, state, map[string]bool{}, map[string]Aside{}, map[string]string{}}
+	v := viewing{deciding(applied, state, now), map[string]bool{}, map[string]Aside{}, map[string]string{}}
 	for _, h := range Holding(applied, state, now) {
 		v.held[h.ID] = h.Asks
 	}
@@ -75,9 +82,9 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		if a.Item == "" {
 			if a.Kind == KindOffer {
 				kind := listed(a.Person)
-				e := Entry{Queue: a.Queue, What: a.Reason, Asks: Operator}
+				e := Entry{Queue: a.Queue, What: a.Reason, Asks: Operator, Stands: Operator}
 				if kind == InStopped {
-					e.Asks = Orchestrator
+					e.Asks, e.Stands = Orchestrator, Orchestrator
 				}
 				offers[kind] = append(offers[kind], e)
 			}
@@ -204,7 +211,7 @@ func (v viewing) place(it *Item) (kind, name string) {
 	}
 	queue = cmp.Or(queue, v.queued[it.ID])
 	aside, set := v.asides[it.ID]
-	_, _, stuck := deciding(v.applied, v.state, time.Time{}).view(it).stuck()
+	_, _, stuck := v.view(it).stuck()
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
 	case it.Process:
@@ -236,7 +243,7 @@ func worked(open Attempt) bool { return open.Worker != "" }
 func person(open Attempt) bool { return open.Kind == KindPerson }
 
 func (v viewing) entry(it *Item, kind string) Entry {
-	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered}
+	e := Entry{ID: it.ID, Title: it.Title, Step: it.Step, Since: it.Entered, Fault: v.view(it).faulted()}
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
 	}
@@ -269,6 +276,7 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	if !began.IsZero() {
 		e.Since = began
 	}
+	e.Stands = v.view(it).whose(kind, e.Asks)
 	return e
 }
 
@@ -289,6 +297,26 @@ func (v viewing) asks(it *Item) string {
 		return Operator
 	}
 	return Orchestrator
+}
+
+func (v view) whose(kind, asks string) string {
+	switch {
+	case kind == InRunning:
+		return ""
+	case asks != "":
+		return asks
+	case v.it.Paused != nil:
+		return StandsOnHold
+	case v.it.Process:
+		return Operator
+	case MayCome(kind) && v.comes():
+		return StandsNext
+	case kind == InBefore, kind == InStart:
+		return StandsBacklog
+	case v.step.Park:
+		return StandsOnHold
+	}
+	return StandsNext
 }
 
 func (v viewing) empty(used map[string][]string) []View {

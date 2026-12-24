@@ -86,6 +86,22 @@ func (v view) mover() string {
 	return Operator
 }
 
+func Faulted(applied Applied, state State, id string) bool {
+	it := state.Items[id]
+	return it != nil && deciding(applied, state, time.Time{}).view(it).faulted()
+}
+
+func (v view) faulted() bool {
+	it := v.it
+	switch {
+	case it.Run.Failed():
+		return true
+	case it.Ended, it.Paused != nil, it.Call != nil, it.Request != nil, len(it.Open) != 0:
+		return false
+	}
+	return it.Stay != "" || v.step.Park && slices.Contains([]string{CauseFail, CauseStuck, CauseHold}, it.Last.Cause)
+}
+
 func Awaits(applied Applied, state State, now time.Time, id string) string {
 	it := state.Items[id]
 	if it == nil {

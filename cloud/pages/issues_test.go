@@ -36,7 +36,7 @@ func (w *world) issue(when, key, tone, want string) {
 	if got := words(row); got != want {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
-	if !strings.Contains(row, `<span class="dot tone-`+tone+`"`) || !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
+	if !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
 		w.t.Errorf("%s: %s has not the colour %s: %s", when, key, tone, row)
 	}
 }
@@ -439,7 +439,7 @@ func TestWhatCostsNothingNowStandsLastInTheOneListOfIssues(t *testing.T) {
 		w.equal(when+", the groups", headsOf(body), issues, "Actions 0", "Running 0", "Next 0")
 		w.equal(when+", the rows", issuesOf(body), rows...)
 		w.equal(when+", the tile", countsOf(w.tiles()["Scriptorium"])[1:2], issues)
-		if tone, _ := markOf(rowsOf(body)[rows[len(rows)-1]]); !strings.HasPrefix(tone, last) {
+		if _, tone := markOf(rowsOf(body)[rows[len(rows)-1]]); !strings.HasPrefix(tone, last) {
 			t.Errorf("%s: the last row has the mark %q, and not %s", when, tone, last)
 		}
 	}
@@ -457,8 +457,8 @@ func TestWhatCostsNothingNowStandsLastInTheOneListOfIssues(t *testing.T) {
 		second.Does = does
 		w.source.hosts = []cloud.Host{first, second}
 		check("while the fallback works only at a machine that does "+does, "Issues 2", "tone-parked", "issue-limit-scribe", "issue-fails-spare")
-		if dot, _ := markOf(w.line(home, "issue-limit-scribe")); !strings.HasPrefix(dot, tone) {
-			t.Errorf("while the fallback works only at a machine that does %s, the limit has the mark %q, and not %s", does, dot, tone)
+		if _, badge := markOf(w.line(home, "issue-limit-scribe")); !strings.HasPrefix(badge, tone) {
+			t.Errorf("while the fallback works only at a machine that does %s, the limit has the mark %q, and not %s", does, badge, tone)
 		}
 	}
 }
