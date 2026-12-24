@@ -1,0 +1,361 @@
+package engine
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"reflect"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/internal/whole"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type inMemory struct {
+	sequence uint64
+	hash     string
+	rest     []byte
+	items    map[string]KeptItem
+	sets     map[string][]byte
+}
+
+func (s *inMemory) puts(k *Kept) {
+	s.sequence, s.hash, s.rest = k.Sequence, k.Hash, k.Rest
+	for _, it := range k.Items {
+		s.items[it.ID] = it
+	}
+	for version, set := range k.Sets {
+		s.sets[version] = set
+	}
+}
+
+func (s *inMemory) Head() (uint64, string) { return s.sequence, s.hash }
+
+func (s *inMemory) Rest() ([]byte, error) { return s.rest, nil }
+
+func (s *inMemory) Rows() ([]ShelfRow, error) {
+	rows := make([]ShelfRow, len(s.items))
+	for id, it := range s.items {
+		data := it.Whole
+		if it.Small {
+			data = it.Row
+		}
+		rows[it.Place] = ShelfRow{id, it.Small, data}
+	}
+	return rows, nil
+}
+
+func (s *inMemory) Row(id string) ([]byte, bool, error) {
+	it, ok := s.items[id]
+	return it.Row, ok, nil
+}
+
+func (s *inMemory) Item(id string) ([]byte, error) {
+	if it, ok := s.items[id]; ok {
+		return it.Whole, nil
+	}
+	return nil, errors.New("no item " + id)
+}
+
+func (s *inMemory) Set(version string) ([]byte, error) {
+	if set, ok := s.sets[version]; ok {
+		return set, nil
+	}
+	return nil, errors.New("no set " + version)
+}
+
+func seenIn(applied Applied, state State, due []Action, now time.Time) map[string]any {
+	unsaid := slices.DeleteFunc(state.Strays(), func(s Stray) bool { return s.Said })
+	rows := map[string]any{}
+	for _, id := range state.Order {
+		it := state.Items[id]
+		rows[id] = []any{it.ID, it.Title, it.Workflow, it.Step, it.Ended, it.Category, it.Tags, it.Repository, it.Branch, it.Queue, it.Carries, it.Trial, it.From,
+			state.Linked(it.Stories), it.New(), it.Process, Became(state, it), it.Source(func(kind, host string) string { return kind + host }), applied.set(it.Version).Source,
+			it.Run, it.Finished(), len(it.Open), it.Call}
+		if story := UnderTrial(applied, state, id); story != nil {
+			rows["under "+id] = story.ID
+		}
+	}
+	seen := map[string]any{"order": state.Order, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
+		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
+		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now), "remotes": applied.RemoteStandings(state), "open remotes": state.OpenRemotes(),
+		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current],
+		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules}
+	if set := applied.Sets[applied.Current]; set != nil {
+		for name := range set.Schedules {
+			if state.Schedules[name] == nil {
+				return seen
+			}
+		}
+		seen["schedules"] = Schedules(applied, state, now, []string{"host 1"}, []string{"host 2"})
+		seen["failures"] = Failures(applied, state, nil)
+	}
+	return seen
+}
+
+func goesOnFrom(t *testing.T, events []ledger.Event, now time.Time, cuts ...int) {
+	t.Helper()
+	at := func() time.Time { return now }
+	all, err := Open(&memory{events: events}, "host", at)
+	if err != nil {
+		return
+	}
+	due, err := all.Due()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := seenIn(all.f.applied, all.f.state, due, now)
+	same := func(what string, got, want any) {
+		t.Helper()
+		if !reflect.DeepEqual(got, want) {
+			a, _ := json.Marshal(got)
+			b, _ := json.Marshal(want)
+			t.Errorf("%s is\n%.3000s\nand by the whole ledger\n%.3000s", what, a, b)
+		}
+	}
+	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+	for i, cut := range append(cuts, len(events)) {
+		from := Shelf(shelf)
+		first := &memory{events: events[:cut]}
+		var b *Book
+		if i == 0 {
+			b, err = Open(first, "host", at)
+		} else {
+			b, err = Restore(first, from, "host", at)
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		k, err := b.Keep()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if i != 0 && b.Anew() {
+			t.Fatalf("what was kept before event %d was given up", cut)
+		}
+		shelf.puts(k)
+		b, err = Restore(&memory{events: events}, shelf, "host", at)
+		if err != nil {
+			t.Fatal(err)
+		}
+		where := fmt.Sprintf(" of a state kept at event %d of %d", cut, len(events))
+		applied, err := b.Applied()
+		wanted, _ := all.Applied()
+		if err != nil {
+			t.Fatal(err)
+		}
+		same("what is applied"+where, applied, wanted)
+		for _, id := range all.f.state.Order {
+			got, _, err := b.Born(id)
+			want, _, _ := all.Born(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got.Stories, want.Stories = takenUp(events, id, got.Stories), takenUp(events, id, want.Stories)
+			same("how "+id+" began"+where, got, want)
+		}
+		due, err := b.Due()
+		if err != nil {
+			t.Fatal(err)
+		}
+		if b.Anew() {
+			t.Fatalf("what was kept at event %d was given up", cut)
+		}
+		for what, got := range seenIn(b.f.applied, b.f.state, due, now) {
+			same(what+where, got, want[what])
+		}
+		for _, id := range all.f.state.Order {
+			got, _, err := b.Item(id)
+			if err != nil {
+				t.Fatal(err)
+			}
+			same(id+where, got, *all.f.state.Items[id])
+			same("the criteria of "+id+where, b.f.applied.Criteria(got), all.f.applied.Criteria(*all.f.state.Items[id]))
+		}
+		if b.Anew() {
+			t.Fatalf("the items kept at event %d were given up", cut)
+		}
+		if t.Failed() {
+			return
+		}
+	}
+}
+
+func takenUp(events []ledger.Event, id string, stories []string) (by []string) {
+	for _, e := range events {
+		if takes := TakenBy(e); takes != nil && slices.Contains(takes.Requests, id) && slices.Contains(stories, e.Subject) {
+			by = append(by, e.Subject)
+		}
+	}
+	return by
+}
+
+func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *testing.T) {
+	t.Parallel()
+	set := governed(t, "one", func(s *Set) {
+		s.Remotes = far().Remotes
+		s.Schedules = map[string]Schedule{"tidy": {Workflow: "upkeep", Every: Duration(time.Hour), On: OnFactory, Repository: "child"}}
+		s.Workflows["upkeep"] = Workflow{Name: "upkeep", Start: "clean", Steps: map[string]Step{"clean": {Command: "vet", Pass: "over"}, "over": {End: true}}}
+		s.Workflows["batch"] = Workflow{Name: "batch", Start: "land", Steps: map[string]Step{"land": {Command: "vet", Pass: "sent"}, "sent": {End: true, Carried: "pass"}}}
+		s.Queues = map[string]Queue{"boat": {Workflow: "batch", Min: 1, Start: "auto"}}
+		letter := s.Workflows["letter"]
+		letter.Steps["yard"] = Step{Command: "vet", Pass: "quay", Queue: ""}
+		letter.Steps["quay"] = Step{Queue: "boat", Pass: "sent"}
+		letter.Routes = append(letter.Routes, Route{From: []string{"sent"}, To: "yard"}, Route{From: []string{"*"}, To: "lost"})
+		letter.Steps["lost"] = Step{End: true}
+		s.Workflows["letter"] = letter
+	})
+	if _, err := Check(set); err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t, nil)
+	w.appliedFirst(set)
+	ann, cy := w.person("ann"), w.person("cy")
+	does := func(id string, r Report) {
+		t.Helper()
+		a := w.starting(id, "")
+		w.must(w.book.Do(a, satelle, "host 1"))
+		w.pass(time.Minute)
+		w.must(w.book.Finish(w.item(id).Open[""].Answer(r.Verdict, r.Reason), satelle))
+	}
+	moves := func(id, op string) {
+		t.Helper()
+		due, err := w.book.Due()
+		w.must(err)
+		i := slices.IndexFunc(due, func(a Action) bool { return a.Item == id && a.Kind == KindMove })
+		if i < 0 {
+			t.Fatalf("%s has no move that is due %s: %+v", id, op, due)
+		}
+		w.must(w.book.Do(due[i], satelle, ""))
+	}
+	w.asksProcess("ask_1", "a shorter line", "cy")
+	w.asksProcess("ask_2", "a longer line", "cy")
+	w.must(w.book.Take([]string{"ask_1"}, "pro_1", Created{Reason: "agreed"}, ann))
+	w.must(w.book.Decline("ask_2", "it is long enough", ann))
+	w.proposes("let_1", Created{Title: "a letter", Text: "AC1: it is sent", Repository: "child", Tags: []string{"red"}}, ann)
+	w.proposes("let_2", Created{Title: "another", Repository: "child"}, ann)
+	_, err := w.book.Tell("let_1", "is it seen", cy)
+	w.must(err)
+	wish, err := w.book.Tell("let_2", "hurry", cy)
+	w.must(err)
+	w.must(w.book.StartRemote("rem_1", "far", "work waits", satelle))
+	w.must(w.book.JoinRemote("rem_1", "host 7", satelle))
+	for _, id := range []string{"let_1", "let_2"} {
+		w.must(w.book.Move(id, "yard", "", "", ann))
+		w.must(w.book.Revise(id, Revision{ID: "r1 " + id, Base: "b", Paths: []string{"a"}}, ann))
+		does(id, Report{Verdict: Passed})
+		moves(id, "to the quay")
+		w.pass(time.Minute)
+	}
+	w.must(w.book.Pause("pro_1", "let_1", time.Time{}, "it waits", ann))
+	due, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(due, func(a Action) bool { return a.Kind == KindTask })
+	if i < 0 {
+		t.Fatalf("no task is due: %+v", due)
+	}
+	task := due[i]
+	task.Item = "tsk_1"
+	w.must(w.book.Do(task, satelle, ""))
+	w.must(w.book.Revise("tsk_1", Revision{ID: "r2"}, satelle))
+	does("tsk_1", Report{Verdict: Passed})
+	moves("tsk_1", "to its end")
+	for _, id := range []string{"let_1", "let_2"} {
+		moves(id, "to its end")
+	}
+	w.must(w.book.Note(OpMessageReceived, "let_1", wordsOfMessage{From: "eve", To: "us", Way: "mail", Text: "thanks"}, satelle))
+	ids, err := w.book.StartSchedule("tidy", "", []string{"host 1"}, w.newID, ann)
+	w.must(err)
+	w.must(w.book.Revise(ids[0], Revision{ID: "r3"}, satelle))
+	does(ids[0], Report{Verdict: Passed})
+	moves(ids[0], "to its end")
+	w.must(w.book.HoldSchedule("tidy", "a rest", ann))
+	w.must(w.book.EndRemote("rem_1", Ending{Reason: "idle"}, satelle))
+	w.must(w.book.RemoteEnded("rem_1", satelle))
+	w.must(w.book.StartRemote("rem_2", "far", "more waits", satelle))
+	past := func(commit string) Past {
+		return Past{Repository: "home", Branch: "main", Commit: commit, Author: "eve", At: w.now(), Subject: "x"}
+	}
+	w.must(w.book.Strayed([]Past{past("one"), past("two")}, satelle))
+	w.must(w.book.SawPast(w.book.f.state.strays[0].Event, ann))
+	_, err = w.book.Tag([]string{"let_2"}, []string{"blue"}, nil, ann)
+	w.must(err)
+	w.must(w.book.Move("let_1", "yard", "", "once more", ann))
+	w.must(w.book.Note(OpWishAnswered, "let_2", wordsOfWish{Message: wish, Text: "it is there"}, ann))
+	tried := governed(t, "two")
+	w.must(w.book.Try("try_1", toProcess("tried"), tried, ann))
+	w.must(w.book.Move("try_1", "burnt", "", "enough", ann))
+	w.must(w.book.Unpause("pro_1", "go on", ann))
+	next := governed(t, "three")
+	w.must(w.book.Note(OpApplied, next.Version(), appliedEvent{Version: next.Version(), Set: next}, satelle))
+	w.pass(time.Hour)
+	events, err := w.store.Read(0)
+	w.must(err)
+	for cut := range events {
+		goesOnFrom(t, events, w.now(), cut)
+		if t.Failed() {
+			return
+		}
+	}
+	each := make([]int, len(events))
+	for i := range each {
+		each[i] = i
+	}
+	goesOnFrom(t, events, w.now(), each...)
+}
+
+func TestAnItemThatWasNotKeptWholeIsReadFromTheLedger(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, far())
+	w.must(w.book.Create("sto_1", Created{Title: "one", Revision: Revision{ID: "r"}}, owner))
+	w.must(w.book.Do(w.starting("sto_1", ""), satelle, "host 1"))
+	w.must(w.book.Finish(w.item("sto_1").Open[""].Answer(Passed, "good"), satelle))
+	due, err := w.book.Due()
+	w.must(err)
+	w.must(w.book.Do(due[0], satelle, ""))
+	if !w.item("sto_1").Ended {
+		t.Fatal(w.history("sto_1"))
+	}
+	k, err := w.book.Keep()
+	w.must(err)
+	broken := func(change func(*inMemory)) *Book {
+		s := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+		s.puts(k)
+		change(s)
+		b, err := Restore(w.store, s, "host", w.now)
+		w.must(err)
+		return b
+	}
+	want := w.item("sto_1")
+	for what, change := range map[string]func(*inMemory){
+		"an item": func(s *inMemory) {
+			it := s.items["sto_1"]
+			it.Whole = it.Whole[:len(it.Whole)/2]
+			s.items["sto_1"] = it
+		},
+		"a row": func(s *inMemory) {
+			it := s.items["sto_1"]
+			it.Row = nil
+			s.items["sto_1"] = it
+		},
+		"the sets": func(s *inMemory) { clear(s.sets) },
+		"the rest": func(s *inMemory) { s.rest, _ = whole.Write("no rest") },
+	} {
+		b := broken(change)
+		if born, found, err := b.Born("sto_1"); err != nil || !found || born.Raised != want.Raised {
+			t.Errorf("without %s the story began as %+v, %v, %v", what, born, found, err)
+		}
+		if a, err := b.Applied(); err != nil || a.Current == "" || a.Sets[a.Current] == nil {
+			t.Errorf("without %s nothing is applied: %v", what, err)
+		}
+		it, _, err := b.Item("sto_1")
+		if err != nil || !reflect.DeepEqual(it, want) {
+			t.Errorf("without %s the story is %+v, %v", what, it, err)
+		}
+		if !b.Anew() {
+			t.Errorf("without %s the book does not say that it was made anew", what)
+		}
+	}
+}

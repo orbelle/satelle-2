@@ -141,12 +141,10 @@ func (f *Factory) AboutProcess() ([]engine.Item, error) {
 	open := []engine.Item{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		for _, it := range engine.AboutProcess(state) {
-			if all || reads(it.ID) == nil {
-				open = append(open, *it)
-			}
+			open = append(open, *it)
 		}
 	})
-	return open, nil
+	return slices.DeleteFunc(open, func(it engine.Item) bool { return !all && reads(it.ID) != nil }), nil
 }
 
 func (f *Factory) Became(id string) (became string) {

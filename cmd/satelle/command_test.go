@@ -120,7 +120,7 @@ func TestTheProgramCarriesNoWorkflowSkillOrExample(t *testing.T) {
 		t.Fatal(err)
 	}
 	const root = "github.com/orbelle/satelle/v2/"
-	want := []string{root + "cloud []", root + "cloud/client []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "ledger []", root + "staff []"}
+	want := []string{root + "cloud []", root + "cloud/client []", root + "cmd/satelle []", root + "engine []", root + "host []", root + "internal/whole []", root + "ledger []", root + "staff []"}
 	got := strings.Split(strings.TrimSpace(string(out)), "\n")
 	if slices.Sort(got); !slices.Equal(got, want) {
 		t.Errorf("the program is built from %v, and what it embeds is in the brackets", got)
@@ -152,7 +152,7 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 func (w *world) snapshot() string {
 	w.t.Helper()
 	files := w.git(w.stage, "hash-object", w.path("runtime/ledger.db"))
-	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
+	out, err := exec.Command("sh", "-c", `cd "$1" && find factory child -type f ! -name 'ledger.db-*' ! -name 'state.db*' ! -name state.lock -exec cksum {} + | sort -k3`, "sh", filepath.Dir(w.stage)).Output()
 	w.must(err)
 	return files + string(out)
 }

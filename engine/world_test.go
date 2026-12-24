@@ -83,6 +83,11 @@ func newWorld(t *testing.T, set *Set) *world {
 	t.Helper()
 	w := &world{t: t, dir: t.TempDir(), clock: time.Date(2026, 12, 22, 9, 0, 0, 0, time.UTC), store: &memory{},
 		reports: map[string][]Report{}, hold: map[string]chan struct{}{}, family: "first"}
+	t.Cleanup(func() {
+		if events, _ := w.store.Read(0); !t.Failed() {
+			goesOnFrom(t, events, w.now(), len(events)/4, len(events)/2)
+		}
+	})
 	for _, d := range []string{"items", "ran", "exits", "state"} {
 		if err := os.Mkdir(filepath.Join(w.dir, d), 0o755); err != nil {
 			t.Fatal(err)

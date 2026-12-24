@@ -116,6 +116,12 @@ func (a Applied) Principles(of Action) (texts []string) {
 	return texts
 }
 
+func (a *Applied) puts(v appliedEvent) {
+	a.Current = v.Version
+	a.add(v.Version, v.Set, v.Head)
+	a.Brought[v.Version] = v.Brought
+}
+
 func (a Applied) add(version string, set *Set, head Commit) {
 	if set != nil {
 		set.Commit = head
@@ -246,12 +252,18 @@ type Item struct {
 	Above      *Above
 	Unpushed   map[string]bool
 
+	Saved  Saved
 	Place  string
 	bound  bool
 	worked time.Duration
 	crowd  time.Duration
 
 	revisions []Revision
+}
+
+type Saved struct {
+	Host   string
+	Worker string
 }
 
 type Fresh struct {
@@ -517,6 +529,10 @@ type folder struct {
 	called  map[string]*Item
 	at      time.Time
 	hands   map[string]*RemoteRun
+	shelf   Shelf
+	small   map[string]bool
+	shades  map[string]bool
+	fault   error
 }
 
 func newFolder() *folder {
@@ -530,21 +546,38 @@ func (s State) ends(seq uint64, open Attempt) {
 	}
 }
 
+func follows(head, e ledger.Event) error {
+	if e.Sequence != head.Sequence+1 || e.Prev != head.Hash || !ledger.ValidKind(e.ActorKind) || e.Hash != ledger.HashOf(e) {
+		return fmt.Errorf("event %d does not follow event %d: the chain is broken", e.Sequence, head.Sequence)
+	}
+	return nil
+}
+
 func (f *folder) follow(e ledger.Event) error {
-	if e.Sequence != f.head.Sequence+1 || e.Prev != f.head.Hash || !ledger.ValidKind(e.ActorKind) || e.Hash != ledger.HashOf(e) {
-		return fmt.Errorf("event %d does not follow event %d: the chain is broken", e.Sequence, f.head.Sequence)
+	if err := follows(f.head, e); err != nil {
+		return err
 	}
 	if strings.HasPrefix(e.Operation, "engine.") {
 		before := f.holders(e.Subject)
+		was, worker := "", ""
+		if it := f.item(e.Subject); it != nil {
+			was, worker = it.Revision.ID, it.Open[""].Worker
+		}
 		err := f.fold(e)
 		f.worked(e, before)
-		if it := f.state.Items[e.Subject]; it != nil && it.Call != nil {
+		if it := f.item(e.Subject); it != nil && it.Call != nil {
 			f.called[it.ID] = it
 		} else {
 			delete(f.called, e.Subject)
 		}
 		f.opens(f.at)
-		if it := f.state.Items[e.Subject]; err == nil && it != nil {
+		if it := f.item(e.Subject); err == nil && it != nil {
+			if it.Revision.ID != was {
+				it.Saved = Saved{Host: e.Host}
+				if EndsWork(e) || e.Operation == OpLimited {
+					it.Saved.Worker = worker
+				}
+			}
 			if _, ok := f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]; !ok {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			} else {
@@ -620,7 +653,7 @@ func (f *folder) follow(e ledger.Event) error {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
 	}
 	f.head = e
-	return nil
+	return f.fault
 }
 
 func with[T any](e ledger.Event, do func(T)) error {
@@ -643,9 +676,7 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v appliedEvent) {
 			f.stands(v.Set, at)
 			f.offInFile(v.Set, e.Actor, at)
-			f.applied.Current = v.Version
-			f.applied.add(v.Version, v.Set, v.Head)
-			f.applied.Brought[v.Version] = v.Brought
+			f.applied.puts(v)
 		})
 	case OpCreated:
 		return with(e, func(v Created) { f.created(e, at, v) })
@@ -655,10 +686,10 @@ func (f *folder) fold(e ledger.Event) error {
 			commit := f.applied.set(v.Version).Source
 			story := f.state.under(commit)
 			f.created(e, at, v.Created)
-			f.state.Items[e.Subject].Trial = &Trial{Commit: commit, Story: story, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
+			f.item(e.Subject).Trial = &Trial{Commit: commit, Story: story, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
 		})
 	}
-	it := f.state.Items[e.Subject]
+	it := f.item(e.Subject)
 	if it == nil {
 		return fmt.Errorf("there is no item %s", e.Subject)
 	}
@@ -811,7 +842,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.PassedOver = 0
 			}
 			for _, id := range v.Passes {
-				if other := f.state.Items[id]; other != nil {
+				if other := f.item(id); other != nil {
 					other.PassedOver++
 				}
 			}
@@ -918,7 +949,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
 	f.state.Order = append(f.state.Order, it.ID)
-	if from := f.state.Items[v.From]; from != nil {
+	if from := f.item(v.From); from != nil {
 		it.joins(from)
 		if e.ActorKind == ledger.KindSatelle {
 			f.closeDrafts(from)
@@ -934,7 +965,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		f.state.Moved[Spot{Queue: v.Queue}] = at
 	}
 	for _, c := range v.Carries {
-		if story := f.state.Items[c.Item]; story != nil {
+		if story := f.item(c.Item); story != nil {
 			story.carriedBy(it, at)
 			homes = include(homes, story.Repository)
 			homeless = homeless || story.Repository == ""
@@ -957,7 +988,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 
 func (f *folder) takes(it *Item, e ledger.Event, at time.Time, v Takes) {
 	for _, id := range v.Requests {
-		if request := f.state.Items[id]; request != nil {
+		if request := f.item(id); request != nil {
 			it.joins(request)
 			f.moved(request, at, Action{Step: request.Step, To: f.applied.set(request.Version).Requests.Taken, Onto: request.Version, Cause: CauseRequest,
 				By: e.Actor, Reason: strings.TrimSuffix(it.ID+" takes it up: "+v.Reason, ": "), seq: e.Sequence})
@@ -1242,7 +1273,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		f.release(it, b.Item, Failed, b.Reason, at)
 	}
 	for _, a := range v.Along {
-		if story := f.state.Items[a.Item]; story != nil && a.Refused == "" {
+		if story := f.item(a.Item); story != nil && a.Refused == "" {
 			it.Carries = append(slices.Clone(it.Carries), story.carried())
 			story.carriedBy(it, at)
 			f.state.Moved[Spot{Queue: f.step(story).Queue}] = at
@@ -1250,7 +1281,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	}
 	if v.Stories != nil {
 		for _, id := range v.Stories.Open {
-			if story := f.state.Items[id]; story != nil {
+			if story := f.item(id); story != nil {
 				story.joins(it)
 			}
 		}
@@ -1301,7 +1332,7 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 
 func (f *folder) release(task *Item, id string, v Verdict, reason string, at time.Time) {
 	i := slices.IndexFunc(task.Carries, func(c Carried) bool { return c.Item == id })
-	story := f.state.Items[id]
+	story := f.item(id)
 	if i < 0 || story == nil {
 		return
 	}
@@ -1319,7 +1350,7 @@ func (f *folder) letGo(task *Item, v Verdict, reason string, at time.Time) {
 }
 
 func (f *folder) leave(it *Item, at time.Time) {
-	if task := f.state.Items[it.Task]; task != nil {
+	if task := f.item(it.Task); task != nil {
 		f.release(task, it.ID, "", "", at)
 	}
 }

@@ -41,13 +41,13 @@ func (f *Factory) target(id string) (string, error) {
 	if name, ok := f.targets.Load(id); ok {
 		return name.(string), nil
 	}
-	events, err := f.store.Read(0)
+	events, err := f.store.about(id)
 	if err != nil {
 		return "", err
 	}
 	var targets []string
 	for _, e := range events {
-		if e.Subject != id || e.Operation != engine.OpCreated && e.Operation != engine.OpTried {
+		if e.Operation != engine.OpCreated && e.Operation != engine.OpTried {
 			continue
 		}
 		var c engine.Created
