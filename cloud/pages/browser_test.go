@@ -128,7 +128,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *')) {
+	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -736,7 +736,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 					Beside: counts.length === 1 && counts[0].innerText === '3 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 8 {
+			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 9 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)

@@ -216,7 +216,7 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		"stories?ended=1&open=sto_1": {"", ""},
 		"stories/sto_1":              {"", ""},
 		"acts/" + idOf(1):            {"", ""},
-		"inbox":                      {"inbox", ""},
+		"inbox":                      {"inbox", "inbox"},
 		"process":                    {"process", ""},
 		"epics":                      {"epics", ""},
 		"members":                    {"members", ""},

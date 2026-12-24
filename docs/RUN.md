@@ -538,7 +538,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   number of issues is not among them
 - Actions, with two numbers, as in 0 / 1: how many actions are open, and how many answers can still be
   taken back. The first is amber as on Active, the second is never coloured and is left out when it is 0
-- Inbox, with the number of new requests, in a factory that has one. See "The inbox"
+- Inbox, with the number of new requests, or without a number in a factory that has no
+  inbox yet. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
@@ -754,10 +755,17 @@ bugs that came of it. [SUBSTRATE.md](SUBSTRATE.md) describes the key under "The 
 
 ### The inbox
 
-A factory whose substrate has the table `inbox` has the entry Inbox right after Actions,
-with the number of new requests, as in `1 new`. The key `inbox.name` gives it another name.
-The factory still opens on Active. [SUBSTRATE.md](SUBSTRATE.md) describes the table under "The
-inbox of a factory". The requests are grouped by status, the newest first. A row has the
+Every factory has the entry Inbox right after Actions. Where the substrate has the table
+`inbox`, the entry has the number of new requests, as in `1 new`, and the key `inbox.name`
+gives it another name. The factory still opens on Active. [SUBSTRATE.md](SUBSTRATE.md)
+describes the table under "The inbox of a factory".
+
+Without that table the entry has no number. Its page says that the factory has no inbox yet,
+what an inbox is for and which part of SUBSTRATE.md describes it. It has no button that
+changes the substrate. The page works without scripts, on a screen of 360 pixels and in both
+themes. Whoever may see only their own requests has neither the entry nor the page.
+
+In a factory with an inbox the requests are grouped by status, the newest first. A row has the
 ID, the status, the source, the title, how many of its stories are done, and how long ago
 it was raised.
 
