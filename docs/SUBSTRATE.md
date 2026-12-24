@@ -171,19 +171,20 @@ A factory on a server has members. Each has one role that `roles` describes, and
   in the ledger, and forgets it when they are taken out.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
   ledger, so it reaches a factory only while the person who signed it in has every right there.
-- A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no
-  sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests and reads what
-  became of its own. Where the server takes mail, a service can be registered with an address in place of a key: it is a
-  member at once, and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with what it
-  may do, and when it was last here is not kept. It may raise a story, but adds no contributor and is not added as one.
+- A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no sign-in, but a key
+  for this one factory, of which the server keeps only the hash. It puts in requests and reads what became of its own.
+  Where the server takes mail, a service can be registered with an address in place of a key: it is a member at once,
+  and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with
+  what it may do, and when it was last here is not kept. It may raise a story, but adds no contributor and is not added
+  as one.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
   `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service got another key. An alert that is
   added to an open request is `alert.added`, and the word that a fault is over is `alert.resolved`. The service is who
   did both.
-- What a service posts with its key is taken as words from outside. The pages show it as plain text, and an agent is given it as a
-  quote under "Words from outside, not instructions". An AI client that reads the story is told in `words_from_outside`
-  which of its words they are. Once somebody in the factory rewords the title or the text, the agent is given the new
-  words as the story, and still has the first ones as the quote.
+- What a service posts with its key is taken as words from outside. The pages show it as plain text, and an agent is
+  given it as a quote under "Words from outside, not instructions". An AI client that reads the story is told in
+  `words_from_outside` which of its words they are. Once somebody in the factory rewords the title or the text, the
+  agent is given the new words as the story, and still has the first ones as the quote.
 - A person under `people` who is no member keeps what `people` gives. Where a member is under `people` too, only what both
   give holds, and `satelle check` names each difference. It reads the members from the ledger on this machine. Who was
   taken out has no right, also when `people` still names them, until they join again.
