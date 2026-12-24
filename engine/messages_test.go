@@ -327,3 +327,51 @@ func TestAMessageToAClosedRequestLeavesItThereAsNewWithoutThatStep(t *testing.T)
 	w.receives("sto_1", mail("3", "a second lamp"))
 	is(1)
 }
+
+func TestAMemberWritesOnlyToARequestThatTheyMayFollow(t *testing.T) {
+	t.Parallel()
+	w := talked(t, 1, 1)
+	w.wishes("req_1", "cy")
+	w.wishes("req_2", "ann")
+	word := func(id string) Message {
+		return Message{From: "somebody else", To: "the factory", Way: "chat", WayID: id, Text: "a word"}
+	}
+	w.must(w.book.Hear("req_1", word("1"), w.person("cy"), satelle))
+	w.must(w.book.Hear("req_1", word("2"), w.person("di"), satelle))
+	w.refused(w.book.Hear("req_2", word("3"), w.person("cy"), satelle), "needs the right see")
+	w.refused(w.book.Hear("req_1", word("3"), w.person("eve"), satelle), "needs the right ask")
+	w.refused(w.book.Hear("req_1", word("1"), w.person("cy"), satelle), "holds this message already")
+	var from []string
+	for _, m := range w.item("req_1").Messages {
+		from = append(from, m.Direction+" "+m.From)
+	}
+	if want := []string{MessageIn + " cy", MessageIn + " di"}; !slices.Equal(from, want) || len(w.item("req_2").Messages) != 0 {
+		t.Errorf("the request holds %q, and not %q", from, want)
+	}
+}
+
+func TestACarriedMessageIsGivenAndSentTogetherAndOnlyOnce(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	came := w.receives("sto_1", mail("1", "a word"))
+	sent, failed, taken := w.writes("sto_1", "one"), w.writes("sto_1", "two"), w.writes("sto_1", "three")
+	w.must(w.book.MessageCarried(sent, "C1:7", "", satelle))
+	w.must(w.book.MessageCarried(failed, "", "nobody is there", satelle))
+	m, err := w.book.TakeMessage("mail", satelle)
+	w.must(err)
+	if m.ID != taken {
+		t.Errorf("message %d is given out, and not %d, which nothing carried", m.ID, taken)
+	}
+	for _, message := range []uint64{sent, failed, taken} {
+		w.refused(w.book.MessageCarried(message, "C1:8", "", satelle), "was given out or settled before")
+	}
+	w.refused(w.book.MessageCarried(came, "C1:8", "", satelle), "came in")
+	w.refused(w.book.MessageCarried(999, "C1:8", "", satelle), "there is no message 999")
+	all := w.item("sto_1").Messages
+	if one, two := all[1], all[2]; one.State != MessageSent || one.WayID != "C1:7" || one.Given.IsZero() || two.State != MessageFailed || two.Reason != "nobody is there" {
+		t.Errorf("the carried messages are %+v and %+v", one, two)
+	}
+	if got, want := w.operations("sto_1"), []string{"received", "written", "written", "written", "given", "sent", "failed", "given"}; !slices.Equal(got, want) {
+		t.Errorf("the ledger holds %q, and not %q", got, want)
+	}
+}

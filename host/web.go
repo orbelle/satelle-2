@@ -15,9 +15,9 @@ import (
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-const OpAskedAgain = "host.asked-again"
-
 type askedAgain struct{ Source, Link string }
+
+type slackChange struct{ Did, What string }
 
 type notDone struct {
 	What   string
@@ -59,7 +59,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 		by = engine.Client(a.By, person)
 		by.Maker = a.Maker
 	}
-	if a.What == cloud.ActMail && a.To == cloud.MailAnswers || a.What == cloud.ActLetter {
+	if a.What == cloud.ActCarried || a.What == cloud.ActMail && a.To == cloud.MailAnswers || a.What == cloud.ActLetter {
 		by, named = satelle, true
 	}
 	by.Place, by.Act = cloud.Web, a.ID
@@ -173,8 +173,24 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.takeMail(ctx, a, by)
 	case cloud.ActLetter:
 		return f.takeLetter(a, by)
+	case cloud.ActHeard:
+		return f.hear(ctx, a, by)
+	case cloud.ActCarried:
+		return f.Book.MessageCarried(a.For, a.At, veil(a.Reason), by)
+	case cloud.ActSlack:
+		return f.Book.Act(engine.RightManage, cloud.OpSlack, "", slackChange{veil(a.To), veil(a.At)}, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
+}
+
+func (f *Factory) hear(ctx context.Context, a cloud.Act, person engine.Actor) error {
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err
+	}
+	by := satelle
+	by.Place, by.Act = person.Place, person.Act
+	return f.Book.Hear(a.About, veiledMessage(engine.Message{To: c.Name, Way: a.To, WayID: a.At, Text: a.Reason}), person, by)
 }
 
 func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
@@ -186,7 +202,7 @@ func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
 		return err
 	}
 	s := Story(*a.Story).veiled()
-	return f.Book.Act(engine.RightAsk, OpAskedAgain, id, askedAgain{s.Source, s.Link}, by)
+	return f.Book.Act(engine.RightAsk, cloud.OpAskedAgain, id, askedAgain{s.Source, s.Link}, by)
 }
 
 func (f *Factory) takeAlert(a cloud.Act, by engine.Actor) error {

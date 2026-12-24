@@ -147,29 +147,41 @@ type writer struct {
 	account int64
 }
 
-func writes(ctx context.Context, q querier, factory int64, address string) (w writer, err error) {
-	w.id = factory
+func writes(ctx context.Context, q querier, factory int64, address string) (writer, error) {
+	all, err := membersAt(ctx, q, factory, address)
+	for _, w := range all {
+		if w.May(staff.Ask) {
+			return w, err
+		}
+	}
+	return writer{Access: Access{id: factory}}, err
+}
+
+func membersAt(ctx context.Context, q querier, factory int64, address string) (at []writer, err error) {
+	if address == "" {
+		return nil, nil
+	}
 	rows, err := q.Query(ctx, `SELECT id FROM cloud.accounts a WHERE lower(btrim(email)) = lower($1)
 		AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = $2 AND m.account = a.id AND m.key IS NOT NULL) ORDER BY id`, address, factory)
 	if err != nil {
-		return w, err
+		return nil, err
 	}
 	accounts, err := pgx.CollectRows(rows, pgx.RowTo[int64])
 	if err != nil {
-		return w, err
+		return nil, err
 	}
 	for _, account := range accounts {
 		var all []reach
 		if err := q.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), account).Scan(&all); err != nil {
-			return w, err
+			return nil, err
 		}
 		for _, r := range all {
-			if a, ok := r.access(account); ok && r.ID == factory && a.May(staff.Ask) {
-				return writer{a, account}, nil
+			if a, ok := r.access(account); ok && r.ID == factory {
+				at = append(at, writer{a, account})
 			}
 		}
 	}
-	return w, nil
+	return at, nil
 }
 
 func (s *Server) TakeIn(ctx context.Context, factory int64, m Mail) error {

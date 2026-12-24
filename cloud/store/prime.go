@@ -235,7 +235,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	leads := n.Prime && !n.Yield && b.Term == f.term
 	if n.Leases, err = f.lease(ctx, b, leads, takers); err == nil && leads && b.Acts {
-		n.Acts, err = f.acts(ctx, b.Clients, b.Members, b.Services, b.Mail, b.Letters)
+		n.Acts, err = f.acts(ctx, b)
 	}
 	if err == nil && leads {
 		n.Orders, err = f.orders(ctx, b.Answers)
