@@ -163,7 +163,7 @@ func (b *Book) ReceiveMessage(id string, m Message, by Actor) (message uint64, e
 
 func (b *Book) reopens(it *Item, m Message, by Actor) (entry, bool) {
 	flow := b.f.applied.set(b.f.applied.Current).Workflows[it.Workflow]
-	if !it.Ended || it.Trial != nil || it.IsTask() || flow.Message == "" {
+	if !it.Ended || it.Trial != nil || it.IsTask() || flow.Message == "" || b.f.applied.MayLead(by, it) != nil {
 		return entry{}, false
 	}
 	v := deciding(b.f.applied, b.f.state, b.now()).view(it)

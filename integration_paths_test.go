@@ -13,6 +13,7 @@ import (
 const startsAContainer = "dockerRun"
 
 var paths = []string{
+	"TestADeveloperAsksForAChangeOfTheProcessAndTheOwnerDecides",
 	"TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt",
 	"TestAFactoryGoesOnWhileItsServerMovesFromTwoServicesToOne",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",

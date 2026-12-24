@@ -80,6 +80,8 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.labels` | The labels that each machine started from it carries. Such a machine is given only work that names one of them. May be left out. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
+| `apply.manage` | With `true`, the stories of that workflow are for those with the right `manage`, and everybody else asks for a change. It needs the table `roles`, and `requests.workflow`, `requests.taken` and `requests.declined`. See "Who starts a change of the process". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `apply.orchestrator` | With `true` beside `manage`, the orchestrator and the scripts and steps of stories may raise and move such stories too. Without it they may not. |
 | `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `permits.NAME` | One plain sentence on what the agents may do or read outside of the factory's repositories. It counts only once a person has said yes to it at a terminal: see "Permit what the auto mode refuses" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 
@@ -96,7 +98,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see` and raising a request, and nothing else of `change`. |
 | `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
-| `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. |
+| `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
 
 ```toml
 [roles]
@@ -784,6 +786,8 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `requests.workflow` | The workflow of what `satelle request` and the tool `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
+| `requests.taken` | The end of that workflow at which a request about the process ends when it is taken up into a story. It goes with `requests.declined` and `apply.manage`. |
+| `requests.declined` | The end at which such a request ends when it is declined. It is another one than `requests.taken`. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. The page Performance counts a story, and the run of a queue, as finished when it ended at one of them. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
@@ -1900,6 +1904,48 @@ git push --quiet origin "$SATELLE_REVISION:refs/heads/$SATELLE_BASE" || exit 75
 #!/bin/sh
 exec "$SATELLE" apply
 ```
+
+## Who starts a change of the process
+
+Whoever has the right `change` can raise a story of the workflow that applies the substrate, and bring it into force
+once its gates have passed. A factory with several members can keep that for those with `manage`, and let the others ask.
+In `satelle.toml`:
+
+```toml
+[apply]
+workflow = "substrate"
+by = ["owner"]
+manage = true
+orchestrator = false
+```
+
+And in the workflow files:
+
+```toml
+[requests]
+workflow = "request"
+taken = "processed"
+declined = "dropped"
+```
+
+- Nobody without `manage` then raises, words, tags, tries, moves, holds or orders a story of that workflow, or answers a
+  gate or an action of one, also not somebody who contributes to it. That holds on the web, in a shell and for an AI client. What is refused says how to ask.
+- An AI client starts none by itself, also not that of a person with `manage`. A move that it proposes waits for that
+  person, who confirms it on the web.
+- An order by somebody without `manage` leaves those stories at the places that they have.
+- What Satelle does itself goes on: a story that was started runs through its steps and gates as before.
+- Everybody with `ask` can ask for a change: `satelle request --process "TEXT"`, or the tool `request` of an AI client with
+  `process`. Such a request starts no work, is no action for anybody, and takes no place among the stories that wait.
+- Those with `manage` find the open ones as one list, on the page Process and with `satelle process ls`. They take up one
+  or several, which raises one story with the words of each and who asked, or decline one with a reason. RUN.md has the
+  commands.
+- Whoever asked reads on the page of the request, and in the answers of their AI client, that it waits, which story took it
+  up and how that ended, or why it was declined.
+- With `orchestrator = true` the orchestrator may take up requests and raise and move such stories, and a step or a script
+  may raise them. It cannot open that by itself: a commit that changes `manage` or `orchestrator`, or takes the table
+  out, is applied only when somebody with `manage` was the last who raised, worded or moved its story.
+- `satelle check` refuses `manage` where no role is described or where nobody else could ask.
+- A factory that does not set `manage` works as before.
 
 ## An approval on a GitHub pull request
 

@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -34,7 +35,7 @@ func Client(name, person string) Actor {
 
 func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	it := state.Items[id]
-	if it == nil {
+	if it == nil || applied.MayLead(by, it) != nil {
 		return nil
 	}
 	v := deciding(applied, state, time.Time{}).view(it)
@@ -66,12 +67,12 @@ func Routes(applied Applied, state State, id string, by Actor) (ways []Way) {
 	return ways
 }
 
-func Rewordable(applied Applied, state State, id string) error {
+func Rewordable(applied Applied, state State, id string, by Actor) error {
 	v, err := deciding(applied, state, time.Time{}).open(id)
 	if err != nil {
 		return err
 	}
-	return v.rewordable()
+	return cmp.Or(v.rewordable(), applied.MayLead(by, v.it))
 }
 
 func Pausable(applied Applied, state State, id string, by Actor) error {
@@ -79,7 +80,7 @@ func Pausable(applied Applied, state State, id string, by Actor) error {
 	if err != nil {
 		return err
 	}
-	return v.pausable(by)
+	return cmp.Or(v.pausable(by), applied.MayLead(by, v.it))
 }
 
 func Unpausable(applied Applied, state State, id string, by Actor) error {
@@ -87,10 +88,13 @@ func Unpausable(applied Applied, state State, id string, by Actor) error {
 	if err != nil {
 		return err
 	}
-	return v.unpausable(by)
+	return cmp.Or(v.unpausable(by), applied.MayLead(by, v.it))
 }
 
-func Asks(it *Item, by Actor) (open []Attempt) {
+func Asks(applied Applied, it *Item, by Actor) (open []Attempt) {
+	if applied.MayLead(by, it) != nil {
+		return nil
+	}
 	for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 		if a := it.Open[k]; a.asks(by) {
 			open = append(open, a)

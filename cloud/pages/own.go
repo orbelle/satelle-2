@@ -33,6 +33,9 @@ type request struct {
 	Asked time.Time
 	Moved time.Time
 	Ended bool
+
+	Process bool
+	Became  string
 }
 
 type OwnAnswer struct {
@@ -44,6 +47,9 @@ type OwnAnswer struct {
 	Ended bool      `json:"ended,omitempty"`
 	Text  string    `json:"text,omitempty"`
 	More  more      `json:"more,omitempty"`
+
+	Process bool   `json:"process,omitempty"`
+	Became  string `json:"became,omitempty"`
 }
 
 type owned struct {
@@ -57,14 +63,14 @@ func (k *kept) raisedBy(it *engine.Item, name string) bool {
 	return it != nil && !it.IsTask() && it.Trial == nil && name != "" && (it.Raised.For == name || it.Raised.Kind == ledger.KindPerson && it.Raised.By == name)
 }
 
-func requestOf(it *engine.Item) request {
-	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended}
+func (k *kept) requestOf(it *engine.Item) request {
+	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, it.Process, engine.Became(k.state, it)}
 }
 
 func (k *kept) requests(name string) (own []request) {
 	for _, id := range slices.Backward(k.state.Order) {
 		if it := k.state.Items[id]; k.raisedBy(it, name) {
-			own = append(own, requestOf(it))
+			own = append(own, k.requestOf(it))
 		}
 	}
 	return own
@@ -145,7 +151,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if err != nil {
 		return "", err
 	}
-	o.Request, o.acts = requestOf(it), acts
+	o.Request, o.acts = k.requestOf(it), acts
 	if o.Account != nil {
 		o.who, o.named = k.applied.Person(name)
 	}
@@ -206,14 +212,18 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			if it == nil || it.Call == nil || it.Call.ID != a.For {
 				return Answer{}, nil
 			}
-			if k.applied.MayReply(h.actors(ctx, k).person, it.Call) != nil {
+			if k.applied.MayReply(h.actors(ctx, k).person, it, it.Call) != nil {
 				return Answer{}, lacks(engine.RightAnswer)
 			}
 			return Answer{}, nil
 		})
 		return err
 	}
-	if access.May(engine.RightChange) {
+	right := engine.RightChange
+	if a.What == cloud.ActTake || a.What == cloud.ActDecline {
+		right = engine.RightManage
+	}
+	if access.May(right) {
 		return nil
 	}
 	may := engine.Applied.MayWork
@@ -222,7 +232,7 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 	case cloud.ActContributor:
 		may = engine.Applied.MayAdd
 	default:
-		return lacks(engine.RightChange)
+		return lacks(right)
 	}
 	if !access.May(engine.RightFollow) {
 		return lacks(engine.RightChange)
@@ -241,8 +251,9 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 }
 
 func (r request) answer(whole bool) OwnAnswer {
-	a := OwnAnswer{Story: r.ID, Step: r.Step, Asked: r.Asked.UTC(), Moved: r.Moved.UTC(), Ended: r.Ended}
+	a := OwnAnswer{Story: r.ID, Step: r.Step, Asked: r.Asked.UTC(), Moved: r.Moved.UTC(), Ended: r.Ended, Process: r.Process}
 	a.Title = a.More.cut(r.Title, sizeTitle, "title")
+	a.Became = a.More.cut(r.Became, sizeReason, "became")
 	if whole {
 		a.Text = a.More.cut(r.Text, sizeText, "text")
 	}
@@ -269,13 +280,13 @@ func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r re
 		if !k.raisedBy(it, h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
-		return do(requestOf(it))
+		return do(k.requestOf(it))
 	})
 }
 
 func (h *Pages) ownText(ctx context.Context, factory, id, of string, from int) (Answer, error) {
 	return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) {
-		texts := map[string]string{"text": r.Text, "title": r.Title}
+		texts := map[string]string{"text": r.Text, "title": r.Title, "became": r.Became}
 		whole, ok := texts[of]
 		if !ok {
 			return Answer{}, noText

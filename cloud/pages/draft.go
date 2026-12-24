@@ -108,7 +108,7 @@ func (p page) Change(t told) *draft {
 	if t.typed != nil {
 		return p.dress(*t.typed)
 	}
-	if err := engine.Rewordable(p.applied, p.state, t.Item.ID); err != nil {
+	if err := engine.Rewordable(p.applied, p.state, t.Item.ID, p.who); err != nil {
 		return &draft{Why: err.Error()}
 	}
 	return p.dress(p.wording(t.Item, p.form(cloud.Act{What: cloud.ActChange, About: t.Item.ID, For: t.Item.Said()}).ID))

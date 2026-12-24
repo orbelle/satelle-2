@@ -161,6 +161,11 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		if err != nil || len(all) == 0 {
 			return err
 		}
+		for _, n := range all {
+			if err := b.f.applied.mayRecord(by, b.f.state.Items[n.item], n); err != nil {
+				return err
+			}
+		}
 		events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
 		for _, n := range all {
 			evidence, err := json.Marshal(n.payload)
@@ -301,6 +306,9 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []stri
 		if b.f.applied.Current == version {
 			return entry{}, refuse("these workflows are already applied")
 		}
+		if err := b.widens(set, how); err != nil {
+			return entry{}, err
+		}
 		how.Cannot = cannot
 		return entry{OpApplied, version, "", appliedEvent{version, set, set.Commit, how}}, nil
 	})
@@ -315,8 +323,10 @@ func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 	if err := b.f.applied.May(by, RightManage); err != nil {
 		return err
 	}
-	if err := b.managed(set); err != nil {
-		return err
+	if b.f.applied.set(b.f.applied.Current).Applies == nil {
+		if err := b.managed(set); err != nil {
+			return err
+		}
 	}
 	_, err := b.brings(set, how, by)
 	return err
@@ -380,6 +390,17 @@ func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error
 	return "", nil
 }
 
+func (b *Book) widens(set *Set, how Brought) error {
+	was, now := b.f.applied.set(b.f.applied.Current).Applies, set.Applies
+	if was == nil || !was.Manage || how.As != "" || now != nil && now.Manage && now.Orchestrator == was.Orchestrator {
+		return nil
+	}
+	if led := b.f.state.Items[how.Item].Led; led != "" && b.f.applied.staff().May(led, RightManage) {
+		return nil
+	}
+	return refuse("this commit changes who may start a change of the process, and %s was last raised, worded or moved by nobody who has the right %s: somebody who has it words or moves the story first", how.Item, RightManage)
+}
+
 func (b *Book) inPerson(set *Set, rule *Applies, how Brought, by Actor) error {
 	crew := b.f.applied.madeBy(by.Maker).StaffOf(set)
 	who := Actor{Name: by.Name, Roles: crew.RolesOf(by.Name)}
@@ -421,19 +442,22 @@ func (b *Book) stands(rule *Applies, id string) (string, error) {
 }
 
 func (b *Book) Create(id string, c Created, by Actor) error {
-	return b.record(by, RightAsk, func() (entry, error) { return b.raise(id, c, by.For, 0) })
+	return b.record(by, RightAsk, func() (entry, error) { return b.raise(id, c, by, by.For, 0) })
 }
 
-func (b *Book) raise(id string, c Created, person string, ahead int) (entry, error) {
+func (b *Book) raise(id string, c Created, by Actor, person string, ahead int) (entry, error) {
 	set := b.f.applied.set(b.f.applied.Current)
 	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
-		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert}
+		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert, Process: c.Process, Takes: c.Takes}
 	flow, ok := set.Workflows[n.Workflow]
 	if !ok {
 		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)
 	}
-	if flow.Place() == flow.Start {
+	if err := b.f.applied.mayStart(by, n.Workflow); err != nil {
+		return entry{}, err
+	}
+	if flow.Place() == flow.Start && !n.Process {
 		note, err := deciding(b.f.applied, b.f.state, b.now()).room("no new story is taken", c.Category, c.Tags, ahead)
 		if err != nil {
 			return entry{}, err
@@ -753,7 +777,7 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 		r.Reason = strings.TrimPrefix(r.Reason+"; the stories that it gave are ignored, because it did not pass", "; ")
 	}
 	if r.Stories != nil {
-		if raised, err = b.raises(v, r); err != nil {
+		if raised, err = b.raises(v, r, by); err != nil {
 			r.Stories, r.Verdict, r.Reason = nil, Failed, err.Error()
 		}
 	}
@@ -1079,9 +1103,45 @@ func (b *Book) Order(ids []string, by Actor) error {
 			case slices.Contains(ids[:i], id):
 				return entry{}, refuse("%s is named twice", id)
 			}
+			if err := b.f.applied.MayLead(by, v.it); err != nil {
+				return entry{}, err
+			}
 		}
-		return entry{op: OpOrdered, payload: ordered{ids}}, nil
+		return entry{op: OpOrdered, payload: ordered{b.keepsPlaces(ids, by)}}, nil
 	})
+}
+
+func (b *Book) keepsPlaces(ids []string, by Actor) []string {
+	d := deciding(b.f.applied, b.f.state, b.now())
+	var before, line []string
+	stays := map[int]string{}
+	for _, id := range slices.Concat(b.f.state.Line, b.f.state.Order) {
+		it := b.f.state.Items[id]
+		if it.Trial != nil || slices.Contains(before, id) || !d.view(it).held() {
+			continue
+		}
+		if !it.Process && !slices.Contains(ids, id) && b.f.applied.MayLead(by, it) != nil {
+			stays[len(before)] = id
+		}
+		before = append(before, id)
+	}
+	if len(stays) == 0 {
+		return ids
+	}
+	others := slices.Clone(ids)
+	for _, id := range b.f.state.Order {
+		if slices.Contains(before, id) && !slices.Contains(ids, id) && !slices.Contains(slices.Collect(maps.Values(stays)), id) {
+			others = append(others, id)
+		}
+	}
+	for i := 0; len(others) != 0 || stays[i] != ""; i++ {
+		if id := stays[i]; id != "" {
+			line = append(line, id)
+			continue
+		}
+		line, others = append(line, others[0]), others[1:]
+	}
+	return line
 }
 
 func (b *Book) Unpause(id, reason string, by Actor) error {

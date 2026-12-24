@@ -253,6 +253,9 @@ func (k *kept) follow(grow func(int64)) error {
 			k.log[e.Subject] = append(k.log[e.Subject], e)
 			k.judged(e)
 		}
+		for _, id := range taken(e) {
+			k.log[id] = append(k.log[id], e)
+		}
 	}
 	return nil
 }
@@ -270,6 +273,16 @@ func (k *kept) take(e ledger.Event) error {
 	if it := k.state.Items[e.Subject]; it != nil {
 		k.ran(was, it)
 		k.visits(e, was, it)
+	}
+	for _, id := range taken(e) {
+		k.visits(e, engine.Item{}, k.state.Items[id])
+	}
+	return nil
+}
+
+func taken(e ledger.Event) []string {
+	if takes := engine.TakenBy(e); takes != nil {
+		return takes.Requests
 	}
 	return nil
 }
