@@ -56,6 +56,7 @@ func TestPerformanceOfALargeFactoryAnswersWithinASecond(t *testing.T) {
 	f.must(err)
 	set.Depends = engine.Depends{Tag: "after", MetBy: []string{"binned", "printed"}}
 	set.Rules.Faults = []string{"verse"}
+	set.Rules.Help = []string{"limbo"}
 	_, err = book.Apply(set, patron)
 	f.must(err)
 	for i := range 100 {

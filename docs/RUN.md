@@ -551,16 +551,16 @@ machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
 
-Performance is experimental. It has a row for each repository of
-the factory and one for the factory itself: lead time, deploys, change failure
-and time to restore, then throughput, stories in work, stories that wait to
-start and open faults, and last compliance. The icon beside each heading says how its figure is made,
-to a pointer, the keyboard and a touch. On a narrow screen the table scrolls
-sideways in its frame. The period is 7 days, or 1 or 28 by a link, and ends with
-the newest event of the ledger. An arrow says whether a figure is better, in
-green, or worse, in red, than in the period before. There is none when the
-ledger does not reach back that far. A click on a repository shows each part of
-the period.
+Performance is experimental. It has a row for each repository of the factory and
+one for the factory itself: lead time, deploys, change failure and time to
+restore, then throughput, stories in work, stories that wait to start and open
+faults, compliance, and last the stories that were unaided. The icon beside each
+heading says how its figure is made, to a pointer, the keyboard and a touch. On a
+narrow screen the table scrolls sideways in its frame. The period is 7 days, or 1
+or 28 by a link, and ends with the newest event of the ledger. An arrow says
+whether a figure is better, in green, or worse, in red, than in the period before.
+For Unaided it has no colour. No figure has an arrow when the ledger does not
+reach back that far. A click on a repository shows each part of the period.
 
 A story or a run of a queue counts when it ended at a step of `depends.met_by`,
 and a story is a fault when its category is in `workflows.faults`. Without these
@@ -579,6 +579,16 @@ the workflow skips by a condition, and a move by hand on a route are no breach. 
 past a step that was not done is one. The opened row says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
+
+Unaided is the share of the stories that count which never were at a step of
+`workflows.help`, rounded down. Asking for help is not a fault, so the figure has no
+colour of good or bad. The key now in force judges the stories that finished before
+it was applied too. A step that the workflow skips by a condition does not count as help,
+and neither does a hold or a question that a story asks at its own step. The opened row
+says how many were unaided, and lists the ten newest that had help and the number of the
+rest. Each has the step that it left for help, and whether it was moved by Satelle or by
+hand. By hand is a move that somebody asked for, an adoption that somebody asked
+for, and a change of the text that sends the story to a step.
 
 ### The inbox
 

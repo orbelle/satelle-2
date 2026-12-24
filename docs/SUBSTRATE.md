@@ -817,6 +817,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.default` | The workflow of a story that no rule fits. |
 | `workflows.urgent` | How many urgent stories count as urgent at once. It is needed, and at least 1, when a workflow or a rule is marked `urgent`. |
 | `workflows.faults` | The categories whose stories are faults, as in `faults = ["bug"]`. The page Performance makes change failure, time to restore and open faults of them, and says none for all three without the key. An empty list, a name written twice, and a name that is empty or holds white space are refused. Set it only when every machine and the server run a release that knows it: an older one cannot read it. |
+| `workflows.help` | The steps at which a story waits for help, as in `help = ["blocked"]`. The page Performance makes the share of finished stories that never were at one of them, under Unaided, and says none without the key. An empty list, a name written twice, a name that is no step of any workflow, and the start or an end of any workflow are refused. Set it only when every machine and the server run a release that knows it: an older one cannot read it. |
 | `workflows.rule.category` | A `[[workflows.rule]]` fits a story that has all it names. The first that fits is taken. This is the category. |
 | `workflows.rule.tag` | The tag. |
 | `workflows.rule.repository` | The repository. |
