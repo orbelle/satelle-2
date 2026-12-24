@@ -83,23 +83,37 @@ func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 	return busy
 }
 
-func (f *Factory) atWork(c Config) map[string]bool {
-	working := map[string]bool{}
-	for _, items := range f.busy(c) {
-		for id := range items {
-			working[id] = true
+func (f *Factory) has(c Config) map[string]map[string][]engine.Action {
+	has := f.busy(c)
+	add := func(who, id string) {
+		if has[who] == nil {
+			has[who] = map[string][]engine.Action{}
 		}
+		has[who][id] = has[who][id]
 	}
+	me := f.me()
 	f.mu.Lock()
 	for id := range f.live {
-		working[id] = true
+		add(me, id)
 	}
 	f.mu.Unlock()
 	for _, h := range f.role.known() {
 		if o, _ := offered(h); !h.This && !h.Gone {
 			for _, id := range o.Drains {
-				working[id] = true
+				add(h.Worker(), id)
 			}
+		}
+	}
+	return has
+}
+
+func (f *Factory) atWork(c Config) map[string]bool { return together(f.has(c)) }
+
+func together(has map[string]map[string][]engine.Action) map[string]bool {
+	working := map[string]bool{}
+	for _, items := range has {
+		for id := range items {
+			working[id] = true
 		}
 	}
 	return working
@@ -143,32 +157,44 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
 }
 
 func (f *Factory) capacity(c Config) (number int, why string) {
-	says := func(who string, takes, most int, l *cloud.Load) string {
-		said := fmt.Sprintf("%s takes %d of at most %d", who, takes, most)
+	has := f.has(c)
+	number = len(together(has))
+	var whys []string
+	adds := func(name, who string, takes, most int, l *cloud.Load) {
+		works := len(has[who])
+		number += max(0, takes-works)
+		said := fmt.Sprintf("%s takes %d of at most %d", name, takes, most)
+		if works > takes {
+			said += fmt.Sprintf(" and works on %d", works)
+		}
 		if l != nil {
 			said += ", " + l.Why
 		}
-		return said
+		whys = append(whys, said)
 	}
 	if !f.role.many() {
-		return f.number(c), says("this machine", f.number(c), c.Machine.Items, f.loaded())
+		adds("this machine", f.me(), f.number(c), c.Machine.Items, f.loaded())
+		return number, whys[0]
 	}
-	var whys []string
 	hosts := f.role.known()
 	for _, h := range hosts {
-		takes, most, l := f.number(c), c.Machine.Items, f.loaded()
-		if !h.This {
-			o, ok := offered(h)
-			if !ok || !h.Serves || h.Cannot() != "" {
-				continue
-			}
-			takes, most, l = o.Items, o.Items, o.Load
-			if l != nil {
-				most = max(takes, l.Most)
-			}
+		name, who := cloud.NameOf(hosts, h.ID), h.Worker()
+		if h.This {
+			adds(name, who, f.number(c), c.Machine.Items, f.loaded())
+			continue
 		}
-		number += takes
-		whys = append(whys, says(cloud.NameOf(hosts, h.ID), takes, most, l))
+		o, ok := offered(h)
+		if !ok || !h.Serves || h.Cannot() != "" {
+			if works := len(has[who]); works != 0 {
+				whys = append(whys, fmt.Sprintf("%s takes nothing new and works on %d", name, works))
+			}
+			continue
+		}
+		most := o.Items
+		if o.Load != nil {
+			most = max(most, o.Load.Most)
+		}
+		adds(name, who, o.Items, most, o.Load)
 	}
 	return number, strings.Join(whys, "; ")
 }

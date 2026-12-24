@@ -140,7 +140,7 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	w.parallel("limit = 2", "limit = 5")
 	settle()
 	w.count("sto_3", 1)
-	if p := w.pace(); p.By != engine.ByLoad || p.Number != 3 {
+	if p := w.pace(); p.By != engine.ByLoad || p.Number != 4 {
 		t.Fatalf("%+v", p)
 	}
 	asks("the load holds the number down and no machine has a place", true, nil)

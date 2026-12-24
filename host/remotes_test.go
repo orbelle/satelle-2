@@ -334,7 +334,7 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	limits("limit = 4", "limit = 5")
 	other(true, free)
 	w.count("sto_3", 1)
-	if p := w.pace(); p.By != engine.ByLoad || p.Number != 3 {
+	if p := w.pace(); p.By != engine.ByLoad || p.Number != 4 {
 		t.Fatalf("%+v", p)
 	}
 	asks("the other machine has room, and its agent", "coder", false)
