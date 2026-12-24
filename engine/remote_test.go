@@ -102,3 +102,109 @@ func TestAC6OnlyThoseWhoMayStartStopAndSwitch(t *testing.T) {
 	w.refused(w.book.SwitchRemotes(false, "", bystander), "bo is not one")
 	w.must(w.book.EndRemote("rem_1", Ending{}, owner))
 }
+
+func counted(items *int) *Set {
+	set := far()
+	remote := set.Remotes["far"]
+	remote.Most, remote.Items = 3, items
+	set.Remotes["far"] = remote
+	set.Workflows["small"].Steps["first"] = Step{Command: "pass", Gates: [][]string{{"seen", "asked"}}, Pass: "last"}
+	set.Gates = map[string]Gate{"seen": {Command: "pass"}, "asked": {Ask: "pass", Answer: "pass"}}
+	return set
+}
+
+func (w *world) remoteAs(id, host string) {
+	w.t.Helper()
+	w.must(w.book.StartRemote(id, "far", "work waits", satelle))
+	w.must(w.book.JoinRemote(id, host, satelle))
+}
+
+func TestARemoteIsGivenNoMoreThanItsNumberOfItems(t *testing.T) {
+	t.Parallel()
+	two := 2
+	for _, items := range []*int{&two, nil} {
+		w := newWorld(t, counted(items))
+		over := func(err error) {
+			t.Helper()
+			if items == nil {
+				w.must(err)
+			} else {
+				w.refused(err, "it was given its number of items, which is 2")
+			}
+		}
+		for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+			w.create(id, Created{Revision: Revision{ID: "r1"}})
+		}
+		for id, host := range map[string]string{"rem_1": "host 7", "rem_2": "host 8", "rem_3": "host 9"} {
+			w.remoteAs(id, host)
+		}
+		work := w.first(KindCommand, "sto_1")
+		w.must(w.book.Do(work, satelle, "host 7"))
+		w.passed(work)
+		w.must(w.book.Do(w.first(KindCommand, "sto_1"), satelle, "host 7"))
+		ask := w.first(KindAsk, "sto_1")
+		over(w.book.Do(ask, satelle, "host 7"))
+		if items != nil {
+			w.must(w.book.Do(ask, satelle, "host 8"))
+		}
+		w.passed(ask)
+		look := w.first(KindCheck, "sto_1")
+		w.must(w.book.Looks(look, "host 8", satelle))
+		over(w.book.Looks(look, "host 7", satelle))
+		w.must(w.book.Looks(look, "host 9", satelle))
+		w.must(w.book.Looks(look, "host 9", satelle))
+		w.must(w.book.Looks(look, "host 1", satelle))
+		w.must(w.book.Do(w.first(KindCommand, "sto_2"), satelle, "host 9"))
+		w.must(w.book.Looks(look, "host 9", satelle))
+		over(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 9"))
+
+		looked := 0
+		for _, e := range w.store.events {
+			if e.Operation == OpRemoteLooked {
+				looked++
+			}
+		}
+		if want := map[bool]int{true: 1, false: 0}[items != nil]; looked != want {
+			t.Errorf("%d looks are recorded, and not %d", looked, want)
+		}
+		if items == nil {
+			continue
+		}
+		w.open("host-2")
+		w.refused(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 7"), "its number of items")
+		w.refused(w.book.Do(w.first(KindCommand, "sto_3"), satelle, "host 9"), "its number of items")
+		w.must(w.book.begins(w.first(KindCommand, "sto_3"), satelle, "host 9", Author{}, true))
+	}
+}
+
+func TestTheLedgerTellsARemoteThatFinishedAPieceFromOneThatOnlyGaveBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, counted(nil))
+	w.remoteAs("rem_1", "host 7")
+	w.remoteAs("rem_2", "host 8")
+	is := func(id string, gave, lapsed bool) {
+		t.Helper()
+		if r := w.book.f.state.Remotes[id]; r.Gave != gave || r.Lapsed != lapsed {
+			t.Errorf("%+v", r)
+		}
+	}
+	w.create("sto_1", Created{Revision: Revision{ID: "r1"}})
+	work := w.first(KindCommand, "sto_1")
+	w.must(w.book.Do(work, satelle, "host 7"))
+	w.must(w.book.limited(work.result(Report{Limit: &Limit{Until: w.now()}}), satelle))
+	is("rem_1", false, false)
+	work = w.first(KindCommand, "sto_1")
+	w.must(w.book.Do(work, satelle, "host 7"))
+	w.must(w.book.Lapse("sto_1", "host 7", "stopped", satelle))
+	is("rem_1", false, true)
+	work = w.first(KindCommand, "sto_1")
+	w.must(w.book.Do(work, satelle, "host 1"))
+	w.passed(work)
+	seen, ask := w.first(KindCommand, "sto_1"), w.first(KindAsk, "sto_1")
+	w.must(w.book.Do(seen, satelle, "host 8"))
+	w.must(w.book.Do(ask, satelle, "host 8"))
+	w.passed(ask)
+	is("rem_2", true, false)
+	w.must(w.book.Lapse("sto_1", "host 8", "stopped", satelle))
+	is("rem_2", true, true)
+}

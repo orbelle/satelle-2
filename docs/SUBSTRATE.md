@@ -69,8 +69,9 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. May be left out: then each machine gets a pass of its own, see "Remotes". A program from before that cannot read the file without it: leave it out only when every machine of the factory, the image of the remote, the server and the hub run a release that knows passes. |
 | `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
 | `remotes.NAME.most` | How many of these machines may be there at once, at least 1. |
-| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
-| `remotes.NAME.idle` | How long one may have no work before it is stopped. |
+| `remotes.NAME.items` | How many items a machine may take before it is ended, at least 1. May be left out: then their number has no limit. See "Remotes". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. With `items` it does not always count, see "Remotes". |
+| `remotes.NAME.idle` | How long one may have no work before it is stopped. One that has done its `items` is stopped at once, see "Remotes". |
 | `remotes.NAME.life` | The longest that one may be there. Longer than `limit`, because `stop` is started that much earlier. |
 | `remotes.NAME.silent` | How long one may take until it can take work, and how long it may not answer after that. |
 | `remotes.NAME.every` | How often `check` runs, and how often a `stop` that failed is tried again. |
@@ -203,7 +204,7 @@ no agent does it. MACHINE is the short name of the machine:
 A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
 machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
 `remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
-factory runs a release that knows them. All keys but `key`, `secrets`, `by` and `labels` are needed.
+factory runs a release that knows them. All keys but `key`, `secrets`, `by`, `labels` and `items` are needed.
 
 ```toml
 [remotes.box]
@@ -279,6 +280,18 @@ the factory and are given, besides their secrets:
   machine that was paused all the same loses its step to another one.
 - A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
   just joined has 10 seconds to get its first work, also when `idle` is shorter.
+- **A number of items.** With `items` a machine is ended when it has done that many, without waiting for `idle`. With
+  `items = 1` each step and each gate gets a fresh machine.
+  - One item is one attempt at the work of a step or at a gate. A gate with `ask` is one item, together with its looks for
+    the answer. It counts from when the machine is given it, so a machine with several places never holds more than `items`.
+  - A machine that was given its number gets no more, also when it holds the same story. While a gate that it took is asked
+    and not answered it stays for the looks, and `idle` counts. When it has ended by then, the next look goes to another
+    machine and counts there.
+  - When the machine that was started last from this remote was given its number, work that waits does not wait for `after`.
+  - `most` counts a machine until its `stop` has passed. With `most = 1` the next one starts only then.
+  - Such an end is not a failed one, unless the machine gave work back and finished none.
+  - The ledger holds the count, and the next prime goes on with it. A machine keeps the number that its remote had when it
+    was started.
 - One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
   step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
   starts one, or switches remotes on, begins the count again.

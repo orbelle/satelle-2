@@ -80,6 +80,12 @@ type awaited struct {
 	since  time.Time
 	labels []string
 	late   bool
+	more   int
+}
+
+type arrival struct {
+	labels []string
+	takes  int
 }
 
 type scene struct {
@@ -106,9 +112,12 @@ func wrong(r engine.Remote) string {
 	v := reflect.ValueOf(r)
 	for _, key := range reflect.VisibleFields(v.Type()) {
 		value := v.FieldByIndex(key.Index)
-		if value.Kind() != reflect.Slice && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
+		if value.Kind() != reflect.Slice && value.Kind() != reflect.Pointer && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
 			return "." + strings.ToLower(key.Name) + " is missing, or is not more than nothing"
 		}
+	}
+	if r.Items != nil && *r.Items < 1 {
+		return fmt.Sprintf(".items is %d, and it must be at least 1", *r.Items)
 	}
 	if r.Life <= r.Limit {
 		return fmt.Sprintf(".life is %s, and it must be longer than limit, which is %s: the script stop needs that time", r.Life, r.Limit)
@@ -129,7 +138,7 @@ func (c Config) onlyRemotes(secret string) (only bool) {
 }
 
 func (s scene) decide() (deeds []deed) {
-	var coming [][]string
+	var coming []arrival
 	for _, r := range s.state.OpenRemotes() {
 		def, _ := s.applied.Of(r)
 		m := s.mind(r.ID)
@@ -142,7 +151,7 @@ func (s scene) decide() (deeds []deed) {
 		}
 		d, waits := s.lives(r, def, m)
 		if waits {
-			coming = append(coming, def.Labels)
+			coming = append(coming, arrival{def.Labels, def.Left(len(r.Took))})
 		}
 		switch {
 		case d.does != "":
@@ -159,10 +168,13 @@ func (s scene) decide() (deeds []deed) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.applied.Remotes())) {
 		def := s.applied.Remotes()[name]
-		waits := s.waited(def)
-		for _, labels := range coming {
-			if i := slices.IndexFunc(waits, func(w awaited) bool { return w.fits(labels) }); i >= 0 {
-				waits = slices.Delete(waits, i, i+1)
+		waits := slices.Clone(s.waits)
+		if !s.follows(name) {
+			waits = s.waited(def)
+		}
+		for _, c := range coming {
+			if i := slices.IndexFunc(waits, func(w awaited) bool { return w.fits(c.labels) }); i >= 0 {
+				waits = covered(waits, i, c.takes)
 			}
 		}
 		waits = taken(waits, def)
@@ -170,10 +182,39 @@ func (s scene) decide() (deeds []deed) {
 			w := waits[0]
 			deeds = append(deeds, deed{does: willStart, name: name,
 				ending: engine.Ending{Reason: fmt.Sprintf("%s waits since %s, and no machine takes it: %s", w.item, w.since.UTC().Format(time.RFC3339), w.why)}})
-			waits, coming = waits[1:], append(coming, def.Labels)
+			waits, coming = covered(waits, 0, def.Left(0)), append(coming, arrival{def.Labels, def.Left(0)})
 		}
 	}
 	return deeds
+}
+
+func covered(waits []awaited, i, takes int) []awaited {
+	if waits[i].more < takes {
+		return slices.Delete(waits, i, i+1)
+	}
+	waits[i].more -= takes
+	return waits
+}
+
+func (s scene) follows(name string) bool {
+	var newest *engine.RemoteRun
+	for _, r := range s.state.Remotes {
+		if r.Name == name && (newest == nil || cmp.Or(r.Started.Compare(newest.Started), cmp.Compare(r.ID, newest.ID)) > 0) {
+			newest = r
+		}
+	}
+	return newest != nil && s.applied.Sated(newest, 0) != ""
+}
+
+func (s scene) asks(r *engine.RemoteRun) bool {
+	for _, it := range s.state.Items {
+		for _, open := range it.Open {
+			if open.Asked && slices.Contains(r.Took, open.Event()) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (s scene) waited(def engine.Remote) []awaited {
@@ -195,13 +236,20 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 		return deed{does: willEnd, ending: engine.Ending{Failed: failed, Reason: fmt.Sprintf(format, args...)}}, false
 	}
 	kept := !m.held.IsZero() && m.held.Before(s.now)
-	fresh := !r.Comes() && !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
+	sated := s.applied.Sated(r, 0) != ""
+	fresh := !sated && !r.Comes() && !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
 	places := false
 	if serves {
 		o, ok := offered(s.hosts[i])
 		places = ok && o.Cannot == ""
 	}
 	switch {
+	case sated && !works && !s.asks(r):
+		if d, comes = ends(false, "it finished its number of items, which is %d", *def.Items); r.Lapsed && !r.Gave {
+			d, comes = ends(true, "it finished none of its number of items, which is %d", *def.Items)
+		}
+		d.ending.Idle = true
+		return d, comes
 	case past(def.Life-def.Limit, r.Started):
 		return ends(!r.Did, "its life of %s is over", def.Life)
 	case r.Comes() && places:
@@ -279,7 +327,7 @@ func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
 	if awaits := a.Awaits(); awaits != "" {
 		why = "it waits for " + awaits + ": " + why
 	}
-	now := awaited{a.Item, a.Visit, why, time.Now(), a.Labels, f.isLate(a)}
+	now := awaited{item: a.Item, visit: a.Visit, why: why, since: time.Now(), labels: a.Labels, late: f.isLate(a)}
 	if was, ok := f.remotes.sought.Load(pieceOf(a)); ok && was.(awaited).visit == a.Visit {
 		now.since = was.(awaited).since
 	}
@@ -334,6 +382,7 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 		w := found.(awaited)
 		if i := slices.IndexFunc(waits, func(o awaited) bool { return o.item == a.Item && slices.Equal(o.labels, w.labels) }); i >= 0 {
 			waits[i].late = waits[i].late || w.late
+			waits[i].more++
 			continue
 		}
 		if target, err := f.target(a.Item); err != nil || target == "" || f.unsent(a, target) != "" {

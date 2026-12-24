@@ -1722,6 +1722,85 @@ func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
 	}
 }
 
+func (w *trial) limitedFlow(items int, flow string) {
+	w.t.Helper()
+	w.edit(configFile, "[machine]", limitedTo(items, labelled(farAway, "x"))+"[machine]")
+	files := map[string]string{"workflows/small.toml": strings.Replace(flow, "command = \"small\"\n", "command = \"small\"\nlabels = [\"x\"]\n", 1),
+		"workflows/rules.toml": "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\n" + onlyRule, "scripts/send": "#!/bin/sh\n", "scripts/reply": "#!/bin/sh\n"}
+	for name, text := range farScripts() {
+		files["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(files)
+}
+
+func (w *trial) awaitsRemote(id string, host int64) {
+	w.t.Helper()
+	must(w.t, w.Book.StartRemote(id, "far", "", satelle))
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
+	must(w.t, err)
+	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: host, Serves: true, Offer: text}})
+}
+
+func (w *trial) comes(id string, host int64) {
+	w.t.Helper()
+	w.awaitsRemote(id, host)
+	must(w.t, w.Book.JoinRemote(id, cloud.Host{ID: host}.Worker(), satelle))
+}
+
+func TestAMachineThatTookItsNumberOfItemsIsPassedOverAlsoForAnItemItHolds(t *testing.T) {
+	t.Parallel()
+	for _, items := range []int{1, 2} {
+		w := newSmall(t)
+		w.limitedFlow(items, askedFlow)
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
+		w.pushed.Store("sto_1", "r1")
+		w.awaitsRemote("rem_1", 2)
+		gate := engine.Action{Item: "sto_1", Step: "first", Gate: "other", Kind: engine.KindCommand, Labels: []string{"x"}}
+		if who, why, _ := w.assign(t.Context(), gate); who != "" || !strings.Contains(why, "it is not recorded yet that it has joined") {
+			t.Errorf("work that would not be counted goes to %q: %s", who, why)
+		}
+		must(t, w.Book.JoinRemote("rem_1", "host 2", satelle))
+		goes := func(what string, a engine.Action, want string) {
+			t.Helper()
+			who, why, _ := w.assign(t.Context(), a)
+			if who != want || who == "" && !strings.Contains(why, fmt.Sprintf("it was given its number of items, which is %d", items)) {
+				t.Errorf("with %d items %s goes to %q, and not to %q: %s", items, what, who, want, why)
+			}
+		}
+		work := w.begin("sto_1", "host 2")
+		if items == 1 {
+			goes("a gate of the item that it holds", gate, "")
+			continue
+		}
+		goes("a gate of the item that it holds", gate, "host 2")
+		must(t, w.Book.Finish(work.Answer(engine.Passed, ""), satelle))
+		must(t, w.Book.Finish(w.begin("sto_1", "host 2").Answer(engine.Passed, ""), satelle))
+		due, err := w.Book.Due()
+		must(t, err)
+		goes("the look at the gate that it asked", due[0], "host 2")
+		goes("another gate", gate, "")
+
+		must(t, w.Book.EndRemote("rem_1", engine.Ending{Reason: "asked"}, satelle))
+		must(t, w.Book.RemoteEnded("rem_1", satelle))
+		w.comes("rem_2", 3)
+		ctx, cancel := context.WithCancel(t.Context())
+		over := make(chan engine.Report)
+		go func() { over <- spread{f: w.Factory}.Run(ctx, due[0]) }()
+		testutil.Until(t, 10*time.Millisecond, "the look counts for the machine that it goes to", func() (counts bool) {
+			w.Book.View(func(_ engine.Applied, state engine.State) {
+				counts = slices.Equal(state.Remotes["rem_2"].Took, []uint64{due[0].Event()})
+			})
+			return counts
+		}, func() string { return "" })
+		cancel()
+		<-over
+	}
+}
+
 func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

@@ -143,6 +143,12 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	}
 	refuses("most = 1", "most = 0", ".most is missing")
 	refuses("tries = 1", "tries = -1", ".tries is missing")
+	refuses("tries = 1", "tries = 1\nitems = 0", ".items is 0, and it must be at least 1")
+	refuses("tries = 1", "tries = 1\nitems = -1", ".items is -1, and it must be at least 1")
+	write(t, path, config+limitedTo(1, farAway))
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a remote for one item is refused: %v", err)
+	}
 	refuses(`life = "1h"`, `life = "30s"`, ".life is 30s, and it must be longer than limit")
 	refuses(`stop = "far-stop"`, `stop = "nothing"`, ` names script "nothing"`)
 	refuses(`key = "FAR_KEY"`, `key = "OTHER"`, ` names secret "OTHER"`)
@@ -511,6 +517,198 @@ func TestAnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *testing
 	l.decides("AC2: `stop` is over before its life is", "end rem_1")
 	r.Did = false
 	l.decides("AC3: a life with no step done", "end rem_1 failed")
+}
+
+func limitedTo(items int, remote string) string {
+	return strings.Replace(remote, "tries = 1\n", fmt.Sprintf("tries = 1\nitems = %d\n", items), 1)
+}
+
+func items(n int) func(*engine.Remote) { return func(r *engine.Remote) { r.Items = &n } }
+
+func (l *later) joined(id string, host int64, took ...uint64) *engine.RemoteRun {
+	l.host(host, id, true)
+	return l.runs(id, time.Hour, func(r *engine.RemoteRun) {
+		r.Host, r.Joined, r.Worked, r.Took = fmt.Sprintf("host %d", host), l.now.Add(-time.Hour), l.now, took
+	})
+}
+
+func TestAMachineThatTookItsNumberDoesNotCountAsOneThatCouldTakeMore(t *testing.T) {
+	t.Parallel()
+	one := items(1)
+	l := newLater(t, one)
+	l.waiting("a", "b")
+	l.joined("rem_1", 5, 7)
+	l.holds["host 5"] = []string{"sto_1"}
+	l.decides("one at its last item, and two is the most", "start")
+	delete(l.holds, "host 5")
+	l.decides("it has done its item", "end rem_1", "start")
+	l.state.Remotes["rem_1"].Ending = l.now
+	l.minds["rem_1"] = mind{busy: true}
+	l.decides("one that is ending", "start")
+	l.state.Remotes["rem_1"].Ended = l.now
+	l.decides("one that has ended", "start", "start")
+
+	l.runs("rem_2", time.Second, nil)
+	l.decides("the newest one comes, so `after` holds for the other that waits")
+	l.now = l.now.Add(time.Minute)
+	l.minds["rem_2"] = mind{begun: true, looked: l.now}
+	l.decides("`after` is over", "start")
+
+	l = newLater(t, one)
+	l.waiting("a")
+	l.decides("`after` holds for the first machine")
+	l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) { r.Ended = l.now })
+	l.decides("`after` holds behind one that ended idle")
+
+	for _, c := range []struct {
+		change func(*engine.Remote)
+		want   []string
+	}{{one, []string{"start", "start"}}, {nil, []string{"start"}}} {
+		l = newLater(t, c.change)
+		l.waits = []awaited{{item: "a", since: l.now.Add(-time.Minute), more: 1}}
+		l.decides("two gates of one item wait", c.want...)
+	}
+	l = newLater(t, one)
+	l.waits = []awaited{{item: "a", since: l.now.Add(-time.Minute), more: 1}}
+	l.runs("rem_1", time.Second, nil)
+	l.decides("two gates of one item wait, and one machine comes", "start")
+}
+
+func TestARemoteThatWaitsForTheAnswerToItsGateIsNotEndedByItsNumber(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.limitedFlow(1, askedFlow)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Revision: engine.Revision{ID: "r1"}}, ann))
+	must(t, w.Book.Finish(w.begin("sto_1", worker).Answer(engine.Passed, ""), satelle))
+	w.comes("rem_1", 2)
+	must(t, w.Book.Finish(w.begin("sto_1", "host 2").Answer(engine.Passed, ""), satelle))
+	l := newLater(t, nil)
+	l.host(2, "rem_1", true)
+	now := func(what string, want ...string) {
+		t.Helper()
+		w.Book.View(func(applied engine.Applied, state engine.State) {
+			l.applied, l.state = applied, state
+			l.now = state.Remotes["rem_1"].Worked
+			l.minds["rem_1"] = mind{begun: true, looked: l.now}
+			l.decides(what, want...)
+		})
+	}
+	now("its gate is asked and not answered")
+	due, err := w.Book.Due()
+	must(t, err)
+	must(t, w.Book.Finish(due[0].Answer(engine.Passed, ""), satelle))
+	now("its gate is answered", "end rem_1")
+}
+
+func TestARemoteThatOnlyGaveItsWorkBackCountsAsFailed(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		what         string
+		gave, lapsed bool
+		want         string
+	}{
+		{"it finished its item", true, false, "end rem_1"},
+		{"it finished one and gave one back", true, true, "end rem_1"},
+		{"its agent was at its limit", false, false, "end rem_1"},
+		{"it finished none and gave one back", false, true, "end rem_1 failed"},
+	} {
+		l := newLater(t, items(2))
+		r := l.joined("rem_1", 5, 7, 9)
+		r.Gave, r.Lapsed = c.gave, c.lapsed
+		if d := l.decides(c.what, c.want); len(d) == 1 && (!d[0].ending.Idle || !strings.HasSuffix(d[0].ending.Reason, "its number of items, which is 2")) {
+			t.Errorf("%s: %+v", c.what, d[0].ending)
+		}
+	}
+}
+
+const heavyFirst = "command = \"hold\"\nlabels = [\"heavy\"]\n"
+
+func (s *site) limitedFar(n, items int) *fleet {
+	config := strings.NewReplacer(`idle = "4s"`, `idle = "1h"`, `after = "1s"`, `after = "1h"`).Replace(limitedTo(items, labelled(farAway, "heavy")))
+	return s.fleet(n, config+"[people]\nann = []\n", map[string]string{"small.toml": strings.Replace(twoSteps, "command = \"hold\"\n", heavyFirst, 1), "rules.toml": seen}, farScripts())
+}
+
+func (m *member) firstOf(id string) (who []string) {
+	for _, d := range m.did(id, engine.OpStarted) {
+		if d.Step == "first" {
+			who = append(who, d.Worker)
+		}
+	}
+	return who
+}
+
+func TestARemoteEndsAfterItsNumberOfItemsAndTheNextOneIsStartedAtOnce(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.limitedFar(1, 1)
+	a := fl.hosts[0]
+	_, err := a.StartRemote("far", ann)
+	must(t, err)
+	a.raise("sto_1")
+	a.raise("sto_2")
+	var workers []string
+	for i := range 2 {
+		a.until(fmt.Sprintf("remote %d is started", i+1), func() bool { return len(a.remotesNow()) == i+1 })
+		r := a.remotesNow()[i]
+		b := fl.comesAs(r.ID)
+		var id string
+		a.until("it works", func() bool {
+			for _, of := range []string{"sto_1", "sto_2"} {
+				if exists(filepath.Join(fl.stage, of)) && !exists(filepath.Join(fl.stage, "open-"+of)) {
+					id = of
+				}
+			}
+			return id != ""
+		})
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+		a.until("the remote has ended", func() bool { return !a.remotesNow()[i].Ended.IsZero() })
+		b.stop()
+		if r = a.remotesNow()[i]; r.Failed || r.Why != "it finished its number of items, which is 1" || len(r.Took) != 1 {
+			t.Errorf("it ended as %+v", r)
+		}
+		a.until(id+" ends", func() bool { return a.ended(id) })
+		workers = append(workers, a.firstOf(id)...)
+	}
+	if !slices.Equal(workers, []string{"host 2", "host 3"}) {
+		t.Errorf("the two steps were done by %q", workers)
+	}
+	a.Book.View(func(_ engine.Applied, state engine.State) {
+		if len(state.Failures) != 0 || len(state.Remotes) != 2 {
+			t.Errorf("%+v failed, and %d were started", state.Failures, len(state.Remotes))
+		}
+	})
+}
+
+func TestTheNextPrimeKeepsTheCountOfItemsOfARemote(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.limitedFar(2, 2)
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	_, err := a.StartRemote("far", ann)
+	must(t, err)
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	fl.comesAs(r.ID)
+	a.raise("sto_1")
+	a.until("the first item is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first item ends", func() bool { return a.ended("sto_1") })
+	a.raise("sto_2")
+	a.until("the second item is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	a.sentAll()
+	a.stop()
+	b.says("this machine is prime under number")
+	b.raise("sto_3")
+	b.waits("sto_3", "it was given its number of items, which is 2")
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	r = b.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if r.Failed || r.Why != "it finished its number of items, which is 2" {
+		t.Errorf("it ended as %+v", r)
+	}
+	b.until("the second item ends", func() bool { return b.ended("sto_2") })
+	if first, second, third := b.firstOf("sto_1"), b.firstOf("sto_2"), b.firstOf("sto_3"); !slices.Equal(first, []string{"host 3"}) || !slices.Equal(second, first) || len(third) != 0 {
+		t.Errorf("the items were given to %q, %q and %q", first, second, third)
+	}
 }
 
 func TestARemoteIsStartedOnlyForWorkThatItMayTake(t *testing.T) {
