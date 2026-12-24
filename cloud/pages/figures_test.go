@@ -169,7 +169,7 @@ func TestOpenStoriesAreWaitingOnlyInTheViewsWhereStoriesWaitToStart(t *testing.T
 	w.must(w.book.Move("sto_waits", "cellar", "", "later", patron))
 	w.create("sto_note", engine.Created{Category: "note", Repository: "loft"})
 	w.create("sto_other", engine.Created{Category: "note", Repository: "abbey"})
-	w.equal("the views", textsOf(filtersOf(w.page(listed))[1:]), "Actions 1", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1", "pile 2", "rolling 1", "monday 1", "Waiting 1")
+	w.equal("the views", textsOf(filtersOf(w.page(listed))[1:]), "Actions 1", "Running 1", "With the orchestrator 1", "porch 1", "On hold 1", "idea 1", "pile 2", "rolling 1", "monday 1", "Waiting 1")
 	figures := &timed{world: w}
 	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-loft")
 	for repository, want := range map[string][2]string{"abbey": {"7", "2"}, "loft": {"0", "1"}} {

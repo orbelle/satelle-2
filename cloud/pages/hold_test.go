@@ -44,7 +44,8 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	t.Parallel()
 	const needs, stopped, hold = home + "needs", home + "stopped", home + "hold"
 	w := threefold(t)
-	w.shows(home, "Actions 0 Nothing needs a person.", "Stopped 0 Nothing waits for the orchestrator.")
+	w.shows(home, "Actions 0 Nothing needs the operator.")
+	w.equal("the parts of Active with nothing in them", headsOf(w.page(home)), "Actions 0")
 	w.shows(hold, "On hold 0", "Nothing fits.")
 	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
 		w.create(id, engine.Created{Title: title})
@@ -53,12 +54,12 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
 	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
-	w.shows(needs, "Nothing needs a person.")
+	w.shows(needs, "Nothing needs the operator.")
 	w.toPatron("sto_1")
 
 	const heads = " ID Step Who Title Category Age "
 	w.shows(needs, "Actions 1"+heads+"sto_1 inking Ode gate patron asks patron")
-	w.shows(stopped, "Stopped 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(stopped, "With the orchestrator 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold")
@@ -67,8 +68,8 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
 	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
-	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 2 {
-		t.Errorf("AC2: the list does not mark what is parked and what is on hold:\n%s", page)
+	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 1 {
+		t.Errorf("AC2: the list does not mark what is on hold alone:\n%s", page)
 	}
 
 	w.post(w.form(stopped, "Move to inking"), "reason", "there is ink")
@@ -95,7 +96,7 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 	}
 	unseen := func() {
 		t.Helper()
-		w.shows(needs, "Nothing needs a person.")
+		w.shows(needs, "Nothing needs the operator.")
 		w.hides(needs, "Buy ink")
 		w.shows("/f/", "Actions 0")
 	}
@@ -108,13 +109,13 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
 	unseen()
-	w.shows(stopped, "Stopped 2", "Buy ink for sto_1", "Buy ink for sto_2")
+	w.shows(stopped, "With the orchestrator 2", "Buy ink for sto_1", "Buy ink for sto_2")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
 	w.shows(needs, "Actions 1", "Buy ink for sto_1")
 	w.hides(needs, "Buy ink for sto_2")
-	w.shows(stopped, "Stopped 1", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows(stopped, "With the orchestrator 1", "Buy ink for sto_2: "+engine.NoRoom)
 	w.shows("/f/", "Actions 1")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)

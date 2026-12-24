@@ -98,10 +98,7 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 func mark(seen Seen, all, less bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
-		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
-		for _, a := range h.Agents {
-			said = append(said, a.Until.After(now))
-		}
+		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents, troubles(h, now))
 		if h.Prime {
 			said = append(said, h.Waits())
 		}
@@ -110,7 +107,7 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 			said = append(said, number, most, limit, ok)
 		}
 		if less {
-			said = append(said, h.Stopped(), h.Room())
+			said = append(said, h.Room())
 		}
 		if all {
 			said = append(said, h.TakesLess())
@@ -121,6 +118,14 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 	}
 	data, _ := json.Marshal(said)
 	return digest(data)
+}
+
+func troubles(h cloud.Host, now time.Time) []any {
+	said := []any{h.ID, h.Prime, h.Gone, h.Serves, h.Cannot() != "", h.Remote(), h.Stopped(), len(h.Lacks()) != 0, h.Room() != nil, h.Nowhere()}
+	for _, a := range h.Agents {
+		said = append(said, a.Name, a.Program, a.Model, a.Effort, a.State, a.Until.After(now))
+	}
+	return said
 }
 
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {

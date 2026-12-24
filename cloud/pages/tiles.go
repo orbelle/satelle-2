@@ -111,14 +111,19 @@ func serving(hosts []cloud.Host) (n int) {
 }
 
 func (k *kept) counts() (all []count) {
-	for _, of := range [][2]string{{engine.InActions, toneSome}, {engine.InStopped, toneBad}, {engine.InRunning, ""}} {
-		f := k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })]
-		c := count{Label: f.Label, Size: f.number()}
-		if c.Size != 0 {
-			c.Tone = of[1]
+	add := func(label string, size int, tone string) {
+		if size == 0 {
+			tone = ""
 		}
-		all = append(all, c)
+		all = append(all, count{label, size, tone})
 	}
+	of := func(kind string) folder {
+		return k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == kind })]
+	}
+	actions, running := of(engine.InActions), of(engine.InRunning)
+	add(actions.Label, actions.number(), toneSome)
+	add("Issues", len(k.issues(time.Now())), toneSome)
+	add(running.Label, running.number(), "")
 	var starts []folder
 	for _, f := range k.views {
 		if f.kind == engine.InStart && slices.ContainsFunc(f.entries, func(e placed) bool { return !e.it.IsTask() }) {
@@ -163,7 +168,10 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 	for _, f := range all.Factories {
 		said = append(said, f.ID, f.Name)
 		if seen, err := h.seen(ctx, f.ID); err == nil {
-			said = append(said, seen.Head, serving(seen.Hosts), goneOf(seen.Hosts))
+			said = append(said, seen.Head)
+			for _, h := range seen.Hosts {
+				said = append(said, troubles(h, time.Now()))
+			}
 		}
 	}
 	return said, nil

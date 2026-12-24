@@ -77,8 +77,6 @@ func (e placed) dot() cell {
 	switch {
 	case e.kind == engine.InRunning:
 		c.Tone = toneGood
-	case e.kind == engine.InStopped:
-		c.Tone = toneBad
 	case e.kind == engine.InHold, e.kind == engine.InBefore:
 		c.Tone = toneSome
 	}
@@ -170,8 +168,6 @@ func (k *kept) leads(key string) string {
 	return ""
 }
 
-var nothing = map[string]string{engine.InActions: "Nothing needs a person.", engine.InRunning: "Nothing runs.", engine.InStopped: "Nothing waits for the orchestrator."}
-
 func (k *kept) sort(due []engine.Action) {
 	held := map[string]*engine.Held{}
 	for i, h := range k.status.Held {
@@ -184,8 +180,13 @@ func (k *kept) sort(due []engine.Action) {
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
 	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.gone) {
-		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, show: cloud.ViewAt(v.Kind, v.Name), at: atActions, room: v.Room}
-		if v.Kind != engine.InActions {
+		if v.Kind == engine.InStopped {
+			v.Label = "With the orchestrator"
+		}
+		f := folder{Label: v.Label, kind: v.Kind, show: cloud.ViewAt(v.Kind, v.Name), at: atActions, room: v.Room}
+		if v.Kind == engine.InActions {
+			f.Empty = "Nothing needs the operator."
+		} else {
 			f.at = filterAt(f.show, "")
 		}
 		for _, e := range v.Entries {
@@ -323,9 +324,11 @@ func (c current) about() (names []string) {
 
 func now(k *kept, r *http.Request) (string, any, bool) {
 	c := current{base: k.to(""), sent: sentBy(r)}
-	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InStopped, "stopped"}, {engine.InRunning, "running"}} {
+	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InRunning, "running"}, {engine.InStopped, "stopped"}} {
 		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
-		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
+		if f := k.views[i]; f.kind == engine.InActions || len(f.entries) != 0 {
+			c.Groups = append(c.Groups, k.viewed(f, r, of[1]))
+		}
 	}
 	return "Active", c, true
 }
@@ -376,12 +379,12 @@ func crew(k *kept, _ *http.Request) (string, any, bool) {
 }
 
 type place struct {
-	Label   string
-	Href    string
-	Number  string
-	Tone    string
-	Stopped string
-	Active  bool
+	Label  string
+	Href   string
+	Number string
+	Tone   string
+	Issues string
+	Active bool
 }
 
 func (p page) Views() [][]place {
@@ -393,14 +396,17 @@ func (p page) Views() [][]place {
 		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
 	}
 	work := add(nil, "Active", "", "")
+	switch n := len(p.issues); n {
+	case 0:
+	case 1:
+		work[0].Issues = "1 issue"
+	default:
+		work[0].Issues = fmt.Sprintf("%d issues", n)
+	}
 	for _, f := range p.views {
 		switch f.kind {
 		case engine.InRunning:
 			work[0].Number = f.Size()
-		case engine.InStopped:
-			if len(f.entries) != 0 {
-				work[0].Stopped = f.Size() + " stopped"
-			}
 		case engine.InActions:
 			work = add(work, f.Label, f.at, f.Size())
 			if slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" }) {
@@ -563,7 +569,9 @@ func (p page) closed(e placed) []cell {
 		if c.Form == "" {
 			c = chip{Text: it.Step}
 		}
-		c.Class = p.stands(it)
+		if e.kind != engine.InStopped {
+			c.Class = p.stands(it)
+		}
 		id.Text, step.Badge, category.Chips = it.ID, &c, p.category(it)
 		title.Turn, _ = shorten(cmp.Or(it.Title, it.ID), longest)
 	}

@@ -136,22 +136,26 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 	}
 	for what, c := range map[string]struct {
 		w    *world
+		with string
 		want []string
 	}{
-		"one start view with a limit":           {layout(t), []string{"Actions 2", "Stopped 1", "Running 1", "idea 1"}},
-		"one start view":                        {limbo, []string{"Actions 0", "Stopped 1", "Running 0", "idea 1"}},
-		"two start views":                       {ditties(nil), []string{"Actions 0", "Stopped 0", "Running 0", "Waiting to start 4"}},
-		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), []string{"Actions 0", "Stopped 0", "Running 0", "Waiting to start 4"}},
-		"a task alone at its start":             {task, []string{"Actions 2", "Stopped 0", "Running 1"}},
-		"no story":                              {newWorld(t), []string{"Actions 0", "Stopped 0", "Running 0"}},
-		"a run that failed on a machine":        {broom(false), []string{"Actions 0", "Stopped 1", "Running 0"}},
-		"a run that failed on one that is gone": {broom(true), []string{"Actions 0", "Stopped 0", "Running 0"}},
+		"one start view with a limit":           {layout(t), "1", []string{"Actions 2", "Issues 0", "Running 1", "idea 1"}},
+		"one start view":                        {limbo, "1", []string{"Actions 0", "Issues 0", "Running 0", "idea 1"}},
+		"two start views":                       {ditties(nil), "0", []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
+		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), "0", []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
+		"a task alone at its start":             {task, "0", []string{"Actions 2", "Issues 0", "Running 1"}},
+		"no story":                              {newWorld(t), "0", []string{"Actions 0", "Issues 0", "Running 0"}},
+		"a run that failed on a machine":        {broom(false), "1", []string{"Actions 0", "Issues 1", "Running 0"}},
+		"a run that failed on one that is gone": {broom(true), "0", []string{"Actions 0", "Issues 1", "Running 0"}},
 	} {
 		got := countsOf(c.w.tiles()["Scriptorium"])
 		c.w.equal(what, got, c.want...)
-		var shown []string
-		shown = append(shown, words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), filterOf(c.w.page(filter("stopped"))), filterOf(c.w.page(filter("running"))))
-		c.w.equal(what+": the page of the factory", got[:3], shown...)
+		issues := "0"
+		if m := regexp.MustCompile(`(\d+) issue`).FindStringSubmatch(textsOf(viewsOf(c.w.page(home)))[0]); m != nil {
+			issues = m[1]
+		}
+		c.w.equal(what+": the page of the factory", got[:3], words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), "Issues "+issues, filterOf(c.w.page(filter("running"))))
+		c.w.equal(what+": the filter of what waits for the orchestrator", []string{filterOf(c.w.page(filter("stopped")))}, "With the orchestrator "+c.with)
 		if len(got) == 4 && strings.HasPrefix(got[3], "idea ") {
 			c.w.equal(what+": the view of its start", got[3:], filterOf(c.w.page(filter("start/idea"))))
 		}
@@ -197,24 +201,33 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 	})
 }
 
-func TestWhatWaitsAndWhatStoppedStandOutWithNumberAndName(t *testing.T) {
+func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
+	silent := working(5, "nuc")
+	silent.Serves = false
 	c, _ := w.chromium("/f/")
-	for _, scheme := range []string{"light", "dark"} {
-		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
-		var got []string
-		c.Run(`(() => {
-			const colour = name => { const e = document.createElement('i'); e.style.color = 'var(' + name + ')'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
-			const names = {[colour('--state-waiting')]: 'waits', [colour('--state-held')]: 'held'};
-			return [...document.querySelectorAll('.tile dl div')].map(e => {
-				const label = e.querySelector('dt'), size = e.querySelector('dd');
-				const seen = [label, size].every(p => p.getBoundingClientRect().height > 10 && getComputedStyle(p).visibility === 'visible');
-				return label.textContent + ' ' + size.textContent + ' ' + (names[getComputedStyle(size).color] || 'plain') + (seen ? '' : ' unseen');
-			});
-		})()`, &got)
-		w.equal(scheme, got, "Actions 2 waits", "Stopped 1 held", "Running 1 plain", "idea 1 plain", "Actions 0 plain", "Stopped 0 plain", "Running 0 plain")
+	list := ""
+	c.Run("document.URL", &list)
+	for issues, hosts := range map[string][]cloud.Host{"Issues 1 waits": {working(4, "home"), silent}, "Issues 0 plain": {working(4, "home")}} {
+		w.source.beat(hosts...)
+		c.Open(list)
+		c.Wait("document.querySelectorAll('.tile').length === 2")
+		for _, scheme := range []string{"light", "dark"} {
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			var got []string
+			c.Run(`(() => {
+				const colour = name => { const e = document.createElement('i'); e.style.color = 'var(' + name + ')'; document.body.append(e); const c = getComputedStyle(e).color; e.remove(); return c; };
+				const names = {[colour('--state-waiting')]: 'waits', [colour('--state-held')]: 'held'};
+				return [...document.querySelectorAll('.tile dl div')].map(e => {
+					const label = e.querySelector('dt'), size = e.querySelector('dd');
+					const seen = [label, size].every(p => p.getBoundingClientRect().height > 10 && getComputedStyle(p).visibility === 'visible');
+					return label.textContent + ' ' + size.textContent + ' ' + (names[getComputedStyle(size).color] || 'plain') + (seen ? '' : ' unseen');
+				});
+			})()`, &got)
+			w.equal(scheme, got, "Actions 2 waits", issues, "Running 1 plain", "idea 1 plain", "Actions 0 plain", issues, "Running 0 plain")
+		}
 	}
 }
 
@@ -227,7 +240,7 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 		if got := words(all["Scriptorium"]); got != "its ledger cannot be read now" {
 			t.Errorf("the tile of a ledger that cannot be read says %q", got)
 		}
-		w.equal("the other tile", countsOf(all["Bindery"]), "Actions 0", "Stopped 0", "Running 0")
+		w.equal("the other tile", countsOf(all["Bindery"]), "Actions 0", "Issues 0", "Running 0")
 		body := w.page("/f/")
 		ask, mark := between(body, `data-ask="`, `"`), between(body, `data-mark="`, `"`)
 		if !strings.Contains(body, `<a href="`+home+`">Scriptorium</a>`) {
@@ -253,7 +266,7 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 		if !fetched || w.source.calls != read {
 			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.calls-read)
 		}
-		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 3", "Stopped 0", "Running 1", "idea 1")
+		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 3", "Issues 0", "Running 1", "idea 1")
 		body = w.page("/f/")
 		ask, mark = between(body, `data-ask="`, `"`), between(body, `data-mark="`, `"`)
 		time.Sleep(5 * time.Minute)

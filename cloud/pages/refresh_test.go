@@ -652,7 +652,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
-	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: time.Now(), Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: time.Now()}
+	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: time.Now(), Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}
 	w.source.beat(nuc)
 	d := w.desk("/f/")
 	d.is("the first list", "document.querySelectorAll('.tile').length === 2")
@@ -673,15 +674,26 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 		beat := nuc
 		beat.Seen = nuc.Seen.Add(15 * time.Second)
 		beat.Offer = offers("2.3.32", "0123abcd", 6, 2, "")
+		checked := scribe
+		checked.Checked = scribe.Checked.Add(15 * time.Second)
+		beat.Agents = []cloud.Agent{checked}
 		w.source.beat(beat)
 	})
-	asks("a beat", "changes")
+	asks("a beat with a new check of an agent", "changes")
 	if w.source.calls != read {
 		t.Errorf("with nothing new the ledgers were read %d times", w.source.calls-read)
 	}
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
 	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '2' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
+	d.change(func() {
+		limited := nuc
+		scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour)
+		limited.Agents = []cloud.Agent{scribe}
+		w.source.beat(limited)
+	})
+	asks("an agent at its limit", "changes page")
+	d.is("an agent at its limit", same+" && tiles.every(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').includes('Issues 1'))")
 	d.change(func() {
 		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Seen: nuc.Seen})
 	})

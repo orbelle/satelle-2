@@ -587,7 +587,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
 							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
 					})()`, &now)
-					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Stopped", "Running"}) || !now.Below || !now.Age || !now.Asks {
+					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running", "With the orchestrator"}) || !now.Below || !now.Age || !now.Asks {
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}
@@ -629,6 +629,9 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 	for id, tags := range map[string][]string{"sto_wet": {"mood:wet"}, "sto_also": {"mood:wet", "alone"}} {
 		w.raise(id, tags...)
 	}
+	silent := working(5, "nuc")
+	silent.Serves = false
+	w.source.hosts = append(w.source.hosts, silent)
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for path, marked := range map[string]string{home: "Active", listed + "?tag=mood%3Awet": "Stories"} {
@@ -646,13 +649,13 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 			}
 			c.Run(`(() => {
 				const probe = document.createElement('div'), box = e => e.getBoundingClientRect();
-				probe.style.color = 'var(--state-held)';
+				probe.style.color = 'var(--state-waiting)';
 				document.body.append(probe);
 				const want = getComputedStyle(probe).color;
 				probe.remove();
-				const first = document.querySelector('.views a'), [stopped, runs] = first.querySelectorAll('.count'), gap = box(runs).left - box(stopped).right;
-				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(), Got: getComputedStyle(stopped).color, Want: want,
-					Beside: stopped.innerText === '1 stopped' && runs.innerText === '1' && Math.abs(box(stopped).top - box(runs).top) < 2 && gap > 0 && gap < 20 && box(runs).right <= box(first).right,
+				const first = document.querySelector('.views a'), [issues, runs] = first.querySelectorAll('.count'), gap = box(runs).left - box(issues).right;
+				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(), Got: getComputedStyle(issues).color, Want: want,
+					Beside: issues.innerText === '1 issue' && runs.innerText === '1' && Math.abs(box(issues).top - box(runs).top) < 2 && gap > 0 && gap < 20 && box(runs).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
 			if menu.Marked != marked || menu.Got != menu.Want || !menu.Beside || len(menu.Links) != 6 {

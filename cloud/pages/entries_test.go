@@ -176,7 +176,7 @@ func TestTheDotHasTheColourOfItsView(t *testing.T) {
 	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	want := map[string]string{"sto_runs": "running", "sto_stopped": "held", "sto_hold": "waiting", "sto_before": "waiting", "sto_asks": "parked", "sto_start": "parked", "sto_queue": "parked",
+	want := map[string]string{"sto_runs": "running", "sto_stopped": "parked", "sto_hold": "waiting", "sto_before": "waiting", "sto_asks": "parked", "sto_start": "parked", "sto_queue": "parked",
 		"sto_waits": "parked", "sto_ends": "parked"}
 	for _, scheme := range []string{"light", "dark"} {
 		seen := map[string]int{}
@@ -189,6 +189,14 @@ func TestTheDotHasTheColourOfItsView(t *testing.T) {
 					all[row.id.slice(2)] = ['running', 'held', 'waiting', 'parked'].filter(state => { probe.style.color = 'var(--state-' + state + ')'; return getComputedStyle(probe).color === dot.backgroundColor; }).join(' ') + (parseFloat(dot.width) > 5 ? '' : ' is not there');
 				}
 				return all; })()`, &got)
+			if _, there := got["sto_stopped"]; there {
+				var plain bool
+				c.Run(`(() => { const badge = document.querySelector('#s-sto_stopped .stage .badge'), probe = badge.cloneNode(true); probe.className = 'badge'; badge.after(probe);
+					const look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor + s.borderColor; }, same = look(badge) === look(probe); probe.remove(); return same; })()`, &plain)
+				if !plain {
+					t.Errorf("%s: the step of sto_stopped on %s has the colour of a state", scheme, path)
+				}
+			}
 			for id, tone := range got {
 				if seen[id]++; tone != want[id] {
 					t.Errorf("%s: the dot of %s on %s has the colour %q, and not %q", scheme, id, path, tone, want[id])

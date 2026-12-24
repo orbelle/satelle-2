@@ -311,7 +311,8 @@ satelle unhold sto_1
   not moved: take it off first.
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped is
-  what a parked step or a queue leaves to the orchestrator. Only Actions is
+  what a parked step or a queue leaves to the orchestrator. The web calls it With
+  the orchestrator. Only Actions is
   counted as needing a person. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
@@ -341,8 +342,8 @@ satelle schedule unhold tidy
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with how many items run, and before that how many have stopped, when there
-  are any
+- Active, with how many items run, and before that how many issues are open, in amber,
+  when there are any
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
@@ -352,8 +353,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
-Active shows Actions, Stopped and Running, and above them the group Issues while a
-machine or an agent is in trouble. See "Issues on Active".
+Active shows Issues, Actions, Running and With the orchestrator, in this order. A part
+with nothing in it is left out, except Actions, which then says that nothing needs the
+operator. See "Issues on Active".
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
@@ -361,7 +363,7 @@ these views, by the first that holds:
 
 1. Running: a machine works on it.
 2. Actions: a person can decide. Where actions are for the orchestrator first, those that still wait for it are here too.
-3. Stopped: it waits for the orchestrator. A schedule whose last task failed is here too.
+3. With the orchestrator: it waits for the orchestrator. A schedule whose last task failed is here too.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
@@ -479,8 +481,9 @@ reason, and links to the machine or the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
 row in the colour of waiting only slows it. The row goes at the next refresh once
-the trouble is over. An issue asks for no answer, and is not counted among what
-needs a person. A machine whose serve was stopped in order, or that was signed
+the trouble is over. The number of issues stands in amber at Active in the menu, and
+as Issues on the tile of the factory. An issue asks for no answer, and is not counted
+among what needs a person. A machine whose serve was stopped in order, or that was signed
 out, is no issue. Neither is one that takes fewer items than its most.
 
 One row, "short of room", is for the whole factory. It is there when an item that is
@@ -747,8 +750,8 @@ it. A change is on it within three seconds.
   served, the server does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
-- Actions, Stopped and Running are the views of the pages, with a line for each
-  entry: ID, step, who works on it and where, title, and for how long. Running
+- Actions, Stopped and Running are the views of the pages, which call Stopped With
+  the orchestrator. They have a line for each entry: ID, step, who works on it and where, title, and for how long. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
 - Where actions are for the orchestrator first, the title of an entry that waits for the
