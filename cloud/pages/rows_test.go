@@ -533,7 +533,7 @@ func TestEachListOpensWithoutScriptAC8(t *testing.T) {
 	}
 	for _, id := range []string{"sto_5", "sto_6"} {
 		w.source.asked = 0
-		if w.page(listed + "/" + id); w.source.asked != 1 {
+		if w.alone(listed + "/" + id); w.source.asked != 1 {
 			t.Errorf("AC8: the page of %s asks for the machines %d times", id, w.source.asked)
 		}
 	}

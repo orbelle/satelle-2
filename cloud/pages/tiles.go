@@ -129,7 +129,7 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 		t.Fault = true
 		return t
 	}
-	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(now, h.source.Cleared(ctx, f.ID))
+	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(now, h.source.Issues(ctx, f.ID))
 	t.Waits = k.persons(k.view(engine.InActions).entries)
 	t.ends, t.Word = k.ended(now)
 	t.lates = k.status.lates()
@@ -155,14 +155,14 @@ func serving(hosts []cloud.Host) (n int) {
 	return n
 }
 
-func (k *kept) measures(now time.Time, cleared []cloud.Clear) []measure {
+func (k *kept) measures(now time.Time, record []cloud.Issue) []measure {
 	at := func(label string, size int, tone, path string) measure {
 		if size == 0 {
 			tone = toneQuiet
 		}
 		return measure{Label: label, Size: size, Tone: tone, Href: k.to(path)}
 	}
-	issues, _ := parted(k.found(now), cleared)
+	issues, _ := parted(k.found(now), record)
 	tone := ""
 	if slices.ContainsFunc(issues, func(i issue) bool { return i.level() >= slows }) {
 		tone = toneSome
@@ -214,7 +214,7 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 			continue
 		}
 		if seen, err := h.seen(ctx, f.ID); err == nil {
-			said = append(said, seen.Head, seen.Cleared)
+			said = append(said, seen.Head, noted(seen.Issues))
 			for _, h := range seen.Hosts {
 				said = append(said, troublesOf(h, time.Now()))
 			}

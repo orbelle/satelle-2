@@ -27,6 +27,7 @@ const slows = 1
 var levels = []string{toneOff, toneSome, toneBad}
 
 type issue struct {
+	kind    string
 	key     string
 	name    string
 	who     string
@@ -39,6 +40,7 @@ type issue struct {
 	when    cell
 	fields  []field
 	leads   point
+	record  cloud.Issue
 }
 
 func (i issue) level() int { return slices.Index(levels, i.tone) }
@@ -53,11 +55,14 @@ func (k *kept) acted(key string) bool {
 	return slices.ContainsFunc(k.view(engine.InActions).entries, func(e placed) bool { return e.key() == key })
 }
 
-func parted(found []issue, cleared []cloud.Clear) (seen, hidden []issue) {
+func parted(found []issue, record []cloud.Issue) (seen, hidden []issue) {
 	for _, i := range found {
-		switch {
-		case i.acted:
-		case slices.ContainsFunc(cleared, func(c cloud.Clear) bool { return c.Key == i.key && i.level() <= c.Level }):
+		n := slices.IndexFunc(record, func(o cloud.Issue) bool { return o.Key == i.key })
+		if n < 0 || i.acted {
+			continue
+		}
+		switch i.record = record[n]; {
+		case i.record.Cleared && i.level() <= i.record.Level:
 			hidden = append(hidden, i)
 		default:
 			seen = append(seen, i)
@@ -101,9 +106,9 @@ type troubles struct {
 }
 
 func (p page) Issues() troubles {
-	seen, hidden := parted(p.found(), p.cleared)
+	seen, hidden := parted(p.found(), p.issues)
 	t := troubles{table: p.table("issues", ""), Size: len(seen), Cleared: len(hidden), Shown: p.query.Get("cleared") != ""}
-	t.Class, t.Heads = "issues", []string{"", "Issue", "Where", "What follows", "When", ""}
+	t.Class, t.Heads = "issues", []string{"", "ID", "Issue", "Where", "What follows", "When", ""}
 	turn := maps.Clone(p.query)
 	if turn.Del("cleared"); !t.Shown {
 		turn.Set("cleared", "1")
@@ -130,12 +135,13 @@ func (p page) Issues() troubles {
 		switch {
 		case n >= t.Size:
 			r.Quiet, clears.Badge = true, &chip{Class: toneOff, Text: "cleared"}
-		case i.warns() && p.Account != nil:
-			clears.Clear = &clearing{Action: p.Base + "issues/" + url.PathEscape(i.key) + "/clear", Token: p.Account.Form, Level: i.level(), Name: i.name + ": " + i.badge}
+		case i.warns() && i.level() == i.record.Level && p.Account != nil:
+			clears.Clear = &clearing{Action: p.issueAt(i.record.ID) + "/clear", Token: p.Account.Form, Level: i.level(), Name: i.name + ": " + i.badge}
 		}
-		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when, clears}
+		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, {Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], i.when, clears}
 		if r.Open {
-			r.Fields, r.Leads = i.fields, i.leads
+			r.Fields, r.Leads = append(i.fields, p.recorded(i.now())...), i.leads
+			r.Fields = append(r.Fields, field{Label: "Address", List: []point{{Href: p.issueAt(i.record.ID), Text: i.record.ID}}})
 		}
 		t.Rows = append(t.Rows, r)
 	}
@@ -147,7 +153,7 @@ func able(all []machine) []machine {
 }
 
 func (p page) ofStep(it engine.Item, why string) issue {
-	return issue{key: "issue-step-" + it.ID, name: p.Title(it.ID), who: theOrchestrator, acted: p.kept.acted(it.ID), badge: "cannot be done", tone: toneBad,
+	return issue{kind: "nowhere", key: "issue-step-" + it.ID, name: p.Title(it.ID), who: theOrchestrator, acted: p.kept.acted(it.ID), badge: "cannot be done", tone: toneBad,
 		follows: p.Title(it.ID) + " waits at " + it.Step, reason: why, when: cell{Text: none},
 		fields: []field{{Label: "Why", Text: why}}, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {it.ID}}.Encode(), Text: "Open " + it.ID}}
 }
@@ -159,7 +165,7 @@ func (p page) ofMessages(it *engine.Item) (found []issue) {
 			if staff.NeedsPerson(m.Reason) {
 				who = theOperator
 			}
-			found = append(found, issue{key: fmt.Sprintf("issue-message-%d", m.ID), name: p.Title(it.ID), who: who, acted: p.kept.acted(it.ID), badge: "not sent", tone: toneSome,
+			found = append(found, issue{kind: "message", key: fmt.Sprintf("issue-message-%d", m.ID), name: p.Title(it.ID), who: who, acted: p.kept.acted(it.ID), badge: "not sent", tone: toneSome,
 				follows: "A message to whoever asked for " + p.Title(it.ID) + " waits", reason: m.Reason, when: p.age(m.Stood),
 				fields: []field{{Label: "Why", Text: m.Reason}, {Label: "Since", At: m.Stood}}, leads: point{Href: p.Story(it.ID), Text: "Open " + it.ID}})
 		}
@@ -174,7 +180,7 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 	reasons, load := field{Label: "Why", List: m.less()}, field{Label: "Load", Text: m.measured()}
 	seen := field{Label: "Last answered", At: m.Seen, Seen: m.ID}
 	add := func(kind, who, badge, tone, follows, reason string) {
-		found = append(found, issue{key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, who: who, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
+		found = append(found, issue{kind: kind, key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, who: who, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
 			when: cell{Text: none}, fields: []field{reasons, load, seen}, leads: point{Href: p.Base + atStatus + "?" + url.Values{"open": {m.key()}}.Encode(), Text: "Open the machine " + m.Called}})
 	}
 	tone, follows := toneBad, "No machine takes work"
@@ -234,7 +240,7 @@ func (p page) shortOfRoom(all []machine) (found []issue) {
 	if !ok || room == nil {
 		return nil
 	}
-	i := issue{key: "issue-room", name: "room", who: nobody, badge: "short of room", tone: toneSome, when: p.age(room.Since),
+	i := issue{kind: "room", key: "issue-room", name: "room", who: nobody, badge: "short of room", tone: toneSome, when: p.age(room.Since),
 		leads: point{Href: p.Base + atMachines, Text: "Open the machines"}}
 	wait := "1 item waits for a place, since "
 	if room.Items != 1 {
@@ -270,7 +276,7 @@ func (p page) fullBacklog() []issue {
 	if n := len(full.Waits); n != 1 {
 		wait = fmt.Sprintf("%d stories wait", n)
 	}
-	return []issue{{key: "issue-full", name: full.Step, who: theOrchestrator, badge: "full", tone: toneSome, reason: full.Reason, when: cell{Text: none},
+	return []issue{{kind: "full", key: "issue-full", name: full.Step, who: theOrchestrator, badge: "full", tone: toneSome, reason: full.Reason, when: cell{Text: none},
 		follows: wait + " to get in at " + full.Step + ", and room comes when one there starts or ends",
 		fields: []field{{Label: "Why", Text: cmp.Or(full.Reason, none)},
 			{Label: "What makes room", Text: "A story at " + full.Step + " starts, ends or is put on hold, or a story finishes. Then the first in line is judged again by itself."},
@@ -299,10 +305,10 @@ func (p page) stalls() (found []issue) {
 		if len(waits) == 0 {
 			waits = s.Waits
 		}
-		at, i := "in queue "+s.Queue, issue{key: "issue-queue-" + s.Queue, name: s.Queue, leads: point{Href: p.Base + queueAt(s.Queue), Text: "Open the queue"}}
+		at, i := "in queue "+s.Queue, issue{kind: "still", key: "issue-queue-" + s.Queue, name: s.Queue, leads: point{Href: p.Base + queueAt(s.Queue), Text: "Open the queue"}}
 		if s.Queue == "" {
 			at = "at " + s.Step + " of " + s.Workflow
-			i = issue{key: "issue-parked-" + s.Workflow + "-" + s.Step, name: s.Step, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {waits[0]}}.Encode(), Text: "Open " + waits[0]}}
+			i = issue{kind: "parked", key: "issue-parked-" + s.Workflow + "-" + s.Step, name: s.Step, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {waits[0]}}.Encode(), Text: "Open " + waits[0]}}
 		}
 		i.acted, i.badge, i.tone, i.when = acted, "nothing moves", toneSome, p.age(s.Since)
 		i.who = map[string]string{engine.ForPerson: theOperator, engine.ForOrchestrator: theOrchestrator, engine.ForHold: nobody}[s.For]
@@ -381,7 +387,7 @@ func (p page) ofAgent(a agent, crew []agent, works []machine) (found []issue) {
 		if harmless {
 			tone = toneOff
 		}
-		i := issue{key: "issue-" + kind + "-" + a.Name, name: a.Name, who: who, badge: badge, tone: tone, follows: follows, when: cell{Text: none},
+		i := issue{kind: kind, key: "issue-" + kind + "-" + a.Name, name: a.Name, who: who, badge: badge, tone: tone, follows: follows, when: cell{Text: none},
 			leads: point{Href: p.Base + atAgents + "?" + url.Values{"open": {"agent-" + a.Name}}.Encode(), Text: "Open the agent " + a.Name}}
 		var until time.Time
 		for _, m := range on {

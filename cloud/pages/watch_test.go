@@ -102,12 +102,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("work that waits for a place changes the mark of a page that does not show it, or not that of Active")
 	}
 
-	w.source.cleared = map[string][]cloud.Clear{"ann": {{Key: "issue-room", Level: 1, Made: now}}}
+	w.source.issues = []troubled{{cloud.Issue{ID: "iss_00000001", Key: "issue-room", Level: 1}, map[string]bool{"ann": true}}}
 	w.source.beat(nuc, attic)
 	if w.mark("") != narrow || w.mark("?less=1") == troubles {
 		t.Error("a cleared issue changes the mark of a page that does not show it, or not that of Active")
 	}
-	w.source.cleared = nil
+	w.source.issues = nil
 
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
@@ -168,6 +168,7 @@ func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 			})
 			w.raise("sto_1")
 			w.queued("sto_1")
+			stop := w.follows()
 			var ask, mark string
 			open := func() (body string) {
 				t.Helper()
@@ -196,6 +197,7 @@ func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 			if !told() {
 				t.Errorf("%s: it is not told to fetch itself once the time is over", path)
 			}
+			time.Sleep(10 * time.Second)
 			if body := open(); !strings.Contains(body, shown) || told() {
 				t.Errorf("%s: the new page does not show the issue, or is told to fetch itself again", path)
 			}
@@ -203,7 +205,7 @@ func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 			if told() {
 				t.Errorf("%s: it is told to fetch itself again later", path)
 			}
-			time.Sleep(time.Hour)
+			stop()
 		}
 	})
 }

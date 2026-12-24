@@ -206,7 +206,23 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	}
 }
 
-var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "members"}
+func (c *club) troubled(factory string, at client.SignIn, b *browsertest.Browser, server ...string) (id string) {
+	c.t.Helper()
+	if _, err := at.Beat(c.t.Context(), factory, cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1,"lacks":{"tool quill":"it is not installed"}}`)}); err != nil {
+		c.t.Fatal(err)
+	}
+	for end := time.Now().Add(time.Minute); id == ""; time.Sleep(100 * time.Millisecond) {
+		if m := issued.FindStringSubmatch(b.Open(append(server, c.server)[0] + "/f/" + factory + "/").Body); m != nil {
+			id = m[2]
+		}
+		if time.Now().After(end) {
+			c.t.Fatalf("the trouble of %s never becomes an issue", factory)
+		}
+	}
+	return id
+}
+
+var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "members", "issues"}
 
 func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 	c.t.Helper()
@@ -219,6 +235,7 @@ func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
+	id := c.troubled("north", c.at, c.ann)
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		opens := func(path string, rights ...string) {
@@ -244,6 +261,8 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			}
 			opens("/f/north/"+path, rights...)
 		}
+		opens("/f/north/issues/"+id, "see")
+		opens("/f/north/stories?q="+id, "see")
 
 		invite := url.Values{"do": {"invite"}, "address": {"x-" + role + "@example.com"}, "name": {"x-" + role}, "role": {"user"}}
 		got, none := c.asks(b, "north", invite), c.asks(b, "nowhere", invite)
@@ -256,7 +275,7 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 		}
 		settings := b.Open(c.server + "/settings")
 		clears := func(factory string) *browsertest.Page {
-			return b.Post(settings, "/f/"+factory+"/issues/issue-room/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
+			return b.Post(settings, "/f/"+factory+"/issues/"+id+"/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
 		}
 		if got, none := clears("north"), clears("nowhere"); has(role, "see") && got.Status != http.StatusSeeOther || !has(role, "see") && (got.Status != http.StatusNotFound || got.Body != none.Body) {
 			t.Errorf("%s clears an issue, and is answered %d:\n%s", role, got.Status, got.Body)
@@ -328,19 +347,27 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 	west := joined(t, signedIn(t, bobs, hub, s.SignIn(bobs, bob)), "west", ranked)
 	west.story("sto_1", "Ode to snow")
 	west.send()
+	of := map[string]string{"south": c.troubled("south", c.at, c.ann), "west": c.troubled("west", west.at, s.SignIn(bobs, bob), bobs)}
 
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		machine := signedIn(t, c.server, c.hub, b)
 		for _, other := range []string{"south", "west"} {
 			session := connected(t, s, c.server, b)
-			for _, path := range append([]string{""}, viewsOf...) {
+			for _, path := range append([]string{"", "issues/" + of[other], "stories?q=" + of[other]}, viewsOf...) {
 				c.sameAsNone(b, role, "/f/"+other+"/"+path)
 			}
 			c.sameAsNone(b, role, "/events?factory="+other)
 			invite := url.Values{"do": {"invite"}, "address": {"x@example.com"}, "name": {"x"}, "role": {"admin"}}
 			if got, none := c.asks(b, other, invite), c.asks(b, "nowhere", invite); got.Status != http.StatusNotFound || got.Body != none.Body {
 				t.Errorf("%s invites to %s, and is answered %d:\n%s", role, other, got.Status, got.Body)
+			}
+			settings := b.Open(c.server + "/settings")
+			clears := func(factory string) *browsertest.Page {
+				return b.Post(settings, "/f/"+factory+"/issues/"+of[other]+"/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
+			}
+			if got, none := clears(other), clears("nowhere"); got.Status != http.StatusNotFound || got.Body != none.Body {
+				t.Errorf("%s clears an issue of %s, and is answered %d:\n%s", role, other, got.Status, got.Body)
 			}
 			for _, calls := range []map[string]map[string]any{callsOf, changesOf} {
 				for tool, given := range calls {
@@ -463,6 +490,9 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 		return n
 	}
 	page := c.ann.Open(c.server + home)
+	for end := time.Now().Add(time.Minute); !row.MatchString(page.Body) && time.Now().Before(end); page = c.ann.Open(c.server + home) {
+		time.Sleep(100 * time.Millisecond)
+	}
 	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(row.FindString(page.Body))
 	if action == nil || shows(bo) == "" || shows(phone) == "" {
 		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
@@ -477,6 +507,9 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 	}
 	if shows(bo) == "" {
 		t.Error("it is gone for another member")
+	}
+	if key := issued.FindStringSubmatch(page.Body)[1]; !strings.Contains(bo.Open(c.server+home+"?open="+key).Body, "cleared by ann") {
+		t.Error("another member does not see who cleared it")
 	}
 	if after := stored(); after != before {
 		t.Errorf("a clear made %d events and acts", after-before)

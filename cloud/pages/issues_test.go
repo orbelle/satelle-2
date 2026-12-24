@@ -27,13 +27,22 @@ func issuesOf(body string) (keys []string) {
 	return slices.DeleteFunc(entriesOf(body), func(key string) bool { return !strings.HasPrefix(key, "issue-") })
 }
 
+var anID = regexp.MustCompile(`(?s)^.*?</td>\s*<td class="id"><span data-id="(iss_[0-9a-f]{8})">`)
+
+func issueIn(row string) string {
+	if m := anID.FindStringSubmatch(row); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
 func (w *world) issue(when, key, tone, want string) {
 	w.t.Helper()
 	row := w.line(home, key)
 	if tone != "held" {
 		want += " Clear"
 	}
-	if got := words(row); got != want {
+	if got := words(row); got != issueIn(row)+" "+want || issueIn(row) == "" {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
 	if !strings.Contains(row, `<span class="dot tone-`+tone+`"`) || !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
@@ -180,19 +189,21 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 	until := "at its limit until " + at.UTC().Format("2006-01-02 15:04") + " UTC: "
 	for _, c := range []struct {
 		key, to, row, text string
+		where, badge       string
 		says               []string
 	}{
-		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
-		{"issue-lacks-5", home + "status?open=machine-5", "machine-5", "Open the machine nuc", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
-		{"issue-away-7", home + "status?open=machine-7", "machine-7", "Open the machine attic", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
+		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", "scribe", "at its limit", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
+		{"issue-lacks-5", home + "status?open=machine-5", "machine-5", "Open the machine nuc", "nuc", "lacks something", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
+		{"issue-away-7", home + "status?open=machine-7", "machine-7", "Open the machine attic", "attic", "no answer", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
 	} {
 		if closed := w.closed(c.key); strings.Contains(closed, "to the end") {
 			t.Errorf("the closed row %s holds the whole reason: %s", c.key, closed)
 		}
-		w.has(c.key, w.opened(c.key), c.says...)
+		w.has(c.key, w.opened(c.key), append(c.says, "Kind a", "Where "+c.where, "Says "+c.badge, "Costs ", "Began 20")...)
 		row := w.line(opens(home, c.key), c.key)
-		if links := linksOf(between(row, `class="opened"`, "</tr>")); len(links) != 0 {
-			t.Errorf("%s has the plain links %v", c.key, links)
+		id := issueIn(row)
+		if links := linksOf(between(row, `class="opened"`, "</tr>")); !slices.Equal(links, []link{{id, home + "issues/" + id}}) {
+			t.Errorf("%s of the ID %q has the plain links %v", c.key, id, links)
 		}
 		to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">([^<]*)</a>`).FindStringSubmatch(row)
 		if to == nil || to[1] != c.to || to[2] != c.text {
@@ -202,6 +213,18 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 			t.Errorf("%s does not open %s", to[1], c.row)
 		}
 	}
+	w.source.beat(w.source.hosts...)
+	w.clears("ann", "issue-away-7")
+	second.Gone = true
+	w.source.beat(first, second, third)
+	first.Agents = limited("spare", at)
+	w.source.beat(first, second, third)
+	w.notes()
+	first.Agents = limited("", at)
+	first.Agents[0].Fallback = "spare"
+	w.source.beat(first, second, third)
+	w.has("one that others cleared", words(between(w.pageOf("bo", opens(home, "issue-away-7")), `class="opened"`, "</tr>")), "Since then cleared by ann 20")
+	w.has("one that got worse", w.opened("issue-limit-scribe"), "Since then got better: it costs nothing now 20", "got worse: it stops the work 20")
 }
 
 func TestAMachineThatWasSwitchedOffOrTakenOutIsNoIssue(t *testing.T) {
@@ -581,6 +604,7 @@ func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
 
 func (w *world) pageOf(person, path string) string {
 	w.t.Helper()
+	w.notes()
 	rec := w.get(path, "Person", person)
 	if rec.Code != http.StatusOK {
 		w.t.Fatalf("%s of %s answers %d: %s", path, person, rec.Code, rec.Body)
@@ -611,10 +635,12 @@ func (w *world) clears(person, key string, seen ...string) (left string) {
 func (w *world) follows() (stop func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
+	w.still = true
 	go func() {
 		defer close(done)
 		w.handler.(*pages.Pages).Run(ctx, log.New(w.t.Output(), "", 0))
 	}()
+	synctest.Wait()
 	return func() {
 		cancel()
 		<-done
@@ -782,7 +808,7 @@ func TestAnIssueThatGotWorseSinceThePageWasShownIsNotCleared(t *testing.T) {
 	first.Agents = limited("spare", time.Now().Add(time.Hour))
 	w.source.beat(first)
 	w.clears("ann", "issue-limit-scribe")
-	w.source.cleared = nil
+	w.source.issues = nil
 	works := working(5, "nuc")
 	works.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}}
 	first.Agents = limited("", time.Now().Add(time.Hour))
@@ -824,5 +850,93 @@ func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
 		if !strings.Contains(body, ">Hide cleared</a>") {
 			t.Errorf("%s has no link that hides them again", path)
 		}
+	}
+}
+
+func TestAnIssueKeepsItsIDUntilItsTroubleHasEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	well, silent := working(4, "home"), working(5, "nuc")
+	silent.Serves = false
+	const key = "issue-away-5"
+	id := func(person string) string {
+		t.Helper()
+		row := rowsOf(w.pageOf(person, home))[key]
+		if issueIn(row) == "" {
+			t.Fatalf("%s sees no ID: %s", person, row)
+		}
+		return issueIn(row)
+	}
+	w.source.beat(well, silent)
+	first := id("ann")
+	same := func(when, person string) {
+		t.Helper()
+		if got := id(person); got != first {
+			t.Errorf("%s the ID is %s for %s, and was %s", when, got, person, first)
+		}
+	}
+	same("for another member", "bo")
+	gone := silent
+	gone.Gone = true
+	w.source.beat(well, gone)
+	same("with other words", "ann")
+	stops := gone
+	stops.Prime = true
+	w.source.beat(stops)
+	same("once it stops the work", "ann")
+	w.restart()
+	same("after a restart", "bo")
+	w.source.beat(well, working(5, "nuc"))
+	w.equal("once it is over", issuesOf(w.page(home)))
+	w.source.beat(well, silent)
+	if got := id("ann"); got == first {
+		t.Errorf("the same trouble later has the ID %s of the one before", got)
+	}
+}
+
+func TestAnEndedIssueIsFoundByItsIDItsAddressAndTheListOfTheEnded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "What iss_00000009 was about"})
+	well, silent := working(4, "home"), working(5, "nuc")
+	silent.Serves = false
+	const list = home + "issues"
+	leads := func(when string) {
+		t.Helper()
+		if !slices.Contains(linksOf(w.page(home)), link{"Ended issues", list}) {
+			t.Errorf("%s Active does not lead to the ended issues", when)
+		}
+	}
+	w.source.beat(well)
+	leads("without an issue")
+	w.shows(list, "No issue has ended in the last 90 days.")
+	w.source.beat(well, silent)
+	leads("with an issue")
+	id := issueIn(w.line(home, "issue-away-5"))
+	w.shows(list+"/"+id, "a machine takes no work", "nuc", "not serving", "slows the work", "Began 20")
+	w.hides(list+"/"+id, "Ended 20")
+	w.clears("ann", "issue-away-5")
+	w.source.beat(well)
+	w.equal("once it is over, the issues", issuesOf(w.page(home)))
+	w.shows(list+"/"+id, "a machine takes no work", "nuc", "not serving", "cleared by ann", "Ended 20")
+	if row := rowsOf(w.page(list))[id]; issueIn(row) != id || !slices.Contains(linksOf(row), link{"not serving: Takes no work, it goes on at home: its serve does not run", list + "/" + id}) {
+		t.Errorf("the list of the ended ones has the row %s", row)
+	}
+	for _, words := range []string{id, "%20" + strings.ToUpper(id) + "+"} {
+		if rec := w.get(listed + "?q=" + words); rec.Code != http.StatusFound || rec.Header().Get("Location") != list+"/"+id {
+			t.Errorf("a search for %q answers %d and leads to %q", words, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	w.equal("a search for an ID that no issue has", ids(w.page(listed+"?q=iss_00000009")), "sto_1")
+	for _, unknown := range []string{"iss_00000009", "issue-away-5"} {
+		if code := w.get(list + "/" + unknown).Code; code != http.StatusNotFound {
+			t.Errorf("%s answers %d", unknown, code)
+		}
+	}
+	for range 100 {
+		w.source.issues = append(w.source.issues, troubled{cloud.Issue{ID: fmt.Sprintf("iss_%08x", len(w.source.issues)+100), Kind: "room", Ended: beaten}, nil})
+	}
+	if all := w.walked(list); len(all) != 101 || all[0] != id {
+		t.Errorf("the pages of the list hold %d issues, and first %q", len(all), all[0])
 	}
 }

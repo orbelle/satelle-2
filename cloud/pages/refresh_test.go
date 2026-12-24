@@ -85,6 +85,9 @@ func (w *world) desk(path string) *desk {
 		}
 		switch fault {
 		case 0:
+			if kind != "list" {
+				w.notes()
+			}
 			handler.ServeHTTP(rw, r)
 		case http.StatusSeeOther:
 			http.Redirect(rw, r, "/auth/login", fault)
@@ -745,6 +748,7 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
 		}
 	}
+	w.still = true
 	read := w.source.calls
 	asks("nothing new", "changes")
 	d.change(func() {
@@ -760,6 +764,7 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	if w.source.calls != read {
 		t.Errorf("with nothing new the ledgers were read %d times", w.source.calls-read)
 	}
+	w.still = false
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
 	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '2' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")

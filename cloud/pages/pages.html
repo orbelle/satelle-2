@@ -65,15 +65,26 @@
 {{template "rows" .}}</div>{{template "cut" .}}{{end}}
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
-<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{$page := .}}
+<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}{{$page := .}}{{$issues := .Issues}}{{$listed := or $issues.Size $issues.Cleared}}{{if not $listed}} <a href="{{.Base}}issues" class="to-status past">Ended issues</a>{{end}}</div>
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
-{{end}}{{with .Issues}}{{if or .Size .Cleared}}<section class="group"><h2>Issues <span class="count">{{.Size}}</span></h2>
-{{if .Rows}}{{template "list" .}}{{end}}{{if .Cleared}}<p class="meta"><a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a></p>
-{{end}}</section>
+{{end}}{{if $listed}}{{with $issues}}<section class="group"><h2>Issues <span class="count">{{.Size}}</span></h2>
+{{if .Rows}}{{template "list" .}}{{end}}<p class="meta">{{if .Cleared}}<a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a> {{end}}<a href="{{$page.Base}}issues">Ended issues</a></p>
+</section>
 {{end}}{{end}}{{range .Content.Groups}}<section class="group"><h2>{{with .Href}}<a href="{{.}}">{{end}}{{.Label}} <span class="count">{{.Size}}</span>{{if .Href}}</a>{{end}}</h2>
 {{template "list" ($page.Entries .)}}</section>
 {{end}}{{template "close" .}}{{end}}
+
+{{define "issue"}}{{template "open" .}}{{template "find" .}}
+<h1>Issue {{template "id" .Content.ID}}</h1>
+<section class="panel">{{template "fields" .Record}}</section>
+<p class="meta"><a href="{{.Base}}issues">Ended issues</a></p>
+{{template "close" .}}{{end}}
+
+{{define "issues"}}{{template "open" .}}{{template "find" .}}
+<h1>Ended issues</h1>
+{{template "list" .Past}}
+{{template "close" .}}{{end}}
 
 {{define "inbox"}}{{template "open" .}}{{template "find" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}

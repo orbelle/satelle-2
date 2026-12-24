@@ -63,7 +63,7 @@ func (w *world) beside(id, name string, changes ...func(*engine.Set)) *world {
 	w.source.events[id] = nil
 	book, err := engine.Open(store{w.source, id}, "desk", time.Now)
 	w.must(err)
-	other := &world{w.t, w.source, book, w.handler}
+	other := &world{t: w.t, source: w.source, book: book, handler: w.handler}
 	other.apply(func(*engine.Set) {})
 	for _, change := range changes {
 		other.apply(change)
@@ -254,6 +254,7 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	if n := w.reads(home); n != len(w.source.events["fac_1"]) || w.source.listed != 1 {
 		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
 	}
+	w.still = true
 	d := w.desk(listed)
 	d.is("before it opens", numbered+" === 0")
 	d.Click(switcher)

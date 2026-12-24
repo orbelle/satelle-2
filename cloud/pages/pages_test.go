@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -57,10 +58,13 @@ type source struct {
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
 	slack     *cloud.SlackLink
-	cleared   map[string][]cloud.Clear
+	issues    []troubled
+	turn      int64
 }
 
 type personKey struct{}
+
+type passedKey struct{}
 
 func (s *source) of(ctx context.Context) string {
 	person, _ := ctx.Value(personKey{}).(string)
@@ -162,55 +166,101 @@ func (s *source) Look(ctx context.Context, factory string) func(context.Context)
 	}
 }
 
-func (s *source) Cleared(ctx context.Context, _ string) []cloud.Clear {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	return slices.Clone(s.cleared[s.of(ctx)])
+type troubled struct {
+	cloud.Issue
+	clearers map[string]bool
 }
 
-func (s *source) Clear(ctx context.Context, _ string, c cloud.Clear) error {
+func (s *source) Issues(ctx context.Context, _ string) (open []cloud.Issue) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.cleared == nil {
-		s.cleared = map[string][]cloud.Clear{}
+	for _, i := range s.issues {
+		if i.Ended.IsZero() {
+			i.Cleared = i.clearers[s.of(ctx)]
+			open = append(open, i.Issue)
+		}
 	}
-	who := s.of(ctx)
-	c.Made = time.Now()
-	s.cleared[who] = append(slices.DeleteFunc(s.cleared[who], func(o cloud.Clear) bool { return o.Key == c.Key }), c)
+	return open
+}
+
+func (s *source) Issue(_ context.Context, _, id string) (cloud.Issue, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, i := range s.issues {
+		if i.ID == id {
+			return i.Issue, nil
+		}
+	}
+	return cloud.Issue{}, cloud.ErrNotFound
+}
+
+func (s *source) Ended(_ context.Context, _ string, skip, most int) (all []cloud.Issue, _ error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for _, i := range s.issues {
+		if !i.Ended.IsZero() {
+			all = append(all, i.Issue)
+		}
+	}
+	slices.SortStableFunc(all, func(a, b cloud.Issue) int { return b.Ended.Compare(a.Ended) })
+	all = all[min(skip, len(all)):]
+	return all[:min(most, len(all))], nil
+}
+
+func (s *source) Clear(ctx context.Context, _, id string, level int) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for n := range s.issues {
+		if i := &s.issues[n]; i.ID == id && i.Ended.IsZero() && i.Level <= level {
+			i.clearers[s.of(ctx)] = true
+			i.Entries = append(i.Entries, cloud.IssueEntry{At: time.Now(), What: cloud.IssueCleared, Level: i.Level, Who: s.of(ctx)})
+		}
+	}
 	return nil
 }
 
-func (s *source) Clearers(ctx context.Context, each func(ctx context.Context, factory string)) error {
-	s.mu.Lock()
-	var all []string
-	for who, held := range s.cleared {
-		if len(held) != 0 {
-			all = append(all, who)
-		}
+func (s *source) Watched(ctx context.Context, each func(ctx context.Context, factory string)) error {
+	for _, f := range s.factories {
+		each(ctx, f.ID)
 	}
+	if passed, ok := ctx.Value(passedKey{}).(context.CancelFunc); ok {
+		passed()
+	}
+	return nil
+}
+
+func (s *source) Noting(ctx context.Context, factory string) ([]cloud.Issue, int64, error) {
+	s.mu.Lock()
+	turn := s.turn
 	s.mu.Unlock()
-	for _, who := range all {
-		each(context.WithValue(ctx, personKey{}, who), "fac_1")
-	}
-	return nil
+	return s.Issues(ctx, factory), turn, nil
 }
 
-func (s *source) Settle(ctx context.Context, _ string, ended, lowered []cloud.Clear) error {
+func (s *source) Note(_ context.Context, _ string, turn int64, begun, changed, ended []cloud.Issue) (bool, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	who := s.of(ctx)
-	same := func(c cloud.Clear) func(cloud.Clear) bool {
-		return func(o cloud.Clear) bool { return o.Key == c.Key && o.Made.Equal(c.Made) }
+	if turn != s.turn {
+		return false, nil
 	}
-	for _, c := range ended {
-		s.cleared[who] = slices.DeleteFunc(s.cleared[who], same(c))
-	}
-	for _, c := range lowered {
-		if i := slices.IndexFunc(s.cleared[who], same(c)); i >= 0 {
-			s.cleared[who][i].Level = c.Level
+	s.turn++
+	for _, c := range changed {
+		i := &s.issues[slices.IndexFunc(s.issues, func(i troubled) bool { return i.ID == c.ID })]
+		i.Place, i.Words, i.Level = c.Place, c.Words, c.Level
+		for _, e := range c.Entries {
+			e.At = time.Now()
+			if i.Entries = append(i.Entries, e); e.What == cloud.IssueWorse {
+				clear(i.clearers)
+			}
 		}
 	}
-	return nil
+	for _, e := range ended {
+		s.issues[slices.IndexFunc(s.issues, func(i troubled) bool { return i.ID == e.ID })].Ended = time.Now()
+	}
+	for _, i := range begun {
+		i.ID, i.Began = fmt.Sprintf("iss_%08x", len(s.issues)+1), time.Now()
+		s.issues = append(s.issues, troubled{i, map[string]bool{}})
+	}
+	return true, nil
 }
 
 func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
@@ -323,6 +373,8 @@ type world struct {
 	source  *source
 	book    *engine.Book
 	handler http.Handler
+
+	still bool
 }
 
 var site = pages.Site{
@@ -360,7 +412,7 @@ func newWorldAt(t *testing.T, now func() time.Time) *world {
 		t.Fatal(err)
 	}
 	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
-	w := &world{t, s, book, pages.New(s, site, pages.Kept)}
+	w := &world{t: t, source: s, book: book, handler: pages.New(s, site, pages.Kept)}
 	_, err = book.Apply(set, patron)
 	w.must(err)
 	return w
@@ -456,7 +508,25 @@ func (w *world) lands(path string, header ...string) *httptest.ResponseRecorder 
 	return rec
 }
 
+func (w *world) notes() {
+	h, ok := w.handler.(*pages.Pages)
+	if !ok || w.still {
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	h.Run(context.WithValue(ctx, passedKey{}, cancel), log.New(w.t.Output(), "", 0))
+}
+
 func (w *world) page(path string) string {
+	w.t.Helper()
+	if !strings.Contains(path, "/changes") {
+		w.notes()
+	}
+	return w.alone(path)
+}
+
+func (w *world) alone(path string) string {
 	w.t.Helper()
 	rec := w.lands(path)
 	if rec.Code != http.StatusOK {

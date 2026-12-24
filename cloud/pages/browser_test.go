@@ -29,6 +29,9 @@ func (w *world) chromium(path string, switches ...string) (*browsertest.Chromium
 	mux.Handle(assets.Prefix, assets.Handler())
 	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
+		if !strings.Contains(r.URL.Path, "/changes") {
+			w.notes()
+		}
 		w.handler.ServeHTTP(rw, r)
 	})
 	ts := httptest.NewServer(mux)
@@ -1141,7 +1144,7 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		t.Fatalf("the keyboard does not reach %s", what)
 	}
 	for _, scheme := range []string{"light", "dark"} {
-		w.source.cleared = nil
+		w.source.issues = nil
 		w.chosen(c, base, home, scheme, 360)
 		var at struct {
 			Fits  bool

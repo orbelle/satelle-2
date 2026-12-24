@@ -173,7 +173,8 @@ A factory on a server has members. Each has one role that `roles` describes, and
   days, and only for a sign-in with that address that the provider of the sign-in has confirmed. It can be taken back.
 - The members and their addresses are on the server and not in the repository. Only who has `manage` opens the page
   Members, which shows them. The server also keeps when each member was last in the factory, only the last time and not
-  in the ledger, and forgets it when they are taken out. So it does with the issues that a member has cleared.
+  in the ledger, and forgets it when they are taken out. An issue that they cleared
+  is no longer cleared for them, and its record keeps their name.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine does for
   the factory what was chosen when it joined, `lead`, `work`, `own` or `watch`, and never more than the person who signed
   it in may: `lead` needs `manage`, `work` needs `change`, `own` needs `contribute` and `watch` needs `see`. See "Sign a
