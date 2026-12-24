@@ -248,7 +248,7 @@ const compared = `(looks => {
 })(%s)`
 
 const measured = `(() => {
-	const sizes = {row: '#s-sto_1', box: '.boxes li', chip: '.rows .chip', badge: '.rows .badge', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Category: '.category', Age: '.updated'};
+	const sizes = {row: '#s-sto_1', step: '.where .chip', chip: '.rows .chip', badge: '.rows .badge', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Category: '.category', Age: '.updated'};
 	return Object.entries(sizes).map(([name, selector]) => {
 		const r = document.querySelector(selector).getBoundingClientRect();
 		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
@@ -279,7 +279,6 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 		if p.ours != p.muted {
 			t.Logf("AC8: %s: muted text is %s and not the %s of satelled, which is below 4.5:1 on a chip", scheme, p.ours, p.muted)
 		}
-		t.Logf("AC8: %s: the text of the present box is satelled's colour of a chip, 60%% of %s in the ink, and not the pure colour", scheme, p.warn)
 		badge := func(class, hue string) look {
 			return look{".rows .badge." + class, map[string]string{"display": "inline-block", "padding": "0 8px", "border": "1px solid " + mixed(hue, "42%", "transparent"), "border-radius": "0",
 				"background-color": mixed(hue, "11%", "transparent"), "color": mixed(hue, "62%", p.ink), "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.04em"}}
@@ -287,10 +286,6 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 		chip := func(selector, hue string) look {
 			return look{selector, map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0",
 				"background-color": mixed(hue, "16%", "transparent"), "color": mixed(hue, "60%", p.ink)}}
-		}
-		box := func(selector, border, text string) look {
-			return look{selector, map[string]string{"display": "inline-block", "margin": "0 6px 3px 0", "padding": "0 6px", "font-size": "11px", "line-height": "1.6", "border": "1px solid " + border,
-				"border-radius": "0", "background-color": p.chip, "color": text}}
 		}
 		picked := func(selector, style, back, text string) look {
 			return look{selector, map[string]string{"padding": "2px 8px", "border": "1px " + style + " " + p.line, "border-radius": "0", "font-size": "12px", "background-color": back, "color": text}}
@@ -308,9 +303,7 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
 			chip(".rows .chip.kv-category", "#b9863f"),
 			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
-			box(".boxes .past", p.line, p.ink),
-			{".boxes .ahead", map[string]string{"font-size": "11px", "border": "1px dashed " + p.line, "background-color": "transparent", "color": p.ours}},
-			box(".boxes .here:not(.busy)", p.warn, mixed(p.warn, "60%", p.ink)),
+			chip(`.where .chip[name="step"]`, "#6a9fb5"),
 			badge("st-start", "#6366f1"),
 			badge("st-active", p.warn),
 			badge("st-park", "#e74c3c"),
@@ -322,7 +315,7 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		filters := []look{
-			box(".boxes .busy", p.accent, p.accent),
+			chip(".where .busy", p.accent),
 			{".picked", map[string]string{"margin-top": "8px", "margin-bottom": "12px", "gap": "6px"}},
 			picked(".picked .standard", "dashed", "transparent", p.ours),
 			picked(".picked .kv-category", "solid", p.chip, p.ink),
@@ -681,7 +674,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 				t.Fatalf("%s: the keyboard does not reach the other tags", at)
 			}
 			c.Press("Enter")
-			c.Wait("[...document.querySelectorAll('.labels details[open] a')].some(e => e.checkVisibility() && e.innerText.startsWith('alone'))")
+			c.Wait("[...document.querySelectorAll('.labels details[open] a')].some(e => e.checkVisibility() && e.innerText.startsWith('tag:alone'))")
 		}
 	}
 }
@@ -975,4 +968,43 @@ func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *te
 	w.must(w.book.Reply(actions[3], engine.ReplyDone, "", patron))
 	w.must(w.book.Reply(actions[1], engine.ReplyDone, "", patron))
 	looks("with the marked ones answered", "--muted", "sto_1", "sto_3")
+}
+
+func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.Actions = &engine.Actions{First: engine.ForOrchestrator}
+	})
+	w.must(w.book.Release(w.asks("sto_1", errand), itsKey, keeper))
+	w.create("sto_2", engine.Created{Title: "Ode"})
+	w.start("sto_2")
+	w.pleads("ask_1", "A wish", "", engine.Origin{})
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in", Checked: beaten}
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for path, want := range map[string]map[string]string{
+		home:              {"s-sto_1": "action: who:", "s-sto_2": "step:", "issue-fails-scribe": "issue: machine:"},
+		home + "machines": {"machine-4": "role:"},
+		home + "agents":   {"agent-scribe": "state: machine:"},
+		asked:             {"s-ask_1": "status:"},
+	} {
+		for _, width := range []int{400, 1440} {
+			w.chosen(c, base, path, "light", width)
+			var got map[string]string
+			c.Run(`Object.fromEntries([...document.querySelectorAll('tr.row')].map(row => [row.id, [...row.querySelectorAll('[data-label]')].filter(e => e.checkVisibility())
+				.map(e => getComputedStyle(e, '::before').content).filter(shown => shown !== 'none').map(shown => shown.replaceAll('"', '')).join(' ')]))`, &got)
+			for id, topics := range want {
+				if width == 1440 {
+					topics = ""
+				}
+				if topic, there := got[id]; !there || topic != topics {
+					t.Errorf("at %d pixels %s of %s names the topics %q, and not %q", width, id, path, topic, topics)
+				}
+			}
+		}
+	}
 }

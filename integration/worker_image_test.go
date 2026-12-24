@@ -307,7 +307,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	held := raises("a held one", "held")
 	var machine string
 	w.await("the page shows the machine at the second step", func() bool {
-		machine = w.machineWith("Works on a held one second")
+		machine = w.machineWith("Works on a held one step :second")
 		return machine != "" && w.pageShows(held, "second")
 	})
 
@@ -339,7 +339,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 
 	second := begin()
 	w.await("the page shows another machine at the second step", func() bool {
-		next := w.machineWith("Works on a held one second")
+		next := w.machineWith("Works on a held one step :second")
 		return next != "" && next != machine
 	})
 	dockerOK(t, "exec", second, "touch", "/tmp/open")

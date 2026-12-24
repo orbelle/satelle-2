@@ -52,7 +52,7 @@ func TestAC4TheViewsShowTheHeldStoriesWithTheirMoves(t *testing.T) {
 	w.hides(needs, "Nothing needs a person.")
 	w.hides(home, "tray 1", "tray 2")
 	w.shows("/f/", "Actions 2")
-	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "tray idea inking shelf printed")
+	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "step :tray 1 of 5 next :idea")
 	w.same("AC4: ann", w.offersOpened(needs, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold", "Reason Move to binned", "Reason Move to idea", "Reason Hold")
 	w.same("AC4: bo", w.offersOpened(needs, "bo"), "Reason Hold", "Reason Hold")
 

@@ -508,7 +508,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 		return l
 	}
 	w.handler = pages.New(w.source, site, pages.Kept)
-	refreshed("the story moves on", "document.querySelector('.steps [aria-current]').textContent === 'inking'")
+	refreshed("the story moves on", "document.querySelector('tr[aria-current=\"step\"] td').textContent === 'inking'")
 	d.is("AC5: a reason that is being typed", "form.isConnected && reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason")
 	d.is("AC5: a form with text can still be sent", "[...document.querySelectorAll('input[name=form]')].every(i => i.value === 'token of the next session')")
 	d.is("AC5: what was opened stays open", "details.isConnected && details.open")

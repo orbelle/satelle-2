@@ -123,10 +123,10 @@ func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 		t.Errorf("it was asked by %q", by)
 	}
 	w.showsField("its origin", detail, "From", "slack #shop")
-	w.showsField("its stories", detail, "Stories", "An old song idea The song idea, abbey The map idea, mill")
+	w.showsField("its stories", detail, "Stories", "An old song step :idea The song step :idea repository :abbey The map step :idea repository :mill")
 	stories := linksOf(fieldsOf(detail)["Stories"])
 	w.equal("they lead to their pages", hrefs(stories), listed+"/sto_open", listed+"/sto_song", listed+"/sto_map")
-	w.shows(stories[2].href, "The map", "Repository mill")
+	w.shows(stories[2].href, "The map", "repository :mill")
 	if !strings.Contains(detail, `href="`+listed+`/ask_1">Open the request</a>`) {
 		t.Error("the request does not lead to its page")
 	}

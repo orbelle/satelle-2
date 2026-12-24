@@ -254,7 +254,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 
 func (w *world) pageShows(id, step string) bool {
 	w.t.Helper()
-	return strings.Contains(w.open("/f/trial/stories/"+id), `<li aria-current="step">`+step+`</li>`)
+	return strings.Contains(w.open("/f/trial/stories/"+id), `<tr aria-current="step"><td>`+step+`</td>`)
 }
 
 type machine struct {

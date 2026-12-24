@@ -95,7 +95,7 @@ type page struct {
 	settled map[string]ledger.Event
 	acts    []cloud.Act
 	views   []folder
-	groups  []labels
+	menu    labels
 	who     engine.Actor
 	named   bool
 	offers  offers
@@ -347,7 +347,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		}
 	}
 	l.Title = title + " · " + f.Name
-	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, groups: k.groups, machines: seen, agents: known,
+	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, query: r.URL.Query(), now: time.Now()}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)

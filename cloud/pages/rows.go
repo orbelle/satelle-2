@@ -45,7 +45,7 @@ type row struct {
 	Value  string
 	Cells  []cell
 	Open   bool
-	Steps  []reached
+	Stand  *stand
 	Slots  []slot
 	Fields []field
 	Within *table
@@ -93,9 +93,10 @@ type field struct {
 }
 
 type point struct {
-	Href string
-	Text string
-	Note string
+	Href  string
+	Text  string
+	Note  string
+	Chips []chip
 }
 
 func (t table) Keeps() (kept []chip) {
@@ -258,7 +259,7 @@ func (p page) Machines() table {
 		if h.Prime {
 			role = badge(toneGood, "prime")
 		}
-		role.Class = "role"
+		role.Class, role.Label = "role", "role"
 		last := p.age(h.Seen)
 		last.Seen = h.ID
 		r.Cells = append(r.Cells, cell{Class: "version", Text: version}, role, h.places(), last)
@@ -292,7 +293,7 @@ func (p page) machine(h machine) []field {
 	runs := h.Program
 	var works []point
 	for _, l := range h.Runs {
-		works = append(works, point{p.Story(l.Item), cmp.Or(l.Title, l.Item), l.Step})
+		works = append(works, point{Href: p.Story(l.Item), Text: cmp.Or(l.Title, l.Item), Chips: []chip{p.linked(p.state.Items[l.Item], ofStep, l.Step)}})
 	}
 	version := []point{{Text: runs.Program}}
 	if runs.Differs {
@@ -371,9 +372,9 @@ func (p page) Agents() table {
 		case found[cloud.Failing] != 0:
 			all = badge(toneBad, "fails")
 		}
-		all.Class = "state"
-		if len(on.Names) == 0 {
-			on.Text = none
+		all.Class, all.Label = "state", "state"
+		if on.Label = ofMachine.name(); len(on.Names) == 0 {
+			on.Text, on.Label = none, ""
 		}
 		r.Cells = append(r.Cells, all, on, cell{Text: a.Program}, cell{Text: a.Model})
 		t.Rows = append(t.Rows, r)

@@ -3,7 +3,6 @@ package pages_test
 import (
 	"fmt"
 	"net/http"
-	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -250,30 +249,20 @@ func TestAnEpicOpensInPlaceWithItsOpenStories(t *testing.T) {
 	c.Wait(turned(vault, false) + " && !document.querySelector('.detail')")
 }
 
-func TestTheTagOfAStoryLeadsToItsEpic(t *testing.T) {
+func TestTheTagOfAnEpicOpensItsStories(t *testing.T) {
 	t.Parallel()
 	w := aimed(t, nil)
 	w.raise("sto_1", "aim:platform/vault", "mood:wet")
 	w.raise("sto_2", "aim:dropped")
 	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
-	at := func(id, tag string) *url.URL {
-		t.Helper()
+	for id, tag := range map[string]string{"sto_1": "aim:platform/vault", "sto_2": "aim:dropped"} {
 		b, page := w.browse(listed + "/" + id)
 		link, ok := page.Link(tag)
 		if !ok {
 			t.Fatalf("the page of %s has no link %s", id, tag)
 		}
-		if got := b.Open(page.URL.ResolveReference(link).String()); got.Status != http.StatusOK || !strings.Contains(got.Body, `aria-expanded="true"`) && link.Fragment != "" {
-			t.Errorf("%s opens nothing: %d", link, got.Status)
-		}
-		return link
-	}
-	if to := at("sto_1", "aim:platform/vault"); to.Path != epics || to.Fragment != "epic-platform/vault" || to.Query().Get("open") != to.Fragment {
-		t.Errorf("the tag of an epic leads to %s", to)
-	}
-	for id, tag := range map[string]string{"sto_1": "mood:wet", "sto_2": "aim:dropped"} {
-		if to := at(id, tag); to.Path != listed || to.Query().Get("tag") != tag {
-			t.Errorf("the tag %s leads to %s", tag, to)
+		if got := b.Open(page.URL.ResolveReference(link).String()); link.Path != listed || !slices.Equal(ids(got.Body), []string{id}) {
+			t.Errorf("%s leads to %s, with the stories %q", tag, link, ids(got.Body))
 		}
 	}
 }

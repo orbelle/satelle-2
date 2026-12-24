@@ -161,7 +161,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 	w.chosen(c, base, filter("running")+"&open=sto_41c29c84", "light", 400)
 	for _, want := range []string{"sto_41c29c84", "scribe", "a category which goes on"} {
 		var there bool
-		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.boxes li')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
+		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.where .chip')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
 		if !there {
 			t.Errorf("at 400 pixels the opened part does not show %q, or is too wide", want)
 		}
@@ -251,18 +251,24 @@ func TestAClosedRowSaysWhyItWaitsOrWhatRuns(t *testing.T) {
 	check("at its end", "sto_due", "")
 }
 
-var aBox = regexp.MustCompile(`<li class="([^"]*)"[^>]*>([^<]*)`)
+var standing = regexp.MustCompile(`(?s)<div class="where">(.*?)</div>`)
 
-func (w *world) stepped(when, id string, want ...string) {
+func (w *world) stepped(when, id, want string) {
 	w.t.Helper()
-	var got []string
-	for _, m := range aBox.FindAllStringSubmatch(between(w.unfolded("?ended=1", id), `<ol class="boxes">`, "</ol>"), -1) {
-		got = append(got, strings.TrimSpace(strings.TrimSpace(m[2])+" "+m[1]))
+	m := standing.FindStringSubmatch(w.unfolded("?ended=1", id))
+	if m == nil {
+		w.t.Fatalf("%s the row of %s does not say where it stands", when, id)
 	}
-	w.equal(when, got, want...)
+	got := strings.ReplaceAll(words(m[1]), " :", ":")
+	if strings.Contains(m[1], "chip busy") {
+		got += " busy"
+	}
+	if got != want {
+		w.t.Errorf("%s the row of %s says %q, and not %q", when, id, got, want)
+	}
 }
 
-func TestAnOpenedEntryMarksTheStepsDoneAndThePresentOne(t *testing.T) {
+func TestAnOpenedEntryNamesItsStepItsPlaceAndTheNextOne(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
@@ -274,22 +280,27 @@ func TestAnOpenedEntryMarksTheStepsDoneAndThePresentOne(t *testing.T) {
 		set.Workflows["essay"] = essay
 	})
 	w.create("sto_1", engine.Created{Title: "Ode", Tags: []string{"ink"}})
-	w.stepped("at first", "sto_1", "idea here", "inking ahead", "shelf ahead", "printed ahead")
+	w.stepped("at first", "sto_1", "step:idea 1 of 4 next:inking")
 	w.toInking("sto_1")
-	w.stepped("one step on", "sto_1", "idea past", "inking here", "shelf ahead", "printed ahead")
+	w.stepped("one step on", "sto_1", "step:inking 2 of 4 next:shelf")
 	work := w.start("sto_1")
-	w.stepped("at work", "sto_1", "idea past", "inking here busy", "shelf ahead", "printed ahead")
+	w.stepped("at work", "sto_1", "step:inking 2 of 4 next:shelf busy")
 	w.finish(work, engine.Passed, "", machine)
 	w.finish(w.start("sto_1"), engine.Failed, "it does not scan", machine)
 	w.start("sto_1")
-	w.stepped("set aside", "sto_1", "idea past", "inking ahead", "shelf ahead", "printed ahead", "limbo here")
+	w.stepped("set aside", "sto_1", "step:limbo")
 	w.must(w.book.Move("sto_1", "inking", "", "there is ink", patron))
 	w.must(w.book.Move("sto_1", "idea", "", "from the start", patron))
-	w.stepped("sent back", "sto_1", "idea here", "inking ahead", "shelf ahead", "printed ahead", "limbo")
+	w.stepped("sent back", "sto_1", "step:idea 1 of 4 next:inking")
 	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.toInking("sto_2")
 	w.start("sto_2")
-	w.stepped("past a step that was skipped", "sto_2", "idea past", "inking ahead", "shelf here", "printed ahead")
+	w.stepped("past a step that was skipped", "sto_2", "step:shelf 3 of 4 next:printed")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_2")
+	w.stepped("at its end", "sto_2", "step:printed 4 of 4")
 }
 
 func TestALongReasonIsCutAtThreeLinesAndLeadsToTheStory(t *testing.T) {
@@ -338,8 +349,11 @@ func TestAnOpenedEntryNamesWhatItWaitsForNext(t *testing.T) {
 	w.start("sto_met")
 	w.must(w.book.Move("sto_gone", "binned", "", "no", patron))
 	w.raise("sto_waits", "after:sto_met", "after:sto_open", "after:sto_gone", "after:sto_nowhere")
-	detail := next("with four items it waits for", "sto_waits", "waits for sto_open, which is at idea Title of sto_open idea Title of sto_gone binned sto_nowhere is not in the ledger")
+	detail := next("with four items it waits for", "sto_waits", "waits for sto_open, which is at idea Title of sto_open step :idea Title of sto_gone step :binned sto_nowhere is not in the ledger")
 	w.equal("the items it waits for lead to their pages", hrefs(linksOf(fieldsOf(detail)["Next"])), listed+"/sto_open", listed+"/sto_gone")
+	if !strings.Contains(detail, `href="/f/fac_1/stories?step=binned&amp;ended=1"><b>step</b>:binned</a>`) {
+		t.Errorf("the step of an item that ended does not lead to it: %s", fieldsOf(detail)["Next"])
+	}
 	next("with a gate", "sto_open", "waits for gate worthy")
 	w.toInking("sto_open")
 	next("with the work of a step", "sto_open", "waits for the work of the step, then for gate critic, then for gate patron, which asks patron")
@@ -362,20 +376,17 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	w.raise("sto_second", "after:sto_first")
 	w.raise("sto_third", "after:sto_second")
 	first := w.unfolded("", "sto_first")
-	w.showsField("the first", first, "Repository", "abbey")
-	w.showsField("the first", first, "Tags", "mood :wet tag :long")
+	w.showsField("the first", first, "Tags", "repository :abbey workflow :essay mood :wet tag :long")
 	w.showsField("the first", first, "Holds back", "2")
 	third := w.unfolded("", "sto_third")
-	w.showsField("the last", third, "Repository", "—")
-	for _, none := range []string{"Holds back", "Tags"} {
-		if _, there := fieldsOf(third)[none]; there {
-			t.Errorf("the last shows %s: %s", none, words(third))
-		}
+	w.showsField("the last", third, "Tags", "workflow :essay")
+	if _, there := fieldsOf(third)["Holds back"]; there {
+		t.Errorf("the last holds others back: %s", words(third))
 	}
 	w = laid(t, func(set *engine.Set) { set.Depends = engine.Depends{} })
 	w.raise("sto_first")
 	w.raise("sto_second", "after:sto_first")
-	w.showsField("with no such tag in the factory", w.unfolded("", "sto_second"), "Tags", "after :sto_first")
+	w.showsField("with no such tag in the factory", w.unfolded("", "sto_second"), "Tags", "workflow :essay after :sto_first")
 	if _, there := fieldsOf(w.unfolded("", "sto_first"))["Holds back"]; there {
 		t.Error("with no such tag in the factory an entry holds others back")
 	}
@@ -473,7 +484,7 @@ func TestATaskSaysHowManyItCarriesAndListsThemOpened(t *testing.T) {
 
 func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 	w := laid(t, nil)
-	for id, what := range map[string]engine.Created{"sto_ode": {Title: "Ode", Category: "verse", Tags: []string{"mood:wet"}}, "sto_elegy": {Title: "Elegy", Category: "verse"}, "sto_tale": {Title: "Tale", Category: "prose", Tags: []string{"mood:wet"}}, "sto_plain": {Title: "Plain", Category: "verse"}} {
+	for id, what := range map[string]engine.Created{"sto_ode": {Title: "Ode", Category: "verse", Repository: "abbey", Tags: []string{"mood:wet"}}, "sto_elegy": {Title: "Elegy", Category: "verse"}, "sto_tale": {Title: "Tale", Category: "prose", Tags: []string{"mood:wet"}}, "sto_plain": {Title: "Plain", Category: "verse"}} {
 		w.create(id, what)
 		w.work(id)
 		w.must(w.book.Move(id, "idea", "", "agreed", patron))
@@ -500,6 +511,11 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
 		{listed + "?tag=mood:wet", "#s-sto_ode .category .chip", "category=verse tag=mood:wet", "sto_ode"},
 		{listed + "?category=verse&open=sto_ode", ".opened [name=tag]", "category=verse tag=mood:wet", "sto_ode"},
+		{listed + "?category=verse&open=sto_ode", ".opened [name=next]", "category=verse next=shelf", "sto_ode"},
+		{home, "#s-sto_ode .stage a", "step=inking", "sto_ode sto_tale"},
+		{home + "?open=sto_ode", ".opened a[href*=next]", "next=shelf", "sto_ode sto_tale"},
+		{home + "?open=sto_ode", ".opened a[href*=repository]", "repository=abbey", "sto_ode"},
+		{home + "?open=sto_ode", ".opened a[href*=workflow]", "workflow=essay", "sto_elegy sto_ode sto_plain sto_tale"},
 	} {
 		w.chosen(c, base, s.from, "light", 1440)
 		c.Click(s.click)

@@ -397,7 +397,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows("/f/fac_1/stories?kind=task", "tsk_1", "rolling")
-	w.shows("/f/fac_1/stories/tsk_1", "Workflow press", "Carries Ballad")
+	w.shows("/f/fac_1/stories/tsk_1", "workflow :press", "Carries Ballad")
 	w.shows("/f/fac_1/stories/sto_4", "Carried by tsk_1")
 }
 
@@ -468,12 +468,9 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 		"moved to shelf")
 	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No", "Move to binned")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
-	body := w.page("/f/fac_1/stories/sto_4")
-	if !strings.Contains(body, `<li>idea</li><li>inking</li><li aria-current="step">shelf</li><li>printed</li>`) {
-		t.Errorf("AC3: the story does not show its step in its workflow:\n%s", body)
-	}
+	w.shows("/f/fac_1/stories/sto_4", "Ballad step :shelf 3 of 4 next :printed")
 
-	body = w.page("/f/fac_1/stories/sto_1")
+	body := w.page("/f/fac_1/stories/sto_1")
 	if strings.Contains(body, "<script>alert") || strings.Contains(body, "<img") || !strings.Contains(body, "It <em>pours</em>.") || !strings.Contains(body, "&lt;script&gt;alert(1)&lt;/script&gt;") {
 		t.Errorf("AC3: the text is not shown as Markdown with its markup as text:\n%s", body)
 	}
@@ -558,7 +555,7 @@ func TestOnlyNewEventsAreReadAC5(t *testing.T) {
 	}
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
 	changed := w.get("/f/fac_1/stories/sto_1", "If-None-Match", tag)
-	if w.source.read != 1 || changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "Category prose") {
+	if w.source.read != 1 || changed.Code != http.StatusOK || !strings.Contains(words(changed.Body.String()), "category :prose") {
 		t.Errorf("AC5: after one event %d were read and the page answered %d", w.source.read, changed.Code)
 	}
 }
@@ -854,4 +851,93 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 	if said := atWork(w.page("/f/fac_1/stories/sto_2")); said == "" || strings.Contains(said, "@") {
 		t.Errorf("AC3: the page of a story that waits says %q", said)
 	}
+}
+
+func TestTheStoryPageWritesItsLabelsWithTheirTopics(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode", Category: "verse", Repository: "attic", Tags: []string{"mood:wet", "long"}})
+	about := func() map[string]string { return fieldsOf(w.page(listed + "/sto_1")) }
+	w.shows(listed+"/sto_1", "Ode step :idea 1 of 4 next :inking")
+	if got := words(about()["Tags"]); got != "category :verse repository :attic workflow :essay mood :wet tag :long" {
+		t.Errorf("the labels of the story are %q", got)
+	}
+	for _, bare := range []string{"Step", "Workflow", "Category", "Repository"} {
+		if _, there := about()[bare]; there {
+			t.Errorf("the page says the %s a second time", bare)
+		}
+	}
+	w.toInking("sto_1")
+	w.finish(w.start("sto_1"), engine.Failed, "the ink ran dry", machine)
+	w.start("sto_1")
+	if got := words(between(w.page(listed+"/sto_1"), `<div class="where">`, "</div>")); got != "step :limbo" {
+		t.Errorf("a story beside the way stands at %q", got)
+	}
+}
+
+func TestALabelOfAStoryThatEndedOpensAListWithThatStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode", Category: "verse", Repository: "attic", Tags: []string{"mood:wet", "long"}})
+	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
+	body := w.page(listed + "/sto_1")
+	labels := regexp.MustCompile(`(?s)<a class="chip[^"]*" href="([^"]*)">(.*?)</a>`).FindAllStringSubmatch(body, -1)
+	if len(labels) != 6 {
+		t.Errorf("the page has %d labels", len(labels))
+	}
+	for _, l := range labels {
+		if got := ids(w.page(html.UnescapeString(l[1]))); !slices.Equal(got, []string{"sto_1"}) {
+			t.Errorf("%s opens the stories %q", words(l[2]), got)
+		}
+	}
+}
+
+func TestTheStoryPageTellsTheWholeWayWithItsTimes(t *testing.T) {
+	t.Parallel()
+	at := time.Date(2026, 12, 24, 6, 0, 0, 0, time.UTC)
+	w := newWorldAt(t, func() time.Time { return at })
+	w.apply(func(set *engine.Set) {
+		set.Workflows["letter"] = engine.Workflow{Name: "letter", Start: "draft", Steps: map[string]engine.Step{"draft": {Command: "scribble", Pass: "sent"}, "sent": {End: true}}}
+		set.Rules.Rule = []engine.Rule{{Category: "letter", Workflow: "letter"}}
+		set.Repositories = []string{"attic"}
+		essay := set.Workflows["essay"]
+		inking := essay.Steps["inking"]
+		inking.When = engine.When{Tag: "ink"}
+		essay.Steps["inking"] = inking
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"inking"}, To: "idea"})
+		set.Workflows["essay"] = essay
+	})
+	later := func(act func()) {
+		t.Helper()
+		at = at.Add(time.Hour)
+		act()
+	}
+	way := func(when, id string, want ...string) {
+		t.Helper()
+		body := between(w.page(listed+"/"+id), "<h2>Way</h2>", "</table>")
+		var got []string
+		for _, m := range regexp.MustCompile(`(?s)<tr( aria-current="step")?><td>(.*?)</td><td data-label="When">(.*?)</td></tr>`).FindAllStringSubmatch(body, -1) {
+			row := words(m[2] + " " + strings.TrimPrefix(words(m[3]), "2026-12-24 "))
+			if m[1] != "" {
+				row += ", here"
+			}
+			got = append(got, row)
+		}
+		w.equal(when, got, want...)
+	}
+	w.create("sto_1", engine.Created{Title: "Ode", Tags: []string{"ink"}})
+	way("at first", "sto_1", "idea 06:00 UTC, here")
+	later(func() { w.toInking("sto_1") })
+	later(func() { w.finish(w.start("sto_1"), engine.Failed, "the ink ran dry", machine); w.start("sto_1") })
+	later(func() { w.must(w.book.Move("sto_1", "inking", "", "there is ink", patron)) })
+	later(func() { w.must(w.book.Move("sto_1", "idea", "", "from the start", patron)) })
+	w.must(w.book.Describe("sto_1", "", nil, patron))
+	later(func() { w.start("sto_1") })
+	later(func() { w.start("sto_1") })
+	way("past a step that is skipped", "sto_1", "idea 06:00 UTC", "inking 07:00 UTC", "limbo 08:00 UTC", "inking 09:00 UTC", "idea 10:00 UTC", "inking left out 11:00 UTC", "shelf 12:00 UTC, here")
+	w.create("sto_2", engine.Created{Title: "Dear reader"})
+	later(func() {
+		w.must(w.book.Reword("sto_2", engine.Created{Title: "Dear reader", Category: "letter", Repository: "attic"}, patron))
+	})
+	way("in another workflow", "sto_2", "idea 12:00 UTC", "draft 13:00 UTC, here")
 }

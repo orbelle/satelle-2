@@ -58,6 +58,13 @@ func labelsOf(body, name string) string {
 	return between(between(body, `<nav class="labels"`, "</nav>"), "<h2>"+name+"</h2>", "</section>")
 }
 
+func labelLists(body string) (names []string) {
+	for _, m := range regexp.MustCompile(`<h2>([^<]*)</h2>`).FindAllStringSubmatch(between(body, `<nav class="labels"`, "</nav>"), -1) {
+		names = append(names, m[1])
+	}
+	return names
+}
+
 func textsOf(all []link) (texts []string) {
 	for _, l := range all {
 		texts = append(texts, l.text)
@@ -811,10 +818,10 @@ func TestAC20TheLabelsAreThoseOfAllOpenItems(t *testing.T) {
 	w := tagged(t, "after")
 	for _, path := range []string{home, home + "needs", listed} {
 		body := w.page(path)
-		w.equal("AC20: the categories", textsOf(linksOf(labelsOf(body, "Categories"))), "verse 2", "round 1")
-		w.equal("AC20: the tags", textsOf(linksOf(labelsOf(body, "Tags"))), "long 3", "mood:wet 1")
+		w.equal("AC20: the lists of labels", labelLists(body), "Tags")
+		w.equal("AC20: the labels", textsOf(linksOf(labelsOf(body, "Tags"))), "tag:long 3", "category:verse 2", "category:round 1", "mood:wet 1")
 	}
-	w.equal("AC20: with no name for what waits", textsOf(linksOf(labelsOf(tagged(t, "").page(home), "Tags"))), "long 3", "after:sto_1 1", "mood:wet 1")
+	w.equal("AC20: with no name for what waits", textsOf(linksOf(labelsOf(tagged(t, "").page(home), "Tags"))), "tag:long 3", "category:verse 2", "category:round 1", "after:sto_1 1", "mood:wet 1")
 }
 
 func TestAC21ALabelOpensTheSearch(t *testing.T) {
@@ -822,7 +829,7 @@ func TestAC21ALabelOpensTheSearch(t *testing.T) {
 	w := tagged(t, "after")
 	long := strings.Repeat("x&", 450)
 	w.create("sto_4", engine.Created{Category: long, Tags: []string{long, "mood:wet"}})
-	labels := slices.Concat(linksOf(labelsOf(w.page(home), "Categories")), linksOf(labelsOf(w.page(home), "Tags")))
+	labels := linksOf(labelsOf(w.page(home), "Tags"))
 	if len(labels) != 6 {
 		t.Errorf("AC21: there are %d labels", len(labels))
 	}
@@ -845,17 +852,17 @@ func TestAC22TenLabelsAreShownAndTheOthersOpen(t *testing.T) {
 	for i := range 25 {
 		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Category: fmt.Sprintf("c%02d", 11-i%12), Tags: []string{fmt.Sprintf("t%02d", 11-i%12)}})
 	}
-	for name, kind := range map[string]string{"Categories": "c", "Tags": "t"} {
-		first, others, found := strings.Cut(labelsOf(w.page(home), name), "<details>")
-		want := []string{kind + "11 3"}
+	first, others, found := strings.Cut(labelsOf(w.page(home), "Tags"), "<details>")
+	want := []string{"category:c11 3", "tag:t11 3"}
+	for _, kind := range []string{"category:c", "tag:t"} {
 		for i := range 11 {
 			want = append(want, fmt.Sprintf("%s%02d 2", kind, i))
 		}
-		w.equal("AC22: the first of "+name, textsOf(linksOf(first)), want[:10]...)
-		w.equal("AC22: the others of "+name, textsOf(linksOf(others)), want[10:]...)
-		if !found || !strings.Contains(others, "<summary>2 more</summary>") {
-			t.Errorf("AC22: the others of %s cannot be opened: %s", name, others)
-		}
+	}
+	w.equal("AC22: the first", textsOf(linksOf(first)), want[:10]...)
+	w.equal("AC22: the others", textsOf(linksOf(others)), want[10:]...)
+	if !found || !strings.Contains(others, "<summary>14 more</summary>") {
+		t.Errorf("AC22: the others cannot be opened: %s", others)
 	}
 	few := newWorld(t)
 	for _, id := range []string{"sto_1", "sto_2"} {
@@ -874,23 +881,20 @@ func TestATagOfOneOpenStoryStandsUnderMore(t *testing.T) {
 	w.create("sto_6", engine.Created{Category: "verse", Tags: []string{"past"}})
 	w.must(w.book.Move("sto_6", "binned", "", "no", patron))
 	w.must(w.book.Describe("tsk_1", "round", []string{"mood:wet"}, patron))
-	parts := func(name string) (first, others []string) {
-		shown, more, _ := strings.Cut(labelsOf(w.page(home), name), "<details>")
+	parts := func() (first, others []string) {
+		shown, more, _ := strings.Cut(labelsOf(w.page(home), "Tags"), "<details>")
 		return textsOf(linksOf(shown)), textsOf(linksOf(more))
 	}
-	first, others := parts("Tags")
-	w.equal("the tags of several stories", first, "both 2", "long 2")
-	w.equal("the tags of one open story", others, "mood:wet 2", "alone 1", "past 1")
-	first, others = parts("Categories")
-	w.equal("the categories", first, "verse 3", "ode 1", "round 1")
-	w.equal("the other categories", others)
+	first, others := parts()
+	w.equal("the categories and the tags of several stories", first, "category:verse 3", "tag:both 2", "tag:long 2", "category:ode 1", "category:round 1")
+	w.equal("the tags of one open story", others, "mood:wet 2", "tag:alone 1", "tag:past 1")
 
 	w = newWorld(t)
 	w.create("sto_1", engine.Created{Tags: []string{"alone"}})
-	first, others = parts("Tags")
+	first, others = parts()
 	w.equal("with one story, the first tags", first)
-	w.equal("with one story, the others", others, "alone 1")
-	w.shows(home, "Tags 1 more alone 1")
+	w.equal("with one story, the others", others, "tag:alone 1")
+	w.shows(home, "Tags 1 more tag:alone 1")
 }
 
 func (w *world) starts(name, machine string, serving ...string) (ids []string) {

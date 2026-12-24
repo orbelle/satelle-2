@@ -49,6 +49,13 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
+	letter := w.browser.Open(w.server + "/f/trial/stories/" + id)
+	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
+		t.Errorf("the page does not tell the way of the letter:\n%s", said)
+	}
+	if stories := w.browser.Click(letter, "category:letter"); stories.URL.Path != "/f/trial/stories" || !strings.Contains(stories.Body, ">A letter</button>") {
+		t.Errorf("the category of the letter leads to %s, which shows:\n%s", stories.URL, shown(stories.Body))
+	}
 	list := w.browser.Open(w.server + "/f/")
 	if said := shown(list.Body); !strings.Contains(said, "1 done in 24 hours, 1 machine") {
 		t.Errorf("the tile of the factory says:\n%s", said)
