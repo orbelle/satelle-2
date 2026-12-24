@@ -57,6 +57,26 @@ type member struct {
 	Token      string
 }
 
+func (m member) Buttons() (all []button) {
+	if m.Invitation != 0 {
+		return []button{{Text: "Take back", Follows: "The link lets nobody in any more. To invite them later, make a new one."}}
+	}
+	if len(m.Person.Roles) != 0 {
+		all = append(all, button{Text: "Give this role", Follows: "The role holds from their next request."})
+	}
+	if m.Person.Stays == "" {
+		follows := "They can open nothing here from their next request on."
+		if m.Person.Service {
+			follows = "What it sends is not taken any more."
+		}
+		all = append(all, button{Text: "Take out", Follows: follows})
+	}
+	if m.Person.Service && m.Person.Address == "" {
+		all = append(all, button{Text: "Replace the key", Follows: "The key that it has now ends, and the new one is shown once."})
+	}
+	return all
+}
+
 func mayDo(rights []string) string {
 	var all []string
 	for _, of := range []struct{ right, within, says string }{

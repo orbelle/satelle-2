@@ -24,6 +24,21 @@ type slackPage struct {
 
 func (c slackPage) here() string { return c.Members }
 
+func (p page) Channels() table {
+	c := p.Content.(slackPage)
+	t := p.table("channels", "It listens in no channel yet.", "Channel")
+	t.Class = "channels"
+	for _, on := range c.Channels {
+		r := p.row("channel-"+on.ID, "#"+on.Name)
+		if r.Open {
+			r.Deeds = []deed{{Action: c.At, Token: p.Account.Form, Fields: []chip{{Name: "channel", Value: on.ID}, {Name: "do", Value: DoLeave}}, Button: "Stop listening", Label: "Stop listening in " + on.Name,
+				Follows: "What is written there from then on raises no request. Name the channel again to go back to it."}}
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
 func SlackAt(factory string) string { return Address(factory) + atSlack }
 
 func (c people) SlackPage() string {

@@ -57,12 +57,13 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	w.wishes("sto_90", "One gate less", "The critic is *slow*.", "cy")
 	w.wishes("sto_91", "A softer pen", "It scratches.", "bo")
 	w.wishes("sto_92", "No more ink", "It stains.", "cy")
-	list := []string{"Requests about the process 3", "One gate less sto_90, asked by cy at", "The critic is *slow*.", "A softer pen sto_91, asked by bo at", "No more ink"}
+	list := []string{"Requests about the process 3", "sto_90 heard cy One gate less", "sto_91 heard bo A softer pen", "No more ink"}
 
 	w.source.person = "bo"
 	w.shows(wanted, list...)
+	w.has("the opened request", w.openedAt(wanted, "s-sto_90"), "The critic is *slow*.", "Asked by", "Open the request")
 	w.shows(home+"now", "Process 3", "Actions 3")
-	if body := w.get(wanted, "Person", "bo").Body.String(); !strings.Contains(body, "One gate less") || strings.Contains(body, "<form class=\"write\"") || strings.Contains(body, "checkbox") || strings.Contains(body, "Decline") {
+	if body := w.get(opens(wanted, "sto_90"), "Person", "bo").Body.String(); !strings.Contains(body, "One gate less") || strings.Contains(body, "<form class=\"write\"") || strings.Contains(body, "checkbox") || strings.Contains(body, "Decline") {
 		t.Errorf("whoever has not the right manage gets a form:\n%s", words(body))
 	}
 	w.same("a story of the process, for bo", w.offers(home+"stories/sto_80", "bo"), "Name Add")
@@ -76,7 +77,11 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	}
 
 	w.source.person = "ann"
-	w.shows(wanted, append(list, "Take it up", "Decline")...)
+	w.shows(wanted, append(list, "Take up those that are ticked, as one story Requests One gate less A softer pen No more ink")...)
+	w.has("the opened request, for ann", w.openedAt(wanted, "s-sto_90"), "whoever asked reads the reason. Reason Decline")
+	if boxes := strings.Count(between(w.page(wanted), `id="take"`, "</form>"), `type="checkbox" name="item"`); boxes != 3 {
+		t.Errorf("of three requests %d can be ticked", boxes)
+	}
 	for person, may := range map[string]bool{"ann": true, "bo": false} {
 		w.source.person = person
 		s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_80", 1, 1, 1))
@@ -98,7 +103,7 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 	if a.What != cloud.ActTake || !slices.Equal(a.Items, []string{"sto_90", "sto_91"}) || a.Story.Title != "A lighter desk" || a.Story.Text != "Both at once." || a.Reason != "good ideas" {
 		t.Errorf("what is sent is %+v", a)
 	}
-	w.shows(wanted, "ann asked: take up sto_90, sto_91 waits")
+	w.shows(wanted, "ann asked: take up sto_90, sto_91 waits", "One gate less waits for a machine: take up sto_90, sto_91", "A softer pen waits for a machine: take up")
 	ann := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}
 	w.must(w.book.Take(a.Items, "sto_93", engine.Created{Title: a.Story.Title, Text: a.Story.Text, Reason: a.Reason}, ann))
 	w.shows(wanted, "Requests about the process 1", "No more ink")
@@ -221,7 +226,32 @@ func TestTheAnswerToAGateOfAProcessStoryIsTakenBackOnlyByThoseWithManage(t *test
 		t.Errorf("bo takes the answer back and is answered %d", got.Code)
 	}
 	w.source.person = "ann"
-	if got := w.post(back); got.Code != http.StatusSeeOther || !w.last().Back {
-		t.Errorf("ann takes the answer back and is answered %d", got.Code)
+	if got := w.post(back); got.Code != http.StatusSeeOther || got.Header().Get("Location") != atNow || !w.last().Back {
+		t.Errorf("ann takes the answer back and is answered %d %s", got.Code, got.Header().Get("Location"))
 	}
+	if left := rowsOf(w.page(needs)); left[verdict.ID] != "" || left["s-sto_80"] == "" {
+		t.Error("the list Actions keeps the answer that was taken back, or lacks its question")
+	}
+}
+
+func TestADeclinedRequestSaysInTheListThatItWaitsAndThenLeavesIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.apply(ruled)
+	w.wishes("sto_90", "One gate less", "The critic is slow.", "cy")
+	declines := func() cloud.Act {
+		t.Helper()
+		got := w.post(w.form(wanted, "Decline"), "reason", "we need it")
+		if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != wanted {
+			t.Fatalf("a decline is answered %d and leads to %q: %s", got.Code, to, got.Body)
+		}
+		w.has("the row once it is declined", words(w.line(wanted, "s-sto_90")), "One gate less waits for a machine: decline sto_90")
+		return w.last()
+	}
+	w.refuse(declines(), "a story takes it up now")
+	w.has("the row once the decline was refused", words(w.line(wanted, "s-sto_90")), "One gate less decline sto_90 was refused: a story takes it up now")
+	a := declines()
+	w.must(w.book.Decline("sto_90", a.Reason, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
+	w.equal("the list once it is carried out", entriesOf(w.page(wanted)))
+	w.shows(wanted, "No request about the process is open.")
 }

@@ -292,12 +292,13 @@ func TestAC5APersonSeesTheirKeysAndRevokesOneInTheBrowser(t *testing.T) {
 	}
 	page := m.browser.Open(m.server + "/keys")
 	row := func(k cloud.Key, reach, used string) string {
-		return `<tr><td>` + k.Name + `</td><td data-label="Fingerprint"><code>` + strings.ReplaceAll(k.Fingerprint, "+", "&#43;") + `</code></td><td data-label="Good for">` + reach +
+		return `>` + k.Name + `</a></td><td data-label="Fingerprint"><code>` + strings.ReplaceAll(k.Fingerprint, "+", "&#43;") + `</code></td><td data-label="Good for">` + reach +
 			`</td><td data-label="Made">` + k.Made.UTC().Format("2006-01-02 15:04:05 UTC") + `</td><td data-label="Last used">` + used
 	}
 	if !strings.Contains(page.Body, row(second, "trial", "never<")) || !strings.Contains(page.Body, row(first, "every factory", "20")) {
 		t.Errorf("AC5: the keys are shown as\n%s", page.Body)
 	}
+	page = m.browser.Open(m.server + "/settings?open=key-" + url.QueryEscape(first.Fingerprint))
 	bobs := s.SignIn(bobServer, bob)
 	if page := bobs.Open(bobServer + "/keys"); strings.Contains(page.Body, "old") {
 		t.Errorf("AC5: bob sees the keys of ann:\n%s", page.Body)
@@ -538,7 +539,8 @@ func TestSettingsHoldsTheKeysAndSaysWhatTheyAreForAC5(t *testing.T) {
 	}
 	check("You have no key.")
 	_, made := m.key("ci", "")
-	page := check("<td>ci</td>")
+	check(">ci</a></td>")
+	page := opened(t, m.browser, m.server+"/settings", "key")
 	done := m.browser.Follow(m.browser.Submit(page, "/keys", url.Values{"key": {made.Fingerprint}}))
 	if done.URL.Path != "/settings" || !strings.Contains(done.Body, "You have no key.") {
 		t.Errorf("AC5: revoking leads to %s:\n%s", done.URL, done.Body)

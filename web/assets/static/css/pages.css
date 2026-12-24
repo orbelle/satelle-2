@@ -67,6 +67,9 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .write input, .write select, .write textarea { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 1rem; }
 .write select { height: var(--control-height); }
 .write textarea { padding: var(--space-2) 0.6rem; font-family: var(--mono); resize: vertical; }
+.write .ticks label { flex-direction: row; align-items: baseline; gap: var(--space-2); }
+.write .ticks label > span { min-width: 0; overflow-wrap: anywhere; color: var(--ink); }
+.write .ticks input { flex: none; width: auto; height: auto; }
 .write p { margin: 0; }
 .write #preview { min-width: 0; padding-top: var(--space-3); border-top: 1px solid var(--line); scroll-margin-top: 6rem; }
 summary { cursor: pointer; }
@@ -194,12 +197,11 @@ details .write { margin-top: var(--space-3); }
 .issues th:nth-child(2) { width: calc(7.8rem + 1.8cqi); }
 .issues th:nth-child(3) { width: clamp(3.6rem, 11cqi, 11rem); }
 .issues th:nth-child(5) { width: calc(10rem + 1.8cqi); }
-.issues thead td:last-child { width: calc(4.4rem + 1.8cqi); }
-.issues .clears { text-align: right; }
 .list + .meta { margin: var(--space-3) 0 0; }
-.issues .clears form { display: flex; justify-content: flex-end; margin: 0; }
-.issues .clears button[type="submit"] { box-sizing: border-box; height: 26px; margin: 0; padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 6px; background: var(--panel); color: var(--ink); font: 400 var(--text-meta)/24px var(--font-body); white-space: nowrap; }
-.issues .clears button[type="submit"]:hover { border-color: var(--accent); }
+.schedules th:nth-child(1) { width: 30%; }
+.schedules th:nth-child(2) { width: 6.5rem; }
+.schedules .row td { white-space: normal; overflow-wrap: anywhere; }
+.schedules .row .says .turn { white-space: normal; }
 .epics > thead > tr > th:nth-child(1) { width: 30%; }
 .epics > thead > tr > th:nth-child(3) { width: 4.5rem; }
 .epics > thead > tr > th:nth-child(4) { width: 9.5rem; }
@@ -311,6 +313,8 @@ details .write { margin-top: var(--space-3); }
 .reply .field label { color: var(--muted); }
 .reply textarea { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: var(--space-2) 0.6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 1rem; resize: vertical; }
 .reply p, .rows .opened .reply p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+.grid-table .opened p { margin: 0 0 var(--space-2); }
+.grid-table .opened form + p { margin-top: var(--space-3); }
 .message { max-width: 90ch; }
 .message > label { display: flex; flex-direction: column; color: var(--muted); }
 article.message { margin: var(--space-3) 0 0; }
@@ -352,11 +356,10 @@ article.message { margin: var(--space-3) 0 0; }
   .placed .row .says { grid-area: 2 / 1 / auto / -1; }
   .issues .row { display: grid; grid-template-columns: auto auto minmax(0, 1fr) auto; }
   .issues .row .says { grid-area: 2 / 1 / auto / -1; }
-  .issues .row .clears:empty { display: none; }
-  .issues .row:has(.clears:not(:empty)) { grid-template-columns: auto auto minmax(0, 1fr) auto 4.9rem; }
-  .issues .row:has(.clears:not(:empty)) .updated { grid-area: 1 / 4 / auto / -1; text-align: right; }
-  .issues .row:has(.clears:not(:empty)) .says { grid-area: 2 / 1 / auto / 5; }
-  .issues .row .clears { grid-area: 2 / 5; }
+  .channels .row { display: block; }
+  .schedules .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .schedules .row :is(.when, .next) { grid-column: 1 / -1; font-size: var(--text-meta); }
+  .schedules .row .next::before { content: "next: "; color: var(--muted); }
   .epics > tbody > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .epics > tbody > .row > .share { grid-area: 1 / 2; }
   .epics > tbody > .row > :is(.progress, .numbers) { grid-column: 1 / -1; }

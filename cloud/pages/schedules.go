@@ -76,6 +76,84 @@ func (p page) Schedules() (all []timetable) {
 	return all
 }
 
+func scheduleKey(name string) string { return "schedule-" + name }
+
+func (p page) Timetable() table {
+	t := p.table("schedules", "", "Schedule", "State", "When", "Next")
+	t.Class = "schedules"
+	for _, s := range p.Schedules() {
+		r, state, next := p.row(scheduleKey(s.Name), s.Name), badge(toneOff, stateWaits), time.Time{}
+		due, runs := false, false
+		for _, of := range s.Rows {
+			due, runs = due || of.Due, runs || of.Running != nil
+			if next.IsZero() || !of.Next.IsZero() && of.Next.Before(next) {
+				next = of.Next
+			}
+		}
+		switch {
+		case s.Held != nil:
+			state = badge(toneSome, "on hold")
+		case runs:
+			state = badge(toneGood, "runs")
+		}
+		state.Class, state.Label = "state", "state"
+		at := cell{Class: "next", Text: none}
+		switch {
+		case due:
+			at.Text = "is due"
+		case !next.IsZero():
+			at.Text = utc(next)
+		}
+		r.Cells = append(r.Cells, state, cell{Class: "when", Text: s.When}, at)
+		if r.Open {
+			r.Fields, r.Sent = p.scheduled(s), s.Sent
+			for _, of := range s.Rows {
+				r.Do = append(r.Do, of.Do...)
+			}
+			r.Do = append(r.Do, s.Do...)
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
+func (p page) scheduled(s timetable) []field {
+	once := "the factory"
+	if s.On == engine.OnMachine {
+		once = "each machine"
+	}
+	fields := []field{{Label: "Workflow", Text: s.Workflow}, {Label: "Once for", Text: once}}
+	if s.Held != nil {
+		fields = append(fields, field{Label: "On hold", Text: "by " + s.Held.By + ": " + s.Held.Reason + ", since ", At: s.Held.At})
+	}
+	for _, of := range s.Rows {
+		f := field{Label: "The factory"}
+		if of.Machine != "" {
+			f.Label = p.On(of.Machine)
+		}
+		if run := of.Running; run != nil {
+			f.List = append(f.List, point{Href: p.Story(run.Item), Text: run.Item, Note: "goes since " + utc(run.Began)})
+		}
+		if run := of.Last; run != nil {
+			says := "the last run, ended at " + utc(run.Ended) + ": " + run.Result()
+			if run.Reason != "" {
+				says += ": " + p.Short(run.Reason)
+			}
+			f.List = append(f.List, point{Href: p.Story(run.Item), Text: run.Item, Note: says})
+		} else {
+			f.List = append(f.List, point{Text: "no run has ended"})
+		}
+		switch {
+		case of.Due:
+			f.List = append(f.List, point{Text: "the next is due"})
+		case !of.Next.IsZero():
+			f.List = append(f.List, point{Text: "the next at " + utc(of.Next)})
+		}
+		fields = append(fields, f)
+	}
+	return fields
+}
+
 func scheduleAct(a cloud.Act) string {
 	text := a.To + " schedule " + a.About
 	if a.At != "" {

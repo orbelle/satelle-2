@@ -86,12 +86,12 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return len(killed.lastRuns("dust")) == 2 && len(killed.lastRuns("audit")) == 1
 	})
 	w.await("the page shows the last run of each", func() bool {
-		body := w.open("/f/trial/machines")
-		return strings.Contains(body, "<h2>Schedules</h2>") && strings.Count(body, "the last run <a href=") == 3
+		body := w.open("/f/trial/machines?open=schedule-dust&open=schedule-audit")
+		return strings.Contains(body, "<h2>Schedules</h2>") && strings.Count(body, "the last run, ended at") == 3
 	})
 
 	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>Hold schedule dust</button>`)
-	page := w.browser.Open(w.server + "/f/trial/machines")
+	page := w.browser.Open(w.server + "/f/trial/machines?open=schedule-dust")
 	action := form.FindStringSubmatch(page.Body)
 	if action == nil {
 		t.Fatalf("the page offers no hold:\n%s", page.Body)
@@ -151,7 +151,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		row, _, _ = strings.Cut(row, "</tr>")
 		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
 	})
-	page = w.browser.Open(w.server + "/f/trial/")
+	page = w.browser.Open(w.server + "/f/trial/?open=" + url.QueryEscape(regexp.MustCompile(`"(issue-[^"]+)`).FindStringSubmatch(one)[1]))
 	_, row, _ := strings.Cut(page.Body, one)
 	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(row)
 	if clears == nil {

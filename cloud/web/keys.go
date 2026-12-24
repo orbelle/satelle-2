@@ -17,7 +17,7 @@ func (w *web) settings(out http.ResponseWriter, r *http.Request, s session) erro
 	if err != nil {
 		return err
 	}
-	return w.show(out, http.StatusOK, view{Page: "settings", Session: &s, Keys: keys})
+	return w.show(out, http.StatusOK, view{Page: "settings", Session: &s, Keys: keys, Open: r.URL.Query().Get("open")})
 }
 
 func (w *web) revokeKey(out http.ResponseWriter, r *http.Request, s session) error {

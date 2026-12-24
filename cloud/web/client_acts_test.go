@@ -255,7 +255,7 @@ func TestAC2AccessToChangeIsGivenForOneFactoryAndEnded(t *testing.T) {
 	c.does("raise", raise("north"))
 	c.refused("raise", raise("south"))
 
-	list := c.browser.Open(c.server + "/clients")
+	list := opened(t, c.browser, c.server+"/clients", "client")
 	if !strings.Contains(list.Body, "End the changes of Made-up client to north") || strings.Contains(list.Body, "End the changes of Made-up client to south") {
 		t.Errorf("AC2: the list of clients is\n%s", list.Body)
 	}
@@ -386,7 +386,7 @@ func TestAC6TheSameKeyIsOneAct(t *testing.T) {
 		}
 	}
 	same("after the person confirmed it with another reason")
-	c.browser.Submit(c.browser.Open(c.server+"/clients"), "/clients/change", url.Values{"decision": {"deny"}})
+	c.browser.Submit(opened(t, c.browser, c.server+"/clients", "client"), "/clients/change", url.Values{"decision": {"deny"}})
 	same("after the access ended")
 	c.does("raise", raise)
 	var ids []string

@@ -29,6 +29,30 @@ type answer struct {
 	Error  *struct{ Message string }
 }
 
+const Unreadable = `(() => {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 1;
+	const ink = canvas.getContext('2d', {willReadFrequently: true});
+	const light = () => {
+		const [r, g, b] = Array.from(ink.getImageData(0, 0, 1, 1).data).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
+	const bad = [];
+	for (const e of document.querySelectorAll('%s')) {
+		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
+		const over = [];
+		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
+		over.forEach(fill);
+		const under = light();
+		fill(getComputedStyle(e).color);
+		const text = light();
+		const ratio = (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05);
+		if (ratio < 4.5) bad.push(e.className + ' ' + e.textContent.trim() + ' ' + ratio.toFixed(2));
+	}
+	return bad;
+})()`
+
 func program() (string, error) {
 	if named := os.Getenv("SATELLE_TEST_BROWSER"); named != "" {
 		return exec.LookPath(named)

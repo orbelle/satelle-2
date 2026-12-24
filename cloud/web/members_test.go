@@ -373,7 +373,7 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 			}
 		}
 		list, _ := called(t, connected(t, s, c.server, b), "factories", map[string]any{})
-		lists := b.Open(c.server+"/f/").Body + b.Open(c.server+"/clients").Body + list
+		lists := b.Open(c.server+"/f/").Body + opened(t, b, c.server+"/clients", "client").Body + list
 		if !strings.Contains(lists, "north") || strings.Contains(lists, "south") || strings.Contains(lists, "west") {
 			t.Errorf("%s is listed:\n%s", role, lists)
 		}
@@ -462,8 +462,12 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 		}
 		return n
 	}
-	page := c.ann.Open(c.server + home)
-	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(row.FindString(page.Body))
+	key := regexp.MustCompile(`id="(issue-lacks-\d+)"`).FindStringSubmatch(shows(c.ann))
+	if key == nil {
+		t.Fatalf("the prime is %+v, and the issue is not there", naming)
+	}
+	page := c.ann.Open(c.server + home + "?open=" + key[1])
+	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)
 	if action == nil || shows(bo) == "" || shows(phone) == "" {
 		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
 	}

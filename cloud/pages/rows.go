@@ -55,6 +55,7 @@ type row struct {
 	Actions  []*action
 	Sent     []sent
 	Do       []form
+	Deeds    []deed
 	Member   *member
 	Messages *messages
 }
@@ -80,7 +81,15 @@ type cell struct {
 	Seen    int64
 	Label   string
 	Was     *before
-	Clear   *clearing
+}
+
+type deed struct {
+	Action  string
+	Token   string
+	Fields  []chip
+	Button  string
+	Label   string
+	Follows string
 }
 
 type field struct {
