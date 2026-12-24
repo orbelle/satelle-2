@@ -310,9 +310,12 @@ func (f *Factory) source() (string, error) {
 
 func (f *Factory) substrate(ctx context.Context, commit string) (string, error) {
 	to := f.runtime("commits", commit)
+	if exists(to) {
+		return to, nil
+	}
 	f.making.Lock()
 	defer f.making.Unlock()
-	if f.exports != "" && !exists(to) {
+	if f.exports != "" {
 		to = filepath.Join(f.exports, commit)
 	}
 	if exists(to) {

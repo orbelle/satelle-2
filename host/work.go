@@ -13,6 +13,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -122,68 +123,102 @@ func (f *Factory) made(ctx context.Context, id string) (place, error) {
 	}
 	f.making.Lock()
 	defer f.making.Unlock()
+	if p.ready() {
+		return p, nil
+	}
+	err = f.makes(ctx, p)
+	if p.hasCommits() {
+		f.notes(ctx, worktreeOf(id, p.name), stuck{item: id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+			_, err := f.made(ctx, id)
+			return err
+		}}, err)
+	}
+	return p, err
+}
+
+func (p place) ready() bool {
+	was, err := os.ReadFile(p.dir + ".ready")
+	return err == nil && exists(p.dir) && string(was) == p.name+"\n"
+}
+
+func (f *Factory) makes(ctx context.Context, p place) error {
+	l, err := f.awaitMaking(ctx)
+	if err != nil {
+		return err
+	}
+	defer l.release()
+	if err := l.clear(ctx); err != nil || p.ready() {
+		return err
+	}
 	ready := p.dir + ".ready"
 	if was, err := os.ReadFile(ready); err == nil && exists(p.dir) {
-		if string(was) == p.name+"\n" {
-			return p, nil
-		}
 		if len(was) == 0 {
 			if right, err := p.settled(ctx); err != nil {
-				return p, err
+				return err
 			} else if right {
-				return p, writeFile(ready, p.name+"\n")
+				return writeFile(ready, p.name+"\n")
 			}
 		}
 		if err := f.unmake(ctx, p); err != nil {
-			return p, err
+			return err
 		}
 	}
 	if !p.hasCommits() {
 		if err := errors.Join(os.MkdirAll(p.dir, 0o755), os.MkdirAll(p.gitDir, 0o755)); err != nil {
-			return p, err
+			return err
 		}
 		if _, err := p.git(ctx, "init", "--quiet"); err != nil {
-			return p, err
+			return err
 		}
-		return p, writeFile(ready, p.name+"\n")
+		return writeFile(ready, p.name+"\n")
+	}
+	if err := os.Remove(ready); err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
 	}
 	if err := os.RemoveAll(p.dir); err != nil {
-		return p, err
+		return err
 	}
 	if err := os.MkdirAll(filepath.Dir(p.dir), 0o755); err != nil {
-		return p, err
+		return err
 	}
-	it, err := f.item(id)
+	it, err := f.item(p.id)
 	if err != nil {
-		return p, err
+		return err
 	}
 	if err := p.holds(ctx, it.Revision.ID); err != nil {
-		return p, err
+		return err
 	}
 	child := p.repository.tree()
 	tip, err := p.tip(ctx)
 	if err != nil {
-		return p, err
+		return err
 	}
 	if child.ref(ctx, p.base()) == "" {
 		if !p.follows(ctx) {
 			if err := p.follow(ctx); err != nil {
-				return p, err
+				return err
 			}
 		}
 		if _, err := child.git(ctx, "update-ref", p.base(), tip); err != nil {
-			return p, err
+			return err
 		}
 	}
 	if child.ref(ctx, "refs/heads/"+p.branch()) == "" {
 		if _, err := child.git(ctx, "branch", "--no-track", p.branch(), cmp.Or(it.Revision.ID, p.base())); err != nil {
-			return p, err
+			return err
 		}
 	}
-	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
-		return p, err
+	if err := l.write(making{Story: p.id, Repository: p.name, Path: p.repository.Path, Since: time.Now().UTC()}); err != nil {
+		return err
 	}
-	return p, writeFile(ready, p.name+"\n")
+	child.holds = l.file
+	if _, err := child.git(ctx, "worktree", "add", "--quiet", "--force", "--force", p.dir, p.branch()); err != nil {
+		return errors.Join(err, l.clear(context.WithoutCancel(ctx)))
+	}
+	if err := writeFile(ready, p.name+"\n"); err != nil {
+		return err
+	}
+	return l.empty()
 }
 
 func (p place) tip(ctx context.Context) (string, error) {

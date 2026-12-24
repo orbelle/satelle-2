@@ -124,8 +124,12 @@ func TestStatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 	offer := json.RawMessage(`{"lacks":{"tool pen":"the sum is another","agent scribe":"shown elsewhere"}}`)
 	s.Lacks = []cloud.Lack{{What: "the hub", Why: "it does not answer"}}
 	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Offer: offer}, cloud.Host{ID: 3, Machine: "pi", Offer: offer, Gone: true}, cloud.Host{ID: 4, Machine: "own", This: true, Offer: offer})
-	if text := printed(s); !regexp.MustCompile(`machines lack\n +this machine +the hub +it does not answer\n +mac +tool pen +the sum is another\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
+	if text := printed(s); !regexp.MustCompile(`machines lack\n +nuc +the hub +it does not answer\n +mac +tool pen +the sum is another\n`).MatchString(text) || strings.Contains(text, "scribe") || strings.Count(text, "tool pen") != 1 {
 		t.Errorf("AC4: status is\n%s", text)
+	}
+	s.Joined = nil
+	if text := printed(s); !regexp.MustCompile(`machines lack\n +this machine +the hub +it does not answer\n`).MatchString(text) {
+		t.Errorf("without a server status is\n%s", text)
 	}
 }
 

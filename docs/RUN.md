@@ -27,6 +27,14 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+"machines lack" names what a machine cannot use, and why. When git fails there in
+a repository, the line has the name of the machine, the repository and the words
+of git. `repository NAME` says that git cannot work in it at all, and the machine
+gets no work there until it is mended. A line about one worktree, or about the
+commits of one story, holds no other story back. Satelle looks again by itself,
+and the line goes once git works. A worktree that was only half made, because its
+story was put on hold or serve ended meanwhile, is removed by Satelle, and the
+log of serve names it with its story.
 
 `satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
