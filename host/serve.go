@@ -103,9 +103,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	defer held.Close()
 	before, mine, unread := f.handedOver()
-	if !mine {
-		os.Remove(f.runtime(loadFile))
-	}
+	f.recall(mine, time.Now())
 	os.Remove(f.runtime(lacksFile))
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
@@ -118,6 +116,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	f.hires()
 	f.takeOver(ctx, before, mine, unread, tell)
+	if c, err := f.Config(ctx); err == nil {
+		if err := f.settle(c); err != nil {
+			tell("the number of items that this machine begins with cannot be written: " + err.Error())
+		}
+	}
 	files, spared := f.taken()
 	for _, file := range f.runningFiles() {
 		if slices.Contains(files, file) {

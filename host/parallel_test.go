@@ -328,6 +328,7 @@ func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 	m.parallel("items = 2\n", "items = 2\n[parallel]\nlimit = 2\n")
 	m.edit("workflows/small.toml", "command = \"hold\"", "command = \"hold\"\ngates = [\"seen\"]")
 	m.put(nil)
+	m.left(2, time.Now())
 	m.serve()
 	for _, id := range []string{"sto_1", "sto_2"} {
 		m.raise(id)

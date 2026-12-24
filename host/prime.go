@@ -360,7 +360,7 @@ func (s *shift) take(ctx context.Context) error {
 			_, _, left := f.beat(ctx, j, f.leaving())
 			return errors.Join(err, left)
 		}
-		noted := errors.Join(f.record(n.Hosts), f.settleAsides())
+		noted := errors.Join(f.record(n.Hosts), f.settleAsides(), f.recount(ctx))
 		f.role.set(false, others, n.Term, until)
 		s.tell(fmt.Sprintf("this machine is prime under number %d", n.Term))
 		s.begin(ctx)
@@ -381,7 +381,9 @@ func (s *shift) take(ctx context.Context) error {
 	}
 	s.halt()
 	s.tell(who + ", and this machine stands by for work")
-	err = f.follow(ctx, at, j, n.Head, false, s.halt)
+	if err = f.follow(ctx, at, j, n.Head, false, s.halt); err == nil {
+		err = f.recount(ctx)
+	}
 	err = errors.Join(err, f.take(s.ctx, n.Leases))
 	if lacks == nil && !f.share.over() && f.lacks(ctx) != nil {
 		_, _, left := f.beat(ctx, j, f.leaving())

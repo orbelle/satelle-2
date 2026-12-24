@@ -316,13 +316,16 @@ the factory and are given, besides their secrets:
 ### How many items a machine takes
 
 Without the table `machine.load` a machine takes `machine.items`. With it, the number moves by one at a time between
-1 and `machine.items`, where it starts. The table needs `down`, `up` and at least one limit, from 0 to 100; a limit
-that is 0 or left out does not count. It does not go together with `machine.pressure`, which can refuse even the first item.
+1 and `machine.items`. When satelle starts, such a machine begins with the number of places that it had when it stopped, if
+that was less than an hour ago, and otherwise with the number of items that it still has, at least one and never more than
+`machine.items`. The table needs `down`, `up` and at least one limit, from 0 to 100; a limit that is 0 or left out does
+not count. It does not go together with `machine.pressure`, which can refuse even the first item.
 
 `serve` measures every 15 seconds, and the number changes only then. A measure that has a limit and cannot be read
 counts as past it. When the number falls soon after it rose, the wait for the next rise is doubled, up to 8 times `up`; a rise that
 holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
-always run. `satelle status` and the page of the factory show the measures, the number and why.
+always run. `satelle status` and the page of the factory show the measures, the number and why,
+and where the number began, until it moves.
 
 A machine that has `dynamic = false` in `machines.toml` takes `machine.items`, whatever its load is: see "machines.toml".
 
