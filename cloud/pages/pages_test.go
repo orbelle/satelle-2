@@ -56,6 +56,7 @@ type source struct {
 	rights    []string
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
+	slack     *cloud.SlackLink
 }
 
 type personKey struct{}
@@ -98,6 +99,15 @@ func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (se
 	s.crew.Invitations = append(s.crew.Invitations, cloud.Invitation{ID: int64(len(s.changed)), Name: c.Name, Role: c.Role, By: "ann", Address: c.Address, Expires: beaten.Add(7 * 24 * time.Hour)})
 	return "http://satelle.example/invitation/" + strings.Repeat("a-secret-word-", 4), nil
 }
+
+func (s *source) Slack(context.Context, string) (cloud.SlackLink, error) {
+	if s.slack == nil {
+		return cloud.SlackLink{}, cloud.ErrNotFound
+	}
+	return *s.slack, nil
+}
+
+func (s *source) ChangeSlack(context.Context, string, cloud.SlackChange) error { return nil }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++

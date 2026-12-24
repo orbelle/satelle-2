@@ -932,3 +932,39 @@ func TestThePrimeRecordsAnAlertOnceAsItsService(t *testing.T) {
 		t.Error("the ledger holds the secret")
 	}
 }
+
+func TestThePrimeKeepsWhatAMemberWroteInSlackAndWhatBecameOfAnAnswer(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a wish", Origin: engine.Origin{Source: cloud.Slack, Name: "ann"}}, ann))
+	does := func(a cloud.Act) (e ledger.Event) {
+		t.Helper()
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		events, err := w.Log("")
+		must(t, err)
+		return events[len(events)-1]
+	}
+	heard := cloud.Act{ID: "act_heard", By: "bo", What: cloud.ActHeard, About: "sto_1", To: cloud.Slack, At: "C1:7", Reason: "The one in the hall"}
+	if e := does(heard); e.Operation != engine.OpMessageReceived || e.Session != "act_heard" || e.Host != cloud.Web {
+		t.Errorf("what bo wrote is the event %+v", e)
+	}
+	written := does(cloud.Act{ID: "act_word", By: "ann", What: cloud.ActMessage, About: "sto_1", Reason: "Thank you"})
+	if e := does(cloud.Act{ID: "act_carried", By: ledger.KindSatelle, What: cloud.ActCarried, About: "sto_1", For: written.Sequence, At: "C1:8"}); e.Operation != engine.OpMessageSent || e.ActorKind != ledger.KindSatelle || e.Session != "act_carried" {
+		t.Errorf("that the answer is there is the event %+v", e)
+	}
+	it, err := w.item("sto_1")
+	must(t, err)
+	if len(it.Messages) != 2 {
+		t.Fatalf("the request holds %+v", it.Messages)
+	}
+	if in, out := it.Messages[0], it.Messages[1]; in.From != "bo" || in.Way != cloud.Slack || in.WayID != "C1:7" || in.Text != "The one in the hall" || out.Way != cloud.Slack || out.State != engine.MessageSent || out.WayID != "C1:8" {
+		t.Errorf("the request holds %+v", it.Messages)
+	}
+	if e := does(cloud.Act{ID: "act_slack", By: "ann", What: cloud.ActSlack, To: "listens", At: "wishes"}); e.Operation != cloud.OpSlack || e.Actor != "ann" || !strings.Contains(e.Evidence, "listens") || !strings.Contains(e.Evidence, "wishes") {
+		t.Errorf("that ann named a channel is the event %+v", e)
+	}
+	heard.ID, heard.By, heard.At = "act_stranger", "zed", "C1:9"
+	if e := does(heard); e.Operation != cloud.OpRefused {
+		t.Errorf("the word of somebody unknown is the event %+v", e)
+	}
+}

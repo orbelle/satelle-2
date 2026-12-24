@@ -139,9 +139,32 @@ func (b *Book) WriteMessage(id, text string, by Actor) (message uint64, err erro
 }
 
 func (b *Book) ReceiveMessage(id string, m Message, by Actor) (message uint64, err error) {
+	return b.receive(id, m, by, func(*Item) error { return nil })
+}
+
+func (b *Book) Hear(id string, m Message, person, by Actor) error {
+	m.From = person.Name
+	head := uint64(0)
+	message, err := b.receive(id, m, by, func(it *Item) error {
+		head = b.f.head.Sequence
+		if err := b.f.applied.May(person, RightAsk); err != nil || it.RaisedBy(person.Name) {
+			return err
+		}
+		return b.f.applied.May(person, RightSee)
+	})
+	if err == nil && message <= head {
+		return refuse("%s holds this message already", id)
+	}
+	return err
+}
+
+func (b *Book) receive(id string, m Message, by Actor, may func(*Item) error) (message uint64, err error) {
 	err = b.recordAll(by, RightChange, func() ([]entry, error) {
 		it, err := b.held(id)
 		if err != nil {
+			return nil, err
+		}
+		if err := may(it); err != nil {
 			return nil, err
 		}
 		if err := m.fault(); err != nil {
@@ -232,6 +255,28 @@ func (b *Book) MessageFailed(message uint64, reason string, by Actor) error {
 			return m.stays(MessageFailed)
 		}
 		return nil
+	})
+}
+
+func (b *Book) MessageCarried(message uint64, wayID, reason string, by Actor) error {
+	return b.recordAll(by, RightChange, func() ([]entry, error) {
+		for _, it := range b.f.state.Items {
+			m := it.message(message)
+			switch {
+			case m == nil:
+				continue
+			case m.Direction != MessageOut:
+				return nil, refuse("message %d came in, and only one that goes out is carried", message)
+			case m.State != MessageWaits || !m.Given.IsZero():
+				return nil, refuse("message %d was given out or settled before", message)
+			case reason != "":
+				return []entry{{OpMessageFailed, it.ID, it.Step, messageState{Message: message, Reason: reason}}}, nil
+			case !clean(wayID):
+				return nil, refuse("the ID that a way gives a message is one line without control characters")
+			}
+			return []entry{{OpMessageGiven, it.ID, it.Step, messageState{Message: message}}, {OpMessageSent, it.ID, it.Step, messageState{Message: message, WayID: wayID}}}, nil
+		}
+		return nil, refuse("there is no message %d", message)
 	})
 }
 

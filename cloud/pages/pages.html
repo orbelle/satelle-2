@@ -143,6 +143,30 @@
 <label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="service">Add the service</button></form></section>
 {{else}}<p>The settings of this factory describe no role, so no member can be added. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force.</p>
+{{end}}{{with .SlackPage}}<p><a href="{{.}}">Requests from Slack</a></p>
+{{end}}{{end}}{{template "close" .}}{{end}}
+
+{{define "slack"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+<h1>Slack</h1>{{$page := .}}
+{{with .Content}}<p><a href="{{.Members}}">Members</a></p>
+{{if .Workspace}}<section class="panel"><h2>The workspace {{.Workspace}}</h2>
+{{if .Stopped}}<p><strong>{{.Fault}}</strong>, since {{template "time" .Since}}. Nothing goes to Slack or is taken from there until the workspace is connected again.</p>
+{{else if .Fault}}<p><strong>{{.Fault}}</strong>, since {{template "time" .Since}}.</p>
+{{end}}{{if .Waits}}<p>{{.Waits}} waiting to be posted.</p>
+{{end}}<p>A member raises a request by naming the app in one of the channels below, and reads the answers in the thread. Everybody in a channel reads the answers there, also who is no member of this factory.</p>
+<p><a href="{{.Connect}}">Connect the workspace again</a></p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<button type="submit" name="do" value="disconnect">Disconnect</button></form>
+<p class="quiet">What waits to be posted is forgotten when you disconnect.</p></section>
+<section class="panel"><h2>Channels</h2>
+{{$c := .}}{{if .Channels}}<ul class="plain">{{range .Channels}}<li><form method="post" action="{{$c.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="channel" value="{{.ID}}">#{{.Name}} <button type="submit" name="do" value="leave" aria-label="Stop listening in {{.Name}}">Stop listening</button></form></li>
+{{end}}</ul>{{else}}<p>It listens in no channel yet.</p>{{end}}
+<p>Invite the app to the channel in Slack first.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Link or ID of the channel <input name="channel" autocomplete="off" required></label>
+<button type="submit" name="do" value="listen">Listen there</button></form></section>
+{{else}}<section class="panel"><p>Members can raise requests in Slack and read the answers there. Connect the workspace first, and then name the channels.</p>
+<p><a href="{{.Connect}}">Connect a Slack workspace</a></p></section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "sure"}}{{$page := .}}{{with .Content.Sure}}<section class="panel sure"><h2>{{.Title}} {{$page.Name}}?</h2>

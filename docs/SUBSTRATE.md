@@ -90,7 +90,7 @@ which rights each has is the choice of the factory. The rights are these:
 
 | Right | What it allows |
 |---|---|
-| `ask` | Raise a request: a story. Write to the agent on the page of an own request, where the factory names one, and change the words of its drafts. |
+| `ask` | Raise a request: a story. Write to the agent on the page of an own request, where the factory names one, and change the words of its drafts. Write a message to an own request in Slack. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see` and raising a request, and nothing else of `change`. |
@@ -171,6 +171,8 @@ A factory on a server has members. Each has one role that `roles` describes, and
   in the ledger, and forgets it when they are taken out.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
   ledger, so it reaches a factory only while the person who signed it in has every right there.
+- Where a factory is [connected to Slack](RUN.md#ask-a-factory-in-slack), a person there counts as the member whose
+  confirmed address their Slack account has, with the rights of that member and no more.
 - A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no address and no
   sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests and reads what
   became of its own. It opens no page, and is neither an AI client nor a machine. The page Members lists it with what it

@@ -18,7 +18,9 @@ var errInvitation = cloud.Refuse(http.StatusNotFound, "This invitation is not go
 func (view) InvitationPage(secret string) string { return invitationPath + url.PathEscape(secret) }
 
 func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
-	return o.store.Members(ctx, sessionOf(ctx).ID, factory)
+	c, err := o.store.Members(ctx, sessionOf(ctx).ID, factory)
+	c.Slack = o.slack != nil
+	return c, err
 }
 
 func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error) {

@@ -94,7 +94,7 @@ func (c *club) carriesOut() {
 	c.t.Helper()
 	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
 	if err == nil {
-		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true})
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true})
 	}
 	if err != nil {
 		c.t.Fatal(err)
@@ -108,15 +108,27 @@ func (c *club) carriesOut() {
 		case cloud.ActAlert:
 			err = c.north.book.Alert(a.Alert.Fresh, engine.Alert{Title: a.Story.Title, Text: a.Story.Text, Link: a.Story.Link, Mark: a.Alert.Mark,
 				Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
+		case cloud.ActRequest:
+			_, _, err = c.north.book.Request("sto_"+a.ID[4:12], engine.Created{Title: a.Story.Named(), Text: a.Story.Text, Origin: engine.Origin{Source: a.Story.Source, Name: a.Story.SourceName, Link: a.Story.Link}}, by)
+		case cloud.ActHeard:
+			err = c.north.book.Hear(a.About, engine.Message{To: "north", Way: a.To, WayID: a.At, Text: a.Reason}, by, engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Act: a.ID})
+		case cloud.ActTalk:
+			err = c.north.book.Say(a.About, a.Reason, by)
+		case cloud.ActCarried:
+			err = c.north.book.MessageCarried(a.For, a.At, a.Reason, engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Act: a.ID})
+		case cloud.ActSlack:
+			err = c.north.book.Act(staff.Manage, cloud.OpSlack, "", map[string]string{"Did": a.To, "What": a.At}, by)
 		}
 		if errors.As(err, new(engine.Refusal)) {
-			err = c.north.book.Note(cloud.OpRefused, "", map[string]string{"Reason": err.Error()}, by)
+			err = c.north.book.Note(cloud.OpRefused, "", map[string]string{"What": a.What, "Reason": err.Error()}, by)
 		}
 		if err != nil {
 			c.t.Fatal(err)
 		}
 	}
-	c.north.send()
+	if len(n.Acts) != 0 {
+		c.north.send()
+	}
 }
 
 var full = cloud.Post{Title: "The disk is full", Text: "95 %", Mark: "disk", Link: "https://watch.example/1"}

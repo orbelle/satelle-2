@@ -14,6 +14,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -23,6 +24,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/slack"
+	"github.com/orbelle/satelle/v2/cloud/slacktest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -30,7 +33,11 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const Password = "database-password-1"
+const (
+	Password = "database-password-1"
+
+	slackPause = 20 * time.Millisecond
+)
 
 type Database struct {
 	Owner      string
@@ -150,7 +157,11 @@ type Stage struct {
 	Report *service.Report
 	Kept   int64
 	Issuer *oidctest.Issuer
-	t      testing.TB
+
+	Slack    *slacktest.Slack
+	Carriers []*slack.Carrier
+
+	t testing.TB
 }
 
 func New(t testing.TB) *Stage {
@@ -189,10 +200,17 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	must(s.t, err)
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
+	if s.Slack != nil {
+		c.Slack = slack.Start(s.Slack.App(), held, at, c.Base, slackPause)
+		s.Carriers = append(s.Carriers, c.Slack)
+	}
 	server.Config.Handler = at.Report.Watch(web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts)))
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()
+		if c.Slack != nil {
+			c.Slack.Close()
+		}
 		hosts.Close()
 		held.Close()
 	})

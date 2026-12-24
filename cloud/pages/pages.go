@@ -44,6 +44,8 @@ type Source interface {
 	TakeBackFor(ctx context.Context, factory, act string) error
 	Crew(ctx context.Context, factory string) (cloud.Crew, error)
 	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
+	Slack(ctx context.Context, factory string) (cloud.SlackLink, error)
+	ChangeSlack(ctx context.Context, factory string, c cloud.SlackChange) error
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
 }
@@ -163,6 +165,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.managed(h.members))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack, h.manages(h.slack))
+	mux.HandleFunc("POST "+Root+"{factory}/"+atSlack, h.manages(h.changeSlack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))

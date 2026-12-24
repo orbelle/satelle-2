@@ -18,6 +18,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
+	"github.com/orbelle/satelle/v2/cloud/slacktest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
@@ -70,6 +71,7 @@ type world struct {
 	server       string
 	db           cloudtest.Database
 	issuer       *oidctest.Issuer
+	slack        *slacktest.Slack
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -173,6 +175,10 @@ func (w *world) pages(hub *service) *service {
 		"SATELLE_SERVER_DATABASE_URL=" + w.db.Server, "SATELLE_SERVER_OIDC_ISSUER=" + w.issuer.URL, "SATELLE_SERVER_OIDC_CLIENT_ID=satelle",
 		"SATELLE_SERVER_OIDC_CLIENT_SECRET=provider-secret-1", "SATELLE_SERVER_OIDC_NAMESPACE=stand-in", "SATELLE_SERVER_OWNER_EMAIL=ann@example.com",
 		"SATELLE_SERVER_OWNER_PRINCIPAL=ann", "SATELLE_SERVER_HUB_LOGIN=" + w.db.HubRole, "SATELLE_SERVER_HUB_PASSWORD=" + cloudtest.Password}
+	if w.slack != nil {
+		s.env = append(s.env, "SATELLE_SERVER_SLACK_URL="+w.slack.URL, "SATELLE_SERVER_SLACK_CLIENT_ID="+slacktest.ClientID,
+			"SATELLE_SERVER_SLACK_CLIENT_SECRET="+slacktest.ClientSecret, "SATELLE_SERVER_SLACK_SIGNING_SECRET="+slacktest.SigningSecret)
+	}
 	return s
 }
 

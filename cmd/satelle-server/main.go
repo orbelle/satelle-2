@@ -3,7 +3,9 @@ package main
 import (
 	"context"
 	"fmt"
+	"maps"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -13,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
+	"github.com/orbelle/satelle/v2/cloud/slack"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
 )
@@ -23,10 +26,11 @@ var (
 )
 
 const (
-	hubSetting  = "SATELLE_SERVER_HUB_URL"
-	hubLogin    = "SATELLE_SERVER_HUB_LOGIN"
-	hubPassword = "SATELLE_SERVER_HUB_PASSWORD"
-	keptSetting = "SATELLE_SERVER_KEPT_MB"
+	hubSetting   = "SATELLE_SERVER_HUB_URL"
+	hubLogin     = "SATELLE_SERVER_HUB_LOGIN"
+	hubPassword  = "SATELLE_SERVER_HUB_PASSWORD"
+	slackSetting = "SATELLE_SERVER_SLACK_"
+	keptSetting  = "SATELLE_SERVER_KEPT_MB"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -53,9 +57,16 @@ Both or neither of these:
   SATELLE_SERVER_HUB_LOGIN           a database login of its own for the hub, which the server makes when it starts
   SATELLE_SERVER_HUB_PASSWORD        its password
 
-This one has a default:
+All or none of these, for requests from Slack:
 
-  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first`
+  SATELLE_SERVER_SLACK_CLIENT_ID       this server's app at Slack
+  SATELLE_SERVER_SLACK_CLIENT_SECRET   its client secret
+  SATELLE_SERVER_SLACK_SIGNING_SECRET  its signing secret
+
+These have a default:
+
+  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first
+  SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
@@ -110,6 +121,10 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		}
 		c.Kept = most << 20
 	}
+	app, err := slackApp()
+	if err != nil {
+		return none, err
+	}
 	setup.Owner = store.Owner{Namespace: c.Namespace, Email: c.Email, Principal: c.Principal}
 	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -123,8 +138,39 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
+	if app != nil {
+		c.Slack = slack.Start(app, held, s, c.Base, slack.Pause)
+	}
 	return service.Work{Handler: web.New(c, provider, s, held, machine.New(s, hosts)), Known: hosts.Known, Close: func() {
+		if c.Slack != nil {
+			c.Slack.Close()
+		}
 		hosts.Close()
 		held.Close()
 	}}, nil
+}
+
+func slackApp() (*slack.App, error) {
+	app := &slack.App{URL: slack.Site}
+	keys := map[string]*string{"CLIENT_ID": &app.ClientID, "CLIENT_SECRET": &app.ClientSecret, "SIGNING_SECRET": &app.SigningSecret}
+	set := false
+	for name := range keys {
+		set = set || os.Getenv(slackSetting+name) != ""
+	}
+	if !set {
+		return nil, nil
+	}
+	for _, name := range slices.Sorted(maps.Keys(keys)) {
+		var err error
+		if *keys[name], err = service.Setting(slackSetting + name); err != nil {
+			return nil, err
+		}
+	}
+	if os.Getenv(slackSetting+"URL") != "" {
+		var err error
+		if app.URL, err = service.Origin(slackSetting + "URL"); err != nil {
+			return nil, err
+		}
+	}
+	return app, nil
 }

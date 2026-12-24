@@ -116,6 +116,38 @@ func TestAServerThatStillHasTheSiteSettingStartsAC9(t *testing.T) {
 	}
 }
 
+func TestTheServerTakesAllKeysOfSlackOrNone(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	keys := []string{"SATELLE_SERVER_SLACK_CLIENT_ID", "SATELLE_SERVER_SLACK_CLIENT_SECRET", "SATELLE_SERVER_SLACK_SIGNING_SECRET"}
+	t.Setenv("SATELLE_SERVER_SLACK_URL", "")
+	for _, name := range keys {
+		t.Setenv(name, "")
+	}
+	if err := opened(t); err != nil {
+		t.Errorf("with none of them: %v", err)
+	}
+	for _, name := range keys {
+		os.Setenv(name, "a-secret-value")
+	}
+	if err := opened(t); err != nil {
+		t.Errorf("with all of them: %v", err)
+	}
+	for _, name := range keys {
+		os.Setenv(name, "")
+		if err := opened(t); err == nil || err.Error() != name+" is not set" {
+			t.Errorf("without %s: %v", name, err)
+		}
+		os.Setenv(name, "a-secret-value")
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
+	os.Setenv("SATELLE_SERVER_SLACK_URL", "http://slack.example")
+	if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_SLACK_URL: it must be https") {
+		t.Errorf("an address of Slack with no TLS: %v", err)
+	}
+}
+
 func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "satelle-server")
 	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
