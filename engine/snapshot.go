@@ -338,7 +338,7 @@ func (b *Book) Keep() (*Kept, error) {
 		return nil, err
 	}
 	f := b.f
-	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out},
+	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out, Running: f.applied.Running},
 		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed)), Hands: map[string]string{}}
 	if how, ok := f.applied.Brought[f.applied.Current]; ok {
 		r.Applied.Brought[f.applied.Current] = how

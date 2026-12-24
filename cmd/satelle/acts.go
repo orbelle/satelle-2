@@ -200,7 +200,7 @@ func (c call) trial(f *host.Factory, file, commit string) error {
 	if err != nil {
 		return err
 	}
-	id, notes, err := f.NewTrial(c.ctx, file, commit, by.Actor)
+	id, notes, err := f.NewTrial(c.ctx, file, commit, by)
 	for _, note := range notes {
 		fmt.Fprintln(os.Stderr, "note: "+note)
 	}
@@ -239,6 +239,9 @@ func (c call) storyRevise(f *host.Factory) error {
 	const act = "story revise"
 	by, err := c.who(f, act)
 	if err != nil {
+		return err
+	}
+	if err := f.MayTouch(by, c.args[0]); err != nil {
 		return err
 	}
 	if item := scriptOf(by); item != "" {
@@ -515,9 +518,12 @@ func (c call) move(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	if adopt >= 0 {
+	switch {
+	case adopt >= 0:
 		err = f.Adopt(id, to, reason, by.Actor)
-	} else {
+	case by.IsScript():
+		err = f.LetTrialIn(c.ctx, by, id, to, reason)
+	default:
 		err = f.Move(id, to, at, reason, by.Actor)
 	}
 	if err != nil {

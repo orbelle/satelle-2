@@ -120,7 +120,7 @@ func (a Applied) leads(by Actor) bool {
 }
 
 func (a Applied) mayRecord(by Actor, it *Item, n entry) error {
-	if !strings.HasPrefix(n.op, "engine.") || by.Kind == ledger.KindSatelle && n.op != OpCreated && n.op != OpReworded {
+	if !strings.HasPrefix(n.op, "engine.") || by.Kind == ledger.KindSatelle && n.op != OpCreated && n.op != OpTried && n.op != OpReworded {
 		return nil
 	}
 	to := ""

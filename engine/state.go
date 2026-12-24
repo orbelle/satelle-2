@@ -692,7 +692,7 @@ func (f *folder) fold(e ledger.Event) error {
 			commit := f.applied.set(v.Version).Source
 			story := f.state.under(commit)
 			f.created(e, at, v.Created)
-			f.item(e.Subject).Trial = &Trial{Commit: commit, Story: story, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
+			f.item(e.Subject).Trial = &Trial{Commit: commit, Story: cmp.Or(v.Raiser.Item, story), Step: v.Raiser.Step, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
 		})
 	}
 	it := f.item(e.Subject)

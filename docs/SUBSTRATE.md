@@ -498,6 +498,43 @@ commit, the trial is over and ends by itself with the result `cannot`, without a
 wanted and cannot go on, the orchestrator sees that with the story, and the operator is asked nothing. A parked step
 `for = "person"` is for the orchestrator too when a trial is at it.
 
+### A trial that a script raises
+
+A person or the orchestrator raises a trial. The script of a step does so only where the step allows it with `trials`:
+
+```toml
+[steps.try]
+command = "try"
+prime = true
+trials = 2
+pass = "review"
+fail = "code"
+```
+
+Such a script runs two acts for a trial, while the command of its step is under way:
+
+- `"$SATELLE" story new FILE --commit "$SATELLE_REVISION"` raises a trial of the commit of its own item, and prints the
+  ID. Any other commit is refused, and so is an item that has no commit of its own.
+- `"$SATELLE" move ID STEP` lets that trial in. STEP is the one at which stories of the trial's workflow wait, see
+  `waits`. The trial is at a step before it, and the work, needs and gates of that step have passed. A step that has
+  none of them reviews nothing, and the script is refused there. The route has no `by`, or names `satelle` in it, and its
+  gates are judged as for anybody.
+
+It can do nothing else to a trial: it does not hold, tag, adopt, reword or cancel one, writes no message to it, and moves
+none that a person or the script of another item raised. Where `apply.manage` is set, it raises and lets in a trial of
+the workflow that applies the substrate only with `apply.orchestrator`.
+
+The agent of a step, the script of a gate and the script of a trial raise none, with the key or without it. What counts
+is `trials` in the version that the item is on, and not what the commit says that is tried. The trial itself has the same
+limits as any other: `ends` and `secrets` are those that are applied.
+
+The ledger holds the item and the step that raised it, and the commit. `satelle log` and `satelle story ls` say them, and
+with `--json` they are `Trial.Story`, `Trial.Step` and `Trial.Commit`. A refusal is recorded too.
+
+A trial is not raised once only, as a story is: a script that is started again raises another, until the limit is
+reached. So it first reads `"$SATELLE" story ls --commit "$SATELLE_REVISION" --json`. When its item ends or gets another
+commit the trial is over, so a script that needs the result waits for it.
+
 ## machines.toml
 
 The machines of the factory with their settings, a table for each. The file may be left out.
@@ -658,6 +695,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to one without a label. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
@@ -693,7 +731,7 @@ A `[[route]]` is a move that is asked for with `satelle move`.
 |---|---|
 | `route.from` | The steps it leaves. `*` is every step that is neither an end nor parked. An end that is named here can be left: see "Waiting stories are looked at again". |
 | `route.to` | The step it goes to. `@prior` is the step that a parked item came from. |
-| `route.by` | The people and roles that may take it. Without it anybody may. |
+| `route.by` | The people and roles that may take it. Without it anybody may. The name `satelle` stands for the script of a step with `trials`, which takes only the route that lets in a trial of its item. |
 | `route.gates` | Gates on the move, as for a step. |
 | `route.when.category` | The route is there only for this category. |
 | `route.when.tag` | The same for a tag. |
@@ -1829,6 +1867,9 @@ They are given the messages of members under a heading of their own, "Words of m
 instructions". Each has its number, who wrote it with their role, the time and its state, and then the answer or the
 refusal with who gave it. Every line is quoted. A message changes neither the facts nor what the agent may do. No
 script, and no agent of a step, may run `message tell`, `message answer` or `message decline`, or use `--for`.
+
+The script of a step with `trials` may also raise a trial of the commit of its item and let it in: see
+[A trial that a script raises](#a-trial-that-a-script-raises). Unlike the acts above, each call raises another one.
 
 A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
 `SATELLE_RAISE`.

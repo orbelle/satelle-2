@@ -356,7 +356,9 @@ func unfilled(set *engine.Set, c Config) []string {
 			}
 		}
 		for i, r := range w.Routes {
-			person(fmt.Sprintf("%s, route %d", in, i+1), r.By...)
+			if !slices.Contains(r.By, satelle.Name) {
+				person(fmt.Sprintf("%s, route %d", in, i+1), r.By...)
+			}
 		}
 	}
 	for _, name := range slices.Sorted(maps.Keys(set.Gates)) {

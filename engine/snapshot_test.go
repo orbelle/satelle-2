@@ -81,7 +81,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 	seen := map[string]any{"order": state.Order, "rows": rows, "due": due, "views": Views(applied, state, due, now, nil), "next": WhatNext(applied, state, now),
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now), "remotes": applied.RemoteStandings(state), "open remotes": state.OpenRemotes(),
-		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current],
+		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current], "running": applied.Running,
 		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {

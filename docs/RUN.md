@@ -276,9 +276,16 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   so too, with the reason, in `satelle status` and on the pages.
 - Update every machine and the server together to the first release that ends
   trials this way. An earlier one reads such an end as `passed`.
-- Only a person, or an agent session that orchestrates, raises a trial. The
-  agent of a step, a gate and a script are refused, and the ledger keeps the
-  attempt.
+- A person, or an agent session that orchestrates, raises a trial. The script of
+  a step does so only where the step has the key `trials`, and only of the commit
+  of its own item. It can let such a trial in to where stories wait once its
+  review has passed, and can do nothing else to it. The key limits how many
+  scripts raise of one commit. See "A trial that a script raises" in
+  [The files of a factory](SUBSTRATE.md#a-trial-that-a-script-raises).
+- `satelle log` and `satelle story ls` say which item and step raised such a
+  trial, and `Trial.Step` is that step. It is left out for any other trial.
+- The agent of a step, a gate, the script of a step without the key and a script
+  of a trial are refused, and the ledger keeps the attempt.
 - With several machines each fetches COMMIT by itself. The prime pushes it to
   the factory's git remote, as a branch `satelle/ID.COMMIT` that it takes away
   after the trial.

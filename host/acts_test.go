@@ -23,9 +23,13 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 			"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "request", "story revise",
 			"message receive", "message take", "message sent", "message delivered", "message failed"}},
+		{"a script of a step that allows trials", Caller{Actor: satelle, Inside: ofScript, Trials: true}, []string{"trial", "move", "apply", "story new", "request", "story revise",
+			"message receive", "message take", "message sent", "message delivered", "message failed"}},
 		{"a script of a trial", Caller{Actor: satelle, Inside: ofScript, OfTrial: true}, []string{"story new", "request", "story revise"}},
 		{"a script of a gate", Caller{Actor: satelle, Inside: ofGate}, nil},
+		{"a script of a gate at such a step", Caller{Actor: satelle, Inside: ofGate, Trials: true}, nil},
 		{"an agent of a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent}, nil},
+		{"an agent at such a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent, Trials: true}, nil},
 	} {
 		for _, act := range acts {
 			if err := MayAct(c.call, act); (err == nil) != slices.Contains(c.may, act) {

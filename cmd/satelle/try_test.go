@@ -169,3 +169,164 @@ func TestAScriptReadsTheResultOfACommit(t *testing.T) {
 		t.Errorf("the applied commit has the trials %+v", rows)
 	}
 }
+
+func newTryingWorld(t *testing.T, tries string) (w *world, id string) {
+	t.Helper()
+	w = newWorld(t)
+	w.edit("satelle.toml", "[people]", "[trial]\nends = [\"runs\"]\n\n[people]")
+	w.write(w.path("workflows/change.toml"), `name = "change"
+start = "makes"
+
+[steps.makes]
+command = "makes"
+writes = ["**"]
+pass = "tries"
+
+[steps.tries]
+command = "tries"
+prime = true
+trials = 1
+pass = "sent"
+fail = "lost"
+
+[steps.sent]
+end = true
+
+[steps.lost]
+end = true
+`)
+	w.write(w.path("workflows/tried.toml"), `name = "tried"
+start = "door"
+waits = "yard"
+
+[steps.door]
+gates = ["story-shape"]
+
+[steps.yard]
+pass = "runs"
+
+[steps.runs]
+command = "runs"
+pass = "over"
+
+[steps.over]
+end = true
+
+[steps.gone]
+end = true
+
+[[route]]
+from = ["door"]
+to = "yard"
+by = ["satelle"]
+
+[[route]]
+from = ["*"]
+to = "gone"
+`)
+	w.edit("workflows/factory.toml", "[[workflows.rule]]", "[[workflows.rule]]\ncategory = \"change\"\nworkflow = \"change\"\n\n[[workflows.rule]]\ncategory = \"tried\"\nworkflow = \"tried\"\n\n[[workflows.rule]]")
+	w.script(w.path("scripts/makes"), "echo 'Plan it well.' >> .satelle/skills/plan.md\ngit commit --quiet --all -m 'Change the plan'")
+	w.script(w.path("scripts/runs"), "echo it runs")
+	w.script(w.path("scripts/tries"), tries)
+	w.commit(w.factory, "A step that tries its change")
+	w.ok("apply")
+	w.write(filepath.Join(w.stage, "trial.toml"), "title = \"Try it\"\ntext = \"a text\"\ncategory = \"tried\"\nrepository = \"child\"\n")
+	id = w.story("Change the plan", "a text", `category = "change"`, `repository = "factory"`)
+	return w, id
+}
+
+func TestAScriptWhoseStepAllowsItRaisesATrialOfItsCommitAndLetsItIn(t *testing.T) {
+	t.Parallel()
+	w, id := newTryingWorld(t, `
+no() {
+	if "$SATELLE" "$@" >> "$STAGE/said" 2>&1; then echo "$*" >> "$STAGE/wrong"; fi
+}
+says() {
+	until "$SATELLE" story show "$trial" --json | grep -q "$1"; do sleep 0.2; done
+}
+trial=$("$SATELLE" story new "$STAGE/trial.toml" --commit "$SATELLE_REVISION")
+no story new "$STAGE/trial.toml" --commit "$SATELLE_REVISION"
+says '"Verdict": "passed"'
+no story revise "$trial" "$STAGE/trial.toml"
+no hold "$trial" why
+no message receive "$trial" --way mail --id 1 --from ann "a word"
+no move "$trial" gone
+no move "$SATELLE_ITEM" sent
+"$SATELLE" move "$trial" yard
+says '"Result": "'
+echo "$trial" > "$STAGE/tried"`)
+	if out := w.ok("check"); strings.Contains(out, "is for satelle") {
+		t.Errorf("check says that nobody takes the route of the script:\n%s", out)
+	}
+	w.serve()
+	w.end(id)
+	w.stop()
+	trial := strings.TrimSpace(w.read("tried"))
+	if wrong := w.read("wrong"); wrong != "" {
+		t.Errorf("the script also did this:\n%s", wrong)
+	}
+	for _, want := range []string{"step tries allows 1", "no script of another item changes it", "hold is refused", "only lets a trial in to yard", "is no trial that a script of " + id} {
+		if said := w.read("said"); !strings.Contains(said, want) {
+			t.Errorf("%q is not in what the script was told:\n%s", want, said)
+		}
+	}
+	r := w.items()[trial]
+	if r.Trial == nil || r.Trial.Result != "passed" || r.Trial.Story != id || r.Trial.Step != "tries" || r.Trial.By != "satelle" || r.Step != "runs" {
+		t.Fatalf("%+v %+v", r, r.Trial)
+	}
+	if moves := w.moves(trial); !slices.Equal(moves, []string{"yard", "runs"}) {
+		t.Errorf("it went to %q", moves)
+	}
+	var said struct {
+		Set    struct{ Source string }
+		Raiser struct{ Item, Step string }
+	}
+	w.must(json.Unmarshal(w.entries(trial, "tried")[0].Evidence, &said))
+	if said.Set.Source != r.Trial.Commit || said.Raiser.Item != id || said.Raiser.Step != "tries" {
+		t.Errorf("the ledger holds %+v", said)
+	}
+	by := "for " + id + " at tries"
+	if out := w.ok("log", trial); !strings.Contains(out, "tried commit "+r.Trial.Commit+" "+by) {
+		t.Errorf("the log says\n%s", out)
+	}
+	if out := w.ok("story", "ls", "--commit", r.Trial.Commit); !strings.Contains(out, "by satelle "+by+": passed") {
+		t.Errorf("story ls says %q", out)
+	}
+	refused := "trial by satelle on " + id
+	moved := "move by satelle on " + id
+	if got := w.refusals(); !slices.Equal(got, []string{refused, moved, moved}) {
+		t.Errorf("the ledger holds the refusals %q", got)
+	}
+}
+
+func TestAtAStepThatAllowsTrialsOnlyItsScriptRaisesOne(t *testing.T) {
+	t.Parallel()
+	w, id := newTryingWorld(t, `
+echo "$SATELLE_REVISION" > "$STAGE/commit.part"
+mv "$STAGE/commit.part" "$STAGE/commit"
+until test -e "$STAGE/enough"; do sleep 0.1; done`)
+	w.serve()
+	w.until("the script of the step runs", func() bool { return w.read("commit") != "" })
+	commit, file := strings.TrimSpace(w.read("commit")), filepath.Join(w.stage, "trial.toml")
+	base, want := w.env, []string{}
+	for _, c := range []struct{ mark, by, said string }{
+		{"SATELLE_SESSION=s", "agent", "is refused: this is an agent's session"},
+		{"SATELLE_GATE=g", "satelle", "is refused: this is the script of a gate"},
+		{"NOTHING=1", "satelle", "is refused: this is a script that Satelle runs"},
+	} {
+		w.env = append(slices.Clone(base), "SATELLE_ITEM="+id, c.mark)
+		w.refused("trial "+c.said, "story", "new", file, "--commit", commit)
+		w.refused("move "+c.said, "move", id, "sent")
+		want = append(want, "trial by "+c.by+" on "+id, "move by "+c.by+" on "+id)
+	}
+	w.env = base
+	if got := w.refusals(); !slices.Equal(got, want) {
+		t.Errorf("the ledger holds %q", got)
+	}
+	if items := w.items(); len(items) != 1 || items[id].Step != "tries" {
+		t.Errorf("there are %+v", items)
+	}
+	w.write(filepath.Join(w.stage, "enough"), "")
+	w.end(id)
+	w.stop()
+}

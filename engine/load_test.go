@@ -543,3 +543,34 @@ func TestCheckRefusesAPrincipleThatIsNotDefinedAndNotesOneThatNothingLists(t *te
 		t.Errorf("a principle that two files define: %v", err)
 	}
 }
+
+func TestTrialsAreAllowedOnlyToACommandOnThePrimeOfAFactoryThatHasTrials(t *testing.T) {
+	const only = "it has trials, and only a command with prime = true raises them"
+	for name, c := range map[string]struct {
+		step, keys string
+		without    bool
+		trials     int
+		want       string
+	}{
+		"a command on the prime":     {"pr", "prime = true\ntrials = 2", false, 2, ""},
+		"a command on any machine":   {"pr", "trials = 2", false, 2, only},
+		"an agent":                   {"code", "prime = true\ntrials = 2", false, 2, only},
+		"a step without work":        {"unit-tests", "trials = 2", false, 2, only},
+		"a number below 0":           {"pr", "prime = true\ntrials = -1", false, -1, "trials is -1"},
+		"a factory that tries none":  {"pr", "prime = true\ntrials = 2", true, 2, "without the table trial each of them is refused"},
+		"a step that does not allow": {"pr", "prime = true", false, 0, ""},
+	} {
+		at := "[steps." + c.step + "]"
+		set := loaded(t, edited(t, "delivery.toml", at, at+"\n"+c.keys))
+		if !c.without {
+			allows(set, "aaa", "approval")
+		}
+		if got := set.Workflows["delivery"].Steps[c.step].Trials; got != c.trials {
+			t.Errorf("%s: the key is read as %d", name, got)
+		}
+		_, err := Check(set)
+		if c.want == "" && err != nil || c.want != "" && (err == nil || !strings.Contains(err.Error(), "step "+c.step+": ") || !strings.Contains(err.Error(), c.want)) {
+			t.Errorf("%s: %v, want %q", name, err, c.want)
+		}
+	}
+}

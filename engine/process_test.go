@@ -225,6 +225,8 @@ func TestAStepAndTheOrchestratorRaiseAProcessStoryOnlyWhereTheSubstrateLetsThem(
 					"look": {Agent: "planner", Skill: "sort", Raises: &Raises{Workflows: []string{"change"}, Most: 1}, Pass: "found", Fail: "lost"}, "found": {End: true}, "lost": {End: true}}}
 				s.Rules.Rule = append(s.Rules.Rule, Rule{Category: "find", Workflow: "finds"})
 				s.Applies.Orchestrator = may
+				s.Workflows["tries"] = Workflow{Name: "tries", Start: "try", Steps: map[string]Step{"try": {Command: "vet", Prime: true, Trials: 1, Pass: "tried"}, "tried": {End: true}}}
+				s.Rules.Rule = append(s.Rules.Rule, Rule{Category: "try", Workflow: "tries"})
 			}
 			w := governedWorld(t, raising)
 			ran := 0
@@ -244,8 +246,28 @@ func TestAStepAndTheOrchestratorRaiseAProcessStoryOnlyWhereTheSubstrateLetsThem(
 				t.Errorf("the step says %q", it.Last.Reason)
 			}
 			w.must(w.book.Create("mine", toProcess("mine"), w.person("ann")))
+			w.proposes("sto_try", Created{Title: "try", Category: "try", Repository: "home"}, w.person("bo"))
+			w.must(w.book.Revise("sto_try", Revision{ID: "two"}, satelle))
+			w.does(KindCommand, "sto_try")
+			tried := governed(t, "two", func(s *Set) {
+				s.Gates = map[string]Gate{"read": {Command: "vet"}}
+				s.Workflows["change"].Steps["inbox"] = Step{Gates: [][]string{{"read"}}}
+			})
+			triesAndLetsIn := func(b *Book) error {
+				if err := b.TryFor("sto_try", "try_1", toProcess("try"), tried, satelle); err != nil {
+					return err
+				}
+				w.must(b.Revise("try_1", Revision{ID: "two"}, satelle))
+				due, err := b.Due()
+				w.must(err)
+				a := due[slices.IndexFunc(due, func(a Action) bool { return a.Item == "try_1" })]
+				w.must(b.Do(a, satelle, "copy"))
+				w.must(b.Finish(a.Answer(Passed, ""), satelle))
+				return b.Admit("sto_try", "try_1", "yard", "", satelle)
+			}
 			for what, do := range map[string]func(*Book) error{
 				"a script raises":          func(b *Book) error { return b.Create("new", toProcess("new"), satelle) },
+				"a script tries":           triesAndLetsIn,
 				"a script rewords":         func(b *Book) error { return b.Reword("mine", toProcess("other"), satelle) },
 				"the orchestrator raises":  func(b *Book) error { return b.Create("new", toProcess("new"), orchestrator) },
 				"the orchestrator moves":   func(b *Book) error { return b.Move("mine", "burnt", "", "", orchestrator) },
