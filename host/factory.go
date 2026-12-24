@@ -47,9 +47,9 @@ type Config struct {
 	Permits      map[string]string
 	Machines     map[string]string
 
-	source string          `toml:"-"`
-	steady map[string]bool `toml:"-"`
-	rented string          `toml:"-"`
+	source  string   `toml:"-"`
+	written []inFile `toml:"-"`
+	rented  string   `toml:"-"`
 }
 
 type Named struct {
@@ -206,6 +206,7 @@ type Factory struct {
 	lent     *lent
 	remoteID string
 	remotes  remotes
+	folded   engine.Running
 	took     bool
 	tell     func(string)
 
@@ -352,11 +353,11 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c, err := configIn(dir)
-	c.source = commit
-	if c.steady[f.fullName()] {
-		c.Machine.Load, c.Machine.Pressure, c.Machine.steady = nil, Pressure{}, true
+	c, err := filesIn(dir)
+	if err == nil {
+		c, err = c.with(f.inForce(c.written), f.fullName())
 	}
+	c.source = commit
 	for name, r := range c.Repositories {
 		if !filepath.IsAbs(r.Path) {
 			r.Path = filepath.Join(f.Root, r.Path)
@@ -372,6 +373,17 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 }
 
 func configIn(dir string) (Config, error) {
+	c, err := filesIn(dir)
+	if err != nil {
+		return c, err
+	}
+	if c, err = c.with(runningOf(c.written), ""); err != nil {
+		return c, fmt.Errorf("%s: %w", configFile, err)
+	}
+	return c, nil
+}
+
+func filesIn(dir string) (Config, error) {
 	var c Config
 	if err := decode(filepath.Join(dir, configFile), &c); err != nil {
 		return c, err
@@ -379,8 +391,10 @@ func configIn(dir string) (Config, error) {
 	switch {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
-	case c.Machine.Items < 1 && (c.Parallel == nil || c.Machine.Items != 0):
-		return c, fmt.Errorf("%s: machine.items is missing: how many items this machine works on at once", configFile)
+	case c.Machine.Items < 0:
+		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, count.says)
+	case c.Parallel != nil && c.Parallel.Limit < 0:
+		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, count.says)
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
@@ -389,20 +403,10 @@ func configIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
 	}
 	if p := c.Parallel; p != nil {
-		if fault := assume(p); fault != "" {
+		whole := *p
+		whole.Limit = max(1, p.Limit)
+		if fault := assume(&whole); fault != "" {
 			return c, fmt.Errorf("%s: %s", configFile, fault)
-		}
-		c.Machine.Items = min(cmp.Or(c.Machine.Items, p.Limit), p.Limit)
-		if c.Machine.Load == nil && c.Machine.Pressure == (Pressure{}) {
-			c.Machine.Load = &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
-		}
-	}
-	if l := c.Machine.Load; l != nil {
-		if c.Machine.Pressure != (Pressure{}) {
-			return c, fmt.Errorf("%s: machine.load and machine.pressure do not go together: write the limits as machine.load.pressure", configFile)
-		}
-		if fault := l.fault(); fault != "" {
-			return c, fmt.Errorf("%s: machine.load: %s", configFile, fault)
 		}
 	}
 	for name, r := range c.Repositories {
@@ -419,7 +423,11 @@ func configIn(dir string) (Config, error) {
 	if err := wrongPermits(c.Permits); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
-	err := c.name(dir)
+	if err := c.name(dir); err != nil {
+		return c, err
+	}
+	var err error
+	c.written, err = writtenIn(dir)
 	return c, err
 }
 
@@ -466,12 +474,11 @@ func (c *Config) name(dir string) error {
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.steady = map[string]string{}, map[string]bool{}
+	c.Machines = map[string]string{}
 	for name, m := range file.Machines {
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias
 		}
-		c.steady[name] = m.Dynamic != nil && !*m.Dynamic
 	}
 	return wrongNames(machinesFile, c.Machines)
 }

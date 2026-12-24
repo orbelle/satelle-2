@@ -630,3 +630,31 @@ func TestAnActionAskedOnAnotherMachineReachesTheOperator(t *testing.T) {
 		})
 	}
 }
+
+func TestAMachineWithoutTheServerGoesOnWithTheLastSettings(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.pair()
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("and this machine stands by")
+	takes := func(f *Factory) int {
+		c, err := f.Config(t.Context())
+		must(t, err)
+		return c.Machine.Items
+	}
+	a.sets("", "machine.items=3")
+	b.until("it has the setting", func() bool { return takes(b.Factory) == 3 })
+	b.cutOff()
+	a.sets("", "machine.items=4")
+	a.sentAll()
+	again, err := Open(b.Root)
+	must(t, err)
+	defer again.Close()
+	if now, opened := takes(b.Factory), takes(again); now != 3 || opened != 3 {
+		t.Errorf("without the server it takes %d, and %d when it is opened again", now, opened)
+	}
+	b.cut.Store(false)
+	b.until("it has the change once the server answers", func() bool { return takes(b.Factory) == 4 })
+}

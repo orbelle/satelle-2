@@ -295,7 +295,7 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 				if full != refused || (o.Full != "") != refused {
 					t.Errorf("it has no room: %t (%s), and offers %q", full, why, o.Full)
 				}
-				if said := o.Load.Why == "machines.toml has dynamic = false for this machine"; said != c.all {
+				if said := o.Load.Why == "machine.dynamic is false for this machine"; said != c.all {
 					t.Errorf("the reason of the number is %q", o.Load.Why)
 				}
 				if o.Load.Measures[0] != (cloud.Measure{Name: cpuUse, Value: 100}) {
@@ -445,4 +445,31 @@ func TestAMachineThatWasAwayCountsOnlyTheItemsThatTheOthersLeftIt(t *testing.T) 
 	if n := b.kept().Number; n != 1 {
 		t.Errorf("it begins with %d places", n)
 	}
+}
+
+func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
+	w := newSmall(t)
+	proc(t)
+	w.apply()
+	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+	now := time.Now()
+	offers := func(items int, full bool) {
+		t.Helper()
+		must(t, w.measure(t.Context(), now))
+		var o offer
+		must(t, json.Unmarshal(w.offer(t.Context()), &o))
+		if o.Items != items || (o.Full != "") != full {
+			t.Errorf("it offers %d items and is full with %q, and not %d", o.Items, o.Full, items)
+		}
+	}
+	offers(2, false)
+	w.sets("", "machine.items=1")
+	offers(1, false)
+	w.sets("", "machine.items=5")
+	offers(5, false)
+	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
+	w.sets("", "machine.pressure.cpu=30")
+	offers(5, true)
+	w.sets("", "machine.pressure.cpu=")
+	offers(5, false)
 }

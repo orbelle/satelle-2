@@ -158,7 +158,7 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 			return key
 		}
 		for _, line := range strings.Split(strings.TrimSpace(farAway), "\n")[1:14] {
-			if key, _, _ := strings.Cut(line, " "); key != "secrets" && key != "key" {
+			if key, _, _ := strings.Cut(line, " "); key != "secrets" && key != "key" && key != "most" {
 				refuses(line+"\n", "", "."+called(key)+" is missing")
 			}
 		}
@@ -166,7 +166,12 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 			name, _, _ := strings.Cut(key, " ")
 			refuses(key, name+` = "0s"`, "."+called(name)+" is missing")
 		}
-		refuses("most = 1", "most = 0", "."+most+" is missing")
+		for _, none := range []string{"", "most = 0\n"} {
+			puts(strings.Replace(farAway, "most = 1\n", none, 1))
+			if _, err := Check(w.Root); err != nil {
+				t.Errorf("%s: a remote with %q for its number of machines is refused: %v", file, none, err)
+			}
+		}
 		refuses("most = 1", "most = -1", "."+most+" is missing")
 		refuses("tries = 1", "tries = -1", ".tries is missing")
 		refuses("tries = 1", "tries = 1\nitems = 0", ".items is 0, and it must be at least 1")
@@ -742,9 +747,9 @@ func TestTheNextPrimeKeepsTheCountOfItemsOfARemote(t *testing.T) {
 	}
 }
 
-func TestARemoteThatTheFileHasOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T) {
+func TestARemoteThatIsOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T) {
 	t.Parallel()
-	const why = "remotes.toml has on = false for far"
+	const why = "remotes.far.on is false"
 	begin := func() *later {
 		l := newLater(t, nil)
 		def := l.applied.Sets["one"].Remotes["far"]
@@ -758,7 +763,7 @@ func TestARemoteThatTheFileHasOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T
 	l.waiting("a")
 	l.now = l.now.Add(time.Minute)
 	if d := l.decides("work waits", "start"); len(d) == 1 && d[0].name != "near" {
-		t.Errorf("%s is started, which the file has off", d[0].name)
+		t.Errorf("%s is started, which is off", d[0].name)
 	}
 
 	l = begin()
@@ -782,7 +787,7 @@ func TestARemoteThatTheFileHasOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T
 	}
 }
 
-func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterTheFileSwitchesItsRemoteOff(t *testing.T) {
+func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterASettingSwitchesItsRemoteOff(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	remotes, rest := inRemotesFile(strings.Replace(farAway, `idle = "4s"`, `idle = "1h"`, 1))
@@ -794,7 +799,7 @@ func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterTheFileSwitchesItsRemote
 	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
 	fl.comesAs(r.ID)
 	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
-	a.put(map[string]string{remotesFile: remotes + "on = false\n"})
+	a.sets("", engine.RemoteOn("far")+"=false")
 	a.raise("sto_3")
 	a.until("the next story waits", func() bool { return a.waitsSince("sto_3", 0) })
 	if r = a.remotesNow()[0]; !r.Ending.IsZero() || a.runs("sto_2") != "host 2" {
@@ -802,7 +807,7 @@ func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterTheFileSwitchesItsRemote
 	}
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
 	r = a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
-	if r.Failed || !r.Did || r.Why != "remotes.toml has on = false for far" || len(a.remotesNow()) != 1 || fl.calls("stop", r.ID) != 1 {
+	if r.Failed || !r.Did || r.Why != "remotes.far.on is false" || len(a.remotesNow()) != 1 || fl.calls("stop", r.ID) != 1 {
 		t.Errorf("it ended as %+v, one of %d", r, len(a.remotesNow()))
 	}
 	for id, want := range map[string]int{"sto_2": 1, "sto_3": 0} {

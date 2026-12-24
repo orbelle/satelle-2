@@ -126,8 +126,14 @@ var usage = `satelle COMMAND
                                     by itself
   remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
   remote off [REASON]               start no more of them, and stop each once it has no work
-  remote on                         end "remote off", so that Satelle starts them again; what remotes.toml has off
-                                    stays off
+  remote on                         end "remote off", so that Satelle starts them again; one that satelle setting has
+                                    off stays off
+  setting [--machine MACHINE]       show the running settings, who set each and when; with --machine those that hold on
+                                    that machine
+  setting KEY=VALUE... [--machine MACHINE] REASON
+                                    for whoever may answer for the factory: change running settings, for the factory or
+                                    for one machine, which goes before; KEY= takes one back. It holds on every machine
+                                    within a minute, and what runs goes on
   schedule start NAME [--machine MACHINE]
                                     start the task of a schedule now: on each machine that serves when it has one for
                                     each machine, and with --machine only on that one
@@ -412,6 +418,7 @@ var commands = map[string]command{
 	"remote stop":       {1, -1, call.remoteStop},
 	"remote off":        {0, -1, call.remoteOff},
 	"remote on":         {0, 0, call.remoteOn},
+	"setting":           {0, -1, call.setting},
 	"schedule start":    {1, 3, call.scheduleStart},
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},

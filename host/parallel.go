@@ -19,8 +19,6 @@ func assume(p *engine.Parallel) string {
 	p.Raise = cmp.Or(p.Raise, engine.Duration(6*time.Hour))
 	p.Waiting = cmp.Or(p.Waiting, p.Limit)
 	switch {
-	case p.Limit < 1:
-		return "parallel.limit is missing: how many stories the factory works on at once at most, at least 1"
 	case p.Least < 3:
 		return fmt.Sprintf("parallel.least is %d, and fewer than 3 stories tell nothing", p.Least)
 	case p.Waiting < 1:

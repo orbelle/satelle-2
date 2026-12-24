@@ -51,6 +51,7 @@ without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
+  The [running settings](#change-how-much-runs) of the source are not taken either.
 - The name, repositories, people, roles, secrets, server, machines and remotes of the
   source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
@@ -478,6 +479,42 @@ satelle unhold sto_1
 
 Update every machine of the factory and its server before the first hold. An
 earlier program refuses a ledger with a record that it does not know.
+
+## Change how much runs
+
+How many items a machine takes, whether its load is judged and by which limits, the
+hard limit of the factory, and whether a remote is on and how many machines it may
+have are running settings. They are changed while the factory works:
+
+```sh
+satelle setting                                               # all of them, who set each and when
+satelle setting --machine nuc                                 # those that hold on that machine
+satelle setting machine.items=4 --machine nuc "I work at it"  # for one machine
+satelle setting machine.items=8 "The others have room"        # for every machine that has none of its own
+satelle setting machine.items= --machine nuc "I am away"      # take that of the machine back
+satelle setting remotes.box.on=false "The provider is down"
+```
+
+- Run it on the machine that is prime, as a person with the right `answer`. No agent
+  may do it. The reason is needed, and `satelle log` keeps it.
+- It holds on every machine within a minute, without an apply or a restart. What runs
+  goes on: a machine with more than it may take gets nothing new until it has less.
+- Settings that hold only together are set together, as `machine.load.cpu=70
+  machine.load.down=1m machine.load.up=3m`.
+- `satelle status` lists each one that is not the usual one.
+- [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
+  All other settings are in the files of the substrate and change with an apply.
+
+A factory from before this release has these values in `satelle.toml`, `machines.toml`
+and `remotes.toml`. Move over in this order:
+
+1. Update every machine and the server. A program from before does not know running
+   settings: it goes on with the files, and cannot read a `satelle.toml` without
+   `machine.items` or a remote without its number of machines.
+2. The first prime that runs this release takes the values of the applied files over,
+   once. `satelle log` holds that as `running.taken`.
+3. `satelle check` now names each key that has no effect. Take them out, and apply.
+   Aliases, scripts and the other keys stay.
 
 ## Start a schedule now or put it on hold
 
@@ -1499,8 +1536,9 @@ properties:
 
 A factory can start such workers by itself when work waits, and stop them when
 there is none. `remotes.NAME` in `remotes.toml` names three scripts and says
-whether it is on, how many and how long: see [Remotes](SUBSTRATE.md#remotes) and
-[remotes.toml](SUBSTRATE.md#remotestoml). Satelle knows no provider.
+how long: see [Remotes](SUBSTRATE.md#remotes) and
+[remotes.toml](SUBSTRATE.md#remotestoml). Whether it is on and how many there may be are
+[running settings](#change-how-much-runs), and none starts before the second is set. Satelle knows no provider.
 These scripts use docker on the machine that is prime.
 
 `box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
@@ -1550,8 +1588,8 @@ docker rm --volumes "$SATELLE_REMOTE"
   stops one. No page starts, stops or switches them.
 - `satelle remote off` is the quick stop: it starts no more of any remote and stops
   each machine once it has no work. `satelle remote on` ends that. It does not
-  switch on a remote with `on = false` in `remotes.toml`, and says so: only a change
-  of the file does.
+  switch on a remote whose setting `remotes.NAME.on` is `false`, and says so: only
+  `satelle setting remotes.NAME.on=true REASON` does.
 - The page Machines says of each remote whether it is on and how many machines it has.
   `satelle status` also says who or what switched one off and when. It lists the machines, as the
   page Status does, with why each was started, how long it has run and what it does.

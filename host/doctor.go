@@ -33,6 +33,7 @@ type doctor struct {
 	kept     map[string]cloud.Agent
 	rule     *engine.Applies
 	brought  engine.Brought
+	running  engine.Running
 	inForce  bool
 }
 
@@ -150,7 +151,7 @@ func (d *doctor) ledger() string {
 	if !d.found("ledger", err, fix) || applied.Current == "" {
 		return ""
 	}
-	d.limits = state.Limits
+	d.limits, d.running = state.Limits, applied.Running
 	set := applied.Sets[applied.Current]
 	d.rule, d.brought = set.Applies, applied.Brought[applied.Current]
 	return set.Source
@@ -209,7 +210,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		return
 	}
 	defer os.RemoveAll(scratch)
-	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun}
+	f := &Factory{Root: d.f.Root, live: map[string]int{}, scratch: scratch, begun: d.f.begun, folded: d.running}
 	f.role.started = d.f.role.started
 	edit := "$EDITOR " + folder + " && git commit -a && satelle apply"
 	if d.rule != nil {

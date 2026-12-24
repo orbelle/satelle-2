@@ -54,6 +54,7 @@ type Status struct {
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
 	Remotes      *Remotes        `json:",omitempty"`
+	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
 	Past         *Strayed        `json:",omitempty"`
@@ -238,7 +239,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	lost, trials := map[string]engine.Item{}, map[string]Line{}
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
-	limited := map[piece]bool{}
+	limited, running := map[piece]bool{}, f.inForce(c.written)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
 			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
@@ -322,6 +323,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
+		s.Settings = unusual(running, slices.Sorted(maps.Keys(applied.Remotes())))
 		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
