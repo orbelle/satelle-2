@@ -181,11 +181,14 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	return id, sequence, err
 }
 
-func (f *Factory) orders(ctx context.Context, orders []cloud.Order) (answers []cloud.Answer, faults error) {
+func (f *Factory) orders(ctx context.Context, hosts []cloud.Host, orders []cloud.Order) (answers []cloud.Answer, faults error) {
 	made := map[string]uint64{}
 	last := uint64(0)
 	for _, o := range orders {
-		id, sequence, err := f.do(ctx, o)
+		id, sequence, err := "", uint64(0), cmp.Or(mayOrder(hosts, o, f.contributes), f.mayLead(hosts, o))
+		if err == nil {
+			id, sequence, err = f.do(ctx, o)
+		}
 		var refused engine.Refusal
 		switch {
 		case errors.As(err, &refused):

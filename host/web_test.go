@@ -83,7 +83,7 @@ func newDesk(t *testing.T) *desk {
 	d := &desk{site: newSite(t, cloudtest.Migrated(t))}
 	w := newLetters(t)
 	d.a, d.b = d.member(w, false), d.member(w.clone(), false)
-	_, err := d.a.Join(t.Context(), d.a.server)
+	_, err := d.a.Join(t.Context(), d.a.server, "")
 	must(t, err)
 	d.held, err = store.OpenServer(t.Context(), d.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
 	must(t, err)
@@ -436,7 +436,7 @@ func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	d := newDesk(t)
 	d.a.raise("sto_1")
 	must(t, d.a.send(t.Context()))
-	_, err := d.b.Join(t.Context(), d.b.server)
+	_, err := d.b.Join(t.Context(), d.b.server, "")
 	must(t, err)
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.primes SET until = clock_timestamp()", "UPDATE cloud.hosts SET serves = clock_timestamp()")
 	it, _ := d.a.item("sto_1")
@@ -953,7 +953,7 @@ func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testin
 	d.refused("act_none", "there is no item sto_none")
 }
 
-func newGoverned(t *testing.T) *trial {
+func newGoverned(t *testing.T, more ...string) *trial {
 	t.Helper()
 	w := newSmall(t)
 	at := filepath.Join(w.Root, folder, "workflows")
@@ -970,7 +970,7 @@ bo = ["developer"]
 workflow = "custom"
 by = ["owner"]
 manage = true
-`)
+` + strings.Join(more, ""))
 	_, err := w.Apply(t.Context(), Caller{Actor: ann}, asFirst)
 	must(t, err)
 	return w

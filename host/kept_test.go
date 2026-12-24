@@ -224,7 +224,7 @@ func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	must(t, err)
 	must(t, w.Book.Reword("sto_1", engine.Created{Title: "later", Repository: "child"}, ann))
 	for range 2 {
-		answers, err := w.orders(t.Context(), []cloud.Order{revised})
+		answers, err := w.orders(t.Context(), nil, []cloud.Order{revised})
 		if err != nil || len(answers) != 1 || !strings.Contains(answers[0].Refused, "sto_1 was changed since this was asked") {
 			t.Errorf("AC4: words that came too late are answered with %+v %v", answers, err)
 		}
@@ -244,7 +244,7 @@ func TestAnOrderThatComesAgainAfterAnOutageFindsWhatWasKept(t *testing.T) {
 	must(t, err)
 	_, err = w.Tag([]string{"sto_1"}, []string{"epic:web"}, nil, engine.Client("ann", "ann"))
 	must(t, err)
-	answers, err := w.orders(t.Context(), []cloud.Order{untagged})
+	answers, err := w.orders(t.Context(), nil, []cloud.Order{untagged})
 	if err != nil || len(answers) != 1 || !strings.Contains(answers[0].Refused, "sto_1 was changed since this was asked") {
 		t.Errorf("words from before a tag was set are answered with %+v %v", answers, err)
 	}

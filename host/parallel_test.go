@@ -80,7 +80,7 @@ func TestTheFactoryNeverPassesItsHardLimit(t *testing.T) {
 	of := a.clone()
 	git(t, of.child, "remote", "set-url", "origin", fl.bare)
 	c := s.member(of, false)
-	_, err := c.Join(t.Context(), c.server)
+	_, err := c.Join(t.Context(), c.server, "")
 	must(t, err)
 	c.serve()
 	fl.hosts = append(fl.hosts, c)

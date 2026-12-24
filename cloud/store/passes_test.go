@@ -19,7 +19,7 @@ func (s stage) serves(t *testing.T, account int64, factory string) (token string
 	token = s.token(t, account, "")
 	who, err := s.hub.Who(t.Context(), token)
 	must(t, err)
-	_, err = s.hub.Join(t.Context(), who, factory, cloudtest.Ledger(1, "{}")[0])
+	_, err = s.hub.Join(t.Context(), who, factory, cloudtest.Ledger(1, "{}")[0], "")
 	must(t, err)
 	_, err = s.hub.Beat(t.Context(), who, factory, cloud.Beat{})
 	must(t, err)
@@ -169,7 +169,7 @@ func TestEndingTheSignInOfOneRemoteLeavesTheOthers(t *testing.T) {
 	unused := s.pass(t, prime, "trial", "rem_1")
 	who, err := s.hub.Who(t.Context(), ended)
 	must(t, err)
-	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0], "")
 	must(t, err)
 	stay := map[string]string{
 		"another remote": s.withPass(t, prime, "trial", "rem_2"),

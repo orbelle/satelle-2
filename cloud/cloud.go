@@ -22,6 +22,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -188,8 +189,37 @@ type Host struct {
 	Principal  string    `json:"principal,omitempty"`
 	Gone       bool      `json:"gone"`
 	Serves     bool      `json:"serves"`
+	Does       string    `json:"does,omitempty"`
+	Chose      string    `json:"chose,omitempty"`
+	Manages    bool      `json:"manages,omitempty"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
+}
+
+func (h Host) Duty() string { return cmp.Or(h.Does, staff.Lead) }
+
+func (h Host) Leads() bool { return h.Duty() == staff.Lead }
+
+func (h Host) TakesAny() bool { return h.Leads() || h.Does == staff.Work }
+
+func (h Host) TakesNone() bool { return h.Does == staff.Watch || h.Does == staff.Nothing }
+
+func (h Host) OfManager() bool { return h.Does == "" || h.Manages }
+
+func (h Host) Whose() string { return cmp.Or(h.Principal, "somebody") }
+
+func (h Host) Less() string {
+	if h.Chose == "" {
+		return ""
+	}
+	return fmt.Sprintf("%s was chosen, and %s has no right %s", h.Chose, h.Whose(), staff.Needs(h.Chose))
+}
+
+func (h Host) DoesNow() string {
+	if less := h.Less(); less != "" {
+		return h.Duty() + " (" + less + ")"
+	}
+	return h.Duty()
 }
 
 func (h Host) Worker() string { return fmt.Sprintf("host %d", h.ID) }
@@ -319,7 +349,7 @@ func (h Host) Lacks() []Lack {
 
 func (h Host) Load() *Load {
 	var offer struct{ Load *Load }
-	if h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+	if h.Gone || !h.Serves || h.TakesNone() || json.Unmarshal(h.Offer, &offer) != nil {
 		return nil
 	}
 	return offer.Load
@@ -378,7 +408,7 @@ func limits(measure string) string {
 }
 
 func (h Host) Places() int {
-	if h.Gone || !h.Serves {
+	if h.Gone || !h.Serves || h.TakesNone() {
 		return 0
 	}
 	if l := h.Load(); l != nil {
@@ -394,6 +424,8 @@ func (h Host) TakesLess() (why []string) {
 		why = append(why, "cannot work: "+cannot)
 	case h.Gone || !h.Serves:
 		why = append(why, "its serve does not run")
+	case h.TakesNone():
+		why = append(why, "it takes no work: it does "+h.DoesNow())
 	default:
 		if l != nil && l.Number < l.Most {
 			why = append(why, l.Takes())
@@ -768,6 +800,7 @@ type Order struct {
 	About string `json:"about,omitempty"`
 	Story *Story `json:"story,omitempty"`
 	Code  *Code  `json:"code,omitempty"`
+	Host  int64  `json:"host,omitempty"`
 
 	Process bool `json:"process,omitempty"`
 }
@@ -799,6 +832,7 @@ type Beat struct {
 	Mail    bool `json:"mail,omitempty"`
 
 	Services bool `json:"services,omitempty"`
+	Duties   bool `json:"duties,omitempty"`
 }
 
 type Naming struct {
@@ -958,6 +992,7 @@ func Fingerprint(public []byte) string {
 type Join struct {
 	Name  string       `json:"name"`
 	First ledger.Event `json:"first"`
+	Does  string       `json:"does,omitempty"`
 }
 
 type AskPass struct {

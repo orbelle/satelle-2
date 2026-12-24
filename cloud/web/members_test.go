@@ -502,7 +502,7 @@ func TestAChangeOfAMemberHoldsForTheNextRequest(t *testing.T) {
 	c := newClub(t, cloudtest.New(t))
 	b := c.member("dee", "admin")
 	machine := signedIn(t, c.server, c.hub, b)
-	if _, err := machine.Join(t.Context(), "north", c.north.kept[0]); err != nil {
+	if _, err := machine.Join(t.Context(), "north", c.north.kept[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	m := maker{t: t, server: c.server, browser: b, at: machine}

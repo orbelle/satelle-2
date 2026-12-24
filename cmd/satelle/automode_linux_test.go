@@ -23,8 +23,13 @@ const (
 
 func (w *world) answers(keys string) string {
 	w.t.Helper()
+	return w.talks([]string{"claude", "install", "automode"}, "Type yes", keys)
+}
+
+func (w *world) talks(args []string, askedAndTyped ...string) string {
+	w.t.Helper()
 	s := w.terminal()
-	s.cmd = w.command("claude", "install", "automode")
+	s.cmd = w.command(args...)
 	s.cmd.Stdin, s.cmd.Stdout, s.cmd.Stderr = s.pts, s.pts, s.pts
 	s.cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true, Setctty: true}
 	w.must(s.cmd.Start())
@@ -43,14 +48,15 @@ func (w *world) answers(keys string) string {
 	ended := make(chan error, 1)
 	go func() { ended <- s.cmd.Wait() }()
 	late := time.After(testutil.Patience)
-	said, pressed := "", false
+	said, at := "", 0
 	for {
 		select {
 		case text := <-out:
 			said += text
-			if !pressed && strings.Contains(said, "Type yes") {
-				pressed = true
-				s.press(keys)
+			if len(askedAndTyped) != 0 && strings.Contains(said[at:], askedAndTyped[0]) {
+				at = len(said)
+				s.press(askedAndTyped[1])
+				askedAndTyped = askedAndTyped[2:]
 			}
 		case err := <-ended:
 			w.must(err)

@@ -98,6 +98,10 @@ func (a Applied) MayLead(by Actor, it *Item) error {
 	return a.mayStart(by, it.Workflow)
 }
 
+func (a Applied) MayRaise(by Actor, c Created) error {
+	return a.mayStart(by, cmp.Or(c.Workflow, a.set(a.Current).Choose(c.Category, c.Tags, c.Repository)))
+}
+
 func (a Applied) mayStart(by Actor, workflow string) error {
 	rule := a.set(a.Current).Applies
 	if rule == nil || !rule.Manage || workflow != rule.Workflow || a.leads(by) {

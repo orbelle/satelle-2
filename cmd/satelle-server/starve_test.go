@@ -74,7 +74,7 @@ func TestAMachineRenewsItsLeaseWhileNoPageCanBeAnswered(t *testing.T) {
 		t.Errorf("a server without the address of a hub tells machines %q, and not its own address", given.Hub)
 	}
 	machine := client.SignIn{Server: at, Hub: given.Hub, Token: given.Token}
-	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "{}")[0]); err != nil {
+	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "{}")[0], ""); err != nil {
 		t.Fatal(err)
 	}
 

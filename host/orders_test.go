@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const enough = 40 * time.Second
@@ -208,7 +209,7 @@ func TestThePrimeVeilsWhatAnOrderHolds(t *testing.T) {
 	w := newNotes(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Category: "note", Repository: "child"}, ann))
 	story := &cloud.Story{Title: "Dear " + value, Text: value, Category: "note", Tags: []string{"for:" + value}, Repository: "child"}
-	answers, err := w.orders(t.Context(), []cloud.Order{{ID: "run_far", What: cloud.ActNew, Story: &cloud.Story{Title: "far", Repository: value}}})
+	answers, err := w.orders(t.Context(), nil, []cloud.Order{{ID: "run_far", What: cloud.ActNew, Story: &cloud.Story{Title: "far", Repository: value}}})
 	must(t, err)
 	if len(answers) != 1 || strings.Contains(answers[0].Refused, value) || !strings.Contains(answers[0].Refused, hidden) {
 		t.Errorf("AC3: the answer is %+v", answers)
@@ -412,5 +413,76 @@ func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 	}
 	if now := len(a.events0()); now != n {
 		t.Errorf("AC6: orders that are refused made %d events", now-n)
+	}
+}
+
+func TestAnOrderFromAMachineOfAContributorChangesOnlyTheirStories(t *testing.T) {
+	t.Parallel()
+	s, a, b := standing(t)
+	created := engine.Created{Title: "one", Repository: "child", Category: "note"}
+	must(t, a.Book.Create("sto_ann", created, ann))
+	must(t, a.Book.Create("sto_cy", created, engine.Actor{Name: "cy", Kind: ledger.KindPerson}))
+	does := func(duty string) {
+		t.Helper()
+		cloudtest.Exec(t, s.Owner, "UPDATE cloud.hosts SET does = '"+duty+"' WHERE host = 2")
+		b.until("the machine knows that it does "+duty, func() bool { return thisOf(b.role.known()).Does == duty })
+	}
+	refused := func(err error, want string) {
+		t.Helper()
+		var refusal engine.Refusal
+		if !errors.As(err, &refusal) || !strings.Contains(err.Error(), want) {
+			t.Errorf("the order is answered with %v, and not %q", err, want)
+		}
+	}
+	does(staff.Own)
+	refused(b.runRevise("sto_caller", "sto_cy", noted(t, "two")), "the machine that asks changes only stories that ann contributes to, and sto_cy is none")
+	must(t, b.runRevise("sto_caller", "sto_ann", noted(t, "two")))
+	if _, err := b.runNew("sto_caller", noted(t, "three")); err != nil {
+		t.Errorf("a machine that does own raises no story: %v", err)
+	}
+	if it, err := a.item("sto_cy"); err != nil || it.Title != "one" {
+		t.Errorf("a refused order changed the story: %+v %v", it, err)
+	}
+	does(staff.Work)
+	must(t, b.runRevise("sto_caller", "sto_cy", noted(t, "two")))
+	does(staff.Watch)
+	if _, err := b.runNew("sto_caller", noted(t, "four")); err == nil {
+		t.Error("a machine that only watches raises a story")
+	}
+	refused(mayOrder([]cloud.Host{{ID: 2, Principal: "ann", Does: staff.Watch}}, cloud.Order{Host: 2}, nil), "the machine that asks changes nothing: it does watch")
+}
+
+func TestAnOrderFromAMachineWithoutManageStartsNoChangeOfTheProcess(t *testing.T) {
+	t.Parallel()
+	w := newGoverned(t, "orchestrator = true\n")
+	must(t, w.Book.Create("sto_rule", engine.Created{Title: "a rule", Category: "rules"}, ann))
+	must(t, w.Book.Create("sto_plain", engine.Created{Title: "a pen"}, ann))
+	hosts := []cloud.Host{{ID: 1, Principal: "ann", Does: staff.Lead, Manages: true}, {ID: 2, Principal: "bo", Does: staff.Work}, {ID: 3, Principal: "ann", Does: staff.Own}}
+	rule, plain := &cloud.Story{Title: "another rule", Category: "rules"}, &cloud.Story{Title: "another pen"}
+	for _, c := range []struct {
+		order cloud.Order
+		want  string
+	}{
+		{cloud.Order{ID: "run_new", Host: 2, What: cloud.ActNew, Story: rule}, "and bo is not one of them: ask for the change with satelle request --process"},
+		{cloud.Order{ID: "run_change", Host: 2, What: cloud.ActChange, About: "sto_rule", Story: rule}, "are for those with the right manage"},
+		{cloud.Order{ID: "run_own", Host: 3, What: cloud.ActChange, About: "sto_rule", Story: rule}, "are for those with the right manage"},
+		{cloud.Order{ID: "run_ask", Host: 2, What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: "one gate less"}}, ""},
+		{cloud.Order{ID: "run_plain", Host: 2, What: cloud.ActNew, Story: plain}, ""},
+		{cloud.Order{ID: "run_reword", Host: 2, What: cloud.ActChange, About: "sto_plain", Story: plain}, ""},
+		{cloud.Order{ID: "run_keeper", Host: 1, What: cloud.ActNew, Story: rule}, ""},
+	} {
+		answers, err := w.orders(t.Context(), hosts, []cloud.Order{c.order})
+		must(t, err)
+		_, _, done, err := w.Book.Made(c.order.ID)
+		must(t, err)
+		if done != (c.want == "") {
+			t.Errorf("%s is carried out: %t, and it is answered with %+v", c.order.ID, done, answers)
+		}
+		if c.want != "" && (len(answers) != 1 || !strings.Contains(answers[0].Refused, c.want)) {
+			t.Errorf("%s is answered with %+v, and not %q", c.order.ID, answers, c.want)
+		}
+	}
+	if it, err := w.item("sto_rule"); err != nil || it.Title != "a rule" {
+		t.Errorf("a refused order changed the story: %+v %v", it, err)
 	}
 }

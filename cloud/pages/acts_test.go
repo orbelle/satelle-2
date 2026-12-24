@@ -283,9 +283,9 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 		{ID: 7, Machine: "box", Serves: true, Offer: []byte(`{"items":1,"remote":"rem_works"}`)},
 		{ID: 9, Machine: "old", Gone: true, Offer: []byte(`{"items":1,"remote":"rem_over"}`)}}
 
-	w.has("AC6: a remote that has joined", w.closed("machine-7"), "box — worker —")
+	w.has("AC6: a remote that has joined", w.closed("machine-7"), "box — lead —")
 	w.has("AC6: the open row", w.opened("machine-7"), "State works", "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One step :"+run.Step)
-	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — worker — —")
+	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — lead — —")
 	w.has("AC6: the open row", w.opened("machine-rem_comes"), "State coming Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
 	w.shows(home, "it did not answer")
 	w.hides(home, "rem_over", "Remotes are switched off")

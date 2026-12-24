@@ -23,6 +23,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type fleet struct {
@@ -58,7 +59,7 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 			git(s.t, of.child, "remote", "set-url", "origin", fl.bare)
 		}
 		m := s.member(of, false)
-		_, err := m.Join(s.t.Context(), m.server)
+		_, err := m.Join(s.t.Context(), m.server, "")
 		must(s.t, err)
 		fl.hosts = append(fl.hosts, m)
 	}
@@ -1324,7 +1325,7 @@ func TestTheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 		s := share{expected: []cloud.Lease{{Event: 7, Turn: checked, Host: 2}}}
 		of := cloud.Lease{ID: 4, Event: 7, Turn: checked, Host: 2, Milliseconds: 1000, Result: result}
 		nobody := cloud.Lease{ID: 5, Event: 8, Turn: checked, Host: 2, Milliseconds: 1000}
-		s.told(cloud.Beat{}, []cloud.Lease{of, nobody}, nil, who)
+		s.told(cloud.Beat{}, []cloud.Lease{of, nobody}, nil, who, unbarred)
 		if !slices.Equal(s.ends, []int64{5}) {
 			t.Errorf("with the result %q the leases %v are ended", result, s.ends)
 		}
@@ -1334,7 +1335,7 @@ func TestTheLeaseOfACheckIsKeptUntilTheNewLoopAsksForIt(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 		of.Result = `{"Report":{"Verdict":"passed","Reason":"it is so"}}`
-		s.told(cloud.Beat{}, []cloud.Lease{of}, nil, who)
+		s.told(cloud.Beat{}, []cloud.Lease{of}, nil, who, unbarred)
 		if p := <-got; p.Lost != "" || p.Report.Reason != "it is so" || len(s.expected) != 0 || !slices.Contains(s.ends, 4) {
 			t.Errorf("%+v came, %v are expected and %v are ended", p, s.expected, s.ends)
 		}
@@ -2067,7 +2068,7 @@ func TestTheReasonsInTheLedgerSayMachine(t *testing.T) {
 	gone := cloud.Lease{Event: 7, Host: 9}
 	e := &errand{gone, make(chan parcel, 1)}
 	waiting := share{errands: []*errand{e}}
-	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, nil, func(id int64) string { return cloud.NameOf(nil, id) })
+	waiting.told(cloud.Beat{Gives: []cloud.Lease{gone}}, nil, nil, func(id int64) string { return cloud.NameOf(nil, id) }, unbarred)
 	if got := (<-e.answer).Lost; got != "machine 9 is no longer a machine of this factory" {
 		t.Errorf("AC5: %q", got)
 	}
@@ -2264,3 +2265,179 @@ func TestAStepThatIsBegunAsTheLeadIsHandedBackIsNotRun(t *testing.T) {
 		t.Errorf("it ran %d times, and %+v came back", ran, r)
 	}
 }
+
+func (w *trial) among(others ...cloud.Host) {
+	w.t.Helper()
+	w.two(offer{Items: 9})
+	known := w.role.known()
+	hosts := []cloud.Host{known[0]}
+	hosts[0].Principal, hosts[0].Does, hosts[0].Manages = "ann", staff.Lead, true
+	for i, h := range others {
+		h.ID, h.Serves, h.Offer = int64(i+2), true, known[1].Offer
+		hosts = append(hosts, h)
+	}
+	w.role.know(hosts)
+}
+
+func (w *trial) of(id, name string) {
+	w.t.Helper()
+	must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, engine.Actor{Name: name, Kind: ledger.KindPerson}))
+}
+
+func TestAMachineOfAContributorTakesOnlyTheStepsOfTheirStories(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.edit(configFile, "[machine]", "[people]\nann = [\"reader\"]\nbo = [\"reader\"]\n[machine]")
+	git(t, w.Root, "commit", "--quiet", "-am", "People")
+	w.apply()
+	w.of("sto_ann", "ann")
+	w.of("sto_bo", "bo")
+	step := func(id string) engine.Action {
+		return engine.Action{Item: id, Step: "first", Kind: engine.KindCommand, Command: "small"}
+	}
+	for _, c := range []struct{ does, id, who, why string }{
+		{staff.Work, "sto_ann", "host 2", ""},
+		{staff.Own, "sto_bo", "host 2", ""},
+		{staff.Own, "sto_ann", "host 1", "it takes only steps of stories that bo contributes to"},
+		{staff.Watch, "sto_bo", "host 1", "it takes no work: it does watch"},
+		{staff.Nothing, "sto_bo", "host 1", "it takes no work: it does nothing"},
+	} {
+		w.among(cloud.Host{Principal: "bo", Does: c.does})
+		if who, why, _ := w.assign(t.Context(), step(c.id)); who != c.who {
+			t.Errorf("beside a machine of bo that does %s a step of %s goes to %q: %s", c.does, c.id, who, why)
+		}
+		if why := w.barred(w.role.known()[1], step(c.id)); why != c.why {
+			t.Errorf("the machine of bo that does %s says of %s %q, and not %q", c.does, c.id, why, c.why)
+		}
+	}
+	w.among(cloud.Host{Principal: "bo", Does: staff.Own})
+	secret := step("sto_bo")
+	secret.Secrets = []string{"BUILDER"}
+	if who, _, _ := w.assign(t.Context(), secret); who == "host 2" {
+		t.Error("a step with a secret goes to a machine that does own")
+	}
+	must(t, w.Book.Contributor("sto_ann", "bo", false, ann))
+	if who, why, _ := w.assign(t.Context(), step("sto_ann")); who != "host 2" {
+		t.Errorf("once bo contributes to it the step goes to %q: %s", who, why)
+	}
+}
+
+func TestNobodysMachineJudgesAStoryTheyContributeToUnlessTheyManage(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	w.of("sto_ann", "ann")
+	w.of("sto_bo", "bo")
+	step := engine.Action{Item: "sto_bo", Step: "first", Kind: engine.KindCommand, Command: "small"}
+	gate, review, look, test, carrying := step, step, step, step, step
+	gate.Gate = "seen"
+	review.Gate, review.Kind = "liked", engine.KindCold
+	look.Gate, look.Kind = "asked", engine.KindCheck
+	test.Criteria = []string{"it is so"}
+	carrying.Item, carrying.Gate, carrying.Carries = "sto_ann", "seen", []engine.Carried{{Item: "sto_bo"}}
+	theirs, managed, other := cloud.Host{Principal: "bo", Does: staff.Work}, cloud.Host{Principal: "bo", Does: staff.Work, Manages: true}, cloud.Host{Principal: "cy", Does: staff.Work}
+	w.among(theirs, managed, other)
+	hosts := w.role.known()
+	if why := w.barred(hosts[1], step); why != "" {
+		t.Errorf("the machine of bo does not take a step that judges nothing: %s", why)
+	}
+	const own, along = "bo contributes to this story and may not judge it", "bo contributes to sto_bo and may not judge it"
+	for what, a := range map[string]engine.Action{"a gate": gate, "a review": review, "a look for an answer": look, "a test": test, "a gate of a story that takes it along": carrying} {
+		said := own
+		if len(a.Carries) != 0 {
+			said = along
+		}
+		for i, want := range []string{"", said, "", ""} {
+			if why := w.barred(hosts[i], a); why != want {
+				t.Errorf("%s on machine %d: %q", what, i+1, why)
+			}
+		}
+	}
+	for _, c := range []struct {
+		beside cloud.Host
+		who    string
+	}{{theirs, "host 1"}, {managed, "host 2"}, {other, "host 2"}} {
+		w.among(c.beside)
+		if who, why, _ := w.assign(t.Context(), gate); who != c.who {
+			t.Errorf("beside a machine of %s, who manages %t, the gate goes to %q: %s", c.beside.Principal, c.beside.Manages, who, why)
+		}
+	}
+	w.among(theirs)
+	w.able.found[repositoryOf("child")] = finding{fault: "it is not here"}
+	if who, why, full := w.assign(t.Context(), gate); who != "" || len(full) != 0 || !strings.Contains(why, nobody) || !strings.Contains(why, "machine 2: "+own) {
+		t.Errorf("where no other machine can, the gate goes to %q, %v are full, and it says %q", who, full, why)
+	}
+}
+
+const crewed = "[people]\nann = [\"admin\"]\n[roles]\nadmin = [\"ask\", \"follow\", \"see\", \"contribute\", \"change\", \"answer\", \"manage\"]\ndeveloper = [\"see\", \"change\"]\nhelper = [\"contribute\"]\nguest = [\"see\"]\nuser = [\"ask\"]\n"
+
+func (fl *fleet) gives(host int, name, role string) {
+	fl.t.Helper()
+	cloudtest.Exec(fl.t, fl.Owner,
+		"INSERT INTO cloud.members (factory, account, name, role) SELECT id, account, 'ann', 'admin' FROM cloud.factories",
+		"INSERT INTO cloud.accounts (namespace, subject, email, principal) SELECT namespace, 'sub-"+name+"', '"+name+"@example.com', '"+name+"' FROM cloud.accounts LIMIT 1",
+		"INSERT INTO cloud.members (factory, account, name, role) SELECT f.id, a.id, '"+name+"', '"+role+"' FROM cloud.factories f, cloud.accounts a WHERE a.principal = '"+name+"'",
+		fmt.Sprintf("UPDATE cloud.credentials SET account = (SELECT id FROM cloud.accounts WHERE principal = '%s') WHERE id = %d", name, host))
+}
+
+func TestWorkOnAMachineThatMayNoLongerDoItGoesOnElsewhereAtOnce(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name, was, change, why string
+		host                   int
+	}{
+		{"a smaller role", "developer", "UPDATE cloud.members SET role = 'helper' WHERE name = 'bo'", "it takes only steps of stories that bo contributes to", 2},
+		{"a role that only sees", "developer", "UPDATE cloud.members SET role = 'guest' WHERE name = 'bo'", "it takes no work: it does watch (lead was chosen, and bo has no right manage)", 2},
+		{"a role with no right to a machine", "developer", "UPDATE cloud.members SET role = 'user' WHERE name = 'bo'", "it takes no work", 2},
+		{"another choice", "developer", "UPDATE cloud.hosts SET does = 'watch' WHERE host = 2", "it takes no work: it does watch", 2},
+		{"the prime loses manage", "admin", "UPDATE cloud.members SET role = 'helper' WHERE name = 'bo'", "", 1},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := s.fleet(2, crewed, map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": "leave $stage/left-$SATELLE_ITEM-$SATELLE_ATTEMPT\n" + hold, "look": "test -e made-$SATELLE_ITEM\n"})
+			a, b := fl.hosts[0], fl.hosts[1]
+			fl.gives(c.host, "bo", c.was)
+			fl.ready()
+			ids := []string{"sto_1", "sto_2"}
+			for i, id := range ids {
+				a.raise(id)
+				a.until(id+" is begun", func() bool { return exists(filepath.Join(fl.stage, id)) })
+				if who := a.runs(id); who != fmt.Sprintf("host %d", i+1) {
+					t.Fatalf("%s is with %s", id, who)
+				}
+			}
+			lost, next, goesOn := ids[c.host-1], a, "host 1"
+			if c.host == 1 {
+				next, goesOn = b, "host 2"
+			}
+			left := pidsIn(t, filepath.Join(fl.stage, "left-"+lost+"-1"))
+			cloudtest.Exec(t, s.Owner, c.change)
+			next.until("the work was taken back", func() bool { return len(next.did(lost, engine.OpLapsed)) == 1 })
+			next.until("what the step started has ended", func() bool { return allDead(left) })
+			for _, id := range ids {
+				write(t, filepath.Join(fl.stage, "open-"+id), "")
+			}
+			next.until("both end", func() bool { return next.ended("sto_1") && next.ended("sto_2") })
+			if why := next.did(lost, engine.OpLapsed)[0].Reason; !strings.Contains(why, c.why) {
+				t.Errorf("it was taken back because %q, and not %q", why, c.why)
+			}
+			for i, step := range next.did(lost, engine.OpStarted) {
+				if i != 0 && step.Worker != goesOn {
+					t.Errorf("%s went on at %s", step.Step, step.Worker)
+				}
+			}
+			ends := 0
+			for _, e := range next.events0() {
+				if e.Subject == lost && e.Station == "first" && e.Operation == engine.OpFinished {
+					ends++
+				}
+			}
+			if ends != 1 || ledger.Verify(next.events0()) != nil {
+				t.Errorf("the step was finished %d times, or the ledger does not hold together", ends)
+			}
+		})
+	}
+}
+
+func unbarred(cloud.Lease) string { return "" }

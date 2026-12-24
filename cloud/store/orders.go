@@ -4,13 +4,16 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"net/http"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func (h *Hub) Order(ctx context.Context, who Machine, name string, o cloud.Order) (a cloud.Answer, err error) {
+	o.Host = who.Host
 	asked, err := json.Marshal(o)
 	if err != nil {
 		return a, err
@@ -19,6 +22,9 @@ func (h *Hub) Order(ctx context.Context, who Machine, name string, o cloud.Order
 		f, err := held(ctx, tx, who, name)
 		if err != nil {
 			return err
+		}
+		if f.does == staff.Watch {
+			return cloud.Refuse(http.StatusForbidden, "this machine only watches the factory, and gives no order")
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.orders WHERE factory = $1 AND until <= $2", f.id, f.now); err != nil {
 			return err

@@ -83,14 +83,15 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	must(t, w.setJoined(func(*joined) *joined {
 		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{
 			{ID: 1, Machine: name, This: true, Offer: json.RawMessage(`{"short":"desk"}`)},
-			{ID: 2, Machine: "elsewhere", Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nuc","items":3}`)},
-			{ID: 3, Machine: "attic", Gone: true},
+			{ID: 2, Machine: "elsewhere", Principal: "ann", Does: "lead", Manages: true, Serves: true, Prime: true, Version: "2.9.1", Offer: json.RawMessage(`{"short":"nuc","items":3}`)},
+			{ID: 3, Machine: "attic", Principal: "bo", Does: "own", Gone: true},
+			{ID: 4, Machine: "pad", Principal: "bo", Does: "watch", Serves: true, Offer: json.RawMessage(`{"items":2}`)},
 		}}
 	}))
 	w.gated("sto_two", worker, 2)
 	w.gated("sto_far", "host 2", 1)
 	l := w.lives(w.liveView())
-	if want := []Taken{{"desk", 1, 2}, {"nuc", 1, 3}, {"attic", 0, 0}}; !slices.Equal(l.Machines, want) {
+	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nuc", 1, 3, "ann", "lead"}, {"attic", 0, 0, "bo", "own"}, {"pad", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
 		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
 	}
 	if !l.Serving || l.Serves != "satelle 2.9.1" {

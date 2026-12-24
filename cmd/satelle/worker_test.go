@@ -157,7 +157,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 	}
 	w.ok("apply")
 	w.ok("login", r.server)
-	w.ok("join", "--no-service")
+	w.ok("join", "--as", "lead", "--no-service")
 	r.serves()
 	t.Cleanup(func() {
 		if w.serving != nil {

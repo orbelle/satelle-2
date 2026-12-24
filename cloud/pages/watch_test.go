@@ -107,12 +107,16 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	fails.Agents = []cloud.Agent{agent}
 	named := attic
 	named.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"short":"far"`)
+	owns := attic
+	owns.Does = "own"
+	less := owns
+	less.Chose = "work"
 	waiting := nuc
 	waiting.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"waits":{"sto_5":"waits for a machine with ink"}`)
 	limited := nuc
 	agent.State, agent.Until = cloud.AtLimit, now.Add(time.Hour)
 	limited.Agents = []cloud.Agent{agent}
-	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a new reason of the prime": {waiting, attic}} {
+	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a machine that does something else": {nuc, owns}, "a machine that does less than was chosen": {nuc, less}, "a new reason of the prime": {waiting, attic}} {
 		w.source.beat(hosts...)
 		if w.mark("") == narrow {
 			t.Errorf("AC3: %s does not change the mark", name)

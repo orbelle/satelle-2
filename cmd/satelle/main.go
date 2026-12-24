@@ -155,11 +155,15 @@ var usage = `satelle COMMAND
                                     repositories and its tools, join, and serve; the image runs this, and
                                     RUN.md names the variables that it reads; without SATELLE_AGENT_SIGNIN_KEY
                                     the pass that a remote is started with is a line on its standard input
-  join [URL] [--no-service]         register this factory at the server, which then keeps its ledger, and set up the
-                                    service that works for it; --no-service only registers it
+  join [URL] [--as lead|work|own|watch] [--no-service]
+                                    register this factory at the server, which then keeps its ledger, and set up the
+                                    service that works for it; --no-service only registers it. --as says what this
+                                    machine does, and a terminal asks for it: lead can be prime and works, work takes
+                                    any step, own only steps of stories that you contribute to, and watch none. Run
+                                    again, it changes that
   hand-back                         be prime only when no other machine can be, until join is run again
   serve                             do the work, until it is stopped; of the machines of one factory
-                                    the prime hands the work out, and every machine does some
+                                    the prime hands the work out, and each does what it joined for
   service install [--replace] [--give-way on|off]
                                     make satelle a service of your user, which works for every factory given to it,
                                     also when the machine has started again; run again, it mends what is not right;
@@ -411,7 +415,7 @@ var commands = map[string]command{
 	"schedule start":    {1, 3, call.scheduleStart},
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
-	"join":              {0, 2, call.join},
+	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"serve":             {0, 0, call.serve},
 	"status":            {0, 0, call.status},

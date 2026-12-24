@@ -42,6 +42,8 @@ func (p page) stood(m machine, works []machine) chip {
 		return chip{Class: toneSome, Text: "coming"}
 	case m.Stopped():
 		return chip{Class: toneOff, Text: "switched off"}
+	case m.Gone:
+		return chip{Class: toneOff, Text: "no answer"}
 	}
 	return chip{Class: toneGood, Text: "seen"}
 }

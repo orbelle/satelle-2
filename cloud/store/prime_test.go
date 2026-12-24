@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
 	"slices"
 	"sync"
 	"testing"
@@ -15,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
@@ -27,7 +29,7 @@ func (s stage) joined(t *testing.T, account int64, as string) store.Machine {
 	}
 	who, err := s.hub.Who(t.Context(), token)
 	must(t, err)
-	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0], "")
 	must(t, err)
 	return who
 }
@@ -193,7 +195,7 @@ func TestAC2ASignInThatIsReplacedStaysTheSameHostAndOneThatIsRevokedIsNoHost(t *
 	token := s.token(t, account, "")
 	who, err := s.hub.Who(t.Context(), token)
 	must(t, err)
-	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0])
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0], "")
 	must(t, err)
 	other := s.joined(t, account, "person")
 	s.beat(t, who, false)
@@ -237,7 +239,7 @@ func TestAC3AHostKeepsItsVersionItsAgentsAndWhoSignedItIn(t *testing.T) {
 			t.Fatalf("AC3: %+v", hosts)
 		}
 		for _, h := range []cloud.Host{n.Hosts[0], hosts[0]} {
-			if h.Version != "v2.4.0" || (h.Agents == nil) != (agents == nil) || !slices.Equal(h.Agents, agents) {
+			if h.Principal != "ann" || h.Version != "v2.4.0" || (h.Agents == nil) != (agents == nil) || !slices.Equal(h.Agents, agents) {
 				t.Errorf("AC3: %s: %+v", name, h)
 			}
 		}
@@ -266,7 +268,7 @@ func TestAC7MigrateTakesADatabaseOfTheReleaseBefore(t *testing.T) {
 	cloudtest.Hold(t, d.Owner, 1, events[:2])
 	server := d.Open(t, cloudtest.Ann, silent)
 	t.Cleanup(server.Close)
-	if at, err := server.Known(t.Context()); err != nil || at != 16 {
+	if at, err := server.Known(t.Context()); err != nil || at != 17 {
 		t.Fatalf("AC7: %d %v", at, err)
 	}
 	cloudtest.Hold(t, d.Hub, 1, events[2:3])
@@ -300,7 +302,7 @@ func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *t
 	d := newDesk(t)
 	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
 	must(t, err)
-	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0], "")
 	must(t, err)
 	event := func(kind, actor, act string) ledger.Event {
 		return ledger.Event{At: "2026-12-22T01:02:03.5Z", Actor: actor, ActorKind: kind, Session: act, Operation: "noted", Evidence: "{}"}
@@ -384,7 +386,7 @@ func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
 	d := newDesk(t)
 	who, err := d.hub.Who(t.Context(), d.withKey(t, d.keyOf(t, d.ann.ID, "remotes", "trial", true), ""))
 	must(t, err)
-	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0], "")
 	must(t, err)
 	d.beat(t, d.prime, true)
 	term := d.beat(t, who, false).Term
@@ -428,5 +430,123 @@ func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
 	refused("an act of a client that nobody sent, from another place", ledger.KindAgent, "Trial for ann", "act_00000000000000000000000000000001")
 	if err := add(ledger.KindAgent, "claude", "0b0e7a52-6c1f-4c54-9d5e-3f1f5c0f2a11"); err != nil {
 		t.Errorf("AC4: what a session of an agent raised in an outage is refused: %v", err)
+	}
+}
+
+func (s stage) does(t *testing.T, who store.Machine, does string) error {
+	t.Helper()
+	_, err := s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0], does)
+	return err
+}
+
+func thisIn(t *testing.T, hosts []cloud.Host) cloud.Host {
+	t.Helper()
+	i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This })
+	if i < 0 {
+		t.Fatalf("the machine that asks is not in %+v", hosts)
+	}
+	return hosts[i]
+}
+
+func TestOnlyWhatTheRightsAllowMayBeChosenForAMachine(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	d.describes(table{"admin": staff.Rights(), "helper": {"contribute"}, "user": roles["user"]}, table{"ann": {"admin"}})
+	bo, _ := d.joins("bo", "helper")
+	who := d.host(t, bo.ID)
+	for does, status := range map[string]int{staff.Lead: http.StatusForbidden, staff.Work: http.StatusForbidden, "paint": http.StatusBadRequest} {
+		var fault cloud.Fault
+		if err := d.does(t, who, does); !errors.As(err, &fault) || fault.Status != status {
+			t.Errorf("bo chooses %s: %v", does, err)
+		} else if status == http.StatusForbidden && fault.Text != does+" needs the right "+staff.Needs(does)+", which bo has not got in this factory. This machine may do own, watch" {
+			t.Errorf("the refusal of %s says %q", does, fault.Text)
+		}
+	}
+	for _, does := range []string{staff.Own, staff.Watch} {
+		must(t, d.does(t, who, does))
+		must(t, d.does(t, who, ""))
+		hosts, err := d.hub.Hosts(t.Context(), who, "trial")
+		must(t, err)
+		if h := thisIn(t, hosts); h.ID != who.Host || h.Does != does || h.Chose != "" || h.Manages || h.Principal != "bo" {
+			t.Errorf("after bo chose %s and joined again the machine is %+v", does, h)
+		}
+	}
+	if h := d.beat(t, d.prime, false).Hosts[0]; h.Does != staff.Lead || !h.Manages || !h.Prime {
+		t.Errorf("a machine that chose nothing, as one that joined before, is %+v", h)
+	}
+}
+
+func TestAPrimeWhosePersonLosesManageIsReplacedAtOnce(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	bo, _ := d.joins("bo", "admin")
+	token := d.token(t, bo.ID, "")
+	first, err := d.hub.Who(t.Context(), token)
+	must(t, err)
+	must(t, d.does(t, first, staff.Lead))
+	d.beat(t, d.prime, true)
+	was := d.beat(t, first, false)
+	if !was.Prime {
+		t.Fatalf("the machine of bo is not prime: %+v", was)
+	}
+	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "developer"))
+	next := ledger.Append(d.events, ledger.Event{At: "2026-12-22T01:02:03.5Z", Operation: "more", Evidence: "{}"})
+	if _, err := d.hub.Add(t.Context(), first, "trial", was.Term, next[len(next)-1:]); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("an event of a prime without manage: %v", err)
+	}
+	if _, err := d.server.GivePass(t.Context(), token, "trial", "rem_1", store.PassLife); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("a pass for a prime without manage: %v", err)
+	}
+	now := d.beat(t, d.prime, false)
+	if !now.Prime || now.Term <= was.Term {
+		t.Errorf("the other machine is not named at its next beat: %+v after %+v", now, was)
+	}
+	if late := d.beat(t, first, false); late.Prime || late.Yield {
+		t.Errorf("the machine of bo still leads: %+v", late)
+	} else if h := thisIn(t, late.Hosts); h.Does != staff.Work || h.Chose != staff.Lead || h.Manages {
+		t.Errorf("it does not say what it does now, and what was chosen: %+v", h)
+	}
+	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "admin"))
+	if h := thisIn(t, d.beat(t, first, false).Hosts); h.Does != staff.Lead || h.Chose != "" {
+		t.Errorf("with its role back it does not do again what was chosen: %+v", h)
+	}
+}
+
+func TestAMachineThatDoesNotLeadIsNeverPrime(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	prime, other := s.joined(t, account, "person"), s.joined(t, account, "person")
+	for _, does := range []string{staff.Work, staff.Own, staff.Watch} {
+		must(t, s.does(t, other, does))
+		if n := s.beat(t, other, false); n.Prime {
+			t.Errorf("a machine that does %s is prime where nobody else serves", does)
+		}
+	}
+	n := s.beat(t, prime, false)
+	if !n.Prime || n.Yield {
+		t.Fatalf("the machine that leads is not prime: %+v", n)
+	}
+	lent := func(event uint64, knows bool) (hosts, leases int) {
+		n := s.with(t, prime, cloud.Beat{Term: n.Term, Duties: knows, Gives: []cloud.Lease{{Event: event, Host: other.Host}}})
+		return len(n.Hosts), len(n.Leases)
+	}
+	for i, c := range []struct {
+		does          string
+		knows         bool
+		hosts, leases int
+	}{{staff.Watch, true, 2, 0}, {staff.Watch, false, 1, 0}, {staff.Own, false, 1, 0}, {staff.Own, true, 2, 1}, {staff.Work, false, 2, 2}} {
+		must(t, s.does(t, other, c.does))
+		if hosts, leases := lent(uint64(7+i), c.knows); hosts != c.hosts || leases != c.leases {
+			t.Errorf("a prime that knows of it %t sees %d machines and has %d leases beside one that does %s", c.knows, hosts, leases, c.does)
+		}
+	}
+	must(t, s.does(t, prime, staff.Work))
+	if n := s.beat(t, prime, false); !n.Yield {
+		t.Errorf("a prime that is to work only is not asked to hand over: %+v", n)
+	}
+	s.beat(t, prime, true)
+	if s.beat(t, prime, false).Prime || s.beat(t, other, false).Prime {
+		t.Error("a machine that does not lead is named when none does")
 	}
 }

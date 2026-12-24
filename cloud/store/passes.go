@@ -8,6 +8,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const PassLife = 10 * time.Minute
@@ -21,7 +22,11 @@ func (s *Server) primeIn(ctx context.Context, q querier, token, factory string) 
 	var account int64
 	err = q.QueryRow(ctx, "SELECT account FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token)).Scan(&account)
 	if err == nil {
-		id, err = machineIn(ctx, q, account, factory)
+		var in Access
+		in, err = machineIn(ctx, q, account, factory)
+		if id = in.id; err == nil && !in.May(staff.Needs(staff.Lead)) {
+			err = ErrNotPrime
+		}
 	}
 	if errors.Is(missing(err), cloud.ErrNotFound) {
 		err = ErrNotPrime

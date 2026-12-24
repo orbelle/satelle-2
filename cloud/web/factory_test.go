@@ -53,7 +53,7 @@ func joined(t *testing.T, at client.SignIn, name string, with ...func(*engine.Se
 	if _, err := f.book.Apply(set, patron); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := at.Join(t.Context(), name, f.kept[0]); err != nil {
+	if _, err := at.Join(t.Context(), name, f.kept[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	f.sent = 1

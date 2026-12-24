@@ -66,7 +66,7 @@ func TestDoctorLooksForNoHubWhereTheServerAnswersMachines(t *testing.T) {
 	login(t, s.SignIn(pages, cloudtest.Ann), server.URL, pages)
 	w := newTrial(t)
 	w.apply()
-	_, err = w.Join(t.Context(), "")
+	_, err = w.Join(t.Context(), "", "")
 	must(t, err)
 	found := func() (all []Finding) {
 		d := &doctor{f: w.Factory}
@@ -116,7 +116,7 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 			t.Fatalf("AC6: %+v %v, and %d events wait", j, err, want)
 		}
 	}
-	_, err = w.Join(t.Context(), "")
+	_, err = w.Join(t.Context(), "", "")
 	must(t, err)
 	unsent(len(kept) - 1)
 	holds(t, w.send(t.Context()), "502")
@@ -149,7 +149,7 @@ func TestTheLedgerIsSentInOrderAndInBatchesAndAnotherOneIsRefused(t *testing.T) 
 
 	other := newTrial(t)
 	other.apply()
-	_, err = other.Join(t.Context(), server)
+	_, err = other.Join(t.Context(), server, "")
 	holds(t, err, "another factory has joined as trial")
 	if j, err := other.Joined(); j != nil || err != nil {
 		t.Errorf("AC5: a factory that was refused is joined: %+v %v", j, err)
