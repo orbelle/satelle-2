@@ -207,6 +207,119 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	}
 }
 
+func (w *trial) threeMachines(this int, work, home offer) {
+	w.t.Helper()
+	w.gauge.last = &cloud.Load{Number: this, Most: 24, Why: "it is hot"}
+	hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+	for i, o := range []offer{work, home} {
+		o.Has = []string{repositoryOf("child"), remoteOf("child")}
+		for _, need := range o.Has {
+			w.able.found[need] = finding{}
+		}
+		text, err := json.Marshal(o)
+		must(w.t, err)
+		hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: []string{"work", "home"}[i], Serves: true, Offer: text})
+	}
+	w.role.know(hosts)
+}
+
+func (w *trial) readyItems(n int) {
+	w.t.Helper()
+	for i := range n {
+		id := fmt.Sprintf("sto_%d", i+1)
+		must(w.t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+		must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
+		w.pushed.Store(id, "made")
+	}
+}
+
+func TestReadyWorkStartsOnTheMachineWithRoomWhileAnotherHasMoreThanItMayTake(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	w.parallel("items = 2\n", "[parallel]\nlimit = 24\n")
+	w.readyItems(7)
+	for i, who := range []string{"host 1", "host 1", "host 1", "host 2"} {
+		w.begin(fmt.Sprintf("sto_%d", i+1), who)
+	}
+	w.threeMachines(1, offer{Items: 1}, offer{Items: 2})
+	program, err := os.Executable()
+	must(t, err)
+	sh, err := w.shift(t.Context(), program, "satelle 2.9.1", func(string) {})
+	must(t, err)
+	goes := func(id, want string) {
+		t.Helper()
+		due, err := w.Book.Due()
+		must(t, err)
+		i := slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })
+		if i < 0 {
+			t.Fatalf("%s is not due: %+v", id, due)
+		}
+		who, _ := sh.loop.Take(due[i])
+		if who != want {
+			_, why, _ := w.assign(t.Context(), due[i])
+			t.Fatalf("%s goes to %q and not to %q: %s", id, who, want, why)
+		}
+		if who == "" {
+			return
+		}
+		w.begin(id, who)
+		it, err := w.item(id)
+		must(t, err)
+		if got := it.Open[""]; got.Worker != want {
+			t.Errorf("%s is started as %+v", id, got)
+		}
+	}
+	says := func(runs, number int) string {
+		t.Helper()
+		w.pace()
+		now, err := w.Status(t.Context())
+		must(t, err)
+		p := now.Parallel
+		if p == nil || p.Runs != runs || p.Number != number {
+			t.Fatalf("status says %+v, and not that %d run of %d", p, runs, number)
+		}
+		return p.Reason
+	}
+	if why := says(4, 6); !strings.Contains(why, "nuc takes 1 of at most 24 and works on 3, it is hot") {
+		t.Errorf("status does not name the machine that has too many: %s", why)
+	}
+	goes("sto_5", "host 3")
+	goes("sto_6", "host 3")
+	goes("sto_7", "")
+	says(6, 6)
+
+	must(t, w.Book.Lapse("sto_6", "host 3", "it is over", satelle))
+	w.parallel("limit = 24", "limit = 5")
+	if p := w.pace(); p.Number != 5 || p.By != engine.ByLimit {
+		t.Errorf("with a hard limit of 5 it is %+v", p)
+	}
+	if who, why, _ := w.assign(t.Context(), engine.Action{Item: "sto_7", Kind: engine.KindCommand, Step: "first"}); who != "" || why != "the factory works on 5 of 5 items" {
+		t.Errorf("above the hard limit it goes to %q: %s", who, why)
+	}
+}
+
+func TestAMachineThatStillFinishesAnItemGetsNoNewOneInItsPlace(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	w.parallel("items = 2\n", "[parallel]\nlimit = 24\n")
+	w.readyItems(3)
+	w.begin("sto_1", "host 1")
+	a := engine.Action{Item: "sto_3", Kind: engine.KindCommand, Step: "first"}
+	for _, home := range []struct {
+		takes  int
+		number int
+		want   string
+	}{{1, 3, "host 3"}, {0, 2, ""}} {
+		w.threeMachines(1, offer{Items: 1, Drains: []string{"sto_2"}}, offer{Items: home.takes})
+		if p := w.pace(); p.Number != home.number {
+			t.Errorf("when home takes %d it is %+v", home.takes, p)
+		}
+		if who, why, _ := w.assign(t.Context(), a); who != home.want {
+			t.Errorf("when home takes %d it goes to %q and not to %q: %s", home.takes, who, home.want, why)
+		}
+	}
+}
+
 func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 	proc(t)
 	stage := t.TempDir()

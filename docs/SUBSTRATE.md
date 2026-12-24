@@ -295,7 +295,9 @@ limit = 6
 With this table satelle works out how many items the factory works on at once. The number is the smallest of three:
 
 - The hard limit, `parallel.limit`. It is never exceeded, also when a machine joins, comes back or becomes prime.
-- The load: the numbers of all machines that serve, together. Each comes from the load of that whole machine, as above.
+- The load: what is at work, and the free places of all machines that serve. The number of each machine comes from the
+  load of that whole machine, as above. One that works on more than its number has no free place and takes none from
+  another. No machine gets a new item while it has its number or more.
   With neither `machine.load` nor `machine.pressure`, these limits apply: `cpu = 85`, `memory = 10`, `down = "1m"`,
   `up = "3m"`. Of these, a measure that cannot be read does not count.
 - The history. For each story that ended within `parallel.history`, the ledger tells how long it was at work and how many

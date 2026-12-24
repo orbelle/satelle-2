@@ -906,11 +906,14 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		return "", err.Error(), nil
 	}
 	var whys []string
-	most, busy, labelled := 0, f.busy(c), false
+	most, busy, has, labelled := 0, f.busy(c), f.has(c), false
 	mayYet, lacks := false, false
 	hosts := f.role.known()
 	for _, h := range hosts {
-		held := busy[h.Worker()]
+		held := has[h.Worker()]
+		if _, ok := busy[h.Worker()][a.Item]; !ok {
+			delete(held, a.Item)
+		}
 		kept, over := f.keptBack(h)
 		if over {
 			continue
