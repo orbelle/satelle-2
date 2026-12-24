@@ -17,6 +17,7 @@ import (
 const (
 	atMachines    = "machines"
 	atAgents      = "agents"
+	atStatus      = "status"
 	atStories     = "stories"
 	atEpics       = "epics"
 	atPerformance = "performance"
@@ -373,6 +374,10 @@ func plants(k *kept, r *http.Request) (string, any, bool) {
 
 func crew(k *kept, _ *http.Request) (string, any, bool) {
 	return "Agents", plant{at: k.to(atAgents)}, true
+}
+
+func health(k *kept, _ *http.Request) (string, any, bool) {
+	return "Status", plant{at: k.to(atStatus)}, true
 }
 
 type place struct {

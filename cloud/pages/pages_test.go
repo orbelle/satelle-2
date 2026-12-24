@@ -656,7 +656,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 
 func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 	w := filled(t)
-	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/performance", "/stories", "/stories/sto_1"} {
+	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/status", "/performance", "/stories", "/stories/sto_1"} {
 		hidden, missing := w.get("/f/fac_2"+path), w.get("/f/fac_9"+path)
 		if path == "" {
 			if hidden.Code != missing.Code || strings.ReplaceAll(hidden.Body.String(), "fac_2", "fac_9") != missing.Body.String() {

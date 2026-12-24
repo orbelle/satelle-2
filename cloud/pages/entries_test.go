@@ -85,8 +85,8 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .turn, .says .quiet')];
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
 				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap').map(e => e.className),
-				Tall: cells.filter(cell => at(cell).height > (lines.length === 1 ? 46 : 30)).map(cell => cell.className),
-				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
+				Tall: cells.filter(cell => at(cell).height > (lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
+				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
 				Cut: says.filter(e => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
 		}
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
@@ -108,8 +108,9 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			listed:            {entry, "mark stage updated|says"},
 			home + "machines": {"says version role places updated", "says updated|version role places"},
 			home + "agents":   {"says state on  ", "says state|on  "},
+			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {
-			if w.source.hosts = calm; path == home {
+			if w.source.hosts = calm; path == home || path == home+"status" {
 				w.source.hosts = []cloud.Host{troubled}
 			}
 			w.chosen(c, base, path, "light", width)
@@ -137,6 +138,11 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				if strings.HasPrefix(r.ID, "issue-") {
 					if seen, lines = append(seen, r.ID), trouble; width < 820 {
 						lines = "mark stage who updated|says"
+					}
+				}
+				if path == home+"status" && strings.HasPrefix(r.ID, "agent-") {
+					if lines = "says state until on  "; width < 820 {
+						lines = "says state|until on  "
 					}
 				}
 				if got := strings.Join(r.Lines, "|"); got != lines {

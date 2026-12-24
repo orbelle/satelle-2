@@ -246,10 +246,14 @@ func (m machine) takes() string {
 }
 
 func (p page) Machines() table {
+	return p.plants(machines(p.Hosts, p.Status.Runs, p.state), func(m machine) string { return m.Called })
+}
+
+func (p page) plants(all []machine, name func(machine) string) table {
 	t := p.table("machines", "No machine has been seen yet.", "Machine", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
-	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
-		r := p.row(h.key(), h.Called)
+	for _, h := range all {
+		r := p.row(h.key(), name(h))
 		r.Cells[0].Says = h.takes()
 		version, role := none, badge("", "worker")
 		if runs := h.Host.Runs(); runs != nil {
@@ -263,7 +267,7 @@ func (p page) Machines() table {
 		last.Seen = h.ID
 		r.Cells = append(r.Cells, cell{Class: "version", Text: version}, role, h.places(), last)
 		if r.Open {
-			r.Fields = p.machine(h)
+			r.Fields = p.machine(h, name(h))
 			if h.ID != 0 {
 				r.Leads = point{Href: p.search(ofMachine, h.Called), Text: "Its stories"}
 			}
@@ -281,12 +285,14 @@ func (p page) remote(r *engine.RemoteRun) []field {
 		{Label: "Runs for", Text: r.Ran(p.now)}, {Label: "Why", Text: r.Reason}}
 }
 
-func (p page) machine(h machine) []field {
+func (p page) machine(h machine, name string) []field {
 	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
 	if h.ID == 0 {
 		return append(fields, p.remote(h.Remote)...)
 	}
-	if h.Short != h.Called {
+	if name != h.Called {
+		fields = append(fields, field{Label: "Name", Text: h.Called})
+	} else if h.Short != h.Called {
 		fields = append(fields, field{Label: "Short name", Text: h.Short})
 	}
 	runs := h.Program
@@ -338,10 +344,12 @@ func (m machine) less() (all []point) {
 	return all
 }
 
-func (p page) Agents() table {
+func (p page) Agents() table { return p.crew(agents(p.Hosts, p.now)) }
+
+func (p page) crew(all []agent) table {
 	t := p.table("agents", "No agent is known yet.", "Agent", "State", "Machines", "Program", "Model")
 	t.Class = "crew"
-	for _, a := range agents(p.Hosts, p.now) {
+	for _, a := range all {
 		r := p.row("agent-"+a.Name, a.Name)
 		if r.Open {
 			r.Fields = []field{{Label: "Effort", Text: cmp.Or(a.Effort, none)}, {Label: "Fallback", Text: cmp.Or(a.Fallback, none)}}

@@ -50,7 +50,7 @@
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}</div></td></tr>
@@ -62,7 +62,7 @@
 {{template "rows" .}}</div>{{template "cut" .}}{{end}}
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
-<h1>Active</h1>{{$page := .}}
+<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a></div>{{$page := .}}
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span>{{template "back" .}}</div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>
@@ -117,6 +117,14 @@
 {{define "agents"}}{{template "open" .}}{{template "find" .}}
 <h1>Agents <span class="count">{{.Crew}}</span></h1>
 {{template "list" .Agents}}
+{{template "close" .}}{{end}}
+
+{{define "status"}}{{template "open" .}}{{template "find" .}}
+<h1>Status</h1>
+<section class="group"><h2>Machines <span class="count">{{.Seen}}</span></h2>
+{{template "list" .MachineStatus}}</section>
+<section class="group"><h2>Agents <span class="count">{{.Crew}}</span></h2>
+{{template "list" .AgentStatus}}</section>
 {{template "close" .}}{{end}}
 
 {{define "epics"}}{{template "open" .}}{{template "find" .}}

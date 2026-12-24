@@ -33,7 +33,7 @@ func (p page) Issues() table {
 	t := p.table("issues", "")
 	t.Class, t.Heads = "issues", issueHeads
 	all := machines(p.Hosts, nil, p.state)
-	works := slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return !m.Serves || m.Gone || m.Cannot() != "" })
+	works := able(all)
 	var found []issue
 	for _, m := range all {
 		found = append(found, p.ofMachine(m, works)...)
@@ -79,6 +79,10 @@ func (p page) Issues() table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func able(all []machine) []machine {
+	return slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return !m.Serves || m.Gone || m.Cannot() != "" })
 }
 
 func (p page) ofStep(it engine.Item, why string) issue {

@@ -107,10 +107,10 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 		}
 		if all || less {
 			number, most, limit, ok := h.Takes()
-			said = append(said, number, most, limit, ok)
+			said = append(said, number, most, limit, ok, h.Stopped())
 		}
 		if less {
-			said = append(said, h.Stopped(), h.Room())
+			said = append(said, h.Room())
 		}
 		if all {
 			said = append(said, h.TakesLess())

@@ -126,7 +126,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *')) {
+	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -547,7 +547,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
 		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
-			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
+			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Active"}
 			if path == home {
@@ -617,10 +617,101 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 				}
 			}
 		}
-		open(home + "machines")
-		c.Click(".views a")
-		c.Wait("location.pathname === '" + home + "' && document.querySelector('h1').innerText === 'Active'")
+		for _, path := range []string{home + "machines", home + "status"} {
+			open(path)
+			c.Click(".views a")
+			c.Wait("location.pathname === '" + home + "' && document.querySelector('h1').innerText === 'Active'")
+		}
 	}
+}
+
+func TestActiveLeadsToStatusOnANarrowScreenOnly(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for _, width := range []int{360, 819, 820, 1440} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, home, scheme, width)
+			at := fmt.Sprintf("at %d pixels, %s", width, scheme)
+			var found struct {
+				Shown         int
+				Beside, Thumb bool
+				Menu          []string
+			}
+			c.Run(`(() => {
+				const box = e => e.getBoundingClientRect(), all = [...document.querySelectorAll('main a')].filter(e => e.innerText.trim() === 'Status' && e.checkVisibility());
+				const title = box(document.querySelector('h1')), link = all[0] && box(all[0]);
+				return {Shown: all.length, Beside: !!link && link.left >= title.left + 60 && link.left - title.left < 200 && Math.abs(link.top + link.bottom - title.top - title.bottom) < 8,
+					Thumb: !!link && link.width >= 44 && link.height >= 44 && link.right <= innerWidth && document.elementFromPoint(link.left + 3, link.top + 3) === all[0] && document.elementFromPoint(link.right - 3, link.bottom - 3) === all[0],
+					Menu: [...document.querySelectorAll('.views a')].filter(e => e.checkVisibility()).map(e => e.firstChild.data.trim())};
+			})()`, &found)
+			narrow := width < 820
+			if narrow && (found.Shown != 1 || !found.Beside || !found.Thumb) || !narrow && (found.Shown != 0 || !slices.Contains(found.Menu, "Machines") || !slices.Contains(found.Menu, "Agents")) {
+				t.Errorf("%s: the way to Status is %+v", at, found)
+			}
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s: these are below 4.5:1: %q", at, bad)
+			}
+			c.Run("window.passed = new Set()", nil)
+			reached := false
+			for !reached {
+				c.Press("Tab")
+				var on struct{ End, Status, Seen bool }
+				c.Run(`(() => {
+					const e = document.activeElement, s = getComputedStyle(e), end = e === document.body || passed.has(e);
+					passed.add(e);
+					return {End: end, Status: e.innerText.trim() === 'Status', Seen: s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2};
+				})()`, &on)
+				if on.End {
+					break
+				}
+				if reached = on.Status; reached && !on.Seen {
+					t.Errorf("%s: Status has the keyboard and does not show it", at)
+				}
+			}
+			if reached != narrow {
+				t.Errorf("%s: the keyboard reaches Status: %t", at, reached)
+			}
+			if reached {
+				c.Press("Enter")
+				c.Wait("location.pathname === '" + home + "status' && document.querySelector('h1').innerText === 'Status'")
+			}
+		}
+	}
+}
+
+func TestStatusIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + home)
+	c.Wait("document.querySelector('.to-status')")
+	press := func(selector, then string) {
+		t.Helper()
+		reached := false
+		for i := 0; i < 60 && !reached; i++ {
+			c.Press("Tab")
+			c.Run(fmt.Sprintf("document.activeElement.matches(%q) && getComputedStyle(document.activeElement).outlineStyle === 'solid'", selector), &reached)
+		}
+		if !reached {
+			t.Fatalf("the keyboard does not reach %s, or does not show it", selector)
+		}
+		c.Press("Enter")
+		c.Wait(then)
+		fits := false
+		if c.Run("document.documentElement.scrollWidth <= innerWidth", &fits); !fits {
+			t.Errorf("after %s the page is wider than the screen", selector)
+		}
+	}
+	press(".to-status", "location.pathname === '"+home+"status' && document.querySelector('#agent-scribe')")
+	press("#machine-4 .turn", "document.querySelector('#machine-4 + tr.detail')?.innerText.includes('Works on')")
+	press("#agent-scribe .turn", "document.querySelector('#agent-scribe + tr.detail')?.innerText.includes('Fallback') && !document.querySelector('#machine-4 + tr.detail')")
+	press(".views a", "location.pathname === '"+home+"' && document.querySelector('h1').innerText === 'Active'")
 }
 
 func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
