@@ -183,7 +183,7 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 		w.work("tsk_1")
 		w.start("tsk_1")
 		w.start("sto_4")
-		w.shows("/f/fac_1/stories/sto_4", "Step printed")
+		w.shows("/f/fac_1/stories/sto_4", "step :printed")
 		says("a story that was printed, and its task", "1 done in 24 hours, 2 machines")
 		w.source.beat(cloud.Host{ID: 4, Serves: true})
 		says("one machine", "1 done in 24 hours, 1 machine")

@@ -244,12 +244,3 @@ func (p page) within(e epic) table {
 	t.part.query, t.part.at = url.Values{"open": {e.key()}}, "#"+url.PathEscape(e.key())
 	return p.entries(t, e.prefix(), shown)
 }
-
-func (p page) TagAt(tag string) string {
-	value := p.kept.valueOf(tag)
-	if i := slices.IndexFunc(p.kept.epics, func(e epic) bool { return e.value == value }); value != "" && i >= 0 {
-		key := p.kept.epics[i].key()
-		return p.Base + atEpics + "?" + url.Values{"open": {key}}.Encode() + "#" + url.PathEscape(key)
-	}
-	return p.search(ofTag, tag)
-}

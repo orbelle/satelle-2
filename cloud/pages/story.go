@@ -38,12 +38,14 @@ func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
 	return list[(page-1)*size : min(page*size, len(list))], p
 }
 
+func (t told) Stands(i int) bool { return i == len(t.Way)-1 }
+
 func (t told) about() []string { return append(t.answer, t.Item.ID) }
 
 type told struct {
 	Item   *engine.Item
 	Mark   string
-	Steps  []string
+	Way    []visit
 	Last   string
 	Now    []line
 	Person []line
@@ -78,7 +80,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r), answer: k.answer(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, typed: typed(r), answer: k.answer(it)}
 	for _, id := range it.From {
 		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
@@ -126,14 +128,6 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		t.Ledger = append(t.Ledger, k.entryOf(e, e.Sequence == open))
 	}
 	return cmp.Or(it.Title, it.ID), t, true
-}
-
-func steps(flow engine.Workflow, at string) []string {
-	out := flow.Chain()
-	if !slices.Contains(out, at) {
-		out = append(out, at)
-	}
-	return out
 }
 
 func (k *kept) entryOf(e ledger.Event, open bool) entry {

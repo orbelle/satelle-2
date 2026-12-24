@@ -136,7 +136,6 @@ type label struct {
 }
 
 type labels struct {
-	Name  string
 	all   []label
 	first int
 }
@@ -226,7 +225,7 @@ func (k *kept) sort(due []engine.Action) {
 			carried[tag] += story
 		}
 	}
-	k.groups = []labels{k.labels("Categories", ofCategory, categories, func(string) bool { return false }), k.labels("Tags", ofTag, tags, func(tag string) bool { return carried[tag] < 2 })}
+	k.menu = k.labels(categories, tags, func(tag string) bool { return carried[tag] < 2 })
 	k.epics = k.counted()
 }
 
@@ -318,16 +317,28 @@ func (k *kept) opens(r *http.Request) []string {
 	return append(k.answer(e.it), e.it.ID)
 }
 
-func (k *kept) labels(name string, by facet, counts map[string]int, rare func(string) bool) labels {
-	delete(counts, "")
-	l := labels{Name: name}
-	for value, n := range counts {
-		l.all = append(l.all, label{value, k.search(by, value), n})
+func (k *kept) labels(categories, tags map[string]int, rare func(tag string) bool) (l labels) {
+	var seldom []label
+	of := func(f facet, value string, n int) label { return label{f.chip(value).label(), k.search(f, value), n} }
+	for value, n := range categories {
+		if value != "" {
+			l.all = append(l.all, of(ofCategory, value, n))
+		}
 	}
-	slices.SortFunc(l.all, func(a, b label) int { return cmp.Or(b.Count-a.Count, strings.Compare(a.Name, b.Name)) })
-	often := slices.DeleteFunc(slices.Clone(l.all), func(a label) bool { return rare(a.Name) })
-	l.all = append(often, slices.DeleteFunc(l.all, func(a label) bool { return !rare(a.Name) })...)
-	l.first = min(shown, len(often))
+	for value, n := range tags {
+		switch {
+		case value == "":
+		case rare(value):
+			seldom = append(seldom, of(ofTag, value, n))
+		default:
+			l.all = append(l.all, of(ofTag, value, n))
+		}
+	}
+	for _, some := range [][]label{l.all, seldom} {
+		slices.SortFunc(some, func(a, b label) int { return cmp.Or(b.Count-a.Count, strings.Compare(a.Name, b.Name)) })
+	}
+	l.first = min(shown, len(l.all))
+	l.all = append(l.all, seldom...)
 	return l
 }
 
@@ -485,7 +496,7 @@ func (p page) Views() [][]place {
 	return [][]place{work, rest}
 }
 
-func (p page) Labels() []labels { return p.groups }
+func (p page) Labels() labels { return p.menu }
 
 func (p page) Seen() int { return p.machines }
 
@@ -545,7 +556,7 @@ func (p page) leads(e placed) string {
 }
 
 func (p page) called(f facet, value, text string) chip {
-	c := p.label(f, value)
+	c := p.label(&engine.Item{}, f, value)
 	c.Look, c.Key, c.Text, c.Whole = "name", "", text, value
 	return c
 }
@@ -554,7 +565,7 @@ func (p page) category(it *engine.Item) []chip {
 	if it.Category == "" {
 		return nil
 	}
-	c := p.label(ofCategory, it.Category)
+	c := p.label(it, ofCategory, it.Category)
 	c.Key = ""
 	return []chip{c}
 }
@@ -609,7 +620,7 @@ func (p page) asks(e placed) []cell {
 		title.Waits = "waits for the orchestrator"
 	}
 	kind := badge("", call.Kind)
-	kind.Class, kind.Only = "stage", call.Mark != ""
+	kind.Class, kind.Label, kind.Only = "stage", "action", call.Mark != ""
 	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.asker(e.it)}, title, {Class: "category"}, e.age()}
 }
 
@@ -624,12 +635,9 @@ func (p page) closed(e placed) []cell {
 		title.Says = says
 	}
 	if it := e.it; it != nil {
-		c := p.label(ofStep, it.Step)
-		if c.Form == "" {
-			c = chip{Text: it.Step}
-		}
+		c := p.label(it, ofStep, it.Step)
 		c.Class = p.stands(it)
-		id.Text, step.Badge, category.Chips = it.ID, &c, p.category(it)
+		id.Text, step.Badge, step.Label, category.Chips = it.ID, &c, ofStep.name(), p.category(it)
 		title.Turn, _ = shorten(cmp.Or(it.Title, it.ID), longest)
 	}
 	return []cell{e.dot(), id, step, {Class: "who", Names: p.workers(e)}, title, category, e.age()}
@@ -671,22 +679,18 @@ func (p page) unfold(r *row, e placed, t table) {
 	}
 	it := e.it
 	if it != nil {
-		r.Steps = p.kept.progress(it)
+		r.Stand = p.Stand(it)
+		if checks := p.kept.checks(it); checks != "" {
+			add(field{Label: "Checks", Text: checks})
+		}
 		_, waits := p.replying(e)
 		if next := p.next(it); next.Text != "" && !waits {
 			add(next)
 		}
-		add(field{Label: "Repository", Text: cmp.Or(it.Repository, none)})
 		if e.holds != 0 {
 			add(field{Label: "Holds back", Text: fmt.Sprint(e.holds)})
 		}
-		var tags []chip
-		for _, tag := range p.kept.tags(it) {
-			tags = append(tags, p.label(ofTag, tag))
-		}
-		if len(tags) != 0 {
-			add(field{Label: "Tags", Chips: tags})
-		}
+		add(field{Label: "Tags", Chips: p.Labelled(it, p.kept.tags(it))})
 	}
 	if carries := e.carries(); len(carries) != 0 {
 		add(p.carried(carries, r, t))
@@ -720,9 +724,6 @@ func (p page) unfold(r *row, e placed, t table) {
 	if who := p.workers(e); len(who) != 0 {
 		add(field{Label: "Who", Class: "narrow", Names: who})
 	}
-	if category := p.category(it); category != nil {
-		add(field{Label: "Category", Class: "narrow", Chips: category})
-	}
 	r.Leads, r.Sent = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID)
 	if !e.acts() {
 		return
@@ -748,7 +749,7 @@ func (p page) next(it *engine.Item) field {
 			f.List = append(f.List, point{Text: id, Note: "is not in the ledger"})
 			continue
 		}
-		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Note: other.Step})
+		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.linked(other, ofStep, other.Step)}})
 	}
 	return f
 }

@@ -518,7 +518,7 @@ func (k *kept) rowOf(it *engine.Item) RowAnswer {
 	a := RowAnswer{Story: it.ID, Ended: it.Ended, Moved: it.Entered.UTC(), Carries: len(it.Carries), TagsTotal: len(it.Tags)}
 	a.Title = a.More.cut(it.Title, sizeTitle, "title")
 	for i, into := range []*string{&a.Step, &a.Category, &a.Workflow, &a.Assignee, &a.Repository} {
-		*into = a.More.cut(strings.Join(facets[i].of(it, k.hosts), "\n"), sizeName, facets[i].name())
+		*into = a.More.cut(strings.Join(facets[i].of(k, it), "\n"), sizeName, facets[i].name())
 	}
 	for _, tag := range it.Tags[:min(tagsShown, len(it.Tags))] {
 		a.Tags = append(a.Tags, a.More.part(tag, sizeName, "tags"))
@@ -896,7 +896,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	}
 	for _, f := range facets {
 		if of == f.name() {
-			return page, strings.Join(f.of(it, k.hosts), "\n"), nil
+			return page, strings.Join(f.of(k, it), "\n"), nil
 		}
 	}
 	switch kind + " " {

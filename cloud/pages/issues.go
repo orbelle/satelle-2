@@ -64,12 +64,12 @@ func (p page) Issues() table {
 		r := p.row(i.key, i.follows)
 		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}
-		stage.Class = "stage"
+		stage.Class, stage.Label = "stage", "issue"
 		for _, id := range i.on {
 			who.Names = append(who.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, id), shorts[id])})
 		}
-		if len(i.on) == 0 {
-			who.Text = none
+		if who.Label = ofMachine.name(); len(i.on) == 0 {
+			who.Text, who.Label = none, ""
 		}
 		i.when.Class = "updated"
 		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when}

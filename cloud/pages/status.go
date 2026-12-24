@@ -25,7 +25,7 @@ func (p page) MachineStatus() table {
 	for i, m := range all {
 		name, stands := &t.Rows[i].Cells[0], p.stood(m, works)
 		if name.Tone, name.Text = stands.Class, stands.Text; name.Tone != toneGood {
-			name.Badge = &stands
+			name.Badge, name.Label = &stands, "state"
 		}
 	}
 	return t

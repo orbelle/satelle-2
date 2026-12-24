@@ -36,5 +36,5 @@ func TestAC3TheStoryPageShowsWhyAndWhatMadeItStale(t *testing.T) {
 		t.Error("the story that made it stale is no link")
 	}
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))
-	w.shows("/f/fac_1/stories/sto_1", "Step binned Last move the elegy says it", "moved to binned the elegy says it")
+	w.shows("/f/fac_1/stories/sto_1", "step :binned", "Last move the elegy says it", "moved to binned the elegy says it")
 }

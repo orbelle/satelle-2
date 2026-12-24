@@ -46,8 +46,7 @@ func (w *world) row(query, id string) string {
 
 var (
 	rowID   = regexp.MustCompile(`<tr class="row" id="s-([^"]+)">`)
-	stepBox = regexp.MustCompile(`(?s)<li class="([^"]*)"[^>]*>(.*?)</li>`)
-	chipped = regexp.MustCompile(`(?s)<(?:button|span) class="chip[^>]*>(.*?)</(?:button|span)>`)
+	chipped = regexp.MustCompile(`(?s)<(?:button|span|a) class="chip[^>]*>(.*?)</(?:button|span|a)>`)
 	remark  = regexp.MustCompile(`(?s)<span class="quiet">(.*?)</span>`)
 )
 
@@ -74,11 +73,6 @@ func says(row string) string {
 	return ""
 }
 
-func boxes(row string) []string {
-	reached := slices.DeleteFunc(stepBox.FindAllStringSubmatch(row, -1), func(m []string) bool { return m[1] == "ahead" && !strings.Contains(m[2], "<b") })
-	return texts(reached)
-}
-
 func (w *world) unfolded(query, id string) string {
 	w.t.Helper()
 	_, detail, ok := strings.Cut(rowsOf(w.page(opens(listed+query, id)))["s-"+id], `<tr class="detail">`)
@@ -88,11 +82,9 @@ func (w *world) unfolded(query, id string) string {
 	return detail
 }
 
-func (w *world) boxed(when, id string, want ...string) {
+func (w *world) checked(when, id, want string) {
 	w.t.Helper()
-	if got := boxes(w.unfolded("?ended=1", id)); !slices.Equal(got, want) {
-		w.t.Errorf("AC2: %s the progress is %q, and not %q", when, got, want)
-	}
+	w.showsField(when, w.unfolded("?ended=1", id), "Checks", want)
 }
 
 func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
@@ -125,7 +117,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	if text := words(row); !strings.Contains(text, "scribe @ desk") || says(row) != "step inking" {
 		t.Errorf("AC1: the row does not name the agent, the machine and the step: %s", text)
 	}
-	if got, want := texts(chipped.FindAllStringSubmatch(w.unfolded("", "sto_1"), -1)), []string{"priority:high", "tag:long", "verse"}; !slices.Equal(got, want) {
+	if got, want := texts(chipped.FindAllStringSubmatch(w.unfolded("", "sto_1"), -1)), []string{"step:inking", "next:shelf", "category:verse", "repository:attic", "workflow:essay", "priority:high", "tag:long"}; !slices.Equal(got, want) {
 		t.Errorf("AC1: the chips of the opened row are %q, and not %q", got, want)
 	}
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
@@ -176,32 +168,40 @@ func (w *world) startAll(id string, n int) map[string]engine.Action {
 	return out
 }
 
-func TestTheProgressShowsEachStepReachedAC2(t *testing.T) {
+func TestTheChecksSayHowManyPassedAndForWhomOneWaits(t *testing.T) {
 	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.Gates["ruler"] = engine.Gate{Ask: "ask-the-ruler", Answer: "hear-the-ruler"}
+		shelf := set.Workflows["essay"].Steps["shelf"]
+		shelf.Gates = [][]string{{"ruler"}}
+		set.Workflows["essay"].Steps["shelf"] = shelf
+	})
 	w.create("sto_1", engine.Created{Title: "Ode"})
-	w.boxed("at first", "sto_1", "idea")
-	w.finish(w.start("sto_1"), engine.Failed, "too short", machine)
+	w.checked("with a command", "sto_1", "0 of 1 passed, worthy waits for the command weigh")
+	worthy := w.start("sto_1")
+	w.checked("with a command under way", "sto_1", "0 of 1 passed, worthy waits for the command weigh")
+	w.finish(worthy, engine.Passed, "", machine)
 	w.start("sto_1")
-	w.boxed("once sent back", "sto_1", "idea ↩ sent back 1")
-	w.toInking("sto_1")
-	for i := range 2 {
-		w.work("sto_1")
-		w.finish(w.start("sto_1"), engine.Failed, "it does not scan", machine)
-		w.start("sto_1")
-		w.boxed("set aside", "sto_1", "idea ✓ passed 1 ↩ sent back 1", fmt.Sprintf("inking ✗ failed critic ↩ sent back %d ‖ set aside %d", i+1, i+1), "limbo")
-		w.must(w.book.Move("sto_1", "inking", "", "again", patron))
-	}
-	w.work("sto_1")
+	work := w.start("sto_1")
+	w.checked("while the work of the step runs", "sto_1", "0 of 2 passed")
+	w.finish(work, engine.Passed, "", machine)
+	w.checked("with an agent", "sto_1", "0 of 2 passed, critic waits for grumbler")
 	critic := w.start("sto_1")
-	w.boxed("with a gate under way", "sto_1", "idea ✓ passed 1 ↩ sent back 1", "inking ▶ running critic ↩ sent back 2 ‖ set aside 2", "limbo")
+	w.checked("with an agent under way", "sto_1", "0 of 2 passed, critic waits for grumbler")
 	w.finish(critic, engine.Passed, "", machine)
-	w.finish(w.start("sto_1"), engine.Passed, "", patron)
+	w.checked("before a person is asked", "sto_1", "1 of 2 passed, patron waits for patron")
+	asked := w.start("sto_1")
+	w.checked("with a person", "sto_1", "1 of 2 passed, patron waits for patron")
+	w.finish(asked, engine.Passed, "", patron)
 	w.start("sto_1")
+	w.checked("with an answer from outside", "sto_1", "0 of 1 passed, ruler waits for an answer from outside")
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
-	w.boxed("at its end", "sto_1", "idea ✓ passed 1 ↩ sent back 1", "inking ✓ passed 2 ↩ sent back 2 ‖ set aside 2", "shelf", "limbo", "binned")
-	if row := w.row("?ended=1", "sto_1"); strings.Contains(row, "aria-current") {
-		t.Errorf("AC2: a story that ended has a present step: %s", row)
-	}
+	w.checked("at its end", "sto_1", "")
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.toInking("sto_2")
+	w.finish(w.start("sto_2"), engine.Failed, "the ink ran dry", machine)
+	w.start("sto_2")
+	w.checked("at a step with no gates", "sto_2", "")
 }
 
 func TestAFailedGateShowsWhileAnotherRunsAC2(t *testing.T) {
@@ -213,10 +213,10 @@ func TestAFailedGateShowsWhileAnotherRunsAC2(t *testing.T) {
 	gates := w.startAll("sto_1", 3)
 	w.finish(gates["critic"], engine.Passed, "", machine)
 	w.finish(gates["metre"], engine.Failed, "a foot too many", machine)
-	w.boxed("before the move", "sto_1", "idea ✓ passed 1", "inking ✓ passed 1 ✗ failed metre ▶ running rhyme")
+	w.checked("before the move", "sto_1", "1 of 4 passed, metre failed, rhyme waits for the command match")
 	w.finish(gates["rhyme"], engine.Passed, "", machine)
 	w.start("sto_1")
-	w.boxed("after the move", "sto_1", "idea ✓ passed 1", "inking ✓ passed 2 ✗ failed metre ↩ sent back 1 ‖ set aside 1", "limbo")
+	w.checked("after the move", "sto_1", "")
 }
 
 func TestAPassedGateLeavesTheProgressWhenItsResultDoesAC2(t *testing.T) {
@@ -233,16 +233,16 @@ func TestAPassedGateLeavesTheProgressWhenItsResultDoesAC2(t *testing.T) {
 		}
 	}
 	pass("critic", "rhyme")
-	w.boxed("with two that passed", "sto_1", "idea ✓ passed 1", "inking ✓ passed 2")
+	w.checked("with two that passed and one that is skipped", "sto_1", "2 of 3 passed, patron waits for patron")
 	w.must(w.book.Reword("sto_1", engine.Created{Title: "Ode to sun"}, patron))
-	w.boxed("once reworded", "sto_1", "idea ✓ passed 1", "inking")
+	w.checked("once reworded", "sto_1", "0 of 3 passed, critic waits for grumbler, rhyme waits for the command match")
 	pass("critic", "rhyme")
-	w.boxed("judged again", "sto_1", "idea ✓ passed 1", "inking ✓ passed 2")
+	w.checked("judged again", "sto_1", "2 of 3 passed, patron waits for patron")
 	w.must(w.book.Describe("sto_1", "", []string{"strict"}, patron))
 	w.finish(w.start("sto_1"), engine.Passed, "", machine)
-	w.boxed("with a third gate that is met", "sto_1", "idea ✓ passed 1", "inking ✓ passed 3")
+	w.checked("with a third gate that is met", "sto_1", "3 of 4 passed, patron waits for patron")
 	w.must(w.book.Describe("sto_1", "", nil, patron))
-	w.boxed("once described", "sto_1", "idea ✓ passed 1", "inking ✓ passed 2")
+	w.checked("once described", "sto_1", "2 of 3 passed")
 }
 
 func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
@@ -259,7 +259,7 @@ func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
 		"sto_4": "carried by tsk_1",
 		"sto_7": "waits for sto_5, which is at idea",
 	} {
-		if moves := strings.Contains(w.unfolded("", id), `class="here busy"`); moves != (id == "sto_2") {
+		if moves := strings.Contains(w.unfolded("", id), `class="chip busy" name="step" value="inking"`); moves != (id == "sto_2") {
 			t.Errorf("AC2: %s moves: %t", id, moves)
 		}
 		if got := says(w.rowOf(body, id)); got != want {
@@ -285,14 +285,14 @@ func hrefOf(t *testing.T, body, text string) string {
 
 func TestFiltersCombineAndAreTakenAwayAC3(t *testing.T) {
 	w := filled(t)
-	const all = "?q=status%3Aink+rain&step=inking&category=verse&tag=long&tag=mood%3Awet"
+	const all = "?q=step%3Aink+rain&step=inking&category=verse&tag=long&tag=mood%3Awet"
 	body := w.page(listed + all)
 	if got := ids(body); !slices.Equal(got, []string{"sto_1"}) || !strings.Contains(words(body), "1 / 6") {
 		t.Fatalf("AC3: together the filters find %v", got)
 	}
 	asked, err := url.ParseQuery(all[1:])
 	w.must(err)
-	for text, gone := range map[string][2]string{"words:": {"q", ""}, "status:inking": {"step", "inking"}, "category:verse": {"category", "verse"}, "tag:long": {"tag", "long"}, "mood:wet": {"tag", "mood:wet"}} {
+	for text, gone := range map[string][2]string{"words:": {"q", ""}, "step:inking": {"step", "inking"}, "category:verse": {"category", "verse"}, "tag:long": {"tag", "long"}, "mood:wet": {"tag", "mood:wet"}} {
 		left, err := url.ParseQuery(hrefOf(t, body, text)[1:])
 		w.must(err)
 		want := url.Values{}
@@ -313,8 +313,8 @@ func TestFiltersCombineAndAreTakenAwayAC3(t *testing.T) {
 	if body := w.page(listed); strings.Contains(body, "clear all") || !strings.Contains(body, `class="chip standard"`) {
 		t.Error("AC3: with nothing chosen the page does not show just the filter that is there by default")
 	}
-	if got := ids(w.page(listed + "?q=status:limbo")); !slices.Equal(got, []string{"sto_3"}) {
-		t.Errorf("AC3: the words status:limbo find %v", got)
+	if got := ids(w.page(listed + "?q=step:limbo")); !slices.Equal(got, []string{"sto_3"}) {
+		t.Errorf("AC3: the words step:limbo find %v", got)
 	}
 }
 
@@ -609,14 +609,58 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	tags := map[string]string{}
 	for _, page := range pages {
 		tags[page] = w.get(page).Header().Get("ETag")
-		w.hides(page, "Untouched haiku epic", "Tags epic:rain")
+		w.hides(page, "Untouched haiku epic", "workflow :essay epic :rain")
 	}
 	_, err := w.book.Tag([]string{"sto_5"}, []string{"epic:rain"}, nil, engine.Client("ann", "ann"))
 	w.must(err)
 	for _, page := range pages {
 		rec := w.get(page, "If-None-Match", tags[page])
-		if body := rec.Body.String(); rec.Code != http.StatusOK || page != listed+"/sto_5" && !slices.Equal(ids(body), []string{"sto_5"}) || page == listed+"/sto_5" && !strings.Contains(words(body), "Tags epic:rain") {
+		if body := rec.Body.String(); rec.Code != http.StatusOK || page != listed+"/sto_5" && !slices.Equal(ids(body), []string{"sto_5"}) || page == listed+"/sto_5" && !strings.Contains(words(body), "Tags workflow :essay epic :rain") {
 			t.Errorf("after a tag was set on an ended story %s answers %d:\n%s", page, rec.Code, words(body))
+		}
+	}
+}
+
+func TestTheSearchFindsALabelAsItIsWritten(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.Inbox.Status[0].Name = "Not yet heard"
+	})
+	w.create("sto_ode", engine.Created{Title: "Ode", Category: "verse", Repository: "abbey", Tags: []string{"mood:wet", "long"}})
+	w.toInking("sto_ode")
+	w.asks("sto_asks", choosing)
+	finds := func(label string) []string {
+		t.Helper()
+		return entriesOf(w.page(listed + "?" + url.Values{"q": {label}}.Encode()))
+	}
+	found := func(id string, labels ...string) {
+		t.Helper()
+		if len(labels) == 0 {
+			t.Errorf("%s has no label", id)
+		}
+		for _, label := range labels {
+			if got := finds(label); !slices.Contains(got, id) {
+				t.Errorf("the search for %q finds %q, and not %s", label, got, id)
+			}
+		}
+	}
+	shown := texts(chipped.FindAllStringSubmatch(w.unfolded("", "sto_ode"), -1))
+	w.equal("the labels of the opened row", shown, "step:inking", "next:shelf", "category:verse", "repository:abbey", "workflow:essay", "mood:wet", "tag:long")
+	found("sto_ode", shown...)
+	found("sto_ode", "kind:story", "ODE next:shelf  mood:wet", "next:shelf next:shelf")
+	found("ask_4", "status:Not yet heard", "status:not yet heard psalm", "step:heard")
+	found("sto_asks", "action:decide")
+	for _, l := range linksOf(labelsOf(w.page(home), "Tags")) {
+		at := strings.LastIndex(l.text, " ")
+		if got := finds(l.text[:at]); fmt.Sprint(len(got)) != l.text[at+1:] {
+			t.Errorf("the search for %q of the menu finds %q, and its label says %s", l.text[:at], got, l.text[at+1:])
+		}
+	}
+	for _, other := range []string{"shelf", "next:shel", "next:printed", "kind:task", "action:do", "status:growing"} {
+		if got := finds(other); slices.Contains(got, "sto_ode") || slices.Contains(got, "sto_asks") {
+			t.Errorf("the search for %q finds %q", other, got)
 		}
 	}
 }

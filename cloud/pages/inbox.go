@@ -116,7 +116,7 @@ func (p page) Requests(g requests) table {
 		r.Key = "s-" + it.ID
 		title, _ := shorten(cmp.Or(it.Title, it.ID), longest)
 		status := badge(p.stands(it), g.Label)
-		status.Class = "stage"
+		status.Class, status.Label = "stage", "status"
 		e, listed := p.kept.placed[it.ID]
 		if !listed {
 			e = placed{it: it, view: "Ended"}
@@ -144,11 +144,12 @@ func (p page) wished(it *engine.Item, done string) []field {
 	}
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
-		note := l.Step
-		if at := p.state.Items[l.ID].Repository; at != "" {
-			note += ", " + at
+		of := p.state.Items[l.ID]
+		labels := []chip{p.linked(of, ofStep, l.Step)}
+		if of.Repository != "" {
+			labels = append(labels, p.linked(of, ofRepository, of.Repository))
 		}
-		stories.List = append(stories.List, point{Href: p.Story(l.ID), Text: p.Title(l.ID), Note: note})
+		stories.List = append(stories.List, point{Href: p.Story(l.ID), Text: p.Title(l.ID), Chips: labels})
 	}
 	if len(stories.List) != 0 {
 		fields = append(fields, stories)

@@ -32,13 +32,13 @@ type kept struct {
 	log     map[string][]ledger.Event
 	judges  map[string]map[string]judge
 	acts    map[string]ledger.Event
-	trails  map[string][]*box
+	ways    map[string][]visit
 	status  status
 	known   offers
 	now     map[string][]line
 	views   []folder
 	placed  map[string]placed
-	groups  []labels
+	menu    labels
 	open    int
 	epics   []epic
 	hosts   []cloud.Host
@@ -76,16 +76,14 @@ type said struct {
 	Full                                                                                      bool
 }
 
-type box struct {
+type visit struct {
 	Step    string
-	Back    int
-	Aside   int
+	At      time.Time
 	Skipped bool
-	gates   []engine.Standing
 }
 
 func newKept(id, name string) *kept {
-	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, trails: map[string][]*box{}}
+	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -263,9 +261,6 @@ func (k *kept) take(e ledger.Event) error {
 	var was engine.Item
 	if it := k.state.Items[e.Subject]; it != nil {
 		was = *it
-		if slices.Contains([]string{engine.OpMoved, engine.OpAdopted, engine.OpEnded}, e.Operation) {
-			k.box(it.ID, it.Step).gates = k.book.Standing(it.ID)
-		}
 	}
 	if err := k.book.Follow(); err != nil {
 		return err
@@ -274,47 +269,20 @@ func (k *kept) take(e ledger.Event) error {
 	k.dates(e)
 	if it := k.state.Items[e.Subject]; it != nil {
 		k.ran(was, it)
-		k.trace(e, was, it)
+		k.visits(e, was, it)
 	}
 	return nil
 }
 
-func (k *kept) box(id, step string) *box {
-	i := slices.IndexFunc(k.trails[id], func(b *box) bool { return b.Step == step })
-	if i < 0 {
-		i = len(k.trails[id])
-		k.trails[id] = append(k.trails[id], &box{Step: step})
-	}
-	return k.trails[id][i]
-}
-
-func (k *kept) trace(e ledger.Event, was engine.Item, it *engine.Item) {
-	switch e.Operation {
-	case engine.OpCreated, engine.OpTried:
-	case engine.OpReworded:
-		if read(e).Workflow == "" {
-			return
-		}
-		delete(k.trails, it.ID)
-	case engine.OpStayed:
-		if read(e).Cause == engine.CauseFail && !was.Counted {
-			k.box(it.ID, it.Step).Back++
-		}
-		return
-	case engine.OpMoved:
-		left, cause := k.box(it.ID, was.Step), read(e).Cause
-		if cause == engine.CauseFail || cause == engine.CauseHold {
-			left.Back++
-		}
-		left.Skipped = cause == engine.CauseSkip
-		if k.workflow(it).Steps[it.Step].Park && !k.workflow(&was).Steps[was.Step].Park {
-			left.Aside++
-		}
-	case engine.OpAdopted:
-	default:
+func (k *kept) visits(e ledger.Event, was engine.Item, it *engine.Item) {
+	way := k.ways[it.ID]
+	if len(way) != 0 && it.Visit == was.Visit {
 		return
 	}
-	k.box(it.ID, it.Step).gates = nil
+	if len(way) != 0 && e.Operation == engine.OpMoved && read(e).Cause == engine.CauseSkip {
+		way[len(way)-1].Skipped = true
+	}
+	k.ways[it.ID] = append(way, visit{Step: it.Step, At: moment(e)})
 }
 
 func read(e ledger.Event) said {

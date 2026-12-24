@@ -31,27 +31,22 @@ const (
 
 type facet struct {
 	label string
-	of    func(*engine.Item, []cloud.Host) []string
+	of    func(*kept, *engine.Item) []string
 	dress func(*chip)
 }
 
 var (
-	ofStep     = facet{"Step", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Step} }, func(c *chip) { c.Key = "status" }}
-	ofCategory = facet{"Category", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
-	ofAssignee = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
-	ofTag      = facet{"Tag", func(it *engine.Item, _ []cloud.Host) []string { return it.Tags }, split}
-	ofMachine  = facet{"Machine", workers, func(*chip) {}}
-	ofKind     = facet{"Kind", func(it *engine.Item, _ []cloud.Host) []string { return []string{kindOf(it)} }, func(*chip) {}}
+	ofStep       = facet{"Step", func(_ *kept, it *engine.Item) []string { return []string{it.Step} }, func(*chip) {}}
+	ofCategory   = facet{"Category", func(_ *kept, it *engine.Item) []string { return []string{it.Category} }, func(c *chip) { c.Class = "kv-category" }}
+	ofWorkflow   = facet{"Workflow", func(_ *kept, it *engine.Item) []string { return []string{it.Workflow} }, hue}
+	ofAssignee   = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
+	ofRepository = facet{"Repository", func(_ *kept, it *engine.Item) []string { return []string{it.Repository} }, func(*chip) {}}
+	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
+	ofMachine    = facet{"Machine", workers, func(*chip) {}}
+	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(*chip) {}}
+	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
-	facets = []facet{
-		ofStep,
-		ofCategory,
-		{"Workflow", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Workflow} }, hue},
-		ofAssignee,
-		{"Repository", func(it *engine.Item, _ []cloud.Host) []string { return []string{it.Repository} }, func(*chip) {}},
-		ofTag,
-		ofMachine,
-	}
+	facets = []facet{ofStep, ofCategory, ofWorkflow, ofAssignee, ofRepository, ofTag, ofMachine, ofNext}
 )
 
 type chip struct {
@@ -78,7 +73,7 @@ func split(c *chip) {
 	}
 }
 
-func assignees(it *engine.Item, _ []cloud.Host) []string {
+func assignees(_ *kept, it *engine.Item) []string {
 	var who []string
 	for _, a := range it.Open {
 		who = append(who, cmp.Or(a.Agent, a.Person))
@@ -99,22 +94,46 @@ func (k *kept) search(f facet, value string) string {
 	return k.to(atStories + "?" + url.Values{f.name(): {value}}.Encode())
 }
 
-func (p page) label(f facet, value string) chip {
+func (c chip) label() string { return c.Key + ":" + c.Text }
+
+func (p page) label(it *engine.Item, f facet, value string) chip {
+	if _, ok := p.Content.(*list); !ok {
+		return p.linked(it, f, value)
+	}
 	c := f.chip(value)
-	if _, ok := p.Content.(*list); ok {
-		c.Form = finds
-	} else {
-		c.Href = p.search(f, value)
+	c.Form = finds
+	return c
+}
+
+func (p page) linked(it *engine.Item, f facet, value string) chip {
+	c := f.chip(value)
+	if c.Href = p.search(f, value); it.Ended {
+		c.Href += "&ended=1"
 	}
 	return c
 }
 
+func (p page) Labelled(it *engine.Item, tags []string) (all []chip) {
+	add := func(f facet, values ...string) {
+		for _, value := range values {
+			if value != "" {
+				all = append(all, p.label(it, f, value))
+			}
+		}
+	}
+	add(ofCategory, it.Category)
+	add(ofRepository, it.Repository)
+	add(ofWorkflow, it.Workflow)
+	add(ofTag, tags...)
+	return all
+}
+
 func (p page) search(f facet, value string) string { return p.kept.search(f, value) }
 
-func chips(it *engine.Item, hosts []cloud.Host) []chip {
+func (k *kept) chips(it *engine.Item) []chip {
 	var out []chip
 	for _, f := range facets {
-		for _, value := range f.of(it, hosts) {
+		for _, value := range f.of(k, it) {
 			if value != "" {
 				out = append(out, f.chip(value))
 			}
@@ -123,18 +142,43 @@ func chips(it *engine.Item, hosts []cloud.Host) []chip {
 	return out
 }
 
-type sign struct {
-	Class string
-	Sign  string
-	Word  string
-	Text  string
+type where struct {
+	at, of int
+	next   string
 }
 
-type reached struct {
-	Step  string
-	Class string
-	Here  bool
-	Signs []sign
+func (k *kept) where(it *engine.Item) (w where) {
+	chain := k.workflow(it).Chain()
+	i := slices.Index(chain, it.Step)
+	if i < 0 {
+		return w
+	}
+	w.at, w.of = i+1, len(chain)
+	if !it.Ended && w.at < w.of {
+		w.next = chain[w.at]
+	}
+	return w
+}
+
+type stand struct {
+	Step  chip
+	Place string
+	Next  *chip
+}
+
+func (p page) Stand(it *engine.Item) *stand {
+	s, w := &stand{Step: p.label(it, ofStep, it.Step)}, p.kept.where(it)
+	if busy(it) {
+		s.Step.Class = "busy"
+	}
+	if w.of != 0 {
+		s.Place = fmt.Sprintf("%d of %d", w.at, w.of)
+	}
+	if w.next != "" {
+		next := p.label(it, ofNext, w.next)
+		s.Next = &next
+	}
+	return s
 }
 
 type tab struct {
@@ -262,16 +306,26 @@ func (l *list) fits(k *kept, e placed) bool {
 		return true
 	}
 	var all []chip
+	var whole []string
 	text := e.queue
 	if it := e.it; it != nil {
-		all, text = chips(it, k.hosts), it.ID+"\n"+it.Title+"\n"+it.Text
+		all, text = k.chips(it), it.ID+"\n"+it.Title+"\n"+it.Text
 		for _, c := range all {
-			text += "\n" + c.Key + ":" + c.Text
+			if c.Name == ofNext.name() {
+				whole = append(whole, c.label())
+			} else {
+				text += "\n" + c.label()
+			}
 		}
-		if k.applied.Inbox().Holds(it) {
+		if in := k.applied.Inbox(); in.Holds(it) {
 			text += "\nsource:" + from(it)
+			whole = append(whole, "status:"+in.Standing(it).Name)
 		}
-		all = append(all, ofKind.chip(kindOf(it)))
+		if e.action() {
+			whole = append(whole, "action:"+it.Call.Kind)
+		}
+		kind := ofKind.chip(kindOf(it))
+		all, whole = append(all, kind), append(whole, kind.label())
 	} else {
 		for _, said := range e.lines {
 			text += "\n" + said.What + "\n" + said.Why
@@ -283,7 +337,17 @@ func (l *list) fits(k *kept, e placed) bool {
 		}
 	}
 	text = strings.ToLower(text)
-	return !slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
+	asked := spaced(l.Words)
+	for _, label := range whole {
+		for label = spaced(label); strings.Contains(asked, label); {
+			asked = strings.Replace(asked, label, " ", 1)
+		}
+	}
+	return !slices.ContainsFunc(strings.Fields(asked), func(word string) bool { return !strings.Contains(text, word) })
+}
+
+func spaced(text string) string {
+	return " " + strings.Join(strings.Fields(strings.ToLower(text)), " ") + " "
 }
 
 func stories(k *kept, r *http.Request) (string, any, bool) {
@@ -407,7 +471,7 @@ func (p page) Found(g found) table {
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", Text: e.it.ID}, {Class: "stage", Text: e.it.Step}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
+		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", Text: e.it.ID}, {Class: "stage", Text: e.it.Step, Label: ofStep.name()}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
 	}
 	return t
 }
@@ -446,88 +510,73 @@ func busy(it *engine.Item) bool {
 	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a engine.Attempt) bool { return a.Worker != "" })
 }
 
-func workers(it *engine.Item, hosts []cloud.Host) []string {
+func workers(k *kept, it *engine.Item) []string {
 	var out []string
 	for _, a := range it.Open {
 		if a.Worker != "" {
-			out = append(out, cloud.Called(a.Worker, hosts))
+			out = append(out, cloud.Called(a.Worker, k.hosts))
 		}
 	}
 	slices.Sort(out)
 	return slices.Compact(out)
 }
 
-func (k *kept) progress(it *engine.Item) []reached {
-	flow := k.workflow(it)
-	chain := steps(flow, flow.Start)
-	at := slices.Index(chain, it.Step)
-	if at < 0 {
-		at = slices.Index(chain, it.Prior)
+func (k *kept) checks(it *engine.Item) string {
+	if it.Ended {
+		return ""
 	}
-	if it.Ended || at < 0 {
-		at = len(chain)
-	}
-	trail := k.trails[it.ID]
-	var out []reached
-	add := func(b *box, class string) {
-		s := reached{Step: b.Step, Class: class, Here: b.Step == it.Step && !it.Ended}
-		gates := b.gates
-		if s.Here {
-			gates = k.book.Standing(it.ID)
-			s.Class = "here"
-			if busy(it) {
-				s.Class = "here busy"
+	waits := map[string][]string{}
+	skipped := map[string]bool{}
+	for _, key := range slices.Sorted(maps.Keys(it.Open)) {
+		if open := it.Open[key]; open.Gate != "" {
+			if a, answered := k.given[open.Event()]; answered {
+				waits[open.Gate] = append(waits[open.Gate], "a machine to take the answer of "+a.By)
 			}
 		}
-		s.Signs = b.signs(it, gates, s.Here)
-		out = append(out, s)
 	}
-	for i, step := range chain {
-		switch j := slices.IndexFunc(trail, func(b *box) bool { return b.Step == step }); {
-		case j >= 0 && i < at && !trail[j].Skipped:
-			add(trail[j], "past")
-		case j >= 0:
-			add(trail[j], "ahead")
-		case !it.Ended:
-			add(&box{Step: step}, "ahead")
+	for _, l := range k.now[it.ID] {
+		if _, answered := k.given[l.Ask]; answered {
+			continue
+		}
+		if l.due.Kind == engine.KindSkip {
+			skipped[l.Gate] = true
+		} else if who := awaited(it, l); l.Gate != "" && !slices.Contains(waits[l.Gate], who) {
+			waits[l.Gate] = append(waits[l.Gate], who)
 		}
 	}
-	for _, b := range trail {
-		if !slices.Contains(chain, b.Step) {
-			add(b, "")
+	all, passed := 0, 0
+	var said []string
+	for _, g := range k.book.Standing(it.ID) {
+		if g.Verdict == engine.Skipped || skipped[g.Gate] {
+			continue
 		}
-	}
-	return out
-}
-
-func (b *box) signs(it *engine.Item, gates []engine.Standing, here bool) []sign {
-	var out []sign
-	passed := 0
-	for _, g := range gates {
+		all++
 		switch {
-		case here && g.Running && slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a engine.Attempt) bool { return a.Gate == g.Gate && a.Worker != "" }):
-			out = append(out, sign{"run", "▶", "running", g.Gate})
-		case here && g.Running:
-			out = append(out, sign{"warn", "?", "asked", g.Gate})
 		case g.Verdict == engine.Passed:
 			passed++
 		case g.Verdict == engine.Failed:
-			out = append(out, sign{"fail", "✗", "failed", g.Gate})
+			said = append(said, g.Gate+" failed")
 		case g.Verdict == engine.Cannot:
-			out = append(out, sign{"warn", "!", "cannot judge", g.Gate})
+			said = append(said, g.Gate+" cannot judge")
+		case len(waits[g.Gate]) != 0:
+			said = append(said, g.Gate+" waits for "+strings.Join(waits[g.Gate], " and "))
 		}
 	}
-	if passed != 0 {
-		out = slices.Insert(out, 0, sign{"ok", "✓", "passed", fmt.Sprint(passed)})
+	if all == 0 {
+		return ""
 	}
-	if b.Skipped && !here {
-		out = append(out, sign{"", "", "", "skipped"})
+	return strings.Join(append([]string{fmt.Sprintf("%d of %d passed", passed, all)}, said...), ", ")
+}
+
+func awaited(it *engine.Item, l line) string {
+	of := l.due
+	for _, open := range it.Open {
+		if open.Gate == l.Gate && open.Part == l.Part {
+			of = open.Action
+		}
 	}
-	if b.Back != 0 {
-		out = append(out, sign{"fail", "↩", "sent back", fmt.Sprint(b.Back)})
+	if of.Kind == engine.KindAsk {
+		return "an answer from outside"
 	}
-	if b.Aside != 0 {
-		out = append(out, sign{"warn", "‖", "set aside", fmt.Sprint(b.Aside)})
-	}
-	return out
+	return cmp.Or(of.Person, of.Agent, "the command "+of.Command)
 }

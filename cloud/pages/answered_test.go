@@ -250,12 +250,15 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 		}
 		d.is(fmt.Sprintf("a machine is prime: %t", prime), rowsThere+" === '"+rows+"'")
 	}
+	const checks = "1 of 2 passed, patron waits for a machine to take the answer of ann"
 	marked("with no prime")
+	w.checked("with no prime", "sto_3", checks)
 	refreshes(true, "s-sto_2")
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}
 	w.counts("with a prime", 1)
+	w.checked("with a prime", "sto_3", checks)
 	refreshes(false, "s-sto_1 s-sto_2 s-sto_3")
 	d.is("the prime is lost", "document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine')")
 	marked("after the prime was lost")
