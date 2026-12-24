@@ -359,11 +359,9 @@ func (h *Pages) read(ctx context.Context, factory string, do func(f Factory, k *
 func (h *Pages) named(ctx context.Context, factory, story string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	return h.read(ctx, factory, func(f Factory, k *kept) (a Answer, err error) {
 		if story == "" || k.worked(story) {
-			hosts, err := h.source.Hosts(ctx, f.ID)
-			if err != nil {
+			if err := h.meets(ctx, k); err != nil {
 				return Answer{}, err
 			}
-			k.meet(hosts)
 		}
 		return do(f, k)
 	})

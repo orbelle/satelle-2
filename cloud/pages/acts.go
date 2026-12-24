@@ -142,7 +142,7 @@ func (p page) address(act string) string { return p.Base + "acts/" + url.PathEsc
 
 func (p page) Answers(l line) (forms []form) {
 	it := p.state.Items[l.Item]
-	if !p.may(engine.RightChange) || it == nil {
+	if !p.may(engine.RightChange) || it == nil || p.answered(l) {
 		return nil
 	}
 	for _, open := range engine.Asks(it, p.who) {
@@ -359,10 +359,6 @@ func (p page) Confirms(s sent) []form {
 		}
 	}
 	return []form{f}
-}
-
-func (p page) waits() bool {
-	return slices.ContainsFunc(p.acts, func(a cloud.Act) bool { return p.sent(a).State == stateWaits })
 }
 
 func later(acts []cloud.Act, head uint64) bool {
