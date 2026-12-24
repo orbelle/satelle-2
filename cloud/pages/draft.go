@@ -119,7 +119,7 @@ func (page) wording(it *engine.Item, seed string) draft {
 }
 
 func (p page) Again(s sent) *draft {
-	if s.Story == nil || s.About == "" || p.Account == nil || s.State != stateRefused && s.State != stateBack {
+	if s.Story == nil || s.About == "" || s.What == cloud.ActWording || p.Account == nil || s.State != stateRefused && s.State != stateBack {
 		return nil
 	}
 	d := draft{Story: *s.Story, About: s.About, For: s.For, Seed: s.ID}
@@ -145,7 +145,7 @@ func written(r *http.Request) (*draft, error) {
 
 func tidy(s cloud.Story) cloud.Story {
 	s.Title, s.Category = strings.TrimSpace(s.Title), strings.TrimSpace(s.Category)
-	s.Text = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s.Text)
+	s.Text = plainLines(s.Text)
 	var tags []string
 	for _, tag := range s.Tags {
 		if tag = strings.TrimSpace(tag); tag != "" {

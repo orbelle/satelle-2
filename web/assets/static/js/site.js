@@ -110,6 +110,7 @@
   }
 
   // A form that holds text, a choice or the keyboard is the person's own.
+  // One with data-given comes with text, which is theirs once they change it.
   function typed(form) {
     return form.method === 'post' && Array.from(form.elements).some(function (field) {
       if (field.tagName === 'SELECT') {
@@ -120,7 +121,7 @@
         return field === document.activeElement || field.checked !== field.defaultChecked;
       }
       return (field.tagName === 'TEXTAREA' || field.tagName === 'INPUT' && !/^(hidden|submit|button)$/.test(field.type)) &&
-        (field === document.activeElement || field.value !== '');
+        (field === document.activeElement || field.value !== (form.hasAttribute('data-given') ? field.defaultValue : ''));
     });
   }
 

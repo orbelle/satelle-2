@@ -243,6 +243,10 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("1", 32), move); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change")) == has(role, "change") {
 			t.Errorf("%s moves a story, and is answered %d", role, got.Status)
 		}
+		raise := url.Values{"form": {settings.Field("form")}, "what": {"raise"}, "about": {"sto_1"}, "for": {"3"}, "to": {"sto_2"}}
+		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("2", 32), raise); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change") || got.Status == http.StatusNotFound) == has(role, "change") {
+			t.Errorf("%s raises a draft, and is answered %d", role, got.Status)
+		}
 
 		session := connected(t, c.Stage, c.server, b)
 		call := func(tool string, more ...string) (string, bool) {

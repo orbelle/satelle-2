@@ -167,6 +167,7 @@ type Item struct {
 	Raised     Raised
 	Origin     Origin
 	Messages   []Message
+	Talk       Talked
 	From       []string
 	Stories    []string
 
@@ -532,6 +533,11 @@ func (f *folder) follow(e ledger.Event) error {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
+	if strings.HasPrefix(e.Operation, "talk.") {
+		if err := f.talks(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
 	if strings.HasPrefix(e.Operation, "schedule.") {
 		if err := f.scheduled(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
@@ -833,6 +839,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	f.state.Order = append(f.state.Order, it.ID)
 	if from := f.state.Items[v.From]; from != nil {
 		it.joins(from)
+		if e.ActorKind == ledger.KindSatelle {
+			f.closeDrafts(from)
+		}
 	}
 	var homes, branches []string
 	homeless := false

@@ -97,9 +97,14 @@ func (a *assistant) carriedOut(act string) (done told) {
 
 func (a *assistant) raises(asked map[string]any) (id string) {
 	a.w.t.Helper()
+	return a.sends("raise", asked)
+}
+
+func (a *assistant) sends(tool string, asked map[string]any) (id string) {
+	a.w.t.Helper()
 	var got struct{ Data told }
 	a.w.await("the server takes the story", func() bool {
-		said, fault := a.calls("raise", asked)
+		said, fault := a.calls(tool, asked)
 		if page := changePage.FindString(said); fault && page != "" {
 			a.allowed(page)
 		}

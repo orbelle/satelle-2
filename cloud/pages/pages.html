@@ -229,6 +229,37 @@
 {{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
+{{define "talk"}}<section class="panel" id="talk"><h2>Talk with an agent</h2>
+<p class="quiet">You talk with an agent of this factory, not with a person. It reads, and changes nothing.</p>
+{{$talk := .}}{{range .Lines}}<article><p class="meta">{{.Who}}{{if .Agent}}{{if ne .Who "the agent"}}, an agent{{end}}{{end}}, {{template "time" .At}}</p>
+{{if .Failed}}<p class="tone-held">The agent could not answer{{if $talk.Sees}}: {{$talk.Short .Text}}{{end}}</p>{{else}}<div class="md">{{$talk.Markdown .Text}}</div>{{end}}</article>
+{{end}}{{range .Sent}}<p>{{.By}} asked: {{.Says}}. It {{template "state" .}}.</p>
+{{end}}{{if not .Works.IsZero}}<p class="tone-running" role="status">{{if .Agent}}The agent {{.Agent}}{{else}}The agent{{end}} is at work on an answer, since {{template "time" .Works}}.</p>
+{{else if not .Waits.IsZero}}<p class="tone-waiting" role="status">The last word waits for the agent, since {{template "time" .Waits}}.</p>
+{{else if and .Busy (not .Sent)}}<p class="tone-waiting" role="status">Something else that was asked in this talk is on its way.</p>
+{{end}}{{if .Busy}}<p><a href="{{.Here}}">Look again</a></p>
+{{end}}{{with .Closed}}<p class="tone-waiting">{{.}}</p>
+{{end}}{{if .Drafts}}<h3>Drafts of the agent</h3>
+{{range .Drafts}}<article id="{{.ID}}"><h4>{{.Title}}</h4>
+<p class="meta">{{if .Raised}}raised as {{if $talk.Sees}}<a href="{{$talk.Story .ID}}">{{.ID}}</a>{{else}}{{.ID}}{{end}}{{else}}not a story yet{{end}}{{with .Category}}, category {{.}}{{end}}{{with .Repository}}, repository {{.}}{{end}}{{range .Tags}}, {{.}}{{end}}</p>
+<div class="md">{{$talk.Markdown .Text}}</div>
+{{with .Raise}}<form class="filters" method="post" action="{{.Action}}">{{template "talk-act" .}}<button type="submit">Raise it as a story</button></form>
+{{end}}{{with .Change}}<details><summary>Change the words</summary><form class="write" data-given method="post" action="{{.Action}}">{{template "talk-act" .}}
+<label>Title <input name="title" value="{{.Story.Title}}" autocomplete="off" required></label>
+<label>Text and criteria, in Markdown <textarea name="text" rows="12" maxlength="100000">
+{{.Story.Text}}</textarea></label>
+<p><button type="submit">Keep these words</button></p></form></details>
+{{end}}</article>
+{{end}}{{end}}{{with .Say}}<h3>Write to the agent</h3>
+<form class="write" data-given method="post" action="{{.Action}}">{{template "talk-act" .}}
+<label>Your words <textarea name="reason" rows="4" maxlength="100000" required>
+{{.Reason}}</textarea></label>
+<p><button type="submit">Send to the agent</button></p></form>
+{{end}}</section>
+{{end}}
+
+{{define "talk-act"}}<input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{with .To}}<input type="hidden" name="to" value="{{.}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}{{end}}
+
 {{define "own"}}{{template "top" .}}
 <h1>Your requests</h1>
 {{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
@@ -243,7 +274,7 @@
 {{with .Request}}<h1>{{.Title}}</h1>
 {{template "own-times" .}}
 <section class="panel">{{$.Markdown .Text}}</section>
-{{end}}{{template "bottom" .}}{{end}}
+{{end}}{{with .Talk}}{{template "talk" .}}{{end}}{{template "bottom" .}}{{end}}
 
 {{define "own-act"}}{{template "top" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
@@ -308,7 +339,7 @@
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
 {{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="md">{{$page.Markdown .}}</div></section>
-{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
+{{end}}{{with $page.Talk .Item}}{{template "talk" .}}{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
 {{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
 <dt>When</dt><dd>{{template "time" .At}}</dd>
 <dt>Answer</dt><dd>{{or .Answer "it could not be judged"}}</dd>

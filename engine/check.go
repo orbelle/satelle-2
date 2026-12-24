@@ -597,6 +597,12 @@ func (c *checker) requests() {
 	if c.scheduled(r.Workflow) {
 		c.faults.add("requests: a schedule starts workflow %s, and a request is no task", r.Workflow)
 	}
+	if t := r.Talk; t != nil && (t.Agent == "" || t.Skill == "") {
+		c.faults.add("requests: talk needs both an agent and a skill")
+	}
+	if t := r.Talk; t != nil && (t.Turns < 1 || t.Talks < 1) {
+		c.faults.add("requests: talk needs turns, the words that one talk takes in a day, and talks, the talks that one person has in a day, each at least 1")
+	}
 }
 
 func (c *checker) rules() {

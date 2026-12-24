@@ -153,6 +153,16 @@ func answeredBy(e ledger.Event) (a answered) {
 	return a
 }
 
+type talked struct {
+	Text, Agent, Reason, Draft, Title string
+	Drafts                            []struct{}
+}
+
+func talkOf(e ledger.Event) (t talked) {
+	json.Unmarshal([]byte(e.Evidence), &t)
+	return t
+}
+
 func (k *kept) history(e ledger.Event) (did, reason string) {
 	says := func(action uint64, answer string) string {
 		var asked engine.Result
@@ -177,6 +187,23 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 	case engine.OpTakenBack:
 		a := answeredBy(e)
 		return fmt.Sprintf("took back answer %d to %s", a.Reply, says(a.ID, answeredBy(k.event(e.Subject, a.Reply)).Answer)), a.Reason
+	case engine.OpTalkSaid:
+		return "wrote to the agent", talkOf(e).Text
+	case engine.OpTalkBegun:
+		return "gave the word to " + cmp.Or(talkOf(e).Agent, "no agent"), ""
+	case engine.OpTalkLapsed:
+		return "will give the word to the agent again", talkOf(e).Reason
+	case engine.OpTalkAnswered:
+		a := talkOf(e)
+		if len(a.Drafts) == 0 {
+			return "the agent answered", a.Text
+		}
+		return fmt.Sprintf("the agent answered, with %d drafts", len(a.Drafts)), a.Text
+	case engine.OpTalkFailed:
+		return "the agent could not answer", talkOf(e).Reason
+	case engine.OpTalkWorded:
+		a := talkOf(e)
+		return "changed " + a.Draft + " in the drafts", a.Title
 	case cloud.OpTakenBack:
 		if a := answeredBy(e); a.What == cloud.ActReply && a.For != 0 {
 			return fmt.Sprintf("answered %s, at %s; %s took it back at %s, before a machine had it", says(a.For, a.Answer), utc(a.Sent), a.BackBy, utc(a.BackAt)), a.Asked

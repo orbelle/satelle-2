@@ -137,6 +137,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.word(ctx, a, by)
 	case cloud.ActRequest:
 		return f.takeRequest(a, by)
+	case cloud.ActTalk, cloud.ActWording, cloud.ActRaise:
+		return f.talkOnThePage(a, by)
 	case cloud.ActMessage:
 		_, err := f.WriteMessage(a.About, a.Reason, by)
 		return err

@@ -504,8 +504,9 @@ after no such item waits.
 
 ### Raising a story
 
-A story is raised by an agent session, at the command line or by an AI client,
-and not on a page. It is changed on its own page. Who does not know the form of a
+A story is raised by an agent session, at the command line or by an AI client.
+On a page only a [draft of a talk](#talk-a-request-through-with-the-agent) is raised.
+A story is changed on its own page. Who does not know the form of a
 story [asks in plain words](#ask-for-something-in-plain-words) with
 `satelle request`.
 
@@ -546,6 +547,25 @@ anywhere, with the tool `request`. Say it to the client in these or other words:
 
 The client passes your words on unchanged. The tool `act` then tells it the ID of the
 story and the address of its page.
+
+### Talk a request through with the agent
+
+A factory can name an agent that helps to say what is wanted, see
+[An agent to talk a request through with](SUBSTRATE.md#an-agent-to-talk-a-request-through-with).
+Then the page of a request has the part "Talk with an agent".
+
+- Whoever raised the request writes there, and so does whoever has the right `change`.
+  The answers stand below each other in the order of the talk. The page says since when
+  the agent is at work. It works on a phone and without scripts: a page of an own
+  request then loads itself again until the answer is there, and otherwise "Look again"
+  loads it.
+- The agent reads and changes nothing. It can put down drafts of stories. Open "Change
+  the words" to change the title and the text of one.
+- "Raise it as a story" is there for whoever has the right `change`.
+- The factory says how many words a request takes in 24 hours, and about how many
+  requests one person may write. At the limit the page says when the next word is taken.
+- The words are kept in the ledger as they were given. Only the values of secrets are
+  taken out.
 
 ### Pass on what comes from another system
 
@@ -1340,6 +1360,7 @@ these paths and no other:
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
 13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
+14. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 
 Anything smaller is a unit test, beside the code.
 

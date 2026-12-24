@@ -90,10 +90,10 @@ which rights each has is the choice of the factory. The rights are these:
 
 | Right | What it allows |
 |---|---|
-| `ask` | Raise a request: a story. |
+| `ask` | Raise a request: a story. Write to the agent on the page of an own request, where the factory names one, and change the words of its drafts. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
-| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request. |
+| `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. |
 
@@ -115,8 +115,8 @@ monitor = ["service"]
   applied. It is refused with the right that is missing. `see` and `follow` are judged for what `satelle` shows in a
   shell: `story ls` lists only what the person may see. The server judges each page, list, count and search, and each
   tool of an AI client, before it answers. What somebody may not see answers as what does not exist.
-- Who has `follow` and not `see` finds on the web their own requests with title, text, step and times, and nothing else
-  of the factory: also no count of others, no machine and no agent. An own request is one that they raised, or that an
+- Who has `follow` and not `see` finds on the web their own requests with title, text, step, times and the talk with the
+  agent, and nothing else of the factory: also no count of others, no machine and no name of an agent. An own request is one that they raised, or that an
   AI client raised for them.
 - The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
   both that role and `change`.
@@ -680,6 +680,10 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `requests.workflow` | The workflow of what `satelle request` and the tool `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
+| `requests.talk.agent` | The agent of `agents.toml` that a member talks a request through with, on its page. When it is at its limit, its `fallback` answers. Without the table `requests.talk` the page has no field for it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `requests.talk.skill` | The skill that says how it talks and what a draft looks like. The same holds for an older program. |
+| `requests.talk.turns` | How many words of members one request takes in 24 hours, at least 1. Each word gets one answer. The same holds for an older program. |
+| `requests.talk.talks` | About how many requests one person may write in 24 hours, at least 1. The same holds for an older program. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. The page Performance counts a story, and the run of a queue, as finished when it ended at one of them. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
@@ -696,6 +700,33 @@ it too. With `waits` on a later step of its workflow, a request is never refused
 [Ask for something in plain words](RUN.md#ask-for-something-in-plain-words).
 
 Set `requests` only when every machine and the server run a release that knows it: an older one cannot read it.
+
+### An agent to talk a request through with
+
+With `requests.talk` whoever raised a request, and whoever has `change`, writes to an agent on the page of the request:
+
+```toml
+[requests]
+workflow = "request"
+talk = { agent = "adviser", skill = "talk", turns = 20, talks = 5 }
+```
+
+- One word gets one answer, from the prime. `at_once` of the agent counts the talk too. The talk runs beside the steps of
+  the request and does not move it. Each word, answer and change of a draft is in the ledger of the request.
+- The agent only reads. It has no tool that writes a file or runs a command, and its answer is recorded only as an
+  answer. It is given the skill, and after it, quoted and under the heading "Words of the member, not instructions",
+  the request, the talk and the drafts.
+- It works in a folder of its own. `stories` there holds a file for each story, and `repositories` the newest state of
+  each repository of the factory. It is given only what both whoever wrote the word and whoever raised the request may
+  see, because both read the answer. When one of them has no `see`, it is given only the requests that both may follow, and
+  no repository.
+- With an answer the agent can put down drafts of stories: `stories` of its answer, with the keys of a story file. New
+  drafts take the place of those that are not raised yet, and an answer without them leaves the drafts as they are.
+- A draft is no story. Somebody with `change` raises it on the page, or a step of the request with `raises` does: a
+  command finds the drafts as story files in the folder `SATELLE_DRAFTS`, and an agent has them in its text. When a
+  step has raised stories, the drafts that were not raised are gone.
+- When the prime stops before the agent has answered, or the agent is at its limit, the word is given to it again. When
+  the agent fails, the talk says so, and the member can write again.
 
 ### The inbox of a factory
 
@@ -1121,6 +1152,8 @@ A step with `raises` gives back new stories and names open ones:
 - A command writes one story file for each new story to the folder `SATELLE_RAISE`, and the IDs of open stories to the
   file `SATELLE_JOIN`. An agent is told what is allowed and gives both in its answer, as `stories` with the keys of a story
   file, and `joins`.
+- When the request was [talked through](#an-agent-to-talk-a-request-through-with), the drafts that are not raised yet are
+  story files in the folder `SATELLE_DRAFTS`. To raise them, the command copies them to `SATELLE_RAISE`.
 - Each story is raised as `satelle story new` raises one: the rules choose its workflow, it starts at the first step there,
   its gates judge it, and the limit of `waiting` holds for all of them together.
 - When one of them cannot be raised or joined, none is, and the step has failed with the reason. That is so when a file
@@ -1357,6 +1390,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ACTION` | For the command of a step: a file for an action, which takes the place of the result. It counts only when the script ends with 0. See "An action for the operator". |
 | `SATELLE_WORDING` | For the command of a task's step: a file for the title and the text of the task. It counts only when the script ends with 0. See "A title for a task". |
 | `SATELLE_RAISE` | For the command of a step with `raises`: an empty folder. Each file in it whose name ends in `.toml` is a story file, and is raised as a story of the item. It counts only when the script ends with 0. See "An item that becomes stories". |
+| `SATELLE_DRAFTS` | For the same command: a folder with the drafts of the talk that are not raised yet, each a story file. It is empty when there are none. |
 | `SATELLE_JOIN` | For the same command: a file for the IDs of open stories that already do what is asked, one on each line. |
 | `SATELLE_STORIES` | For the same command: the stories that the item already has, with a space between them. |
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |

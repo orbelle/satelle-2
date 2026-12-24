@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type Given struct {
@@ -50,7 +52,7 @@ func (it *Item) raisedBy(means func(kind, host string) string) Origin {
 		return Origin{Source: "a queue", Name: it.Queue}
 	case it.Run != nil:
 		return Origin{Source: "a schedule", Name: it.Run.Schedule}
-	case it.Raised.Item != "":
+	case it.Raised.Item != "" && it.Raised.Kind == ledger.KindSatelle:
 		return Origin{Source: "a step", Name: it.Raised.Item}
 	}
 	return Origin{Source: means(it.Raised.Kind, it.Raised.Host), Name: it.Raised.By}

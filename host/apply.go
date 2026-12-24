@@ -404,6 +404,11 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			}
 		}
 	}
+	if r := set.Requests; r != nil && r.Talk != nil {
+		at := set.From["table requests"] + ": requests.talk"
+		skill(at, r.Talk.Skill)
+		agent(at, r.Talk.Agent)
+	}
 	for i, r := range set.Rules.Rule {
 		repository(fmt.Sprintf("%s: workflows, rule %d", set.From["table workflows"], i+1), r.Repository)
 	}

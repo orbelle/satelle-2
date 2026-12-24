@@ -332,7 +332,12 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 			os.RemoveAll(scratch)
 			return nil, nil, false, err
 		}
-		commands.Env = append(commands.Env, "SATELLE_RAISE="+filepath.Join(scratch, raiseFolder), "SATELLE_JOIN="+filepath.Join(scratch, joinFile),
+		if err = f.writeDrafts(s.item, filepath.Join(scratch, draftsHere)); err != nil {
+			ended(file)
+			os.RemoveAll(scratch)
+			return nil, nil, false, err
+		}
+		commands.Env = append(commands.Env, "SATELLE_DRAFTS="+filepath.Join(scratch, draftsHere), "SATELLE_RAISE="+filepath.Join(scratch, raiseFolder), "SATELLE_JOIN="+filepath.Join(scratch, joinFile),
 			"SATELLE_STORIES="+strings.Join(s.item.Stories, " "))
 	}
 	named := a
@@ -589,6 +594,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	}
 	var principles []string
 	f.Book.View(func(applied engine.Applied, _ engine.State) { principles = applied.Principles(a) })
+	s.item.Talk.Drafts = f.openDrafts(s.item)
 	made.prompt = prompt(skill, principles, s.item, said, facts)
 	return s, agent, made, nil
 }

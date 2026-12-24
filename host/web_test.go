@@ -833,6 +833,7 @@ cy = ["user"]
 	}{
 		{move("act_user", "cy", ""), "change"},
 		{move("act_client", "Claude for cy", "cy"), "change"},
+		{cloud.Act{ID: "act_raise", By: "cy", What: cloud.ActRaise, To: "sto_2", For: 1}, "change"},
 		{cloud.Act{ID: "act_reply", By: "bo", What: cloud.ActReply, For: action, Answer: engine.ReplyDone}, "answer"},
 	} {
 		if e, said := made(c.act); e.Operation != cloud.OpRefused || !strings.Contains(said.Reason, "this needs the right "+c.right) || said.ByRole != "" {
