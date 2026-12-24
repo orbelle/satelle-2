@@ -32,17 +32,27 @@ type Limited interface {
 
 func Await(t Limited, what string, done func() bool, said func() string, programs ...*Program) {
 	t.Helper()
-	limit, limited := t.Deadline()
+	AwaitFor(t, Patience, what, done, said, programs...)
+}
+
+func AwaitFor(t Limited, limit time.Duration, what string, done func() bool, said func() string, programs ...*Program) {
+	t.Helper()
+	began := time.Now()
+	end := began.Add(limit)
+	if cut, limited := t.Deadline(); limited && cut.Add(-Reserve).Before(end) {
+		end = cut.Add(-Reserve)
+	}
 	for ; !done(); time.Sleep(awaits) {
 		for _, p := range programs {
 			p.Alive()
 		}
-		if !limited || time.Now().Before(limit.Add(-Reserve)) {
+		if time.Now().Before(end) {
 			continue
 		}
+		waited := time.Since(began).Round(time.Second)
 		if said != nil {
 			what += "\n" + said()
 		}
-		t.Fatalf("the run is about to reach its limit, and it never came to this: %s", what)
+		t.Fatalf("after %s it never came to this: %s", waited, what)
 	}
 }

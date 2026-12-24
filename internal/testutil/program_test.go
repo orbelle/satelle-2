@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 const (
@@ -110,7 +111,7 @@ func TestAC4AServerStartsAlthoughThePortItWouldHaveGotIsTaken(t *testing.T) {
 
 func helperRun(t *testing.T, name, with string) string {
 	t.Helper()
-	run := exec.Command(os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.timeout=30m")
+	run := exec.Command(os.Args[0], "-test.run=^"+name+"$", "-test.count=1", "-test.parallel=2", "-test.timeout=30m")
 	run.Env = append(os.Environ(), helperRuns+"="+with)
 	out, err := run.CombinedOutput()
 	if err == nil {
@@ -168,5 +169,32 @@ func TestAFailedTestLeavesNoProgramAndNoAddress(t *testing.T) {
 	}
 	if !strings.Contains(said, "a test fails while its server runs") || strings.Contains(said, "the server does not run") || !strings.Contains(said, "listening on ") || strings.Contains(said, Leftovers) {
 		t.Errorf("AC6: the test that fails does not show what its server said, or left something:\n%s", said)
+	}
+}
+
+func TestOneOfTwoWaitsInVain(t *testing.T) {
+	if os.Getenv(helperRuns) == "" {
+		return
+	}
+	gaveUp := make(chan struct{})
+	t.Run("one", func(t *testing.T) {
+		t.Parallel()
+		defer close(gaveUp)
+		AwaitFor(t, time.Second, "the late one", func() bool { return false }, func() string { return "what serve said" })
+	})
+	t.Run("other", func(t *testing.T) {
+		t.Parallel()
+		<-gaveUp
+		t.Error("the other test found a fault too")
+	})
+}
+
+func TestAWaitInVainFailsItsOwnTestAndTheOthersGoOn(t *testing.T) {
+	t.Parallel()
+	said := helperRun(t, "TestOneOfTwoWaitsInVain", "1")
+	for _, want := range []string{"it never came to this: the late one\n", "what serve said", "the other test found a fault too"} {
+		if !strings.Contains(said, want) {
+			t.Errorf("a run in which one of two tests waits in vain does not say %q:\n%s", want, said)
+		}
 	}
 }

@@ -99,13 +99,13 @@ func (p *Program) Stop() error {
 	return p.Wait()
 }
 
-func KillUnder(t Limited, dir string) {
+func KillUnder(t Limited, dir string, said func() string) {
 	t.Helper()
 	Await(t, "nothing runs under "+dir, func() bool {
 		left := ProcessesUnder(dir)
 		kill(left)
 		return len(left) == 0
-	}, nil)
+	}, said)
 }
 
 type Address struct {
