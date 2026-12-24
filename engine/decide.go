@@ -92,6 +92,8 @@ type Action struct {
 	Every       Duration   `json:"-"`
 	Labels      []string   `json:"-"`
 	LabelWait   Duration   `json:"-"`
+	Question    *Call      `json:",omitempty"`
+	First       bool       `json:",omitempty"`
 	seq         uint64
 }
 

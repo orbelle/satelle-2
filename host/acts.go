@@ -146,6 +146,19 @@ func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) err
 	return f.Book.Reply(action, answer, veil(note), by)
 }
 
+func (f *Factory) Question(action uint64) (asked *engine.Call) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, it := range state.Items {
+			for _, open := range it.Open {
+				if open.Call != nil && open.Call.ID == action {
+					asked = &open.Call.Call
+				}
+			}
+		}
+	})
+	return asked
+}
+
 func (f *Factory) TakeBackAnswer(answer uint64, reason string, by engine.Actor) (item string, err error) {
 	return f.Book.TakeBack(answer, veil(reason), by)
 }

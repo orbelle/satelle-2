@@ -28,6 +28,7 @@ const (
 	ReplyOnce   = "once"
 	ReplyAlways = "always"
 	ReplyNo     = "no"
+	ReplyYes    = "yes"
 
 	NoRoom = "the limit of actions that are open to the operator at once is reached"
 
@@ -50,6 +51,7 @@ type Call struct {
 	Target  string   `toml:"target,omitempty" json:",omitempty"`
 	Refused string   `toml:"refused,omitempty" json:",omitempty"`
 	By      string   `toml:"-" json:",omitempty"`
+	Gate    string   `toml:"-" json:",omitempty"`
 }
 
 type Option struct {
@@ -72,6 +74,7 @@ type OpenCall struct {
 	First    bool
 	Own      bool
 	Mark     string
+	Advice   *Advice
 }
 
 type Replied struct {
@@ -119,6 +122,7 @@ type ruling struct {
 	Reason string `json:",omitempty"`
 	Kind   string `json:",omitempty"`
 	Only   string `json:",omitempty"`
+	Answer string `json:",omitempty"`
 }
 
 func ReadCall(data []byte) (*Call, error) {
@@ -136,8 +140,11 @@ func CallOf(data []byte) (*Call, error) {
 	d := json.NewDecoder(bytes.NewReader(data))
 	d.DisallowUnknownFields()
 	err := d.Decode(&c)
-	if err == nil && c.By != "" {
+	switch {
+	case err == nil && c.By != "":
 		err = errors.New("unknown key by")
+	case err == nil && c.Gate != "":
+		err = errors.New("unknown key gate")
 	}
 	return read(c, err)
 }
@@ -230,10 +237,12 @@ func (c Call) fault() error {
 }
 
 func (c Call) Answers() (answers []string) {
-	switch c.Kind {
-	case CallDo:
+	switch {
+	case c.Gate != "":
+		return []string{ReplyYes, ReplyNo}
+	case c.Kind == CallDo:
 		return []string{ReplyDone, ReplyCannot, ReplyBack}
-	case CallAllow:
+	case c.Kind == CallAllow:
 		return []string{ReplyOnce, ReplyAlways, ReplyNo, ReplyBack}
 	}
 	for i := range c.Options {
@@ -356,13 +365,20 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 	var it *Item
+	var question *OpenCall
 	var first bool
 	var err error
 	right := func() string {
+		if it, question, err = b.f.question(action); question != nil || err != nil {
+			return RightChange
+		}
 		it, first, err = b.asking(action)
 		return b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators()))
 	}
 	return b.judged(by, right, one(func() (entry, error) {
+		if question != nil {
+			return b.judges(it, question, answer, note, by)
+		}
 		person, denied := b.f.mayAnswer("an action is answered", first, by)
 		if denied != nil {
 			return entry{}, denied
@@ -537,7 +553,14 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		if !by.is(Orchestrator) {
 			return entry{}, refuse("an action is passed or withdrawn by a person of the factory or the orchestrator, and %s is neither", by.Name)
 		}
-		it, _, err := b.asking(action)
+		it, question, err := b.f.question(action)
+		switch {
+		case err != nil:
+			return entry{}, err
+		case question != nil:
+			return it.passesOn(op, question, reason)
+		}
+		it, _, err = b.asking(action)
 		switch blank := strings.TrimSpace(reason) == ""; {
 		case err == nil && it.Call.Unmarked():
 			return it.settles(op, strings.TrimSpace(reason))

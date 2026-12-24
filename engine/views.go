@@ -43,6 +43,13 @@ type Entry struct {
 	Stories []Linked `json:",omitempty"`
 }
 
+func (e Entry) Line() string {
+	if e.Call != nil && e.Call.Gate != "" {
+		return e.Call.Title
+	}
+	return cmp.Or(e.Title, e.What)
+}
+
 type Working struct {
 	Who    string
 	Worker string
@@ -172,6 +179,9 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	}
 	if it.Call != nil && (it.Call.First || it.Call.Mark != "") && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
 		e.Call = it.Call
+	}
+	if open := it.questions(); e.Call == nil && len(open) != 0 {
+		e.Call = open[0]
 	}
 	var asks []string
 	var began time.Time

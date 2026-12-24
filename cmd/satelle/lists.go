@@ -226,6 +226,7 @@ func (c call) status(f *host.Factory) error {
 		}
 		return err
 	}
+	f.Judged(c.ctx, &s)
 	s.Version = version()
 	s.Service = &service
 	if c.json {
@@ -459,7 +460,7 @@ func (c call) views(s host.Status) {
 			if !e.Since.IsZero() {
 				since = age(time.Since(e.Since))
 			}
-			rows = append(rows, []string{e.ID + e.Queue, e.Step, whoOf(e), cmp.Or(e.Title, e.What), since})
+			rows = append(rows, []string{e.ID + e.Queue, e.Step, whoOf(e), e.Line(), since})
 		}
 	}
 	lines := aligned(rows)
@@ -536,6 +537,7 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 			lines = slices.Concat(lines, plainly(l.What), textOf(*l.Action), plainly("satelle "+l.Do))
 		default:
 			lines = append(lines, plainly(l.What, l.Do)...)
+			lines = append(lines, plainly(changed(l.Change)...)...)
 		}
 	}
 	for _, h := range s.Held {
@@ -562,6 +564,17 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 		}
 	}
 	return lines
+}
+
+func changed(change *host.Judged) (lines []string) {
+	if change == nil {
+		return nil
+	}
+	for _, file := range change.Files {
+		lines = append(lines, "changes "+file.Path+":")
+		lines = append(lines, strings.Split(strings.TrimRight(file.Text, "\n"), "\n")...)
+	}
+	return append(lines, change.Cannot)
 }
 
 func age(d time.Duration) string {
@@ -637,6 +650,9 @@ func moves(h engine.Held) (lines []string) {
 
 func asked(a host.Action) []detail {
 	lines := append(textOf(a), plainly(fmt.Sprintf("satelle reply %d %s NOTE", a.ID, strings.Join(a.Answers(), "|")))...)
+	if a.Unmarked && a.Gate != "" {
+		return append(lines, plainly(fmt.Sprintf("satelle action pass %d %s REASON", a.ID, strings.Join(a.Answers(), "|")))...)
+	}
 	if a.Unmarked {
 		lines = append(lines, plainly(fmt.Sprintf("satelle action pass %d WHAT-ONLY-THE-OPERATOR-HAS", a.ID))...)
 	}
@@ -675,8 +691,14 @@ func textOf(a host.Action) []detail {
 	if a.Refused != "" {
 		under = append(under, "if it is refused: "+a.Refused)
 	}
+	if a.Advice != nil {
+		under = append(under, fmt.Sprintf("%s recommends %s: %s", a.Advice.By, a.Advice.Answer, a.Advice.Reason))
+	}
 	for i, o := range a.Options {
 		line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
+		if a.Gate != "" {
+			line = o.Title + ": " + o.Follows
+		}
 		if o.Recommended {
 			line += " (recommended)"
 		}
@@ -994,7 +1016,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Brought                                                                     engine.Brought
 		Call                                                                        engine.Call
 		ID, Reply                                                                   uint64
-		Note, Kind, Only                                                            string
+		Note, Kind, Only, Answer                                                    string
+		Question                                                                    *engine.Call
 		First                                                                       bool
 	}
 	json.Unmarshal(e.Evidence, &said)
@@ -1022,6 +1045,16 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	marked := false
 	switch e.Did {
+	case "started":
+		if q := said.Question; q != nil {
+			marked = !said.First
+			mark := ""
+			if marked {
+				mark = said.Gate
+			}
+			what = append(what, kindOf(q.Kind, mark, said.First)+":", q.Title)
+			said.Reason = q.Reason
+		}
 	case "asked":
 		mark := ""
 		if marked = said.Call.Kind == engine.CallAllow; marked {
@@ -1049,6 +1082,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		if marked = said.Only != ""; marked {
 			what = append(what, kindOf(said.Kind, said.Only, false))
 			said.Reason = onlyYou + " have: " + said.Only
+		} else if marked = said.Answer != ""; marked {
+			what = append(what, kindOf(said.Kind, said.Answer, false)+",", "recommends", said.Answer)
 		}
 	}
 	item := e.Item

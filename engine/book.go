@@ -620,6 +620,8 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
 				n.Worker = worker
+			} else if n.Question = v.question(a.Gate); n.Question != nil {
+				n.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
 			}
 		case op == "":
 			return entry{}, refuse("there is nothing to record for %s", a.Kind)

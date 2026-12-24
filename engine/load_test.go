@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -107,9 +108,14 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 	}
 }
 
-func TestCheckPassesTheFourWorkflowsWithNothingToReport(t *testing.T) {
+var withoutWords = []string{
+	"gate editor: it asks editor and has no question, yes and no: satelle status shows the text of the change instead",
+	"gate owner: it asks owner and has no question, yes and no: satelle status shows the text of the change instead",
+}
+
+func TestCheckPassesTheFourWorkflowsAndNotesOnlyTheGatesWithoutWords(t *testing.T) {
 	notes, err := Check(loaded(t, factoryDir))
-	if err != nil || len(notes) != 0 {
+	if err != nil || !slices.Equal(notes, withoutWords) {
 		t.Fatalf("notes %v, err %v", notes, err)
 	}
 }
@@ -120,7 +126,7 @@ func TestAFactoryNamesTheTagOfItsEpicsAndTheirTitles(t *testing.T) {
 	if !reflect.DeepEqual(set.Epics, want) {
 		t.Errorf("epics: %+v, want %+v", set.Epics, want)
 	}
-	if notes, err := Check(set); err != nil || len(notes) != 0 {
+	if notes, err := Check(set); err != nil || !slices.Equal(notes, withoutWords) {
 		t.Errorf("notes %v, err %v", notes, err)
 	}
 }
@@ -196,7 +202,7 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 }
 
 func TestCheckTakesAnInboxThatRaisesStories(t *testing.T) {
-	if notes, err := Check(requests(t)); err != nil || len(notes) != 0 {
+	if notes, err := Check(requests(t)); err != nil || !slices.Equal(notes, withoutWords) {
 		t.Errorf("notes %v, err %v", notes, err)
 	}
 }
@@ -223,7 +229,7 @@ steps = ["closed", "dropped"]
 func TestCheckRefusesAnInboxThatDoesNotFitItsWorkflow(t *testing.T) {
 	t.Parallel()
 	set := requests(t, "factory.toml", "[depends]", boxed)
-	if notes, err := Check(set); err != nil || len(notes) != 0 {
+	if notes, err := Check(set); err != nil || !slices.Equal(notes, withoutWords) {
 		t.Errorf("a sound inbox: notes %v, err %v", notes, err)
 	}
 	want := &Inbox{Name: "Wishes", Workflow: "request", Status: []InboxStatus{{"fresh", []string{"sort"}, true}, {"handled", []string{"processed", "refused"}, false}, {"over", []string{"closed", "dropped"}, false}}}
@@ -260,10 +266,32 @@ func TestCheckReportsMattersOfJudgementAndDoesNotRefuseThem(t *testing.T) {
 	for _, c := range []struct{ file, old, new, want string }{
 		{"article.toml", "[steps.done]", "[steps.spare]\ncommand = \"publish\"\npass = \"done\"\n\n[steps.done]", "nothing reaches step spare"},
 		{"article.toml", "gates = [\"facts\"]\npass = \"sign-off\"", `pass = "done"`, "at step draft reaches done with no gate"},
+		{"factory.toml", "[gates.vet]", "[gates.boss]\nperson = \"owner\"\n\n[gates.vet]", "gate boss: it asks owner and has no question, yes and no: satelle status shows the text of the change instead"},
 	} {
 		notes, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err != nil || !strings.Contains(strings.Join(notes, "\n"), c.want) {
 			t.Errorf("notes %v, err %v, want %q", notes, err, c.want)
+		}
+	}
+}
+
+func TestCheckRefusesWordsOfAGateThatCannotBeAsked(t *testing.T) {
+	const q, y, n = "question = \"May {item} change {files} of {title}?\"\n", "yes = \"It goes on.\"\n", "no = \"It goes back.\"\n"
+	for _, c := range []struct{ gate, words, want string }{
+		{"owner", q + y + n, ""},
+		{"vet", q + y + n, "gate vet: it has question, yes or no, and only a gate with a person asks in words"},
+		{"owner", q, "gate owner: question, yes and no are given together or not at all"},
+		{"owner", y + n, "gate owner: question, yes and no are given together or not at all"},
+		{"owner", "question = \" \"\n" + y + n, "gate owner: question is not one line of text"},
+		{"owner", q + "yes = \"It goes on.\\nAnd more.\"\n" + n, "gate owner: yes is not one line of text"},
+		{"owner", q + y + "no = \"It goes to {step}.\"\n", "gate owner: no holds {step}, and only {item}, {title} and {files} are filled in"},
+	} {
+		at, got := "[gates."+c.gate+"]\n", ""
+		if _, err := Check(loaded(t, edited(t, "factory.toml", at, at+c.words))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("gate %s with %q: %q, want %q", c.gate, c.words, got, c.want)
 		}
 	}
 }
@@ -427,7 +455,7 @@ func TestCheckRefusesAPrincipleThatIsNotDefinedAndNotesOneThatNothingLists(t *te
 		if err != nil {
 			fault = err.Error()
 		}
-		if note := strings.Join(notes, "\n"); fault != c.fault || note != c.note {
+		if note := strings.TrimPrefix(strings.Join(notes[len(withoutWords):], "\n"), "\n"); !slices.Equal(notes[:len(withoutWords)], withoutWords) || fault != c.fault || note != c.note {
 			t.Errorf("%s: refused with %q and noted %q, want %q and %q", c.name, fault, note, c.fault, c.note)
 		}
 	}

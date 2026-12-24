@@ -99,6 +99,8 @@ satelle start release
   goes by" in [The files of a factory](SUBSTRATE.md).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
+- A gate that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
+  Under a gate without one `satelle status` shows the text of the change that it judges, file by file.
 
 ## Tag stories
 
@@ -581,6 +583,8 @@ satelle reply 415 back "what does the second one cost?"
 satelle reply 418 once
 satelle reply 418 always "this may be a rule"
 satelle reply 418 no "keep them until March"
+satelle reply 421 yes "it is what I asked for"
+satelle reply 421 no "leave the deploy as it is"
 satelle take-back 431 "I chose the wrong one"
 satelle ask sto_1 action.toml
 ```
@@ -629,6 +633,12 @@ For both ways:
   a wait for an agent at its limit and a new description do not end it.
 - An action that is open again closes no other, also when that is one more than the factory allows at once. The next one
   opens when there is room.
+- The question of a gate, such as action 421 above, has the answers `yes` and `no`, each with a note that holds the
+  reason. The line under it says what follows from each. The answer is the verdict of the gate for that revision, the same
+  as with `satelle answer`, and cannot be taken back. Only the person or role that the gate names gives it, and the right
+  `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
+  another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
+  pages such a gate has its buttons Yes and No as before.
 - `back` needs a note, and so does `done` when the action names a value to give back.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
   orchestrator first, it replies too, until an action is marked `only you`. An `allow` is marked from the start.
@@ -706,6 +716,7 @@ The orchestrator does one of two things with it, unless it is an `allow`: see "W
 ```sh
 satelle reply 412 done "the token was in the store already"
 satelle action pass 412 "the account of the organisation at Fly"
+satelle action pass 421 yes "The change only renames a variable. Nothing that runs is touched."
 ```
 
 - `satelle reply` answers it, with the same answers as a person has. The note holds the reason, and is needed each time.
@@ -713,6 +724,8 @@ satelle action pass 412 "the account of the organisation at Fly"
 - `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
   more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
 - An action that the orchestrator added itself with `satelle ask` it can only pass on.
+- The question of a gate it cannot answer. It passes it on with `yes` or `no`, which it recommends, and the reason in one
+  or two sentences. `satelle status` then shows who recommends what and why.
 - `satelle action withdraw` is refused for it.
 
 A person deals with it so:
@@ -729,7 +742,8 @@ A person deals with it so:
   `waits for the orchestrator`. The number beside Actions in the menu is coloured while a marked one is open.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
-An earlier program refuses the setting and the key.
+An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
+`question`, `yes` and `no`.
 
 ## The factory on one screen
 
