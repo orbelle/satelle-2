@@ -378,7 +378,7 @@ func (h *Pages) stories(k *kept, r *http.Request) (string, any, bool) {
 
 func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{names: k.opens(r), at: k.to(atStories), who: who}
+	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
 	l.read(q, k.views)
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
@@ -448,7 +448,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))
-	if i := slices.IndexFunc(all, func(h hit) bool { return h.key() == cmp.Or(q.Get("open"), q.Get("shut")) }); i >= 0 {
+	if i := pointed(q, all, hit.key); i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
 	all, l.part = cut(all, rows, at, "page")

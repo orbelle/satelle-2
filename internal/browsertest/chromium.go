@@ -41,7 +41,7 @@ func program() (string, error) {
 	return "", errors.New("no Chromium is on PATH")
 }
 
-func NewChromium(t testing.TB) *Chromium {
+func NewChromium(t testing.TB, switches ...string) *Chromium {
 	t.Helper()
 	must := func(err error) {
 		t.Helper()
@@ -58,9 +58,9 @@ func NewChromium(t testing.TB) *Chromium {
 	must(err)
 	in, theirOut, err := os.Pipe()
 	must(err)
-	cmd := exec.Command(path, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+home, "--no-sandbox", "--no-first-run",
+	cmd := exec.Command(path, append(switches, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+home, "--no-sandbox", "--no-first-run",
 		"--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-gpu",
-		"--disable-dev-shm-usage", "--hide-scrollbars", "about:blank")
+		"--disable-dev-shm-usage", "--hide-scrollbars", "about:blank")...)
 	cmd.ExtraFiles = []*os.File{theirIn, theirOut}
 	must(cmd.Start())
 	theirIn.Close()

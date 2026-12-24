@@ -91,8 +91,7 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 		all = append(all, g.holds...)
 	}
 	at.Set("page", q.Get("page"))
-	key := cmp.Or(q.Get("open"), q.Get("shut"))
-	if i := slices.IndexFunc(all, func(it *engine.Item) bool { return it.ID == key }); i >= 0 {
+	if i := pointed(q, all, func(it *engine.Item) string { return it.ID }); i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
 	shown, part := cut(all, rows, at, "page")

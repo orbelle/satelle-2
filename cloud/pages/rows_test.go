@@ -648,3 +648,46 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
 }
+
+func TestAnAddressOpensEveryRowItNames(t *testing.T) {
+	t.Parallel()
+	w := lengthy(t)
+	for i, id := range []string{"sto_03", "sto_05"} {
+		w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(i + 1), By: "ann", What: cloud.ActHold, About: id, Reason: "no paper", Made: time.Now()})
+	}
+	for path, keys := range map[string][]string{
+		listed: {"s-sto_03", "s-sto_05"},
+		home:   {"s-sto_03", "s-sto_05"},
+		epics:  {"in-03:sto_03", "in-05:sto_05"},
+	} {
+		rows := rowsOf(w.page(opens(opens(path, keys[0]), keys[1])))
+		for _, key := range keys {
+			if row := rows[key]; !strings.Contains(row, `<tr class="detail">`) || !strings.Contains(row, "ann asked") {
+				t.Errorf("%s does not open %s with what was asked about it: %s", path, key, words(row))
+			}
+		}
+	}
+	for _, c := range []struct{ first, last string }{{"sto_03", "sto_28"}, {"sto_28", "sto_03"}} {
+		rows := rowsOf(w.page(opens(opens(opens(needs, c.first), c.last), "sto_gone")))
+		if !strings.Contains(rows["s-"+c.last], `<tr class="detail">`) || rows["s-"+c.first] != "" {
+			t.Errorf("Actions does not show the page of %s, which was opened after %s", c.last, c.first)
+		}
+	}
+}
+
+func TestTheArrowOfAStoryLeadsToItsListWithItsRowOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_waits", engine.Created{Title: "Haiku"})
+	w.asks("sto_asks", errand)
+	w.create("sto_ended", engine.Created{Title: "Ode"})
+	w.must(w.book.Move("sto_ended", "binned", "", "no", patron))
+	b, start := w.browse(home)
+	for _, id := range []string{"sto_waits", "sto_asks", "sto_ended"} {
+		story := b.Open(start.URL.Scheme + "://" + start.URL.Host + listed + "/" + id)
+		list := b.Click(story, "←")
+		if row := rowsOf(list.Body)["s-"+id]; !strings.Contains(row, `<tr class="detail">`) {
+			t.Errorf("the arrow of %s leads to %s, where its row is not open: %s", id, list.URL, words(row))
+		}
+	}
+}

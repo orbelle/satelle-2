@@ -194,5 +194,5 @@ func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {
 }
 
 func (p page) opensMachine() bool {
-	return slices.ContainsFunc(machines(p.Hosts, nil, p.state), func(m machine) bool { return m.key() == p.query.Get("open") })
+	return slices.ContainsFunc(machines(p.Hosts, nil, p.state), func(m machine) bool { return slices.Contains(p.query["open"], m.key()) })
 }

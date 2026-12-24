@@ -193,7 +193,7 @@ func (a aimed) here() string { return a.at }
 func (a aimed) about() []string { return a.names }
 
 func aims(k *kept, r *http.Request) (string, any, bool) {
-	return "Epics", aimed{k.to(atEpics), k.opens(r)}, k.aim() != nil
+	return "Epics", aimed{k.to(atEpics), k.opens(r.URL.Query()["open"]...)}, k.aim() != nil
 }
 
 func (p page) Aims() (n int) {
@@ -221,8 +221,11 @@ func (p page) Epics() table {
 		}
 		r.Cells = append(r.Cells, cell{Class: "progress", Bar: e.bar()}, cell{Class: "share", Text: fmt.Sprintf("%d%%", e.share())},
 			cell{Class: "numbers", Text: fmt.Sprintf("%d done, %d open", e.counts[partEnded], len(e.open))})
-		value, _, ok := nested(p.pointed())
-		if r.Open = r.Open || ok && value == e.value; r.Open {
+		inside := func(key string) bool {
+			value, _, ok := nested(key)
+			return ok && value == e.value
+		}
+		if r.Open = r.Open || slices.ContainsFunc(p.query["open"], inside) || slices.ContainsFunc(p.query["shut"], inside); r.Open {
 			within := p.within(e)
 			r.Within = &within
 		}
@@ -231,11 +234,9 @@ func (p page) Epics() table {
 	return t
 }
 
-func (p page) pointed() string { return cmp.Or(p.query.Get("open"), p.query.Get("shut")) }
-
 func (p page) within(e epic) table {
 	t := p.table("page", "No story is open.")
-	if i := slices.IndexFunc(e.open, func(s placed) bool { return e.prefix()+s.key() == p.pointed() }); i >= 0 {
+	if i := pointed(p.query, e.open, func(s placed) string { return e.prefix() + s.key() }); i >= 0 {
 		t.query.Set("page", fmt.Sprint(i/some+1))
 	}
 	var shown []placed
