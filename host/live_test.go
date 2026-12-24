@@ -3,6 +3,7 @@ package host
 import (
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -260,5 +261,244 @@ func TestTheLiveViewHoldsTheUnansweredMessages(t *testing.T) {
 		if e := l.Wishes.Entries[i]; e.ID != "sto_2" || e.Title != want || e.Step != "first" || e.Asks != "ann" || e.Since.IsZero() {
 			t.Errorf("entry %d is %+v, and not %q", i, e, want)
 		}
+	}
+}
+
+const nextFlow = `name = "line"
+start = "yard"
+[steps.yard]
+gates = ["left"]
+[steps.work]
+command = "small"
+gates = ["right"]
+pass = "shelf"
+[steps.shelf]
+queue = "train"
+pass = "last"
+[steps.margin]
+gates = ["ruler"]
+pass = "last"
+[steps.table]
+gates = ["patron"]
+pass = "last"
+[steps.cellar]
+park = true
+for = "hold"
+[steps.attic]
+park = true
+for = "orchestrator"
+[steps.last]
+end = true
+[[route]]
+from = ["*"]
+to = "work"
+[[route]]
+from = ["*"]
+to = "shelf"
+[[route]]
+from = ["*"]
+to = "margin"
+[[route]]
+from = ["*"]
+to = "table"
+[[route]]
+from = ["*"]
+to = "cellar"
+[[route]]
+from = ["*"]
+to = "attic"
+[gates.left]
+command = "small"
+[gates.right]
+command = "small"
+[gates.ruler]
+ask = "small"
+answer = "small"
+[gates.patron]
+person = "owner"
+[queues.train]
+workflow = "ride"
+start = "person"
+min = 1
+max = 1
+[workflows]
+default = "line"
+`
+
+const rideFlow = `name = "ride"
+start = "roll"
+[steps.roll]
+command = "small"
+pass = "over"
+[steps.over]
+end = true
+carried = "pass"
+`
+
+func newLined(t *testing.T) *trial {
+	t.Helper()
+	w := newTrial(t)
+	flows := filepath.Join(w.Root, folder, "workflows")
+	must(t, os.RemoveAll(flows))
+	write(t, filepath.Join(flows, "line.toml"), nextFlow)
+	write(t, filepath.Join(flows, "ride.toml"), rideFlow)
+	write(t, filepath.Join(w.Root, folder, "scripts", "small"), "#!/bin/sh\n")
+	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "small"), 0o755))
+	w.edit(configFile, "[machine]", "[trial]\nends = [\"shelf\", \"margin\", \"table\"]\n[machine]")
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "A line")
+	w.apply()
+	return w
+}
+
+func (w *trial) brings(id string, steps ...string) {
+	w.t.Helper()
+	must(w.t, w.Book.Create(id, engine.Created{Title: "Title of " + id, Repository: "child"}, ann))
+	must(w.t, w.Book.Revise(id, engine.Revision{ID: "made"}, satelle))
+	for _, step := range steps {
+		must(w.t, w.Book.Move(id, step, "", "it is so", ann))
+	}
+}
+
+func (w *trial) dueOf(fits func(a engine.Action) bool) engine.Action {
+	w.t.Helper()
+	due, err := w.Book.Due()
+	must(w.t, err)
+	i := slices.IndexFunc(due, fits)
+	if i < 0 {
+		w.t.Fatalf("what is looked for is not due: %+v", due)
+	}
+	return due[i]
+}
+
+func (w *trial) begins(id string) {
+	w.t.Helper()
+	a := w.dueOf(func(a engine.Action) bool { return a.Item == id && a.Kind != engine.KindWait })
+	must(w.t, w.Book.Do(a, satelle, worker))
+}
+
+func (w *trial) passes(id string) {
+	w.t.Helper()
+	w.begins(id)
+	under := w.Book.Begun(func(a engine.Action) bool { return a.Item == id })
+	must(w.t, w.Book.Finish(under[0].Answer(engine.Passed, ""), satelle))
+}
+
+func entriesOf(l Live, kind string) (ids []string) {
+	for _, v := range l.Views {
+		if v.Kind == kind {
+			for _, e := range v.Entries {
+				ids = append(ids, e.ID)
+			}
+		}
+	}
+	return ids
+}
+
+func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.T) {
+	t.Parallel()
+	w := newLined(t)
+	type span struct{ from, to time.Time }
+	since := map[string]span{}
+	later := func(id string, do func()) {
+		t.Helper()
+		from := time.Now()
+		do()
+		since[id] = span{from, time.Now()}
+	}
+	w.brings("sto_yard")
+	w.brings("sto_paused", "work")
+	must(t, w.Book.Pause("sto_paused", "", time.Time{}, "later", engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	w.brings("sto_runs", "work")
+	w.begins("sto_runs")
+	w.brings("sto_person", "table")
+	w.begins("sto_person")
+	later("sto_carried", func() { w.brings("sto_carried", "shelf") })
+	const task = "tsk_1"
+	later(task, func() {
+		offer := w.dueOf(func(a engine.Action) bool { return a.Kind == engine.KindOffer })
+		offer.Item = task
+		must(t, w.Book.Do(offer, ann, ""))
+	})
+	later("sto_queue", func() { w.brings("sto_queue", "shelf") })
+	later("sto_outside", func() { w.brings("sto_outside", "margin"); w.passes("sto_outside") })
+	later("sto_cellar", func() { w.brings("sto_cellar", "work", "cellar") })
+	later("sto_told", func() { w.brings("sto_told", "work") })
+	w.brings("sto_gate", "work")
+	later("sto_gate", func() { w.passes("sto_gate") })
+	later("sto_step", func() { w.brings("sto_step", "work") })
+
+	v := w.liveView()
+	hosts := func(all ...cloud.Host) {
+		t.Helper()
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: all} }))
+	}
+	says := func(when string, changes map[string]string) {
+		t.Helper()
+		want := map[string]string{
+			"sto_step": "waits for a machine: step work", "sto_gate": "waits for a machine: gate right", "sto_told": "waits for a machine: step work",
+			task: "waits for a machine: step roll", "sto_carried": "waits for " + task + ", which carries it", "sto_queue": "waits in queue train",
+			"sto_outside": "gate ruler waits for an answer from outside", "sto_cellar": "set aside from work: it is so",
+		}
+		maps.Copy(want, changes)
+		l := w.lives(v)
+		var ids []string
+		now := map[string]engine.Item{}
+		for _, it := range w.Items() {
+			now[it.ID] = it
+		}
+		for _, e := range l.Next.Entries {
+			ids = append(ids, e.ID)
+			if e.What != want[e.ID] {
+				t.Errorf("%s %s says %q, and not %q", when, e.ID, e.What, want[e.ID])
+			}
+			if at := since[e.ID]; e.Since.Before(at.from) || e.Since.After(at.to) {
+				t.Errorf("%s %s waits since %s, and not since %s", when, e.ID, e.Since, at.from)
+			}
+			if it := now[e.ID]; e.Title != it.Title || e.Step != it.Step {
+				t.Errorf("%s %s has title %q and step %q", when, e.ID, e.Title, e.Step)
+			}
+		}
+		if order := []string{task, "sto_told", "sto_gate", "sto_step", "sto_carried", "sto_queue", "sto_outside", "sto_cellar"}; !slices.Equal(ids, order) {
+			t.Errorf("%s next are %q, and not %q", when, ids, order)
+		}
+	}
+	says("without a server", nil)
+	nuc := cloud.Host{ID: 4, Machine: "nuc", Prime: true, Offer: json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill","sto_outside":"no machine has a ruler"}}`)}
+	hosts(nuc)
+	says("with a prime", map[string]string{"sto_told": "no machine has a quill", "sto_outside": "gate ruler waits for an answer from outside, and nobody looks for it: no machine has a ruler"})
+	nuc.Prime = false
+	hosts(nuc)
+	const nobody = "is due, and no machine is prime now"
+	says("without a prime", map[string]string{"sto_told": nobody, "sto_gate": nobody, "sto_step": nobody, task: nobody})
+}
+
+func TestTheLiveViewPutsWhatIsStoppedUnderActionsAndATrialUnderWaiting(t *testing.T) {
+	t.Parallel()
+	w := newLined(t)
+	w.brings("sto_person", "table")
+	w.begins("sto_person")
+	w.brings("sto_stops", "work", "attic")
+	tried := w.tried(w.beside(func() { w.edit("workflows/line.toml", "queue = \"train\"\n", "") }))
+	must(t, w.Book.Move(tried, "attic", "", "no ink", ann))
+	l := w.lives(w.liveView())
+	if got, want := entriesOf(l, engine.InActions), []string{"sto_person", "sto_stops"}; !slices.Equal(got, want) {
+		t.Errorf("under Actions are %q, and not %q", got, want)
+	}
+	if got := entriesOf(l, engine.InWaiting); !slices.Equal(got, []string{tried}) {
+		t.Errorf("under Waiting are %q, and not the trial %s", got, tried)
+	}
+	for _, v := range l.Views {
+		if v.Kind == engine.InStopped {
+			t.Errorf("there is a view of what is stopped: %+v", v)
+		}
+		for _, e := range v.Entries {
+			if e.ID == "sto_stops" && e.Asks != engine.ForOrchestrator {
+				t.Errorf("what is stopped waits for %q", e.Asks)
+			}
+		}
+	}
+	if len(l.Next.Entries) != 0 {
+		t.Errorf("next are %+v", l.Next.Entries)
 	}
 }

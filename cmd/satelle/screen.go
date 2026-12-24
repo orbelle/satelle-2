@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -26,6 +27,7 @@ const (
 	narrow   = 8
 	least    = 20
 	headRows = 2
+	newest   = 3
 	below    = 76
 	yellow   = "\x1b[33m"
 	magenta  = "\x1b[35m"
@@ -257,34 +259,40 @@ func frame(s seen, now time.Time, width, height int) []string {
 		}
 		return s.live.Page + path
 	}
-	lists, others := listsOf(s.live.Views)
+	lists, others := listsOf(s.live.Views, engine.InActions, engine.InRunning)
+	lists = append(lists, listOf(s.live.Next))
 	if w := s.live.Wishes; w != nil {
-		lists = slices.Insert(lists, 0, list{View: *w, kept: len(w.Entries), rest: "%d more"})
+		lists = slices.Insert(lists, 0, listOf(*w))
 	}
 	if s.live.Inbox != nil {
 		others = slices.Insert(others, 0, *s.live.Inbox)
 	}
 	planned := schedulesOf(s.live.Schedules, now, width)
-	planned = planned[:min(len(planned), max(0, height-1-len(rows)))]
-	left := fit(lists, height-1-len(rows)-len(planned))
-	if left > 0 && !hides(lists) {
+	room, second, plans, does, events := height-1-len(rows), 1, len(planned), tell(lists, s.live, now, math.MaxInt), min(newest, len(s.live.Latest))
+	left := fit(lists, room-second-plans-does-events-min(1, events), engine.InNext)
+	give := func(n *int) {
+		given := min(*n, max(0, -left))
+		*n -= given
+		left += given
+	}
+	if give(&events); events == 0 && len(s.live.Latest) != 0 {
+		left++
+	}
+	give(&does)
+	give(&second)
+	give(&plans)
+	if left < 0 {
+		left = fit(lists, room, engine.InWishes, engine.InRunning, engine.InActions)
+	}
+	tell(lists, s.live, now, does)
+	if second != 0 {
 		rows = slices.Insert(rows, 1, technical(s, width))
-		left--
 	}
-	left = tell(lists, s.live, now, left)
-	events, blanks := 0, 0
-	if len(s.live.Latest) != 0 && left >= 2 {
-		if left >= 4 {
-			blanks = 2
-		}
-		events = min(len(s.live.Latest), left-blanks-1)
-	} else if left >= 2 {
-		blanks = 2
-	}
-	if blanks != 0 {
+	if left > 0 {
 		rows = append(rows, "")
+		events = min(len(s.live.Latest), events+max(0, left-2))
 	}
-	rows = append(append(rows, listed(lists, to, now, width)...), planned...)
+	rows = append(append(rows, listed(lists, to, now, width)...), planned[:plans]...)
 	if events != 0 {
 		rows = append(append(rows, cut("Latest", width)), latest(s.live, events, to, width)...)
 	}
@@ -396,19 +404,21 @@ func versionsOf(s seen) string {
 	return "another version: " + line
 }
 
-func listsOf(views []engine.View) (lists []list, others []engine.View) {
-	shown := []string{engine.InActions, engine.InStopped, engine.InRunning}
+func listOf(v engine.View) list {
+	l := list{View: v, kept: len(v.Entries), rest: "%d more"}
+	if v.Kind == engine.InRunning {
+		l.rest = "%d older ones run too"
+		l.Entries = slices.SortedStableFunc(slices.Values(v.Entries), func(a, b engine.Entry) int { return b.Since.Compare(a.Since) })
+	}
+	return l
+}
+
+func listsOf(views []engine.View, shown ...string) (lists []list, others []engine.View) {
 	for _, kind := range shown {
 		for _, v := range views {
-			if v.Kind != kind || len(v.Entries) == 0 {
-				continue
+			if v.Kind == kind {
+				lists = append(lists, listOf(v))
 			}
-			l := list{View: v, kept: len(v.Entries), rest: "%d more"}
-			if kind == engine.InRunning {
-				l.rest = "%d older ones run too"
-				l.Entries = slices.SortedStableFunc(slices.Values(v.Entries), func(a, b engine.Entry) int { return b.Since.Compare(a.Since) })
-			}
-			lists = append(lists, l)
 		}
 	}
 	for _, v := range views {
@@ -419,50 +429,38 @@ func listsOf(views []engine.View) (lists []list, others []engine.View) {
 	return lists, others
 }
 
-func fit(lists []list, height int) (left int) {
-	for {
-		left = height
-		most, runs := -1, -1
-		for i, l := range lists {
-			left -= l.rows()
-			switch {
-			case l.kept == 0:
-			case l.Kind == engine.InRunning:
-				runs = i
-			case most < 0 || l.kept >= lists[most].kept:
-				most = i
+func fit(lists []list, height int, gives ...string) (left int) {
+	left = height
+	for _, l := range lists {
+		left -= l.rows()
+	}
+	for _, kind := range gives {
+		for i := range lists {
+			l := &lists[i]
+			for l.Kind == kind && left < 0 && l.kept > 0 {
+				left += l.rows()
+				l.kept--
+				left -= l.rows()
 			}
 		}
-		if runs >= 0 {
-			most = runs
-		}
-		if left >= 0 || most < 0 {
-			return left
-		}
-		lists[most].kept--
 	}
+	return left
 }
 
-func hides(lists []list) bool {
-	return slices.ContainsFunc(lists, func(l list) bool { return l.hidden() != 0 })
-}
-
-func tell(lists []list, l host.Live, now time.Time, left int) int {
-	if hides(lists) {
-		return left
-	}
+func tell(lists []list, l host.Live, now time.Time, most int) (lines int) {
 	for i := range lists {
 		if lists[i].Kind != engine.InRunning {
 			continue
 		}
+		lists[i].does = nil
 		for _, e := range lists[i].Entries {
 			does := deeds(l, e, now)
-			does = does[:min(len(does), max(0, left))]
-			left -= len(does)
+			does = does[:min(len(does), most-lines)]
+			lines += len(does)
 			lists[i].does = append(lists[i].does, does)
 		}
 	}
-	return left
+	return lines
 }
 
 func deeds(l host.Live, e engine.Entry, now time.Time) (all []deed) {
@@ -496,16 +494,20 @@ func (d deed) line(indent, width int) string {
 
 func listed(lists []list, to func(string) string, now time.Time, width int) (rows []string) {
 	type line struct {
-		id, step, who, age cell
-		title              []cell
+		id, step, who, age, waits cell
+		title                     []cell
 	}
 	var lines [][]line
-	var id, step, who, ago int
-	room := least
+	var id, step, who, ago, awaits int
+	room, longest := least, 1
 	for _, l := range lists {
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
 			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			if l.Kind == engine.InNext {
+				n.title, n.waits = []cell{{text: e.Title}}, cell{text: e.What}
+				awaits, longest = max(awaits, cells(plain(e.What))), max(longest, cells(plain(e.Title)))
+			}
 			if e.ID != "" {
 				n.id = cell{text: e.ID, to: to(cloud.StoryAt(e.ID))}
 			}
@@ -544,18 +546,27 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		}
 		*widest--
 	}
+	type column struct {
+		of    []cell
+		width int
+	}
 	for i, l := range lists {
-		head := cell{text: fmt.Sprintf("%s %s", l.Label, sizeOf(l.View))}
-		if l.Kind != engine.InWishes {
-			head.to = to(cloud.ViewAt(l.Kind, l.Name))
-		}
-		rows = append(rows, drawn(width, head))
+		rows = append(rows, drawn(width, headingOf(l, to)...))
 		for at, n := range lines[i] {
 			var parts []cell
-			for _, c := range []struct {
-				of    []cell
-				width int
-			}{{[]cell{n.id}, id}, {[]cell{n.step}, step}, {[]cell{n.who}, who}, {n.title, max(0, title())}} {
+			columns := []column{{[]cell{n.id}, id}, {[]cell{n.step}, step}, {[]cell{n.who}, who}, {n.title, max(0, title())}}
+			if l.Kind == engine.InNext {
+				both := max(0, title())
+				if who != 0 {
+					both += 2 + who
+				}
+				if wait := min(awaits, max((both-2)/2, both-2-longest)); wait > 0 {
+					columns = append(columns[:2], column{n.title, both - 2 - wait}, column{[]cell{n.waits}, wait})
+				} else {
+					columns = append(columns[:2], column{n.title, both})
+				}
+			}
+			for _, c := range columns {
 				if c.width == 0 {
 					continue
 				}
@@ -579,6 +590,21 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		}
 	}
 	return rows
+}
+
+func headingOf(l list, to func(string) string) []cell {
+	link := to(cloud.ViewAt(l.Kind, l.Name))
+	switch l.Kind {
+	case engine.InWishes:
+		link = ""
+	case engine.InNext:
+		link = to("")
+	}
+	size := cell{text: sizeOf(l.View), to: link}
+	if l.Kind == engine.InActions && len(l.Entries) != 0 {
+		size.colour = yellow
+	}
+	return []cell{{text: l.Label + " ", to: link}, size}
 }
 
 func titleOf(e engine.Entry) []cell {

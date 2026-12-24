@@ -122,6 +122,20 @@ func WorkOf(gate string) string {
 	return "gate " + gate
 }
 
+func (a Action) Comes(instead, left string) string {
+	if instead != "" && a.Kind != KindPerson {
+		return instead + left
+	}
+	work := a.Reason
+	if a.Works() || a.Kind == KindPerson {
+		work = "step " + a.Step
+		if a.Gate != "" {
+			work = WorkOf(a.Gate)
+		}
+	}
+	return "waits for a machine: " + work + left
+}
+
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
 
 func Fits(wants, has []string, late bool) bool {

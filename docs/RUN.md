@@ -420,9 +420,9 @@ satelle unhold sto_1
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
-  each one waits for and since when; the screen has their number. Stopped is
-  what a parked step or a queue leaves to the orchestrator. On the web it is
-  under Actions, with `orchestrator` under Who. A parked step says with `for` in which list
+  each one waits for and since when; the screen has their number. Stopped in
+  `satelle status` is what a parked step or a queue leaves to the orchestrator. On the web and on the
+  screen it is under Actions, with `orchestrator` as the one it waits for. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
 Update every machine of the factory and its server before the first hold. An
@@ -1037,19 +1037,22 @@ it. A change is on it within three seconds.
 - The second line has the installed version, the applied commit of the factory
   with its date, and the server that the factory has joined. When a newer commit
   waits to be applied, it says so as `satelle status` does. The commit is a link
-  where the repository of the factory has a web address. When there is no room for
-  all stories, this line is left out before any of them.
+  where the repository of the factory has a web address.
 - Under these stands one line for each of these that holds: the factory is not
   served, the server does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
 - Messages, when there are any, has the [messages to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story)
   that nobody has answered, the oldest first: the story, its step, who wrote it with their role, the number and the
-  text. When there is no room for all, the newest are left out and a line says how many.
-- Actions, Stopped and Running have a line for each entry: ID, step, who works on it
-  and where, title, and for how long. The pages list Stopped under Actions, but for
-  a trial, which they list under Waiting. Running starts with what began last. When there is no room for all, the oldest are left
-  out and a line says how many.
+  text.
+- Actions, Running, Next and Latest follow in this order, as on the page Active. The first three are always there, with a 0
+  when they hold nothing. The number of Actions is yellow while one is open, also when it is for the orchestrator.
+- Actions and Running have a line for each entry: ID, step, who works on it and where or whom it
+  waits for, title, and for how long. Running starts with what began last. What `satelle status` has under Stopped is
+  at the end of Actions, but for a trial, which counts under Waiting in the last line.
+- Next has the same items in the same order as [on the page Active](#the-pages-of-a-factory). A line has the ID, the step, the title,
+  what the item waits for, such as `waits for a machine: step code`, and for how long. An action that was answered on the web
+  stays under Actions until the machine that is prime has recorded the answer.
 - Where actions are for the orchestrator first, the title of an entry that waits for the
   answer to an action begins with the kind. It is `do, only you: TITLE`, with `only you`
   in magenta, for one that only a person answers, and
@@ -1064,8 +1067,7 @@ it. A change is on it within three seconds.
   [SUBSTRATE.md](SUBSTRATE.md), the line says `quiet for`, in yellow. What an agent
   program reports while a long command runs counts as a sign of life.
 - What runs on another machine is as old as the last beat of that machine. A
-  machine with an older release sends none of this. When there is no room for all
-  stories, these lines are left out first.
+  machine with an older release sends none of this.
 - Schedules, in a factory that has some, has a line for each one for the factory
   and each one that this machine has a task of: how often it runs, the run that
   goes on, when the next is due or who put it on hold, and how the last one ended.
@@ -1075,10 +1077,16 @@ it. A change is on it within three seconds.
   for what Satelle did itself.
 - The last line begins with the number of new requests, under the name of their view,
   in a factory whose substrate has the table `inbox`. Then it has the number in each
-  other view.
+  other view. An item in Next is also counted there.
+
+When the window is too short for all, rows are left out in this order: the events of Latest but for the newest three, the lines of
+Next from its end, the rest of Latest, what is done under Running, the second line, Schedules, the newest of Messages, the
+oldest of Running, and last the end of Actions. Next, Messages, Running and Actions keep their heading, and a line under it
+says how many more there are.
 
 In a factory that has joined a server, its name, each ID and each number is a link
-to its page, in a terminal that opens links (OSC 8). The detail is on the pages
+to its page, in a terminal that opens links (OSC 8). The heading of Actions leads to the page Actions, that of Running to what
+runs, and that of Next to the page Active, where that list stands. Messages, Schedules and Latest have no link. The detail is on the pages
 and in `satelle status`.
 
 ## Finish what holds the most back

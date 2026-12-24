@@ -458,6 +458,13 @@ func (k *kept) meet(hosts []cloud.Host) {
 	}
 }
 
+func (k *kept) instead(id string) string {
+	if len(k.hosts) != 0 && !k.led {
+		return "is due, and no machine is prime now"
+	}
+	return k.waits[id]
+}
+
 func (k *kept) says(l line) string {
 	said, waits := l.What, k.waits[l.Item]
 	switch {
@@ -471,27 +478,15 @@ func (k *kept) says(l line) string {
 		return said + ", and nobody looks for it: " + waits
 	case !l.Due || l.due.Kind == engine.KindPerson:
 		return said
-	case len(k.hosts) != 0 && !k.led:
-		said = "is due, and no machine is prime now"
-	case waits != "":
-		said = waits
 	}
-	return said + l.Left
+	return cmp.Or(k.instead(l.Item), said) + l.Left
 }
 
 func (k *kept) waitsFor(l line) string {
-	said := k.says(l)
-	if !l.Due || !strings.HasPrefix(said, l.What) {
-		return said
+	if !l.Due {
+		return k.says(l)
 	}
-	if l.due.Works() || l.due.Kind == engine.KindPerson {
-		work := "step " + l.Step
-		if l.Gate != "" {
-			work = engine.WorkOf(l.Gate)
-		}
-		said = work + l.Left
-	}
-	return "waits for a machine: " + said
+	return l.due.Comes(k.instead(l.Item), l.Left)
 }
 
 func (k *kept) tells(l line) string {

@@ -24,8 +24,6 @@ const (
 	atPerformance = "performance"
 	atActions     = engine.InActions
 
-	inNext = "next"
-
 	shown = 10
 )
 
@@ -132,7 +130,7 @@ func (e placed) age() cell {
 		}
 	}
 	if c.Ago.IsZero() && e.it != nil {
-		if c.Ago = e.it.Entered; e.kind == inNext {
+		if c.Ago = e.it.Entered; e.kind == engine.InNext {
 			c.Ago = e.it.Since
 		}
 	}
@@ -284,10 +282,10 @@ func (k *kept) sort(due []engine.Action) {
 }
 
 func (k *kept) coming(due []engine.Action) folder {
-	f := folder{Label: "Next", Empty: "Nothing comes next.", kind: inNext}
+	f := folder{Label: "Next", Empty: "Nothing comes next.", kind: engine.InNext}
 	var idle []string
 	for _, v := range k.views {
-		if !slices.Contains([]string{engine.InBefore, engine.InStart, engine.InQueue, engine.InWaiting}, v.kind) {
+		if !engine.MayCome(v.kind) {
 			continue
 		}
 		for _, e := range v.entries {
@@ -690,7 +688,7 @@ func (p page) awaited(e placed) [][]chip {
 }
 
 func (p page) reason(e placed) string {
-	if e.kind == inNext && e.it.Task != "" {
+	if e.kind == engine.InNext && e.it.Task != "" {
 		awaits, _ := engine.Ahead(p.applied, p.state, p.now, e.it.ID)
 		return awaits
 	}
@@ -700,7 +698,7 @@ func (p page) reason(e placed) string {
 	}
 	var said []string
 	for _, l := range lines {
-		if e.kind == inNext {
+		if e.kind == engine.InNext {
 			said = append(said, p.kept.waitsFor(l))
 		} else {
 			said = append(said, p.Says(l))
@@ -752,7 +750,7 @@ func (p page) closed(e placed) []cell {
 	}
 	if it := e.it; it != nil {
 		c := p.label(it, ofStep, it.Step)
-		if e.kind != engine.InStopped && e.kind != inNext {
+		if e.kind != engine.InStopped && e.kind != engine.InNext {
 			c.Class = p.stands(it)
 		}
 		id.Text, step.Badge, step.Label, category.Chips = it.ID, &c, ofStep.name(), p.category(it)
