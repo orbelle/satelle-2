@@ -17,6 +17,7 @@ const (
 	InStart   = "start"
 	InQueue   = "queues"
 	InWaiting = "waiting"
+	InNext    = "next"
 )
 
 type View struct {
@@ -119,6 +120,10 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		}
 	}
 	return views
+}
+
+func MayCome(kind string) bool {
+	return slices.Contains([]string{InBefore, InStart, InQueue, InWaiting}, kind)
 }
 
 func Coming(applied Applied, state State, due []Action, now time.Time, idle []string) (ids []string) {

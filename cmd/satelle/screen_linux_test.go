@@ -310,6 +310,28 @@ func TestAnOpenScreenSaysWhatTheAgentAndThenTheGateDoes(t *testing.T) {
 	w.stop()
 }
 
+func TestAStoryIsUnderNextUntilAMachineWorksOnIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	pause := filepath.Join(w.stage, "pause-code")
+	w.write(pause, "")
+	id := w.story("Part one", part("one", "2", "2"))
+	s := w.screen()
+	w.serve()
+	s.shows("Actions 0", "Running 1\n  "+id+"  code", "Next 0")
+	w.stop()
+	w.ok("move", id, "blocked", "which", "one")
+	s.shows("Actions 1\n  "+id+"  blocked", "Running 0", "Next 0")
+	w.ok("move", id, "code", "this", "one")
+	s.shows("Actions 0", "Running 0", "Next 1\n  "+id+"  code  Part one", "waits for a machine: step code")
+	w.serve()
+	s.shows("Actions 0", "Running 1\n  "+id+"  code", "Next 0")
+	s.press("q")
+	s.ends()
+	w.must(os.Remove(pause))
+	w.stop()
+}
+
 func TestScreenEndsOnlyOnQAndCtrlC(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

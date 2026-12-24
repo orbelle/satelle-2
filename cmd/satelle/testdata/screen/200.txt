@@ -2,15 +2,17 @@
 installed 2.9.2    process ␛]8;;https://git.example.com/team/trial/commit/0123abcdef4567890123abcdef4567890123abcd␛\0123abcd␛]8;;␛\ of 2026-12-22 02:59    server satelle.example
 an agent does not work: reviewer@nuc is failing
 
-␛]8;;https://satelle.example/f/trial/needs␛\Actions 2␛]8;;␛\
+␛]8;;https://satelle.example/f/trial/needs␛\Actions ␛]8;;␛\␛[33m␛]8;;https://satelle.example/f/trial/needs␛\3␛]8;;␛\␛[39m
   ␛]8;;https://satelle.example/f/trial/stories/sto_asks␛\sto_asks␛]8;;␛\   agree        owner                     Is the starter factory public or private?                                                                                                        35m
   ␛]8;;https://satelle.example/f/trial/queues/release␛\release␛]8;;␛\                                           queue release holds 2 and waits to be started by person
-␛]8;;https://satelle.example/f/trial/stopped␛\Stopped 1␛]8;;␛\
-  ␛]8;;https://satelle.example/f/trial/stories/sto_stops␛\sto_stops␛]8;;␛\  blocked                                A story stays apart until the release merges it                                                                                                   1h
-␛]8;;https://satelle.example/f/trial/running␛\Running 3␛]8;;␛\
+  ␛]8;;https://satelle.example/f/trial/stories/sto_stops␛\sto_stops␛]8;;␛\  blocked      orchestrator              A story stays apart until the release merges it                                                                                                   1h
+␛]8;;https://satelle.example/f/trial/running␛\Running ␛]8;;␛\␛]8;;https://satelle.example/f/trial/running␛\3␛]8;;␛\
   ␛]8;;https://satelle.example/f/trial/stories/sto_gates␛\sto_gates␛]8;;␛\  validate     unit@home, reviewer@home  A full backlog makes the factory finish what it has begun before it takes in more                                                                32s
   ␛]8;;https://satelle.example/f/trial/stories/tsk_1␛\tsk_1␛]8;;␛\      integration  integration@nuc                                                                                                                                                             9m
   ␛]8;;https://satelle.example/f/trial/stories/sto_wide␛\sto_wide␛]8;;␛\   code         coder@home                日本語の題名                                                                                                                                      1d
+␛]8;;https://satelle.example/f/trial/␛\Next ␛]8;;␛\␛]8;;https://satelle.example/f/trial/␛\2␛]8;;␛\
+  ␛]8;;https://satelle.example/f/trial/stories/sto_next␛\sto_next␛]8;;␛\   code         The words of a page are read aloud to who asks for it                                                                                      waits for a machine: step code   4m
+  ␛]8;;https://satelle.example/f/trial/stories/sto_queue␛\sto_queue␛]8;;␛\  approved     Print it                                                                                                                                   waits in queue release           3h
 Latest
   11:59  ␛]8;;https://satelle.example/f/trial/stories/tsk_1␛\tsk_1␛]8;;␛\     integration@nuc  integration started
   11:58  ␛]8;;https://satelle.example/f/trial/stories/sto_plan␛\sto_plan␛]8;;␛\                   now at code
@@ -18,7 +20,5 @@ Latest
   11:56  ␛]8;;https://satelle.example/f/trial/stories/sto_plan␛\sto_plan␛]8;;␛\  reviewer@nuc     plan-review failed
   11:55            ann              applied commit 0123abcd, brought by no story
   11:54                             machine.checked reviewer on nuc failing
-
-
 
 ␛]8;;https://satelle.example/f/trial/before/inbox␛\inbox 11␛]8;;␛\    ␛]8;;https://satelle.example/f/trial/hold␛\On hold 2␛]8;;␛\    ␛]8;;https://satelle.example/f/trial/start/backlog␛\backlog 24 of 15␛]8;;␛\    ␛]8;;https://satelle.example/f/trial/queues/a%2Fb␛\a/b 1␛]8;;␛\

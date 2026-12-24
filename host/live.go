@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ type Live struct {
 	Serves   string
 	Machines []Taken
 	Views    []engine.View
+	Next     engine.View
 	Inbox    *engine.View
 	Wishes   *engine.View
 	Latest   []Event
@@ -214,12 +216,14 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 			return Live{}, err
 		}
 	}
+	left := f.leftOf(due)
 	hosts, here := f.machines(c, joined)
 	shorts, ended := cloud.Shorts(hosts), map[string]bool{}
 	there, gone := f.fleet(joined)
 	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		l.Views = engine.Views(applied, state, due, time.Now(), gone)
+		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), gone), state)
+		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
 		l.Inbox = engine.NewRequests(applied, state)
 		l.Wishes = wished(state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
@@ -270,6 +274,88 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		l.elsewhere()
 	}
 	return l, nil
+}
+
+func unstopped(views []engine.View, state engine.State) []engine.View {
+	at := func(kind string) int {
+		return slices.IndexFunc(views, func(v engine.View) bool { return v.Kind == kind })
+	}
+	stopped := at(engine.InStopped)
+	for _, e := range views[stopped].Entries {
+		into := &views[at(engine.InActions)]
+		if it := state.Items[e.ID]; it != nil && it.Trial != nil {
+			into = &views[at(engine.InWaiting)]
+		}
+		e.Asks = cmp.Or(e.Asks, engine.ForOrchestrator)
+		into.Entries = append(into.Entries, e)
+	}
+	return slices.Delete(views, stopped, stopped+1)
+}
+
+func (f *Factory) leftOf(due []engine.Action) []string {
+	all := make([]string, len(due))
+	for i, a := range due {
+		if left, ok := f.Book.Left(a); ok {
+			all[i] = fmt.Sprintf(", and %s is left of its agent_wait", left.Round(time.Second))
+		}
+	}
+	return all
+}
+
+func nextOf(applied engine.Applied, state engine.State, due []engine.Action, views []engine.View, hosts []cloud.Host, left []string) engine.View {
+	next := engine.View{Kind: engine.InNext, Label: "Next"}
+	prime, led := cloud.PrimeOf(hosts)
+	waits := prime.Waits()
+	var idle []string
+	for _, v := range views {
+		if engine.MayCome(v.Kind) {
+			for _, e := range v.Entries {
+				idle = append(idle, e.ID)
+			}
+		}
+	}
+	for _, id := range engine.Coming(applied, state, due, time.Now(), idle) {
+		it, instead := state.Items[id], waits[id]
+		if len(hosts) != 0 && !led {
+			instead = "is due, and no machine is prime now"
+		}
+		e := engine.Entry{ID: id, Title: it.Title, Step: it.Step}
+		var says []string
+		aside, set := engine.SetAside(applied, state, id)
+		if set {
+			e.Since = aside.Since
+		}
+		for _, key := range slices.Sorted(maps.Keys(it.Open)) {
+			open := it.Open[key]
+			said := engine.WorkOf(open.Gate) + " waits for an answer from outside"
+			if why := waits[id]; why != "" {
+				said += ", and nobody looks for it: " + why
+			}
+			says = append(says, said)
+			if e.Since.IsZero() || open.Started.Before(e.Since) {
+				e.Since = open.Started
+			}
+		}
+		for i, a := range due {
+			switch {
+			case a.Item != id || a.Kind == engine.KindCheck:
+			case a.Kind == engine.KindWait && set:
+				says = slices.Insert(says, 0, a.Reason)
+			case a.Kind != engine.KindWait:
+				says = append(says, a.Comes(instead, left[i]))
+			case a.Attempt == 0:
+				says = append(says, a.Reason)
+			}
+		}
+		if e.What = strings.Join(says, "; "); it.Task != "" {
+			e.What, _ = engine.Ahead(applied, state, time.Now(), id)
+		}
+		if e.Since.IsZero() {
+			e.Since = it.Since
+		}
+		next.Entries = append(next.Entries, e)
+	}
+	return next
 }
 
 func wished(state engine.State) *engine.View {

@@ -602,10 +602,12 @@ type section struct {
 }
 
 func (c call) views(s host.Status) {
-	lists, others := listsOf(s.Views)
+	lists, others := listsOf(s.Views, engine.InActions, engine.InStopped, engine.InRunning)
 	views := []engine.View{}
 	for _, l := range lists {
-		views = append(views, l.View)
+		if len(l.Entries) != 0 {
+			views = append(views, l.View)
+		}
 	}
 	for _, v := range s.Views {
 		waits := slices.ContainsFunc(s.Queues, func(l host.Line) bool { return v.Kind == engine.InQueue && l.Queue == v.Name })

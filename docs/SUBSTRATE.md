@@ -608,7 +608,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.criteria` | With `true`, the agent of this step judges each criterion of the text. See "A verdict for each criterion". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active has those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
 | `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is an issue on Active, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
@@ -924,8 +924,8 @@ echo "$left" | xargs -d '\n' rm -rf
 ```
 
 **A run that fails.** The task has failed when a step fails or cannot be done and names no step for that, or when it comes
-to an end with `carried = "fail"`. The schedule is then listed for the orchestrator, under Stopped in the
-terminal and under Actions on the web, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
+to an end with `carried = "fail"`. The schedule is then listed for the orchestrator, under Stopped in
+`satelle status` and under Actions on the web and on the screen, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
 `satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the
