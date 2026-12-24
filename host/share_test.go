@@ -1181,6 +1181,89 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	}
 }
 
+func (m *member) lentBy(p *places) {
+	m.t.Helper()
+	program, err := os.Executable()
+	must(m.t, err)
+	watch, err := watching(program)
+	must(m.t, err)
+	m.lent = &lent{watch, p, func(ready bool) bool { return ready }}
+}
+
+func TestWorkFromAnotherPrimeWaitsForAPlaceOfTheMachine(t *testing.T) {
+	file := filepath.Join(ownFolder(t), ownFile)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	fl.ready()
+	a, b := fl.hosts[0], fl.hosts[1]
+	b.stop()
+	write(t, file, "items = 2\n")
+	p := &places{}
+	must(t, p.joins([]string{b.Root, "other"}, time.Now()))
+	holds := func(items ...string) {
+		t.Helper()
+		must(t, p.says("other", func() atHand { return atHand{busy: items, own: 2, most: 2} }, time.Now()))
+	}
+	holds()
+	must(t, p.says(b.Root, func() atHand { return atHand{own: 1, most: 1} }, time.Now()))
+	for _, item := range []string{"one", "two"} {
+		if began, err := p.begins("other", item, time.Now(), func() (bool, error) { return true, nil }); !began || err != nil {
+			t.Fatalf("the other factory does not get a place: %v", err)
+		}
+	}
+	b.lentBy(p)
+	b.serve()
+	const taken = "the places of this machine are taken: it has 2, this factory holds 0 and others hold 2"
+	offers := func() offer { o, _ := offered(a.role.known()[1]); return o }
+	a.until("the offer says that the machine is full", func() bool { return a.role.known()[1].Serves && offers().Full == taken })
+	a.raise("sto_1")
+	a.until("the prime has its own work", func() bool { return exists(filepath.Join(fl.stage, "sto_1")) })
+	a.raise("sto_2")
+	a.lists("sto_2", func(s Status) []Line { return s.Places }, taken)
+	if who := a.runs("sto_2"); who != "" {
+		t.Fatalf("the item is given to %s", who)
+	}
+
+	var fell sync.Once
+	asked := func(*http.Request) {
+		if a.runs("sto_2") == "host 2" {
+			fell.Do(func() {
+				write(t, file, "items = 1\n")
+				if err := p.measure(time.Now().Add(time.Minute)); err != nil {
+					t.Error(err)
+				}
+			})
+		}
+	}
+	a.asked.Store(&asked)
+	holds("one")
+	waits := func() bool {
+		b.share.mu.Lock()
+		defer b.share.mu.Unlock()
+		return len(b.share.tasks) == 1 && strings.Contains(p.may(b.Root, "sto_2", time.Now()), "it has 1, this factory holds 0 and others hold 1")
+	}
+	b.until("the item is given and waits", waits)
+	for range 3 {
+		s.silent(cloud.LeaseLife/2, 2)
+		b.until("the lease is renewed", func() bool {
+			return column(t, s.Owner, "SELECT (until > now() + interval '15 seconds')::text FROM cloud.leases WHERE host = 2")[0] == "true"
+		})
+	}
+	if !waits() || exists(filepath.Join(fl.stage, "sto_2")) {
+		t.Fatal("the item runs without a place")
+	}
+	holds()
+	b.until("the item runs", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	for _, id := range []string{"sto_1", "sto_2"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+		a.until(id+" ends", func() bool { return a.ended(id) })
+	}
+	fl.begins("sto_2", 1)
+	if n := a.trial.counts("sto_2"); n[engine.OpLapsed] != 0 {
+		t.Errorf("the record of the item that waited is %v", n)
+	}
+}
+
 func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

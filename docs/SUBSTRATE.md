@@ -21,7 +21,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | Key | What it says |
 |---|---|
 | `name` | The name of the factory. |
-| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". |
+| `machine.items` | How many items this machine works on at once, at least 1. With `parallel.limit` it can be left out, and is then that limit; it is never more. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. |
 | `machine.pressure.memory` | The same for memory. |
 | `machine.pressure.io` | The same for input and output. |
@@ -354,6 +354,41 @@ pressure = { cpu = 40, io = 20 }
 down = "1m"
 up = "3m"
 ```
+
+#### Several factories on one machine
+
+The service works for every factory that is given to it, and they share the places of the machine. All together never
+begin more than that number, and no factory gets more than its own `machine.items`, `machine.load` and
+`machine.pressure` allow. All of them go by the same measurement.
+
+How many places the machine has is set by the user who runs the service, in `~/.config/satelle/machine.toml`, or in
+`satelle/machine.toml` in the folder that `XDG_CONFIG_HOME` names. It is not part of any factory:
+
+```toml
+items = 6
+
+[load]
+cpu = 85
+memory = 10
+down = "1m"
+up = "3m"
+```
+
+- `items` is the most places of the machine, at least 1. It is needed.
+- `load` holds the limits of the machine, with the keys and the rules of `machine.load`. With it the number moves between
+  1 and `items`, and begins after a restart as that of a factory does. Without it the number is `items`.
+- Without the file, the machine has as many places as the factory that allows the most at that moment: the largest
+  number of its factories, and not their sum. A machine with one factory so takes what that factory allows.
+- The file is read with each measurement, so a change counts within 15 seconds. One that is wrong does not count: the last
+  good one stays, or else the number follows from the factories. The log of the service and `satelle status` say what is
+  wrong with it.
+- A free place goes first to a factory that has work ready and holds none, then to the one that was given a place the
+  longest ago. A place that nobody else has work for is free for any of them. A factory that could begin work for 30
+  seconds and did not lets the others go first for 5 minutes.
+- Work that runs is not stopped for another factory, nor when the number falls. Its place goes to another when it is
+  free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
+  seconds.
+- A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
 ### How many stories a factory runs
 

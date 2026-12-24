@@ -27,6 +27,7 @@ type service struct {
 	watch   *programWatch
 	number  string
 	version string
+	places  places
 }
 
 type work struct {
@@ -65,8 +66,10 @@ func newService(number, version string, tell func(string)) (*service, error) {
 		return nil, err
 	}
 	w, err := watching(program)
-	return &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, handed: map[string]*Factory{}, later: map[string]time.Time{},
-		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}, err
+	s := &service{tell: tell, said: map[string]string{}, works: map[string]*work{}, handed: map[string]*Factory{}, later: map[string]time.Time{},
+		path: programs{first: os.Getenv("PATH")}, watch: w, number: number, version: version}
+	s.places.tell = func(what string) { s.say("the places of the machine", what) }
+	return s, err
 }
 
 func Work(ctx context.Context, number, version string, tell func(string)) (handed []*Factory, err error) {
@@ -110,7 +113,7 @@ func (s *service) abandon(but []string) {
 }
 
 func (s *service) giveUp(root string, f *Factory) {
-	if err := errors.Join(f.GiveUp(), f.Close()); err != nil {
+	if err := errors.Join(f.GiveUp(), f.Close(), s.places.leaves(root, time.Now())); err != nil {
 		s.say(root, fmt.Sprintf("%s: %v", root, err))
 	}
 }
@@ -207,6 +210,8 @@ func waitsForHand(root string) string {
 
 func (s *service) serve(ctx context.Context, roots []string) {
 	listed, first := map[string]bool{}, map[string]string{}
+	var begins []string
+	ids := map[string]string{}
 	for _, root := range roots {
 		listed[root] = true
 		w := s.works[root]
@@ -239,8 +244,15 @@ func (s *service) serve(ctx context.Context, roots []string) {
 		case s.worksFor(id) != "":
 			s.say(root, root+": the service still ends its work for this factory in "+s.worksFor(id)+", and works here when that has ended")
 		default:
-			s.begin(ctx, root, id)
+			begins = append(begins, root)
+			ids[root] = id
 		}
+	}
+	if err := s.places.joins(begins, time.Now()); err != nil {
+		s.say("places", err.Error())
+	}
+	for _, root := range begins {
+		s.begin(ctx, root, ids[root])
 	}
 	for root, w := range s.works {
 		if !listed[root] {
@@ -270,6 +282,11 @@ func (s *service) begin(ctx context.Context, root, id string) {
 		defer close(w.done)
 		defer stop()
 		w.err = s.carry(ctx, root, w)
+		if w.left == nil {
+			if err := s.places.leaves(root, time.Now()); err != nil {
+				s.say("places", err.Error())
+			}
+		}
 	}()
 }
 
@@ -301,7 +318,7 @@ func (s *service) carry(ctx context.Context, root string, w *work) error {
 }
 
 func (s *service) lend(w *work) *lent {
-	return &lent{s.watch, func(ready bool) bool {
+	return &lent{s.watch, &s.places, func(ready bool) bool {
 		w.ready.Store(ready)
 		return ready && s.ready()
 	}}

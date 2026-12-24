@@ -403,6 +403,10 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 	s.all.Go(func() {
 		defer cancel()
 		h := f.enter(a, l)
+		if l.Turn == attempted && h.at() == nil && h.parcel == nil && !f.getsPlace(ctx, a.Item) {
+			f.letGo(h)
+			return
+		}
 		p := f.carryOut(context.WithValue(ctx, inHand{}, h), a)
 		text, err := json.Marshal(p)
 		if err != nil {
@@ -784,7 +788,7 @@ func offered(h cloud.Host) (o offer, ok bool) {
 
 func (f *Factory) offerOf(h cloud.Host) (offer, bool) {
 	if h.This {
-		return f.able.offer(f.loaded()), true
+		return f.ownOffer(), true
 	}
 	return offered(h)
 }

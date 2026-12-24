@@ -166,6 +166,13 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell("the load of this machine is not known: " + err.Error())
 		}
 	})
+	keep := func() {
+		if err := f.keepPlaces(tidying, time.Now()); err != nil {
+			tell("the places of this machine are not kept: " + err.Error())
+		}
+	}
+	keep()
+	often(every, keep)
 	often(looking, func() {
 		look := f.learnAlone
 		if f.role.many() {
@@ -282,6 +289,17 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			}
 			return who, full
 		},
+		Starts: func(a engine.Action, who string, begin func() (bool, error)) (bool, error) {
+			p := f.pool()
+			if p == nil {
+				return begin()
+			}
+			if _, away := f.away(who); away {
+				p.passes(f.Root, a.Item)
+				return begin()
+			}
+			return p.begins(f.Root, a.Item, time.Now(), begin)
+		},
 		Keeps: f.keeps,
 		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
 		Goes:  f.goes,
@@ -356,16 +374,13 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 	if err != nil {
 		return err.Error(), false
 	}
-	held := f.busy(c)[f.me()]
-	busy := map[string][]engine.Action{}
-	maps.Copy(busy, held)
-	f.mu.Lock()
-	for id := range f.live {
-		busy[id] = held[id]
-	}
-	f.mu.Unlock()
+	busy := f.busyHere(c)
 	why, full = f.crowded(ctx, a, busy, here, f.number(c))
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
+		if why == "" {
+			why = f.placeless(c, a.Item)
+			return why, why != ""
+		}
 		return why, false
 	}
 	if p, err := f.place(ctx, a.Item); err == nil {
@@ -374,9 +389,23 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		}
 	}
 	if !full {
-		why, _ = c.Machine.Pressure.over()
+		if why, _ = c.Machine.Pressure.over(); why == "" {
+			why = f.placeless(c, a.Item)
+		}
 	}
 	return why, why != ""
+}
+
+func (f *Factory) busyHere(c Config) map[string][]engine.Action {
+	held := f.busy(c)[f.me()]
+	busy := map[string][]engine.Action{}
+	maps.Copy(busy, held)
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id := range f.live {
+		busy[id] = held[id]
+	}
+	return busy
 }
 
 func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) (why string, full bool) {

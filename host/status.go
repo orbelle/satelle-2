@@ -48,6 +48,7 @@ type Status struct {
 	Next         *engine.Next    `json:",omitempty"`
 	Views        []engine.View   `json:",omitempty"`
 	Joined       *Joined         `json:",omitempty"`
+	Shared       *Shared         `json:",omitempty"`
 	Service      *Service        `json:",omitempty"`
 	Unread       string          `json:",omitempty"`
 	Others       []Line          `json:",omitempty"`
@@ -231,7 +232,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Change, s.Serves = now.Change, now.Version
 	}
 	if serving {
-		s.Lacks = f.lacking()
+		s.Lacks, s.Shared = f.lacking(), f.shared()
 	}
 	titles := map[string]string{}
 	asides, listed := map[string]engine.Aside{}, map[string]bool{}
