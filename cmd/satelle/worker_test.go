@@ -2,11 +2,15 @@ package main
 
 import (
 	"crypto/rand"
+	"crypto/sha256"
 	"encoding/base64"
 	"encoding/json"
+	"encoding/pem"
 	"fmt"
 	"io"
 	"maps"
+	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"os"
 	"os/exec"
@@ -14,6 +18,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -31,6 +36,7 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.refused("satelle COMMAND", "worker")
 	w.refused("satelle COMMAND", "worker", "one", "two")
 	w.refused("satelle COMMAND", "worker", "--trust")
+	w.refused("satelle COMMAND", "worker", "--tools")
 	for _, name := range []string{"-oProxyCommand=x", "", "a b", "a\n"} {
 		w.refused("is not the ssh name of a machine", "worker", name)
 	}
@@ -314,6 +320,79 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	}
 }
 
+func (r *releaseWorld) lists(tools string) {
+	r.t.Helper()
+	r.write(r.path("tools.toml"), tools)
+	r.commit(r.factory, "The tools")
+	r.git(r.factory, "push", "--quiet", "origin", "HEAD")
+	r.ok("apply")
+}
+
+func toolOf(name, version, url, sum, more string) string {
+	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = %q\nsha256 = \"%x\"\n%s\n", name, version, url, sha256.Sum256([]byte(sum)), more)
+}
+
+func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	at := filepath.Join(r.home, "agents")
+	r.script(filepath.Join(at, "quill"), "echo quill 1.2")
+	r.script(filepath.Join(at, "nib"), "echo nib 1.9")
+	r.script(filepath.Join(at, "ink"), "test \"$*\" = \"say version\" && echo ink 4")
+	const from = "https://tools.example/"
+	r.lists(toolOf("quill", "1.2", from+"quill", "", "") + toolOf("nib", "2.0", from+"nib", "", "") + toolOf("pen", "3", from+"pen", "", "") + toolOf("ink", "4", from+"ink", "", "check = [\"say\", \"version\"]"))
+	out, err := r.worker("")
+	if err == nil {
+		t.Errorf("without two of its tools it ends well:\n%s", out)
+	}
+	r.tells(out, "ok     tool quill 1.2: "+filepath.Join(at, "quill")+"\n", "ok     tool ink 4: "+filepath.Join(at, "ink")+"\n",
+		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nuc --tools\n",
+		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nuc --tools\n",
+		"ok     agent steady: works\n",
+		" has joined trial, and lacks tools: without nib, pen it does no script and gets no agent that may run scripts, and it does the work of its other agents")
+	if strings.Contains(out, "works for trial") {
+		t.Errorf("it says that the machine works for the factory:\n%s", out)
+	}
+}
+
+func TestToolsAreInstalledOnlyAfterAYesOrWithTheFlag(t *testing.T) {
+	t.Parallel()
+	r := newReleaseWorld(t, steadyAgent)
+	const right, other = "#!/bin/sh\necho quill 1.2\n", "#!/bin/sh\necho quill 1.2 of another\n"
+	var shelf atomic.Pointer[string]
+	server := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { io.WriteString(w, *shelf.Load()) }))
+	t.Cleanup(server.Close)
+	ca := filepath.Join(r.ssh, "ca.pem")
+	r.write(ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: server.Certificate().Raw})))
+	ssh := filepath.Join(r.ssh, "ssh")
+	r.must(os.WriteFile(ssh, []byte(strings.Replace(r.holds(ssh), "env -i ", "env -i SSL_CERT_FILE="+ca+" ", 1)), 0o755))
+	own := filepath.Join(r.home, "agents", "quill")
+	r.script(own, "echo quill 1.1")
+	before := r.holds(own)
+	r.lists(toolOf("quill", "1.2", server.URL+"/quill", right, ""))
+	tools := filepath.Join(r.root(), ".satelle", "runtime", "tools")
+	asked := "may Satelle install quill 1.2 from " + server.URL + "/quill on nuc, for its own use? yes or no\n"
+	for _, c := range []struct {
+		in, file string
+		more     []string
+		set      bool
+	}{{"no\n", right, nil, false}, {"", right, nil, false}, {"yes\n", other, nil, false}, {"yes\n", right, nil, true}, {"", right, []string{"--tools"}, true}} {
+		r.must(os.RemoveAll(tools))
+		shelf.Store(&c.file)
+		out, err := r.worker(c.in, c.more...)
+		made := filepath.Join(tools, "bin", "quill")
+		if exists(made) != c.set || (err == nil) != c.set || c.set && r.holds(made) != right {
+			t.Errorf("after %q and %q, %v, the tool is there: %v\n%s", c.in, c.more, err, exists(made), out)
+		}
+		if r.holds(own) != before {
+			t.Errorf("after %q and %q the program of the owner is another", c.in, c.more)
+		}
+		if strings.Contains(out, asked) != (c.more == nil) || strings.Contains(out, "works for trial") != c.set || strings.Contains(out, "the sha256 of ") != (c.file == other) {
+			t.Errorf("after %q and %q it says:\n%s", c.in, c.more, out)
+		}
+	}
+}
+
 func TestTrustIsSetOnlyAfterAYesOrWithTheFlag(t *testing.T) {
 	t.Parallel()
 	r := newReleaseWorld(t, "[agents.careful]\nprogram = \"agy\"\nmodel = \"careful\"\nfamily = \"one\"\nlimit = \"60s\"\n")
@@ -359,6 +438,9 @@ func TestRunAgainItMendsOnlyWhatIsWrong(t *testing.T) {
 	mine := filepath.Join(r.root(), "mine")
 	r.write(mine, "not committed\n")
 	out := r.whole(r.worker(""))
+	if strings.Contains(out, "tool") {
+		t.Errorf("a factory without a list is asked for a tool:\n%s", out)
+	}
 	if !maps.Equal(settled(), before) || strings.Contains(out, "did    ") {
 		t.Errorf("AC5: the second run changed something:\n%s", out)
 	}

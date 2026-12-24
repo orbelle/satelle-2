@@ -224,6 +224,7 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 	agents, err := f.agentsAt(ctx, commit)
 	d.found(agentsFile, err, edit)
+	d.tools(ctx, f, commit, edit)
 	_, _, err = f.load(ctx, commit)
 	d.found("workflows", err, edit)
 	if d.kept, err = d.f.checked(); err != nil {
@@ -251,6 +252,17 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 	}
 }
 
+func (d *doctor) tools(ctx context.Context, f *Factory, commit, edit string) {
+	tools, err := f.toolsAt(ctx, commit)
+	if err != nil {
+		d.found(toolsFile, err, edit)
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		_, err := f.toolFault(ctx, name, tools[name])
+		d.found(toolOf(name, tools[name].Version), err, f.mendsTool(name, tools[name]))
+	}
+}
+
 func (d *doctor) repository(ctx context.Context, name string, r Repository) bool {
 	what := "repository " + name
 	fix := "git clone URL " + r.Path
@@ -263,7 +275,7 @@ func (d *doctor) repository(ctx context.Context, name string, r Repository) bool
 func (d *doctor) agent(ctx context.Context, f *Factory, name string, a Agent, where string, c Config) {
 	use := adapters[a.Program]
 	what := fmt.Sprintf("agent %s in %s", name, where)
-	if _, err := exec.LookPath(a.Program); err != nil {
+	if _, err := f.finds(a.Program); err != nil {
 		d.state(what, cloud.Agent{State: cloud.Failing}, fmt.Errorf("%s is not on PATH", a.Program), use.install)
 		return
 	}

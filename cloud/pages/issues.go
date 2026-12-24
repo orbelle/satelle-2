@@ -42,6 +42,13 @@ func (p page) Issues() table {
 	for _, a := range crew {
 		found = append(found, p.ofAgent(a, crew, works)...)
 	}
+	if prime, led := cloud.PrimeOf(p.Hosts); led {
+		for _, id := range prime.Nowhere() {
+			if it := p.state.Items[id]; it != nil && !it.Ended {
+				found = append(found, p.ofStep(*it, prime.Waits()[id]))
+			}
+		}
+	}
 	slices.SortStableFunc(found, func(a, b issue) int {
 		held := func(i issue) int {
 			if i.tone == toneBad {
@@ -60,6 +67,9 @@ func (p page) Issues() table {
 		for _, id := range i.on {
 			who.Names = append(who.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, id), shorts[id])})
 		}
+		if len(i.on) == 0 {
+			who.Text = none
+		}
 		i.when.Class = "updated"
 		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when}
 		if r.Open {
@@ -68,6 +78,12 @@ func (p page) Issues() table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) ofStep(it engine.Item, why string) issue {
+	return issue{key: "issue-step-" + it.ID, name: p.Title(it.ID), badge: "cannot be done", tone: toneBad,
+		follows: p.Title(it.ID) + " waits at " + it.Step, reason: why, when: cell{Text: none},
+		fields: []field{{Label: "Why", Text: why}}, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {it.ID}}.Encode(), Text: "Open " + it.ID}}
 }
 
 func (p page) ofMachine(m machine, works []machine) (found []issue) {

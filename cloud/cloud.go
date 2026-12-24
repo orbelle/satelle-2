@@ -199,6 +199,12 @@ func (h Host) Waits() map[string]string {
 	return said.Waits
 }
 
+func (h Host) Nowhere() []string {
+	var said struct{ Nowhere []string }
+	json.Unmarshal(h.Offer, &said)
+	return said.Nowhere
+}
+
 func Shorts(hosts []Host) map[int64]string {
 	var names [][]string
 	for _, h := range hosts {

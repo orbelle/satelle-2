@@ -4,7 +4,7 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/agents.toml       the agents
-    .satelle/tools.toml        the tools that a started machine installs
+    .satelle/tools.toml        the tools that every machine needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
     .satelle/scripts/          the scripts that those files name, each executable
     .satelle/skills/NAME.md    the text given to an agent, or to a cold reader
@@ -325,10 +325,20 @@ another story in the line for room, and is not urgent.
 
 ## tools.toml
 
-A machine started with `satelle worker --start` installs these programs, the agent programs among them, before it takes work,
-and finds them first on its PATH. On other machines the owner installs them. A list that is applied later comes with the next start.
-A script, or an agent that may run scripts, is not given to a machine that could not install one of them. For a tool with the name of an
-agent program that `agents.toml` uses, only the work of those agents is kept away.
+The programs that the work of the factory needs. Every machine that serves the factory looks for them by the check of the list when it
+starts, when a list is applied, and after a step that could not run or a script that ended with 127, for a program that is not there.
+
+- A script, or an agent that may run scripts, is not given to a machine that lacks one of them or has another version. It goes to a
+  machine that has them all. When there is none it waits, and `satelle status` and the page of the factory say that no machine can do it.
+- For a tool with the name of an agent program that `agents.toml` uses, no script is kept away. The check of the agent says whether its
+  work can be done.
+- `satelle status`, `satelle doctor` and the page Machines name each tool that is missing and how to mend it: install that version on the
+  PATH of the login shell of the machine, or run `satelle worker MACHINE --tools`, which installs it for the use of Satelle alone, in
+  `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs there first. No other program does.
+- A machine started with `satelle worker --start` installs them by itself before it takes work. A list that is applied later it installs
+  at its next start, and it gets no script until then.
+- When a wrong list keeps away the script that applies commits, a person applies the mended one with
+  `satelle apply --repair REASON --story ID`: see RUN.md.
 
 | Key | What it says |
 |---|---|

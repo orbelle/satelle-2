@@ -326,6 +326,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			room, full = f.obstacle(ctx, a)
 			if a.Kind == engine.KindCheck && !engine.Fits(a.Labels, nil, f.isLate(a)) {
 				answers[pieceOf(a)] = forLabel(a, noLabel)
+			} else if a.Kind == engine.KindCheck {
+				answers[pieceOf(a)] = f.toolless(ctx, a)
 			}
 			if !limited[pieceOf(a)] {
 				room = forLabel(a, room)
@@ -545,7 +547,26 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if !engine.Fits(a.Labels, nil, f.isLate(a)) {
 		return noLabel, false
 	}
+	if why := f.toolless(ctx, a); why != "" {
+		return why, false
+	}
 	return f.room(ctx, a)
+}
+
+func (f *Factory) toolless(ctx context.Context, a engine.Action) string {
+	needs, err := f.toolNeeds(ctx, a)
+	if err != nil {
+		return err.Error()
+	}
+	if len(needs) == 0 || !f.Serving() {
+		return ""
+	}
+	for _, l := range f.lacking() {
+		if slices.Contains(needs, l.What) {
+			return fmt.Sprintf("%sit has not got %s: %s", nobody, l.What, l.Why)
+		}
+	}
+	return ""
 }
 
 func forLabel(a engine.Action, why string) string {

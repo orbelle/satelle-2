@@ -241,3 +241,29 @@ func TestAnIssueLeavesNowOnceTheTroubleIsOver(t *testing.T) {
 		t.Errorf("with nothing new the page asks for %q", got)
 	}
 }
+
+func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	const why = "no machine can do it: nuc (host 5): it has not got tool quill 1.2: quill is not on the PATH"
+	prime, other := working(4, "home"), working(5, "nuc")
+	says := func(nowhere string) {
+		prime.Offer = json.RawMessage(`{"items":2,"waits":{"sto_waits":"` + why + `","sto_gone":"` + why + `"}` + nowhere + `}`)
+		w.source.hosts = []cloud.Host{prime, other}
+	}
+	says(`,"nowhere":["sto_waits","sto_gone"]`)
+	const key = "issue-step-sto_waits"
+	w.equal("while no machine can do it, the issues", issuesOf(w.page(home)), key)
+	w.issue("while no machine can do it", key, "held", "cannot be done — Title of sto_waits waits at inking "+why+" —")
+	w.has("the open issue", w.opened(key), "Why "+why)
+	row := w.line(opens(home, key), key)
+	if !strings.Contains(row, `<a class="open-story" href="`+home+`stories?open=sto_waits">Open sto_waits</a>`) {
+		t.Errorf("the issue does not lead to its story: %s", row)
+	}
+	says("")
+	w.equal("once a machine can do it, the issues", issuesOf(w.page(home)))
+	says(`,"nowhere":["sto_waits"]`)
+	w.equal("when it waits again, the issues", issuesOf(w.page(home)), key)
+	w.must(w.book.Move("sto_waits", "binned", "", "no", patron))
+	w.equal("once the story has ended, the issues", issuesOf(w.page(home)))
+}

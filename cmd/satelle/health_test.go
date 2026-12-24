@@ -288,3 +288,32 @@ func (w *world) kept() string {
 	data, _ := os.ReadFile(w.path("runtime/agents.json"))
 	return string(data)
 }
+
+func TestDoctorNamesAToolThatThisMachineLacksAndHowToMendIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	bin := filepath.Join(w.stage, "bin")
+	w.script(filepath.Join(bin, "quill"), "echo quill 1.2")
+	w.script(filepath.Join(bin, "nib"), "echo nib 1.9")
+	w.env = append(w.env, "PATH="+bin+":"+w.shellPath())
+	const from = "https://tools.example/"
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", from+"quill", "", "")+toolOf("nib", "2.0", from+"nib", "", "")+toolOf("pen", "3", from+"pen", "", ""))
+	w.commit(w.factory, "The tools")
+	w.ok("apply")
+	found, text := w.doctor()
+	if n := found["tool quill 1.2"]; !n.Works {
+		t.Errorf("of a tool that is right doctor says %+v", n)
+	}
+	const ssh = "on the PATH of its login shell, or run satelle worker MACHINE --tools on a machine that reaches it by ssh"
+	for what, want := range map[string][2]string{
+		"tool nib 2.0": {filepath.Join(bin, "nib") + " is not the right one: nib --version does not say 2.0: nib 1.9", "install nib 2.0 from " + from + "nib " + ssh},
+		"tool pen 3":   {"pen is not on the PATH", "install pen 3 from " + from + "pen " + ssh},
+	} {
+		if n := found[what]; n.Works || n.Fault != want[0] || n.Fix != want[1] {
+			t.Errorf("of %s doctor says %+v", what, n)
+		}
+		if line := "fault  " + what + ": " + want[0] + "\n       fix: " + want[1]; !strings.Contains(text, line) {
+			t.Errorf("doctor does not say %q:\n%s", line, text)
+		}
+	}
+}
