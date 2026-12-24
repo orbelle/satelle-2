@@ -244,6 +244,19 @@ func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, err
 	return r, Veiled(err)
 }
 
+type sight struct{ f *Factory }
+
+func (s sight) Revision(ctx context.Context, id string) (engine.Revision, error) {
+	r, err := s.f.Revision(ctx, id)
+	if name, _ := s.f.target(id); err != nil || !s.f.role.started || !s.f.able.reads(remoteOf(name)) {
+		return r, err
+	}
+	if it, err := s.f.item(id); err == nil && it.Revision.ID != "" && it.Revision.ID != r.ID {
+		return it.Revision, nil
+	}
+	return r, nil
+}
+
 func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) {
 	p, err := f.made(ctx, id)
 	if err != nil {

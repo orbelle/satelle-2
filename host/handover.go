@@ -431,6 +431,7 @@ func (e entry) work() engine.Action {
 type keptFinding struct {
 	Until time.Time
 	Fault string `json:",omitempty"`
+	Reads bool   `json:",omitempty"`
 }
 
 type handover struct {
@@ -484,7 +485,7 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Full, r.Unread, r.Found = f.able.items, f.able.full, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault}
+		r.Found[need] = keptFinding{found.until, found.fault, found.reads}
 	}
 	f.able.mu.Unlock()
 	concealed.Lock()
@@ -630,7 +631,7 @@ func (f *Factory) takeKnown(r *handover, tell func(string)) {
 	defer f.able.mu.Unlock()
 	f.able.items, f.able.full, f.able.unread = r.Items, r.Full, r.Unread
 	for need, found := range r.Found {
-		f.able.found[need] = finding{found.Until, found.Fault}
+		f.able.found[need] = finding{found.Until, found.Fault, found.Reads}
 	}
 }
 

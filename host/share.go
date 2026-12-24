@@ -44,6 +44,7 @@ type parcel struct {
 	Now    *engine.Revision `json:",omitempty"`
 	Lost   string           `json:",omitempty"`
 	Unfit  bool             `json:",omitempty"`
+	Left   bool             `json:",omitempty"`
 	ended  bool
 }
 
@@ -486,8 +487,11 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 		handOf(ctx).sends(&made, began)
 	}
 	for now.ID != a.Revision.ID {
-		if err = p.publish(ctx, now.ID); err == nil {
+		if err = f.brings(ctx, p, now.ID); err == nil {
 			break
+		}
+		if p, left := f.leftHere(ctx, p, a, now.ID); left {
+			return p
 		}
 		if time.Since(began) >= stubborn || ctx.Err() != nil {
 			return stays(err)
@@ -495,6 +499,49 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 		wait(ctx, again)
 	}
 	return made
+}
+
+func commitsNothing(a engine.Action) bool {
+	return a.Gate != "" || a.Command != "" && len(a.Writes) == 0
+}
+
+func (f *Factory) leftHere(ctx context.Context, p place, a engine.Action, commit string) (parcel, bool) {
+	if !commitsNothing(a) {
+		return parcel{}, false
+	}
+	remote, err := p.repository.remote(ctx)
+	if err != nil {
+		return parcel{}, false
+	}
+	refused := p.repository.lets(ctx, remote)
+	if !readsOnly(refused) {
+		return parcel{}, false
+	}
+	known := f.able.reads(remoteOf(p.name))
+	if f.able.onlyReads(remoteOf(p.name), refused); !known {
+		return parcel{}, false
+	}
+	if _, err := p.git(ctx, "update-ref", p.left(commit), commit); err != nil {
+		return parcel{}, false
+	}
+	f.goesBack(ctx, p, a)
+	work := "step " + a.Step
+	if a.Gate != "" {
+		work = "gate " + a.Gate + " at " + work
+	}
+	made := lost("%s of %s left commit %s on a machine that only reads repository %s. It does not count, that machine keeps it as %s, and one that can push does the work again: %v",
+		work, a.Item, commit, p.name, p.left(commit), refused)
+	made.Left = true
+	return made, true
+}
+
+func (f *Factory) goesBack(ctx context.Context, p place, a engine.Action) {
+	if a.Revision.ID == "" || !p.hasCommits() {
+		return
+	}
+	if err := f.returns(ctx, p, a.Revision); err != nil {
+		f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
+	}
 }
 
 func wait(ctx context.Context, d time.Duration) {
@@ -562,6 +609,9 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	r.Barred, r.Now, r.Lost = p.Barred, p.Now, p.Lost
 	if r.Lost != "" {
 		r.Verdict, r.Reason = engine.Cannot, r.Lost
+		if p.Left {
+			r.Left = who
+		}
 		if p.Unfit {
 			f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
 		}
@@ -604,15 +654,14 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 		r.Now = &now
 		return r
 	}
+	if made.Left {
+		return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost, Left: a.Worker}
+	}
 	if name, err := f.target(a.Item); err == nil {
 		f.able.forget(remoteOf(name))
 	}
 	f.gaveBack.Store(refusal{a.Item, a.Step, a.Worker}, back{time.Now().Add(unwelcome), made.Lost})
-	if a.Revision.ID != "" && p.hasCommits() {
-		if err := f.returns(ctx, p, a.Revision); err != nil {
-			f.tell(fmt.Sprintf("the worktree of %s is not reset to %s: %v", a.Item, a.Revision.ID, err))
-		}
-	}
+	f.goesBack(ctx, p, a)
 	return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost}
 }
 
@@ -928,7 +977,11 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "the files of an item with no repository would be lost with this machine", false
 		}
 	}
-	if !h.This || f.role.started {
+	reads := slices.Contains(o.Has, readingOf(target))
+	if reads && a.Left {
+		return fmt.Sprintf("it only reads repository %s, and this work left a commit on such a machine before", target), false
+	}
+	if (!h.This || f.role.started) && !(reads && commitsNothing(a)) {
 		needs = append(needs, remoteOf(target))
 	}
 	if a.Agent == "" || len(a.Commands) != 0 {
@@ -961,7 +1014,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if why := f.passedOver(a, h.Worker()); why != "" {
 		return "it is passed over for now: " + why, false
 	}
-	if !h.This {
+	if !h.This || reads && f.role.started {
 		if why := f.unsent(a, target); why != "" {
 			return why, false
 		}

@@ -1,8 +1,10 @@
 package engine
 
 import (
+	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 )
@@ -112,5 +114,59 @@ func TestAC1TheTimeWithoutAPrimeCountsAgainstNoLimit(t *testing.T) {
 	w.must(w.book.resume("sto_1", satelle))
 	if it := w.item("sto_1"); w.now().Sub(it.Began) != 10*time.Minute {
 		t.Errorf("AC1: of its step %s have run, and not the 10 minutes before it waited", w.now().Sub(it.Began))
+	}
+}
+
+func TestWorkThatLeftACommitWhereNoneCanBePushedStaysMarked(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, startingAt(t, "code", "delivery.toml", "agent = \"coder\"\nskill = \"coder\"\nwrites = [\"**\"]\n", ""))
+	w.create("sto_1", Created{Revision: Revision{ID: "r1"}})
+	due := w.due(KindCommand, "sto_1")
+	if len(due) != 2 {
+		t.Fatalf("not both gates are due: %+v", due)
+	}
+	marked, other := due[0], due[1]
+	w.must(w.book.Do(marked, satelle, "host 2"))
+	lost := marked
+	lost.Left = true
+	w.must(w.book.lose(lost, "it left a commit", satelle))
+	stays := func(when string) {
+		t.Helper()
+		for _, a := range w.due(KindCommand, "sto_1") {
+			if a.Left != (a.Gate == marked.Gate) {
+				t.Errorf("%s the mark of gate %s is %v, and the commit was left by %s", when, a.Gate, a.Left, marked.Gate)
+			}
+		}
+	}
+	stays("at once")
+	w.open("host-2")
+	stays("after the ledger is read anew,")
+	w.must(w.book.Revise("sto_1", Revision{ID: "r2"}, satelle))
+	if again := w.due(KindCommand, "sto_1"); len(again) != 2 || again[0].Revision.ID != "r2" || other.Gate == marked.Gate {
+		t.Fatalf("not both gates are due for the next revision: %+v", again)
+	}
+	stays("for the next revision")
+
+	w = timed(t)
+	w.waitsForAnswer("sto_1")
+	asked := w.first(KindCheck, "sto_1")
+	if asked.Left {
+		t.Fatal("a look for an answer is marked before it ran")
+	}
+	w.loop.Revisions = fixed{&Revision{ID: "r1"}}
+	w.loop.Runners[KindCheck] = fake(func(_ context.Context, a Action) Report {
+		if !a.Left {
+			return Report{Verdict: Cannot, Reason: "it left a commit", Lost: "it left a commit", Left: "host 2"}
+		}
+		return Report{Verdict: Passed}
+	})
+	w.settle()
+	w.settle()
+	said := w.history("sto_1")
+	if strings.Count(said, OpLapsed) != 1 || !strings.Contains(said, `"Worker":"host 2"`) || strings.Count(said, `"Kind":"ask"`) != 1 {
+		t.Errorf("the look that left a commit is not recorded once under its worker, or its question was asked again:\n%s", said)
+	}
+	if it := w.item("sto_1"); it.Step == "asked" {
+		t.Errorf("the look was not done again: %+v\n%s", it.Open, said)
 	}
 }

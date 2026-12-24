@@ -551,6 +551,27 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 	}
 }
 
+func TestTheNextProgramKnowsThatItsMachineOnlyReads(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	w.able.items = 1
+	w.able.found[remoteOf("child")] = finding{until: time.Now().Add(time.Hour), fault: "it only reads", reads: true}
+	before := w.able.offer(nil)
+	must(t, w.Factory.hand(nil))
+	next, err := Open(w.Root)
+	must(t, err)
+	defer next.Close()
+	r, mine, err := next.handedOver()
+	if err != nil || !mine {
+		t.Fatalf("the record is another's: %v", err)
+	}
+	next.takeKnown(r, func(s string) { t.Error(s) })
+	if o := next.able.offer(nil); !slices.Contains(o.Has, readingOf("child")) || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) {
+		t.Errorf("the next program offers %+v and not %+v", o, before)
+	}
+}
+
 func TestAResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)

@@ -45,6 +45,22 @@ func (p place) publish(ctx context.Context, commit string) error {
 	return err
 }
 
+func (f *Factory) brings(ctx context.Context, p place, commit string) error {
+	err := p.publish(ctx, commit)
+	if err == nil || !f.able.reads(remoteOf(p.name)) {
+		return err
+	}
+	if remote, unknown := p.repository.remote(ctx); unknown == nil && p.repository.landed(ctx, remote, p.id, commit) {
+		return nil
+	}
+	return err
+}
+
+func (r Repository) landed(ctx context.Context, remote, id, commit string) bool {
+	branch := "refs/satelle/landed/" + id
+	return r.latest(ctx, remote, branch) == nil && r.tree().within(ctx, commit, branch)
+}
+
 func (r Repository) fetch(ctx context.Context, id, commit string) error {
 	if commit == "" || r.tree().commit(ctx, commit) != "" {
 		return nil
@@ -56,6 +72,9 @@ func (r Repository) fetch(ctx context.Context, id, commit string) error {
 	ctx, cancel := context.WithTimeout(ctx, bringing)
 	defer cancel()
 	_, err = r.tree().git(ctx, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", remote, "+"+shared(id, commit)+":refs/satelle/got/"+id)
+	if err != nil && r.landed(ctx, remote, id, commit) {
+		return nil
+	}
 	return err
 }
 
@@ -568,11 +587,11 @@ func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(strin
 			var err error
 			switch {
 			case s.held && !at:
-				err = s.publish(ctx, s.revision)
-			case at && !s.held:
-				err = r.fetch(ctx, s.id, s.revision)
-			case !at:
-				err = errors.New("neither this machine nor the git remote has it")
+				err = f.brings(ctx, s.place, s.revision)
+			case !s.held:
+				if err = r.fetch(ctx, s.id, s.revision); err != nil && !at {
+					err = errors.New("neither this machine nor the git remote has it")
+				}
 			}
 			f.sharedNow(ctx, s, err, !at, tell)
 		})

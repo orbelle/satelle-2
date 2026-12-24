@@ -204,6 +204,19 @@ the factory and are given, besides their secrets:
   machine can read those. What a script prints is recorded, with the values of the secrets taken out.
 - A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
   `start` hand it on under the right one.
+- **A token that only reads.** The git token of a remote may be one that can fetch a repository and not push to it. Then
+  nothing that runs there can push, as a tag that starts a deploy. In that repository such a machine:
+  - is given every gate, and every step with a `command` and no `writes`. It is given no step of an agent, and no command
+    with `writes`. Give `writes` to each command that leaves a commit or pushes by itself.
+  - works only on commits that are at the git remote. Until the machine that has a commit has pushed it, the work waits.
+  - gives a step or gate that left a commit all the same back as one that could not be done. The ledger holds the reason,
+    and the machine keeps the commit as `refs/satelle/left/ITEM/COMMIT` until the item has ended. A machine that can push
+    does the work again, and no machine that only reads is given it again for that item.
+  - is shown by `satelle status` and the page Machines as one that only reads, with the work that it does not get. What
+    waits for another machine says the same.
+
+  A machine started with `satelle worker --start` tries by itself whether it can push, and notices a new token within
+  10 minutes. A machine whose token can neither fetch nor push gets nothing in that repository.
 - **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
   `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
   the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
@@ -372,7 +385,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.principles` | The principles that the agent is given, by name. See "Principles". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
-| `steps.NAME.writes` | The files the agent may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
+| `steps.NAME.writes` | For a command: that it leaves a commit or pushes, so the step goes only to a machine that can push, see "Remotes". The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
