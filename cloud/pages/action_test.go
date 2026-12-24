@@ -764,7 +764,7 @@ func TestOnlyWhatTheOrchestratorPassedOnIsTaggedAsReviewed(t *testing.T) {
 	w.has("what a person recommends", w.openedAt(needs, "s-sto_7"), "ann recommends no: It limps.")
 }
 
-func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToTheStoryThatDoes(t *testing.T) {
+func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToItsStory(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	w.asks("sto_6", errand)
@@ -779,9 +779,6 @@ func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToTheStoryThatDoes(t *testin
 			if !strings.Contains(detail, `<a class="open-story" href="`+listed+"/"+id+`">`) {
 				t.Errorf("%s opened at %s does not lead to its story: %s", id, path, words(detail))
 			}
-		}
-		if page := w.page(listed + "/" + id); !strings.Contains(page, `value="hold"`) || !strings.Contains(page, `value="move"`) {
-			t.Errorf("the page of %s offers no hold or no move", id)
 		}
 	}
 }

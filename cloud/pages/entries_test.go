@@ -60,6 +60,11 @@ func wordy(t *testing.T) *world {
 	w.must(w.book.Move("sto_26a729d0", "attic", "", "no ink"+long, patron))
 	w.toInking("sto_41c29c84")
 	w.must(w.book.Do(w.next("sto_41c29c84"), machine, "host 4"))
+	raise("sto_5ba3c6f0")
+	w.toInking("sto_5ba3c6f0")
+	w.must(w.book.Do(w.next("sto_5ba3c6f0"), machine, "host 4"))
+	_, err := w.book.Tell("sto_5ba3c6f0", "Hold it", keeper)
+	w.must(err)
 	host := cloud.Host{ID: 4, Machine: "nuc-with-a-name-that-is-longer-than-any-column-of-a-list-may-be", Prime: true, Serves: true, Seen: beaten,
 		Offer:  offers("2.3.32-a-release-of-a-branch-with-a-long-name", "0123abcd", 15, 15, ""),
 		Agents: []cloud.Agent{{Name: "scribe-of-the-northern-abbey-and-its-daughter-houses", Program: "a-quill-from-the-goose-behind-the-barn", Model: "goose-of-the-northern-abbey-large", State: cloud.Working, Checked: beaten}}}
@@ -145,7 +150,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 						lines = "says state|until on  "
 					}
 				}
-				if width < 820 && r.ID == "s-sto_26a729d0" {
+				if width < 820 && (r.ID == "s-sto_26a729d0" || r.ID == "s-sto_5ba3c6f0") {
 					lines = "mark stage who updated|says"
 				}
 				if got := strings.Join(r.Lines, "|"); got != lines {
@@ -414,14 +419,14 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	}
 }
 
-func TestAnEntryOpenedInTheSearchCanBePutOnHold(t *testing.T) {
+func TestAMessageIsSentFromAnEntryOpenedInTheSearch(t *testing.T) {
 	w := filled(t)
-	c, _ := w.chromium(listed + "?open=sto_5")
-	c.Wait("document.querySelector('.opened input[name=reason]')")
-	c.Run("document.querySelector('.opened input[name=reason]').value = 'no ink'", nil)
-	c.Click(".opened form button")
-	c.Wait("location.pathname === '/f/fac_1/now'")
-	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActHold || w.source.acts[0].About != "sto_5" || w.source.acts[0].Reason != "no ink" {
+	c, _ := w.chromium(listed + "?category=verse&open=sto_3")
+	c.Wait("document.querySelector('.opened .message textarea')")
+	c.Run("document.querySelector('.opened .message textarea').value = 'there is ink'", nil)
+	c.Click(".opened .message button")
+	c.Wait("location.pathname + location.hash === '" + listed + "/sto_3#messages' && document.querySelector('article.message')?.textContent.includes('there is ink')")
+	if len(w.source.acts) != 1 || w.last().What != cloud.ActTell || w.last().About != "sto_3" || w.last().Reason != "there is ink" {
 		t.Errorf("the search sent %+v", w.source.acts)
 	}
 }

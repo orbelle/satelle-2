@@ -282,7 +282,7 @@ func TestAC3AC4AHeldStoryNamesItsClientAndWaitsForThePerson(t *testing.T) {
 	if i < 0 || !s.Moves[i].Person {
 		t.Fatalf("AC4: the moves are %+v", s.Moves)
 	}
-	if got := w.ask(cloud.Act{ID: idOf(2), What: cloud.ActMove, About: "sto_1", To: "idea", For: s.Moves[i].For}); got.State != "waits for the person" {
+	if got := w.ask(cloud.Act{ID: idOf(2), What: cloud.ActMove, About: "sto_1", To: "idea", For: s.Moves[i].For}); got.State != "waits for the person" || !strings.Contains(got.Note, "they run satelle move at a terminal") {
 		t.Errorf("AC4: %+v", got)
 	}
 	w.shows(needs+"?open=sto_1", "Claude for ann proposes: move to idea waits for a person")

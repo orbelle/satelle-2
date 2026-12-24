@@ -39,6 +39,7 @@ type placed struct {
 	kind  string
 	view  string
 	holds int
+	told  bool
 }
 
 func (e placed) key() string {
@@ -50,17 +51,9 @@ func (e placed) key() string {
 
 func queueKey(name string) string { return "queue-" + name }
 
-func (e placed) moves() bool {
-	return e.it != nil && (e.held != nil || e.it.Paused != nil || slices.ContainsFunc(e.lines, func(l line) bool { return l.Aside }))
-}
-
-func (e placed) acts() bool {
-	return e.moves() || e.action() || e.it != nil && (!e.it.Ended && !e.it.IsTask() || slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 }))
-}
-
 func (k *kept) turn(e placed) string {
 	switch {
-	case e.kind == engine.InStopped:
+	case e.told, e.kind == engine.InStopped:
 		return engine.ForOrchestrator
 	case e.kind != engine.InActions:
 		return ""
@@ -263,6 +256,7 @@ func (k *kept) sort(due []engine.Action) {
 	}
 	slices.SortStableFunc(actions.entries, func(a, b placed) int { return others(a) - others(b) })
 	k.views = slices.DeleteFunc(k.views, func(f folder) bool { return f.kind == engine.InStopped })
+	k.pull()
 	for _, f := range k.views {
 		for _, e := range f.entries {
 			k.placed[e.key()] = e
@@ -312,6 +306,26 @@ func (k *kept) coming(due []engine.Action) folder {
 func (k *kept) active() []count {
 	actions := k.view(engine.InActions)
 	return []count{{Label: "open actions", Size: actions.number(), Tone: k.tone(actions.entries)}, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}
+}
+
+func (k *kept) pull() {
+	actions := k.view(engine.InActions)
+	for _, w := range k.status.Wishes {
+		is := func(e placed) bool { return e.it != nil && e.it.ID == w.Item }
+		if slices.ContainsFunc(actions.entries, is) {
+			continue
+		}
+		e := placed{it: k.state.Items[w.Item]}
+		for i := range k.views {
+			f := &k.views[i]
+			if at := slices.IndexFunc(f.entries, is); at >= 0 {
+				e = f.entries[at]
+				f.entries = slices.Delete(f.entries, at, at+1)
+			}
+		}
+		e.told, e.view = true, actions.Label
+		actions.entries = append(actions.entries, e)
+	}
 }
 
 func (k *kept) shift() {
@@ -390,16 +404,17 @@ func (k *kept) opens(r *http.Request) []string {
 	if _, id, ok := nested(key); ok {
 		key = id
 	}
-	e, ok := k.entry(key)
-	switch {
-	case !ok:
-		return nil
-	case e.it == nil:
-		return []string{e.about()}
-	case !e.acts():
-		return k.answer(e.it)
+	it := k.state.Items[key]
+	if e, ok := k.entry(key); ok {
+		if e.it == nil {
+			return []string{e.about()}
+		}
+		it = e.it
 	}
-	return append(k.answer(e.it), e.it.ID)
+	if it == nil {
+		return nil
+	}
+	return append(k.answer(it), it.ID)
 }
 
 func (k *kept) labels(categories, tags map[string]int, rare func(tag string) bool) (l labels) {
@@ -675,17 +690,24 @@ func (p page) workers(e placed) (all [][]chip) {
 }
 
 func (p page) awaited(e placed) [][]chip {
-	if !e.listed() && e.kind != engine.InStopped {
-		return p.workers(e)
+	orchestrator := chip{Look: "name", Text: engine.ForOrchestrator}
+	who := p.workers(e)
+	if e.listed() || e.kind == engine.InStopped {
+		who = nil
+		switch p.kept.turn(e) {
+		case engine.ForPerson:
+			who = [][]chip{{{Look: "name", Text: operator, Class: toneSome}}}
+		case engine.ForOrchestrator:
+			return [][]chip{{orchestrator}}
+		}
 	}
-	who := chip{Look: "name", Text: none}
-	switch p.kept.turn(e) {
-	case engine.ForPerson:
-		who.Text, who.Class = operator, toneSome
-	case engine.ForOrchestrator:
-		who.Text = engine.ForOrchestrator
+	if unanswered(e.it) {
+		return append([][]chip{{orchestrator}}, who...)
 	}
-	return [][]chip{{who}}
+	if e.listed() && len(who) == 0 {
+		return [][]chip{{{Look: "name", Text: none}}}
+	}
+	return who
 }
 
 func (p page) reason(e placed) string {
@@ -737,6 +759,9 @@ func (p page) closed(e placed) []cell {
 	who, title, age := cell{Class: "who", Names: p.awaited(e)}, cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}, e.age()
 	title.Says, _ = shorten(opening(p.reason(e)), why)
 	if it := e.it; it != nil {
+		if unanswered(it) {
+			title.Waits = messageOpen
+		}
 		c := p.label(it, ofStep, it.Step)
 		if e.kind != engine.InStopped && e.kind != inNext {
 			c.Class = p.stands(it)
@@ -744,8 +769,11 @@ func (p page) closed(e placed) []cell {
 		id.Text, step.Badge, step.Label, category.Chips = it.ID, &c, ofStep.name(), p.category(it)
 		title.Turn, _ = shorten(p.name(e), longest)
 	}
+	if e.told || e.listed() {
+		who.Label = "who"
+	}
 	if e.listed() {
-		who.Label, title.Says = "who", ""
+		title.Says = ""
 		title.Turn, _ = shorten(p.asks(e), longest)
 		if e.it != nil {
 			title.Says, _ = shorten(p.name(e), why)
@@ -784,7 +812,7 @@ func (p page) unfold(r *row, e placed, t table) {
 		if _, here := p.Content.(told); here {
 			return
 		}
-		r.Sent = p.Sent(it.ID)
+		r.Sent, r.Messages = p.Sent(it.ID), p.Messages(it, false)
 		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(it.ID)}
 		return
 	}
@@ -847,14 +875,7 @@ func (p page) unfold(r *row, e placed, t table) {
 	if who := p.awaited(e); len(who) != 0 && !e.listed() {
 		add(field{Label: "Who", Class: "narrow", Names: who})
 	}
-	r.Leads, r.Sent = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID)
-	if e.listed() || !e.acts() {
-		return
-	}
-	if e.moves() {
-		r.Do = append(r.Do, p.Moves(it.ID)...)
-	}
-	r.Do = append(r.Do, p.Holds(it.ID)...)
+	r.Leads, r.Sent, r.Messages = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID), p.Messages(it, false)
 }
 
 func (p page) next(it *engine.Item) field {

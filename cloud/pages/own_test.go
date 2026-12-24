@@ -254,13 +254,18 @@ func TestWhoeverMayAskSendsAMessageToTheOrchestratorFromThePage(t *testing.T) {
 		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}, "di": {"reader"}}
 	})
 	w.source.staffed, w.source.person = true, "cy"
+	led := ""
 	tells := func(n int, about, text string) (code int, stored int) {
 		t.Helper()
 		got := w.post(offered{home + "acts/" + idOf(n), url.Values{"what": {cloud.ActTell}, "about": {about}, "reason": {text}}, ""})
+		led = got.Header().Get("Location")
 		return got.Code, len(w.source.acts)
 	}
 	if code, stored := tells(1, "sto_2", "Hold it"); code != http.StatusSeeOther || stored != 1 {
 		t.Fatalf("whoever may ask is answered %d, and %d acts are stored", code, stored)
+	}
+	if led != home+"acts/"+idOf(1) {
+		t.Errorf("whoever may not see the factory is led to %s", led)
 	}
 	if a := w.last(); a.What != cloud.ActTell || a.About != "sto_2" || a.Reason != "Hold it" {
 		t.Errorf("this was stored: %+v", a)
@@ -275,5 +280,9 @@ func TestWhoeverMayAskSendsAMessageToTheOrchestratorFromThePage(t *testing.T) {
 	w.source.person = "di"
 	if code, stored := tells(3, "sto_2", "Hold it"); code != http.StatusForbidden || stored != 1 {
 		t.Errorf("whoever may only see is answered %d, and %d acts are stored", code, stored)
+	}
+	w.source.person = "ann"
+	if code, stored := tells(4, "sto_2", "Hold it"); code != http.StatusSeeOther || stored != 2 || led != listed+"/sto_2#messages" {
+		t.Errorf("whoever sees the factory is answered %d and led to %s, and %d acts are stored", code, led, stored)
 	}
 }

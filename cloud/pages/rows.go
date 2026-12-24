@@ -41,19 +41,20 @@ type table struct {
 }
 
 type row struct {
-	Key     string
-	Value   string
-	Cells   []cell
-	Open    bool
-	Stand   *stand
-	Slots   []slot
-	Fields  []field
-	Within  *table
-	Leads   point
-	Actions []*action
-	Sent    []sent
-	Do      []form
-	Member  *member
+	Key      string
+	Value    string
+	Cells    []cell
+	Open     bool
+	Stand    *stand
+	Slots    []slot
+	Fields   []field
+	Within   *table
+	Leads    point
+	Actions  []*action
+	Sent     []sent
+	Do       []form
+	Member   *member
+	Messages *messages
 }
 
 type cell struct {
@@ -64,6 +65,7 @@ type cell struct {
 	Alert   string
 	Tone    string
 	Carries int
+	Waits   string
 	Says    string
 	Badge   *chip
 	Chips   []chip

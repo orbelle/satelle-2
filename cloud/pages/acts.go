@@ -29,13 +29,14 @@ const (
 	again = "2"
 )
 
+var errNoPage = cloud.Refuse(http.StatusForbidden, "No page moves, cancels or holds a story. Write to the orchestrator on the page of the story, or do it at a terminal.")
+
 var errNotWhole = cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked, or what it was made for. Open the page again.")
 
 type form struct {
 	cloud.Act
 	Action string
 	Token  string
-	Ways   []string
 }
 
 type sent struct {
@@ -139,14 +140,14 @@ func (p page) of(about string) (found []cloud.Act) {
 	return found
 }
 
-func (p page) form(a cloud.Act, ways ...string) form {
+func (p page) form(a cloud.Act) form {
 	last := ""
 	if of := p.of(a.About); len(of) != 0 {
 		last = of[len(of)-1].ID
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{p.who.Name, a.What, a.About, a.To + a.At, strconv.FormatUint(a.For, 10), last}, "\x00")))
 	a.ID = "act_" + hex.EncodeToString(sum[:16])
-	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form, Ways: ways}
+	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form}
 }
 
 func (p page) Known(id string) bool { return p.state.Items[id] != nil }
@@ -156,28 +157,6 @@ func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state
 func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
 func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
-
-func (p page) Moves(id string) (forms []form) {
-	if !p.works(p.state.Items[id]) {
-		return nil
-	}
-	for _, w := range engine.Routes(p.applied, p.state, id, p.who) {
-		forms = append(forms, p.form(cloud.Act{What: cloud.ActMove, About: id, To: w.To, For: p.state.Items[id].EnteredBy}, w.At...))
-	}
-	return forms
-}
-
-func (p page) Holds(id string) []form {
-	switch {
-	case !p.works(p.state.Items[id]):
-		return nil
-	case engine.Pausable(p.applied, p.state, id, p.who) == nil:
-		return []form{p.form(cloud.Act{What: cloud.ActHold, About: id})}
-	case engine.Unpausable(p.applied, p.state, id, p.who) == nil:
-		return []form{p.form(cloud.Act{What: cloud.ActUnhold, About: id})}
-	}
-	return nil
-}
 
 func (p page) Starts(l line) []form {
 	if !p.may(engine.RightChange) || !engine.MayStart(p.applied, l.due, p.who) {
@@ -213,7 +192,7 @@ func (p page) RemoteSwitch() []form {
 
 func (p page) Sent(about string) (shown []sent) {
 	of := slices.DeleteFunc(p.of(about), func(a cloud.Act) bool {
-		return a.What == cloud.ActTakeBack && a.To != "" || slices.Contains(talkActs, a.What)
+		return a.What == cloud.ActTakeBack && a.To != "" || a.What == cloud.ActTell || slices.Contains(talkActs, a.What)
 	})
 	for i, a := range of {
 		if s := p.sent(a); s.State == stateWaits || s.State == statePerson || s.Takes != nil || i == len(of)-1 {
@@ -356,16 +335,24 @@ func (p page) left(a cloud.Act) error {
 }
 
 func (p page) Confirms(s sent) []form {
+	if s.What == cloud.ActMove {
+		return nil
+	}
+	return p.proposed(s)
+}
+
+func (p page) Declines(s sent) []form {
+	if s.What != cloud.ActMove {
+		return nil
+	}
+	return p.proposed(s)
+}
+
+func (p page) proposed(s sent) []form {
 	if !p.works(p.state.Items[s.About]) || s.State != statePerson {
 		return nil
 	}
-	f := form{Act: s.Act, Action: s.Href, Token: p.Account.Form}
-	for _, w := range engine.Routes(p.applied, p.state, s.About, p.who) {
-		if s.What == cloud.ActMove && w.To == s.To {
-			f.Ways = w.At
-		}
-	}
-	return []form{f}
+	return []form{{Act: s.Act, Action: s.Href, Token: p.Account.Form}}
 }
 
 func later(acts []cloud.Act, head uint64) bool {
@@ -396,9 +383,6 @@ func posted(r *http.Request) (cloud.Act, error) {
 	case cloud.ActWording:
 		a.Story = postedDraft(r)
 	}
-	if a.What == cloud.ActHold && a.Reason == "" {
-		return a, cloud.Refuse(http.StatusBadRequest, "A hold needs a reason. Go back and say why.")
-	}
 	if !a.Whole() {
 		return a, errNotWhole
 	}
@@ -420,8 +404,12 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atTalk, http.StatusSeeOther)
 			return
 		}
-		act := r.PathValue("act")
-		if home && h.source.Access(r.Context(), f.ID).May(engine.RightSee) {
+		act, sees := r.PathValue("act"), h.source.Access(r.Context(), f.ID).May(engine.RightSee)
+		if sees && r.PostFormValue("what") == cloud.ActTell {
+			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atMessages, http.StatusSeeOther)
+			return
+		}
+		if home && sees {
 			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
 			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
 			return
@@ -431,6 +419,9 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 }
 
 func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
+	if slices.Contains([]string{cloud.ActMove, cloud.ActHold, cloud.ActUnhold}, r.PostFormValue("what")) {
+		return false, errNoPage
+	}
 	a, err := posted(r)
 	if err != nil {
 		return false, err
@@ -438,7 +429,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
-	if a.What == cloud.ActHold || a.What == cloud.ActUnhold || a.What == cloud.ActContributor {
+	if a.What == cloud.ActTell || a.What == cloud.ActContributor {
 		if err := h.names(ctx, factory); err != nil {
 			return false, err
 		}

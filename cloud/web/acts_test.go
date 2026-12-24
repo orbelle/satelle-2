@@ -72,8 +72,9 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
 	page, action := c.story()
 	sent := c.browser.Submit(page, action, url.Values{"reason": {"no more"}})
+	const at = "/f/north/stories/sto_1"
 	now := c.browser.Follow(sent)
-	if now.URL.Path != "/f/north/now" || !regexp.MustCompile(`waits for a machine to take it</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(now.Body) {
+	if now.URL.Path != at || !regexp.MustCompile(`<time datetime="20[^>]+>[^<]+</time></a></p>\s*<p class="text">no more</p>\s*<p class="quiet">waits for the orchestrator\. No machine of the factory answers now`).MatchString(now.Body) {
 		t.Errorf("after it was sent the person is at %s:\n%s", now.URL, now.Body)
 	}
 	waits := c.browser.Open(c.server + action)
@@ -81,7 +82,7 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 		!regexp.MustCompile(`waits</span>, since <time datetime="20[^>]+>[^<]+</time>\. No machine of the factory answers now`).MatchString(waits.Body) {
 		t.Fatalf("AC5: %d, and then %s with %v:\n%s", sent.Status, waits.URL, waits.Header, waits.Body)
 	}
-	if again := c.browser.Submit(page, action, url.Values{"reason": {"again"}}); again.Header.Get("Location") != "/f/north/now" || c.stored() != 1 {
+	if again := c.browser.Submit(page, action, url.Values{"reason": {"again"}}); again.Header.Get("Location") != at+"#messages" || c.stored() != 1 {
 		t.Errorf("AC4: a form that is sent twice leads to %s, and %d acts are stored", again.Header.Get("Location"), c.stored())
 	}
 	r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.server+action, nil)
@@ -112,6 +113,7 @@ func TestAC6AnActNeedsThePagesFormAndThePersonsSignIn(t *testing.T) {
 	c := newCounter(t)
 	page, action := c.story()
 	form, _ := page.Form(action)
+	form.Set("reason", "Hold it")
 	other := c.SignIn(c.server, cloudtest.Ann)
 	stolen := other.Open(c.server + "/f/north/").Field("form")
 	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}

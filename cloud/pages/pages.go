@@ -361,7 +361,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	if err != nil {
 		return nil, "", err
 	}
-	if tag := k.sent[key]; tag != "" && template == "stories" && holds(r, tag) {
+	if tag := k.sent[key]; tag != "" && template == "stories" && r.URL.Query().Get("open") == "" && holds(r, tag) {
 		if _, changed, err := h.hear(r.Context(), k); err != nil || !changed {
 			return nil, tag, err
 		}

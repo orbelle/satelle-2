@@ -492,7 +492,7 @@ func (p page) Found(g found) table {
 	}
 	t.lists(entryHeads)
 	for _, e := range g.holds {
-		if e.it == nil {
+		if e.it == nil || unanswered(e.it) {
 			t.Rows = append(t.Rows, p.entries(table{Form: finds, query: l.query}, "", []placed{e}).Rows...)
 			continue
 		}

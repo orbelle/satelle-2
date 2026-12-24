@@ -538,7 +538,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	d.Run(`(() => {
 		window.details = document.querySelector('details');
 		details.open = true;
-		window.reason = document.querySelector('.filters input[name=reason]');
+		window.reason = document.querySelector('.message textarea[name=reason]');
 		reason.value = 'because I sa';
 		reason.focus();
 		window.form = reason.form;
