@@ -18,6 +18,7 @@ import (
 
 const schema = `
 CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, event TEXT NOT NULL) STRICT;
+CREATE INDEX IF NOT EXISTS events_of ON events (json_extract(event, '$.Subject'));
 CREATE TRIGGER IF NOT EXISTS events_kept BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 `
@@ -75,6 +76,10 @@ func (s *Store) Close() error { return s.db.Close() }
 
 func (s *Store) Read(after uint64) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence", int64(after))
+}
+
+func (s *Store) about(id string) ([]ledger.Event, error) {
+	return s.query("SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? ORDER BY sequence", id)
 }
 
 func (s *Store) newest(n int) ([]ledger.Event, error) {

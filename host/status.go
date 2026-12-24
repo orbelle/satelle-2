@@ -821,16 +821,26 @@ func (f *Factory) Items() []engine.Item {
 }
 
 func (f *Factory) Log(id string) ([]ledger.Event, error) {
-	events, err := f.store.Read(0)
-	if id == "" || err != nil {
-		return events, err
+	if id == "" {
+		return f.store.Read(0)
 	}
-	var of []ledger.Event
-	for _, e := range events {
-		if e.Subject == id {
-			of = append(of, e)
-			continue
+	of, err := f.store.about(id)
+	if err == nil {
+		err = f.Book.Follow()
+	}
+	if err != nil {
+		return nil, err
+	}
+	var events []ledger.Event
+	it, _ := f.item(id)
+	for _, story := range it.Stories {
+		made, err := f.store.about(story)
+		if err != nil {
+			return nil, err
 		}
+		events = append(events, made...)
+	}
+	for _, e := range events {
 		if takes := engine.TakenBy(e); takes != nil && slices.Contains(takes.Requests, id) {
 			alone, err := json.Marshal(engine.Created{Reason: takes.Reason, Takes: &engine.Takes{Requests: []string{id}, Reason: takes.Reason}})
 			if err != nil {
@@ -840,5 +850,6 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 			of = append(of, e)
 		}
 	}
+	slices.SortFunc(of, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	return of, nil
 }

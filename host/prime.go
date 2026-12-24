@@ -533,9 +533,9 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 			return err
 		}
 		f.told = told{}
-		f.noted.Clear()
 		f.pending.forget()
 		err = f.Book.Restart()
+		f.restarts.Add(1)
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}
@@ -580,21 +580,10 @@ type setAside struct {
 }
 
 func (f *Factory) recorded(file string) (bool, error) {
-	if _, known := f.noted.Load(file); known {
-		return true, nil
-	}
-	events, err := f.store.Read(0)
-	if err != nil {
-		return false, err
-	}
-	for _, e := range events {
-		var said setAside
-		if e.Operation == OpAside && json.Unmarshal([]byte(e.Evidence), &said) == nil && said.File == file {
-			f.noted.Store(file, true)
-			return true, nil
-		}
-	}
-	return false, nil
+	_, err := f.pended()
+	f.pending.mu.Lock()
+	defer f.pending.mu.Unlock()
+	return f.pending.files[file], err
 }
 
 func (f *Factory) record(hosts []cloud.Host) error {

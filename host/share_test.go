@@ -212,7 +212,7 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	if got := git(t, fl.bare, "rev-parse", "refs/heads/satelle/sto_1."+it.Revision.ID[:12]); got != it.Revision.ID {
 		t.Errorf("AC2: the branch of the item is at %s", got)
 	}
-	ended := map[string]string{"sto_1": it.Revision.ID}
+	ended := func(id string) (string, bool) { return map[string]string{"sto_1": it.Revision.ID}[id], id == "sto_1" }
 	c, err := a.Config(t.Context())
 	must(t, err)
 	must(t, c.Repositories["child"].sweep(t.Context(), ended))

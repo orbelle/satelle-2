@@ -246,6 +246,7 @@ func pausedLook(t *testing.T, onto, reads string) (looks func(w *trial), goes fu
 	t.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	looked := make(chan error, 1)
 	return func(w *trial) {
+			w.seen.Delete("sto_1")
 			write(t, filepath.Join(stage, "hold"), "")
 			go func() {
 				_, err := w.Revision(context.Background(), "sto_1")

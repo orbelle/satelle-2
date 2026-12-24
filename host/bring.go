@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
@@ -470,16 +471,22 @@ func (f *Factory) elsewhere(p place, at string) (bool, error) {
 	var known uint64
 	var hash string
 	fmt.Sscan(string(data), &known, &hash)
-	events, err := f.store.Read(0)
+	if known != 0 {
+		last, err := f.store.one(known - 1)
+		if err != nil {
+			return false, err
+		}
+		if last.Hash != hash {
+			known = 0
+		}
+	}
+	events, err := f.store.about(p.id)
 	if err != nil {
 		return false, err
 	}
-	if known > uint64(len(events)) || known != 0 && events[known-1].Hash != hash {
-		known = 0
-	}
 	workers := map[int]string{}
 	for _, e := range events {
-		if e.Subject != p.id || e.Operation != engine.OpStarted && !engine.EndsWork(e) {
+		if e.Operation != engine.OpStarted && !engine.EndsWork(e) {
 			continue
 		}
 		var said struct {
@@ -538,33 +545,54 @@ type saved struct {
 
 func (s saved) ref() string { return shared(s.id, s.revision) }
 
-func (f *Factory) endedItems() map[string]string {
-	ended := map[string]string{}
+func (f *Factory) ended(id string) (revision string, ended bool) {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
-			if it.Ended {
-				ended[id] = it.Revision.ID
-			}
+		if it := state.Items[id]; it != nil && it.Ended {
+			revision, ended = it.Revision.ID, true
 		}
 	})
-	return ended
+	return revision, ended
 }
 
-func (f *Factory) forgets(ended map[string]string) {
-	for id := range ended {
-		f.got.Delete(id)
-		f.pushed.Delete(id)
-		f.absent.Delete(id)
+func (f *Factory) forgets() {
+	for _, of := range []*sync.Map{&f.got, &f.pushed, &f.absent, &f.waits} {
+		of.Range(func(id, _ any) bool {
+			if _, over := f.ended(id.(string)); over {
+				of.Delete(id)
+			}
+			return true
+		})
 	}
 }
 
+type endings struct {
+	restarts uint64
+	seen     int
+}
+
+func (e *endings) next(f *Factory) (items []engine.Item) {
+	restarts := f.restarts.Load()
+	if restarts != e.restarts {
+		*e = endings{restarts: restarts}
+	}
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, end := range state.Ends[min(e.seen, len(state.Ends)):] {
+			if it := state.Items[end.ID]; it.Ended {
+				items = append(items, *it)
+			}
+		}
+		e.seen = len(state.Ends)
+	})
+	return items
+}
+
 func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(func())) {
-	f.forgets(f.endedItems())
+	f.forgets()
 	_, prime := f.role.may()
 	var live []saved
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
-			if it := state.Items[id]; !it.Ended && it.Revision.ID != "" {
+		for _, id := range state.Live {
+			if it := state.Items[id]; it.Revision.ID != "" {
 				live = append(live, saved{place: place{id: id}, revision: it.Revision.ID})
 			}
 		}
@@ -655,11 +683,11 @@ func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing boo
 
 func (f *Factory) missingNow() (ids []string) {
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
+		for _, id := range state.Live {
 			it := state.Items[id]
 			lacks, _ := f.absent.Load(id)
 			at, _ := f.got.Load(id)
-			if !it.Ended && lacks == it.Revision.ID && at != it.Revision.ID {
+			if lacks == it.Revision.ID && at != it.Revision.ID {
 				ids = append(ids, id)
 			}
 		}
@@ -680,23 +708,22 @@ func (f *Factory) exchange(ctx context.Context, tell func(string)) {
 	if err != nil {
 		return
 	}
-	ended := f.endedItems()
-	defer f.forgets(ended)
+	defer f.forgets()
 	for _, r := range c.Repositories {
-		if err := r.sweep(ctx, ended); err != nil && ctx.Err() == nil {
+		if err := r.sweep(ctx, f.ended); err != nil && ctx.Err() == nil {
 			tell("the branches of ended items stay at the git remote: " + err.Error())
 		}
 	}
 }
 
-func (r Repository) sweep(ctx context.Context, ended map[string]string) error {
+func (r Repository) sweep(ctx context.Context, ended func(id string) (revision string, ended bool)) error {
 	remote, err := r.remote(ctx)
 	if err != nil || r.there(ctx) != nil {
 		return nil
 	}
 	return r.tree().dropShared(ctx, remote, func(ref string) bool {
 		name := strings.TrimPrefix(ref, "refs/heads/satelle/")
-		last := ended[name[:max(0, strings.LastIndex(name, "."))]]
+		last, _ := ended(name[:max(0, strings.LastIndex(name, "."))])
 		return last != "" && r.tree().commit(ctx, last) != ""
 	})
 }

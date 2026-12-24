@@ -88,7 +88,7 @@ func (f *Factory) converse(ctx context.Context, tell func(string), run func(func
 		if set := applied.Sets[applied.Current]; set != nil && set.Requests != nil {
 			talk = set.Requests.Talk
 		}
-		for _, id := range state.Order {
+		for _, id := range state.Unheard {
 			if it := state.Items[id]; it.Talk.Open != 0 {
 				open = append(open, *it)
 			}

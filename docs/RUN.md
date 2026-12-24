@@ -2171,6 +2171,67 @@ timing it: it makes every other cause wait longer than the test.
 go test -tags perf -count=1 -v ./engine
 ```
 
+### What the service of a prime machine uses
+
+`TestAPrimeOfThreeFactoriesLeavesTheProcessorToItsMachine`
+(`integration/idle_perf_test.go`, Linux) starts the hub, the server and
+`satelle service run` for three factories. One of them has a ledger of 35,000
+events, made by the test. It reads the user and system time of the service
+process alone from `/proc`, for ten minutes with nothing to do and for ten
+minutes with ten items at work. It fails above 2% and above 10% of one
+processor, and says how long each story waited for the start of its step. It
+takes about 25 minutes:
+
+```sh
+go test -tags perf -count=1 -timeout 45m -v -run TestAPrimeOfThreeFactoriesLeavesTheProcessorToItsMachine ./integration
+```
+
+`MEASURED_SATELLE=/path/to/satelle` measures that program instead of the one
+that the test builds.
+
+Measured on 2026-12-25 on one machine (Intel Core i5-10210U, 8 processors, Linux
+7.3.6), which had other work at the time. "Before" is revision 360d2489, and
+"after" is the change that brought this section. Both programs also wrote a
+processor profile, 100 samples a second.
+
+| | Before | After |
+|---|---|---|
+| nothing to do, 10 minutes | 6.59% | 1.24% |
+| ten items at work, 10 minutes | 17.26% | 3.91% |
+| from raising a story to the start of its step, middle and longest of ten | 0.37 s, 2.17 s | 0.13 s, 0.45 s |
+
+Where the time went. The shares are of the processor time in that column, and
+they overlap, because a part holds what it calls:
+
+| Part | Idle, before | Idle, after | Ten items, before | Ten items, after |
+|---|---|---|---|---|
+| going through every item that ever was (`Begun`, `live`, `Decide`) | 53.8% | 0.3% | 69.3% | 0.8% |
+| of this, asking whether a run still counts (`session.current`) | 0.0% | 0.0% | 55.2% | 0.1% |
+| git processes: starting and hearing them | 8.4% | 5.1% | 2.5% | 1.4% |
+| asking SQLite for events | 3.9% | 22.1% | 2.4% | 9.4% |
+| reading `satelle.toml` and `agents.toml` | 3.4% | 7.4% | 1.1% | 1.9% |
+| files of the runtime folder: what runs, what was set aside, the join | 4.1% | 20.3% | 3.8% | 12.0% |
+| garbage collector | 9.9% | 2.4% | 5.1% | 1.9% |
+| Go scheduler | 6.8% | 21.6% | 11.0% | 57.3% |
+| processor time in the profile | 34.5 s in 9 minutes | 6.2 s in 9 minutes | 79.4 s in 8 minutes | 18.1 s in 8 minutes |
+
+The test has no open story that waits. The prime of a real factory has, and its
+service was sampled from outside before the change, for 60 and for 45 seconds,
+with a ledger of 33,556 events: it used 17.5% and 27.7% of one processor. Of
+that, looking at the worktree of each open story took 26% and 33%, git processes
+21% and 28%, the scheduler, woken mostly by them, 16% and 21%, the garbage
+collector 11% and 12%, reading events 14% and 3%, giving out waiting work 5.5%
+and 10%, and reading the settings 6% and 7%. A worktree in which nothing changed
+now starts no git process. That prime was not measured again.
+
+A turn of the service does not go through ended items or read the ledger again:
+`TestAnIdleTurnDoesTheSameWorkWithALongLedger` and
+`TestOneMoreEventCostsTheSameWithALongLedger` (`host/idle_test.go`) count that
+without the tag. An event is read again only for its own item, through an index.
+The whole ledger is still read once at a start and at a join, for a file of
+events that was set aside, and for a session that judges a request to move a
+story or an action.
+
 ## Checking a revision with make check
 
 ### Prerequisites

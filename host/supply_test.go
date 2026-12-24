@@ -12,10 +12,12 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func (m *member) hasten() {
@@ -281,4 +283,21 @@ func TestAHostWithoutTheAppliedCommitOffersNoRoomAndSaysWhy(t *testing.T) {
 	shows()
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+}
+
+func TestAnAppliedCommitThatIsLostIsMissedAtOnce(t *testing.T) {
+	started := countsGit(t)
+	w := newSmall(t)
+	w.apply()
+	source := git(t, w.Root, "rev-parse", "HEAD")
+	testutil.Until(t, fileTick, "a commit that is there is not asked for again", func() bool {
+		started()
+		must(t, w.lacksAt(t.Context(), source))
+		return len(started()) == 0
+	}, func() string { return "git is asked each time" })
+	object := filepath.Join(w.Root, ".git", "objects", source[:2], source[2:])
+	must(t, os.Rename(object, filepath.Join(t.TempDir(), "object")))
+	before := time.Now().Add(-time.Hour)
+	must(t, os.Chtimes(filepath.Dir(object), before, before))
+	holds(t, w.lacksAt(t.Context(), source), source)
 }

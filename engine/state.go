@@ -126,6 +126,9 @@ func (a Applied) add(version string, set *Set, head Commit) {
 type State struct {
 	Items    map[string]*Item
 	Order    []string
+	Live     []string
+	Ends     []End
+	Unheard  []string
 	Limits   map[Account]Limit
 	Finished map[string]int
 	Pace     Pace
@@ -142,6 +145,12 @@ type State struct {
 
 	strays   []Stray
 	landings map[string]*landings
+}
+
+type End struct {
+	ID    string
+	seq   uint64
+	until time.Time
 }
 
 type Spot struct{ Queue, Workflow, Step string }
@@ -252,6 +261,8 @@ type Item struct {
 	crowd  time.Duration
 
 	revisions []Revision
+	place     int
+	end       int
 }
 
 type Fresh struct {
@@ -524,6 +535,42 @@ func newFolder() *folder {
 		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
+func (s *State) ended(it *Item, seq uint64) {
+	s.Live = s.with(s.Live, it, false)
+	last := End{it.ID, seq, it.Entered}
+	if n := len(s.Ends); n != 0 && s.Ends[n-1].until.After(last.until) {
+		last.until = s.Ends[n-1].until
+	}
+	s.Ends = append(s.Ends, last)
+	it.end = len(s.Ends)
+}
+
+func (s State) with(list []string, it *Item, in bool) []string {
+	i, is := slices.BinarySearchFunc(list, it.place, func(id string, place int) int { return cmp.Compare(s.Items[id].place, place) })
+	switch {
+	case in && !is:
+		return slices.Concat(list[:i], []string{it.ID}, list[i:])
+	case !in && is:
+		return slices.Concat(list[:i], list[i+1:])
+	}
+	return list
+}
+
+func (e End) since(at time.Time) bool { return !e.until.Before(at) }
+
+func (s State) back(goesOn func(End) bool, want func(*Item) bool) (found []*Item) {
+	for i, e := range slices.Backward(s.Ends) {
+		if !goesOn(e) {
+			break
+		}
+		if it := s.Items[e.ID]; it.Ended && it.end == i+1 && want(it) {
+			found = append(found, it)
+		}
+	}
+	slices.SortFunc(found, func(a, b *Item) int { return cmp.Compare(a.place, b.place) })
+	return found
+}
+
 func (s State) ends(seq uint64, open Attempt) {
 	if ran := s.Ran[open.seq]; len(ran) != 0 {
 		s.Ran[seq] = append(s.Ran[seq], ran...)
@@ -615,6 +662,9 @@ func (f *folder) follow(e ledger.Event) error {
 		if err := f.left(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
+	}
+	if it := f.state.Items[e.Subject]; it != nil {
+		f.state.Unheard = f.state.with(f.state.Unheard, it, it.Talk.Open != 0 || it.Code != nil && !it.Code.Read)
 	}
 	if e.Session != "" {
 		f.acts[e.Session] = made{e.Subject, e.Sequence}
@@ -869,6 +919,7 @@ func (f *folder) fold(e ledger.Event) error {
 				return
 			}
 			it.Ended, it.Entered = true, at
+			f.state.ended(it, v.seq)
 			it.settlesAnswer(it.ID+" ended", at)
 		case OpAdopted:
 			f.leave(it, at)
@@ -917,7 +968,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
+	it.place = len(f.state.Order)
 	f.state.Order = append(f.state.Order, it.ID)
+	f.state.Live = append(f.state.Live, it.ID)
 	if from := f.state.Items[v.From]; from != nil {
 		it.joins(from)
 		if e.ActorKind == ledger.KindSatelle {
@@ -1403,10 +1456,11 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 		delete(it.Failures, v.To)
 		it.Prior = ""
 	}
-	it.Ended = now.End
-	if !it.Ended {
+	if it.Ended = now.End; !it.Ended {
+		f.state.Live = f.state.with(f.state.Live, it, true)
 		return
 	}
+	f.state.ended(it, v.seq)
 	if it.Finished() {
 		f.state.Finished[it.Repository]++
 	}

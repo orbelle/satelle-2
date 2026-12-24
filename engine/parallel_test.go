@@ -15,11 +15,13 @@ type past struct {
 	cause    string
 }
 
-func (p past) into(state State, ended time.Time) {
+func (p past) into(state *State, ended time.Time) {
 	for _, h := range p.hours {
 		worked := time.Duration(h * float64(time.Hour))
 		id := fmt.Sprintf("sto_%d", len(state.Items))
-		state.Items[id] = &Item{ID: id, Workflow: p.workflow, Ended: true, Entered: ended, Last: Action{Cause: p.cause}, worked: worked, crowd: worked * time.Duration(p.at)}
+		it := &Item{ID: id, Workflow: p.workflow, Ended: true, Entered: ended, Last: Action{Cause: p.cause}, worked: worked, crowd: worked * time.Duration(p.at)}
+		state.Items[id] = it
+		state.ended(it, 0)
 	}
 }
 
@@ -51,7 +53,7 @@ func TestTheHistoryAllowsOneLessThanTheLowestNumberThatIsTooMany(t *testing.T) {
 	} {
 		state := State{Items: map[string]*Item{}}
 		for _, past := range c.past {
-			past.into(state, began)
+			past.into(&state, began)
 		}
 		if c.last != 0 {
 			state.Pace = Pace{Number: c.last, Limit: 6, History: c.last, By: ByHistory}.after(Pace{}, began)
@@ -61,7 +63,7 @@ func TestTheHistoryAllowsOneLessThanTheLowestNumberThatIsTooMany(t *testing.T) {
 			now = now.Add(time.Minute)
 			state.Pace, _ = Applied{}.Pace(state, now, p, 9, "")
 			now = now.Add(time.Minute)
-			past{"other", 1, times(p.Least, 1), CausePass}.into(state, now)
+			past{"other", 1, times(p.Least, 1), CausePass}.into(&state, now)
 		}
 		if state.Pace.History != c.want || state.Pace.Number != c.want {
 			t.Errorf("%s: it rests at %+v and not at %d", c.name, state.Pace, c.want)

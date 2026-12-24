@@ -21,17 +21,16 @@ func (a Applied) Intake(state State, now time.Time) *Intake {
 		return nil
 	}
 	i := Intake{Window: w.Window}
-	for id, it := range state.Items {
+	for _, id := range state.Live {
 		if aside, ok := SetAside(a, state, id); ok && aside.For == ForHold {
 			i.OnHold++
 		}
-		switch {
-		case a.waits(it):
+		if a.waits(state.Items[id]) {
 			i.Waiting++
-		case it.Finished() && now.Sub(it.Entered) < time.Duration(w.Window):
-			i.Finished++
 		}
 	}
+	since := now.Add(-time.Duration(w.Window))
+	i.Finished = len(state.back(func(e End) bool { return e.since(since) }, func(it *Item) bool { return it.Finished() && it.Entered.After(since) }))
 	i.Limit = w.limit(i.Finished)
 	return &i
 }

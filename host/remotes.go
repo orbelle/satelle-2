@@ -221,8 +221,8 @@ func (s scene) follows(name string) bool {
 }
 
 func (s scene) asks(r *engine.RemoteRun) bool {
-	for _, it := range s.state.Items {
-		for _, open := range it.Open {
+	for _, id := range s.state.Live {
+		for _, open := range s.state.Items[id].Open {
 			if open.Asked && slices.Contains(r.Took, open.Event()) {
 				return true
 			}

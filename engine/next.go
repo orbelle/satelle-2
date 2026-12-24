@@ -74,7 +74,7 @@ func (d decider) waiters() map[string][]string {
 		return d.known.waiters
 	}
 	of := map[string][]string{}
-	for _, id := range d.state.Order {
+	for _, id := range d.state.Live {
 		v := d.view(d.state.Items[id])
 		tag := v.depending().Tag
 		if tag == "" || !v.toBegin() {
@@ -144,11 +144,8 @@ func (d decider) behind(from []string) int {
 func HoldsBack(applied Applied, state State) map[string]int {
 	d := deciding(applied, state, time.Time{})
 	all := map[string]int{}
-	for id, it := range state.Items {
-		if it.Ended {
-			continue
-		}
-		if n := d.holds(it); n != 0 {
+	for _, id := range state.Live {
+		if n := d.holds(state.Items[id]); n != 0 {
 			all[id] = n
 		}
 	}
@@ -186,12 +183,12 @@ func (d decider) isUrgent(it *Item) bool {
 	if d.known.urgent == nil {
 		d.known.urgent = map[string]bool{}
 		most := d.applied.set(d.applied.Current).Rules.Urgent
-		for _, id := range d.state.Order {
+		for _, id := range d.state.Live {
 			if len(d.known.urgent) >= most {
 				break
 			}
 			v := d.view(d.state.Items[id])
-			if it := v.it; !it.IsTask() && !it.Process && it.Trial == nil && !it.Ended && it.Paused == nil && it.Call == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
+			if it := v.it; !it.IsTask() && !it.Process && it.Trial == nil && it.Paused == nil && it.Call == nil && it.Stay == "" && !v.step.Park && v.marked() && !v.held() && v.depends() == "" {
 				d.known.urgent[id] = true
 			}
 		}
@@ -209,16 +206,14 @@ func (d decider) backlog(within Duration) *Backlog {
 		return b
 	}
 	b := &Backlog{}
-	for _, id := range d.state.Order {
+	since := d.now.Add(-time.Duration(within))
+	for _, it := range d.state.back(func(e End) bool { return e.since(since) }, func(it *Item) bool { return it.Finished() && it.Entered.After(since) }) {
+		b.Finished = append(b.Finished, it.ID)
+	}
+	for _, id := range d.state.Live {
 		v := d.view(d.state.Items[id])
 		it := v.it
 		if it.IsTask() {
-			continue
-		}
-		if it.Finished() && d.now.Sub(it.Entered) < time.Duration(within) {
-			b.Finished = append(b.Finished, id)
-		}
-		if it.Ended {
 			continue
 		}
 		if n := d.holds(it); n != 0 {
@@ -300,7 +295,7 @@ func (d decider) line() []string {
 	if d.known.lined {
 		return d.known.line
 	}
-	for _, ids := range [][]string{d.state.Line, d.state.Order} {
+	for _, ids := range [][]string{d.state.Line, d.state.Live} {
 		for _, id := range ids {
 			if it := d.state.Items[id]; it.Trial == nil && !slices.Contains(d.known.line, id) && d.view(it).roomGate() != "" {
 				d.known.line = append(d.known.line, id)
@@ -312,7 +307,7 @@ func (d decider) line() []string {
 }
 
 func (v view) turn() (first string) {
-	for _, id := range v.state.Order {
+	for _, id := range v.state.Live {
 		other := v.view(v.state.Items[id])
 		for _, open := range other.it.Open {
 			if other.it != v.it && open.Backlog != nil {
@@ -411,7 +406,7 @@ func (d decider) fullByTable() (full *Full) {
 	if i == nil || i.Waiting < i.Limit {
 		return nil
 	}
-	for _, id := range d.state.Order {
+	for _, id := range d.state.Live {
 		v := d.view(d.state.Items[id])
 		if !v.held() {
 			continue

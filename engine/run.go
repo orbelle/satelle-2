@@ -352,9 +352,17 @@ func (l *Loop) told(err error) error {
 
 func (l *Loop) live(want func(*Item) bool) (ids []string) {
 	l.Book.View(func(_ Applied, state State) {
-		ids = slices.DeleteFunc(slices.Clone(state.Order), func(id string) bool { return !want(state.Items[id]) })
+		ids = slices.DeleteFunc(slices.Clone(state.Live), func(id string) bool { return !want(state.Items[id]) })
 	})
 	return ids
+}
+
+func (l *Loop) is(id string, so func(*Item) bool) (is bool) {
+	l.Book.View(func(_ Applied, state State) {
+		it := state.Items[id]
+		is = it != nil && so(it)
+	})
+	return is
 }
 
 func (l *Loop) may() bool { return l.May == nil || l.May() }
@@ -378,13 +386,13 @@ func (s *session) observe(ctx context.Context) error {
 	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		return !working && !it.Ended && !it.Process
+		return !working && !it.Process
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
 		if err != nil {
 			err = refuse("the revision of %s cannot be read: %v", id, err)
-		} else if len(s.live(func(it *Item) bool { return it.ID == id && it.Revision.equal(r) })) == 0 {
+		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(r) }) {
 			var comes bool
 			if comes, err = s.comes(id); err == nil && !comes {
 				err = s.Book.revise(id, r, s.By, unmoved)
@@ -586,7 +594,7 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 }
 
 func (s *session) holds(id, worker string) bool {
-	return len(s.live(func(it *Item) bool { return it.ID == id && it.held(worker) })) != 0
+	return s.is(id, func(it *Item) bool { return it.held(worker) })
 }
 
 func (l *Loop) keeps(id string) bool { return l.Keeps != nil && l.Keeps(id) }
@@ -619,14 +627,14 @@ func (a Action) id() string {
 }
 
 func (s *session) waiting(a Action) bool {
-	return len(s.live(func(it *Item) bool { return it.ID == a.Item && it.Waiting[key(a.Gate, a.Part)] })) == 1
+	return s.is(a.Item, func(it *Item) bool { return it.Waiting[key(a.Gate, a.Part)] })
 }
 
 func (s *session) current(a Action) bool {
-	return len(s.live(func(it *Item) bool {
+	return s.is(a.Item, func(it *Item) bool {
 		open, ok := it.Open[key(a.Gate, a.Part)]
-		return it.ID == a.Item && ok && it.Visit == a.Visit && open.Attempt == a.Attempt
-	})) == 1
+		return ok && it.Visit == a.Visit && open.Attempt == a.Attempt
+	})
 }
 
 func (s *session) start(ctx context.Context, a Action) {

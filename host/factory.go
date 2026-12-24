@@ -169,11 +169,13 @@ type Factory struct {
 	seen    sync.Map
 	targets sync.Map
 	turns   sync.Map
+	gitSaid gitSaid
+	configs readings[Config]
+	staffed readings[map[string]Agent]
 	mu      sync.Mutex
 	live    map[string]int
 	syncing sync.Mutex
 	role    role
-	noted   sync.Map
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
@@ -193,6 +195,15 @@ type Factory struct {
 	waits    sync.Map
 	gaveBack sync.Map
 	labelled sync.Map
+	restarts atomic.Uint64
+
+	endedTrials, endedHanded endings
+
+	overTrials []string
+	overHanded map[string]bool
+
+	handedPrime bool
+
 	at       sync.Map
 	pushed   sync.Map
 	got      sync.Map
@@ -352,8 +363,8 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	if err != nil {
 		return Config{}, err
 	}
-	c, err := configIn(dir)
-	c.source = commit
+	c, err := f.configs.read(dir, configIn, configFile, machinesFile, remotesFile)
+	c.source, c.Repositories, c.Secrets = commit, maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if c.steady[f.fullName()] {
 		c.Machine.Load, c.Machine.Pressure, c.Machine.steady = nil, Pressure{}, true
 	}
@@ -369,6 +380,32 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 		conceal(os.Getenv(name))
 	}
 	return c, err
+}
+
+type parsed[T any] struct {
+	stamps string
+	value  T
+}
+
+type readings[T any] struct{ of sync.Map }
+
+func (r *readings[T]) read(dir string, in func(string) (T, error), files ...string) (T, error) {
+	stamps := ""
+	for _, name := range files {
+		s, err := stampOf(filepath.Join(dir, name))
+		if err != nil {
+			return in(dir)
+		}
+		stamps += fmt.Sprintln(s)
+	}
+	if last, ok := r.of.Load(dir); ok && last.(parsed[T]).stamps == stamps {
+		return last.(parsed[T]).value, nil
+	}
+	value, err := in(dir)
+	if err == nil {
+		r.of.Store(dir, parsed[T]{stamps, value})
+	}
+	return value, err
 }
 
 func configIn(dir string) (Config, error) {
@@ -496,7 +533,8 @@ func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent
 	if err != nil {
 		return nil, err
 	}
-	agents, err := agentsIn(dir)
+	agents, err := f.staffed.read(dir, agentsIn, agentsFile)
+	agents = maps.Clone(agents)
 	for _, a := range agents {
 		for _, name := range a.SignIn {
 			if value := os.Getenv(name); len(value) >= secretLength {
