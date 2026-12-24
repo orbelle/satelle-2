@@ -623,7 +623,7 @@ echo "$left" | xargs -d '\n' rm -rf
 
 **A run that fails.** The task has failed when a step fails or cannot be done and names no step for that, or when it comes
 to an end with `carried = "fail"`. The schedule is then listed for the orchestrator, under Stopped in the
-terminal and under With the orchestrator on the web, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
+terminal and under Actions on the web, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
 `satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the

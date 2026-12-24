@@ -69,7 +69,7 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 		w.issue(c.when+" beside others", key, "waiting", c.with)
 		body := w.page(home)
 		w.equal(c.when+", the issues", issuesOf(body), key)
-		if heads := headsOf(body); !slices.Equal(heads, []string{"Issues 1", "Actions 2", "Running 1", "With the orchestrator 1"}) {
+		if heads := headsOf(body); !slices.Equal(heads, []string{"Issues 1", "Actions 3", "Running 1"}) {
 			t.Errorf("%s: the groups of Active are %q", c.when, heads)
 		}
 		w.equal(c.when+", the views", menu(body), append([]string{"Active 1 issue 1"}, before[1:]...)...)

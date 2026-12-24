@@ -117,11 +117,12 @@ func (k *kept) counts() (all []count) {
 		}
 		all = append(all, count{label, size, tone})
 	}
-	of := func(kind string) folder {
-		return k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == kind })]
+	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
+	tone := ""
+	if slices.ContainsFunc(actions.entries, func(e placed) bool { return !e.orchestrators() }) {
+		tone = toneSome
 	}
-	actions, running := of(engine.InActions), of(engine.InRunning)
-	add(actions.Label, actions.number(), toneSome)
+	add(actions.Label, actions.number(), tone)
 	add("Issues", len(k.issues(time.Now())), toneSome)
 	add(running.Label, running.number(), "")
 	var starts []folder

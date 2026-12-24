@@ -587,7 +587,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
 							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
 					})()`, &now)
-					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running", "With the orchestrator"}) || !now.Below || !now.Age || !now.Asks {
+					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running"}) || !now.Below || !now.Age || !now.Asks {
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}

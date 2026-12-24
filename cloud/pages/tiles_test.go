@@ -136,17 +136,16 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 	}
 	for what, c := range map[string]struct {
 		w    *world
-		with string
 		want []string
 	}{
-		"one start view with a limit":           {layout(t), "1", []string{"Actions 2", "Issues 0", "Running 1", "idea 1"}},
-		"one start view":                        {limbo, "1", []string{"Actions 0", "Issues 0", "Running 0", "idea 1"}},
-		"two start views":                       {ditties(nil), "0", []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
-		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), "0", []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
-		"a task alone at its start":             {task, "0", []string{"Actions 2", "Issues 0", "Running 1"}},
-		"no story":                              {newWorld(t), "0", []string{"Actions 0", "Issues 0", "Running 0"}},
-		"a run that failed on a machine":        {broom(false), "1", []string{"Actions 0", "Issues 1", "Running 0"}},
-		"a run that failed on one that is gone": {broom(true), "0", []string{"Actions 0", "Issues 1", "Running 0"}},
+		"one start view with a limit":           {layout(t), []string{"Actions 3", "Issues 0", "Running 1", "idea 1"}},
+		"one start view":                        {limbo, []string{"Actions 1", "Issues 0", "Running 0", "idea 1"}},
+		"two start views":                       {ditties(nil), []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
+		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), []string{"Actions 0", "Issues 0", "Running 0", "Waiting to start 4"}},
+		"a task alone at its start":             {task, []string{"Actions 2", "Issues 0", "Running 1"}},
+		"no story":                              {newWorld(t), []string{"Actions 0", "Issues 0", "Running 0"}},
+		"a run that failed on a machine":        {broom(false), []string{"Actions 1", "Issues 1", "Running 0"}},
+		"a run that failed on one that is gone": {broom(true), []string{"Actions 0", "Issues 1", "Running 0"}},
 	} {
 		got := countsOf(c.w.tiles()["Scriptorium"])
 		c.w.equal(what, got, c.want...)
@@ -155,7 +154,6 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 			issues = m[1]
 		}
 		c.w.equal(what+": the page of the factory", got[:3], words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), "Issues "+issues, filterOf(c.w.page(filter("running"))))
-		c.w.equal(what+": the filter of what waits for the orchestrator", []string{filterOf(c.w.page(filter("stopped")))}, "With the orchestrator "+c.with)
 		if len(got) == 4 && strings.HasPrefix(got[3], "idea ") {
 			c.w.equal(what+": the view of its start", got[3:], filterOf(c.w.page(filter("start/idea"))))
 		}
@@ -205,6 +203,10 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
+	limbo := threefold(t)
+	limbo.create("sto_1", engine.Created{})
+	limbo.toLimbo("sto_1")
+	w.source.events["fac_2"] = limbo.source.events["fac_1"]
 	silent := working(5, "nuc")
 	silent.Serves = false
 	c, _ := w.chromium("/f/")
@@ -226,7 +228,7 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 					return label.textContent + ' ' + size.textContent + ' ' + (names[getComputedStyle(size).color] || 'plain') + (seen ? '' : ' unseen');
 				});
 			})()`, &got)
-			w.equal(scheme, got, "Actions 2 waits", issues, "Running 1 plain", "idea 1 plain", "Actions 0 plain", issues, "Running 0 plain")
+			w.equal(scheme, got, "Actions 3 waits", issues, "Running 1 plain", "idea 1 plain", "Actions 1 plain", issues, "Running 0 plain")
 		}
 	}
 }

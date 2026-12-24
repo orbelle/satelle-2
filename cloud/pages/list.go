@@ -211,7 +211,11 @@ func shorten(s string, size int) (string, bool) {
 
 func (l *list) read(q url.Values, views []folder) {
 	l.query = url.Values{}
-	if show := q.Get("show"); emptied(show) != "" || slices.ContainsFunc(views, func(f folder) bool { return f.show == show }) {
+	show := q.Get("show")
+	if show == engine.InStopped {
+		show = engine.InActions
+	}
+	if emptied(show) != "" || slices.ContainsFunc(views, func(f folder) bool { return f.show == show }) {
 		l.Show = show
 		l.query.Set("show", show)
 	}

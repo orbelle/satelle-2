@@ -657,8 +657,8 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	w.source.beat(nuc)
 	d := w.desk("/f/")
 	d.is("the first list", "document.querySelectorAll('.tile').length === 2")
-	d.Run("window.tiles = [...document.querySelectorAll('.tile')]; window.counts = [...tiles[1].querySelectorAll('dd')]", nil)
-	const same = "[...document.querySelectorAll('.tile')].filter(e => tiles.includes(e)).length === 2 && [...tiles[1].querySelectorAll('dd')].every((e, i) => e === counts[i])"
+	d.Run("window.tiles = [...document.querySelectorAll('.tile')]; window.counts = [...tiles[1].querySelectorAll('dl div')]", nil)
+	const same = "[...document.querySelectorAll('.tile')].filter(e => tiles.includes(e)).length === 2 && [...tiles[1].querySelectorAll('dl div')].every((e, i) => e === counts[i])"
 	places := []string{"#main h1", "#refresh span"}
 	asks := func(what, want string) {
 		t.Helper()
