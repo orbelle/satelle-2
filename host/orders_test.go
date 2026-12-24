@@ -339,11 +339,25 @@ func TestAScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing
 	if !errors.As(err, &later) {
 		t.Errorf("AC5: without the applied commit it ends with %v", err)
 	}
-	git(t, b.Root, "remote", "set-url", "origin", origin)
+	reads := 0
+	err = b.afterSupply(t.Context(), func() error {
+		_, err := b.Config(t.Context())
+		if reads++; reads == 1 {
+			if err == nil {
+				t.Error("AC5: the applied commit was there before it was fetched")
+			}
+			git(t, b.Root, "remote", "set-url", "origin", origin)
+			git(t, b.Root, "fetch", "--quiet", "origin")
+		}
+		return err
+	})
+	if err != nil {
+		t.Errorf("AC5: when the commit arrives just after it was missed, it ends with %v", err)
+	}
 	if _, err := b.runNew("sto_caller", file); err != nil {
 		t.Errorf("AC1: once the commit can be fetched it ends with %v", err)
 	}
-	reads := 0
+	reads = 0
 	err = b.afterSupply(t.Context(), func() error {
 		if reads++; reads == 1 {
 			return errors.New("the commit was not there yet")

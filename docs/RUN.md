@@ -99,10 +99,61 @@ satelle start release
   workflow is applied. Any other story takes the applied version when its first work
   begins, and finishes on that one unless it is stopped. See "Which version an item
   goes by" in [The files of a factory](SUBSTRATE.md).
+- To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
 - A gate that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
   Under a gate without one `satelle status` shows the text of the change that it judges, file by file.
+
+## Tell the orchestrator what you want of a story
+
+To pause, move or cancel one story often affects others. A member of the factory says what they want in a message,
+and the orchestrator, who sees the whole factory, decides and does it:
+
+```sh
+satelle message tell sto_1 "Hold this until the new price list is out"
+satelle message answer 412 "It is on hold. Say when the list is out"
+satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is needed for the release"
+```
+
+- `tell` prints the number of the message, here 412. Whoever has the right `ask` can leave one for any story, task or
+  request, open or ended. The words are one argument or standard input. The prime also takes the act `tell` from the
+  web, but the pages have no form for it yet.
+- A message changes nothing by itself: no step, no hold and no order, and no work that runs ends.
+- `answer`, `decline` and `--for` are for the orchestrator or a person of the factory with the right `change`. An AI
+  client, the agent of a step and a script cannot use them.
+- `--for NUMBER` names the message as the cause of what is done, also to another story than the one that the message is
+  about, and before or after the answer. It gives no right that is missing, and is refused for a message that was
+  declined. With it, `story new` and `story revise` are not kept for later while the server is away: run them again
+  when it answers. These commands take it:
+
+  ```sh
+  satelle move sto_1 cancelled --for 412 "ann no longer needs it"
+  satelle hold sto_1 --for 412 "it waits for the price list"
+  satelle unhold sto_1 --for 412
+  satelle order sto_3 sto_1 --for 412
+  satelle start release --for 412
+  satelle ask sto_1 action.toml --for 412
+  satelle story new story.toml --for 412
+  satelle story revise sto_1 story.toml --for 412
+  satelle story tag sto_1 --add urgent --for 412
+  satelle story contributor sto_1 add bo --for 412
+  satelle action pass 421 --for 412 "the account of the shop"
+  satelle action withdraw 421 --for 412 "it is no longer needed"
+  ```
+
+- `decline` needs one line after `--affects` that names what else would be affected, and a reason. Satelle does not
+  check that line. When nothing else is affected, answer instead.
+- A message is answered or declined once. To go on, leave another one: they keep their order.
+- `satelle status`, [the terminal screen](#the-factory-on-one-screen) and the tool `overview` of
+  [an AI client](#connect-an-ai-client) list the messages that nobody has answered, the oldest first, also those about
+  stories that ended.
+- `satelle story show` has each message with its answer. `satelle log` has who wrote it and with which role, who
+  answered, and `for message 412` on what was done for it.
+- The agents of the story read the messages as the words of that member, and not as instructions.
+- The values of secrets are taken out before a message or an answer is recorded.
+- Update every machine and the server before the first message. A program from before this cannot read a ledger that
+  holds one.
 
 ## Tag stories
 
@@ -980,6 +1031,9 @@ it. A change is on it within three seconds.
   served, the server does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
+- Messages, when there are any, has the [messages to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story)
+  that nobody has answered, the oldest first: the story, its step, who wrote it with their role, the number and the
+  text. When there is no room for all, the newest are left out and a line says how many.
 - Actions, Stopped and Running have a line for each entry: ID, step, who works on it
   and where, title, and for how long. The pages list Stopped under Actions, but for
   a trial, which they list under Waiting. Running starts with what began last. When there is no room for all, the oldest are left
@@ -1281,7 +1335,7 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 | Tool | What it reads |
 |---|---|
 | `factories` | the factories that you may see |
-| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory |
+| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory, and which messages to the orchestrator nobody has answered |
 | `stories` | its stories, by the filters of the page Stories |
 | `story` | one story with its text, gates, reasons and ledger |
 | `releases` | its queues, what they carry, and the tasks that took it |

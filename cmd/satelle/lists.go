@@ -167,6 +167,7 @@ type shown struct {
 	Criteria []engine.Judged `json:",omitempty"`
 	Results  map[string]engine.Outcome
 	Messages []engine.Message  `json:",omitempty"`
+	Wishes   []engine.Wish     `json:",omitempty"`
 	Alerts   *engine.Alerts    `json:",omitempty"`
 	Code     *engine.Handed    `json:",omitempty"`
 	Draft    *engine.CodeDraft `json:",omitempty"`
@@ -197,7 +198,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	var criteria []engine.Judged
 	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Alerts, it.Code, it.Draft, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Wishes, it.Alerts, it.Code, it.Draft, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -257,6 +258,12 @@ func (c call) storyShow(f *host.Factory) error {
 	for _, m := range s.Messages {
 		c.message(m)
 	}
+	if len(s.Wishes) != 0 {
+		c.say("\nmessages to the orchestrator")
+	}
+	for _, w := range s.Wishes {
+		c.wish(w)
+	}
 	c.say("\nledger")
 	c.entries(s.Ledger, machinesOf(f.Joined()))
 	return nil
@@ -304,6 +311,21 @@ func (c call) outside(indent, text string) {
 	}
 }
 
+func (c call) wish(w engine.Wish) {
+	c.say("%s", plain(fmt.Sprintf("  %d  %s  from %s, %s", w.ID, clock(w.At), engine.As(w.From, w.Role), w.State)))
+	c.outside("      ", w.Text)
+	if w.State == engine.WishOpen {
+		return
+	}
+	c.say("%s", plain(fmt.Sprintf("    %s %s by %s", w.State, clock(w.Answered), engine.As(w.By, w.ByRole))))
+	c.outside("      ", w.Answer)
+	if w.Affects != "" {
+		c.outside("      ", affected(w.Affects))
+	}
+}
+
+func affected(what string) string { return "what else would be affected: " + what }
+
 func (c call) status(f *host.Factory) error {
 	if err := mayRead(f, ""); err != nil {
 		return err
@@ -337,6 +359,14 @@ func (c call) print(s host.Status) {
 		c.say("%s", line)
 	}
 	c.views(s)
+	if len(s.Wishes) != 0 {
+		c.say("\nmessages to the orchestrator")
+		var rows [][]string
+		for _, w := range s.Wishes {
+			rows = append(rows, []string{fmt.Sprint(w.ID), w.Item, w.Step, plain(w.Title), plain(engine.As(w.From, w.Role)), plain(w.Text), age(time.Since(w.At))})
+		}
+		c.table(rows)
+	}
 	if len(s.Messages) != 0 {
 		c.say("\nnew messages")
 		var rows [][]string
@@ -1041,10 +1071,8 @@ type entry struct {
 
 func (e entry) who() string {
 	var said struct{ ByRole string }
-	if json.Unmarshal(e.Evidence, &said) != nil || said.ByRole == "" {
-		return e.Actor
-	}
-	return e.Actor + " as " + said.ByRole
+	json.Unmarshal(e.Evidence, &said)
+	return engine.As(e.Actor, said.ByRole)
 }
 
 func entries(events []ledger.Event) []entry {
@@ -1135,9 +1163,10 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		First                                                                       bool
 		Who, Role, Was                                                              string
 		From, Way, WayID, Text                                                      string
-		Message                                                                     uint64
+		Message, ForMessage                                                         uint64
 		Title                                                                       string
 		Repository, Branch, Fork, Author, Unread, Late                              string
+		Affects                                                                     string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1221,6 +1250,10 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		} else {
 			what = append(what, "answer", fmt.Sprint(said.Reply))
 		}
+	case engine.OpWishTold, engine.OpWishAnswered:
+		said.Reason = plain(said.Text)
+	case engine.OpWishDeclined:
+		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
 		if marked = said.Only != ""; marked {
@@ -1229,6 +1262,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		} else if marked = said.Answer != ""; marked {
 			what = append(what, kindOf(said.Kind, said.Answer, false)+",", "recommends", said.Answer)
 		}
+	}
+	if said.ForMessage != 0 {
+		what = append(what, "for message", fmt.Sprint(said.ForMessage))
 	}
 	item := e.Item
 	if e.Did == "applied" {

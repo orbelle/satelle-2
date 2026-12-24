@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"sync"
@@ -24,6 +25,7 @@ type Live struct {
 	Machines []Taken
 	Views    []engine.View
 	Inbox    *engine.View
+	Wishes   *engine.View
 	Latest   []Event
 	Process  Process
 	Hosts    []cloud.Host
@@ -217,6 +219,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		l.Views = engine.Views(applied, state, due, time.Now(), gone)
 		l.Inbox = engine.NewRequests(applied, state)
+		l.Wishes = wished(state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
 		set := applied.Sets[applied.Current]
 		l.Process.Commit, l.Process.Date = set.Source, set.Commit.Date
@@ -260,6 +263,18 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		l.elsewhere()
 	}
 	return l, nil
+}
+
+func wished(state engine.State) *engine.View {
+	all := engine.UnansweredWishes(state)
+	if len(all) == 0 {
+		return nil
+	}
+	v := &engine.View{Kind: engine.InWishes, Label: "Messages"}
+	for _, w := range all {
+		v.Entries = append(v.Entries, engine.Entry{ID: w.Item, Step: w.Step, Asks: engine.As(w.From, w.Role), Since: w.At, Title: fmt.Sprintf("%d: %s", w.ID, w.Text)})
+	}
+	return v
 }
 
 func (f *Factory) whoDid(e ledger.Event, ran []engine.Working, hosts []cloud.Host, here string) string {

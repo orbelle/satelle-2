@@ -195,7 +195,7 @@ func lacks(right string) error {
 func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 	access := h.source.Access(ctx, factory)
 	switch a.What {
-	case cloud.ActNew, cloud.ActRequest:
+	case cloud.ActNew, cloud.ActRequest, cloud.ActTell:
 		if !access.May(engine.RightAsk) {
 			return lacks(engine.RightAsk)
 		}

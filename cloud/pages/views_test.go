@@ -782,7 +782,7 @@ func TestAC19NoEntrySaysThatItIsStopped(t *testing.T) {
 	w.raise("sto_1")
 	w.raise("sto_2", "after:sto_1")
 	w.must(w.book.Move("sto_1", "cellar", "", "later", patron))
-	o, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+	o, err := w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
 	w.must(err)
 	if data, _ := json.Marshal(o); !strings.Contains(string(data), `"stopped_or_needs_a_person":true`) {
 		t.Fatalf("AC19: nothing that holds another back is stopped: %s", data)

@@ -125,7 +125,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	_, none = answers.Act(ctx, "fac_1", idOf(9))
 	refuses("act", theirs, none)
 	for _, factory := range []string{"fac_1", "fac_9"} {
-		if _, err := answers.Overview(ctx, factory, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1); fmt.Sprint(err) != pages.ErrNotFound.Error() {
+		if _, err := answers.Overview(ctx, factory, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1); fmt.Sprint(err) != pages.ErrNotFound.Error() {
 			t.Errorf("the overview of %s says %v", factory, err)
 		}
 	}
@@ -243,5 +243,37 @@ func TestWhoTakesBackAnAnswerIsJudgedByTheirRights(t *testing.T) {
 	}
 	if body := w.page(at); !strings.Contains(words(body), "it is too late to take it back: work on it began at ") || strings.Contains(body, "worthy") {
 		t.Errorf("whoever takes it back too late reads %s", words(body))
+	}
+}
+
+func TestWhoeverMayAskSendsAMessageToTheOrchestratorFromThePage(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.apply(func(set *engine.Set) {
+		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "reader": {"see"}, "admin": staff.Rights()}
+		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}, "di": {"reader"}}
+	})
+	w.source.staffed, w.source.person = true, "cy"
+	tells := func(n int, about, text string) (code int, stored int) {
+		t.Helper()
+		got := w.post(offered{home + "acts/" + idOf(n), url.Values{"what": {cloud.ActTell}, "about": {about}, "reason": {text}}, ""})
+		return got.Code, len(w.source.acts)
+	}
+	if code, stored := tells(1, "sto_2", "Hold it"); code != http.StatusSeeOther || stored != 1 {
+		t.Fatalf("whoever may ask is answered %d, and %d acts are stored", code, stored)
+	}
+	if a := w.last(); a.What != cloud.ActTell || a.About != "sto_2" || a.Reason != "Hold it" {
+		t.Errorf("this was stored: %+v", a)
+	}
+	w.source.acts[0].By = "cy"
+	w.shows(home+"acts/"+idOf(1), "message to the orchestrator")
+	for what, c := range map[string][2]string{"no text": {"sto_2", " \n"}, "no story": {"", "Hold it"}} {
+		if code, stored := tells(2, c[0], c[1]); code != http.StatusBadRequest || stored != 1 {
+			t.Errorf("with %s it answers %d, and %d acts are stored", what, code, stored)
+		}
+	}
+	w.source.person = "di"
+	if code, stored := tells(3, "sto_2", "Hold it"); code != http.StatusForbidden || stored != 1 {
+		t.Errorf("whoever may only see is answered %d, and %d acts are stored", code, stored)
 	}
 }

@@ -77,6 +77,7 @@ type said struct {
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version, Who string
 	Part                                                                                           int
 	Full                                                                                           bool
+	ForMessage                                                                                     uint64
 }
 
 type visit struct {
@@ -382,6 +383,7 @@ type status struct {
 	Intake       string
 	Next         *engine.Next
 	Parallel     string
+	Wishes       []engine.Unanswered
 }
 
 func (s status) Needs() int {
@@ -494,7 +496,7 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now())}
+	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state)}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
 		s.Intake = sentence(*i)
 	}

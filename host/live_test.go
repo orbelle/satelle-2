@@ -233,3 +233,32 @@ func TestTheLiveViewNamesWhoDidEachEvent(t *testing.T) {
 		t.Errorf("who did it is %q, and not %q", got, want)
 	}
 }
+
+func TestTheLiveViewHoldsTheUnansweredMessages(t *testing.T) {
+	t.Parallel()
+	w := newGated(t)
+	v := w.liveView()
+	for _, id := range []string{"sto_1", "sto_2"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	if l := w.lives(v); l.Wishes != nil {
+		t.Errorf("without a message the view holds %+v", l.Wishes)
+	}
+	tells := func(id, text string) uint64 {
+		t.Helper()
+		n, err := w.Tell(id, text, writer)
+		must(t, err)
+		return n
+	}
+	first, second, third := tells("sto_2", "Hold it"), tells("sto_1", "Cancel it"), tells("sto_2", "Soon")
+	must(t, w.AnswerWish(second, "It is cancelled", writer))
+	l := w.lives(v)
+	if l.Wishes == nil || len(l.Wishes.Entries) != 2 {
+		t.Fatalf("the view holds %+v", l.Wishes)
+	}
+	for i, want := range []string{fmt.Sprintf("%d: Hold it", first), fmt.Sprintf("%d: Soon", third)} {
+		if e := l.Wishes.Entries[i]; e.ID != "sto_2" || e.Title != want || e.Step != "first" || e.Asks != "ann" || e.Since.IsZero() {
+			t.Errorf("entry %d is %+v, and not %q", i, e, want)
+		}
+	}
+}

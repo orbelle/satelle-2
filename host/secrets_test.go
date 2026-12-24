@@ -169,13 +169,21 @@ func TestNoSecretReachesAMessageInEitherDirection(t *testing.T) {
 	}
 	must(t, w.MessageSent(out, "sent "+key, satelle))
 	must(t, w.MessageFailed(out, "why "+key, satelle))
+	for _, answers := range []func(uint64) error{
+		func(n uint64) error { return w.AnswerWish(n, "answer "+key, writer) },
+		func(n uint64) error { return w.DeclineWish(n, "affects "+key, "reason "+key, writer) },
+	} {
+		wish, err := w.Tell("sto_1", "tell "+key, writer)
+		must(t, err)
+		must(t, answers(wish))
+	}
 	events, err := w.Log("sto_1")
 	must(t, err)
 	kept := ""
 	for _, e := range events {
 		kept += e.Evidence
 	}
-	for _, want := range []string{"from [hidden]", "to [hidden]", "way [hidden]", "id [hidden]", "in [hidden]", "out [hidden]", "sent [hidden]", "why [hidden]"} {
+	for _, want := range []string{"from [hidden]", "to [hidden]", "way [hidden]", "id [hidden]", "in [hidden]", "out [hidden]", "sent [hidden]", "why [hidden]", "tell [hidden]", "answer [hidden]", "affects [hidden]", "reason [hidden]"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("the ledger does not hold %q: %s", want, kept)
 		}

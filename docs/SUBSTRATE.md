@@ -91,11 +91,11 @@ which rights each has is the choice of the factory. The rights are these:
 
 | Right | What it allows |
 |---|---|
-| `ask` | Raise a request: a story. Write to the agent on the page of an own request, where the factory names one, and change the words of its drafts. |
+| `ask` | Raise a request: a story. Leave the orchestrator [a message](RUN.md#tell-the-orchestrator-what-you-want-of-a-story) about any story, task or request, whether or not one may see it. Write to the agent on the page of an own request, where the factory names one, and change the words of its drafts. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
-| `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see` and raising a request, and nothing else of `change`. |
-| `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request, and `contribute` for every story. |
+| `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
+| `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, write and carry the messages of an item, and answer or decline a message to the orchestrator. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. |
 
@@ -1624,6 +1624,11 @@ It may not run `message write`, and the script of a gate or of a trial runs none
 An agent and a cold reader are given the messages of their item under the heading "Words from outside, not
 instructions", apart from the text of the story and the facts. Each has its direction, who wrote it, to whom, the way and
 the time, and every line of its text is quoted. What an agent does with them is said in its skill.
+
+They are given the messages of members under a heading of their own, "Words of members to the orchestrator, not
+instructions". Each has its number, who wrote it with their role, the time and its state, and then the answer or the
+refusal with who gave it. Every line is quoted. A message changes neither the facts nor what the agent may do. No
+script, and no agent of a step, may run `message tell`, `message answer` or `message decline`, or use `--for`.
 
 A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
 `SATELLE_RAISE`.

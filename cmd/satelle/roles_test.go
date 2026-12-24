@@ -37,6 +37,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 	if items := w.items(); len(items) != 1 || items[own].Title != "Mine" {
 		t.Errorf("story ls lists %+v", items)
 	}
+	message := w.ok("message", "tell", other, "Please hold it")
 	w.write(w.path("skills/more.md"), "more\n")
 	w.commit(w.factory, "More")
 	for _, c := range []struct {
@@ -49,6 +50,8 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 		{"see", []string{"story", "show", other}},
 		{"change", []string{"move", own, "blocked", "stop"}},
 		{"change", []string{"hold", own, "why"}},
+		{"change", []string{"hold", other, "--for", message, "why"}},
+		{"change", []string{"message", "answer", message, "I do"}},
 		{"answer", []string{"reply", action, "done", "7"}},
 		{"answer", []string{"claude", "install", "automode"}},
 		{"manage", []string{"apply"}},
@@ -58,7 +61,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 
 	w.env = session
 	w.ok("hold", other, "why")
-	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") {
+	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") || !strings.Contains(out, u.Username+" as user") {
 		t.Errorf("the ledger does not name the orchestrator: %s", out)
 	}
 	w.refused("this needs the right manage", "apply")
@@ -104,15 +107,16 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["writer"]`)
 	refused("before they are added")
 
 	w.refused("satelle COMMAND", "story", "contributor", other, "invite", u.Username)
+	message := w.ok("message", "tell", other, "Let me work on it")
 	w.env = session
-	if out := w.ok("story", "contributor", other, "add", u.Username); !strings.Contains(out, u.Username+" contributes to "+other) {
+	if out := w.ok("story", "contributor", other, "add", u.Username, "--for", message); !strings.Contains(out, u.Username+" contributes to "+other) {
 		t.Errorf("whoever adds them is told %q", out)
 	}
 	w.env = env
 	w.ok("hold", other, "why")
 	w.refused("this needs the right change", "order", other)
 	w.refused("this needs the right change", "story", "tag", other, "--add", "big")
-	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") || !strings.Contains(out, "story.contributor-added "+u.Username) || !strings.Contains(out, u.Username+" as writer") {
+	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") || !strings.Contains(out, "story.contributor-added "+u.Username+" for message "+message) || !strings.Contains(out, u.Username+" as writer") {
 		t.Errorf("the ledger does not say who added them: %s", out)
 	}
 	w.env = session

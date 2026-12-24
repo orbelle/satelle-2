@@ -157,6 +157,9 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		if err != nil {
 			return err
 		}
+		if err := b.f.causes(by); err != nil {
+			return err
+		}
 		all, err := build()
 		if err != nil || len(all) == 0 {
 			return err
@@ -165,7 +168,10 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 		for _, n := range all {
 			evidence, err := json.Marshal(n.payload)
 			if err == nil && role != "" {
-				evidence, err = withRole(evidence, role)
+				evidence, err = withField(evidence, "ByRole", role)
+			}
+			if err == nil && by.Wish != 0 {
+				evidence, err = withField(evidence, "ForMessage", by.Wish)
 			}
 			if err != nil {
 				return err

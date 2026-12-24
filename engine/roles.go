@@ -123,16 +123,16 @@ func (a Applied) role(by Actor, right string) (string, error) {
 	return "", refuse("this needs the right %s, and %s %s", right, who, crew.Lacks(name, right))
 }
 
-func withRole(evidence []byte, role string) ([]byte, error) {
+func withField(evidence []byte, name string, value any) ([]byte, error) {
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(evidence, &fields); err != nil {
 		return nil, err
 	}
-	name, err := json.Marshal(role)
+	field, err := json.Marshal(value)
 	if err != nil {
 		return nil, err
 	}
-	fields["ByRole"] = name
+	fields[name] = field
 	return json.Marshal(fields)
 }
 
