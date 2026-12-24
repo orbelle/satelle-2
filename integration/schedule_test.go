@@ -72,7 +72,10 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	w := newWorld(t)
 	w.serveThePages()
 	killed := w.machine("one", w.newer)
-	killed.makeFactory("trial", map[string]string{"workflows/sweeping.toml": sweeping + dusted + audited})
+	killed.makeFactory("trial", map[string]string{
+		"satelle.toml":            settings("trial", "items = 1\nwork_grace = \"1m\""),
+		"workflows/sweeping.toml": sweeping + dusted + audited,
+	})
 	killed.works()
 	w.await("the first machine is prime", func() bool { return killed.status().prime() })
 	next := w.machine("two", w.newer)

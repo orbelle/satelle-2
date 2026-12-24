@@ -165,14 +165,14 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	if len(lists) != 3 {
 		t.Fatalf("the menu has not two lists: %q", lists)
 	}
-	w.equal("the work", textsOf(linksOf(lists[1])), "Active 1 stopped 1", "Actions 2", "Stories 8")
+	w.equal("the work", textsOf(linksOf(lists[1])), "Active 1", "Actions 3", "Stories 8")
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
 	w = newWorld(t)
 	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance 1", "Members")
 	w.shows(home, "No machine has been seen yet.")
 }
 
-func TestTheMenuSaysHowManyRunHowManyStoppedAndHowManyStoriesAreOpen(t *testing.T) {
+func TestTheMenuSaysHowManyRunHowManyIssuesAndHowManyStoriesAreOpen(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.create("sto_ended", engine.Created{Title: "Ended"})
@@ -183,21 +183,32 @@ func TestTheMenuSaysHowManyRunHowManyStoppedAndHowManyStoriesAreOpen(t *testing.
 	w.must(w.book.Do(w.offer(), patron, ""))
 	body := w.page(home)
 	menu, groups := textsOf(viewsOf(body)), headsOf(body)
-	w.equal("the first entry", menu[:1], "Active 1 stopped 1")
-	w.equal("the groups with the same numbers", groups[1:], "Stopped 1", "Running 1")
-	if !strings.Contains(between(body, `<nav class="views"`, "</nav>"), `<span class="count tone-held">1 stopped</span>`) {
-		t.Error("what has stopped has not its colour")
-	}
+	w.equal("the first entry with a stopped story and no issue", menu[:1], "Active 1")
+	w.equal("the groups", groups, "Actions 2", "Running 1")
 	only := w.page(listed + "?kind=story")
 	if every := w.page(listed); filterOf(every) == filterOf(only) {
 		t.Fatalf("no task is open: %s", filterOf(every))
 	}
 	w.equal("the entry of all stories", menu[2:3], strings.Replace(filterOf(only), "All", "Stories", 1))
-	w = laid(t, nil)
-	w.raise("sto_runs")
-	w.toInking("sto_runs")
-	w.start("sto_runs")
-	w.equal("with nothing stopped", textsOf(viewsOf(w.page(home)))[:1], "Active 1")
+	nuc, attic := working(5, "nuc"), working(7, "attic")
+	nuc.Serves = false
+	for _, c := range []struct {
+		hosts        []cloud.Host
+		says, issues string
+	}{
+		{[]cloud.Host{working(4, "home"), nuc, attic}, "1 issue", "Issues 1"},
+		{[]cloud.Host{nuc, {ID: 7, Machine: "attic"}}, "2 issues", "Issues 2"},
+	} {
+		w.source.hosts = c.hosts
+		w.equal("the group with the same number", headsOf(w.page(home))[:1], c.issues)
+		for _, path := range []string{home, listed} {
+			body := w.page(path)
+			w.equal("the first entry on "+path, textsOf(viewsOf(body))[:1], "Active "+c.says+" 1")
+			if !strings.Contains(between(body, `<nav class="views"`, "</nav>"), `<span class="count tone-waiting">`+c.says+`</span>`) {
+				t.Errorf("%s: %s has not its colour", path, c.says)
+			}
+		}
+	}
 }
 
 func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
@@ -257,7 +268,7 @@ func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
 	w.raise("sto_ended")
 	w.must(w.book.Move("sto_ended", "binned", "", "no", patron))
 	seen("with two rules for most", map[string]string{"tsk_1": "running", "sto_carried": "queues/monday", "sto_both": "running", "sto_let": "needs", "sto_porch": "before/porch", "sto_idea": "start/idea",
-		"sto_paused": "hold", "sto_pile": "start/pile", "sto_attic": "stopped", "sto_cellar": "waiting"})
+		"sto_paused": "hold", "sto_pile": "start/pile", "sto_attic": "needs", "sto_cellar": "waiting"})
 }
 
 func TestAC3EachViewShowsTheNumberOfItsEntries(t *testing.T) {
@@ -349,7 +360,7 @@ func TestTheOlderAddressOfAViewLeadsToItsFilter(t *testing.T) {
 		w                *world
 		at, open, filter string
 	}{
-		{w, "running", "sto_runs", "Running 1"}, {w, "stopped", "sto_stopped", "Stopped 1"}, {w, "hold", "sto_hold", "On hold 1"}, {w, "waiting", "sto_waits", "Waiting 1"},
+		{w, "running", "sto_runs", "Running 1"}, {w, "stopped", "sto_stopped", "Actions 3"}, {w, "hold", "sto_hold", "On hold 1"}, {w, "waiting", "sto_waits", "Waiting 1"},
 		{w, "before/porch", "sto_before", "porch 1"}, {w, "start/idea", "sto_start", "idea 1"}, {w, "queues/monday", "sto_queue", "monday 1"},
 		{oddly(t), cloud.ViewAt(engine.InStart, odd), "sto_1", odd + " 1"},
 	} {
@@ -417,17 +428,17 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 	}
 }
 
-func TestActiveShowsActionsStoppedAndRunning(t *testing.T) {
+func TestActiveShowsIssuesActionsAndRunningInThisOrder(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
+	w.shows(home, "Active Status Members Actions 3 ID Step Who Title Category Age")
+	nuc := working(5, "nuc")
+	nuc.Serves = false
+	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
 	body := w.page(home)
-	var heads []string
-	for _, m := range regexp.MustCompile(`(?s)<h2><a href="[^"]*">(.*?)</a></h2>`).FindAllStringSubmatch(body, -1) {
-		heads = append(heads, words(m[1]))
-	}
-	w.equal("the groups of Active", heads, "Actions 2", "Stopped 1", "Running 1")
-	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
-	w.shows(home, "Active Status Members Actions 2 ID Step Who Title Category Age")
+	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1")
+	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
+	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator Title of sto_stopped")
 }
 
 func headsOf(body string) (heads []string) {

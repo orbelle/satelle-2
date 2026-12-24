@@ -496,7 +496,7 @@ func TestAnActionThatOnlyTheOperatorCanAnswerSaysSoRightAfterItsKind(t *testing.
 	w.must(w.book.Release(marked, itsKey, keeper))
 	for id, want := range map[string]string{
 		"sto_1": fmt.Sprintf("%d do only you ann Fetch the paper The mill gives it only to a person.", marked),
-		"sto_2": fmt.Sprintf("%d decide ann Which ink waits for the orchestrator recommended: Blue", open),
+		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink waits for the orchestrator recommended: Blue", open),
 		"sto_3": fmt.Sprintf("%d allow only you ann Empty the attic It cannot be undone.", allow),
 	} {
 		story := listed + "/" + id
@@ -525,8 +525,8 @@ func TestAnOpenedActionBeginsWithWhatOnlyTheOperatorHasForIt(t *testing.T) {
 	}{
 		{listed + "/sto_1", "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
 		{needs, "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
-		{listed + "/sto_2", "sto_2", "Choose", "2", open, "ID "},
-		{needs, "sto_2", "Choose", "2", open, "ID "},
+		{listed + "/sto_2", "sto_2", "Choose", "2", open, fmt.Sprintf("ID %d Who orchestrator Asked by ann ", open)},
+		{needs, "sto_2", "Choose", "2", open, fmt.Sprintf("ID %d Who orchestrator Asked by ann ", open)},
 	} {
 		w.source.acts = nil
 		if got := w.openedAt(s.path, "s-"+s.id); !strings.HasPrefix(got, s.begins) {

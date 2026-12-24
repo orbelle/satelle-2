@@ -313,8 +313,8 @@ satelle unhold sto_1
   not moved: take it off first.
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped is
-  what a parked step or a queue leaves to the orchestrator. Only Actions is
-  counted as needing a person. A parked step says with `for` in which list
+  what a parked step or a queue leaves to the orchestrator. On the web it is
+  under Actions, with `orchestrator` under Who. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
 Update every machine of the factory and its server before the first hold. An
@@ -343,8 +343,8 @@ satelle schedule unhold tidy
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with how many items run, and before that how many have stopped, when there
-  are any
+- Active, with how many items run, and before that how many issues are open, in amber,
+  when there are any
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
@@ -355,21 +355,21 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
-Active shows Actions, Stopped and Running, and above them the group Issues while a
-machine or an agent is in trouble. See "Issues on Active".
+Active shows Issues, Actions and Running, in this order. A part with nothing in it is
+left out, except Actions, which then says that nothing waits for an answer. See "Issues
+on Active".
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
 these views, by the first that holds:
 
 1. Running: a machine works on it.
-2. Actions: a person can decide. Where actions are for the orchestrator first, those that still wait for it are here too.
-3. Stopped: it waits for the orchestrator. A schedule whose last task failed is here too.
-4. On hold.
-5. A view for each step before the place where stories wait to start.
-6. A view for each step at that place.
-7. A view for each queue.
-8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
+2. Actions: it waits for a person or for the orchestrator, which is then named under Who. A schedule whose last task failed waits for the orchestrator.
+3. On hold.
+4. A view for each step before the place where stories wait to start.
+5. A view for each step at that place.
+6. A view for each queue.
+7. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit, how many stories wait to start and how many
 may, and the load of the groups. It also lists each schedule with its last
@@ -384,7 +384,7 @@ tags and other filters that are chosen, and its number counts what those leave. 
 filter is in the address as `show`, so it can be kept and sent. Items that ended are in
 no view: they are listed under All, when they are switched on. The filter of a queue
 also shows the queue with the form that starts it. The addresses that the views had
-before, such as `/f/FACTORY/running`, lead to their filters.
+before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
 
 Epics is there when the table `epics` of the substrate names the tag of the
 epics. Each epic is one row with a bar of its stories: done, waits for a
@@ -490,8 +490,10 @@ reason, and links to the machine or the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
 row in the colour of waiting only slows it. The row goes at the next refresh once
-the trouble is over. An issue asks for no answer, and is not counted among what
-needs a person. A machine whose serve was stopped in order, or that was signed
+the trouble is over. The menu shows the number of issues in amber beside Active, and the
+tile of the factory shows it as Issues. Actions is in amber on the tile only while one
+waits for a person. An issue asks for no answer, and is not counted
+among what needs a person. A machine whose serve was stopped in order, or that was signed
 out, is no issue. Neither is one that takes fewer items than its most.
 
 One row, "short of room", is for the whole factory. It is there when an item that is
@@ -695,7 +697,8 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   Stories. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
-  place of the buttons, and leaves the list as soon as a machine is prime again.
+  place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: it no longer
+  puts Actions in amber, and Who no longer names the orchestrator.
 - Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
   where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
 
@@ -833,7 +836,7 @@ A person deals with it so:
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
 - The page of the factory lists those with and without the mark under Actions, the marked ones first, with `only you`
   right after the kind. Such a row opens with what only the operator has for it. The others say
-  `waits for the orchestrator`. The number beside Actions in the menu is coloured while a marked one is open.
+  `waits for the orchestrator` and have it under Who; opened they say who asked. The number beside Actions in the menu is coloured while a marked one is open and not answered.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
@@ -855,8 +858,8 @@ it. A change is on it within three seconds.
   served, the server does not answer, events wait to be sent for more than a
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
-- Actions, Stopped and Running are the views of the pages, with a line for each
-  entry: ID, step, who works on it and where, title, and for how long. Running
+- Actions, Stopped and Running have a line for each entry: ID, step, who works on it
+  and where, title, and for how long. The pages list Stopped under Actions. Running
   starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
 - Where actions are for the orchestrator first, the title of an entry that waits for the

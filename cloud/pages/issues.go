@@ -29,12 +29,13 @@ type issue struct {
 	leads   point
 }
 
-func (p page) Issues() table {
-	t := p.table("issues", "")
-	t.Class, t.Heads = "issues", issueHeads
+func (k *kept) issues(now time.Time) []issue {
+	return page{kept: k, Base: Address(k.id), Hosts: k.hosts, applied: k.applied, state: k.state, now: now}.found()
+}
+
+func (p page) found() (found []issue) {
 	all := machines(p.Hosts, nil, p.state)
 	works := able(all)
-	var found []issue
 	for _, m := range all {
 		found = append(found, p.ofMachine(m, works)...)
 	}
@@ -59,8 +60,14 @@ func (p page) Issues() table {
 		}
 		return cmp.Or(held(a)-held(b), strings.Compare(a.name, b.name))
 	})
+	return found
+}
+
+func (p page) Issues() table {
+	t := p.table("issues", "")
+	t.Class, t.Heads = "issues", issueHeads
 	shorts := cloud.Shorts(p.Hosts)
-	for _, i := range found {
+	for _, i := range p.issues {
 		r := p.row(i.key, i.follows)
 		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}

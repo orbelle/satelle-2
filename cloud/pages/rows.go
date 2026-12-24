@@ -109,7 +109,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"actions", "stopped", "running", "page", "above", "ended", "days"} {
+	for _, name := range []string{"actions", "running", "page", "above", "ended", "days"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}

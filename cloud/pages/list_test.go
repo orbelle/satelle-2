@@ -463,7 +463,7 @@ func (w *world) showing(filter string) string {
 func TestTheFiltersAreAllAndTheViewsInWhichSomethingStands(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
-	w.equal("the filters", textsOf(filtersOf(w.page(listed))), "All 9", "Actions 2", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1", "monday 1", "Waiting 1")
+	w.equal("the filters", textsOf(filtersOf(w.page(listed))), "All 9", "Actions 3", "Running 1", "porch 1", "On hold 1", "idea 1", "monday 1", "Waiting 1")
 	w.equal("the filters of an empty factory", textsOf(filtersOf(newWorld(t).page(listed))), "All 0")
 }
 
@@ -479,7 +479,7 @@ func TestAFilterShowsItsViewAloneTogetherWithWhatElseIsChosen(t *testing.T) {
 	views := []struct {
 		name string
 		id   []string
-	}{{"Actions", []string{"sto_asks", "queue-monday"}}, {"Running", []string{"sto_runs"}}, {"Stopped", []string{"sto_stopped"}}, {"porch", []string{"sto_before"}}, {"On hold", []string{"sto_hold"}},
+	}{{"Actions", []string{"sto_asks", "queue-monday", "sto_stopped"}}, {"Running", []string{"sto_runs"}}, {"porch", []string{"sto_before"}}, {"On hold", []string{"sto_hold"}},
 		{"idea", []string{"sto_start"}}, {"monday", []string{"sto_queue"}}, {"Waiting", []string{"sto_waits"}}}
 	titled := []string{"sto_asks", "sto_runs", "sto_stopped", "sto_hold", "sto_start", "sto_queue", "sto_waits"}
 	for query, fits := range map[string][]string{
@@ -541,9 +541,9 @@ func TestAQueueAndAFailedRunStandUnderTheFilterOfTheirView(t *testing.T) {
 	})
 	run := w.starts("dust", "host 7", "host 4", "host 7")[0]
 	w.ends(run, engine.Failed, "", "the broom broke")
-	stopped := w.page(filter("stopped"))
-	w.equal("Stopped holds", grouped(stopped), run, "queue-monday")
-	if got := filterOf(stopped); got != "Stopped 2" {
+	actions := w.page(filter("needs"))
+	w.equal("Actions holds", grouped(actions), "sto_1", "sto_3", run, "queue-monday")
+	if got := filterOf(actions); got != "Actions 4" {
 		t.Errorf("the filter says %q", got)
 	}
 	for _, query := range []string{"", "?ended=1"} {
@@ -554,12 +554,12 @@ func TestAQueueAndAFailedRunStandUnderTheFilterOfTheirView(t *testing.T) {
 				t.Errorf("%q shows %s %d times: %q", query, key, n, all)
 			}
 		}
-		if heads := headsOf(body); !slices.Contains(heads, "Stopped 2") || !strings.HasPrefix(filterOf(body), fmt.Sprintf("All %d", len(all))) {
+		if heads := headsOf(body); !slices.Contains(heads, "Actions 4") || !strings.HasPrefix(filterOf(body), fmt.Sprintf("All %d", len(all))) {
 			t.Errorf("%q has the groups %q under %q", query, heads, filterOf(body))
 		}
 	}
-	w.equal("the words of the queue find", grouped(w.page(filter("stopped")+"&q=monday+orchestrator")), "queue-monday")
-	w.equal("a category leaves", grouped(w.page(filter("stopped")+"&category=verse")))
+	w.equal("the words of the queue find", grouped(w.page(filter("needs")+"&q=monday+orchestrator")), "queue-monday")
+	w.equal("a category leaves", grouped(w.page(filter("needs")+"&category=verse")), "sto_1", "sto_3")
 	w.equal("the tasks that ended hold", grouped(w.page(listed+"?kind=task&ended=1")), run)
 }
 
@@ -592,6 +592,8 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 
 func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	w := filled(t)
+	nuc := working(5, "nuc")
+	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
 	first := w.get(listed + "?category=verse")
 	tag := first.Header().Get("ETag")
 	if again := w.get(listed+"?category=verse", "If-None-Match", tag); again.Code != http.StatusNotModified || again.Header().Get("ETag") != tag {
@@ -599,6 +601,11 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	}
 	if other := w.get(listed+"?category=prose", "If-None-Match", tag); other.Code != http.StatusOK {
 		t.Errorf("AC6: another list answers %d", other.Code)
+	}
+	nuc.Serves = false
+	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
+	if troubled := w.get(listed+"?category=verse", "If-None-Match", tag); troubled.Code != http.StatusOK || !strings.HasPrefix(textsOf(viewsOf(troubled.Body.String()))[0], "Active 1 issue ") {
+		t.Errorf("with a new issue the same list answers %d", troubled.Code)
 	}
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
 	if changed := w.get(listed+"?category=verse", "If-None-Match", tag); changed.Code != http.StatusOK || slices.Contains(ids(changed.Body.String()), "sto_1") {

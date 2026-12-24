@@ -7,7 +7,7 @@
 {{define "open"}}{{template "top" .}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
-{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Stopped}} <span class="count tone-held">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
+{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Issues}} <span class="count tone-waiting">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
 <div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{end}}
 

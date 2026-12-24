@@ -109,6 +109,7 @@ type page struct {
 	access  Access
 	query   url.Values
 	now     time.Time
+	issues  []issue
 
 	machines, agents int
 }
@@ -351,8 +352,8 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		return nil, "", err
 	}
 	k.meet(hosts)
-	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
-	key, err := k.keyOf(l, r, access, seen, known)
+	seen, known, issues := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now())), k.issues(time.Now())
+	key, err := k.keyOf(l, r, access, seen, known, len(issues))
 	if err != nil {
 		return nil, "", err
 	}
@@ -398,7 +399,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, query: r.URL.Query(), now: time.Now()}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, query: r.URL.Query(), now: time.Now(), issues: issues}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}

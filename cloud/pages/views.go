@@ -56,6 +56,35 @@ func (e placed) acts() bool {
 	return e.moves() || e.action() || e.it != nil && (!e.it.Ended && !e.it.IsTask() || slices.ContainsFunc(e.lines, func(l line) bool { return l.Ask != 0 }))
 }
 
+func (k *kept) turn(e placed) string {
+	switch {
+	case e.kind == engine.InStopped:
+		return engine.ForOrchestrator
+	case e.kind != engine.InActions:
+		return ""
+	case e.it == nil:
+		return engine.ForPerson
+	}
+	all := questions(e.it)
+	left := slices.DeleteFunc(slices.Clone(all), func(question uint64) bool { _, answered := k.given[question]; return answered })
+	switch {
+	case len(all) != 0 && len(left) == 0:
+		return ""
+	case len(left) != 0 && !slices.ContainsFunc(left, func(question uint64) bool { return !unmarked(e.it, question) }):
+		return engine.ForOrchestrator
+	}
+	return engine.ForPerson
+}
+
+func unmarked(it *engine.Item, question uint64) bool {
+	if it.Call != nil && it.Call.ID == question {
+		return it.Call.Unmarked()
+	}
+	return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(a engine.Attempt) bool {
+		return a.Event() == question && a.Call != nil && a.Call.Unmarked()
+	})
+}
+
 func (e placed) about() string {
 	if e.it == nil {
 		return e.queue
@@ -79,8 +108,6 @@ func (e placed) dot() cell {
 	switch {
 	case e.kind == engine.InRunning:
 		c.Tone = toneGood
-	case e.kind == engine.InStopped:
-		c.Tone = toneBad
 	case e.kind == engine.InHold, e.kind == engine.InBefore:
 		c.Tone = toneSome
 	}
@@ -171,7 +198,9 @@ func (k *kept) leads(key string) string {
 	return ""
 }
 
-var nothing = map[string]string{engine.InActions: "Nothing needs a person.", engine.InRunning: "Nothing runs.", engine.InStopped: "Nothing waits for the orchestrator."}
+func (k *kept) view(kind string) *folder {
+	return &k.views[slices.IndexFunc(k.views, func(f folder) bool { return f.kind == kind })]
+}
 
 func (k *kept) sort(due []engine.Action) {
 	held := map[string]*engine.Held{}
@@ -185,8 +214,13 @@ func (k *kept) sort(due []engine.Action) {
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
 	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.gone) {
-		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, show: cloud.ViewAt(v.Kind, v.Name), at: atActions, room: v.Room}
-		if v.Kind != engine.InActions {
+		if v.Kind == engine.InStopped {
+			v.Label = k.view(engine.InActions).Label
+		}
+		f := folder{Label: v.Label, kind: v.Kind, show: cloud.ViewAt(v.Kind, v.Name), at: atActions, room: v.Room}
+		if v.Kind == engine.InActions {
+			f.Empty = "Nothing waits for an answer."
+		} else {
 			f.at = filterAt(f.show, "")
 		}
 		for _, e := range v.Entries {
@@ -204,6 +238,9 @@ func (k *kept) sort(due []engine.Action) {
 		k.views = append(k.views, f)
 	}
 	k.shift()
+	stopped, actions := *k.view(engine.InStopped), k.view(engine.InActions)
+	actions.entries = append(actions.entries, stopped.entries...)
+	k.views = slices.DeleteFunc(k.views, func(f folder) bool { return f.kind == engine.InStopped })
 	for _, f := range k.views {
 		for _, e := range f.entries {
 			k.placed[e.key()] = e
@@ -390,16 +427,16 @@ func (c current) about() (names []string) {
 
 func now(k *kept, r *http.Request) (string, any, bool) {
 	c := current{base: k.to(""), sent: sentBy(r)}
-	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InStopped, "stopped"}, {engine.InRunning, "running"}} {
-		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
-		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
+	for _, of := range [][2]string{{engine.InActions, "actions"}, {engine.InRunning, "running"}} {
+		if f := *k.view(of[0]); f.kind == engine.InActions || len(f.entries) != 0 {
+			c.Groups = append(c.Groups, k.viewed(f, r, of[1]))
+		}
 	}
 	return "Active", c, true
 }
 
 func actions(k *kept, r *http.Request) (string, any, bool) {
-	i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == engine.InActions })
-	v := k.viewed(k.views[i], r, "page")
+	v := k.viewed(*k.view(engine.InActions), r, "page")
 	return v.Label, v, true
 }
 
@@ -447,12 +484,12 @@ func health(k *kept, _ *http.Request) (string, any, bool) {
 }
 
 type place struct {
-	Label   string
-	Href    string
-	Number  string
-	Tone    string
-	Stopped string
-	Active  bool
+	Label  string
+	Href   string
+	Number string
+	Tone   string
+	Issues string
+	Active bool
 }
 
 type section struct {
@@ -476,17 +513,20 @@ func (p page) Views() []section {
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
 	work := add(nil, "Active", "", "")
+	switch n := len(p.issues); n {
+	case 0:
+	case 1:
+		work[0].Issues = "1 issue"
+	default:
+		work[0].Issues = fmt.Sprintf("%d issues", n)
+	}
 	for _, f := range p.views {
 		switch f.kind {
 		case engine.InRunning:
 			work[0].Number = f.Size()
-		case engine.InStopped:
-			if len(f.entries) != 0 {
-				work[0].Stopped = f.Size() + " stopped"
-			}
 		case engine.InActions:
 			work = add(work, f.Label, f.at, f.Size())
-			if slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" }) {
+			if slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" && p.kept.turn(e) == engine.ForPerson }) {
 				work[len(work)-1].Tone = toneSome
 			}
 		}
@@ -597,6 +637,16 @@ func (p page) workers(e placed) (all [][]chip) {
 	return all
 }
 
+func (p page) awaited(e placed) [][]chip {
+	switch {
+	case p.kept.turn(e) == engine.ForOrchestrator:
+		return [][]chip{{{Look: "name", Text: engine.ForOrchestrator}}}
+	case e.action():
+		return p.asker(e.it)
+	}
+	return p.workers(e)
+}
+
 func (p page) reason(e placed) string {
 	lines, between := e.runs(), ", "
 	if len(lines) == 0 {
@@ -637,7 +687,7 @@ func (p page) asks(e placed) []cell {
 	}
 	kind := badge("", call.Kind)
 	kind.Class, kind.Label, kind.Only = "stage", "action", call.Mark != ""
-	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.asker(e.it)}, title, {Class: "category"}, e.age()}
+	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.awaited(e)}, title, {Class: "category"}, e.age()}
 }
 
 func (p page) closed(e placed) []cell {
@@ -652,11 +702,13 @@ func (p page) closed(e placed) []cell {
 	}
 	if it := e.it; it != nil {
 		c := p.label(it, ofStep, it.Step)
-		c.Class = p.stands(it)
+		if e.kind != engine.InStopped {
+			c.Class = p.stands(it)
+		}
 		id.Text, step.Badge, step.Label, category.Chips = it.ID, &c, ofStep.name(), p.category(it)
 		title.Turn, _ = shorten(cmp.Or(it.Title, it.ID), longest)
 	}
-	return []cell{e.dot(), id, step, {Class: "who", Names: p.workers(e)}, title, category, e.age()}
+	return []cell{e.dot(), id, step, {Class: "who", Names: p.awaited(e)}, title, category, e.age()}
 }
 
 func (p page) stands(it *engine.Item) string { return p.kept.stands(it) }
@@ -677,7 +729,10 @@ func (p page) unfold(r *row, e placed, t table) {
 			add(field{Label: "Only you have", Class: "own", Text: mark})
 		}
 		add(field{Label: "ID", Class: "narrow", Text: fmt.Sprint(e.it.Call.ID)})
-		add(field{Label: "Who", Class: "narrow", Names: p.asker(e.it)})
+		add(field{Label: "Who", Class: "narrow", Names: p.awaited(e)})
+		if p.kept.turn(e) == engine.ForOrchestrator {
+			add(field{Label: "Asked by", Names: p.asker(e.it)})
+		}
 		r.Action = p.action(e.it)
 		if _, here := p.Content.(told); here {
 			return
@@ -737,7 +792,7 @@ func (p page) unfold(r *row, e placed, t table) {
 		add(field{Label: "Factory", Text: mark})
 	}
 	add(field{Label: "ID", Copy: it.ID})
-	if who := p.workers(e); len(who) != 0 {
+	if who := p.awaited(e); len(who) != 0 {
 		add(field{Label: "Who", Class: "narrow", Names: who})
 	}
 	r.Leads, r.Sent = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID)

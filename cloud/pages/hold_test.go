@@ -40,44 +40,43 @@ func (w *world) toLimbo(id string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
+func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *testing.T) {
 	t.Parallel()
-	const needs, stopped, hold = home + "needs", home + "stopped", home + "hold"
+	const needs, hold = home + "needs", home + "hold"
 	w := threefold(t)
-	w.shows(home, "Actions 0 Nothing needs a person.", "Stopped 0 Nothing waits for the orchestrator.")
+	w.shows(home, "Actions 0 Nothing waits for an answer.")
+	w.equal("the parts of Active with nothing in them", headsOf(w.page(home)), "Actions 0")
 	w.shows(hold, "On hold 0", "Nothing fits.")
 	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
 		w.create(id, engine.Created{Title: title})
 	}
+	w.shows(needs, "Nothing waits for an answer.")
 	w.toLimbo("sto_2")
 	w.must(w.book.Pause("sto_3", "", time.Time{}, "no paper", keeper))
 	w.finish(w.toPatron("sto_4"), engine.Passed, "I like it", patron)
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
-	w.shows(needs, "Nothing needs a person.")
 	w.toPatron("sto_1")
 
 	const heads = " ID Step Who Title Category Age "
-	w.shows(needs, "Actions 1"+heads+"sto_1 inking Ode gate patron asks patron")
-	w.shows(stopped, "Stopped 2"+heads+"sto_2 limbo Elegy set aside from inking: the ink ran dry", "Queue monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(needs, "Actions 3"+heads+"sto_1 inking Ode gate patron asks patron", "sto_2 limbo orchestrator Elegy set aside from inking: the ink ran dry", "Queue orchestrator monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
-	w.shows("/f/", "Actions 1")
-	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold")
-	w.same("AC2: ann", w.offersOpened(stopped, "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
+	w.shows("/f/", "Actions 3")
+	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
 	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
-	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 2 {
-		t.Errorf("AC2: the list does not mark what is parked and what is on hold:\n%s", page)
+	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 1 {
+		t.Errorf("AC2: the list does not mark what is on hold alone:\n%s", page)
 	}
 
-	w.post(w.form(stopped, "Move to inking"), "reason", "there is ink")
-	w.shows(stopped+"?open=sto_2", "ann asked: move to inking waits")
+	w.post(w.form(needs, "Move to inking"), "reason", "there is ink")
+	w.shows(needs+"?open=sto_2", "ann asked: move to inking waits")
 }
 
-func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
+func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	t.Parallel()
-	const needs, stopped = home + "needs", home + "stopped"
+	const needs = home + "needs"
 	var set *engine.Set
 	most := 1
 	w := inboxed(t, func(s *engine.Set) {
@@ -95,31 +94,31 @@ func TestAnActionThatIsNotWithTheOperatorIsNotCountedForAPerson(t *testing.T) {
 	}
 	unseen := func() {
 		t.Helper()
-		w.shows(needs, "Nothing needs a person.")
+		w.shows(needs, "Nothing waits for an answer.")
 		w.hides(needs, "Buy ink")
 		w.shows("/f/", "Actions 0")
 	}
 	unseen()
 	w.shows(home+"before/tray", fmt.Sprintf("waits until action %d is reviewed", ids["sto_2"]))
+	var reviews []engine.Action
 	for id := range ids {
-		a := w.start(id)
+		reviews = append(reviews, w.start(id))
 		unseen()
 		w.shows("/f/fac_1/stories/"+id, "reviewing the action")
+	}
+	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	unseen()
-	w.shows(stopped, "Stopped 2", "Buy ink for sto_1", "Buy ink for sto_2")
+	w.shows(needs, "Actions 2", "orchestrator Ode waits for the orchestrator", "orchestrator Elegy waits for the orchestrator")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
-	w.shows(needs, "Actions 1", "Buy ink for sto_1")
-	w.hides(needs, "Buy ink for sto_2")
-	w.shows(stopped, "Stopped 1", "Buy ink for sto_2: "+engine.NoRoom)
-	w.shows("/f/", "Actions 1")
+	w.shows(needs, "Actions 2", "do ann Buy ink for sto_1", "sto_2 tray orchestrator Elegy", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows("/f/", "Actions 2")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
-	w.shows(needs, "Actions 2", "Buy ink for sto_1", "Buy ink for sto_2")
+	w.shows(needs, "Actions 2", "do ann Buy ink for sto_1", "do ann Buy ink for sto_2")
 	w.shows("/f/", "Actions 2")
 }
 
@@ -279,5 +278,31 @@ func TestTheServerStoresNoHoldFromSomebodyWhomTheFactoryDoesNotName(t *testing.T
 				t.Errorf("%s of eve answers %d %s, and stored is %+v", what, got.Code, got.Body, w.source.acts)
 			}
 		}
+	}
+}
+
+func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.Actions = &engine.Actions{First: engine.ForOrchestrator}
+		set.People = map[string][]string{"ann": {"patron"}}
+		gate := set.Gates["patron"]
+		gate.Question, gate.Yes, gate.No = "Does {title} please?", "It is printed.", "It is written again."
+		set.Gates["patron"] = gate
+	})
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.toPatron("sto_1")
+	question := uint64(len(w.source.events["fac_1"]))
+	const amber = `<dd class="tone-waiting">1</dd>`
+	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), "sto_1 inking orchestrator Ode")
+	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "Who orchestrator")
+	if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, amber) {
+		t.Errorf("what the orchestrator looks at first is in amber on the tile:\n%s", tile)
+	}
+	w.must(w.book.Release(question, "yes It scans well.", keeper))
+	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), "sto_1 inking Ode")
+	if tile := w.tiles()["Scriptorium"]; !strings.Contains(tile, amber) {
+		t.Errorf("what waits for a person is not in amber on the tile:\n%s", tile)
 	}
 }

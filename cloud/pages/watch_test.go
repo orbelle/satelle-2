@@ -96,8 +96,14 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	short := nuc
 	short.Offer = roomIn(nuc.Offer, `{"items":1,"since":"2026-12-24T11:02:00Z","full":[4]}`)
 	w.source.beat(short, attic)
-	if w.mark("") != narrow || w.mark("?less=1") == troubles {
-		t.Error("work that waits for a place changes the mark of a page that does not show it, or not that of Active")
+	counted, shown := w.mark(""), w.mark("?less=1")
+	if counted == narrow || shown == troubles {
+		t.Error("work that waits for a place does not change the mark of every page")
+	}
+	short.Offer = roomIn(nuc.Offer, `{"items":2,"since":"2026-12-24T11:02:00Z","full":[4]}`)
+	w.source.beat(short, attic)
+	if w.mark("") != counted || w.mark("?less=1") == shown {
+		t.Error("one more item that waits for a place changes the mark of a page that does not show it, or not that of Active")
 	}
 
 	gone, prime, fails := attic, attic, nuc
@@ -109,13 +115,19 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	named.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"short":"far"`)
 	waiting := nuc
 	waiting.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"waits":{"sto_5":"waits for a machine with ink"}`)
+	nowhere, stops := nuc, attic
+	nowhere.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"nowhere":["sto_5"]`)
+	stops.Offer = offers("2.3.32", "0123abcd", 2, 2, `,"stops":true`)
 	limited := nuc
 	agent.State, agent.Until = cloud.AtLimit, now.Add(time.Hour)
 	limited.Agents = []cloud.Agent{agent}
-	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a new reason of the prime": {waiting, attic}} {
+	for name, hosts := range map[string][]cloud.Host{"a machine that is gone": {nuc, gone}, "another prime": {nuc, prime}, "an agent that fails": {fails, attic}, "an agent at its limit": {limited, attic}, "a machine less": {nuc}, "a new short name": {nuc, named}, "a new reason of the prime": {waiting, attic},
+		"a step that no machine can do": {nowhere, attic}, "a machine that was stopped in order": {nuc, stops}} {
 		w.source.beat(hosts...)
-		if w.mark("") == narrow {
-			t.Errorf("AC3: %s does not change the mark", name)
+		for query, was := range map[string]string{"": narrow, "?all=1": wide, "?less=1": troubles} {
+			if w.mark(query) == was {
+				t.Errorf("AC3: %s does not change the mark of %q", name, query)
+			}
 		}
 	}
 	w.source.beat(nuc, attic)
