@@ -32,7 +32,11 @@ type request struct {
 	Asked time.Time
 	Moved time.Time
 	Ended bool
+
+	code *handed
 }
+
+func (r request) Brought() []field { return r.code.fields() }
 
 type OwnAnswer struct {
 	Story string    `json:"story"`
@@ -43,6 +47,8 @@ type OwnAnswer struct {
 	Ended bool      `json:"ended,omitempty"`
 	Text  string    `json:"text,omitempty"`
 	More  more      `json:"more,omitempty"`
+
+	Code *CodeAnswer `json:"handed_in,omitempty"`
 }
 
 type owned struct {
@@ -54,14 +60,14 @@ type owned struct {
 	mine     string
 }
 
-func requestOf(it *engine.Item) request {
-	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended}
+func (k *kept) requestOf(it *engine.Item) request {
+	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, k.handed(it)}
 }
 
 func (k *kept) requests(name string) (own []request) {
 	for _, id := range slices.Backward(k.state.Order) {
 		if it := k.state.Items[id]; it.RaisedBy(name) {
-			own = append(own, requestOf(it))
+			own = append(own, k.requestOf(it))
 		}
 	}
 	return own
@@ -142,7 +148,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 		return "", err
 	}
 	o.item, o.mine = k.state.Items[id], name
-	o.Request = requestOf(o.item)
+	o.Request = k.requestOf(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
 		o.Layout.Again = again
 	}
@@ -196,6 +202,20 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		return nil
 	case cloud.ActTalk, cloud.ActWording, cloud.ActRaise:
 		return h.judgeTalk(ctx, factory, a, access)
+	case cloud.ActHandIn:
+		if access.May(engine.RightChange) {
+			return nil
+		}
+		if !access.May(engine.RightAsk) {
+			return lacks(engine.RightAsk)
+		}
+		_, err := h.read(ctx, factory, engine.RightAsk, func(f Factory, k *kept) (Answer, error) {
+			if !k.state.Items[a.About].RaisedBy(h.who(ctx, f.ID)) {
+				return Answer{}, lacks(engine.RightChange)
+			}
+			return Answer{}, nil
+		})
+		return err
 	case cloud.ActReply, cloud.ActTakeBack:
 		if access.May(engine.RightAnswer) {
 			return nil
@@ -250,6 +270,7 @@ func (r request) answer(whole bool) OwnAnswer {
 	a.Title = a.More.cut(r.Title, sizeTitle, "title")
 	if whole {
 		a.Text = a.More.cut(r.Text, sizeText, "text")
+		a.Code = r.code.answer()
 	}
 	return a
 }
@@ -274,7 +295,7 @@ func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r re
 		if !it.RaisedBy(h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
-		return do(requestOf(it))
+		return do(k.requestOf(it))
 	})
 }
 

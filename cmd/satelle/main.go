@@ -44,6 +44,12 @@ var usage = `satelle COMMAND
                                     ask for something in plain words, given as one argument or on standard input; it
                                     prints the ID and the address of the page. Without --title the first line is the
                                     title; SOURCE and LINK say where it came from, and the same two are raised once
+  request --repository NAME --branch BRANCH --commit COMMIT [--fork ADDRESS] [TEXT]
+                                    the same, with a commit that you wrote, which its story starts from; it takes the
+                                    options above too
+  hand-in REQUEST --repository NAME --branch BRANCH --commit COMMIT [--fork ADDRESS]
+                                    hand in a commit for a request that is there, or a later one in place of the one
+                                    before, while its story has not passed the step that works on it
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
@@ -340,7 +346,8 @@ var commands = map[string]command{
 	"story revise":      {2, 2, call.storyRevise},
 	"story tag":         {3, -1, call.storyTag},
 	"story contributor": {3, 3, call.storyContributor},
-	"request":           {0, 7, call.request},
+	"request":           {0, 15, call.request},
+	"hand-in":           {7, 9, call.handIn},
 	"story ls":          {0, 2, call.storyList},
 	"story show":        {1, 1, call.storyShow},
 	"move":              {2, -1, call.move},

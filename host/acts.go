@@ -61,12 +61,12 @@ func (s Story) veiled() Story {
 		Source: veil(s.Source), SourceName: veil(s.SourceName), Link: veil(s.Link)}
 }
 
-func (s Story) request() (engine.Created, error) {
+func (s Story) request(code *cloud.Code) (engine.Created, error) {
 	if !cloud.Story(s).Asks() {
 		return engine.Created{}, engine.Refusal("a request needs a text in UTF-8 that is not blank and holds no zero byte")
 	}
 	v := s.veiled()
-	return engine.Created{Title: cloud.Story(v).Named(), Text: v.Text,
+	return engine.Created{Title: cloud.Story(v).Named(), Text: v.Text, Code: (*engine.Code)(code),
 		Origin: engine.Origin{Source: strings.TrimSpace(v.Source), Name: strings.TrimSpace(v.SourceName), Link: strings.TrimSpace(v.Link)}}, nil
 }
 
@@ -89,16 +89,16 @@ func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (s
 	return id, f.Book.Create(id, story, by)
 }
 
-func (f *Factory) Request(ctx context.Context, s Story, by engine.Actor) (string, error) {
+func (f *Factory) Request(ctx context.Context, s Story, code *cloud.Code, by engine.Actor) (string, error) {
 	if _, err := f.Config(ctx); err != nil {
 		return "", err
 	}
-	id, _, err := f.request(s, by)
+	id, _, err := f.request(s, code, by)
 	return id, err
 }
 
-func (f *Factory) request(s Story, by engine.Actor) (id string, sequence uint64, err error) {
-	story, err := s.request()
+func (f *Factory) request(s Story, code *cloud.Code, by engine.Actor) (id string, sequence uint64, err error) {
+	story, err := s.request(code)
 	if err != nil {
 		return "", 0, err
 	}
@@ -107,6 +107,13 @@ func (f *Factory) request(s Story, by engine.Actor) (id string, sequence uint64,
 		return "", 0, err
 	}
 	return f.Book.Request(fresh, story, by)
+}
+
+func (f *Factory) HandIn(ctx context.Context, id string, code cloud.Code, by engine.Actor) error {
+	if _, err := f.Config(ctx); err != nil {
+		return err
+	}
+	return f.Book.HandIn(id, engine.Code(code), by)
 }
 
 func (f *Factory) ReviseStory(ctx context.Context, id, file string, by engine.Actor) error {

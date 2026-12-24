@@ -83,7 +83,8 @@ func (fl *fleet) ready() {
 		known := fl.hosts[0].role.known()
 		return len(known) == len(fl.hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
 			o, ok := offered(h)
-			return !ok || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child"))
+			remote, lacks := o.hasNot([]string{remoteOf("child")})
+			return !ok || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child")) || remote != "" && !lacks
 		})
 	})
 }

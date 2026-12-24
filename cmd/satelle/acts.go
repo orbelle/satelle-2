@@ -303,7 +303,7 @@ func (c call) storyContributor(f *host.Factory) error {
 }
 
 func (c call) request(f *host.Factory) error {
-	s, err := c.asked()
+	s, code, err := c.asked()
 	if err != nil {
 		return err
 	}
@@ -314,9 +314,9 @@ func (c call) request(f *host.Factory) error {
 	}
 	var id string
 	if item := scriptOf(by); item != "" {
-		id, err = f.RequestFromScript(c.ctx, item, s)
+		id, err = f.RequestFromScript(c.ctx, item, s, code)
 	} else if err = c.here(f, act, by); err == nil {
-		id, err = f.Request(c.ctx, s, by.Actor)
+		id, err = f.Request(c.ctx, s, code, by.Actor)
 	}
 	var kept host.Kept
 	var away host.Away
@@ -325,7 +325,7 @@ func (c call) request(f *host.Factory) error {
 		away, err = kept.Away, nil
 	case errors.As(err, &away):
 		var waits bool
-		if id, waits, err = f.KeepRequest(c.ctx, s, by.Actor); !waits {
+		if id, waits, err = f.KeepRequest(c.ctx, s, code, by.Actor); !waits {
 			away = host.Away{}
 		}
 	}
@@ -348,18 +348,60 @@ func (c call) request(f *host.Factory) error {
 	return nil
 }
 
-func (c call) asked() (s host.Story, err error) {
-	args := c.args
+func (c call) handIn(f *host.Factory) error {
+	code, rest, err := codeGiven(c.args[1:])
+	if err != nil {
+		return err
+	}
+	if code == nil || len(rest) != 0 {
+		return errUsage
+	}
+	by, err := c.change(f, "hand-in")
+	if err != nil {
+		return err
+	}
+	if err := f.HandIn(c.ctx, c.args[0], *code, by.Actor); err != nil {
+		return err
+	}
+	c.say("%s", c.args[0])
+	return nil
+}
+
+func codeGiven(args []string) (*cloud.Code, []string, error) {
+	var code cloud.Code
+	var err error
+	for _, o := range []struct {
+		name string
+		into *string
+	}{{"--repository", &code.Repository}, {"--branch", &code.Branch}, {"--commit", &code.Commit}, {"--fork", &code.Fork}} {
+		if *o.into, args, err = option(args, o.name); err != nil {
+			return nil, args, err
+		}
+	}
+	switch {
+	case code == cloud.Code{}:
+		return nil, args, nil
+	case code.Repository == "" || code.Branch == "" || code.Commit == "":
+		return nil, args, errUsage
+	}
+	return &code, args, nil
+}
+
+func (c call) asked() (s host.Story, code *cloud.Code, err error) {
+	code, args, err := codeGiven(c.args)
+	if err != nil {
+		return s, nil, err
+	}
 	for _, o := range []struct {
 		name string
 		into *string
 	}{{"--title", &s.Title}, {"--source", &s.Source}, {"--link", &s.Link}} {
 		if *o.into, args, err = option(args, o.name); err != nil {
-			return s, err
+			return s, nil, err
 		}
 	}
 	s.Text, err = wordsGiven(args)
-	return s, err
+	return s, code, err
 }
 
 func wordsGiven(args []string) (string, error) {

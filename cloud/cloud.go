@@ -85,6 +85,7 @@ const (
 	ActTalk        = "talk"
 	ActWording     = "wording"
 	ActRaise       = "raise"
+	ActHandIn      = "hand-in"
 	Yes            = "yes"
 	No             = "no"
 
@@ -558,6 +559,7 @@ type Act struct {
 	Reason string `json:"reason,omitempty"`
 	Story  *Story `json:"story,omitempty"`
 	Alert  *Alert `json:"alert,omitempty"`
+	Code   *Code  `json:"code,omitempty"`
 
 	Made   time.Time `json:"made,omitzero"`
 	Handed bool      `json:"handed,omitempty"`
@@ -579,6 +581,12 @@ func (a Act) Whole() bool {
 	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
 	if s := a.Story; s != nil {
 		texts = append(texts, s.texts()...)
+	}
+	if c := a.Code; c != nil {
+		if a.What != ActRequest && a.What != ActHandIn || !c.whole() {
+			return false
+		}
+		texts = append(texts, c.texts()...)
 	}
 	if !ActID(a.ID) || !sound(texts) {
 		return false
@@ -614,6 +622,8 @@ func (a Act) Whole() bool {
 		return a.About == "" && a.For == 0 && a.Story != nil && a.Story.Asks()
 	case ActChange:
 		return a.About != "" && a.For != 0 && a.Story != nil
+	case ActHandIn:
+		return a.About != "" && a.Story == nil && a.Code != nil
 	}
 	return false
 }
@@ -688,6 +698,17 @@ func (a Act) Placed() string {
 	return a.Alert.Fresh
 }
 
+type Code struct {
+	Repository string `json:"repository"`
+	Branch     string `json:"branch"`
+	Commit     string `json:"commit"`
+	Fork       string `json:"fork,omitempty"`
+}
+
+func (c Code) texts() []string { return []string{c.Repository, c.Branch, c.Commit, c.Fork} }
+
+func (c Code) whole() bool { return c.Repository != "" && c.Branch != "" && c.Commit != "" }
+
 type Story struct {
 	Title      string   `json:"title"`
 	Text       string   `json:"text,omitempty"`
@@ -722,6 +743,7 @@ type Order struct {
 	What  string `json:"what"`
 	About string `json:"about,omitempty"`
 	Story *Story `json:"story,omitempty"`
+	Code  *Code  `json:"code,omitempty"`
 }
 
 type Answer struct {

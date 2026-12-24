@@ -166,8 +166,10 @@ type shown struct {
 	Last     string
 	Criteria []engine.Judged `json:",omitempty"`
 	Results  map[string]engine.Outcome
-	Messages []engine.Message `json:",omitempty"`
-	Alerts   *engine.Alerts   `json:",omitempty"`
+	Messages []engine.Message  `json:",omitempty"`
+	Alerts   *engine.Alerts    `json:",omitempty"`
+	Code     *engine.Handed    `json:",omitempty"`
+	Draft    *engine.CodeDraft `json:",omitempty"`
 	Ledger   []entry
 }
 
@@ -195,7 +197,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	var criteria []engine.Judged
 	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Alerts, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Alerts, it.Code, it.Draft, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -230,6 +232,18 @@ func (c call) storyShow(f *host.Factory) error {
 		}
 		c.table(criteria)
 	}
+	if it.Code != nil {
+		c.code(*it.Code)
+	}
+	if d := it.Draft; d != nil {
+		if it.Code == nil {
+			c.code(d.Handed)
+		}
+		for _, t := range d.Takes {
+			c.table([][]string{{"worked on", clock(t.At) + " at " + t.Step + ", " + string(t.Verdict)}, {"kept", strings.Join(t.Kept, ", ")}, {"changed", strings.Join(t.Changed, ", ")},
+				{"left out", strings.Join(t.Left, ", ")}, {"conflicted", strings.Join(t.Clashed, ", ")}, {"why", t.Reason}})
+		}
+	}
 	c.say("\ngates")
 	var gates [][]string
 	for _, name := range slices.Sorted(maps.Keys(s.Results)) {
@@ -257,6 +271,16 @@ func alerted(a *engine.Alerts) [][]string {
 		rows = append(rows, []string{"resolved", clock(a.Resolved)})
 	}
 	return append(rows, []string{"earlier", a.Earlier})
+}
+
+func (c call) code(h engine.Handed) {
+	state := "it was read"
+	if !h.Read {
+		state = "it is not read yet"
+	}
+	c.say("\nhanded in")
+	c.table([][]string{{"commit", h.Code.String()}, {"by", h.By + ", " + clock(h.At)}, {"state", cmp.Or(h.Unread, h.Late, state)}, {"author", h.Author},
+		{"files", strings.Join(h.Files, ", ")}, {"not taken", strings.Join(h.Substrate, ", ")}})
 }
 
 func (c call) message(m engine.Message) {
@@ -1113,6 +1137,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		From, Way, WayID, Text                                                      string
 		Message                                                                     uint64
 		Title                                                                       string
+		Repository, Branch, Fork, Author, Unread, Late                              string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1138,7 +1163,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	if said.To != "" {
 		what = append(what, "to", said.To)
 	}
-	if said.Commit != "" {
+	if said.Commit != "" && e.Did != "handed" {
 		what = append(what, "from commit", said.Source, "to commit", said.Commit)
 	}
 	if e.Did == "tried" {
@@ -1165,6 +1190,13 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 			what = append(what, kindOf(q.Kind, mark, said.First)+":", q.Title)
 			said.Reason = q.Reason
 		}
+	case "handed":
+		what = append(what, "in", engine.Code{Repository: said.Repository, Branch: said.Branch, Commit: said.Commit, Fork: said.Fork}.String())
+	case "received":
+		if said.Author != "" {
+			what = append(what, "what", said.Author, "wrote")
+		}
+		said.Reason = cmp.Or(said.Unread, said.Late)
 	case "asked":
 		mark := ""
 		if marked = said.Call.Kind == engine.CallAllow; marked {

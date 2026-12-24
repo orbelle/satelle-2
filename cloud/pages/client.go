@@ -179,6 +179,11 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 		if a.What == cloud.ActRequest && !k.applied.TakesRequests() {
 			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
 		}
+		if a.Code != nil {
+			if err := k.applied.TakesCode(engine.Code(*a.Code)); err != nil {
+				return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", err)
+			}
+		}
 		if err := h.source.SendFor(ctx, f.ID, a, k.alone(a, h.actors(ctx, k))); err != nil {
 			return Answer{}, err
 		}

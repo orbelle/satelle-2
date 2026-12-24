@@ -643,6 +643,7 @@ func (c *checker) requests() {
 	if t := r.Talk; t != nil && (t.Turns < 1 || t.Talks < 1) {
 		c.faults.add("requests: talk needs turns, the words that one talk takes in a day, and talks, the talks that one person has in a day, each at least 1")
 	}
+	c.handedIn(r)
 }
 
 func (c *checker) criteria() {

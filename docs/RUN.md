@@ -616,6 +616,42 @@ Then the page of a request has the part "Talk with an agent".
 - The words are kept in the ledger as they were given. Only the values of secrets are
   taken out.
 
+### Hand in code of your own
+
+Where the factory takes code, by [`requests.branches`](SUBSTRATE.md#code-that-comes-with-a-request), a request can hold
+a commit that you wrote. Push it to a branch of the repository or of your fork, and name it with its whole ID:
+
+```sh
+satelle request --title "The lamp in the hall" --repository house --branch lamp \
+  --fork https://forge.example.com/ann/house.git --commit "$(git rev-parse HEAD)" \
+  "The lamp in the hall flickers. This is how I would mend it."
+```
+
+Leave `--fork` out when the branch is in the repository itself. An AI client does the same with the tool `request`.
+
+The story that is made of the request starts from your code as a draft. The agent may change it: what it keeps is for
+the skill of its step to say. Every check and review of the factory judges it as any other work. You stay the author
+in the commit, with the name and the address that git has. The pages show your name and never the address.
+
+The page of the request, and `satelle story show`, say:
+
+- whose code it is, which files it changes, and which of them are not taken because they belong to the substrate;
+- when it could not be read, why;
+- what was kept, changed and left out, and the reasons that the steps gave;
+- what each check and review found.
+
+What you push to the branch later is not taken by itself. Hand it in again while the story has not passed the step that
+writes code, and that step starts anew from the new commit:
+
+```sh
+satelle hand-in sto_1f0c2a9b --repository house --branch lamp \
+  --fork https://forge.example.com/ann/house.git --commit "$(git rev-parse HEAD)"
+```
+
+The same command adds code to a request that has none. It is for whoever raised the request and may `ask`, and for
+whoever may `change`. An AI client uses the tool `hand_in`. A script can put code into a new request and does not hand it
+in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
+
 ### Pass on what comes from another system
 
 A script gives each entry of the other system with its address there as the link. It
@@ -1234,6 +1270,7 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 |---|---|
 | `raise` | raises a story |
 | `request` | [puts in a request](#ask-for-something-in-plain-words) in the words of the person |
+| `hand_in` | [hands in code](#hand-in-code-of-your-own) for a request, the first or a later commit |
 | `change` | replaces what a story says |
 | `move` | moves a story by a route of its workflow, such as to stop or resume it |
 | `answer` | proposes the answer to what a person is asked, which you confirm |
@@ -1623,6 +1660,7 @@ these paths and no other:
 13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
 14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, and it is taken out.
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
+16. A developer hands in a commit of a fork, and sees on its request what became of it.
 
 Anything smaller is a unit test, beside the code.
 

@@ -33,7 +33,7 @@ func newCounter(t *testing.T) *counter {
 	if err != nil {
 		t.Fatal(err)
 	}
-	set.Requests = &engine.Requests{Workflow: "essay"}
+	set.Requests = &engine.Requests{Workflow: "essay", Branches: map[string][]string{"attic": {"https://forge.example/*/attic.git"}}}
 	set.People = map[string][]string{"ann": {"patron"}}
 	if _, err := c.factory.book.Apply(set, patron); err != nil {
 		t.Fatal(err)

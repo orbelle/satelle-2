@@ -16,7 +16,20 @@ func (b *Book) Requested(c Created) (id string, sequence uint64, err error) {
 	if err := b.sync(); err != nil {
 		return "", 0, err
 	}
-	return b.requested(c)
+	if id, sequence, err = b.requested(c); err != nil {
+		return "", 0, err
+	}
+	if c.Code != nil {
+		err = b.f.mayBring(id, *c.Code)
+	}
+	return id, sequence, err
+}
+
+func (f *folder) mayBring(first string, c Code) error {
+	if it := f.state.Items[first]; it != nil && (it.Code == nil || it.Code.Code != c) {
+		return refuse("%s was raised from this before, and no second request is raised: hand the commit in for it, with satelle hand-in %s", first, first)
+	}
+	return f.applied.TakesCode(c)
 }
 
 func (b *Book) requested(c Created) (id string, sequence uint64, err error) {
@@ -38,6 +51,11 @@ func (b *Book) Request(id string, c Created, by Actor) (raised string, sequence 
 		first, at, err := b.requested(c)
 		if err != nil {
 			return entry{}, err
+		}
+		if c.Code != nil {
+			if err := b.f.mayBring(first, *c.Code); err != nil {
+				return entry{}, err
+			}
 		}
 		if first != "" {
 			raised, sequence = first, at

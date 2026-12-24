@@ -3,6 +3,7 @@ package host
 import (
 	"cmp"
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"os"
@@ -65,7 +66,12 @@ func (f *Factory) renew(ctx context.Context, a engine.Action) (engine.Action, er
 		t.files.Lock()
 		defer t.files.Unlock()
 	}
-	return f.newest(ctx, a)
+	was := a.Revision.ID
+	a, err := f.newest(ctx, a)
+	if err != nil || !a.Codes() {
+		return a, err
+	}
+	return f.fromDraft(ctx, a, was)
 }
 
 func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
@@ -178,6 +184,7 @@ type setting struct {
 	substrate string
 	env       []string
 	config    Config
+	draft     draftText
 }
 
 func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error) {
@@ -229,6 +236,10 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		return s, err
 	}
 	s.env = append(s.env, replied...)
+	if s.draft, err = f.draftOf(ctx, s.item, s.config); err != nil {
+		return s, err
+	}
+	s.env = append(s.env, "SATELLE_DRAFT="+s.draft.file, "SATELLE_DRAFT_REPOSITORY="+s.draft.Repository)
 	if s.hasCommits() {
 		if s.item.Branch != nil {
 			if _, err := s.tip(ctx); err != nil {
@@ -596,6 +607,9 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 			return s, agent, made, err
 		}
 	}
+	if facts, err = f.tellsDraft(a, s, &made, facts); err != nil {
+		return s, agent, made, err
+	}
 	var principles []string
 	f.Book.View(func(applied engine.Applied, _ engine.State) { principles = applied.Principles(a) })
 	s.item.Talk.Drafts = f.openDrafts(s.item)
@@ -649,6 +663,15 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	return r, nil
 }
 
+func refusedWork(r engine.Report, why string) engine.Report {
+	if r.Verdict == engine.Passed || r.Call != nil {
+		r.Verdict, r.Call, r.Reason = engine.Failed, nil, why
+	} else {
+		r.Reason += "; " + why
+	}
+	return r
+}
+
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	var agent Agent
 	made := session{actions: true, raises: a.Raises, criteria: a.Criteria}
@@ -682,11 +705,24 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 	if f.trialOf(a.Item) == "" {
 		f.worked(a.Agent, agent, r)
 	}
-	outside, clashed, err := s.keep(context.WithoutCancel(ctx), s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
+	whole := context.WithoutCancel(ctx)
+	drafted, begun, err := f.draftIn(whole, s.place, s.item, a)
+	if err != nil {
+		return r, err
+	}
+	undone := ""
+	if begun && !s.within(whole, drafted.Commit, "HEAD") {
+		defer f.steady(s.id)()
+		if err := errors.Join(s.unlock(whole), f.leaves(whole, s.place, s.commit(whole, s.start(a.Visit))), s.back(whole, s.start(a.Visit))); err != nil {
+			return r, err
+		}
+		f.seen.Delete(s.id)
+		return refusedWork(r, "the branch no longer held commit "+drafted.Commit+", which the step started from and which holds what was handed in with its author; it is back at the revision before that, and what was handed in is brought in again"), nil
+	}
+	outside, clashed, err := s.keep(whole, s.start(a.Visit), a.Writes, strings.TrimSpace(s.item.Title+"\n\n"+a.Item+" at "+a.Step)+"\n")
 	if err != nil {
 		return r, fmt.Errorf("the work of session %s could not be kept: %w", r.Session, err)
 	}
-	undone := ""
 	if len(clashed) != 0 {
 		slices.Sort(clashed)
 		undone = "what came from the target branch conflicts in files that the step may not write: " + strings.Join(clashed, ", ") +
@@ -696,11 +732,11 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 		undone = "the agent wrote outside what the step lets it write, and that was undone: " + strings.Join(outside, ", ")
 	}
 	if undone != "" {
-		if r.Verdict == engine.Passed || r.Call != nil {
-			r.Verdict, r.Call = engine.Failed, nil
-			r.Reason = undone
-		} else {
-			r.Reason += "; " + undone
+		r = refusedWork(r, undone)
+	}
+	if len(clashed) == 0 {
+		if r.Draft, err = s.became(whole, drafted); err != nil {
+			return r, err
 		}
 	}
 	err = f.choose(ctx, s, a, &r, time.Now())

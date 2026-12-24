@@ -42,7 +42,8 @@ type Set struct {
 
 type Requests struct {
 	Workflow string
-	Talk     *Talk `json:",omitempty"`
+	Talk     *Talk               `json:",omitempty"`
+	Branches map[string][]string `json:",omitempty"`
 }
 
 type Talk struct {

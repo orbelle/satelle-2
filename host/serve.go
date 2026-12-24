@@ -180,6 +180,12 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			f.exchange(tidying, tell)
 		}
 	})
+	often(looking, func() {
+		if _, may := f.role.may(); may {
+			f.readHanded(tidying, tell)
+		}
+	})
+	often(tidied, func() { f.dropHanded(tidying, tell) })
 	often(every, func() {
 		if _, may := f.role.may(); !may || time.Since(f.compared) < swept || f.lacks(tidying) != nil {
 			return

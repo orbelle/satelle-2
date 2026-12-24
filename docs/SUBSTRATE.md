@@ -120,7 +120,9 @@ monitor = ["service"]
   tool of an AI client, before it answers. What somebody may not see answers as what does not exist.
 - Who has `follow` and not `see` finds on the web their own requests with title, text, step, times,
   contributors and the talk with the agent, and nothing else of the factory: also no count of others, no machine and no
-  name of an agent. An own request is one that they raised, or that an AI client raised for them.
+  name of an agent. A request with code also shows what became of that code: what was kept, changed and left out, with
+  the reasons of the steps, and what each gate said of it. An own request is one that they raised, or that an AI client
+  raised for them.
 - A story has contributors: who raised it, or the person for whom an AI client did, and the people whom somebody adds. A
   story that a script or the orchestrator raised starts with none, and a task has none.
 - Whoever has `change` adds and takes out contributors, and so does a contributor who has at least `follow`. Only a
@@ -788,6 +790,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `requests.talk.skill` | The skill that says how it talks and what a draft looks like. The same holds for an older program. |
 | `requests.talk.turns` | How many words of members one request takes in 24 hours, at least 1. Each word gets one answer. The same holds for an older program. |
 | `requests.talk.talks` | About how many requests one person may write in 24 hours, at least 1. The same holds for an older program. |
+| `requests.branches.NAME` | The repository NAME takes [code that somebody wrote](#code-that-comes-with-a-request) with a request: a list of the addresses of forks that it is taken from. In an address `*` stands for any text without `/`. With an empty list only branches of the repository itself are taken. Without the table no code is taken. Set it only when every machine and the server run a release that knows it: an older one cannot read it. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
 | `depends.met_by` | The ends that end the wait. The page Performance counts a story, and the run of a queue, as finished when it ended at one of them. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
@@ -832,6 +835,46 @@ talk = { agent = "adviser", skill = "talk", turns = 20, talks = 5 }
   step has raised stories, the drafts that were not raised are gone.
 - When the prime stops before the agent has answered, or the agent is at its limit, the word is given to it again. When
   the agent fails, the talk says so, and the member can write again.
+
+### Code that comes with a request
+
+With `requests.branches` a request can name a commit that its author wrote, on a branch of a repository of the factory
+or of a fork, so that they need no write access. See [Hand in code of your own](RUN.md#hand-in-code-of-your-own).
+
+```toml
+[requests]
+workflow = "ask"
+
+[requests.branches]
+api = ["https://forge.example.com/*/api.git"]
+web = []
+```
+
+Here `api` takes code from every fork at that address, and `web` only from its own branches. Git fetches with the sign-in
+of the machine. An address with a sign-in in it, a query, white space or a part `..` is refused.
+
+- The prime fetches that one branch and no other, and reads the commit: its author, and the files it changes since it left
+  the branch of the repository. Until then the request waits at its first step. When the commit cannot be read, the request
+  says why and goes on by its words. The machine that is prime needs to push to the repository, because it shares the
+  commit there, as `refs/satelle/handed/REQUEST/COMMIT`, until the request and its story have ended.
+- The first story of the request in that repository takes the code as its draft, if its workflow has a step whose agent
+  writes. No other story does.
+- Until that step the code is text. Nothing of it is in the files of the story, and nothing of it is run. An agent finds
+  the change in a file that its facts name, and a script in `SATELLE_DRAFT`.
+- At the first step whose agent has `writes`, the draft is brought onto the newest commit of the branch that the story
+  lands on, as one commit of its author. Other authors of the branch are named in it. Where it conflicts, the marks of git
+  stay in the files, and the agent is told which.
+- The facts of that agent say that the code is a first version, whose it is and which files it holds. They do not say what
+  to do with it. That is for the skill of the step, for example: "Code that was handed in is a draft. Keep what meets the
+  criteria. You may change the rest, and the reason of the verdict names each file of it that you changed, and why." The
+  page of the request shows that reason to the author. Write this into the skill before you set `requests.branches`.
+- Left out are the files that the step may not write, and in the repository of the factory all of `.satelle`: the
+  substrate is changed only by a story of its own. The request names these files.
+- From there on every gate judges the work as any other. Nothing passes because a person wrote it.
+- `satelle check` refuses `requests.branches` when a story that the workflow of requests raises can reach a step whose
+  agent writes before a gate or a person has judged it. With `requests.talk` this holds for every workflow that the
+  default or a rule leads a story to, because a draft of the talk can be raised to each. A gate with `when`, and a step
+  with `when`, do not count, because they can be left out.
 
 ### The inbox of a factory
 
@@ -1477,6 +1520,8 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_STORY` | A file with its text. The text is empty for a task until a script gives it one. |
 | `SATELLE_CATEGORY` | Its category. |
 | `SATELLE_TAGS` | Its tags, with a space between them. |
+| `SATELLE_DRAFT` | A file with the change that was handed in with the request, as a diff, for the request and for the story that takes it, until the step that works on it has ended. Otherwise empty. It was judged by nobody yet: read it, and run nothing of it. See "Code that comes with a request". |
+| `SATELLE_DRAFT_REPOSITORY` | The name of the repository that this change is for, or empty. |
 | `SATELLE_WORKFLOW` | Its workflow. |
 | `SATELLE_VERSION` | The version of the workflows it is on. |
 | `SATELLE_STEP` | The step it is at. |

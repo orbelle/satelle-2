@@ -176,6 +176,8 @@ type StoryAnswer struct {
 	Asks      []AskAnswer  `json:"asks,omitempty"`
 	ChangeFor uint64       `json:"change_for,omitempty"`
 	NoChange  string       `json:"no_change,omitempty"`
+
+	Code *CodeAnswer `json:"handed_in,omitempty"`
 }
 
 type GateAnswer struct {
@@ -605,7 +607,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		if err != nil {
 			return Answer{}, err
 		}
-		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Item.Task}
+		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Item.Task, Code: k.handed(t.Item).answer()}
 		a.Text = a.More.cut(t.Item.Text, sizeText, "text")
 		if t.Item.TextFromOutside() {
 			a.Outside = append(a.Outside, "text")
