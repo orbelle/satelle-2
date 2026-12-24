@@ -92,7 +92,19 @@ func TestTheMakerManagesAndTheLastWhoManagesCannotLeaveOrBeLowered(t *testing.T)
 	const last = "the last member with the right manage"
 	says(t, d.server.TakeOut(t.Context(), d.ann.ID, "trial", "ann"), last)
 	says(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "ann", "user"), last)
+	offered := func() (stays string, roles []string) {
+		t.Helper()
+		crew, err := d.server.Members(t.Context(), d.ann.ID, "trial")
+		must(t, err)
+		return crew.People[0].Stays, crew.People[0].Roles
+	}
+	if stays, can := offered(); !strings.Contains(stays, last) || !slices.Equal(can, []string{"admin"}) {
+		t.Errorf("the last who manages is told %q and can be given %q", stays, can)
+	}
 	bo, _ := d.joins("bo", "admin")
+	if stays, can := offered(); stays != "" || !slices.Equal(can, []string{"admin", "developer", "user"}) {
+		t.Errorf("one of two who manage is told %q and can be given %q", stays, can)
+	}
 	for range 5 {
 		var all sync.WaitGroup
 		var failed [2]error

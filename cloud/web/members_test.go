@@ -78,7 +78,7 @@ func (c *club) asks(b *browsertest.Browser, factory string, values url.Values) *
 
 func (c *club) invites(name, role string) (link string) {
 	c.t.Helper()
-	page := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf(name).Email}, "name": {name}, "role": {role}})
+	page := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf(name).Email}, "name": {name}, "role": {role}, "sure": {"yes"}})
 	link = regexp.MustCompile(regexp.QuoteMeta(c.server) + `/invitation/[^<"\s]+`).FindString(page.Body)
 	if page.Status != http.StatusOK || link == "" {
 		c.t.Fatalf("no invitation is made: %d\n%s", page.Status, page.Body)
@@ -104,6 +104,7 @@ func (c *club) member(name, role string) *browsertest.Browser {
 
 func (c *club) gives(values url.Values) {
 	c.t.Helper()
+	values.Set("sure", "yes")
 	if done := c.asks(c.ann, "north", values); done.Status != http.StatusSeeOther {
 		c.t.Fatalf("%v is answered %d:\n%s", values, done.Status, done.Body)
 	}
@@ -116,8 +117,15 @@ func has(role string, any ...string) bool {
 func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	link := c.invites("bo", "user")
-	path := strings.TrimPrefix(link, c.server)
+	made := c.asks(c.ann, "north", url.Values{"do": {"invite"}, "address": {personOf("bo").Email}, "name": {"bo"}, "role": {"user"}})
+	link := regexp.MustCompile(`<code id="link">([^<]+)</code> <button type="button" data-copy="link" hidden>Copy</button>`).FindStringSubmatch(made.Body)
+	if made.Status != http.StatusOK || link == nil || made.Header.Get("Cache-Control") != "no-store" || strings.Contains(made.Body, `id="refresh"`) {
+		t.Fatalf("the link is not shown to be copied, or not kept from a cache and a refresh: %d %v\n%s", made.Status, made.Header, made.Body)
+	}
+	path := strings.TrimPrefix(link[1], c.server)
+	if again := c.ann.Open(c.server + "/f/north/members"); !strings.Contains(again.Body, ">bo</button>") || strings.Contains(again.Body, path) {
+		t.Errorf("the page that is opened again does not list bo, or shows the link again:\n%s", again.Body)
+	}
 
 	bo := personOf("bo")
 	c.Issuer.SignIn(oidctest.Identity{Subject: bo.Subject, Email: bo.Email})
@@ -161,10 +169,14 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	c.member("bo", "user")
 	c.invites("dee", "user")
 	hidden := []string{cloudtest.Ann.Email, personOf("bo").Email, personOf("dee").Email}
+	invitation := regexp.MustCompile(`value="(invitation-\d+)"`).FindStringSubmatch(c.ann.Open(c.server + "/f/north/members").Body)
+	if invitation == nil {
+		t.Fatal("the invitation of dee is not listed")
+	}
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		seen := ""
-		for _, path := range []string{"/f/", "/f/north/", "/f/north/now", "/f/north/agents", "/f/north/machines", "/f/north/stories/sto_1", "/f/north/members", "/events?factory=north"} {
+		for _, path := range []string{"/f/", "/f/north/", "/f/north/now", "/f/north/agents", "/f/north/machines", "/f/north/stories/sto_1", "/f/north/members", "/f/north/members?open=" + invitation[1], "/events?factory=north"} {
 			seen += b.Open(c.server + path).Body
 		}
 		for _, address := range hidden {
@@ -172,8 +184,8 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 				t.Errorf("%s: that they read %s is %v", role, address, !has(role, "manage"))
 			}
 		}
-		if has(role, "see") && !strings.Contains(b.Open(c.server+"/f/north/members").Body, "<td>bo</td>") {
-			t.Errorf("%s does not read the names of the members", role)
+		if row := b.Open(c.server + "/f/north/members?open=member-bo").Body; has(role, "manage") && (!strings.Contains(row, `value="member-bo"`) || !strings.Contains(row, "<span>"+personOf("bo").Email+"</span>")) {
+			t.Errorf("%s does not read who bo is", role)
 		}
 	}
 	conn, err := pgx.Connect(t.Context(), c.Owner)
@@ -219,12 +231,12 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 				t.Errorf("%s: %s answers %d", role, path, got.Status)
 			}
 		}
-		opens("/f/north/", "see", "follow")
+		opens("/f/north/", "see", "follow", "manage")
 		opens("/events?factory=north", "see")
 		for _, path := range viewsOf {
 			rights := []string{"see"}
 			if path == "members" {
-				rights = append(rights, "manage")
+				rights = []string{"manage"}
 			}
 			opens("/f/north/"+path, rights...)
 		}
@@ -351,6 +363,133 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 		if !strings.Contains(lists, "north") || strings.Contains(lists, "south") || strings.Contains(lists, "west") {
 			t.Errorf("%s is listed:\n%s", role, lists)
 		}
+	}
+}
+
+func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	c.member("bo", "user")
+	const members = "/f/north/members"
+	rows := func() string {
+		body := c.ann.Open(c.server + members).Body
+		return strings.Join(regexp.MustCompile(`value="(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<td class="role">[^<]*<`).FindAllString(body, -1), "")
+	}
+	for _, act := range []struct {
+		asks   string
+		values url.Values
+		after  string
+	}{
+		{"Invite cy to manage north?", url.Values{"do": {"invite"}, "address": {personOf("cy").Email}, "name": {"cy"}, "role": {"admin"}}, ">cy<"},
+		{"Let bo manage north?", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"manager"}}, `>bo<<td class="role">manager<`},
+		{"", url.Values{"do": {"role"}, "name": {"bo"}, "role": {"seer"}}, `>bo<<td class="role">seer<`},
+		{"", url.Values{"do": {"invite"}, "address": {personOf("dee").Email}, "name": {"dee"}, "role": {"user"}}, ">dee<"},
+		{"Take bo out of north?", url.Values{"do": {"out"}, "name": {"bo"}}, ""},
+	} {
+		before := rows()
+		page := c.asks(c.ann, "north", act.values)
+		if act.asks != "" {
+			if page.Status != http.StatusOK || !strings.Contains(page.Body, "<h2>"+act.asks+"</h2>") || strings.Contains(page.Body, `id="refresh"`) {
+				t.Fatalf("%v is answered %d, and not with %q:\n%s", act.values, page.Status, act.asks, page.Body)
+			}
+			if now := rows(); now != before {
+				t.Errorf("%v changed the members before the answer: %s", act.values, now)
+			}
+			page = c.ann.Submit(page, members, url.Values{"do": act.values["do"]})
+		}
+		if page.Status != http.StatusOK && page.Status != http.StatusSeeOther {
+			t.Fatalf("%v is answered %d:\n%s", act.values, page.Status, page.Body)
+		}
+		if now := rows(); now == before || !strings.Contains(now, act.after) || act.after == "" && strings.Contains(now, ">bo<") {
+			t.Errorf("after %v the members are %s", act.values, now)
+		}
+	}
+	id := regexp.MustCompile(`value="invitation-(\d+)"[^>]*>dee<`).FindStringSubmatch(c.ann.Open(c.server + members).Body)
+	if id == nil {
+		t.Fatal("the invitation of dee is not listed")
+	}
+	if done := c.asks(c.ann, "north", url.Values{"do": {"withdraw"}, "invitation": {id[1]}}); done.Status != http.StatusSeeOther || strings.Contains(rows(), ">dee<") {
+		t.Errorf("the invitation is not taken back at once: %d", done.Status)
+	}
+}
+
+func TestMembersSaysWhenAPersonOrTheirAIClientWasLastInThisFactory(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	c.founded("south")
+	b := c.member("bo", "admin")
+	last := func() string {
+		t.Helper()
+		body := c.ann.Open(c.server + "/f/north/members").Body
+		_, row, found := strings.Cut(body, `id="member-bo"`)
+		row, _, _ = strings.Cut(row, "</tr>")
+		if !found {
+			t.Fatalf("bo is not listed:\n%s", body)
+		}
+		if at := regexp.MustCompile(`<time data-ago[^>]*>([^<]*)</time>`).FindStringSubmatch(row); at != nil {
+			return at[1]
+		}
+		return regexp.MustCompile(`<td class="updated">([^<]*)<`).FindStringSubmatch(row)[1]
+	}
+	open := func(path string, header ...string) {
+		t.Helper()
+		r, err := http.NewRequestWithContext(t.Context(), http.MethodGet, c.server+path, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.AddCookie(b.Cookie(c.server, "satelle-session"))
+		for i := 0; i < len(header); i += 2 {
+			r.Header.Set(header[i], header[i+1])
+		}
+		answer, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		answer.Body.Close()
+		if answer.StatusCode != http.StatusOK {
+			t.Fatalf("%s answers %d", path, answer.StatusCode)
+		}
+	}
+	const unseen = "not recorded yet"
+	if got := last(); got != unseen {
+		t.Errorf("bo has opened nothing, and was last here %q", got)
+	}
+	open("/f/north/")
+	aged := func() {
+		t.Helper()
+		cloudtest.Exec(t, c.Owner, "UPDATE cloud.visits SET at = at - interval '2 hours'")
+		if got := last(); !strings.HasPrefix(got, "2h ") {
+			t.Fatalf("a visit two hours ago is shown as %q", got)
+		}
+	}
+	renewed := func(by string) {
+		t.Helper()
+		if got := last(); strings.Contains(got, "h ") || got == unseen {
+			t.Errorf("after %s bo was last here %q", by, got)
+		}
+	}
+	aged()
+	open("/f/north/", "Satelle-Refresh", "1")
+	open("/f/north/changes")
+	c.asks(b, "south", url.Values{})
+	b.Open(c.server + "/f/")
+	if got := last(); !strings.HasPrefix(got, "2h ") {
+		t.Errorf("a tab that refreshes itself, or a visit elsewhere, is a visit: %q", got)
+	}
+	open("/f/north/agents")
+	renewed("opening a page")
+	session := connected(t, c.Stage, c.server, b)
+	aged()
+	called(t, session, "overview", map[string]any{"factory": "north"})
+	renewed("a call of the AI client")
+	c.gives(url.Values{"do": {"out"}, "name": {"bo"}})
+	link := c.invites("bo", "admin")
+	b, page := c.signsIn("bo", strings.TrimPrefix(link, c.server))
+	if done := b.Submit(page, link, nil); done.Status != http.StatusSeeOther {
+		t.Fatalf("bo does not join again: %d", done.Status)
+	}
+	if got := last(); got != unseen {
+		t.Errorf("bo was taken out and joined again, and was last here %q", got)
 	}
 }
 

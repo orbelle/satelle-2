@@ -42,6 +42,8 @@ type Source interface {
 	Access(ctx context.Context, factory string) Access
 	SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error
 	TakeBackFor(ctx context.Context, factory, act string) error
+	Crew(ctx context.Context, factory string) (cloud.Crew, error)
+	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (link string, err error)
 }
 
 type Site struct {
@@ -104,6 +106,7 @@ type page struct {
 	who     engine.Actor
 	named   bool
 	offers  offers
+	access  Access
 	query   url.Values
 	now     time.Time
 
@@ -141,7 +144,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
-	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.either(h.page("now", now), h.own("own", ownList)))
+	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
@@ -154,13 +157,15 @@ func New(source Source, site Site, most int64) *Pages {
 	}
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.managed(h.members))
+	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
-	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", ownStory)))
+	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
-	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", h.ownAct)))
+	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
 	return h
@@ -393,7 +398,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, groups: k.groups, machines: seen, agents: known,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, query: r.URL.Query(), now: time.Now()}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, query: r.URL.Query(), now: time.Now()}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}
@@ -403,7 +408,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	ids := sentBy(r)
 	left := ids
 	switch {
-	case template == "now" && r.Header.Get(refreshes) != "":
+	case template == "now" && r.Header.Get(Refreshes) != "":
 		p.Lines, _ = p.lines(ids, true)
 	case template == "now":
 		p.Lines, left = p.lines(ids, false)
@@ -418,6 +423,8 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		p.Ask += "?all=1"
 	case less:
 		p.Ask += "?less=1"
+	case template == "members" && r.Method == http.MethodPost:
+		p.Ask = ""
 	}
 	body, err = render(template, p)
 	if l, ok := content.(*list); ok && err == nil && len(body) > limit {

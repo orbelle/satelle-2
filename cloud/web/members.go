@@ -1,84 +1,53 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
-	"strconv"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/store"
-	"github.com/orbelle/satelle/v2/engine"
 )
 
-const (
-	membersPath    = pages.Root + "{factory}/members"
-	invitationPath = "/invitation/"
-)
+const invitationPath = "/invitation/"
 
 var errInvitation = cloud.Refuse(http.StatusNotFound, "This invitation is not good for you. It was used or taken back, it is older than %d days, or it is for another address than the one you are signed in with. Whoever invited you can make a new one.", int(store.InvitationLife.Hours()/24))
 
-func (v view) Manages() bool { return v.Crew.May(engine.RightManage) }
-
-func (v view) MembersPage() string { return membersOf(v.Factory) }
-
 func (view) InvitationPage(secret string) string { return invitationPath + url.PathEscape(secret) }
 
-func membersOf(factory string) string { return pages.Address(factory) + "members" }
-
-func noFactory(err error) error {
-	if errors.Is(err, cloud.ErrNotFound) {
-		return errNoPage
-	}
-	return err
+func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
+	return o.store.Members(ctx, sessionOf(ctx).ID, factory)
 }
 
-func (w *web) members(out http.ResponseWriter, r *http.Request, s session) error {
-	return w.showMembers(out, r, s, "")
-}
-
-func (w *web) showMembers(out http.ResponseWriter, r *http.Request, s session, link string) error {
-	factory := r.PathValue("factory")
-	crew, err := w.store.Members(r.Context(), s.ID, factory)
-	if err != nil {
-		return noFactory(err)
-	}
-	return w.show(out, http.StatusOK, view{Page: "members", Session: &s, Factory: factory, Crew: crew, Link: link})
-}
-
-func (w *web) changeMembers(out http.ResponseWriter, r *http.Request, s session) error {
-	factory, name, role := r.PathValue("factory"), r.PostFormValue("name"), r.PostFormValue("role")
-	if !s.In(factory).May(engine.RightManage) {
-		return errNoPage
-	}
-	var err error
-	switch r.PostFormValue("do") {
-	case "invite":
-		secret, err := w.store.Invite(r.Context(), s.ID, factory, r.PostFormValue("address"), name, role)
+func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (link string, err error) {
+	account := sessionOf(ctx).ID
+	switch c.Do {
+	case pages.DoInvite:
+		secret, err := o.store.Invite(ctx, account, factory, c.Address, c.Name, c.Role)
 		if err != nil {
-			return noFactory(err)
+			return "", err
 		}
-		return w.showMembers(out, r, s, w.Base+invitationPath+secret)
-	case "withdraw":
-		id, _ := strconv.ParseInt(r.PostFormValue("invitation"), 10, 64)
-		err = w.store.Withdraw(r.Context(), s.ID, factory, id)
-	case "role":
-		err = w.store.SetRole(r.Context(), s.ID, factory, name, role)
-	case "out":
-		err = w.store.TakeOut(r.Context(), s.ID, factory, name)
-	default:
-		return cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
+		return o.base + invitationPath + secret, nil
+	case pages.DoWithdraw:
+		return "", o.store.Withdraw(ctx, account, factory, c.Invitation)
+	case pages.DoRole:
+		return "", o.store.SetRole(ctx, account, factory, c.Name, c.Role)
+	case pages.DoOut:
+		return "", o.store.TakeOut(ctx, account, factory, c.Name)
 	}
-	if err != nil {
-		return noFactory(err)
+	return "", cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
+}
+
+func (w *web) visit(ctx context.Context, kind string, s *session, factory string) {
+	a := s.In(factory)
+	if len(a.Rights) == 0 {
+		return
 	}
-	to := membersOf(factory)
-	if name == s.In(factory).Name {
-		to = pages.Root
+	if err := w.Report.Task(ctx, kind, "visit", func(ctx context.Context) error { return w.store.Visit(ctx, s.ID, a) }); err != nil {
+		w.Log.Printf("a visit to %s was not recorded: %v", factory, err)
 	}
-	http.Redirect(out, r, to, http.StatusSeeOther)
-	return nil
 }
 
 func (w *web) invitation(out http.ResponseWriter, r *http.Request, s session) error {

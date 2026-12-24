@@ -159,9 +159,9 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 		t.Fatalf("the menu has not two lists: %q", lists)
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 1 stopped 1", "Actions 2", "Stories 8")
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance", "Machines 1", "Agents 1")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance", "Machines 1", "Agents 1", "Members")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance", "Members")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -420,7 +420,7 @@ func TestActiveShowsActionsStoppedAndRunning(t *testing.T) {
 	}
 	w.equal("the groups of Active", heads, "Actions 2", "Stopped 1", "Running 1")
 	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
-	w.shows(home, "Active Status Actions 2 ID Step Who Title Category Age")
+	w.shows(home, "Active Status Members Actions 2 ID Step Who Title Category Age")
 }
 
 func headsOf(body string) (heads []string) {

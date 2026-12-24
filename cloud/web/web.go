@@ -110,8 +110,6 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("POST "+changePath, w.signedIn(w.letChange))
 	shows(service.KindMCP, "GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
 	shows(service.KindMCP, "POST "+authorizePath, w.signedIn(w.allow))
-	page("GET "+membersPath, w.signedIn(w.members))
-	page("POST "+membersPath, w.signedIn(w.changeMembers))
 	page("GET "+invitationPath+"{secret}", w.signedIn(w.invitation))
 	page("POST "+invitationPath+"{secret}", w.signedIn(w.accept))
 	factory := w.signedIn(w.factory)

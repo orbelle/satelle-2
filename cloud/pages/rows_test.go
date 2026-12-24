@@ -89,6 +89,7 @@ func offers(version, commit string, number, most int, more string) json.RawMessa
 func busy(t *testing.T) *world {
 	t.Helper()
 	w := filled(t)
+	w.source.crew = staffed()
 	now := time.Now()
 	agents := []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "grumbler", State: cloud.Working, Checked: now.Add(-5*time.Minute - 10*time.Second)}}
 	w.source.hosts = []cloud.Host{
@@ -114,6 +115,7 @@ var everyList = map[string][]string{
 	home + "machines":       {"machine-4"},
 	home + "agents":         {"agent-scribe"},
 	home + "status":         {"machine-4", "agent-scribe"},
+	home + "members":        {"member-bo", "invitation-7"},
 	listed + "?q=ode":       {"s-sto_1"},
 	filter("queues/monday"): {"queue-monday", "s-sto_4"},
 }
@@ -130,8 +132,12 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 	}
 	for path, keys := range everyList {
 		body := w.page(path)
-		if n := strings.Count(body, `<table class="rows `); n != len(keys) {
-			t.Errorf("AC1: %s has %d lists of rows, and not %d", path, n, len(keys))
+		lists := len(keys)
+		if path == membersAt {
+			lists = 1
+		}
+		if n := strings.Count(body, `<table class="rows `); n != lists {
+			t.Errorf("AC1: %s has %d lists of rows, and not %d", path, n, lists)
 		}
 		for _, key := range keys {
 			row, value := ofForm.ReplaceAllString(rowsOf(body)[key], ""), strings.TrimPrefix(key, "s-")

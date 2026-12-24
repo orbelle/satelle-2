@@ -147,7 +147,9 @@ A factory on a server has members. Each has one role that `roles` describes, and
 - Whoever has `manage` invites a person by their address, for one role, under a name that the others see. The name cannot
   be an address, a role, `orchestrator`, or one that another person has had in this factory. The link works once, for 7
   days, and only for a sign-in with that address that the provider of the sign-in has confirmed. It can be taken back.
-- The members and their addresses are on the server and not in the repository. Only who has `manage` sees the addresses.
+- The members and their addresses are on the server and not in the repository. Only who has `manage` opens the page
+  Members, which shows them. The server also keeps when each member was last in the factory, only the last time and not
+  in the ledger, and forgets it when they are taken out.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
   ledger, so it reaches a factory only while the person who signed it in has all six rights there.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,

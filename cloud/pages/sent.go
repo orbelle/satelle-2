@@ -16,7 +16,7 @@ const (
 	sentCookie = "satelle-sent"
 	sentMost   = 10
 	unseen     = "~"
-	refreshes  = "Satelle-Refresh"
+	Refreshes  = "Satelle-Refresh"
 )
 
 type notice struct {

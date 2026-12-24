@@ -1,0 +1,199 @@
+package pages_test
+
+import (
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const membersAt = home + "members"
+
+const lastOne = "ann is the last member with the right manage, and one always has it. Give that right to another member first."
+
+func staffed() cloud.Crew {
+	roles := []string{"keeper", "mute", "reader"}
+	return cloud.Crew{
+		Roles:  roles,
+		Rights: map[string][]string{"keeper": staff.Rights(), "mute": nil, "reader": {"ask", "follow", "see"}},
+		People: []cloud.Person{
+			{Name: "ann", Role: "keeper", Rights: staff.Rights(), Address: "ann@example.com", Last: time.Now().Add(-2*time.Hour - 10*time.Second), Stays: lastOne, Roles: []string{"keeper"}},
+			{Name: "bo", Role: "reader", Rights: []string{"ask", "follow"}, Address: "bo@example.com", Last: beaten, Roles: roles},
+			{Name: "cy", Role: "mute", Address: "cy@example.com", Roles: roles},
+		},
+		Invitations: []cloud.Invitation{{ID: 7, Name: "dee", Role: "reader", By: "ann", Address: "dee@example.com", Expires: time.Date(2031, 2, 3, 4, 5, 0, 0, time.UTC)}},
+	}
+}
+
+func TestMembersIsInTheMenuBelowAgentsOnlyForWhoeverManages(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.source.crew = staffed()
+	const link = `<a class="to-status" href="` + membersAt + `">Members</a>`
+	menu := func(path string) []string { return textsOf(viewsOf(w.page(path))) }
+
+	w.source.rights = []string{"see", "manage"}
+	views := menu(home)
+	w.equal("the end of the menu", views[len(views)-2:], "Agents 1", "Members")
+	w.equal("the page is marked", markedOf(w.page(membersAt)), membersAt)
+	if !strings.Contains(w.page(home), link) {
+		t.Error("Active does not lead to Members")
+	}
+
+	w.source.rights = slices.DeleteFunc(staff.Rights(), func(right string) bool { return right == "manage" })
+	if slices.Contains(menu(home), "Members") || strings.Contains(w.page(home), link) {
+		t.Error("whoever does not manage is offered Members")
+	}
+	if got := w.get(membersAt); got.Code != http.StatusNotFound || strings.Contains(got.Body.String(), "bo") {
+		t.Errorf("whoever does not manage opens Members: %d %s", got.Code, got.Body)
+	}
+
+	w.source.rights = []string{"manage"}
+	if got := w.get(home); got.Code != http.StatusFound || got.Header().Get("Location") != membersAt {
+		t.Errorf("the factory leads whoever only manages to %q with %d", got.Header().Get("Location"), got.Code)
+	}
+	if !strings.Contains(w.page("/f/"), `href="`+membersAt+`"`) {
+		t.Error("the tile does not lead whoever only manages to Members")
+	}
+	w.equal("the menu of whoever only manages", menu(membersAt), "Members")
+	body := w.page(membersAt)
+	for _, hidden := range []string{"Refresh", "Search", `href="?`, "nuc", "Active"} {
+		if strings.Contains(between(body, `<main`, `</main>`), hidden) {
+			t.Errorf("whoever only manages is shown %q", hidden)
+		}
+	}
+	w.has("whoever only manages", w.openedAt(membersAt, "member-bo"), "Comes in bo@example.com")
+
+	w.source.rights = []string{"follow", "manage"}
+	w.equal("the menu of whoever follows and manages", menu(membersAt), "Your requests", "Members")
+	if body := w.page(home); !strings.Contains(body, "Your requests") || !strings.Contains(body, `<a href="`+membersAt+`">Members</a>`) {
+		t.Error("Your requests does not lead to Members")
+	}
+	w.source.rights = []string{"follow"}
+	if strings.Contains(w.page(home), membersAt) {
+		t.Error("Your requests leads whoever does not manage to Members")
+	}
+}
+
+func TestMembersListsPeopleAndOpenInvitationsWithWhatTheirRolesMayDo(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.crew = staffed()
+	const reads, keeps = "raise requests, see everything of the factory", "see everything of the factory, change stories and run the work, answer what needs a person, manage the settings and the members"
+	w.equal("the rows", entriesOf(w.page(membersAt)), "member-ann", "member-bo", "member-cy", "invitation-7")
+	w.shows(membersAt, "Members 3", "Name Role May Comes in Last here")
+	for key, want := range map[string]string{
+		"member-ann":   "ann keeper " + keeps + " ann@example.com 2h 0m",
+		"member-cy":    "cy mute nothing cy@example.com not recorded yet",
+		"invitation-7": "invited dee reader " + reads + " by link, until 2031-02-03 04:05 UTC not yet",
+	} {
+		if got := words(w.line(membersAt, key)); got != want {
+			t.Errorf("the closed row says %q, and not %q", got, want)
+		}
+	}
+	w.has("a member", w.openedAt(membersAt, "member-bo"), "May "+reads, "Has now raise requests, follow their own requests", "Comes in bo@example.com", "Last here "+beaten.UTC().Format("2006-01-02 15:04"), "Give this role", "Take out")
+	never := w.openedAt(membersAt, "member-cy")
+	w.has("a member who was never here", never, "May nothing", "Last here not recorded yet")
+	if strings.Contains(never, "Has now") {
+		t.Errorf("a member who has what the role gives says %s", never)
+	}
+	w.has("an invitation", w.openedAt(membersAt, "invitation-7"), "May "+reads, "Comes in dee@example.com, by link, until 2031-02-03 04:05 UTC", "Last here not yet", "Take back")
+	w.shows(membersAt, "keeper "+keeps, "mute nothing", "reader "+reads)
+}
+
+func TestTheLastWhoManagesIsToldWhyTheyStay(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.crew = staffed()
+	row := w.line(opens(membersAt, "member-ann"), "member-ann")
+	w.has("the last who manages", words(row), lastOne, "Give this role")
+	if strings.Contains(row, `value="out"`) || strings.Count(row, "<option") != 1 || !strings.Contains(row, "<option selected>keeper</option>") {
+		t.Errorf("the last who manages is offered to leave or to be lowered: %s", row)
+	}
+	if other := w.line(opens(membersAt, "member-bo"), "member-bo"); !strings.Contains(other, `value="out"`) || strings.Count(other, "<option") != 3 {
+		t.Errorf("another member is offered %s", other)
+	}
+}
+
+func TestMembersAreInvitedChangedAndTakenOutOnAPhoneWithoutScriptsByTheKeyboard(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.crew = staffed()
+	long := strings.Repeat("unbroken", 12)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + home)
+	c.Wait("document.querySelector('.to-status')")
+	readable := func(what string) {
+		t.Helper()
+		for _, width := range []int{360, 1440} {
+			for _, scheme := range []string{"light", "dark"} {
+				c.Look(width, 800, scheme, "reduce")
+				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+				var bad []string
+				if c.Run(unreadable, &bad); len(bad) != 0 {
+					t.Errorf("%s at %d pixels, %s: these are below 4.5:1: %q", what, width, scheme, bad)
+				}
+				if c.Run("[document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className)", &bad); len(bad) != 0 {
+					t.Errorf("%s at %d pixels, %s: wider than there is room: %q", what, width, scheme, bad)
+				}
+			}
+		}
+		c.Look(360, 800, "light", "reduce")
+	}
+	reach := func(selector string) {
+		t.Helper()
+		reached := false
+		for i := 0; i < 80 && !reached; i++ {
+			c.Press("Tab")
+			c.Run(fmt.Sprintf("document.activeElement.matches(%q) && getComputedStyle(document.activeElement).outlineStyle === 'solid'", selector), &reached)
+		}
+		if !reached {
+			t.Fatalf("the keyboard does not reach %s, or does not show it", selector)
+		}
+	}
+	press := func(selector, then string) {
+		t.Helper()
+		reach(selector)
+		c.Press("Enter")
+		c.Wait("document.readyState === 'complete' && " + then)
+	}
+	did := func(want cloud.CrewChange) {
+		t.Helper()
+		if n := len(w.source.changed); n == 0 || w.source.changed[n-1] != want {
+			t.Errorf("it was changed by %+v, and not last by %+v", w.source.changed, want)
+		}
+	}
+
+	press(".to-status[href$=members]", "document.querySelector('.invite')")
+	reach(".invite [name=address]")
+	c.Type("eve@example.com")
+	reach(".invite [name=name]")
+	c.Type("eve" + long)
+	reach(".invite [name=role]")
+	c.Press("ArrowDown")
+	press(".invite button", "document.querySelector('#link')?.innerText.includes('/invitation/')")
+	did(cloud.CrewChange{Do: pages.DoInvite, Name: "eve" + long, Role: "mute", Address: "eve@example.com"})
+	readable("the link")
+
+	press("#member-bo .turn", "document.querySelector('#member-bo + tr.detail')")
+	readable("the open row")
+	reach("#member-bo + tr.detail select")
+	c.Press("ArrowUp")
+	press("#member-bo + tr.detail button[value=role]", "!document.querySelector('tr.detail') && !document.querySelector('.sure')")
+	did(cloud.CrewChange{Do: pages.DoRole, Name: "bo", Role: "mute"})
+
+	press("#member-bo .turn", "document.querySelector('#member-bo + tr.detail')")
+	press("#member-bo + tr.detail button[value=out]", "document.querySelector('.sure h2')?.innerText === 'Take bo out of Scriptorium?'")
+	readable("the question")
+	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
+	did(cloud.CrewChange{Do: pages.DoOut, Name: "bo", Role: "reader"})
+}

@@ -166,6 +166,10 @@ func (t *toolbox) counted(next mcp.MethodHandler) mcp.MethodHandler {
 			outcome = outcomeWait
 			return refusal(errors.New(tooOften(wait))), nil
 		}
+		var of inFactory
+		if json.Unmarshal(call.Params.Arguments, &of) == nil {
+			t.visit(ctx, service.KindMCP, sessionOf(ctx), of.Factory)
+		}
 		result, err = next(ctx, method, req)
 		if told, ok := result.(*mcp.CallToolResult); ok && err == nil {
 			switch {

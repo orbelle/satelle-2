@@ -126,7 +126,7 @@ const unreadable = `(() => {
 	};
 	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
 	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *')) {
+	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *')) {
 		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
 		const over = [];
 		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
@@ -538,7 +538,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 		{wordy(t), "sto_41c29c84", "agent-scribe-of-the-northern-abbey-and-its-daughter-houses"},
 	} {
 		act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: s.story, To: "inking", For: 1, Made: time.Now()}
-		s.w.source.acts = []cloud.Act{act}
+		s.w.source.acts, s.w.source.crew = []cloud.Act{act}, staffed()
 		c, _ := s.w.chromium(home)
 		base := originOf(c)
 		open := func(path string) {
@@ -547,7 +547,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
 		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
-			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
+			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), opens(home+"members", "member-bo"), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Active"}
 			if path == home {
@@ -746,7 +746,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 					Beside: stopped.innerText === '1 stopped' && runs.innerText === '1' && Math.abs(box(stopped).top - box(runs).top) < 2 && gap > 0 && gap < 20 && box(runs).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || menu.Got != menu.Want || !menu.Beside || len(menu.Links) != 6 {
+			if menu.Marked != marked || menu.Got != menu.Want || !menu.Beside || len(menu.Links) != 7 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)

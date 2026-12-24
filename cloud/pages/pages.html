@@ -8,7 +8,7 @@
 <nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
 {{range $place := .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Stopped}} <span class="count tone-held">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}{{end}}</nav>
-<div class="entries">{{template "fresh" .}}{{end}}
+<div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
@@ -53,7 +53,7 @@
 {{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}</div></td></tr>
+{{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
@@ -62,7 +62,7 @@
 {{template "rows" .}}</div>{{template "cut" .}}{{end}}
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
-<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a></div>{{$page := .}}
+<div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{$page := .}}
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span>{{template "back" .}}</div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>
@@ -118,6 +118,35 @@
 <h1>Agents <span class="count">{{.Crew}}</span></h1>
 {{template "list" .Agents}}
 {{template "close" .}}{{end}}
+
+{{define "members"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+<h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
+{{with .Content}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
+<p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
+<p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
+{{end}}{{end}}<section class="group">{{template "list" .People}}</section>
+{{with .Content}}{{if .Roles}}<section class="panel"><h2>Invite a person</h2>
+<form class="reply invite" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<fieldset><legend>Role</legend>{{$c := .}}{{range .Roles}}<label><input type="radio" name="role" value="{{.}}" required> <span><b>{{.}}</b> <span>{{$c.May .}}</span></span></label>
+{{end}}</fieldset>
+<p><button type="submit" name="do" value="invite">Invite</button></p></form></section>
+{{else}}<p>The settings of this factory describe no role, so nobody can be invited. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force.</p>
+{{end}}{{end}}{{template "close" .}}{{end}}
+
+{{define "sure"}}{{$page := .}}{{with .Content.Sure}}<section class="panel sure"><h2>{{.Title}} {{$page.Name}}?</h2>
+<p>{{.Text}}</p>
+<form method="post" action="{{$page.Content.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="sure" value="yes"><input type="hidden" name="name" value="{{.Name}}"><input type="hidden" name="role" value="{{.Role}}"><input type="hidden" name="address" value="{{.Address}}">
+<button type="submit" name="do" value="{{.Do}}">{{.Says}}</button> <a href="{{$page.Content.At}}">Leave it as it is</a></form></section>
+{{end}}{{end}}
+
+{{define "member"}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
+<button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
+{{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
+<button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{end}}</form>
+{{with .Person.Stays}}<p class="quiet">{{.}}</p>
+{{end}}{{end}}
 
 {{define "status"}}{{template "open" .}}{{template "find" .}}
 <h1>Status</h1>
@@ -231,7 +260,8 @@
 
 {{define "own"}}{{template "top" .}}
 <h1>Your requests</h1>
-{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
+{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
+{{end}}{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
 {{template "own-times" .}}</section>
 {{else}}<p>You have raised no request here. An AI client that you connect can raise one for you.</p>
 {{end}}{{template "bottom" .}}{{end}}

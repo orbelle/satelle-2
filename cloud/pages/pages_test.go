@@ -54,6 +54,8 @@ type source struct {
 	closed    string
 	staffed   bool
 	rights    []string
+	crew      cloud.Crew
+	changed   []cloud.CrewChange
 }
 
 type personKey struct{}
@@ -81,6 +83,17 @@ func (s *source) Access(ctx context.Context, factory string) pages.Access {
 		return pages.Access{}
 	}
 	return pages.Access{Rights: applied.StaffOf(set).Rights(s.of(ctx))}
+}
+
+func (s *source) Crew(context.Context, string) (cloud.Crew, error) { return s.crew, nil }
+
+func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (link string, err error) {
+	s.changed = append(s.changed, c)
+	if c.Do != pages.DoInvite {
+		return "", nil
+	}
+	s.crew.Invitations = append(s.crew.Invitations, cloud.Invitation{ID: int64(len(s.changed)), Name: c.Name, Role: c.Role, By: "ann", Address: c.Address, Expires: beaten.Add(7 * 24 * time.Hour)})
+	return "http://satelle.example/invitation/" + strings.Repeat("a-secret-word-", 4), nil
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
