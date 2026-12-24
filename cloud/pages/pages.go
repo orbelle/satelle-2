@@ -140,11 +140,12 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
-	for _, kind := range []string{engine.InActions, engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
-		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.page("view", view(kind)))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atActions, h.page("view", actions))
+	for _, kind := range []string{engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {
+		mux.HandleFunc("GET "+Root+"{factory}/"+kind, h.toFilter(kind))
 	}
-	for _, kind := range []string{engine.InBefore, engine.InStart, engine.InQueue} {
-		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"/{name}", h.page("view", view(kind)))
+	for _, kind := range byName {
+		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"/{name}", h.toFilter(kind))
 	}
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
@@ -251,6 +252,23 @@ func (h *Pages) find(ctx context.Context, name string) (Factory, error) {
 		return Factory{}, ErrNotFound
 	}
 	return list[i], nil
+}
+
+func (h *Pages) toFilter(kind string) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		f, err := h.find(r.Context(), r.PathValue("factory"))
+		if err != nil {
+			h.site.Fault(w, r, err)
+			return
+		}
+		q, name := r.URL.Query(), r.PathValue("name")
+		q.Del("page")
+		q.Set("show", cloud.ViewAt(kind, name))
+		if kind == engine.InQueue && !q.Has("open") {
+			q.Set("open", queueKey(name))
+		}
+		http.Redirect(w, r, Address(f.ID)+atStories+"?"+q.Encode(), http.StatusFound)
+	}
 }
 
 func (h *Pages) page(template string, build build) http.HandlerFunc {

@@ -568,7 +568,7 @@ func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int
 		if err != nil {
 			return Answer{}, err
 		}
-		q.Set("show", viewStories)
+		q.Set(ofKind.name(), kindStory)
 		l, shown := k.listed(ctx, q, perSearch, page)
 		a := StoriesAnswer{List: shown}
 		if !l.Ended {
@@ -642,16 +642,17 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		var a ReleasesAnswer
 		a.Queues = pick(k.queues(), perList, queues, queueOf)
 		a.Carried = pick(all, perList, carries, func(h held) CarriedAnswer { return k.carriedOf(h.queue, h.item) })
-		done, shown := k.listed(ctx, url.Values{"show": {viewTasks}, "ended": {"1"}}, perList, tasks)
+		done, shown := k.listed(ctx, url.Values{ofKind.name(): {kindTask}, "ended": {"1"}}, perList, tasks)
 		a.Tasks = shown
 		a.Tasks.Page = h.site.Base + Address(f.ID) + "stories" + done.To(done.Number)
-		q := url.Values{"show": {viewQueues}}
+		page := atStories
 		if len(all) != 0 {
 			first := all[(a.Carried.Number-1)*perList]
-			q.Set("open", queueKey(first.queue))
-			q.Set("carried", strconv.Itoa(first.page))
+			page = queueAt(first.queue) + "&carried=" + strconv.Itoa(first.page)
+		} else if a.Queues.Total != 0 {
+			page = queueAt(k.queues()[(a.Queues.Number-1)*perList].Queue)
 		}
-		return Answer{"stories?" + q.Encode(), a}, nil
+		return Answer{page, a}, nil
 	})
 }
 
@@ -820,7 +821,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	switch kind + " " {
 	case "queue ":
 		if i := slices.IndexFunc(k.queues(), func(l line) bool { return l.Queue == name }); i >= 0 {
-			return "stories?" + url.Values{"show": {viewQueues}, "open": {queueKey(name)}}.Encode(), k.queues()[i].What, nil
+			return queueAt(name), k.queues()[i].What, nil
 		}
 		return "", "", missing
 	case cloud.Remotes + " ":

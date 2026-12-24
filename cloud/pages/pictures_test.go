@@ -115,12 +115,12 @@ func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	base := ""
 	c.Run("location.origin", &base)
 	hide(c)
-	for name, path := range map[string]string{"now": home, "waiting": home + "start/idea"} {
+	for name, path := range map[string]string{"now": home, "waiting": filter("start/idea")} {
 		for _, width := range []int{1440, 400} {
 			for _, scheme := range []string{"light", "dark"} {
 				c.Look(width, 900, scheme, "reduce")
 				c.Open(base + path)
-				c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
+				c.Wait("location.pathname + location.search === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
 				c.Run(fmt.Sprintf(stilled, scheme), nil)
 				w.looksAsKept("AC16: "+path, fmt.Sprintf("%s-%d-%s.png", name, width, scheme), c.Shoot)
 			}
@@ -170,7 +170,7 @@ func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for name, at := range map[string][2]string{
-		"story": {home + "running", "s-sto_ode"}, "waits": {home + "stopped", "s-sto_ballad"}, "task": {listed + "?show=tasks", "s-tsk_1"},
+		"story": {home, "s-sto_ode"}, "waits": {home, "s-sto_ballad"}, "task": {listed + "?kind=task", "s-tsk_1"},
 		"queue": {home + "needs", "queue-monday"}, "machine": {home + "machines", "machine-4"}, "agent": {home + "agents", "agent-scribe"},
 	} {
 		for state, path := range map[string]string{"closed": at[0], "open": opens(at[0], at[1])} {

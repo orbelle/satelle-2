@@ -42,7 +42,7 @@ func (w *world) line(path, key string) string {
 
 func where(key string) string {
 	kind, _, _ := strings.Cut(key, "-")
-	if at := map[string]string{"machine": "machines", "above": "machines", "agent": "agents", "queue": "stories?show=queues"}[kind]; at != "" {
+	if at := map[string]string{"machine": "machines", "above": "machines", "agent": "agents", "queue": "stories?show=queues%2Fmonday"}[kind]; at != "" {
 		return home + at
 	}
 	return home
@@ -109,13 +109,12 @@ func busy(t *testing.T) *world {
 
 var everyList = map[string][]string{
 	home:                    {"s-sto_3", "queue-monday", "s-sto_6"},
-	home + "hold":           {"s-sto_7"},
-	home + "start/idea":     {"s-sto_5"},
-	home + "queues/monday":  {"s-sto_4"},
+	filter("hold"):          {"s-sto_7"},
+	filter("start/idea"):    {"s-sto_5"},
 	home + "machines":       {"machine-4"},
 	home + "agents":         {"agent-scribe"},
 	listed + "?q=ode":       {"s-sto_1"},
-	listed + "?show=queues": {"queue-monday"},
+	filter("queues/monday"): {"queue-monday", "s-sto_4"},
 }
 
 func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
@@ -162,17 +161,21 @@ func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
 		monday.Max = 0
 		set.Queues["monday"] = monday
 	})
+	var asked []engine.Action
 	for i := range 30 {
 		id := fmt.Sprintf("sto_%03d", i)
 		w.create(id, engine.Created{})
-		w.finish(w.toPatron(id), engine.Passed, "", patron)
-		w.start(id)
+		asked = append(asked, w.toPatron(id))
 	}
-	body := w.page(home + "queues/monday?open=sto_027")
+	body := w.page(home + "needs?open=sto_027")
 	if !strings.Contains(body, `aria-expanded="true"`) || !strings.Contains(body, "Newer") {
 		t.Error("AC1: a list that is opened goes back to its first page")
 	}
-	b, page := w.browse(listed + "?show=queues&open=queue-monday")
+	for _, a := range asked {
+		w.finish(a, engine.Passed, "", patron)
+		w.start(a.Item)
+	}
+	b, page := w.browse(listed + "?show=queues%2Fmonday&open=queue-monday")
 	seen := map[string]bool{}
 	for i, want := range []int{25, 5} {
 		row := rowsOf(page.Body)["queue-monday"]
@@ -401,7 +404,7 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 	w := busy(t)
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "nuc", Serves: true})
 	w.source.hosts[0].Agents = append(w.source.hosts[0].Agents, cloud.Agent{Name: "lone", Program: "quill", Model: "goose", State: cloud.Working})
-	paths := []string{home, home + "needs", listed, listed + "?show=queues", listed + "/sto_6", listed + "?open=sto_6"}
+	paths := []string{home, home + "needs", listed, listed + "?show=queues%2Fmonday", listed + "/sto_6", listed + "?open=sto_6"}
 	for path, keys := range everyList {
 		for _, key := range keys {
 			paths = append(paths, path, opens(path, key))
@@ -572,7 +575,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	dir := os.Getenv("SATELLE_TEST_SHOTS")
 	paths := []string{home, home + "machines"}
 	for path, keys := range everyList {
-		if !strings.HasPrefix(path, listed) {
+		if !strings.HasPrefix(path, listed+"?q=") {
 			for _, key := range keys {
 				paths = append(paths, opens(path, key))
 			}

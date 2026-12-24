@@ -98,9 +98,9 @@ func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 		{needs + "?open=sto_1", "Yes No", url.Values{"answer": {"yes"}}, "Ode to rain (sto_1)", "answer yes"},
 		{needs + "?open=sto_6", "Choose", url.Values{"option": {"2"}}, "Title of sto_6 (sto_6)", fmt.Sprintf("answer action %d, Which ink: 2: Blue", action)},
 		{listed + "/sto_3", "Move to inking", nil, "Lost limerick (sto_3)", "move to inking"},
-		{home + "start/idea?open=sto_5", "Hold", url.Values{"reason": {"no ink"}}, "Untouched haiku (sto_5)", "hold"},
-		{home + "hold?open=sto_7", "Take off hold", nil, "Haiku (sto_7)", "take off hold"},
-		{home + "queues/monday", "Start monday", nil, "queue monday", "start monday"},
+		{filter("start/idea") + "&open=sto_5", "Hold", url.Values{"reason": {"no ink"}}, "Untouched haiku (sto_5)", "hold"},
+		{filter("hold") + "&open=sto_7", "Take off hold", nil, "Haiku (sto_7)", "take off hold"},
+		{filter("queues/monday") + "&open=queue-monday", "Start monday", nil, "queue monday", "start monday"},
 		{home + "acts/" + idOf(1), "Confirm", nil, "Sonnet of dust (sto_2)", "move to binned"},
 	}
 	var all []string
@@ -143,7 +143,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 		offers("before an answer", key, true)
 	}
 	r.sends(needs+"?open=sto_1", "Yes No", url.Values{"answer": {"no"}})
-	r.sends(home+"queues/monday", "Start monday", nil)
+	r.sends(filter("queues/monday")+"&open=queue-monday", "Start monday", nil)
 	r.sends(needs+"?open=sto_6", "Choose", url.Values{"option": {"3"}})
 	reply := w.last()
 	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "start monday"} {
@@ -294,7 +294,7 @@ func TestGoingBackOrReloadingNowSendsNoActAgain(t *testing.T) {
 		}
 		served.ServeHTTP(rw, r)
 	})
-	c, _ := w.chromium(home + "start/idea?open=sto_24")
+	c, _ := w.chromium(filter("start/idea") + "&open=sto_24")
 	c.Look(1200, 400, "light", "reduce")
 	c.Wait("document.querySelector('.opened input[name=reason]')")
 	c.Run("document.querySelector('.opened input[name=reason]').value = 'no ink'", nil)
@@ -309,7 +309,7 @@ func TestGoingBackOrReloadingNowSendsNoActAgain(t *testing.T) {
 	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
 	c.Wait("!window.before && " + shown)
 	c.Run("setTimeout(() => history.back())", nil)
-	c.Wait("location.pathname === '" + home + "start/idea'")
+	c.Wait("location.pathname === '" + listed + "' && new URLSearchParams(location.search).get('show') === 'start/idea'")
 	c.Run("setTimeout(() => history.forward())", nil)
 	c.Wait(shown)
 	if n := posts.Load(); n != 1 || len(w.source.acts) != 1 || w.last().About != "sto_24" {

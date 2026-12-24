@@ -182,9 +182,9 @@ func TestTheListIsReadableAC5(t *testing.T) {
 			}
 		}
 	}
-	c.Run("document.querySelector('.tabs a').focus()", nil)
+	c.Run("document.querySelector('#main').focus()", nil)
 	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "badge st-active": true}
-	for range 60 {
+	for range 80 {
 		c.Press("Tab")
 		var at struct {
 			Kind string
@@ -200,6 +200,23 @@ func TestTheListIsReadableAC5(t *testing.T) {
 	if len(missing) != 0 {
 		t.Errorf("AC5: the keyboard does not reach %v", missing)
 	}
+	c.Look(390, 1000, "dark", "reduce")
+	var filters []string
+	c.Run("[...document.querySelectorAll('.tabs a')].map(e => e.textContent)", &filters)
+	c.Run("document.querySelector('.search input').focus()", nil)
+	for _, want := range filters {
+		c.Press("Tab")
+		var at struct {
+			Text string
+			Seen bool
+		}
+		c.Run("(e => ({Text: e.textContent, Seen: getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2}))(document.activeElement)", &at)
+		if at.Text != want || !at.Seen {
+			t.Errorf("AC5: the keyboard is at %q, and not at the filter %q, and shows it: %t", at.Text, want, at.Seen)
+		}
+	}
+	c.Press("Enter")
+	c.Wait(fmt.Sprintf("new URLSearchParams(location.search).get('show') && location.search.includes('category=verse') && document.querySelector('.tabs [aria-current]').textContent === %q", filters[len(filters)-1]))
 	t.Logf("AC5: %s", strings.Join(shots, " "))
 }
 
@@ -529,7 +546,7 @@ func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
 			c.Open(base + path)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
-		for _, path := range []string{home, opens(home+"running", "s-"+s.story), home + "start/idea", listed + "?tag=mood:wet",
+		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
 			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Now"}

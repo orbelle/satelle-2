@@ -25,10 +25,8 @@ const (
 
 	finds = "finds"
 
-	viewAll     = ""
-	viewStories = "stories"
-	viewTasks   = "tasks"
-	viewQueues  = "queues"
+	kindStory = "story"
+	kindTask  = "task"
 )
 
 type facet struct {
@@ -43,6 +41,7 @@ var (
 	ofAssignee = facet{"Assignee", assignees, func(c *chip) { c.Class = "kv-assignee" }}
 	ofTag      = facet{"Tag", func(it *engine.Item, _ []cloud.Host) []string { return it.Tags }, split}
 	ofMachine  = facet{"Machine", workers, func(*chip) {}}
+	ofKind     = facet{"Kind", func(it *engine.Item, _ []cloud.Host) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
 	facets = []facet{
 		ofStep,
@@ -102,7 +101,7 @@ func (k *kept) search(f facet, value string) string {
 
 func (p page) label(f facet, value string) chip {
 	c := f.chip(value)
-	if l, ok := p.Content.(*list); ok && l.Show != viewQueues {
+	if _, ok := p.Content.(*list); ok {
 		c.Form = finds
 	} else {
 		c.Href = p.search(f, value)
@@ -151,9 +150,7 @@ type picked struct {
 }
 
 type found struct {
-	Label string
-	Href  string
-	Count int
+	tab
 	holds []placed
 }
 
@@ -174,9 +171,29 @@ type list struct {
 	part
 	query url.Values
 	names []string
+	at    string
 }
 
+func (l *list) here() string { return l.at }
+
 func (l *list) about() []string { return l.names }
+
+func (l *list) tab(label, show string) tab {
+	return tab{Label: label, Active: show == l.Show, Href: l.changed(func(q url.Values) {
+		if q.Del("show"); show != "" {
+			q.Set("show", show)
+		}
+	})}
+}
+
+func emptied(show string) string {
+	kind, name, _ := strings.Cut(show, "/")
+	name, err := url.PathUnescape(name)
+	if err != nil || name == "" || len(show) > longest || !slices.Contains(byName, kind) || cloud.ViewAt(kind, name) != show {
+		return ""
+	}
+	return name
+}
 
 func within(s string, size int) string {
 	if len(s) > size {
@@ -192,14 +209,11 @@ func shorten(s string, size int) (string, bool) {
 	return s, false
 }
 
-func (l *list) read(q url.Values) {
+func (l *list) read(q url.Values, views []folder) {
 	l.query = url.Values{}
-	if show := q.Get("show"); slices.Contains([]string{viewStories, viewTasks, viewQueues}, show) {
+	if show := q.Get("show"); emptied(show) != "" || slices.ContainsFunc(views, func(f folder) bool { return f.show == show }) {
 		l.Show = show
 		l.query.Set("show", show)
-	}
-	if l.Show == viewQueues {
-		return
 	}
 	if l.Words = strings.TrimSpace(within(q.Get("q"), longest)); l.Words != "" {
 		l.query.Set("q", l.Words)
@@ -216,6 +230,10 @@ func (l *list) read(q url.Values) {
 			l.query.Add(name, value)
 			l.Picked = append(l.Picked, picked{chip: f.chip(value)})
 		}
+	}
+	if kind := q.Get(ofKind.name()); kind == kindStory || kind == kindTask {
+		l.query.Set(ofKind.name(), kind)
+		l.Picked = append(l.Picked, picked{chip: ofKind.chip(kind)})
 	}
 	for i, p := range l.Picked {
 		l.Picked[i].Href = l.changed(func(q url.Values) {
@@ -239,22 +257,30 @@ func (l *list) changed(change func(url.Values)) string {
 	return "?" + q.Encode()
 }
 
-func (l *list) fits(k *kept, it *engine.Item) bool {
+func (l *list) fits(k *kept, e placed) bool {
 	if l.Words == "" && len(l.Picked) == 0 {
 		return true
 	}
-	all := chips(it, k.hosts)
+	var all []chip
+	text := e.queue
+	if it := e.it; it != nil {
+		all, text = chips(it, k.hosts), it.ID+"\n"+it.Title+"\n"+it.Text
+		for _, c := range all {
+			text += "\n" + c.Key + ":" + c.Text
+		}
+		if k.request(it) {
+			text += "\nsource:" + from(it)
+		}
+		all = append(all, ofKind.chip(kindOf(it)))
+	} else {
+		for _, said := range e.lines {
+			text += "\n" + said.What + "\n" + said.Why
+		}
+	}
 	for _, p := range l.Picked {
 		if !slices.Contains(all, p.chip) {
 			return false
 		}
-	}
-	text := it.ID + "\n" + it.Title + "\n" + it.Text
-	for _, c := range all {
-		text += "\n" + c.Key + ":" + c.Text
-	}
-	if k.request(it) {
-		text += "\nsource:" + from(it)
 	}
 	text = strings.ToLower(text)
 	return !slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
@@ -263,61 +289,77 @@ func (l *list) fits(k *kept, it *engine.Item) bool {
 func stories(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
 	l := &list{names: k.opens(r)}
-	l.read(q)
-	queues := k.queues()
-	tabs := map[string]*tab{
-		viewAll:     {Label: "All", Href: "?"},
-		viewStories: {Label: "Stories", Href: "?show=" + viewStories},
-		viewTasks:   {Label: "Tasks", Href: "?show=" + viewTasks},
-		viewQueues:  {Label: "Queues", Href: "?show=" + viewQueues, Count: len(queues)},
-	}
-	for _, it := range k.state.Items {
-		if it.Run.Nothing() {
-			continue
-		}
-		kind := kindOf(it)
-		if !it.Ended {
-			tabs[viewAll].Count++
-			tabs[kind].Count++
-		}
-		if l.Show == viewAll || l.Show == kind {
-			l.All++
-		}
-	}
-	tabs[l.Show].Active = true
-	for _, view := range []string{viewAll, viewStories, viewTasks, viewQueues} {
-		l.Tabs = append(l.Tabs, *tabs[view])
-	}
-	at := maps.Clone(l.query)
-	if l.Show == viewQueues {
-		l.Queues = queues
-		return "Stories", l, true
-	}
-	var all []hit
+	l.read(q, k.views)
+	every := l.tab("All", "")
+	l.Tabs = []tab{every}
+	failed := map[string]bool{}
 	var groups []found
-	add := func(g found, entries []placed) {
-		for _, e := range entries {
-			if e.it != nil && (l.Show == viewAll || l.Show == kindOf(e.it)) && l.fits(k, e.it) {
-				all = append(all, hit{e, len(groups)})
-				g.Count++
+	var all []hit
+	for _, f := range k.views {
+		g := found{tab: l.tab(f.Label, f.show)}
+		if g.Active {
+			l.at = k.to(f.at)
+		}
+		for _, e := range f.entries {
+			if e.it != nil && e.it.Ended {
+				if l.query.Has(ofKind.name()) {
+					continue
+				}
+				failed[e.it.ID] = true
 			}
+			listed := every.Active || g.Active
+			if listed {
+				l.All++
+			}
+			if !l.fits(k, e) {
+				continue
+			}
+			g.Count++
+			if listed {
+				all = append(all, hit{e, len(groups)})
+			}
+		}
+		every.Count += g.Count
+		if len(f.entries) != 0 || g.Active {
+			l.Tabs = append(l.Tabs, g.tab)
 		}
 		groups = append(groups, g)
 	}
-	for _, f := range k.views {
-		add(found{Label: f.Label, Href: k.to(f.at)}, slices.DeleteFunc(slices.Clone(f.entries), func(e placed) bool { return e.it != nil && e.it.Ended }))
+	if !slices.ContainsFunc(l.Tabs, func(t tab) bool { return t.Active }) {
+		l.Tabs = append(l.Tabs, l.tab(emptied(l.Show), l.Show))
 	}
-	open := len(all)
-	var ended []placed
+	ended := found{tab: tab{Label: "Ended"}}
 	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; it.Ended && !it.Run.Nothing() {
-			ended = append(ended, placed{it: it, view: "Ended"})
+		it := k.state.Items[id]
+		if !it.Ended || it.Run.Nothing() || failed[id] {
+			continue
+		}
+		if every.Active {
+			l.All++
+		}
+		e := placed{it: it, view: ended.Label}
+		if !l.fits(k, e) {
+			continue
+		}
+		ended.Count++
+		if every.Active && l.Ended {
+			all = append(all, hit{e, len(groups)})
 		}
 	}
-	add(found{Label: "Ended"}, ended)
-	if l.Hidden = len(all) - open; !l.Ended {
-		all = all[:open]
+	groups = append(groups, ended)
+	if every.Active {
+		l.Hidden = ended.Count
 	}
+	if l.Ended {
+		every.Count += ended.Count
+	}
+	l.Tabs[0] = every
+	for _, held := range k.queues() {
+		if cloud.ViewAt(engine.InQueue, held.Queue) == l.Show {
+			l.Queues = []line{held}
+		}
+	}
+	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))
 	if i := slices.IndexFunc(all, func(h hit) bool { return h.key() == cmp.Or(q.Get("open"), q.Get("shut")) }); i >= 0 {
 		at.Set("page", fmt.Sprint(i/rows+1))
@@ -341,9 +383,9 @@ type hit struct {
 
 func kindOf(it *engine.Item) string {
 	if it.IsTask() {
-		return viewTasks
+		return kindTask
 	}
-	return viewStories
+	return kindStory
 }
 
 func (l *list) items() (all []*engine.Item) {
@@ -363,6 +405,10 @@ func (p page) Found(g found) table {
 	}
 	t.lists(entryHeads)
 	for _, e := range g.holds {
+		if e.it == nil {
+			t.Rows = append(t.Rows, p.entries(table{Form: finds, query: l.query}, "", []placed{e}).Rows...)
+			continue
+		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
 		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", Text: e.it.ID}, {Class: "stage", Text: e.it.Step}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
 	}

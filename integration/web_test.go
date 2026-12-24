@@ -32,7 +32,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		var page *browsertest.Page
 		var action []string
 		w.await("the page offers "+button, func() bool {
-			page = w.browser.Open(w.server + "/f/trial/" + view)
+			page = w.browser.Follow(w.browser.Open(w.server + "/f/trial/" + view))
 			action = form.FindStringSubmatch(page.Body)
 			return action != nil
 		})
@@ -41,6 +41,9 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	presses("needs?open="+id, "Hold", url.Values{"reason": {"the stamps are gone"}})
 	if page := w.open("/f/trial/stories/" + id); !strings.Contains(page, "on hold until it is taken off: the stamps are gone") {
 		t.Errorf("the page does not say what ends the hold:\n%s", page)
+	}
+	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</button>") {
+		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
 	presses("hold?open="+id, "Take off hold", nil)
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})

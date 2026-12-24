@@ -9,12 +9,25 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
 const listed = "/f/fac_1/stories"
+
+func filter(show string) string { return listed + "?" + url.Values{"show": {show}}.Encode() }
+
+func filtersOf(body string) []link { return linksOf(between(body, `<nav class="tabs"`, "</nav>")) }
+
+func filterOf(body string) string {
+	m := regexp.MustCompile(`(?s)<a href="[^"]*" aria-current="page">(.*?)</a>`).FindStringSubmatch(between(body, `<nav class="tabs"`, "</nav>"))
+	if m == nil {
+		return ""
+	}
+	return words(m[1])
+}
 
 func (w *world) rowOf(body, id string) string {
 	w.t.Helper()
@@ -274,7 +287,7 @@ func TestFiltersCombineAndAreTakenAwayAC3(t *testing.T) {
 	w := filled(t)
 	const all = "?q=status%3Aink+rain&step=inking&category=verse&tag=long&tag=mood%3Awet"
 	body := w.page(listed + all)
-	if got := ids(body); !slices.Equal(got, []string{"sto_1"}) || !strings.Contains(words(body), "1 / 5") {
+	if got := ids(body); !slices.Equal(got, []string{"sto_1"}) || !strings.Contains(words(body), "1 / 6") {
 		t.Fatalf("AC3: together the filters find %v", got)
 	}
 	asked, err := url.ParseQuery(all[1:])
@@ -324,10 +337,10 @@ func TestTheCountIsShownOfAllAC1(t *testing.T) {
 			}
 		}
 	}
-	check(map[string]string{"": "5 / 6", "?show=stories": "4 / 5", "?ended=1": "6 / 6", "?q=rain": "1 / 6", "?q=nothing": "0 / 6", "?show=tasks": "1 / 1"})
+	check(map[string]string{"": "5 / 6", "?kind=story": "4 / 6", "?ended=1": "6 / 6", "?q=rain": "1 / 6", "?q=nothing": "0 / 6", "?kind=task": "1 / 6"})
 	w.work("tsk_1")
 	w.start("tsk_1")
-	check(map[string]string{"?show=tasks": "0 / 1", "?show=tasks&ended=1": "1 / 1"})
+	check(map[string]string{"?kind=task": "0 / 6", "?kind=task&ended=1": "1 / 6"})
 	w = newWorld(t)
 	for i := range 101 {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{})
@@ -391,7 +404,7 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 		a.Item = fmt.Sprintf("tsk_%03d", i)
 		w.must(w.book.Do(a, patron, ""))
 	}
-	const query = "?show=tasks&step=rolling"
+	const query = "?kind=task&step=rolling"
 	body := w.page(listed + query + "&open=tsk_100")
 	if got := ids(body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
 		t.Fatalf("AC3: the page of the opened row holds %v", got)
@@ -400,7 +413,7 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 	if !ok || !strings.Contains(words(detail), "Carries Verse sto_100") {
 		t.Errorf("AC3: the opened row shows %s", words(detail))
 	}
-	for _, want := range []string{`type="hidden" name="show" value="tasks"`, `type="hidden" name="step" value="rolling"`} {
+	for _, want := range []string{`type="hidden" name="kind" value="task"`, `type="hidden" name="step" value="rolling"`} {
 		if !strings.Contains(body, want) {
 			t.Errorf("AC3: the opened row loses %s", want)
 		}
@@ -437,19 +450,117 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 	}
 }
 
-func TestStoriesTasksAndQueuesAreToldApartAC4(t *testing.T) {
-	w := filled(t)
-	w.shows(listed, "All 5", "Stories 5", "Tasks 0", "Queues 1")
-	w.shows(listed+"?show=queues&open=queue-monday", "monday carries 1 queue monday holds 1", "Ballad")
+func grouped(body string) []string {
+	_, groups, _ := strings.Cut(body, `<section class="group">`)
+	return entriesOf(groups)
+}
+
+func (w *world) showing(filter string) string {
+	w.t.Helper()
+	return w.page(listed + strings.TrimPrefix(filter, listed))
+}
+
+func TestTheFiltersAreAllAndTheViewsInWhichSomethingStands(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.equal("the filters", textsOf(filtersOf(w.page(listed))), "All 9", "Actions 2", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1", "monday 1", "Waiting 1")
+	w.equal("the filters of an empty factory", textsOf(filtersOf(newWorld(t).page(listed))), "All 0")
+}
+
+func TestAFilterShowsItsViewAloneTogetherWithWhatElseIsChosen(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.create("sto_over", engine.Created{Title: "Title of sto_over", Category: "verse", Tags: []string{"long"}})
+	w.must(w.book.Move("sto_over", "binned", "", "no", patron))
+	for id, tags := range map[string][]string{"sto_start": {"long"}, "sto_hold": nil} {
+		w.must(w.book.Describe(id, "verse", tags, patron))
+	}
+	w.must(w.book.Describe("sto_runs", "prose", []string{"long"}, patron))
+	views := []struct {
+		name string
+		id   []string
+	}{{"Actions", []string{"sto_asks", "queue-monday"}}, {"Running", []string{"sto_runs"}}, {"Stopped", []string{"sto_stopped"}}, {"porch", []string{"sto_before"}}, {"On hold", []string{"sto_hold"}},
+		{"idea", []string{"sto_start"}}, {"monday", []string{"sto_queue"}}, {"Waiting", []string{"sto_waits"}}}
+	titled := []string{"sto_asks", "sto_runs", "sto_stopped", "sto_hold", "sto_start", "sto_queue", "sto_waits"}
+	for query, fits := range map[string][]string{
+		"":                       append(slices.Clone(titled), "sto_before", "queue-monday"),
+		"ended=1":                append(slices.Clone(titled), "sto_before", "queue-monday", "sto_over"),
+		"category=verse":         {"sto_hold", "sto_start"},
+		"category=verse&ended=1": {"sto_hold", "sto_start", "sto_over"},
+		"tag=long":               {"sto_runs", "sto_start"},
+		"q=title":                titled,
+		"category=verse&ended=1&q=title&tag=long": {"sto_start", "sto_over"},
+	} {
+		body := w.page(listed + "?" + query)
+		all := grouped(body)
+		w.equal(query+" shows under All each item once", slices.Sorted(slices.Values(all)), slices.Sorted(slices.Values(fits))...)
+		filters := filtersOf(body)
+		want := []string{fmt.Sprintf("All %d", len(fits))}
+		for i, view := range views {
+			held := slices.DeleteFunc(slices.Clone(view.id), func(id string) bool { return !slices.Contains(fits, id) })
+			want = append(want, fmt.Sprintf("%s %d", view.name, len(held)))
+			if i+1 >= len(filters) {
+				continue
+			}
+			chosen, err := url.Parse(filters[i+1].href)
+			w.must(err)
+			page := w.showing(filters[i+1].href)
+			w.equal(query+" with "+view.name, grouped(page), held...)
+			w.equal(query+" with "+view.name+" has the numbers", textsOf(filtersOf(page)), textsOf(filters)...)
+			if got := filterOf(page); got != want[i+1] {
+				t.Errorf("%q marks %q, and not %q", filters[i+1].href, got, want[i+1])
+			}
+			if asked := chosen.Query(); asked.Get("show") == "" {
+				t.Errorf("the filter %s is not in its address", view.name)
+			} else if asked.Del("show"); asked.Encode() != query {
+				t.Errorf("with %s the address holds %q, and not %q", view.name, asked.Encode(), query)
+			}
+		}
+		w.equal(query+" has the filters", textsOf(filters), want...)
+	}
+
+	w = filled(t)
 	w.must(w.book.Do(w.offer(), patron, ""))
-	w.shows(listed, "All 6", "Stories 5", "Tasks 1", "Queues 1")
-	if got := ids(w.page(listed + "?show=stories")); slices.Contains(got, "tsk_1") || len(got) != 5 {
-		t.Errorf("AC4: the stories are %v", got)
+	w.equal("the stories", ids(w.page(listed+"?kind=story")), "sto_1", "sto_3", "sto_2", "sto_5", "sto_4")
+	body := w.page(listed + "?kind=task")
+	w.equal("the tasks", ids(body), "tsk_1")
+	if left := hrefOf(t, body, "kind:task"); left != "?" {
+		t.Errorf("without the kind the address is %s", left)
 	}
-	if got := ids(w.page(listed + "?show=tasks")); !slices.Equal(got, []string{"tsk_1"}) {
-		t.Errorf("AC4: the tasks are %v", got)
+}
+
+func TestAQueueAndAFailedRunStandUnderTheFilterOfTheirView(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	w.apply(func(set *engine.Set) {
+		monday := set.Queues["monday"]
+		monday.Start = "orchestrator"
+		set.Queues["monday"] = monday
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
+	})
+	run := w.starts("dust", "host 7", "host 4", "host 7")[0]
+	w.ends(run, engine.Failed, "", "the broom broke")
+	stopped := w.page(filter("stopped"))
+	w.equal("Stopped holds", grouped(stopped), run, "queue-monday")
+	if got := filterOf(stopped); got != "Stopped 2" {
+		t.Errorf("the filter says %q", got)
 	}
-	w.shows(listed+"?show=queues", "queue monday holds nothing")
+	for _, query := range []string{"", "?ended=1"} {
+		body := w.page(listed + query)
+		all := grouped(body)
+		for _, key := range []string{run, "queue-monday"} {
+			if n := strings.Count(" "+strings.Join(all, "  ")+" ", " "+key+" "); n != 1 {
+				t.Errorf("%q shows %s %d times: %q", query, key, n, all)
+			}
+		}
+		if heads := headsOf(body); !slices.Contains(heads, "Stopped 2") || !strings.HasPrefix(filterOf(body), fmt.Sprintf("All %d", len(all))) {
+			t.Errorf("%q has the groups %q under %q", query, heads, filterOf(body))
+		}
+	}
+	w.equal("the words of the queue find", grouped(w.page(filter("stopped")+"&q=monday+orchestrator")), "queue-monday")
+	w.equal("a category leaves", grouped(w.page(filter("stopped")+"&category=verse")))
+	w.equal("the tasks that ended hold", grouped(w.page(listed+"?kind=task&ended=1")), run)
 }
 
 func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {

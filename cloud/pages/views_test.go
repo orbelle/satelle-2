@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
 	"html"
@@ -165,11 +166,17 @@ func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
 			if l.text == "Now" || strings.HasPrefix(l.text, "Machines") {
 				continue
 			}
+			to, err := url.Parse(l.href)
+			w.must(err)
+			at := cmp.Or(to.Query().Get("show"), strings.TrimPrefix(l.href, home))
 			for _, id := range w.walked(l.href) {
+				if at == "queues/monday" && id == "queue-monday" {
+					continue
+				}
 				if was := got[id]; was != "" {
 					t.Errorf("AC2: %s %s is in %s and in %s", when, id, was, l.href)
 				}
-				got[id] = strings.TrimPrefix(l.href, home)
+				got[id] = at
 			}
 		}
 		if fmt.Sprint(got) != fmt.Sprint(want) {
@@ -249,9 +256,10 @@ func TestAC4TheFirstViewOfThePlaceShowsTheLimit(t *testing.T) {
 	}
 }
 
-func TestAC5EachViewHasAnAddress(t *testing.T) {
-	t.Parallel()
-	const odd = `a/b "c" d`
+const odd = `a/b "c" d`
+
+func oddly(t *testing.T) *world {
+	t.Helper()
 	w := laid(t, func(set *engine.Set) {
 		essay := set.Workflows["essay"]
 		essay.Steps[odd] = essay.Steps["idea"]
@@ -280,10 +288,61 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.work("sto_1")
 	w.must(w.book.Move("sto_1", odd, "", "agreed", patron))
+	return w
+}
+
+func TestTheOlderAddressOfAViewLeadsToItsFilter(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	for _, c := range []struct {
+		w                *world
+		at, open, filter string
+	}{
+		{w, "running", "sto_runs", "Running 1"}, {w, "stopped", "sto_stopped", "Stopped 1"}, {w, "hold", "sto_hold", "On hold 1"}, {w, "waiting", "sto_waits", "Waiting 1"},
+		{w, "before/porch", "sto_before", "porch 1"}, {w, "start/idea", "sto_start", "idea 1"}, {w, "queues/monday", "sto_queue", "monday 1"},
+		{oddly(t), cloud.ViewAt(engine.InStart, odd), "sto_1", odd + " 1"},
+	} {
+		was := c.w.get(home + c.at + "?page=3&carried=2&open=" + c.open)
+		to, err := url.Parse(was.Header().Get("Location"))
+		w.must(err)
+		if want := (url.Values{"show": {c.at}, "carried": {"2"}, "open": {c.open}}); was.Code != http.StatusFound || to.Path != listed || to.Query().Encode() != want.Encode() {
+			t.Errorf("%s answers %d and leads to %s", c.at, was.Code, to)
+			continue
+		}
+		body := c.w.page(to.String())
+		if got := filterOf(body); got != c.filter {
+			t.Errorf("%s leads to the filter %q, and not %q", c.at, got, c.filter)
+		}
+		if !strings.Contains(rowsOf(body)["s-"+c.open], `aria-expanded="true"`) {
+			t.Errorf("%s does not hold %s open", c.at, c.open)
+		}
+	}
+	w.same("the queue opens with its form", w.offers(home+"queues/monday", "ann"), "Start monday")
+	for _, stays := range []string{"", "needs", "machines", "agents"} {
+		if code := w.get(home + stays).Code; code != http.StatusOK {
+			t.Errorf("%q answers %d", stays, code)
+		}
+	}
+	if code := pressed(t).get(epics).Code; code != http.StatusOK {
+		t.Errorf("the epics answer %d", code)
+	}
+	if body := w.page(home + "start/nothing"); filterOf(body) != "nothing 0" || !strings.Contains(words(body), "Nothing fits.") {
+		t.Errorf("a step that is gone leads to the filter %q: %s", filterOf(body), words(body))
+	}
+}
+
+func TestAC5EachViewHasAnAddress(t *testing.T) {
+	t.Parallel()
+	w := oddly(t)
 	for _, w := range []*world{w, layout(t)} {
 		for _, l := range viewsOf(w.page(home)) {
 			body := w.page(l.href)
-			if title := words(between(body, "<h1>", "</h1>")); title != l.text {
+			title, want := words(between(body, "<h1>", "</h1>")), l.text
+			if title == "Stories" {
+				title = filterOf(body)
+				want, _, _ = strings.Cut(want, " / ")
+			}
+			if title != want {
 				t.Errorf("AC5: %s opens %q, and not %q", l.href, title, l.text)
 			}
 			if at := regexp.MustCompile(`<a href="([^"]*)" aria-current="page">`).FindAllStringSubmatch(between(body, `<nav class="views"`, "</nav>"), -1); len(at) != 1 || html.UnescapeString(at[0][1]) != l.href {
@@ -295,11 +354,11 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 	for _, empty := range []string{"needs", "running", "stopped", "hold", "waiting", "before/porch", "queues/monday", "machines", "agents"} {
 		w.shows(home+empty, "Now")
 	}
-	w.shows(home+"waiting", "Waiting 0 Nothing is here.")
+	w.shows(home+"waiting", "Waiting 0", "Nothing fits.")
 	for _, at := range []string{cloud.ViewAt(engine.InStart, odd), cloud.ViewAt(engine.InBefore, "porch"), cloud.ViewAt(engine.InHold, ""), cloud.ViewAt(engine.InActions, ""), cloud.ViewAt(engine.InQueue, "monday"), cloud.StoryAt("sto_1")} {
 		w.shows(cloud.PageOf("fac_1")+at, "Now")
 	}
-	for _, unknown := range []string{"start/nothing", "before/nothing", "before/shelf", "queues/nothing", "nothing", "start"} {
+	for _, unknown := range []string{"nothing", "start"} {
 		if code := w.get(home + unknown).Code; code != http.StatusNotFound {
 			t.Errorf("AC5: %s answers %d", unknown, code)
 		}
@@ -342,16 +401,16 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 		"assignee=scribe":         {"Running 1"},
 		"repository=loft":         {"idea 1"},
 		"tag=mood%3Awet&tag=long": {"Actions 1"},
-		"show=stories":            {"Actions 2", "Running 1", "idea 1", "monday 1"},
-		"show=tasks":              {"rolling 1"},
+		"kind=story":              {"Actions 2", "Running 1", "idea 1", "monday 1"},
+		"kind=task":               {"rolling 1"},
 		"q=nothing":               nil,
 	} {
 		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
 	}
 	w.shows(listed+"?q=nothing", "Nothing fits.")
-	w.shows(listed+"?show=queues", "queue monday holds nothing")
+	w.shows(listed+"?show=queues%2Fmonday", "queue monday holds nothing")
 	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse&open=sto_4")), "sto_1", "sto_3", "sto_5", "sto_4")
-	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="/f/fac_1/queues/monday">monday `) {
+	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
 		t.Errorf("AC7: an entry is not opened, or its group does not lead to the view:\n%s", body)
 	}
 	if body := w.page(listed + "?q=verse&shut=sto_4"); strings.Contains(body, `class="detail"`) {
@@ -372,7 +431,7 @@ func (w *world) everyPage() []string {
 	id := "act_" + strings.Repeat("a", 32)
 	w.source.acts = append(w.source.acts, cloud.Act{ID: id, By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Never raised"}, Made: time.Now()})
 	w.refuse(w.source.acts[len(w.source.acts)-1], "there is no room")
-	paths := []string{listed, listed + "?show=queues", listed + "?show=tasks", listed + "/sto_asks", listed + "/sto_before", home + "acts/" + id}
+	paths := []string{listed, listed + "?show=queues%2Fmonday", listed + "?kind=task", listed + "/sto_asks", listed + "/sto_before", home + "acts/" + id}
 	for _, l := range viewsOf(w.page(home)) {
 		paths = append(paths, l.href)
 	}
@@ -446,7 +505,7 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 			t.Errorf("AC9: at %s the form and the act do not stand with %s:\n%s", path, id, next)
 		}
 	}
-	if row := w.line(home+"needs", "queue-monday"); !strings.Contains(row, `href="/f/fac_1/queues/monday"`) {
+	if row := w.line(home+"needs", "queue-monday"); !strings.Contains(row, `href="/f/fac_1/stories?open=queue-monday&amp;show=queues%2Fmonday"`) {
 		t.Errorf("AC9: the entry of the queue does not lead to its view: %s", row)
 	}
 }
@@ -541,30 +600,34 @@ func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
 		}
 	}
 	b, start := w.browse(home)
-	seen, visited := map[string]bool{}, map[string]bool{}
-	for todo := []string{start.URL.String()}; len(todo) != 0; todo = todo[1:] {
-		if visited[todo[0]] {
-			continue
-		}
-		visited[todo[0]] = true
-		page := b.Open(todo[0])
-		for _, id := range entriesOf(page.Body) {
-			seen[id] = true
-		}
-		next := viewsOf(page.Body)
-		for _, l := range linksOf(page.Body) {
-			if l.text == "Older" {
-				next = append(next, l)
+	list, err := start.URL.Parse(filter("start/idea"))
+	w.must(err)
+	for from, links := range map[string]func(string) []link{start.URL.String(): viewsOf, list.String(): func(body string) []link { return filtersOf(body)[1:] }} {
+		seen, visited := map[string]bool{}, map[string]bool{}
+		for todo := []string{from}; len(todo) != 0; todo = todo[1:] {
+			if visited[todo[0]] {
+				continue
+			}
+			visited[todo[0]] = true
+			page := b.Open(todo[0])
+			for _, id := range entriesOf(page.Body) {
+				seen[id] = true
+			}
+			next := links(page.Body)
+			for _, l := range linksOf(page.Body) {
+				if l.text == "Older" {
+					next = append(next, l)
+				}
+			}
+			for _, l := range next {
+				to, err := page.URL.Parse(l.href)
+				w.must(err)
+				todo = append(todo, to.String())
 			}
 		}
-		for _, l := range next {
-			to, err := page.URL.Parse(l.href)
-			w.must(err)
-			todo = append(todo, to.String())
+		if len(seen) != all {
+			t.Errorf("AC14: from %s %d pages lead to %d entries, and not %d", from, len(visited), len(seen), all)
 		}
-	}
-	if len(seen) != all {
-		t.Errorf("AC14: %d pages lead to %d entries, and not %d", len(visited), len(seen), all)
 	}
 }
 
@@ -652,7 +715,7 @@ func TestAC18WhatHoldsBackMostIsFirst(t *testing.T) {
 		waits(3, want[3])
 		waits(1, want[2])
 		want = []string{want[3], want[1], want[2], want[0], want[4]}
-		got := slices.DeleteFunc(w.walked(home+path), func(id string) bool { return !strings.HasPrefix(id, name) })
+		got := slices.DeleteFunc(w.walked(filter(path)), func(id string) bool { return !strings.HasPrefix(id, name) })
 		w.equal("AC18: "+path, got, want...)
 	}
 }
@@ -786,7 +849,7 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 	w.shows("/f/fac_1/stories/"+idle, "Schedule dust on nuc: found nothing to do: no dust")
 	w.same("ann, whom the factory names", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Reason Hold schedule dust")
 	w.same("eve, whom it does not name", w.offers(home, "eve"))
-	for _, path := range []string{listed + "/" + goes, opens(listed+"?show=tasks", goes)} {
+	for _, path := range []string{listed + "/" + goes, opens(listed+"?kind=task", goes)} {
 		w.shows(path, goes)
 		w.same("a run that goes, which is a task, at "+path, w.offers(path, "ann"))
 	}

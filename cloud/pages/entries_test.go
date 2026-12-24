@@ -103,8 +103,8 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
 			home:              {entry, "mark stage updated|says"},
-			home + "running":  {entry, "mark stage updated|says"},
-			home + "stopped":  {entry, "mark stage updated|says"},
+			filter("running"): {entry, "mark stage updated|says"},
+			filter("stopped"): {entry, "mark stage updated|says"},
 			listed:            {entry, "mark stage updated|says"},
 			home + "machines": {"says version role places updated", "says updated|version role places"},
 			home + "agents":   {"says state on  ", "says state|on  "},
@@ -158,7 +158,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		}
 	}
 	w.source.hosts = calm
-	w.chosen(c, base, home+"running?open=sto_41c29c84", "light", 400)
+	w.chosen(c, base, filter("running")+"&open=sto_41c29c84", "light", 400)
 	for _, want := range []string{"sto_41c29c84", "scribe", "a category which goes on"} {
 		var there bool
 		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.boxes li')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
@@ -180,7 +180,7 @@ func TestTheDotHasTheColourOfItsView(t *testing.T) {
 		"sto_waits": "parked", "sto_ends": "parked"}
 	for _, scheme := range []string{"light", "dark"} {
 		seen := map[string]int{}
-		for _, path := range []string{home, home + "running", home + "stopped", home + "hold", home + "before/porch", home + "start/idea", home + "queues/monday", home + "waiting", listed + "?ended=1"} {
+		for _, path := range []string{home, filter("running"), filter("stopped"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting"), listed + "?ended=1"} {
 			w.chosen(c, base, path, scheme, 1440)
 			var got map[string]string
 			c.Run(`(() => { const probe = document.createElement('i'), all = {}; document.body.append(probe);
@@ -302,7 +302,7 @@ func TestALongReasonIsCutAtThreeLinesAndLeadsToTheStory(t *testing.T) {
 	base := originOf(c)
 	for _, width := range []int{400, 1440} {
 		for id, more := range map[string]string{"sto_long": listed + "/sto_long", "sto_short": ""} {
-			w.chosen(c, base, home+"stopped?open="+id, "light", width)
+			w.chosen(c, base, filter("stopped")+"&open="+id, "light", width)
 			var got struct {
 				Lines float64
 				More  string
@@ -489,10 +489,10 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, s := range []struct{ from, click, chosen, finds string }{
-		{home + "running", "#s-sto_ode .who a[href*=assignee]", "assignee=scribe", "sto_ode sto_tale"},
-		{home + "running", "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
-		{home + "running", "#s-sto_ode .category a", "category=verse", "sto_elegy sto_ode sto_plain"},
-		{home + "running?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
+		{home, "#s-sto_ode .who a[href*=assignee]", "assignee=scribe", "sto_ode sto_tale"},
+		{home, "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
+		{home, "#s-sto_ode .category a", "category=verse", "sto_elegy sto_ode sto_plain"},
+		{home + "?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
 		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
 		{home + "agents?open=agent-scribe", ".opened .open-story", "assignee=scribe", "sto_ode sto_tale"},
 		{home + "machines?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
@@ -511,7 +511,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 			t.Errorf("%s of %s opens the search with %q and finds %q, and not %q and %q", s.click, s.from, got.Chosen, got.Finds, s.chosen, s.finds)
 		}
 	}
-	w.chosen(c, base, home+"running", "light", 1440)
+	w.chosen(c, base, home, "light", 1440)
 	var gate string
 	c.Run("(who => who.textContent.trim() + ' ' + [...who.querySelectorAll('a')].map(a => a.textContent).join(' '))(document.querySelector('#s-sto_elegy .who'))", &gate)
 	if gate != "worthy@nuc nuc" {

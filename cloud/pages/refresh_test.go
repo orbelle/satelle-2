@@ -166,7 +166,7 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_3", To: "inking", For: 1, Made: time.Now()}
 	w.source.acts = []cloud.Act{act}
 	d := w.desk(home)
-	for _, path := range []string{"/f/", home, home + "needs", home + "start/idea", home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
+	for _, path := range []string{"/f/", home, home + "needs", filter("start/idea"), home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
 		for _, width := range []int{1600, 390} {
 			d.Look(width, 1000, "light", "no-preference")
 			d.open(path)
@@ -250,7 +250,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%[1]s,%[1]s'", seen.Format("2006-01-02T15:04:05Z")))
 	d.is("AC3: nothing was replaced or said", "touched.size === 0 && said.length === 0")
 
-	d.open(home + "start/idea")
+	d.open(filter("start/idea"))
 	d.Run(watched, nil)
 	d.change(func() {
 		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
@@ -268,6 +268,40 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("AC3: once the page is new it asks for %q", got)
 	}
+}
+
+func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	d := w.desk(listed)
+	const marked = "document.querySelector('.tabs [aria-current]').textContent"
+	stands := func(show, filter string) string {
+		return fmt.Sprintf("(new URLSearchParams(location.search).get('show') || '') === %q && window.tick && document.querySelector('.tabs [aria-current]') && %s === %q", show, marked, filter)
+	}
+	d.Click(".tabs a[href*='start%2Fidea']")
+	d.Wait(stands("start/idea", "idea 1"))
+	d.requests()
+	for _, c := range []struct {
+		what, filter string
+		do           func()
+	}{
+		{"another story comes", "idea 2", func() { w.create("sto_9", engine.Created{Title: "Elegy"}) }},
+		{"the last story leaves", "idea 0", func() {
+			w.must(w.book.Move("sto_5", "binned", "", "no", patron))
+			w.must(w.book.Move("sto_9", "binned", "", "no", patron))
+		}},
+	} {
+		d.change(c.do)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: the page asks for %q", c.what, got)
+		}
+		d.is(c.what, stands("start/idea", c.filter))
+	}
+	d.is("nothing is left to show", "!document.querySelector('tr.row') && document.querySelector('.list .empty').textContent === 'Nothing fits.'")
+	d.Click(".tabs a[href*='show=running']")
+	d.Wait(stands("running", "Running 1"))
+	d.Run("history.back()", nil)
+	d.Wait(stands("start/idea", "idea 0"))
 }
 
 func TestThePageAsksSeldomAndWaitsLongerForASilentServerAC4(t *testing.T) {
