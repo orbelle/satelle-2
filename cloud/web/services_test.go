@@ -12,12 +12,14 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -130,7 +132,7 @@ func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) 
 	}
 	first := c.service("monitor", "user")
 	c.posted(first, full)
-	if page := c.ann.Open(c.server + "/f/north/members"); strings.Contains(page.Body, first) || !strings.Contains(page.Body, "a service") {
+	if page := c.ann.Open(c.server + "/f/north/members"); strings.Contains(page.Body, first) || !strings.Contains(page.Body, "<b>kind</b>:service") {
 		t.Errorf("the page that is opened again shows\n%s", page.Body)
 	}
 	conn, err := pgx.Connect(t.Context(), c.Owner)
@@ -169,7 +171,11 @@ func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) 
 			t.Errorf("%s the key is answered %d %+v", when, s.status, s)
 		}
 	}
-	second := c.keyOn(c.asks(c.ann, "north", url.Values{"do": {"rekey"}, "name": {"monitor"}}))
+	if page := c.asks(c.ann, "north", url.Values{"do": {"rekey"}, "name": {"monitor"}}); !strings.Contains(page.Body, "Replace the key of monitor in north?") {
+		t.Errorf("nobody is asked before the key is replaced: %d\n%s", page.Status, page.Body)
+	}
+	c.posted(first, full)
+	second := c.keyOn(c.asks(c.ann, "north", url.Values{"do": {"rekey"}, "name": {"monitor"}, "sure": {"yes"}}))
 	ended("after it was replaced", first)
 	c.posted(second, full)
 	c.gives(url.Values{"do": {"out"}, "name": {"monitor"}})
@@ -178,6 +184,66 @@ func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) 
 	ended("after the service was added again", second)
 	c.posted(third, full)
 	ended("with none at all", "")
+}
+
+func TestMembersSaysWhenAServiceLastPosted(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	last := func(name string) string {
+		t.Helper()
+		body := c.ann.Open(c.server + "/f/north/members").Body
+		_, row, _ := strings.Cut(body, `id="member-`+name+`"`)
+		row, _, _ = strings.Cut(row, "</tr>")
+		cell := regexp.MustCompile(`<td class="updated">(?:posted <time data-ago[^>]*>([^<]*)</time>|([^<]*))</td>`).FindStringSubmatch(row)
+		if cell == nil {
+			t.Fatalf("%s is not listed with its last post:\n%s", name, body)
+		}
+		return cell[1] + cell[2]
+	}
+	ago := func(when, name string, least time.Duration) {
+		t.Helper()
+		says := last(name)
+		if d, err := time.ParseDuration(strings.ReplaceAll(says, " ", "")); err != nil || d < least || d > least+15*time.Minute {
+			t.Errorf("%s %s last posted %q ago, and not %s", when, name, says, least)
+		}
+	}
+	const back = 30 * time.Minute
+	passes := func() {
+		t.Helper()
+		cloudtest.Exec(t, c.Owner, "UPDATE cloud.acts SET made = made - interval '30 minutes'", "UPDATE cloud.visits SET at = at - interval '30 minutes'")
+	}
+	key := c.service("monitor", "user")
+	if got := last("monitor"); got != "not posted yet" {
+		t.Errorf("before its first post it says %q", got)
+	}
+	c.posted(key, full)
+	ago("after a post", "monitor", 0)
+	passes()
+	ago("half an hour later", "monitor", back)
+	if s := c.posts(key, cloud.Post{Title: "Fine", Text: "a", Kind: cloud.KindResolved, Mark: "other"}); s.status != http.StatusNotFound {
+		t.Errorf("a mark that no request has is answered %d %+v", s.status, s)
+	}
+	ago("after a post that was refused", "monitor", back)
+
+	busy := c.service("sensor", "user")
+	fault := func(n int) cloud.Post { return cloud.Post{Title: "Fault", Text: "a", Mark: fmt.Sprint(n)} }
+	for n := range store.StartsAnHour {
+		c.posted(busy, fault(n))
+	}
+	above := func(n int) {
+		t.Helper()
+		if s := c.posts(busy, fault(n)); s.status != http.StatusTooManyRequests {
+			t.Errorf("a post above the limit is answered %d %+v", s.status, s)
+		}
+	}
+	above(store.StartsAnHour)
+	passes()
+	ago("half an hour after its posts", "sensor", back)
+	above(store.StartsAnHour + 1)
+	ago("after a post that is only counted", "sensor", 0)
+
+	cloudtest.Exec(t, c.Owner, "DELETE FROM cloud.visits")
+	ago("with no visit recorded", "monitor", 2*back)
 }
 
 func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {

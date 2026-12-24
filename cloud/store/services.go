@@ -109,6 +109,9 @@ func (s *Server) Post(ctx context.Context, by Service, head uint64, place Place)
 		if err := tx.QueryRow(ctx, "SELECT m.factory FROM cloud.members m WHERE "+alive+" FOR SHARE", hash(by.key)).Scan(&factory); err != nil {
 			return missing(err)
 		}
+		if _, err := tx.Exec(ctx, visited, factory, by.ID); err != nil {
+			return err
+		}
 		rows, err := tx.Query(ctx, "SELECT "+actColumns+", "+placedAt+" FROM cloud.acts a "+landed+`
 			WHERE a.factory = $1 AND a.account = $2 AND (a.event IS NULL OR a.event > $3 AND e.event::json->>'Operation' <> $4)`, factory, by.ID, int64(head), cloud.OpRefused)
 		held, err := collectActs(rows, err, func(a *cloud.Act) any { return &a.About })
