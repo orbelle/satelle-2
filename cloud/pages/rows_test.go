@@ -109,7 +109,7 @@ func busy(t *testing.T) *world {
 }
 
 var everyList = map[string][]string{
-	home:                    {"s-sto_3", "s-sto_6"},
+	home:                    {"s-sto_3", "s-sto_6", "s-sto_4"},
 	filter("hold"):          {"s-sto_7"},
 	filter("start/idea"):    {"s-sto_5"},
 	home + "machines":       {"machine-4"},

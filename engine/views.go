@@ -121,6 +121,50 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 	return views
 }
 
+func Coming(applied Applied, state State, due []Action, now time.Time, idle []string) (ids []string) {
+	d, line := deciding(applied, state, now), map[string]int{}
+	for i, a := range due {
+		if _, there := line[a.Item]; !there && a.Kind != KindWait && a.Kind != KindCheck {
+			line[a.Item] = i
+		}
+	}
+	free := map[string]bool{}
+	for _, id := range idle {
+		free[id] = true
+	}
+	for _, id := range state.Order {
+		if free[id] && d.view(state.Items[id]).comes() {
+			ids = append(ids, id)
+		}
+	}
+	slices.SortStableFunc(ids, func(a, b string) int {
+		first, taken := line[a]
+		second, other := line[b]
+		switch {
+		case taken && other:
+			return first - second
+		case taken:
+			return -1
+		case other:
+			return 1
+		}
+		return state.Items[a].Since.Compare(state.Items[b].Since)
+	})
+	return ids
+}
+
+func (v view) comes() bool {
+	at := v.it.Step
+	if v.step.Park {
+		at = v.it.Prior
+	}
+	if !v.it.IsTask() && (!v.left() || v.held() || at == v.flow.Place()) {
+		return false
+	}
+	_, asks := v.awaits()
+	return !asks || v.step.Park || v.it.Call != nil || len(v.it.Open) != 0
+}
+
 func (c *OpenCall) after() int {
 	if c != nil && c.Mark != "" {
 		return 0

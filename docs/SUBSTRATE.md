@@ -483,7 +483,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.criteria` | With `true`, the agent of this step judges each criterion of the text. See "A verdict for each criterion". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
-| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
+| `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active has those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes

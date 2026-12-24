@@ -27,11 +27,14 @@ const (
 	train  = "[queues.train]\nworkflow = \"cart\"\nstart = \"person\"\nmin = 9\n\n[gates.slow]\ncommand = \"slow\"\n"
 )
 
-func viewsYard(t *testing.T) *yard {
+func viewsYard(t *testing.T, changes ...func(*Set)) *yard {
 	t.Helper()
 	set := lineSet(t, "[steps.check]\ncommand = \"build\"\npass = \"over\"\n", queued, "[gates.room]\ncommand = \"room\"\nroom = \"7d\"\n", train, byRoute, "gates = [\"shape\"]\n",
 		"[[route]]\nfrom = [\"aside\"]", "[[route]]\nfrom = [\"door\"]\nto = \"yard\"\n\n[[route]]\nfrom = [\"yard\"]\nto = \"check\"\n\n[[route]]\nfrom = [\"yard\"]\nto = \"loose\"\n\n[[route]]\nfrom = [\"aside\"]")
 	set.Workflows["cart"] = Workflow{Name: "cart", Start: "roll", Steps: map[string]Step{"roll": {Command: "build", Pass: "rolled"}, "rolled": {End: true, Carried: "pass"}}}
+	for _, change := range changes {
+		change(set)
+	}
 	y := &yard{world: newWorld(t, nil), most: 1000}
 	if _, err := y.book.Apply(set, owner); err != nil {
 		t.Fatal(err)
@@ -101,6 +104,82 @@ func TestEachOpenItemIsInOneView(t *testing.T) {
 	}
 	if fmt.Sprint(got) != fmt.Sprint(places) {
 		t.Errorf("the views hold\n%v\nand not\n%v", got, places)
+	}
+}
+
+func (y *yard) coming() []string {
+	y.t.Helper()
+	applied, state := y.fold()
+	due, err := y.book.Due()
+	y.must(err)
+	var idle []string
+	for _, v := range Views(applied, state, due, y.now(), nil) {
+		if !slices.Contains([]string{InActions, InRunning, InStopped, InHold}, v.Kind) {
+			for _, e := range v.Entries {
+				idle = append(idle, e.ID)
+			}
+		}
+	}
+	return Coming(applied, state, due, y.now(), idle)
+}
+
+func TestWhatComesNextIsPastTheBacklogAndNeedsNobody(t *testing.T) {
+	t.Parallel()
+	y := viewsYard(t, func(set *Set) {
+		q := set.Queues["train"]
+		q.Min = 1
+		set.Queues["train"] = q
+		flow := set.Workflows["line"]
+		flow.Steps["desk"], flow.Steps["attic"] = Step{}, Step{Park: true, For: ForOrchestrator}
+		flow.Routes = append(flow.Routes, Route{From: []string{"yard"}, To: "desk"}, Route{From: []string{"*"}, To: "attic"}, Route{From: []string{"desk"}, To: "over"})
+		set.Workflows["line"] = flow
+	})
+	brings := func(id string, steps ...string) {
+		t.Helper()
+		y.create(id, Created{})
+		for _, step := range steps {
+			y.must(y.book.Move(id, step, "", "on", owner))
+		}
+	}
+	brings("sto_carried", "yard", "check")
+	task := y.queued(KindOffer)
+	y.must(y.book.Do(task, owner, ""))
+	for id, steps := range map[string][]string{
+		"sto_queue": {"yard", "check"}, "sto_machine": {"yard", "loose"}, "sto_shelf": {"yard", "loose", "shelf"},
+		"sto_door": nil, "sto_yard": {"yard"}, "sto_early": {"shelf"}, "sto_later": {"yard", "shelf"}, "sto_paused": {"yard", "loose"},
+		"sto_person": {"yard", "loose", "aside"}, "sto_attic": {"yard", "loose", "attic"}, "sto_runs": {"yard", "loose"}, "sto_desk": {"yard", "desk"},
+	} {
+		brings(id, steps...)
+	}
+	y.must(y.book.Pause("sto_paused", "", time.Time{}, "later", orchestrator))
+	y.must(y.book.Revise("sto_runs", Revision{ID: "made"}, satelle))
+	y.must(y.book.Do(y.due(KindCommand, "sto_runs")[0], satelle, "host 1"))
+	got := y.coming()
+	slices.Sort(got)
+	if want := []string{"sto_carried", "sto_machine", "sto_queue", "sto_shelf", task.Item}; !slices.Equal(got, want) {
+		t.Errorf("next are %v, and not %v", got, want)
+	}
+}
+
+func TestTheFirstInItsLineComesFirst(t *testing.T) {
+	t.Parallel()
+	y := viewsYard(t)
+	for _, id := range []string{"sto_most", "sto_long", "sto_light", "sto_heavy"} {
+		y.create(id, Created{})
+		y.must(y.book.Move(id, "yard", "", "in", owner))
+	}
+	for _, on := range []string{"sto_most", "sto_heavy"} {
+		for i := range 2 {
+			y.create(fmt.Sprintf("dep_%s_%d", on, i), Created{Tags: []string{"after:" + on}})
+		}
+	}
+	for _, to := range [][2]string{{"sto_long", "check"}, {"sto_most", "check"}, {"sto_light", "loose"}, {"sto_heavy", "loose"}} {
+		y.pass(time.Hour)
+		y.must(y.book.Move(to[0], to[1], "", "on", owner))
+		y.must(y.book.Revise(to[0], Revision{ID: "made"}, satelle))
+	}
+	if got, want := y.coming(), []string{"sto_heavy", "sto_light", "sto_long", "sto_most"}; !slices.Equal(got, want) {
+		t.Errorf("next are %v, and not %v", got, want)
 	}
 }
 

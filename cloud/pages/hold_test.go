@@ -45,7 +45,8 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	const needs, hold = home + "needs", home + "hold"
 	w := threefold(t)
 	w.shows(home, "Actions 0 Nothing waits for an answer.")
-	w.equal("the parts of Active with nothing in them", headsOf(w.page(home)), "Actions 0")
+	w.equal("the parts of Active with nothing in them", headsOf(w.page(home)), "Actions 0", "Running 0", "Next 0")
+	w.shows(home, "Nothing runs.", "Nothing comes next.")
 	w.shows(hold, "On hold 0", "Nothing fits.")
 	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
 		w.create(id, engine.Created{Title: title})

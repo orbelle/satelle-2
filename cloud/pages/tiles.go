@@ -134,7 +134,7 @@ func (k *kept) counts() (all []count) {
 	}
 	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
 	tone := ""
-	if slices.ContainsFunc(actions.entries, func(e placed) bool { return k.turn(e) == engine.ForPerson }) {
+	if k.forPerson() {
 		tone = toneSome
 	}
 	add(actions.Label, actions.number(), tone)

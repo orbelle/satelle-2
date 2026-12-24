@@ -387,7 +387,10 @@ satelle schedule unhold tidy
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with how many items run
+- Active, with three numbers in the order of the page, as in 1 / 5 / 13: how many actions are open,
+  how many items run and how many come next. The first is amber while an action waits for you,
+  and not while only the orchestrator has some to deal with. The other two are never coloured. The
+  number of issues is not among them
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
@@ -398,9 +401,18 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
-Active shows Issues, Actions and Running, in this order. A part with nothing in it is
-left out, except Actions, which then says that nothing waits for an answer. See "Issues
-on Active".
+Active shows Issues, Actions, Running and Next, in this order. Issues is there only while there
+are any: see "Issues on Active". The other three are always there, and each says so when it
+holds nothing. The numbers in the menu are those of their rows.
+
+Next has what is past the backlog, on which nobody works, and which goes on by itself: once a
+machine has a place, a queue starts, another item ends or it gets its turn. That includes the items of a
+queue that a person starts, a task that no machine has taken yet, an item at a parked step with `for = "hold"`, and
+an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
+waits for somebody: that is under Actions. What a machine can take stands first, in the order in
+which it is taken. The rest follows, with what has waited longest first, so the first of a queue
+stands before the others of that queue. A row says what the item waits for, such as `waits for a machine: step code`, and
+for how long. An item in Next is also in one of the views of the page Stories.
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
@@ -792,7 +804,7 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime. You are back at Active at once, and from that page on the action is
   in no list and no number, for everybody. Until the machine took the answer, the item is under Waiting on the page
-  Stories. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
+  Stories, and on Active under Next when it is past the backlog. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
   place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: it no longer
@@ -845,7 +857,7 @@ For both ways:
 - A factory can have an agent review each action first: see "A review of an action" in
   [The files of a factory](SUBSTRATE.md). The operator then sees an action once it has passed and there is
   room. Until then the item is under Running while the agent reads, and before that in the view of its step or queue, or
-  under Waiting.
+  under Waiting. On Active it is then under Next when it is past the backlog.
 - An action that its review did not let through, and that does not go back to its step, is under Stopped in
   `satelle status`, with its text and the reason of the review. The orchestrator, or a person of the factory, does one of
   two things with it, and gives a reason:
