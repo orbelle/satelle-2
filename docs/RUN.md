@@ -349,7 +349,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 - below a line: Epics, in a factory that names them, Performance, and Machines and Agents
   once one is known
 - the categories and the tags of what is open. The first ten of each are shown, and the
-  others open under More. A tag that only one open story carries is always there
+  others open under More. A tag that fewer than two open stories carry is not among the
+  first ten: it stands under More
 
 Active shows Actions, Stopped and Running, and above them the group Issues while a
 machine or an agent is in trouble. See "Issues on Active".
