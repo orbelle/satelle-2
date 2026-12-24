@@ -258,7 +258,7 @@ func TestFewerNewStoriesStartWhileManyWait(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"asked\"\n[steps.asked]\nperson = \"owner\"\npass = \"third\"\n[steps.third]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"})
-	w.parallel("items = 2\n", "[parallel]\nlimit = 3\nwaiting = 1\n")
+	w.parallel("items = 2\n", "room_after = \"15m\"\n[parallel]\nlimit = 3\nwaiting = 1\n")
 	refused := func(id string) string {
 		_, why, full := w.assign(t.Context(), engine.Action{Item: id, Kind: engine.KindCommand})
 		if (why != "") != (len(full) != 0) {
@@ -287,6 +287,9 @@ func TestFewerNewStoriesStartWhileManyWait(t *testing.T) {
 	w.begin("sto_7", worker)
 	if why := refused("sto_8"); why != "the factory works on 1 items, and starts a new one below 1 while 3 begun ones wait" {
 		t.Errorf("AC4: three wait, and of a new one it says %q", why)
+	}
+	if w.waitsForPlace(t.Context(), engine.Action{Item: "sto_8", Kind: engine.KindCommand}, "", []string{worker}, time.Now()); len(w.crowd.waits) != 0 {
+		t.Errorf("a new one that begun ones hold back waits for a place: %+v", w.crowd.waits)
 	}
 	it, err := w.item("sto_1")
 	must(t, err)

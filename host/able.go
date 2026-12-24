@@ -49,6 +49,7 @@ type able struct {
 	found  map[string]finding
 	items  int
 	full   string
+	by     string
 	unread string
 	whole  bool
 	hub    string
@@ -59,7 +60,7 @@ type able struct {
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Lacks: map[string]string{}, Load: load}
+	o := offer{Items: a.items, Full: a.full, Pressed: a.by, Lacks: map[string]string{}, Load: load}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -71,6 +72,13 @@ func (a *able) offer(load *cloud.Load) offer {
 		}
 	}
 	return o
+}
+
+func (a *able) under(p Pressure) {
+	full, by := p.over()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.full, a.by = full, by
 }
 
 func (a *able) heard(err error) {
@@ -160,7 +168,7 @@ func (f *Factory) learn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	full := c.Machine.Pressure.over()
+	f.able.under(c.Machine.Pressure)
 	known := map[string]bool{}
 	look := func(need string, good, bad time.Duration, do func() error) {
 		known[need] = true
@@ -169,7 +177,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		}
 	}
 	f.able.mu.Lock()
-	f.able.items, f.able.full = c.Machine.Items, full
+	f.able.items = c.Machine.Items
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -330,7 +338,7 @@ func (f *Factory) given(ctx context.Context) string {
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
 	o := f.able.offer(f.loaded())
-	o.Runs = f.running()
+	o.Runs, o.Room = f.running(), f.crowd.now()
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	stops, kept := f.stops.Load(), f.share.kept()
 	does, short := f.doing(time.Now()), ""
@@ -338,7 +346,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does) == 0 && short == "" {
 		return nil
 	}
 	if f.unchecked() {

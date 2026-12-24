@@ -35,6 +35,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.work_grace` | How long the work of a machine that the server does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the server does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `machine.room_after` | How long an item that is ready may find no machine with a free place before the page Now says that the factory is short of room. The same time holds for a machine that takes nothing at all for its load while items wait. Without the key there is no such row; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "Issues on Now" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. Without the table `parallel` there is none. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories each of the two groups that are compared needs, and how many must end after a change of the history's number before it is lowered again, at least 3. Without it 5. |
@@ -229,6 +230,9 @@ that is 0 or left out does not count. It does not go together with `machine.pres
 counts as past it. When the number falls soon after it rose, the wait for the next rise is doubled, up to 8 times `up`; a rise that
 holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
 always run. `satelle status` and the page of the factory show the measures, the number and why.
+
+A machine that takes fewer items than its most is no issue. `machine.room_after` says how long work that is ready may
+find no place before Now says that the factory is short of room.
 
 ```toml
 [machine]

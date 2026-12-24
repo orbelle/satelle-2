@@ -153,8 +153,8 @@ details .write { margin-top: var(--space-3); }
 .placed th:nth-child(4) { width: clamp(3.6rem, 13cqi, 11rem); }
 .placed th:nth-child(6) { width: clamp(3.6rem, 10cqi, 8rem); }
 .placed th:nth-child(7) { width: clamp(4rem, 8cqi, 5.6rem); }
-.seen th:nth-child(1) { width: 20%; }
-.seen th:nth-child(4) { width: 36%; }
+.seen th:nth-child(1) { width: 26%; }
+.seen th:nth-child(4) { width: 34%; }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }

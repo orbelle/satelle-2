@@ -635,6 +635,20 @@ func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	if c, err := config(t, "[machine]\nitems = 1\n"); err != nil || c.Machine.RoomAfter != nil {
+		t.Errorf("without the key it is %v: %v", c.Machine.RoomAfter, err)
+	}
+	if c, err := config(t, "[machine]\nitems = 1\nroom_after = \"15m\"\n"); err != nil || c.Machine.RoomAfter == nil || time.Duration(*c.Machine.RoomAfter) != 15*time.Minute {
+		t.Errorf("with 15m it is %v: %v", c.Machine.RoomAfter, err)
+	}
+	for text, want := range map[string]string{"0s": "machine.room_after is 0", "-1m": "is not a length of time"} {
+		_, err := config(t, "[machine]\nitems = 1\nroom_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestAPermitIsOnePlainSentence(t *testing.T) {
 	const machine = "[machine]\nitems = 1\n[permits]\n"
 	for text, want := range map[string]string{

@@ -247,6 +247,7 @@ type Load struct {
 	Number   int       `json:"number"`
 	Most     int       `json:"most"`
 	Why      string    `json:"why"`
+	By       string    `json:"by,omitempty"`
 }
 
 type Measure struct {
@@ -288,8 +289,9 @@ func (h Host) Load() *Load {
 }
 
 type can struct {
-	Items int
-	Full  string
+	Items   int
+	Full    string
+	Pressed string
 }
 
 func (h Host) can() (c can) {
@@ -299,7 +301,44 @@ func (h Host) can() (c can) {
 	return c
 }
 
-func (h Host) Full() string { return h.can().Full }
+type Room struct {
+	Items int       `json:"items"`
+	Since time.Time `json:"since"`
+	Full  []int64   `json:"full"`
+}
+
+func (h Host) Room() *Room {
+	var offer struct{ Room *Room }
+	if !h.Prime || h.Gone || !h.Serves || json.Unmarshal(h.Offer, &offer) != nil {
+		return nil
+	}
+	return offer.Room
+}
+
+func (h Host) Takes() (number, most int, limit string, ok bool) {
+	l, c := h.Load(), h.can()
+	switch {
+	case l == nil:
+		return 0, 0, "", false
+	case c.Full != "":
+		return 0, l.Most, limits(c.Pressed), true
+	case l.Number < l.Most:
+		return l.Number, l.Most, limits(l.By), true
+	}
+	return l.Number, l.Most, "", true
+}
+
+func limits(measure string) string {
+	switch {
+	case strings.HasPrefix(measure, "cpu"):
+		return "processors"
+	case strings.Contains(measure, "memory"):
+		return "memory"
+	case strings.HasPrefix(measure, "io"):
+		return "disk"
+	}
+	return "load"
+}
 
 func (h Host) Places() int {
 	if h.Gone || !h.Serves {

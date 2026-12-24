@@ -662,9 +662,14 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		full, away := working(7, "attic"), working(9, "shed")
 		full.Offer, away.Gone = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool quill":"it is away"}`), true
 		full.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in"}}
+		for i := range w.source.hosts {
+			if h := &w.source.hosts[i]; h.Prime {
+				h.Offer = roomIn(offers("2.3.32", "0123abcd", 6, 6, ""), `{"items":1,"since":"2026-12-24T11:02:00Z","full":[7]}`)
+			}
+		}
 		w.source.hosts = append(w.source.hosts, full, away)
 		issues := issuesOf(w.page(home))
-		w.equal("the issues of Now", issues, "issue-lacks-7", "issue-busy-7", "issue-fails-scribe", "issue-away-9")
+		w.equal("the issues of Now", issues, "issue-lacks-7", "issue-room", "issue-fails-scribe", "issue-away-9")
 		for _, path := range append([]string{home}, issues...) {
 			if path != home {
 				path = opens(home, path)

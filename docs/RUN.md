@@ -416,6 +416,10 @@ with the operator. The opened part holds what the action says, its form, and a l
 to the story that waits. The same row stands on the page of the story, and is
 answered there too. See "Actions for the operator".
 
+The page Machines says of each machine how many items it takes at once, of how many, and
+what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
+first number is 0 while `machine.pressure` lets the machine take nothing new.
+
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
@@ -457,7 +461,7 @@ are and shows them. The search finds a request by its words and by its source, a
 ### Issues on Now
 
 Issues has a row for each machine that does not answer, cannot work, does not
-serve, lacks a program or a sign-in, or takes less work because it is too busy. It
+serve, or lacks a program or a sign-in. It
 also has one for each agent that is at its limit or cannot be reached, with every
 machine where that is so. A row says what follows from it, as which fallback takes
 over, and since when or until when, where that is known. It opens to the whole
@@ -467,7 +471,20 @@ A row in the colour of a fault stops work: no other machine or agent can do it. 
 row in the colour of waiting only slows it. The row goes at the next refresh once
 the trouble is over. An issue asks for no answer, and is not counted among what
 needs a person. A machine whose serve was stopped in order, or that was signed
-out, is no issue.
+out, is no issue. Neither is one that takes fewer items than its most.
+
+One row, "short of room", is for the whole factory. It is there when an item that is
+ready has had no machine with a free place for longer than `machine.room_after` in
+`satelle.toml`, or when a machine has taken nothing at all for its load for that long
+while items wait. Without that key it is never there. An item that waits for another
+story, for a person, for a hold, for an agent at its limit or for the limit of the
+factory does not count, and neither does one that no machine could do if it had a place.
+
+The row says how many items wait and since when, which machines are full, and whether
+processors, memory or disk limits each. It has the colour of waiting. It opens to what
+goes on by itself and what would help. Nothing has to be done: work goes on, and another
+machine or a remote would only let more run at once. The row goes at the first refresh
+after no such item waits.
 
 ### Raising a story
 

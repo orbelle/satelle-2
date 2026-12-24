@@ -105,21 +105,28 @@ func (f *Factory) atWork(c Config) map[string]bool {
 	return working
 }
 
-func (f *Factory) paced(c Config, a engine.Action) (why string) {
+func (f *Factory) paced(c Config, a engine.Action) string {
+	why, _ := f.pacedBy(c, a)
+	return why
+}
+
+func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
 	if c.Parallel == nil {
-		return ""
+		return "", false
 	}
 	for _, items := range f.busy(c) {
 		if _, ok := items[a.Item]; ok {
-			return ""
+			return "", false
 		}
 	}
 	working := f.atWork(c)
 	delete(working, a.Item)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		most := c.Parallel.Now(state.Pace).Number
+		pace := c.Parallel.Now(state.Pace)
+		most := pace.Number
 		if len(working) >= most {
 			why = fmt.Sprintf("the factory works on %d of %d items", len(working), most)
+			load = pace.By == engine.ByLoad
 			return
 		}
 		it := state.Items[a.Item]
@@ -132,7 +139,7 @@ func (f *Factory) paced(c Config, a engine.Action) (why string) {
 			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d begun ones wait", len(working), fewer, waiting)
 		}
 	})
-	return why
+	return why, load
 }
 
 func (f *Factory) capacity(c Config) (number int, why string) {

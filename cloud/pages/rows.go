@@ -233,11 +233,24 @@ func (m machine) places() cell {
 	return c
 }
 
+func (m machine) takes() string {
+	number, most, limit, ok := m.Takes()
+	if !ok {
+		return ""
+	}
+	says := fmt.Sprintf("takes %d of %d", number, most)
+	if limit != "" {
+		says += ", limited by " + limit
+	}
+	return says
+}
+
 func (p page) Machines() table {
 	t := p.table("machines", "No machine has been seen yet.", "Machine", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, h := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(h.key(), h.Called)
+		r.Cells[0].Says = h.takes()
 		version, role := none, badge("", "worker")
 		if runs := h.Host.Runs(); runs != nil {
 			version = strings.TrimPrefix(runs.Version, "v")
@@ -295,7 +308,11 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}, {Label: "Load", Text: h.measured()}, {Label: "Works on", List: works}}...)
+	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}}...)
+	if takes := h.takes(); takes != "" {
+		fields = append(fields, field{Label: "Places", Text: takes})
+	}
+	fields = append(fields, field{Label: "Load", Text: h.measured()}, field{Label: "Works on", List: works})
 	if less := h.less(); len(less) != 0 {
 		fields = append(fields, field{Label: "Takes less", List: less})
 	}

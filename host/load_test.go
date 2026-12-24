@@ -62,6 +62,7 @@ type driven struct {
 	now    time.Time
 	start  time.Time
 	why    string
+	by     string
 }
 
 func drive(t *testing.T, most int, down, up time.Duration) *driven {
@@ -79,7 +80,9 @@ func (d *driven) sees(m ...cloud.Measure) int {
 	if l.Number < 1 || l.Number > d.most || l.Most != d.most || l.Why == "" {
 		d.t.Fatalf("%+v", l)
 	}
-	d.why = l.Why
+	if d.why, d.by = l.Why, l.By; l.Number == l.Most && l.By != "" {
+		d.t.Fatalf("a machine that takes all it can is limited by %s", l.By)
+	}
 	return l.Number
 }
 
@@ -101,7 +104,14 @@ func TestTheNumberMovesByOneBetweenOneAndItems(t *testing.T) {
 	if !strings.Contains(d.why, "cpu use is 90% and the most is 80%, for 45s, and one item can always run") {
 		t.Error(d.why)
 	}
-	d.expect(80, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3)
+	if d.by != cpuUse {
+		t.Errorf("the number was lowered by %q", d.by)
+	}
+	d.expect(80, 1, 1, 1, 2, 2)
+	if d.by != cpuUse {
+		t.Errorf("while it rises the number is held by %q", d.by)
+	}
+	d.expect(80, 2, 2, 3, 3, 3)
 	d.most = 2
 	d.expect(50, 2)
 	d.most = 3
@@ -114,8 +124,15 @@ func TestTheNumberMovesByOneBetweenOneAndItems(t *testing.T) {
 		"io pressure has a limit and cannot be read (gone)": {Name: "io pressure", Fault: "gone"},
 	} {
 		d := drive(t, 2, 15*time.Second, time.Minute)
-		if one, two := d.sees(m), d.sees(m); one != 2 || two != 1 || !strings.HasPrefix(d.why, name+", for 15s") {
-			t.Errorf("%s: %d, %d, %s", name, one, two, d.why)
+		if one, two := d.sees(m), d.sees(m); one != 2 || two != 1 || !strings.HasPrefix(d.why, name+", for 15s") || d.by != m.Name {
+			t.Errorf("%s: %d, %d, %s, by %q", name, one, two, d.why, d.by)
+		}
+		hot := cloud.Measure{Name: cpuUse, Value: 90}
+		if d.sees(hot); d.by != m.Name {
+			t.Errorf("%s: a measure that is past its limit only now holds the number: %q", name, d.by)
+		}
+		if d.sees(hot); d.by != cpuUse {
+			t.Errorf("%s: at the number 1 it is still held by %q", name, d.by)
 		}
 	}
 	d = drive(t, 2, 15*time.Second, time.Minute)

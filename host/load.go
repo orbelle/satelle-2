@@ -49,20 +49,20 @@ func pressed(name string) (float64, error) {
 	return 0, fmt.Errorf("%s of this machine holds no avg10", name)
 }
 
-func (p Pressure) over() string {
+func (p Pressure) over() (why, by string) {
 	for _, r := range p.limits() {
 		if r.limit == 0 {
 			continue
 		}
 		now, err := pressed(r.name)
 		if err != nil {
-			return fmt.Sprintf("the pressure of this machine cannot be read, and %s has a limit: %v", r.name, err)
+			return fmt.Sprintf("the pressure of this machine cannot be read, and %s has a limit: %v", r.name, err), r.name
 		}
 		if now > r.limit {
-			return fmt.Sprintf("this machine is under pressure: %s is at %.0f of the %.0f allowed", r.name, now, r.limit)
+			return fmt.Sprintf("this machine is under pressure: %s is at %.0f of the %.0f allowed", r.name, now, r.limit), r.name
 		}
 	}
-	return ""
+	return "", ""
 }
 
 func (l Limits) all() map[string]float64 {
@@ -111,6 +111,7 @@ type governor struct {
 	rose   bool
 	calm   time.Time
 	past   map[string]time.Time
+	by     string
 }
 
 func (g *governor) change(by int) {
@@ -131,7 +132,7 @@ func (g *governor) next(now time.Time, limits *Limits, most int, measures []clou
 		*g = governor{number: most, wait: 1, past: map[string]time.Time{}}
 	}
 	g.number = min(g.number, most)
-	worst, since := "", now
+	worst, by, since := "", "", now
 	for _, m := range measures {
 		why := limits.past(m)
 		if why == "" {
@@ -142,21 +143,27 @@ func (g *governor) next(now time.Time, limits *Limits, most int, measures []clou
 			g.past[m.Name] = now
 		}
 		if worst == "" || g.past[m.Name].Before(since) {
-			worst, since = why, g.past[m.Name]
+			worst, by, since = why, m.Name, g.past[m.Name]
 		}
 	}
 	if worst != "" {
-		l.Why = g.pressed(worst, now.Sub(since), time.Duration(limits.Down))
+		l.Why = g.pressed(worst, by, now.Sub(since), time.Duration(limits.Down))
 	} else {
 		l.Why = g.calmed(now, time.Duration(limits.Up), most)
 	}
-	l.Number = g.number
+	if g.number == most {
+		g.by = ""
+	}
+	l.Number, l.By = g.number, g.by
 	return l
 }
 
-func (g *governor) pressed(worst string, long, down time.Duration) string {
+func (g *governor) pressed(worst, by string, long, down time.Duration) string {
 	g.calm = time.Time{}
 	why := fmt.Sprintf("%s, for %s", worst, long.Round(time.Second))
+	if long >= down {
+		g.by = by
+	}
 	switch {
 	case g.number == 1:
 		return why + ", and one item can always run"

@@ -98,8 +98,8 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 	scribe := troubled.Agents[0]
 	scribe.State, scribe.Reason, scribe.Until = cloud.AtLimit, "enough of it, "+strings.Repeat("and more ", 20), time.Date(2126, 12, 28, 20, 38, 0, 0, time.UTC)
 	troubled.Agents = []cloud.Agent{scribe}
-	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"}`)
-	issues := []string{"issue-busy-4", "issue-lacks-4", "issue-limit-" + scribe.Name}
+	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"},"room":{"items":3,"since":"2026-12-24T11:02:00Z","full":[4]}`)
+	issues := []string{"issue-lacks-4", "issue-limit-" + scribe.Name, "issue-room"}
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
 			home:              {entry, "mark stage updated|says"},

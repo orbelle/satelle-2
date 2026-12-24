@@ -87,6 +87,19 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("a machine that takes less changes the mark of a page that does not show it, or not that of Now")
 	}
 
+	taking := w.mark("?less=1")
+	held.Offer = json.RawMessage(strings.Replace(string(held.Offer), `"by":"cpu use"`, `"by":"free memory"`, 1))
+	w.source.beat(nuc, held)
+	if w.mark("?less=1") == taking {
+		t.Error("another limit at the same number does not change the mark of the pages that show it")
+	}
+	short := nuc
+	short.Offer = roomIn(nuc.Offer, `{"items":1,"since":"2026-12-24T11:02:00Z","full":[4]}`)
+	w.source.beat(short, attic)
+	if w.mark("") != narrow || w.mark("?less=1") == troubles {
+		t.Error("work that waits for a place changes the mark of a page that does not show it, or not that of Now")
+	}
+
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
 	prime.Prime = true
