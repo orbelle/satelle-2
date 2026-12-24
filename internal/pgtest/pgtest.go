@@ -109,30 +109,11 @@ func Start(ctx context.Context) (string, func(), error) {
 		return "", nil, err
 	}
 	password := hex.EncodeToString(b[:])
-	low := ephemeralStart(portRangeFile)
-	var id string
-	var stop func()
-	var err error
-	var port int
-	for attempt := 1; ; attempt++ {
-		if port, err = freePort(low); err != nil {
-			return "", nil, err
-		}
-		var n [6]byte
-		if _, err := rand.Read(n[:]); err != nil {
-			return "", nil, err
-		}
-		name := "satelle-test-postgres-" + hex.EncodeToString(n[:])
-		id, stop, err = Run(ctx, nil, name, append([]string{"--rm", "--label", "satelle-test-postgres=1",
-			"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password, "-p", fmt.Sprintf("127.0.0.1:%d:5432", port),
-			"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
-		if err == nil {
-			break
-		}
-		if attempt >= 8 || !PortCollision(err.Error()) || ctx.Err() != nil {
-			return "", nil, err
-		}
-		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
+	id, port, stop, err := Publish(ctx, nil, "satelle-test-postgres-", 5432, append([]string{"--rm", "--label", "satelle-test-postgres=1",
+		"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password,
+		"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
+	if err != nil {
+		return "", nil, err
 	}
 	u := fmt.Sprintf("postgres://postgres:%s@127.0.0.1:%d/postgres?sslmode=disable", password, port)
 	deadline := time.Now().Add(90 * time.Second)
@@ -163,6 +144,27 @@ func Start(ctx context.Context) (string, func(), error) {
 			return "", nil, fmt.Errorf("postgres in container %.12s did not accept connections on 127.0.0.1:%d: %v", id, port, err)
 		}
 		time.Sleep(250 * time.Millisecond)
+	}
+}
+
+func Publish(ctx context.Context, env []string, prefix string, inner int, args ...string) (id string, port int, remove func(), err error) {
+	low := ephemeralStart(portRangeFile)
+	for attempt := 1; ; attempt++ {
+		if port, err = freePort(low); err != nil {
+			return "", 0, nil, err
+		}
+		var n [6]byte
+		if _, err := rand.Read(n[:]); err != nil {
+			return "", 0, nil, err
+		}
+		id, remove, err = Run(ctx, env, prefix+hex.EncodeToString(n[:]), append([]string{"-p", fmt.Sprintf("127.0.0.1:%d:%d", port, inner)}, args...)...)
+		if err == nil {
+			return id, port, remove, nil
+		}
+		if attempt >= 8 || !PortCollision(err.Error()) || ctx.Err() != nil {
+			return "", 0, nil, err
+		}
+		time.Sleep(time.Duration(attempt) * 100 * time.Millisecond)
 	}
 }
 

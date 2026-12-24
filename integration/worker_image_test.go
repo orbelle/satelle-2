@@ -132,9 +132,29 @@ func (w *world) workerImage() (image string) {
 	if err := os.Link(w.newer.program, filepath.Join(context, "satelle-linux-amd64")); err != nil {
 		t.Fatal(err)
 	}
-	image = "satelle-worker-test:" + strings.ToLower(rand.Text())
+	_, port, remove, err := pgtest.Publish(t.Context(), dockerCommand().Env, "satelle-registry-test-", 5000,
+		"--tmpfs", "/var/lib/registry:size=1g", "--env", "OTEL_TRACES_EXPORTER=none", "registry:3")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(remove)
+	registry := fmt.Sprintf("127.0.0.1:%d", port)
+	w.await("the registry answers", func() bool {
+		said, err := http.Get("http://" + registry + "/v2/")
+		if err != nil {
+			return false
+		}
+		said.Body.Close()
+		return said.StatusCode == http.StatusOK
+	})
+	image = registry + "/satelle-2-worker:" + strings.ToLower(rand.Text())
 	dockerOK(t, "build", "--quiet", "--platform", "linux/"+runtime.GOARCH, "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
 	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
+	dockerOK(t, "push", "--quiet", image)
+	dockerOK(t, "rmi", image)
+	if out, err := docker(t, "image", "inspect", image); err == nil {
+		t.Fatalf("docker still holds %s, so nothing would be pulled:\n%s", image, out)
+	}
 	return image
 }
 
@@ -365,10 +385,10 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	network, server, hub := "container:"+relay, gates[w.services[0].URL], gates[w.services[1].URL]
 	begin := func(more ...string) (id string) {
 		t.Helper()
-		args := append(more, "--network", network, "--volume", ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
+		args := append(more, "--network", network, "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
 			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
-		return dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
+		return dockerRun(t, []string{pgtest.CopyEnv + "=" + ca + ":/ca.pem", "SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
 	}
 	client := w.client()
 	raises := func(title, category string) string {
@@ -376,8 +396,27 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return client.raises(map[string]any{"key": title, "title": title, "category": category, "repository": "child", "text": "a text"})
 	}
 
+	if held := strings.Fields(dockerOK(t, "exec", relay, "find", "/home/satelle", "-type", "f")); !slices.Equal(slices.Sorted(slices.Values(held)),
+		[]string{"/home/satelle/.bash_logout", "/home/satelle/.bashrc", "/home/satelle/.local/bin/satelle", "/home/satelle/.profile"}) {
+		t.Errorf("the home of the image holds %q", held)
+	}
+	lacks := func(container string, programs ...string) {
+		t.Helper()
+		for _, program := range programs {
+			if out, err := docker(t, "exec", container, "bash", "-c", `! type -P "$0"`, program); err != nil {
+				t.Errorf("the container finds %s: %v\n%s", program, err, out)
+			}
+		}
+	}
+	lacks(relay, "claude", "grok", "quill", "docker")
+
 	unused := listening(t, relay)
 	first := begin()
+	lacks(first, "docker")
+	dockerOK(t, "exec", first, "test", "!", "-e", "/var/run/docker.sock")
+	if mounts := dockerOK(t, "inspect", "--format", "{{json .Mounts}}", first); mounts != "[]" && os.Getenv(testutil.CoverEnv) == "" {
+		t.Errorf("the worker was given the volumes %s", mounts)
+	}
 	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
 	small := raises("a small one", "small")
 	w.await("the page shows the first story done", func() bool { return w.pageShows(small, "last") })

@@ -34,9 +34,11 @@ for kind in $IMAGES; do
 		--build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$image" "$context" >"$SCRATCH/log" 2>&1 ||
 		fail "building the $kind image" "$(reason "$SCRATCH/log")"
 	docker save -o "$PART/$archive" "$image" >"$SCRATCH/log" 2>&1 || fail "saving the $kind image" "$(reason "$SCRATCH/log")"
-	tar -tf "$PART/$archive" 2>/dev/null | grep -qx index.json || fail "saving the $kind image" "$archive is not an OCI archive"
+	digest=$(tar -xOf "$PART/$archive" index.json 2>/dev/null | jq -r '.manifests[0].digest' 2>/dev/null) || digest=''
+	printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || fail "saving the $kind image" "$archive is not an OCI archive that names a digest"
 	sum=$(sha256sum "$PART/$archive")
-	jq -n --arg kind "$kind" --arg archive "$archive" --arg sha256 "${sum%% *}" '{kind: $kind, archive: $archive, sha256: $sha256}' >>"$SCRATCH/images"
+	jq -n --arg kind "$kind" --arg archive "$archive" --arg sha256 "${sum%% *}" --arg digest "$digest" \
+		'{kind: $kind, archive: $archive, sha256: $sha256, digest: $digest}' >>"$SCRATCH/images"
 done
 
 jq -s --arg commit "$COMMIT" --arg version "$TAG" '{commit: $commit, version: $version, images: .}' "$SCRATCH/images" >"$PART/$RECORD"

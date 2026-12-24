@@ -107,7 +107,7 @@ func TestNoImageWorkflow(t *testing.T) {
 			"HUB_FLY_APP", "hub-production", "satelle-dev", "ghcr.io", "packages:",
 			"docker/login-action",
 		} {
-			if strings.Contains(wf, banned) {
+			if strings.Contains(wf, banned) && (banned != "packages:" || e.Name() != "worker.yml") {
 				t.Errorf("AC4 (sto_87f192c7): .github/workflows/%s contains %q", e.Name(), banned)
 			}
 		}
@@ -183,6 +183,8 @@ func TestPlatformChecksWorkflowContract(t *testing.T) {
 	}
 }
 
+const workerImage = "ghcr.io/orbelle/satelle-2-worker"
+
 var ghcrImageRef = regexp.MustCompile(`ghcr\.io/[A-Za-z0-9._-]+/[A-Za-z0-9._-]+`)
 
 func TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone(t *testing.T) {
@@ -202,8 +204,8 @@ func TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone(t *testing.T) {
 	}
 	retiredOnly(t, "AC2: docs/HOSTING.md", doc, "ghcr.io/orbelle/satelle-hub")
 	for _, ref := range ghcrImageRef.FindAllString(doc, -1) {
-		if ref != "ghcr.io/orbelle/satelle-hub" {
-			t.Errorf("AC4 (sto_87f192c7): docs/HOSTING.md names %s; only the retired ghcr.io/orbelle/satelle-hub may appear", ref)
+		if ref != "ghcr.io/orbelle/satelle-hub" && ref != workerImage {
+			t.Errorf("AC4 (sto_87f192c7): docs/HOSTING.md names %s; only %s and the retired ghcr.io/orbelle/satelle-hub may appear", ref, workerImage)
 		}
 	}
 
@@ -226,8 +228,10 @@ func TestTheHostingPageHoldsNoCommandOfFlyAndNoImageThatIsGone(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read README.md: %v", err)
 	}
-	if refs := ghcrImageRef.FindAllString(string(readme), -1); len(refs) > 0 {
-		t.Errorf("README.md names GHCR images %v; this repository publishes none", refs)
+	for _, ref := range ghcrImageRef.FindAllString(string(readme), -1) {
+		if ref != workerImage {
+			t.Errorf("README.md names %s; this repository publishes only %s", ref, workerImage)
+		}
 	}
 }
 
