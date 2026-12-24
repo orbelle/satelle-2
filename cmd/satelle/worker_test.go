@@ -89,7 +89,7 @@ const (
 test ! -e SSH/down || { echo "ssh: connect to host nuc port 22: Connection refused" >&2; exit 255; }
 while test "$1" != --; do shift; done
 shift 2
-tee -a SSH/stdin | env -i HOME=HOMEDIR SHELL=HOMEDIR/shell STAGE=HOMEDIR/stage PATH=HOMEDIR/tools:/usr/bin:/bin REAP sh -c "$*"`
+tee -a SSH/stdin | env -i HOME=HOMEDIR SHELL=HOMEDIR/shell STAGE=HOMEDIR/stage PATH=HOMEDIR/tools:SYSTEM REAP sh -c "$*"`
 	shellStandIn = `PATH=$HOME/agents:$PATH
 XDG_CONFIG_HOME=$HOME/settings
 export PATH XDG_CONFIG_HOME
@@ -132,7 +132,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 	r := &releaseWorld{world: w, server: newCloud(t).URL, home: filepath.Join(root, "nuc"), ssh: filepath.Join(root, "ssh"), remotes: filepath.Join(root, "remotes")}
 	stand, err := filepath.Abs("testdata/bin")
 	w.must(err)
-	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)+" "+testutil.CoverEnv+"="+os.Getenv(testutil.CoverEnv)).Replace
+	fill := strings.NewReplacer("SSH", r.ssh, "HOMEDIR", r.home, "STAND", stand, "SYSTEM", testutil.SystemPath(), "REAP", testutil.ReapEnv+"="+os.Getenv(testutil.ReapEnv)+" "+testutil.CoverEnv+"="+os.Getenv(testutil.CoverEnv)).Replace
 	w.script(filepath.Join(r.ssh, "ssh"), fill(sshStandIn))
 	w.script(filepath.Join(r.home, "shell"), shellStandIn)
 	w.script(filepath.Join(r.home, "agents", "claude"), fill(claudeStandIn))
@@ -205,7 +205,7 @@ func (r *releaseWorld) bootThere() {
 	}
 	cmd := exec.Command(exe[1], "service", "run")
 	cmd.Dir = r.home
-	cmd.Env = []string{"HOME=" + r.home, "STAGE=" + filepath.Join(r.home, "stage"), "PATH=/usr/bin:/bin", "KEYRING=open", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
+	cmd.Env = []string{"HOME=" + r.home, "STAGE=" + filepath.Join(r.home, "stage"), "PATH=" + testutil.SystemPath(), "KEYRING=open", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(unit, -1) {
 		cmd.Env = append(cmd.Env, e[1])
 	}

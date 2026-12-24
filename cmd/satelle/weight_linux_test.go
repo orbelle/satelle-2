@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const cgroups = "/sys/fs/cgroup"
@@ -57,7 +59,7 @@ func (w *world) startAsService(name string) {
 	w.must(err)
 	_, section, _ := strings.Cut(string(unit), "[Service]\n")
 	section, _, _ = strings.Cut(section, "\n[")
-	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin", "SHELL=" + filepath.Join(w.stage, "shell")}
+	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=" + testutil.SystemPath(), "SHELL=" + filepath.Join(w.stage, "shell")}
 	env = append(env, slices.DeleteFunc(os.Environ(), func(e string) bool { return !strings.HasPrefix(e, "GO_TEST_REAP=") })...)
 	var options []string
 	for _, line := range strings.Split(strings.TrimSpace(section), "\n") {
