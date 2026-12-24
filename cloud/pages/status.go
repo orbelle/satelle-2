@@ -20,8 +20,7 @@ func (p page) MachineStatus() table {
 		return 2
 	}
 	slices.SortStableFunc(all, func(a, b machine) int { return cmp.Compare(place(a), place(b)) })
-	t := p.plants(all, func(m machine) string { return m.Short })
-	t.Class += " standing"
+	t := p.plants(all)
 	for i, m := range all {
 		name, stands := &t.Rows[i].Cells[0], p.stood(m, works)
 		if name.Tone, name.Text = stands.Class, stands.Text; name.Tone != toneGood {

@@ -995,6 +995,14 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
 		}
+		nothing := ""
+		switch {
+		case h.Gone || h.TakesNone() || h.Cannot() != "":
+		case h.Serves:
+			nothing = h.Full()
+		case !h.This:
+			nothing = "its serve does not run"
+		}
 		name, short := cloud.NameOf(hosts, h.ID), joined.Shorts[h.ID]
 		if short == name {
 			short = ""
@@ -1008,7 +1016,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load,
+		rows = append(rows, []string{name, short, role, dutyOf(h), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

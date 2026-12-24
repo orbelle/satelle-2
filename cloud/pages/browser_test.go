@@ -541,7 +541,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
 		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
-			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), opens(home+"members", "member-bo"), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
+			home + "machines", opens(home+"agents", s.agent), opens(home+"members", "member-bo"), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Active"}
 			if path == home {

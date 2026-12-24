@@ -173,7 +173,11 @@ func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
 		"story": {home, "s-sto_ode"}, "waits": {home, "s-sto_ballad"}, "task": {listed + "?kind=task", "s-tsk_1"},
 		"queue": {home + "needs", "queue-monday"}, "machine": {home + "machines", "machine-4"}, "agent": {home + "agents", "agent-scribe"},
 	} {
-		for state, path := range map[string]string{"closed": at[0], "open": opens(at[0], at[1])} {
+		opened := opens(at[0], at[1])
+		if name == "machine" {
+			opened = opens(standing, at[1])
+		}
+		for state, path := range map[string]string{"closed": at[0], "open": opened} {
 			for _, width := range []int{1440, 400} {
 				for _, scheme := range []string{"light", "dark"} {
 					w.chosen(c, base, path, scheme, width)

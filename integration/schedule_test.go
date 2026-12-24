@@ -158,8 +158,8 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	}
 	second := next.shownAs()
 	w.stop(next.serving)
-	w.await("the page Machines shows that the second is gone", func() bool {
-		return strings.Contains(w.opened("machines", second), "State gone")
+	w.await("the page Status shows that the second is gone", func() bool {
+		return strings.Contains(w.opened("status", second), "State gone")
 	})
 	if body := w.open("/f/trial/"); strings.Contains(body, two) || !strings.Contains(body, one) {
 		t.Errorf("once the second was stopped in order Active is\n%s", body)

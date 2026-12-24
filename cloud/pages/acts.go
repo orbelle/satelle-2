@@ -170,31 +170,6 @@ func (p page) Starts(l line) []form {
 	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
 }
 
-func (p page) RemoteStarts(name string) []form {
-	if !p.may(engine.RightChange) || p.state.Off || p.applied.Remotes()[name].Off || engine.MayRemote(p.applied, name, p.who) != nil {
-		return nil
-	}
-	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: name, To: cloud.RemoteStart})}
-}
-
-func (p page) RemoteStops(r *engine.RemoteRun) []form {
-	if !p.may(engine.RightChange) || !r.Ending.IsZero() || engine.MayStop(p.applied, r, p.who) != nil {
-		return nil
-	}
-	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: r.ID, To: cloud.RemoteStop})}
-}
-
-func (p page) RemoteSwitch() []form {
-	if !p.may(engine.RightChange) || engine.MaySwitch(p.applied, p.who) != nil {
-		return nil
-	}
-	to := cloud.RemoteOff
-	if p.state.Off {
-		to = cloud.RemoteOn
-	}
-	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: cloud.Remotes, To: to})}
-}
-
 func (p page) Sent(about string) (shown []sent) {
 	of := slices.DeleteFunc(p.of(about), func(a cloud.Act) bool {
 		return a.What == cloud.ActTakeBack && a.To != "" || a.What == cloud.ActTell || slices.Contains(talkActs, a.What)

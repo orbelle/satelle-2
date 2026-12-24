@@ -227,7 +227,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	w := busy(t)
 	w.source.beat(w.source.hosts...)
 	w.create("sto_8", engine.Created{Title: "Tanka"})
-	d := w.desk(home + "machines?open=machine-4")
+	d := w.desk(home + "status?open=machine-4")
 	const watched = `(() => {
 		window.rows = new Map([...document.querySelectorAll('tr.row')].map(r => [r.id, r]));
 		window.touched = new Set();
@@ -256,12 +256,8 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 		hosts[1].Offer = offers("2.3.32", "0123abcd", 1, 2, "")
 		w.source.beat(hosts...)
 	})
-	if got := d.tick(10 * time.Second); got != "changes page" {
-		t.Errorf("once a machine takes less the closed page Machines asks for %q", got)
-	}
-	d.is("the closed row says what the machine takes", "document.querySelector('#machine-7 .quiet').textContent === 'of ann, takes 1 of 2, limited by processors'")
 	if got := d.tick(10 * time.Second); got != "changes" {
-		t.Errorf("once the page Machines is new it asks for %q", got)
+		t.Errorf("once a machine takes less the page Machines, which does not say so, asks for %q", got)
 	}
 
 	d.open(filter("start/idea"))
@@ -462,7 +458,7 @@ func TestABeatLeavesTheTimeThatIsSelectedAC5(t *testing.T) {
 	hosts := slices.Clone(w.source.hosts)
 	hosts[0].Seen = time.Now().Add(-20 * time.Minute)
 	w.source.beat(hosts...)
-	d := w.desk(home + "machines?open=machine-4")
+	d := w.desk(home + "status?open=machine-4")
 	for _, place := range []string{"span[data-seen=\"4\"] time", "time[data-seen=\"4\"]"} {
 		d.Run(fmt.Sprintf("(() => { window.time = document.querySelector('%s'); window.text = time.textContent; getSelection().selectAllChildren(time); window.chosen = String(getSelection()); })()", place), nil)
 		seen := w.source.hosts[0].Seen.Add(5 * time.Minute).UTC().Truncate(time.Second)

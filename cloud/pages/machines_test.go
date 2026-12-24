@@ -1,0 +1,144 @@
+package pages_test
+
+import (
+	"fmt"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const plants = home + "machines"
+
+func (w *world) crammed() {
+	w.t.Helper()
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.create("sto_3", engine.Created{Title: "Haiku", Tags: []string{"after:sto_1"}})
+	w.create("sto_4", engine.Created{Title: "Ballad"})
+	w.passes("sto_1", "", "")
+	w.passes("sto_3", "above", "it is short")
+	w.finish(w.start("sto_4"), engine.Failed, "three are enough", machine)
+	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Number: 2, Limit: 6, History: 6, By: engine.ByLoad, Reason: "the machine is hot"}, machine))
+	if o := w.overview(); o.Full == nil || o.Above.Total != 1 || o.Intake == "" {
+		w.t.Fatalf("the backlog is not full, or nothing was let in above its limit: %+v", o)
+	}
+}
+
+func TestTheLoadOnMachinesIsOnlyTheBarsOfTheGroups(t *testing.T) {
+	t.Parallel()
+	w := walled(t, func(set *engine.Set) { set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1} })
+	w.crammed()
+	for _, path := range []string{plants, plants + "?above=1"} {
+		if got, want := words(between(w.page(path), "<h2>Load</h2>", "</section>")), "Atelier ████ 0 of 4, normal"; got != want {
+			t.Errorf("%s shows as the load %q, and not %q", path, got, want)
+		}
+		w.hides(path, "three are enough", "waiting for room", "ready to start", "to start, and at most", "hard limit", "the machine is hot", "above the limit", "Haiku", "sto_3")
+	}
+}
+
+func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	host := func(id int64, name, short string) cloud.Host {
+		return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 3, 6, fmt.Sprintf(`,"short":%q`, short))}
+	}
+	w.source.hosts = []cloud.Host{host(4, "omarchy-ann-nuc", "home"), host(5, "omarchy-ann-agents", ""), host(6, "omarchy-ann-shed", "den"), host(7, "omarchy-ann-barn", "den"), host(8, "omarchy-ann-loft", "omarchy-ann-loft")}
+	w.source.hosts[0].Principal, w.source.hosts[1].Principal, w.source.hosts[1].Does = "ann", "bo", staff.Own
+	for _, h := range w.source.hosts {
+		id := fmt.Sprintf("sto_%d", h.ID)
+		w.create(id, engine.Created{Title: id})
+		w.must(w.book.Do(w.next(id), machine, h.Worker()))
+	}
+	w.must(w.book.StartRemote("rem_comes", "far", "sto_1 waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
+
+	body := w.page(plants)
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Whose Version Role Places Last seen"; got != want {
+		t.Errorf("the columns are %q, and not %q", got, want)
+	}
+	active := w.page(home)
+	for _, c := range []struct{ key, name, alias, whose, does string }{
+		{"machine-4", "omarchy-ann-nuc", "home", "of ann", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "agents", "of bo", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "—", "2.3.32 lead"},
+		{"machine-7", "omarchy-ann-barn", "—", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "—", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "—", "— lead"},
+	} {
+		row := rowsOf(body)[c.key]
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
+			t.Errorf("the row of %s says %q, and not its name, the alias %s, whose it is, %s, and what it does, %s", c.name, got, c.alias, c.whose, c.does)
+		}
+		id, joined := strings.CutPrefix(c.key, "machine-")
+		if !joined || c.key == "machine-rem_comes" {
+			continue
+		}
+		at := c.alias
+		if at == "—" {
+			at = c.name
+		}
+		if who := words(between(rowsOf(active)["s-sto_"+id], `<td class="who"`, "</td>")); !strings.HasSuffix(who, "@ "+at) {
+			t.Errorf("Active says %q of the work on %s, and not @ %s", who, c.name, at)
+		}
+	}
+	for _, path := range []string{plants, opens(plants, "machine-4")} {
+		if turns := regexp.MustCompile(`class="(turn|detail)"|name="open"`).FindAllString(w.page(path), -1); len(turns) != 0 {
+			t.Errorf("a row of %s opens: %q", path, turns)
+		}
+	}
+}
+
+func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
+	t.Parallel()
+	w := walled(t, func(set *engine.Set) {
+		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}, "near": {Most: 1, Tries: 1}}
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
+		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
+	})
+	w.crammed()
+	const long = "omarchy-ann-of-the-agents"
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents"`)},
+		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for _, width := range []int{360, 819, 820, 1440} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, plants, scheme, width)
+			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1: %q", at, bad)
+			}
+			var seen struct {
+				Wide, Cut []string
+				Name      bool
+				Aliases   string
+				Pointer   string
+			}
+			c.Run(`(() => {
+				const whole = e => e.checkVisibility() && e.scrollWidth <= e.clientWidth && e.getBoundingClientRect().right <= innerWidth;
+				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
+					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
+					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
+					Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
+			})()`, &seen)
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Pointer == "pointer" {
+				t.Errorf("%s the page shows %+v", at, seen)
+			}
+			if width == 1440 && !seen.Name {
+				t.Errorf("%s the name %s is cut", at, long)
+			}
+			c.Run("window.faults = []; addEventListener('error', e => faults.push(e.message))", nil)
+			c.Click("#machine-4 .says")
+			var after struct {
+				At     string
+				Faults []string
+			}
+			c.Run("({At: location.pathname + location.search, Faults: window.faults || ['the page was loaded again']})", &after)
+			if after.At != plants || len(after.Faults) != 0 {
+				t.Errorf("%s a click on a row leaves %+v", at, after)
+			}
+		}
+	}
+}

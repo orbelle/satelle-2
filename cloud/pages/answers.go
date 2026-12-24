@@ -514,9 +514,7 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 			o.Wishes.Page = base + cloud.StoryAt(k.status.Wishes[(o.Wishes.Number-1)*perList].Item)
 		}
 		o.Next.Page = first(k, base, o.Next.Number, k.status.Next.Stories, func(b engine.Blocker) string { return b.ID })
-		if o.Above.Total != 0 {
-			o.Above.Page = base + atMachines + "?above=" + outer(o.Above.Number, perList, some)
-		}
+		o.Above.Page = first(k, base, o.Above.Number, k.status.Next.Above, func(a engine.Above) string { return a.ID })
 		return Answer{"", o}, nil
 	})
 }
@@ -904,7 +902,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	case "machine ", "agent ":
 		for _, m := range machines(k.hosts, k.status.Runs, k.state) {
 			if of == m.of() {
-				return atMachines + "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
+				return atStatus + "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
 			}
 		}
 		for _, s := range statesOf(k.hosts, time.Now()) {

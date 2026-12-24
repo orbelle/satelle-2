@@ -380,6 +380,8 @@ func (h Host) can() (c can) {
 	return c
 }
 
+func (h Host) Full() string { return h.can().Full }
+
 type Room struct {
 	Items int       `json:"items"`
 	Since time.Time `json:"since"`

@@ -312,7 +312,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	}
 }
 
-func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) {
+func TestMachinesHasOneLineForEachRemoteAndOffersNoAct(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const home = "/f/fac_1/machines"
@@ -341,55 +341,38 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 	w.has("AC6: the open row", w.opened("machine-7"), "State works", "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One step :"+run.Step)
 	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — lead — —")
 	w.has("AC6: the open row", w.opened("machine-rem_comes"), "State coming Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
-	w.shows(home, "it did not answer")
-	w.hides(home, "rem_over", "Remotes are switched off")
+	remotes := func(when, want string) {
+		t.Helper()
+		if got := words(between(w.page(home), "<h2>Remotes</h2>", "</section>")); got != want {
+			t.Errorf("%s the part Remotes is %q, and not %q", when, got, want)
+		}
+		for _, person := range []string{"ann", "bo", "eve"} {
+			w.same(when+" for "+person, w.offers(home, person))
+		}
+	}
+	remotes("with remotes on", "far, on, 2 of 3 machines near, on, 0 of 1 machines")
+	w.hides(home, "it did not answer", "rem_over")
 	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {
 		t.Error("AC6: a remote that has ended is listed")
 	}
-	w.same("AC6: ann, who has the role", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Start remote far", "Start remote near", "Switch remotes off")
-	w.same("AC6: bo, who has no role", w.offers(home, "bo"), "Start remote near")
-	w.same("AC6: eve, whom the factory does not name", w.offers(home, "eve"))
-
 	said, _ := told[pages.MachinesAnswer](w)(w.answers().Machines(t.Context(), "fac_1", 1, 1, 1))
-	var remotes []string
+	var answered []string
 	for _, m := range said.Machines.Items {
-		remotes = append(remotes, m.Machine+": "+m.Remote)
+		answered = append(answered, m.Machine+": "+m.Remote)
 	}
-	if text := strings.Join(remotes, "\n"); !strings.Contains(text, "box: remote rem_works of far has joined") || !strings.Contains(text, "rem_comes: remote rem_comes of far is coming") {
+	if text := strings.Join(answered, "\n"); !strings.Contains(text, "box: remote rem_works of far has joined") || !strings.Contains(text, "rem_comes: remote rem_comes of far is coming") {
 		t.Errorf("AC6: the answer for a client holds the remotes\n%s", text)
 	}
 
-	for text, want := range map[string]cloud.Act{
-		"Stop remote rem_works": {About: "rem_works", To: cloud.RemoteStop},
-		"Start remote far":      {About: "far", To: cloud.RemoteStart},
-		"Switch remotes off":    {About: cloud.Remotes, To: cloud.RemoteOff},
-	} {
-		w.source.acts = nil
-		f := w.form(home, text)
-		if sent := w.post(f); sent.Code != http.StatusSeeOther || sent.Header().Get("Location") != f.action || len(w.source.acts) != 1 {
-			t.Fatalf("AC6: %s is answered with %d %v, and sent %+v", text, sent.Code, sent.Header(), w.source.acts)
-		}
-		if a := w.source.acts[0]; a.What != cloud.ActRemote || a.About != want.About || a.To != want.To {
-			t.Errorf("AC6: %s sent %+v", text, a)
-		}
-		w.shows(home, "ann asked: "+strings.ToLower(text[:1])+text[1:]+" waits")
-	}
-	wrong := w.form(home, "Start remote far")
-	if sent := w.post(wrong, "to", "pause"); sent.Code == http.StatusSeeOther {
-		t.Error("AC6: an act that no remote knows is sent")
-	}
-	w.source.acts = nil
 	w.must(w.book.SwitchRemotes(false, "", patron))
-	w.shows(home, "Remotes are switched off")
-	w.same("AC6: with remotes off", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Switch remotes on")
+	remotes("with remotes off", "far, off, 2 of 3 machines near, off, 0 of 1 machines")
 
 	w.must(w.book.SwitchRemotes(true, "", patron))
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
 		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1, Off: true}}
 	})
-	w.shows(home, "near is off: remotes.toml has on = false")
-	w.same("with one that the file has off", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Start remote far", "Switch remotes off")
+	remotes("with one that the file has off", "far, on, 2 of 3 machines near, off, 0 of 1 machines")
 }
 
 func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {

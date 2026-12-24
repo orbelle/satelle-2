@@ -277,6 +277,27 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }
 
+func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	pressed := json.RawMessage(`{"full":"this machine is under pressure: io is 44% and the most is 30%"}`)
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Serves: true, Offer: pressed}, cloud.Host{ID: 3, Machine: "pi", Offer: pressed},
+		cloud.Host{ID: 4, Machine: "calm", Serves: true, Offer: json.RawMessage(`{"items":2}`)})
+	lines := map[string]string{}
+	for line := range strings.Lines(printed(s)) {
+		if words := strings.Fields(line); len(words) != 0 {
+			lines[words[0]] = line
+		}
+	}
+	const full, off = "this machine is under pressure: io is 44% and the most is 30%", "its serve does not run"
+	for name, want := range map[string][2]bool{"mac": {true, false}, "pi": {false, true}, "calm": {false, false}, "nuc": {false, false}} {
+		line, there := lines[name]
+		if got := [2]bool{strings.Contains(line, full), strings.Contains(line, off)}; !there || got != want {
+			t.Errorf("of %s status says %q", name, line)
+		}
+	}
+}
+
 func TestAHostThatStandsByWaitsOnlyForItsOwnWorkToChangeItsProgram(t *testing.T) {
 	t.Parallel()
 	s := busy()

@@ -359,7 +359,7 @@ func TestAC3EachViewShowsTheNumberOfItsEntries(t *testing.T) {
 	}
 }
 
-func TestMachinesSaysHowManyStoriesMayWait(t *testing.T) {
+func TestTheOverviewSaysHowManyStoriesMayWait(t *testing.T) {
 	t.Parallel()
 	limit := &engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}
 	for _, waiting := range []*engine.Waiting{limit, nil} {
@@ -378,9 +378,9 @@ func TestMachinesSaysHowManyStoriesMayWait(t *testing.T) {
 		}
 		if waiting != nil {
 			change(waiting)
-			w.shows(home+"machines", "4 stories wait to start, and at most 2 may.")
-		} else {
-			w.hides(home+"machines", "to start, and at most")
+		}
+		if got := w.overview().Intake; strings.HasPrefix(got, "4 stories wait to start, and at most 2 may.") != (waiting != nil) || waiting == nil && got != "" {
+			t.Errorf("with the limit %+v the overview says %q", waiting, got)
 		}
 		w.equal("the filters", textsOf(filtersOf(w.page(listed))), "All 4", "idea 3", "aside 1")
 	}
@@ -715,12 +715,12 @@ func TestAC9TheActOfAStoryOnHoldStandsWithIt(t *testing.T) {
 	w.shows(home+"hold?open=sto_1", "On hold 1", "ann asked: change of the story waits")
 }
 
-func TestAC10MachinesStartsWithLoadLimitAndCommit(t *testing.T) {
+func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	text := words(between(w.page(home+"machines"), `<div class="entries">`, `<nav class="labels"`))
 	last := -1
-	for _, part := range []string{"applied ", "1 story waits to start, and at most 15 may.", "Atelier", "nuc — prime"} {
+	for _, part := range []string{"applied ", "Atelier", "nuc — — — prime"} {
 		at := strings.Index(text, part)
 		if at <= last {
 			t.Errorf("AC10: %q stands at %d, after %d: %s", part, at, last, text)

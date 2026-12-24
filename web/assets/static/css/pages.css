@@ -154,10 +154,19 @@ details .write { margin-top: var(--space-3); }
 .placed th:nth-child(4) { width: clamp(3.6rem, 13cqi, 11rem); }
 .placed th:nth-child(6) { width: clamp(3.6rem, 10cqi, 8rem); }
 .placed th:nth-child(7) { width: clamp(4rem, 8cqi, 5.6rem); }
-.seen th:nth-child(1) { width: 26%; }
-.seen th:nth-child(4) { width: 34%; }
+.seen:not(.standing) th { box-sizing: border-box; }
+.seen:not(.standing) th:nth-child(2) { width: 12%; }
+.seen:not(.standing) th:nth-child(3) { width: clamp(3.6rem, 9cqi, 8rem); }
+.seen:not(.standing) th:nth-child(4) { width: clamp(4.3rem, 9cqi, 8rem); }
+.seen:not(.standing) th:nth-child(5) { width: clamp(4.4rem, 8cqi, 8rem); }
+.seen:not(.standing) th:nth-child(6) { width: clamp(10.6rem, 22cqi, 22rem); }
+.seen:not(.standing) th:nth-child(7) { width: clamp(3.6rem, 8cqi, 7rem); }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
+@container (max-width: 44rem) {
+  .seen:not(.standing) .meter { font-size: 7px; }
+  .seen:not(.standing) th:nth-child(6) { width: 8rem; }
+}
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
 .people th:nth-child(1) { width: 18%; }
 .people th:nth-child(2) { width: 14%; }
@@ -169,6 +178,7 @@ details .write { margin-top: var(--space-3); }
 .standing.seen .says > div { flex-wrap: wrap; gap: 0 var(--space-1); }
 .standing .until { font-size: var(--text-meta); }
 .standing.seen th:nth-child(1) { width: 26.5%; }
+.standing.seen th:nth-child(4) { width: 34%; }
 .standing.crew th:nth-child(1) { width: 20%; }
 .standing.crew th:nth-child(4) { width: auto; }
 .standing .turn { max-width: none; }
@@ -246,7 +256,8 @@ details .write { margin-top: var(--space-3); }
 .rows .row .chip, .rows .row .badge { max-width: 100%; box-sizing: border-box; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; vertical-align: middle; }
 .rows small { color: var(--muted); }
 .rows tbody tr:hover { background: var(--row-hover); }
-.rows .row { cursor: pointer; scroll-margin-top: 6rem; }
+.rows .row { scroll-margin-top: 6rem; }
+.rows .row:has(.turn) { cursor: pointer; }
 .rows .id { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .rows .who { font-size: var(--text-meta); }
 .rows .updated { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
@@ -339,12 +350,16 @@ article.message { margin: var(--space-3) 0 0; }
   .seen .row td, .crew .row td { box-sizing: border-box; max-width: 33%; }
   .seen .row .says, .crew .row .says { flex: 1 0 70%; max-width: 70%; }
   .seen .row .updated, .crew .row .state { order: 1; flex: 0 0 30%; max-width: 30%; text-align: right; }
-  .seen .row td:not(.says, .updated), .crew .row td:not(.says, .state) { order: 2; }
+  .seen .row td:not(.says, .alias, .updated), .crew .row td:not(.says, .state) { order: 2; }
   .crew .row .on { max-width: 50%; }
   .crew .row td:not(.says, .state, .on) { max-width: 25%; }
   .seen .row .version { max-width: 24%; }
   .seen .row .role { max-width: 24%; }
   .seen .row .places { max-width: 52%; }
+  .seen:not(.standing) .row .says { flex-basis: 56%; max-width: 56%; }
+  .seen:not(.standing) .row .alias { flex: 0 0 22%; max-width: 22%; }
+  .seen:not(.standing) .row .updated { flex-basis: 22%; max-width: 22%; }
+  .seen:not(.standing) .row .role { max-width: 30%; }
   .standing.seen .says > div { flex-wrap: nowrap; gap: var(--space-2); }
   .standing.seen .row .says { flex-basis: 76%; max-width: 76%; }
   .standing.seen .row .updated { flex-basis: 24%; max-width: 24%; }

@@ -40,6 +40,7 @@ func (w *world) dotted(key, dot, want string) {
 func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
+	w.source.hosts[0].Seen = time.Now().Add(-2*time.Hour - 10*time.Minute - 10*time.Second)
 	until := time.Now().Add(26 * time.Hour)
 	agent := func(name, state string) cloud.Agent {
 		a := cloud.Agent{Name: name, Program: "quill", Model: "goose", State: state, Checked: beaten}
@@ -56,7 +57,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	body := w.page(standing)
 	w.equal("the lists", headsOf(body), "Machines 2", "Agents 4")
 	w.equal("the rows", entriesOf(body), "machine-4", "machine-7", "agent-grumbler", "agent-scribe", "agent-critic", "agent-spare")
-	w.dotted("machine-4", "tone-running seen", "nuc of ann, takes 3 of 6, limited by processors 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s")
+	w.dotted("machine-4", "tone-running seen", "nuc of ann, takes 3 of 6, limited by processors 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m")
 	w.dotted("machine-7", "tone-running seen", "attic of ann, takes 2 of 2 2.3.32 lead ░░ 0 / 2 3h 4m")
 	w.dotted("agent-scribe", "tone-running works", "scribe works nuc , attic quill goose")
 	w.dotted("agent-critic", "tone-waiting works on some", "critic works on some nuc , attic quill goose")
@@ -171,10 +172,8 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	for key, page := range map[string]string{"machine-4": home + "machines", "agent-scribe": home + "agents"} {
-		if got, want := w.openedAt(standing, key), w.openedAt(page, key); got != want || got == "" {
-			t.Errorf("%s opens on Status as %q, and on its page as %q", key, got, want)
-		}
+	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
+		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
 	}
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	detail := w.line(opens(standing, "machine-4"), "machine-4")

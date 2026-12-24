@@ -141,7 +141,7 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 	seen := field{Label: "Last answered", At: m.Seen, Seen: m.ID}
 	add := func(kind, who, badge, tone, follows, reason string) {
 		found = append(found, issue{key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, who: who, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
-			when: cell{Text: none}, fields: []field{reasons, load, seen}, leads: point{Href: p.Base + atMachines + "?" + url.Values{"open": {m.key()}}.Encode(), Text: "Open the machine " + m.Called}})
+			when: cell{Text: none}, fields: []field{reasons, load, seen}, leads: point{Href: p.Base + atStatus + "?" + url.Values{"open": {m.key()}}.Encode(), Text: "Open the machine " + m.Called}})
 	}
 	tone, follows := toneBad, "No machine takes work"
 	if len(works) != 0 {
