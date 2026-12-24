@@ -159,9 +159,9 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 		t.Fatalf("the menu has not two lists: %q", lists)
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 1 stopped 1", "Actions 2", "Stories 8")
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance", "Machines 1", "Agents 1")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance 1")
 	w.shows(home, "No machine has been seen yet.")
 }
 

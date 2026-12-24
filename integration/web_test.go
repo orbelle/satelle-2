@@ -80,7 +80,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Errorf("satelle log does not say what ann answered and started: %+v", log)
 	}
 
-	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance")
+	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance 1")
 	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 `).MatchString(said) {
 		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
 	}

@@ -777,6 +777,35 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 	}
 }
 
+func TestTheHeadingOperationsLooksLikeTheHeadingTagsAndNotLikeAnEntry(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.raise("sto_tagged", "mood:wet")
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for _, scheme := range []string{"light", "dark"} {
+		w.chosen(c, base, home, scheme, 1440)
+		var got struct {
+			Found, Between, Link bool
+			Look, Tags           []string
+			Colour, Entry        string
+			Cursor               string
+		}
+		c.Run(`(() => {
+			const named = (within, name) => [...document.querySelectorAll(within + ' h2')].find(e => e.textContent === name);
+			const heading = named('.views', 'Operations'), tags = named('.labels', 'Tags');
+			if (!heading || !tags) return {};
+			const links = [...document.querySelectorAll('.views a')], box = e => e.getBoundingClientRect(), at = links.findIndex(e => e.innerText.startsWith('Stories'));
+			const look = e => { const s = getComputedStyle(e); return [s.fontFamily, s.fontSize, s.fontWeight, s.letterSpacing, s.textTransform, s.color, s.paddingLeft]; };
+			return {Found: true, Between: box(links[at]).bottom <= box(heading).top && box(heading).bottom <= box(links[at + 1]).top, Link: Boolean(heading.querySelector('a, button') || heading.closest('a, button')),
+				Look: look(heading), Tags: look(tags), Colour: getComputedStyle(heading).color, Entry: getComputedStyle(links[at + 1]).color, Cursor: getComputedStyle(heading).cursor};
+		})()`, &got)
+		if !got.Found || !got.Between || got.Link || !slices.Equal(got.Look, got.Tags) || !slices.Contains(got.Look, "uppercase") || got.Colour == got.Entry || got.Cursor == "pointer" {
+			t.Errorf("%s: the heading Operations is %+v", scheme, got)
+		}
+	}
+}
+
 func TestAWindowThatIsMadeNarrowerOrWiderFollowsWithoutAReload(t *testing.T) {
 	t.Parallel()
 	w := layout(t)

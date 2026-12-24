@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -303,39 +304,68 @@ func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
 	}
 }
 
-func TestTheFiguresFitANarrowScreenAndSayHowTheyAreMade(t *testing.T) {
+func TestTheMenuCountsTheRepositoriesThatPerformanceShows(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, nil)
+	counts := func(w *world, want int) {
+		t.Helper()
+		body := w.page(performance)
+		if menu, rows := textsOf(viewsOf(body)), entriesOf(body); !slices.Contains(menu, fmt.Sprintf("Performance %d", want)) || len(rows) != want {
+			t.Errorf("the menu says %q beside the rows %q, and not %d", menu, rows, want)
+		}
+	}
+	counts(w.world, 3)
+	w.sets(func(set *engine.Set) { set.Repositories = append(set.Repositories, "barn") })
+	counts(w.world, 4)
+	counts(newWorld(t), 1)
+}
+
+func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testing.T) {
 	c, _ := faulty(t, leaks).chromium(performance + "?open=repository-loft")
 	hide(c)
-	for _, width := range []int{400, 820, 1100, 1440} {
+	const oneMore = `(() => {
+		const last = document.querySelector('.figures thead tr:last-child'), head = last.lastElementChild.cloneNode(true);
+		head.firstChild.data = 'Compliance';
+		last.append(head);
+		document.querySelector('.figures thead tr:first-child').lastElementChild.colSpan++;
+		for (const row of document.querySelectorAll('.figures .row')) {
+			const cell = row.lastElementChild.cloneNode();
+			cell.innerHTML = '100% <small><span class="tone-running" aria-hidden="true">↑</span><i> better,</i> was 100%</small>';
+			row.append(cell);
+		}
+		document.querySelector('.figures .detail > td').colSpan++;
+	})()`
+	type fit struct {
+		Sideways, Scrolls bool
+		Cut               []string
+	}
+	measure := func() (got fit) {
+		c.Run(`(() => {
+			const frame = document.querySelector('.table-scroll'), cut = e => {
+				const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), right = e.getBoundingClientRect().right;
+				while (walk.nextNode()) {
+					const text = document.createRange();
+					text.selectNodeContents(walk.currentNode);
+					if (!walk.currentNode.parentElement.closest('i') && text.getBoundingClientRect().right > right + 1) return true;
+				}
+				return false;
+			};
+			return {Sideways: document.documentElement.scrollWidth > innerWidth, Scrolls: frame.scrollWidth > frame.clientWidth,
+				Cut: [...document.querySelectorAll('.figures th, .figures .figure')].filter(cut).map(e => e.textContent)};
+		})()`, &got)
+		return got
+	}
+	for _, width := range []int{400, 820, 1280, 1440} {
 		for _, scheme := range []string{"light", "dark"} {
 			c.Look(width, 900, scheme, "reduce")
-			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
 			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
-			var got struct {
-				Sideways bool
-				Hows     []string
-				Hidden   []string
-				Cut      []string
+			got := measure()
+			if got.Sideways || len(got.Cut) != 0 {
+				t.Errorf("%s the page scrolls sideways: %t, and cuts %q", at, got.Sideways, got.Cut)
 			}
-			c.Run(`(() => {
-				const hows = [...document.querySelectorAll('.figures th small')], shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth; };
-				const cut = e => {
-					const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), right = e.getBoundingClientRect().right;
-					while (e.getClientRects().length && walk.nextNode()) {
-						const text = document.createRange();
-						text.selectNodeContents(walk.currentNode);
-						if (!walk.currentNode.parentElement.closest('i') && text.getBoundingClientRect().right > right + 1) return true;
-					}
-					return false;
-				};
-				return {Sideways: document.documentElement.scrollWidth > innerWidth, Hows: hows.map(e => e.textContent), Hidden: hows.filter(e => !shown(e)).map(e => e.textContent),
-					Cut: [...document.querySelectorAll('.figures th, .figures .figure')].filter(cut).map(e => e.textContent)};
-			})()`, &got)
-			if got.Sideways || len(got.Hidden) != 0 || len(got.Cut) != 0 {
-				t.Errorf("%s the page scrolls sideways: %t, hides %q and cuts %q", at, got.Sideways, got.Hidden, got.Cut)
-			}
-			if len(got.Hows) != len(figureNames) || strings.Contains(strings.Join(got.Hows, "|")+"|", "||") {
-				t.Errorf("%s the headings say %q", at, got.Hows)
+			if width != 820 && got.Scrolls != (width == 400) {
+				t.Errorf("%s the frame of the table scrolls: %t", at, got.Scrolls)
 			}
 			if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
 				c.Shoot(filepath.Join(dir, fmt.Sprintf("performance-%d-%s.png", width, scheme)))
@@ -343,6 +373,74 @@ func TestTheFiguresFitANarrowScreenAndSayHowTheyAreMade(t *testing.T) {
 			var bad []string
 			if c.Run(unreadable, &bad); len(bad) != 0 {
 				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+			}
+		}
+	}
+	c.Look(1280, 900, "light", "reduce")
+	c.Run(oneMore, nil)
+	if got := measure(); got.Sideways || got.Scrolls || len(got.Cut) != 0 {
+		t.Errorf("at 1280 pixels with one more column the page scrolls sideways: %t, the frame scrolls: %t, and these are cut: %q", got.Sideways, got.Scrolls, got.Cut)
+	}
+}
+
+func TestAnIconBesideEachFigureExplainsItToAPointerTheKeyboardAndATouch(t *testing.T) {
+	w := faulty(t, leaks)
+	c, _ := w.chromium(performance)
+	base := originOf(c)
+	const seen = `(() => [...document.querySelectorAll('.figures .tells')].filter(e => e.checkVisibility()).map(e => {
+		const r = e.getBoundingClientRect(), whole = r.left >= 0 && r.top >= 0 && r.right <= innerWidth && r.bottom <= innerHeight &&
+			[[r.left + 6, r.top + 6], [r.right - 6, r.top + 6], [r.left + 6, r.bottom - 6], [r.right - 6, r.bottom - 6]].every(([x, y]) => document.elementFromPoint(x, y) === e);
+		return e.id + (whole ? '' : ' is cut');
+	}).join())()`
+	for _, scripts := range []bool{true, false} {
+		c.Scripts(scripts)
+		for _, width := range []int{400, 1280} {
+			c.Look(width, 900, "light", "reduce")
+			c.Open(base + performance)
+			c.Wait("document.querySelector('.figures .how')")
+			at := fmt.Sprintf("at %d pixels, scripts %t,", width, scripts)
+			sees := func(want string) {
+				t.Helper()
+				c.Wait(fmt.Sprintf("%s === %q", seen, want))
+			}
+			var heads []struct {
+				Name, Label, How string
+				Beside           bool
+			}
+			c.Run(`[...document.querySelectorAll('.figures thead tr:last-child th')].slice(1).map(e => {
+				const icon = e.querySelector('button'), name = document.createRange(), box = icon.getBoundingClientRect();
+				name.selectNodeContents(e.firstChild);
+				const last = [...name.getClientRects()].at(-1), middle = box.top + box.height / 2;
+				return {Name: e.firstChild.data.trim(), Label: icon.getAttribute('aria-label'), How: document.getElementById(icon.getAttribute('aria-describedby')).textContent.trim(),
+					Beside: middle > last.top && middle < last.bottom && box.left >= last.right && box.left < last.right + 10};
+			})`, &heads)
+			var names []string
+			for _, h := range heads {
+				names = append(names, h.Name)
+				if !strings.Contains(h.Label, h.Name) || h.How == "" || !h.Beside {
+					t.Errorf("%s the icon of a heading is %+v", at, h)
+				}
+			}
+			w.equal("the headings", names, figureNames...)
+			for _, n := range []int{0, len(figureNames) - 1} {
+				id := fmt.Sprintf("how-%d", n)
+				icon := "[popovertarget=" + id + "]"
+				sees("")
+				c.Hover(icon)
+				sees(id)
+				c.Hover("h1")
+				sees("")
+				c.Tap(icon)
+				sees(id)
+				c.Hover("h1")
+				sees(id)
+				c.Tap("h1")
+				sees("")
+			}
+			c.Run("document.querySelector('.table-scroll').focus()", nil)
+			for n := range figureNames {
+				c.Press("Tab")
+				sees(fmt.Sprintf("how-%d", n))
 			}
 		}
 	}
