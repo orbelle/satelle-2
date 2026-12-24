@@ -36,7 +36,7 @@ func (o *offers) add(category, repository string, tags ...string) {
 	}
 }
 
-func (k *kept) offers() (o offers) {
+func (k *kept) settings() (o offers) {
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
 		for _, name := range set.Repositories {
 			o.add("", name)
@@ -64,6 +64,11 @@ func (k *kept) offers() (o offers) {
 			when(set.Gates[name].When)
 		}
 	}
+	return o
+}
+
+func (k *kept) offers() offers {
+	o := k.settings()
 	for _, id := range slices.Backward(k.state.Order) {
 		it := k.state.Items[id]
 		o.add(it.Category, it.Repository, it.Tags...)
@@ -191,8 +196,14 @@ func (h *Pages) propose(ctx context.Context, factory string, r *http.Request) (h
 	if account := h.layout(r, "").Account; account != nil {
 		who = account.Name
 	}
+	if name := h.source.Access(ctx, factory).Name; name != "" {
+		who = name
+	}
 	a, err := d.act(who)
 	if err != nil {
+		return false, err
+	}
+	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
 	r.SetPathValue("act", a.ID)

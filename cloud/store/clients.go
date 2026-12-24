@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -66,8 +67,10 @@ func (s *Server) issue(ctx context.Context, spend, held, secret, client string, 
 }
 
 func (s *Server) Client(ctx context.Context, token string) (c Client, a Account, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT c.id, c.name, a.id, a.principal FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.token = $1 AND c.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(token), s.owner.Email).Scan(&c.ID, &c.Name, &a.ID, &a.Principal)
+	var all []reach
+	err = s.pool.QueryRow(ctx, `SELECT c.id, c.name, a.id, `+called+`, a.email, `+isOwner+`, `+reaching("a.id", calledMaker)+` FROM cloud.clients c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.token = $1 AND c.expires > now() AND (`+isOwner+` OR `+isMember+`)`, hash(token), s.owner.Email).Scan(&c.ID, &c.Name, &a.ID, &a.Principal, &a.Email, &a.Owner, &all)
+	a.reach(all)
 	return c, a, missing(err)
 }
 
@@ -87,12 +90,26 @@ func (s *Server) EndClient(ctx context.Context, account, id int64) error {
 }
 
 func (s *Server) LetChange(ctx context.Context, account, client int64, factory string, yes bool) error {
-	statement := `INSERT INTO cloud.client_factories (client, factory) SELECT c.id, f.id FROM cloud.clients c JOIN cloud.factories f ON f.account = c.account
-		WHERE c.account = $1 AND c.id = $2 AND f.name = $3 ON CONFLICT DO NOTHING`
-	if !yes {
-		statement = `DELETE FROM cloud.client_factories l USING cloud.clients c, cloud.factories f
-			WHERE l.client = c.id AND l.factory = f.id AND c.account = $1 AND f.account = $1 AND c.id = $2 AND f.name = $3`
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		a, err := s.access(ctx, tx, account, factory)
+		if err != nil {
+			return err
+		}
+		if err := lock(ctx, tx, a.id); err != nil {
+			return err
+		}
+		if _, err := s.access(ctx, tx, account, factory); err != nil {
+			return err
+		}
+		statement := "INSERT INTO cloud.client_factories (client, factory) SELECT id, $3::bigint FROM cloud.clients WHERE account = $1 AND id = $2 ON CONFLICT DO NOTHING"
+		if !yes {
+			statement = "DELETE FROM cloud.client_factories l USING cloud.clients c WHERE l.client = c.id AND c.account = $1 AND c.id = $2 AND l.factory = $3"
+		}
+		_, err = tx.Exec(ctx, statement, account, client, a.id)
+		return err
+	})
+	if errors.Is(err, cloud.ErrNotFound) {
+		return nil
 	}
-	_, err := s.pool.Exec(ctx, statement, account, client, factory)
 	return err
 }

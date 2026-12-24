@@ -12,6 +12,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
@@ -212,6 +214,28 @@ func TestCheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 	git(t, w.Root, "commit", "--quiet", "-am", "Rename them")
 	if _, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{}); err == nil || err.Error() != checked.Error() {
 		t.Errorf("AC1: apply says %v and check says %v", err, checked)
+	}
+}
+
+func TestCheckSaysWhereAMemberHasLessThanTheSettingsSay(t *testing.T) {
+	w := newTrial(t)
+	w.edit("satelle.toml", "items = 2", "items = 2\n[roles]\nuser = [\"ask\", \"follow\"]\nadmin = [\"see\", \"manage\"]\n[people]\nann = [\"admin\"]\nbo = [\"admin\"]\ncy = [\"user\"]\ndee = [\"admin\"]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Describe the roles")
+	w.apply()
+	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
+		t.Fatalf("nobody is a member, and it says %q %v", notes, err)
+	}
+	for name, role := range map[string]string{"bo": "user", "cy": "user", "dee": "admin"} {
+		must(t, w.Book.Member(staff.Joined, staff.Membership{Who: name, Role: role, Maker: "ann"}, engine.Actor{Name: name, Kind: ledger.KindPerson}))
+	}
+	must(t, w.Book.Member(staff.Left, staff.Membership{Who: "dee", Was: "admin", Maker: "ann"}, ann))
+	notes, err := Strands(t.Context(), w.Root)
+	want := []string{
+		"people.bo says admin, and bo is a member as user: only what both give holds, which is follow",
+		"people.dee says admin, and dee was taken out of the members: they have no right until they join again",
+	}
+	if err != nil || !slices.Equal(notes, want) {
+		t.Errorf("it says %q %v, and not %q", notes, err, want)
 	}
 }
 

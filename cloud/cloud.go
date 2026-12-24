@@ -71,6 +71,7 @@ const (
 	ActChange   = "change"
 	ActRemote   = "remote"
 	ActSchedule = "schedule"
+	ActMember   = "member"
 	ActHold     = "hold"
 	ActUnhold   = "unhold"
 	Yes         = "yes"
@@ -107,6 +108,7 @@ func ActID(id string) bool { return actID.MatchString(id) }
 
 type Factory struct {
 	Name   string
+	Maker  int64
 	Events uint64
 	Last   time.Time
 }
@@ -500,6 +502,7 @@ type Act struct {
 	Person   string `json:"person,omitempty"`
 	BackBy   string `json:"back_by,omitempty"`
 	Proposed string `json:"proposed,omitempty"`
+	Maker    string `json:"maker,omitempty"`
 }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
@@ -577,6 +580,7 @@ type Beat struct {
 	Answers []Answer `json:"answers,omitempty"`
 
 	Clients bool `json:"clients,omitempty"`
+	Members bool `json:"members,omitempty"`
 }
 
 type Naming struct {

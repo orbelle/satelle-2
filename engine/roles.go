@@ -7,22 +7,19 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
-	RightAsk    = "ask"
-	RightFollow = "follow"
-	RightSee    = "see"
-	RightChange = "change"
-	RightAnswer = "answer"
-	RightManage = "manage"
+	RightAsk    = staff.Ask
+	RightFollow = staff.Follow
+	RightSee    = staff.See
+	RightChange = staff.Change
+	RightAnswer = staff.Answer
+	RightManage = staff.Manage
 )
 
-var rights = []string{RightAsk, RightFollow, RightSee, RightChange, RightAnswer, RightManage}
-
-func gives(has []string, right string) bool {
-	return slices.Contains(has, right) || right == RightAsk && slices.Contains(has, RightChange) || right == RightFollow && slices.Contains(has, RightSee)
-}
+var rights = staff.Rights()
 
 func (a Applied) May(by Actor, right string) error {
 	_, err := a.role(by, right)
@@ -58,20 +55,15 @@ func (a Applied) role(by Actor, right string) (string, error) {
 			return "", refuse("this needs the right %s, and %s has no role", right, by.Name)
 		}
 	}
-	roles := set.People[name]
-	for _, role := range roles {
-		if gives(set.Roles[role], right) {
-			return role, nil
-		}
+	crew := a.madeBy(by.Maker).staff()
+	if crew.May(name, right) {
+		return crew.By(name, right), nil
 	}
 	who := name
 	if name != by.Name {
 		who = by.Name + " acts for " + name + ", who"
 	}
-	if len(roles) == 0 {
-		return "", refuse("this needs the right %s, and %s has no role", right, who)
-	}
-	return "", refuse("this needs the right %s, and %s has it by none of their roles (%s)", right, who, strings.Join(roles, ", "))
+	return "", refuse("this needs the right %s, and %s %s", right, who, crew.Lacks(name, right))
 }
 
 func withRole(evidence []byte, role string) ([]byte, error) {
@@ -109,7 +101,7 @@ func (c *checker) roles() {
 			if !ok {
 				c.faults.add("people.%s: role %q is not described under roles", name, role)
 			}
-			managed = managed || gives(has, RightManage)
+			managed = managed || staff.Gives(has, RightManage)
 		}
 	}
 	if !managed {

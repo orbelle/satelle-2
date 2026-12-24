@@ -1,0 +1,64 @@
+package staff_test
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+func crew() staff.Staff {
+	return staff.Staff{
+		Roles: map[string][]string{"admin": staff.Rights(), "developer": {staff.Ask, staff.Follow, staff.See, staff.Change}, "user": {staff.Ask, staff.Follow}},
+		Out:   map[string]bool{},
+	}
+}
+
+func TestTheSmallerRightHoldsWhereTheSettingsAndTheMembershipDiffer(t *testing.T) {
+	t.Parallel()
+	s := crew()
+	s.People = map[string][]string{"ann": {"admin"}, "bo": {"developer"}, "cy": {"admin"}, "di": {"user"}, "ed": {"developer"}, "flo": {"developer", "user"}}
+	s.Members = []staff.Member{{Name: "ann"}, {"cy", "user"}, {"di", "developer"}, {"gus", "developer"}, {"flo", "user"}}
+	s.Out["ed"] = true
+	for name, c := range map[string]struct {
+		rights, roles []string
+	}{
+		"ann": {staff.Rights(), []string{"admin"}},
+		"bo":  {s.Roles["developer"], []string{"developer"}},
+		"cy":  {s.Roles["user"], nil},
+		"di":  {s.Roles["user"], nil},
+		"ed":  {nil, nil},
+		"flo": {s.Roles["user"], []string{"user"}},
+		"gus": {s.Roles["developer"], []string{"developer"}},
+		"who": {nil, nil},
+	} {
+		if got := s.Rights(name); !slices.Equal(got, c.rights) {
+			t.Errorf("%s has the rights %v, and not %v", name, got, c.rights)
+		}
+		if got := s.RolesOf(name); !slices.Equal(got, c.roles) {
+			t.Errorf("%s is %v for a route, and not %v", name, got, c.roles)
+		}
+	}
+}
+
+func TestTheLastMemberWhoManagesKeepsThatRight(t *testing.T) {
+	t.Parallel()
+	s := crew()
+	s.People = map[string][]string{"ann": {"user"}, "bo": {"admin"}}
+	s.Members = []staff.Member{{Name: "ann"}}
+	if !s.Managed() || !s.May("ann", staff.Manage) || s.May("ann", staff.Change) {
+		t.Errorf("the only member has the rights %v", s.Rights("ann"))
+	}
+	s.Members = append(s.Members, staff.Member{"bo", "admin"})
+	if s.May("ann", staff.Manage) || !s.May("bo", staff.Manage) {
+		t.Error("the smaller right does not hold although another member manages")
+	}
+	s.Members = []staff.Member{{"ann", "admin"}, {"cy", "admin"}}
+	if s.May("ann", staff.Manage) || !s.May("cy", staff.Manage) {
+		t.Error("the member whom the settings do not lessen does not manage")
+	}
+	s.Members = []staff.Member{{"cy", "user"}}
+	if s.Managed() {
+		t.Error("a factory without a member who may manage counts as managed")
+	}
+}

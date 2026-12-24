@@ -26,8 +26,8 @@
 {{template "fresh" .}}
 <h1>Factories</h1>
 {{if .Content}}<ul class="tiles">
-{{range .Content}}<li class="panel tile"><h2><a href="{{.Href}}">{{.Name}}</a></h2>
-{{if .Fault}}<p class="tone-held">its ledger cannot be read now</p>{{else}}<p class="stand"><span><span class="dot {{if .Serving}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Serving}}active{{else}}no machine{{end}}</span>{{if not .Last.IsZero}} <span class="quiet">last event {{template "ago" .Last}}</span>{{end}}</p>
+{{range .Content}}<li class="panel tile"><h2>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h2>
+{{if .Bare}}{{else if .Fault}}<p class="tone-held">its ledger cannot be read now</p>{{else}}<p class="stand"><span><span class="dot {{if .Serving}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Serving}}active{{else}}no machine{{end}}</span>{{if not .Last.IsZero}} <span class="quiet">last event {{template "ago" .Last}}</span>{{end}}</p>
 <dl>{{range .Counts}}<div><dt>{{.Label}}</dt> <dd{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</dd></div>
 {{end}}</dl>
 <p class="day"><span data-ends="{{.Ends}}">{{.Ended}}</span> {{.Word}}, {{.Machines}}</p>{{end}}</li>
@@ -182,6 +182,30 @@
 {{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
 {{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "close" .}}{{end}}
+
+{{define "own"}}{{template "top" .}}
+<h1>Your requests</h1>
+{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
+{{template "own-times" .}}</section>
+{{else}}<p>You have raised no request here. An AI client that you connect can raise one for you.</p>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "own-times"}}<p class="meta">{{.ID}}, {{if .Ended}}ended at{{else}}at{{end}} {{.Step}} since {{template "time" .Moved}}, asked {{template "time" .Asked}}</p>{{end}}
+
+{{define "own-story"}}{{template "top" .}}
+<p><a href="{{.Base}}">Your requests</a></p>
+{{with .Request}}<h1>{{.Title}}</h1>
+{{template "own-times" .}}
+<section class="panel">{{$.Markdown .Text}}</section>
+{{end}}{{template "bottom" .}}{{end}}
+
+{{define "own-act"}}{{template "top" .}}
+<p><a href="{{.Base}}">Your requests</a></p>
+{{with .Act}}<h1>{{.Says}}</h1>
+<section class="panel"><p>{{.By}} asked this at {{template "time" .Made}}. It {{template "state" .}}.</p>
+{{if .Item}}<p><a href="{{$.Story .Item}}">{{$.Title .Item}}</a></p>{{end}}
+{{if and (eq .State "waits") (not .Back) $.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
+{{end}}{{template "bottom" .}}{{end}}
 
 {{define "cut"}}{{if or .Newer .Older}}<nav class="cut" aria-label="More">{{if .Newer}}<a href="{{.To .Newer}}">Newer</a>{{end}} {{if .Older}}<a href="{{.To .Older}}">Older</a>{{end}}</nav>{{end}}{{end}}
 

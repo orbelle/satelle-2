@@ -67,7 +67,7 @@ func (b *Book) raises(v view, r Result) (raised []entry, err error) {
 			return nil, at(err)
 		}
 		s.From = v.it.ID
-		n, err := b.raise(s.ID, s.Created, ahead)
+		n, err := b.raise(s.ID, s.Created, "", ahead)
 		if err != nil {
 			return nil, at(err)
 		}

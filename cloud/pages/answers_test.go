@@ -71,7 +71,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	all, page := told[pages.List[pages.FactoryAnswer]](w)(p.Factories(ctx, 1))
 	same("the factories", keys(all, func(f pages.FactoryAnswer) string {
-		return fmt.Sprintf("%s %d %t %s", f.Factory, f.Needs, f.Fault != "", f.Page)
+		return fmt.Sprintf("%s %d %t %s", f.Factory, *f.Needs, f.Fault != "", f.Page)
 	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
 	w.shows(page, "Scriptorium active last event", "Actions 3", "Broken its ledger cannot be read now")
 

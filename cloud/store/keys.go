@@ -25,7 +25,7 @@ type Holder struct {
 }
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT a.id, a.principal, c.factory FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
+	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
 		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory)
 	return h, missing(err)
 }
@@ -149,7 +149,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		var key, account int64
 		var factory string
 		var public []byte
-		err := tx.QueryRow(ctx, `SELECT k.id, k.account, k.name, k.factory, k.work, k.public, a.principal FROM cloud.keys k JOIN cloud.accounts a ON a.id = k.account
+		err := tx.QueryRow(ctx, `SELECT k.id, k.account, k.name, k.factory, k.work, k.public, `+called+` FROM cloud.keys k JOIN cloud.accounts a ON a.id = k.account
 			WHERE k.fingerprint = $1 AND k.made IS NOT NULL AND k.revoked IS NULL FOR SHARE OF k`, said.Key).Scan(&key, &account, &c.Key, &factory, &c.Work, &public, &c.Principal)
 		found := !errors.Is(err, pgx.ErrNoRows)
 		if err != nil && found {
@@ -165,7 +165,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if c.Work {
 			as = cloud.ByDevice
 		}
-		if err := credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
+		if err := s.credit(ctx, tx, c.Token, replaces, signing{account: account, machine: said.Host, signed: as, factory: factory, key: &key}); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.key_sign_ins (key, account, machine) VALUES ($1, $2, $3)", key, account, said.Host)

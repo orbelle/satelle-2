@@ -425,6 +425,23 @@ out, is no issue.
 A story is raised by an agent session, at the command line or by an AI client,
 and not on a page. It is changed on its own page.
 
+## Invite people to a factory
+
+The factory describes its roles first, see "What a role may do" and "Members" in
+[The files of a factory](SUBSTRATE.md). Then whoever has the right `manage` opens
+`SERVER/f/NAME/members`, types the address, the name that the others see and the role, and
+presses Invite. The link is shown only then. Satelle sends nothing: give the link to the
+person yourself. It works once, for 7 days, and only for a sign-in with that address.
+
+The same page takes an invitation back, gives a member another role, and takes one out.
+That holds for their next request. A machine that they signed in no longer reaches the
+factory once they lack one of the six rights.
+
+The prime writes each change into the ledger. A prime with an older satelle leaves the
+changes waiting on the server, where they hold already, until it is updated.
+`satelle log` shows them, and `satelle check` names each member who has less than `people`
+says.
+
 ## Actions for the operator
 
 An item can need something that no agent can do, or a decision. `satelle status` then lists the item under
@@ -807,8 +824,8 @@ is a worker in a container: it keeps to its lease as if there were others.
 
 ## Connect an AI client
 
-An AI client such as Claude reads the factories of a server over MCP, and
-changes those that you let it change. It needs only this address, where SERVER is
+An AI client such as Claude reads over MCP what you may see on a server, and
+changes the factories that you let it change. It needs only this address, where SERVER is
 the address of your server, such as `https://v2.satelle.dev`:
 
 ```
@@ -827,7 +844,8 @@ SERVER/mcp
 
 The browser opens the sign-in of the server. Then a page says which client asks,
 where its access goes and what it may do. Choose Allow only if you started this
-yourself. The client then reads every factory that you may see, and changes none.
+yourself. The client then reads what you may see in each factory, and changes nothing.
+Where you only follow your own requests, it reads those alone.
 A token of a machine and a key are not taken.
 
 To let a client change a factory, open **Connected AI clients** in the menu of the person,
@@ -1054,6 +1072,7 @@ these paths and no other:
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
+13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
 
 Anything smaller is a unit test, beside the code.
 

@@ -20,6 +20,10 @@ type Refusal string
 
 func (r Refusal) Error() string { return string(r) }
 
+type Crowded struct{ Refusal }
+
+func (c Crowded) Unwrap() error { return c.Refusal }
+
 func refuse(format string, args ...any) error { return Refusal(fmt.Sprintf(format, args...)) }
 
 var (
@@ -275,6 +279,9 @@ func (b *Book) Bring(set *Set, how Brought, over string, by Actor) (notes []stri
 		if over != "" && over != b.f.applied.Current {
 			return entry{}, ErrOvertaken
 		}
+		if err := b.managed(set); err != nil {
+			return entry{}, err
+		}
 		cannot, err := b.brings(set, how, by)
 		if err != nil {
 			return entry{}, err
@@ -296,8 +303,23 @@ func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 	if err := b.f.applied.May(by, RightManage); err != nil {
 		return err
 	}
+	if err := b.managed(set); err != nil {
+		return err
+	}
 	_, err := b.brings(set, how, by)
 	return err
+}
+
+func (b *Book) managed(set *Set) error {
+	switch {
+	case len(b.f.applied.Members) == 0:
+		return nil
+	case len(set.Roles) == 0:
+		return refuse("this factory has members, and each has a role that the settings describe: these describe none")
+	case !b.f.applied.StaffOf(set).Managed():
+		return refuse("by these settings no member of the factory has the right %s", RightManage)
+	}
+	return nil
 }
 
 func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error) {
@@ -308,7 +330,7 @@ func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error
 		if how.As != AsFirst {
 			return "", refuse("this commit names workflow %s as the one that applies commits of the factory, and nothing is applied yet: the first one is applied in person, with --first REASON", set.Applies.Workflow)
 		}
-		return "", inPerson(set, set.Applies, how, by)
+		return "", b.inPerson(set, set.Applies, how, by)
 	case how.As == AsFirst && b.f.applied.Current != "":
 		return "", refuse("commit %s is applied, so this is not the first one", current.Source)
 	case rule == nil && how.As != "":
@@ -318,7 +340,7 @@ func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error
 	}
 	instead := fmt.Sprintf("raise a story that workflow %s takes, and its step applies what it landed", rule.Workflow)
 	if how.As == AsRepair {
-		if err := inPerson(current, rule, how, by); err != nil {
+		if err := b.inPerson(current, rule, how, by); err != nil {
 			return "", err
 		}
 		if how.Item == "" {
@@ -346,11 +368,11 @@ func (b *Book) brings(set *Set, how Brought, by Actor) (cannot string, err error
 	return "", nil
 }
 
-func inPerson(set *Set, rule *Applies, how Brought, by Actor) error {
-	roles, named := set.People[by.Name]
-	who := Actor{Name: by.Name, Roles: roles}
+func (b *Book) inPerson(set *Set, rule *Applies, how Brought, by Actor) error {
+	crew := b.f.applied.madeBy(by.Maker).StaffOf(set)
+	who := Actor{Name: by.Name, Roles: crew.RolesOf(by.Name)}
 	switch {
-	case by.Kind != ledger.KindPerson || !named || !slices.ContainsFunc(rule.By, who.is):
+	case by.Kind != ledger.KindPerson || !crew.Named(by.Name) || !slices.ContainsFunc(rule.By, who.is):
 		return refuse("only %s applies a commit without a story, in person, and %s is not that person", strings.Join(rule.By, " or "), by.Name)
 	case how.Reason == "":
 		return refuse("a commit that is applied without a story needs a reason")
@@ -387,14 +409,14 @@ func (b *Book) stands(rule *Applies, id string) (string, error) {
 }
 
 func (b *Book) Create(id string, c Created, by Actor) error {
-	return b.record(by, RightAsk, func() (entry, error) { return b.raise(id, c, 0) })
+	return b.record(by, RightAsk, func() (entry, error) { return b.raise(id, c, by.For, 0) })
 }
 
-func (b *Book) raise(id string, c Created, ahead int) (entry, error) {
+func (b *Book) raise(id string, c Created, person string, ahead int) (entry, error) {
 	set := b.f.applied.set(b.f.applied.Current)
 	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
-		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From}
+		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person}
 	flow, ok := set.Workflows[n.Workflow]
 	if !ok {
 		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)

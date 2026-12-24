@@ -11,6 +11,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type notDone struct {
@@ -22,6 +24,7 @@ type notDone struct {
 	Asked  string `json:",omitempty"`
 	Title  string `json:",omitempty"`
 	Reason string
+	Full   bool `json:",omitempty"`
 }
 
 func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
@@ -34,12 +37,16 @@ func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
 }
 
 func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
+	if a.What == cloud.ActMember {
+		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
 	var by engine.Actor
 	var named bool
 	person := cmp.Or(a.Person, a.By)
-	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(person) })
+	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.PersonOf(person, a.Maker) })
 	if a.Person != "" {
 		by = engine.Client(a.By, person)
+		by.Maker = a.Maker
 	}
 	by.Place, by.Act = cloud.Web, a.ID
 	op, err := cloud.OpTakenBack, error(engine.Refusal(cmp.Or(a.BackBy, a.By)+" took it back"))
@@ -62,7 +69,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.Story != nil {
 		title = veil(a.Story.Title)
 	}
-	return f.Book.Note(op, about, notDone{a.What, veil(a.About), veil(a.To), veil(a.At), veil(a.Answer), veil(a.Reason), title, veil(refused.Error())}, by)
+	return f.Book.Note(op, about, notDone{a.What, veil(a.About), veil(a.To), veil(a.At), veil(a.Answer), veil(a.Reason), title, veil(refused.Error()), errors.As(err, new(engine.Crowded))}, by)
 }
 
 func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {

@@ -301,7 +301,7 @@ func posted(r *http.Request) (cloud.Act, error) {
 func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) (home bool, err error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		home := false
-		f, err := h.find(r.Context(), r.PathValue("factory"))
+		f, err := h.find(r.Context(), r.PathValue("factory"), anyRight)
 		if err == nil {
 			home, err = do(r.Context(), f.ID, r)
 		}
@@ -324,6 +324,9 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err != nil {
 		return false, err
 	}
+	if err := h.judge(ctx, factory, a); err != nil {
+		return false, err
+	}
 	if a.What == cloud.ActHold || a.What == cloud.ActUnhold {
 		if err := h.names(ctx, factory); err != nil {
 			return false, err
@@ -333,7 +336,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 }
 
 func (h *Pages) names(ctx context.Context, factory string) error {
-	_, err := h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	_, err := h.read(ctx, factory, engine.RightChange, func(_ Factory, k *kept) (Answer, error) {
 		if by := h.actors(ctx, k); !by.named {
 			return Answer{}, cloud.Refuse(http.StatusForbidden, "%s is not one of the people of this factory.", by.person.Name)
 		}
@@ -343,5 +346,8 @@ func (h *Pages) names(ctx context.Context, factory string) error {
 }
 
 func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
+	if err := h.mayTakeBack(ctx, factory, r.PathValue("act")); err != nil {
+		return false, err
+	}
 	return false, h.source.TakeBack(ctx, factory, r.PathValue("act"))
 }

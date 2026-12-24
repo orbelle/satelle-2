@@ -246,7 +246,10 @@ func (s stage) load(t *testing.T, pause time.Duration, signIns bool) (stop func(
 	}
 	if signIns {
 		replaced := ""
-		work["SignIn"] = func(int) error { _, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject); return err }
+		work["SignIn"] = func(int) error {
+			_, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
+			return err
+		}
 		work["Redeem"] = func(int) error {
 			code := store.Secret()
 			err := s.server.Ask(t.Context(), code, code[:8], "nuc", cloud.ByPerson)

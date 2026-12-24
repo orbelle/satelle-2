@@ -44,7 +44,7 @@ func (w *world) person(name string) Actor {
 	return by
 }
 
-func staff(t *testing.T, described bool) *world {
+func rostered(t *testing.T, described bool) *world {
 	t.Helper()
 	sets := []*Set{staffed("one"), staffed("two")}
 	for _, set := range sets {
@@ -122,7 +122,7 @@ func TestCheckRefusesRolesThatLeaveAPersonOrTheFactoryWithoutRights(t *testing.T
 
 func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 	t.Parallel()
-	w, free := staff(t, true), staff(t, false)
+	w, free := rostered(t, true), rostered(t, false)
 	newID := func() (string, error) { return "tsk_new", nil }
 	acts := []struct {
 		name, right string
@@ -229,7 +229,7 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 
 func TestTheNamesInByAndPersonHoldBesideTheRights(t *testing.T) {
 	t.Parallel()
-	w := staff(t, true)
+	w := rostered(t, true)
 	acts := map[string]func(b *Book, by Actor) error{
 		"the route from inbox to burnt is for owner, and ann is not one": func(b *Book, by Actor) error { return b.Move("plain", "burnt", "", "", by) },
 		"is for the person owner to answer, and ann is not": func(b *Book, by Actor) error {
@@ -249,7 +249,7 @@ func TestTheNamesInByAndPersonHoldBesideTheRights(t *testing.T) {
 
 func TestTheOrchestratorAndAClientNeverAnswerOrManage(t *testing.T) {
 	t.Parallel()
-	w := staff(t, true)
+	w := rostered(t, true)
 	for role, by := range map[string]Actor{Orchestrator: orchestrator, "keeper": Client("Claude for ann", "ann")} {
 		b, store := w.copy()
 		for what, do := range map[string]func() error{

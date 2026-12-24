@@ -985,6 +985,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		ID, Reply                                                                   uint64
 		Note, Kind, Only                                                            string
 		First                                                                       bool
+		Who, Role, Was                                                              string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1008,6 +1009,15 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	if e.Did == "tried" {
 		what = append(what, "commit", said.Set.Source)
+	}
+	if said.Who != "" {
+		what = append(what, said.Who)
+		if said.Role != "" {
+			what = append(what, "as", said.Role)
+		}
+		if said.Was != "" {
+			what = append(what, "and no longer", said.Was)
+		}
 	}
 	marked := false
 	switch e.Did {
