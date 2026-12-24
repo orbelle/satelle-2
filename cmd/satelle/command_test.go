@@ -68,6 +68,11 @@ func TestCheckJudgesTheFolderAsItIsAndChangesNothing(t *testing.T) {
 	w.refused(`step pr names script "gone"`, "check", w.factory)
 	w.refused("satelle.toml", "check", w.stage)
 	w.refused("satelle COMMAND", "check", w.stage, w.stage)
+	w.edit("workflows/delivery.toml", `command = "gone"`, `command = "pr"`)
+	w.edit("workflows/delivery.toml", "park = true", "park = true\nfor = \"person\"")
+	if got := w.ok("check"); !strings.Contains(got, "note: workflow delivery, step blocked: its items wait for a person and it has no answers: nobody can answer them on their page, and satelle move decides\n") || !strings.HasSuffix(got, w.factory+" can be applied") {
+		t.Errorf("with a step that asks a person and has no answers check says %q", got)
+	}
 	if after := w.ok("log"); after != before {
 		t.Errorf("check changed the ledger from\n%s\nto\n%s", before, after)
 	}

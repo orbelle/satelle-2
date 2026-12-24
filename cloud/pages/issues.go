@@ -116,7 +116,7 @@ func (p page) Issues() troubles {
 	for n, i := range seen {
 		r := p.row(i.key, i.follows)
 		r.Cells[0].Waits = i.who + " can mend it"
-		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
+		r.Cells[0].Says, _ = shorten(engine.Opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}
 		stage.Class, stage.Label = "stage", "issue"
 		for _, id := range i.on {

@@ -57,6 +57,12 @@ func messagesOf(body string) (all []string) {
 func TestAStoryOffersOneFieldForTheOrchestratorAndNoButtonThatMovesOrHoldsIt(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		asking(set)
+	})
+	w.create("sto_asks", engine.Created{Title: "Rondel"})
+	w.toLimbo("sto_asks")
 	w.create("sto_held", engine.Created{Title: "Haiku"})
 	w.must(w.book.Pause("sto_held", "", time.Time{}, "no paper", keeper))
 	w.create("sto_gone", engine.Created{Title: "Elegy"})
@@ -65,6 +71,7 @@ func TestAStoryOffersOneFieldForTheOrchestratorAndNoButtonThatMovesOrHoldsIt(t *
 		"sto_1":    {home + "needs", home, listed},
 		"sto_2":    {home, home + "running", listed + "?q=dust"},
 		"sto_3":    {home + "needs", home, listed + "?category=verse"},
+		"sto_asks": {home + "needs", home, listed + "?q=rondel"},
 		"sto_held": {filter("hold"), listed + "?q=haiku"},
 		"sto_gone": {listed + "?ended=1"},
 	} {
@@ -74,7 +81,7 @@ func TestAStoryOffersOneFieldForTheOrchestratorAndNoButtonThatMovesOrHoldsIt(t *
 		}
 		for _, path := range paths {
 			f := w.field(path)
-			if f.text != "Message the orchestrator about this story Send" || f.fields.Get("what") != cloud.ActTell || f.fields.Get("about") != id {
+			if f.text != "Message the orchestrator about this story Send A message decides nothing." || f.fields.Get("what") != cloud.ActTell || f.fields.Get("about") != id {
 				t.Errorf("%s offers %+v", path, f)
 			}
 			body := w.lands(path).Body.String()

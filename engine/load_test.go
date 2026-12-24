@@ -358,6 +358,62 @@ func TestCheckRefusesWordsOfAGateThatCannotBeAsked(t *testing.T) {
 	}
 }
 
+func TestCheckRefusesAnswersThatLeadNowhereOrSayNothing(t *testing.T) {
+	t.Parallel()
+	answer := func(step, title, follows, to string) string {
+		return fmt.Sprintf("[[steps.%s.answers]]\ntitle = %q\nfollows = %q\nto = %q\n", step, title, follows, to)
+	}
+	const at, faulty = "workflow delivery, step ", "blocked, answer 1: "
+	for _, c := range []struct{ old, new, want string }{
+		{parks, parks + answer("blocked", "Sail", "It leaves.", "@prior") + answer("blocked", "Stay", "It ends.", "cancelled"), ""},
+		{parks, parks + answer("blocked", "Sail", "It leaves.", "code"), at + faulty + `to is "code", and no route leads there from this step`},
+		{parks, parks + answer("blocked", "Sail", "It leaves.", ""), at + faulty + `to is "", and no route leads there from this step`},
+		{parks, parks + answer("blocked", " ", "It leaves.", "@prior"), at + faulty + "title is not one line of text"},
+		{parks, parks + answer("blocked", "Sail", "It leaves.\nToday.", "@prior"), at + faulty + "follows is not one line of text"},
+		{parks, parks + answer("blocked", "Sail", "It leaves.", "@prior") + answer("blocked", "Sail", "It ends.", "cancelled"), at + `blocked, answer 2: the title "Sail" is there twice`},
+		{parks, parks + "for = \"hold\"\n" + answer("blocked", "Sail", "It leaves.", "@prior"), at + `blocked: it has answers, and for = "hold" asks no person`},
+		{"[steps.plan]\n", answer("plan", "Sail", "It leaves.", "blocked") + "[steps.plan]\n", at + "plan: it has answers, and its items do not wait there for a person to move them"},
+	} {
+		got := ""
+		if _, err := Check(loaded(t, edited(t, "delivery.toml", c.old, c.new))); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.new, got, c.want)
+		}
+	}
+}
+
+func TestCheckNamesAStepThatWaitsForAPersonAndHasNoAnswers(t *testing.T) {
+	t.Parallel()
+	const says = "workflow delivery, step blocked: its items wait for a person and it has no answers: nobody can answer them on their page, and satelle move decides"
+	const back = "from = [\"blocked\"]\nto = \"@prior\""
+	for _, c := range []struct {
+		name    string
+		changes []string
+		named   bool
+	}{
+		{"open to the orchestrator", nil, false},
+		{"for a person", []string{parks, parks + "for = \"person\"\n"}, true},
+		{"for a person, with answers", []string{parks, parks + "for = \"person\"\n" + theWords}, false},
+		{"for the orchestrator", []string{parks, parks + "for = \"orchestrator\"\n"}, false},
+		{"on hold", []string{parks, parks + "for = \"hold\"\n"}, false},
+		{"with a way onward for a person alone", []string{back, onlyAPerson}, true},
+	} {
+		var changes []string
+		for i := 0; i < len(c.changes); i += 2 {
+			changes = append(changes, "delivery.toml", c.changes[i], c.changes[i+1])
+		}
+		notes, err := Check(loaded(t, edited(t, changes...)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if slices.Contains(notes, says) != c.named {
+			t.Errorf("%s: %q", c.name, notes)
+		}
+	}
+}
+
 func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
 	const missing = `workflow delivery, step unit-tests names gate "units", which does not exist`
 	for _, c := range []struct{ file, old, new, want string }{

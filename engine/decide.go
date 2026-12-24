@@ -97,6 +97,7 @@ type Action struct {
 	LabelWait   Duration   `json:"-"`
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
+	Answered    *Answered  `json:",omitempty"`
 	seq         uint64
 	crowded     bool
 }

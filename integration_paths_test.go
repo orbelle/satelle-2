@@ -27,6 +27,7 @@ var paths = []string{
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut",
+	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",

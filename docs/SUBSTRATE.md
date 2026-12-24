@@ -614,6 +614,9 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
 | `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones; the page Active and the screen have those past the backlog under Next), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. Whom they wait for then follows from the routes: `orchestrator` when a route onward names it in `by` or has no `by`, and `operator` when only a person may take one. With `for = "person"` it is always `operator`, whatever the routes say. `satelle check` names each parked step without `for`, with its workflow and file, and still passes. |
+| `steps.NAME.answers.title` | The words of a button with which a person answers an item that waits at this step for a person, as in `[[steps.asked.answers]]`. See "The answers at a step that waits for a person". |
+| `steps.NAME.answers.follows` | What follows from this answer, on one line. |
+| `steps.NAME.answers.to` | Where the answer takes the item: the `to` of a route that leaves this step, also `@prior`. |
 | `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is an issue on Active, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
@@ -1220,6 +1223,11 @@ waits = "backlog"
 
 [steps.inbox]
 
+[[steps.inbox.answers]]
+title = "Let it in"
+follows = "It waits in the backlog for its turn."
+to = "backlog"
+
 [steps.backlog]
 command = "plan"
 pass = "build"
@@ -1387,6 +1395,43 @@ command = "test"
 default = "delivery"
 ```
 
+### The answers at a step that waits for a person
+
+An item can wait at a step until a person moves it: at a parked step with `for = "person"`, or at one without work and
+without `pass` that only a person may move it on from. With `answers` the step says what that person can answer:
+
+```toml
+[steps.asked]
+park = true
+for = "person"
+
+[[steps.asked.answers]]
+title = "Yes"
+follows = "It is deployed now."
+to = "deploy"
+
+[[steps.asked.answers]]
+title = "No"
+follows = "Nothing is deployed, and the story ends."
+to = "cancelled"
+```
+
+- The question is the reason with which the item came to the step, as `satelle move ID asked "Deploy it, yes or no?"`
+  gives it.
+- The opened item on the web has a button for each answer, in this order, with what follows from it. A note can go with
+  each. `satelle reply NUMBER 1 "NOTE"` gives the first answer at a terminal. The number is on the page.
+- An answer is a move by its route. It opens no way that the workflow does not have: `by`, `when` and `gates` of the
+  route hold, and whoever answers has the right `answer`. When a gate of the route fails, the question is open again.
+- The ledger holds the question, the answer, the note and who gave it in the record of the move. The step that the item
+  moves to is given them as it is given the answer to an action: a script in `SATELLE_ASKED`, `SATELLE_REPLY` and
+  `SATELLE_REPLY_NOTE`, and an agent among its facts.
+- An item that is on hold, has an open action or is a trial asks nothing here.
+- `satelle check` names each step whose items wait for a person and that has no `answers`, and still passes. The page of
+  such an item names the command that decides. It refuses an answer whose `to` no route from the step has.
+
+A program from before these keys cannot read the file: set them only when every machine and the server run a release that
+knows them.
+
 ### An inbox before the backlog
 
 A workflow with `waits` holds its stories at the steps before that one. A held story takes no place, is not counted by
@@ -1404,9 +1449,24 @@ waits = "backlog"
 [steps.inbox]
 gates = ["story-shape"]
 
+[[steps.inbox.answers]]
+title = "Let it in"
+follows = "It waits in the backlog for its turn."
+to = "backlog"
+
+[[steps.inbox.answers]]
+title = "Send it back"
+follows = "Whoever raised it says more."
+to = "returned"
+
 [steps.returned]
 park = true
 for = "person"
+
+[[steps.returned.answers]]
+title = "It is complete"
+follows = "The inbox judges it again."
+to = "inbox"
 
 [steps.backlog]
 pass = "build"
@@ -1611,6 +1671,16 @@ pass = "build"
 [steps.returned]
 park = true
 for = "person"
+
+[[steps.returned.answers]]
+title = "It is still wanted"
+follows = "It waits in the backlog again."
+to = "backlog"
+
+[[steps.returned.answers]]
+title = "Drop it"
+follows = "It ends as cancelled."
+to = "cancelled"
 
 [steps.build]
 command = "build"
@@ -2096,6 +2166,16 @@ end = true
 [steps.blocked]
 park = true
 for = "person"
+
+[[steps.blocked.answers]]
+title = "Go on"
+follows = "It goes back to the step that it came from."
+to = "@prior"
+
+[[steps.blocked.answers]]
+title = "Cancel it"
+follows = "It ends as cancelled."
+to = "cancelled"
 
 [steps.cancelled]
 end = true

@@ -148,7 +148,8 @@ type Step struct {
 	When       When
 	End        bool
 	Park       bool
-	For        string `json:",omitempty"`
+	For        string       `json:",omitempty"`
+	Answers    []StepAnswer `json:",omitempty"`
 	Carried    string
 	Raises     *Raises  `json:",omitempty"`
 	Stories    *Awaited `json:",omitempty"`

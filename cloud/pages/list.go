@@ -369,7 +369,7 @@ func (l *list) fits(k *kept, e placed) bool {
 			whole = append(whole, "status:"+in.Standing(it).Name)
 		}
 		if e.listed() {
-			for _, call := range calls(it) {
+			for _, call := range k.calls(it) {
 				whole = append(whole, "action:"+call.Kind)
 			}
 		}

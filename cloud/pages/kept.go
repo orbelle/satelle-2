@@ -165,8 +165,8 @@ func (k *kept) lists(due []engine.Action) {
 	k.sent = map[[32]byte]string{}
 }
 
-func questions(it *engine.Item) (all []uint64) {
-	for _, call := range calls(it) {
+func (k *kept) questions(it *engine.Item) (all []uint64) {
+	for _, call := range k.calls(it) {
 		all = append(all, call.ID)
 	}
 	return all
@@ -175,7 +175,7 @@ func questions(it *engine.Item) (all []uint64) {
 func (k *kept) toAsk() (about []string) {
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
-		if len(questions(it)) != 0 || it.Call != nil {
+		if len(k.questions(it)) != 0 || it.Call != nil {
 			about = append(about, id)
 		}
 		if n := len(it.Given); n != 0 && !it.Ended && it.Given[n-1].Over == "" {
@@ -204,7 +204,7 @@ func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.O
 			}
 			continue
 		}
-		if _, first := given[a.For]; !first && replies(a) && slices.Contains(questions(it), a.For) && !waits(cloud.BackOf(a.ID)) {
+		if _, first := given[a.For]; !first && replies(a) && slices.Contains(k.questions(it), a.For) && !waits(cloud.BackOf(a.ID)) {
 			given[a.For] = a
 		}
 	}
@@ -229,7 +229,7 @@ func (k *kept) heed(acts []cloud.Act) (changed bool) {
 }
 
 func (k *kept) replying(it *engine.Item) (says string, all bool) {
-	for _, question := range questions(it) {
+	for _, question := range k.questions(it) {
 		a, answered := k.answered[question]
 		if !answered {
 			return "", false
@@ -610,6 +610,9 @@ func (k *kept) summary(due []engine.Action) status {
 		case a.Kind == engine.KindCheck, k.again[a.Item] != nil, a.Kind == engine.KindWait && (held[a.Item] || answered):
 		case a.Kind == engine.KindWait && set:
 			l.Aside, l.Since = true, aside.Since
+			if question := k.station(it); question != nil {
+				l.Ask = question.ID
+			}
 			s.list(aside.For, l)
 			shown[a.Item] = true
 		case a.Kind != engine.KindWait || a.Attempt == 0 && !shown[a.Item]:

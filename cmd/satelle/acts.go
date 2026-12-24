@@ -635,7 +635,7 @@ func (c call) reply(f *host.Factory) error {
 		return err
 	}
 	if question != nil {
-		c.say("answered %s: %s", question.Title, c.args[1])
+		c.say("answered %s: %s", question.Title, engine.Replied{Call: *question, Answer: c.args[1]}.Says())
 		return nil
 	}
 	given := f.Answered(action)

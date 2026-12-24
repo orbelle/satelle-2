@@ -163,8 +163,12 @@ func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
 func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
 
+func (p page) starts(l line, by engine.Actor) bool {
+	return p.applied.May(by, engine.RightChange) == nil && engine.MayStart(p.applied, l.due, by)
+}
+
 func (p page) Starts(l line) []form {
-	if !p.may(engine.RightChange) || !engine.MayStart(p.applied, l.due, p.who) {
+	if !p.named || !p.starts(l, p.who) {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActStart, About: l.Queue})}
@@ -275,9 +279,9 @@ func (k *kept) recallable(acts []cloud.Act, a cloud.Act) bool {
 		g, given := givenAt(it, e.Sequence)
 		return given && g.Over == "" && g.BackBy == ""
 	case a.What == cloud.ActReply:
-		return it.Call != nil && it.Call.ID == a.For
+		return k.asking(it, a.For) != nil
 	}
-	return a.What == cloud.ActAnswer && !settled && slices.Contains(questions(it), a.For)
+	return a.What == cloud.ActAnswer && !settled && slices.Contains(k.questions(it), a.For)
 }
 
 func givenAt(it *engine.Item, answer uint64) (g engine.GivenAnswer, given bool) {
@@ -296,8 +300,8 @@ func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 	if g, given := givenAt(it, k.acts[a.ID].Sequence); given {
 		return k.applied.MayTakeBack(who, it, g)
 	}
-	if it != nil && it.Call != nil && it.Call.ID == a.For {
-		return k.applied.MayReply(who, it, it.Call)
+	if open := k.asking(it, a.For); open != nil {
+		return k.applied.MayReply(who, it, open)
 	}
 	if it != nil && a.What == cloud.ActAnswer && !a.Waiting() {
 		return k.applied.MayLead(who, it)
@@ -307,6 +311,9 @@ func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 
 func (p page) answers(s *sent, settled uint64) {
 	first, at := p.kept.replied(s.About, s.For)
+	if open := p.kept.asking(p.state.Items[s.About], s.For); open != nil && first.Call.Title == "" {
+		first.Call = open.Call
+	}
 	own := engine.Replied{Call: first.Call, Answer: s.Answer}
 	s.Chose = strings.TrimPrefix(first.Call.Title+": "+own.Says(), ": ")
 	s.Reply = strings.TrimSuffix(fmt.Sprintf("answer action %d, %s", s.For, first.Call.Title), ", ") + ": " + own.Says()

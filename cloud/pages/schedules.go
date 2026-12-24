@@ -121,6 +121,6 @@ func (k *kept) scheduleOf(s engine.Scheduled) ScheduleAnswer {
 }
 
 func (page) Short(text string) string {
-	short, _ := shorten(opening(text), why)
+	short, _ := shorten(engine.Opening(text), why)
 	return short
 }
