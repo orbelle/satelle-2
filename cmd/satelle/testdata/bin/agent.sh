@@ -30,6 +30,18 @@ gate=$(fact gate)
 change=$(fact 'the change')
 writes=$(fact 'files that may be written')
 model=$(printf '%s\n' "$arguments" | sed -n '/^--model$/{n;p;}')
+talk=$(fact talk)
+if test -n "$talk"; then
+	step=talk
+	printf '%s\n' "$prompt" > "$STAGE/sessions/$id.prompt"
+	printf '%s\n' "$arguments" > "$STAGE/sessions/$id.args"
+	find . -type f | sort > "$STAGE/sessions/$id.sees"
+	note "talk $program $talk $id"
+	test ! -r "$STAGE/limits/$model" || limit "$(cat "$STAGE/limits/$model")"
+	while test -e "$STAGE/pause-talk"; do sleep 0.1; done
+	prompt=$(printf '%s\n' "$prompt" | sed -n '/^Word /h;/^Word /!H;${x;p;}' | sed 's/^> //')
+	say passed "$(order answer)"
+fi
 if test -z "$item"; then
 	echo "$program $model" >> "$STAGE/checks"
 	while test -e "$STAGE/hold/$model"; do sleep 0.1; done

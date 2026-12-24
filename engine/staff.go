@@ -24,7 +24,7 @@ func (b *Book) Member(op string, m staff.Membership, by Actor) error {
 	return b.Note(op, "", m, by)
 }
 
-func (a Applied) service(name string) bool {
+func (a Applied) Service(name string) bool {
 	return slices.ContainsFunc(a.Members, func(m staff.Member) bool { return m.Service && m.Name == name })
 }
 

@@ -23,13 +23,17 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	w.apply(func(set *engine.Set) {
 		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "admin": staff.Rights()}
 		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
-		set.Requests = &engine.Requests{Workflow: "essay"}
+		set.Requests = &engine.Requests{Workflow: "essay", Talk: &engine.Talk{Agent: "scribe", Skill: "advise", Turns: 5, Talks: 5}}
 		set.Inbox = &engine.Inbox{Workflow: "essay", Status: []engine.InboxStatus{{Name: "open", Steps: []string{"idea", "inking", "shelf", "limbo"}, New: true}, {Name: "over", Steps: []string{"printed", "binned"}}}}
 	})
 	cy := engine.Actor{Name: "cy", Kind: ledger.KindPerson}
 	w.must(w.book.Create("sto_90", engine.Created{Title: "A bell for the door", Text: "It **rings**.", Tags: []string{"epic:secret"}}, cy))
 	_, _, err := w.book.Request("sto_91", engine.Created{Title: "A mat"}, engine.Client("Claude for cy", "cy"))
 	w.must(err)
+	w.must(w.book.Say("sto_90", "How loud?", cy))
+	turn, err := w.book.TalkBegin("sto_90", w.talk().Open, "ses-1", "scribe", machine)
+	w.must(err)
+	w.must(w.book.TalkFail("sto_90", turn, "the folder on nuc is missing", machine))
 	w.must(w.book.Create("sto_92", engine.Created{Title: "Not a request of theirs"}, engine.Client("cy", "ann")))
 	told := func(id string, by engine.Actor, what cloud.Act, reason string, full bool) {
 		w.must(w.book.Note(cloud.OpRefused, "", map[string]any{"Reason": reason, "Full": full}, engine.Actor{Name: by.Name, Kind: by.Kind, Act: id}))
@@ -54,7 +58,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	}
 	shows("/f/", "Scriptorium")
 	shows("/f/fac_1/", "Your requests", "A bell for the door", "A mat", "sto_90")
-	shows("/f/fac_1/stories/sto_90", "A bell for the door", "It rings .")
+	shows("/f/fac_1/stories/sto_90", "A bell for the door", "It rings .", "How loud?", "The agent could not answer")
 	shows("/f/fac_1/acts/"+idOf(1), "was refused : no new request is taken now")
 	shows("/f/fac_1/acts/"+idOf(4), "new request A rug")
 	answers := w.answers()
@@ -92,7 +96,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	a, err = answers.Form(ctx, "fac_1")
 	reads("form", a, err)
 	for name, text := range seen {
-		for _, hidden := range []string{"sto_1\"", "sto_2", "sto_92", "epic:secret", "nuc", "17 stories", "last event", "machine", "Ledger", "inked"} {
+		for _, hidden := range []string{"sto_1\"", "sto_2", "sto_92", "epic:secret", "nuc", "17 stories", "last event", "machine", "Ledger", "inked", "scribe"} {
 			if strings.Contains(text, hidden) {
 				t.Errorf("%s shows %q:\n%s", name, hidden, text)
 			}

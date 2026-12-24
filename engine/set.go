@@ -42,6 +42,14 @@ type Set struct {
 
 type Requests struct {
 	Workflow string
+	Talk     *Talk `json:",omitempty"`
+}
+
+type Talk struct {
+	Agent string
+	Skill string
+	Turns int
+	Talks int
 }
 
 type Principle struct {

@@ -168,6 +168,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell("what this machine can do is not known: " + err.Error())
 		}
 	})
+	often(looking, func() { f.converse(tidying, tell, beside.Go) })
 	often(looking, func() { f.noteRoom(tidying, time.Now()) })
 	often(every, func() {
 		if f.role.many() {
@@ -342,7 +343,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		busy[id] = held[id]
 	}
 	f.mu.Unlock()
-	why, full = f.crowded(ctx, a, busy, "this machine", f.number(c))
+	why, full = f.crowded(ctx, a, busy, here, f.number(c))
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
 		return why, false
 	}
@@ -367,7 +368,11 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 		if err != nil {
 			return err.Error(), false
 		}
-		if most, open := agents[a.Agent].AtOnce, sessions(busy, a.Agent); most != 0 && open >= most {
+		most, open := agents[a.Agent].AtOnce, sessions(busy, a.Agent)
+		if who == here {
+			open += f.talks.with(a.Agent)
+		}
+		if most != 0 && open >= most {
 			return fmt.Sprintf("agent %s has %d of %d sessions open", a.Agent, open, most), false
 		}
 	}

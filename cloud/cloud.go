@@ -82,6 +82,9 @@ const (
 	ActMessage     = "message"
 	ActContributor = "contributor"
 	ActAlert       = "alert"
+	ActTalk        = "talk"
+	ActWording     = "wording"
+	ActRaise       = "raise"
 	Yes            = "yes"
 	No             = "no"
 
@@ -591,7 +594,11 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0
 	case ActStart, ActUnhold:
 		return a.About != ""
-	case ActMessage:
+	case ActWording:
+		return a.About != "" && a.To != "" && a.For != 0 && a.Story != nil && strings.TrimSpace(a.Story.Title) != ""
+	case ActRaise:
+		return a.About != "" && a.To != "" && a.For != 0
+	case ActMessage, ActTalk:
 		return a.About != "" && strings.TrimSpace(a.Reason) != ""
 	case ActHold:
 		return a.About != "" && a.Reason != ""

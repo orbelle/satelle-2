@@ -19,7 +19,7 @@ type contributors struct {
 
 func (p page) Contributors(id string) (c contributors) {
 	it := p.state.Items[id]
-	adds := !it.IsTask() && p.kept.contributing() && p.named && p.applied.MayAdd(p.who, it) == nil
+	adds := !it.IsTask() && p.kept.contributing() && p.Account != nil && p.named && p.applied.MayAdd(p.who, it) == nil
 	for _, name := range it.Contributors() {
 		one := contributor{Name: name}
 		if adds && slices.Contains(it.Added, name) {

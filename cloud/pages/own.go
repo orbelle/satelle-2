@@ -10,7 +10,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -51,10 +50,8 @@ type owned struct {
 	Requests []request
 	Request  request
 	Act      sent
-}
-
-func (k *kept) raisedBy(it *engine.Item, name string) bool {
-	return it != nil && !it.IsTask() && it.Trial == nil && name != "" && (it.Raised.For == name || it.Raised.Kind == ledger.KindPerson && it.Raised.By == name)
+	item     *engine.Item
+	mine     string
 }
 
 func requestOf(it *engine.Item) request {
@@ -63,7 +60,7 @@ func requestOf(it *engine.Item) request {
 
 func (k *kept) requests(name string) (own []request) {
 	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; k.raisedBy(it, name) {
+		if it := k.state.Items[id]; it.RaisedBy(name) {
 			own = append(own, requestOf(it))
 		}
 	}
@@ -83,7 +80,7 @@ func (s sent) plain(k *kept, name string) sent {
 	if s.State == stateRefused && read(k.acts[s.ID]).Full {
 		s.Why = noRoom
 	}
-	if !k.raisedBy(k.state.Items[s.Item], name) {
+	if !k.state.Items[s.Item].RaisedBy(name) {
 		s.Item = ""
 	}
 	switch {
@@ -137,19 +134,33 @@ func ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
 }
 
 func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
-	it := k.state.Items[r.PathValue("item")]
-	if !k.raisedBy(it, name) {
+	id := r.PathValue("item")
+	if !k.state.Items[id].RaisedBy(name) {
 		return "", ErrNotFound
 	}
-	acts, err := h.source.Acts(r.Context(), k.id, it.ID)
-	if err != nil {
+	if err := h.ownActs(o, r, k, name, id); err != nil {
 		return "", err
 	}
-	o.Request, o.acts = requestOf(it), acts
-	if o.Account != nil {
-		o.who, o.named = k.applied.Person(name)
+	o.item, o.mine = k.state.Items[id], name
+	o.Request = requestOf(o.item)
+	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
+		o.Layout.Again = again
 	}
 	return o.Request.Title, nil
+}
+
+func (h *Pages) ownActs(o *owned, r *http.Request, k *kept, name string, about ...string) (err error) {
+	if o.acts, err = h.source.Acts(r.Context(), k.id, about...); err != nil {
+		return err
+	}
+	if later(o.acts, k.head) {
+		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
+			return err
+		}
+		o.applied, o.state, o.settled = k.applied, k.state, k.acts
+	}
+	o.who, o.named = k.applied.Person(name)
+	return nil
 }
 
 func (h *Pages) ownAct(o *owned, r *http.Request, k *kept, name string) (string, error) {
@@ -157,21 +168,13 @@ func (h *Pages) ownAct(o *owned, r *http.Request, k *kept, name string) (string,
 	if !cloud.ActID(id) {
 		return "", ErrNotFound
 	}
-	acts, err := h.source.Acts(r.Context(), k.id, withBack(id)...)
-	if err != nil {
+	if err := h.ownActs(o, r, k, name, withBack(id)...); err != nil {
 		return "", err
 	}
-	if a, found := actOf(acts, id); !found || !ownAct(a, name) {
+	if a, found := actOf(o.acts, id); !found || !ownAct(a, name) {
 		return "", ErrNotFound
 	}
-	if later(acts, k.head) {
-		if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
-			return "", err
-		}
-		o.applied, o.state, o.settled = k.applied, k.state, k.acts
-	}
-	o.Content, o.acts = asked{id}, acts
-	o.who, o.named = k.applied.Person(name)
+	o.Content = asked{id}
 	o.Act = o.Asked().plain(k, name)
 	if o.Act.State == stateWaits {
 		o.Layout.Again = again
@@ -191,6 +194,8 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			return lacks(engine.RightAsk)
 		}
 		return nil
+	case cloud.ActTalk, cloud.ActWording, cloud.ActRaise:
+		return h.judgeTalk(ctx, factory, a, access)
 	case cloud.ActReply, cloud.ActTakeBack:
 		if access.May(engine.RightAnswer) {
 			return nil
@@ -266,7 +271,7 @@ func (h *Pages) ownStories(ctx context.Context, factory string, by Filter, page 
 func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r request) (Answer, error)) (Answer, error) {
 	return h.read(ctx, factory, engine.RightFollow, func(f Factory, k *kept) (Answer, error) {
 		it := k.state.Items[id]
-		if !k.raisedBy(it, h.who(ctx, f.ID)) {
+		if !it.RaisedBy(h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
 		return do(requestOf(it))

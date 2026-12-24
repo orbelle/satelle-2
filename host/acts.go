@@ -16,14 +16,14 @@ import (
 )
 
 type Story struct {
-	Title      string
-	Text       string
-	Category   string
-	Tags       []string
-	Repository string
-	Source     string
-	SourceName string `toml:"source_name" json:"source_name"`
-	Link       string
+	Title      string   `toml:"title"`
+	Text       string   `toml:"text"`
+	Category   string   `toml:"category"`
+	Tags       []string `toml:"tags"`
+	Repository string   `toml:"repository"`
+	Source     string   `toml:"source"`
+	SourceName string   `toml:"source_name" json:"source_name"`
+	Link       string   `toml:"link"`
 }
 
 func (f *Factory) wording(ctx context.Context, file string) (c Config, s Story, err error) {

@@ -146,6 +146,7 @@ type Factory struct {
 	checks  map[string]int
 	kept    sync.Mutex
 	told    told
+	talks   talks
 	asides  asides
 	pending pendings
 

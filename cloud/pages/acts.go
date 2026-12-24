@@ -91,6 +91,12 @@ func (s sent) Says() string {
 			return strings.TrimSpace("take out contributor " + s.At)
 		}
 		return strings.TrimSpace("add contributor " + s.At)
+	case cloud.ActTalk:
+		return "word to the agent"
+	case cloud.ActWording:
+		return "change of " + s.To + " in the drafts"
+	case cloud.ActRaise:
+		return "raise " + s.To + " from the drafts"
 	}
 	return s.What + " " + s.About
 }
@@ -213,7 +219,9 @@ func (p page) RemoteSwitch() []form {
 }
 
 func (p page) Sent(about string) (shown []sent) {
-	of := slices.DeleteFunc(p.of(about), func(a cloud.Act) bool { return a.What == cloud.ActTakeBack && a.To != "" })
+	of := slices.DeleteFunc(p.of(about), func(a cloud.Act) bool {
+		return a.What == cloud.ActTakeBack && a.To != "" || slices.Contains(talkActs, a.What)
+	})
 	for i, a := range of {
 		if s := p.sent(a); s.State == stateWaits || s.State == statePerson || s.Takes != nil || i == len(of)-1 {
 			shown = append(shown, s)
@@ -389,6 +397,12 @@ func posted(r *http.Request) (cloud.Act, error) {
 	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
 		At: r.PostFormValue("at"), For: entered, Answer: cmp.Or(r.PostFormValue("answer"), r.PostFormValue("option")), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
+	switch a.What {
+	case cloud.ActTalk:
+		a.Reason = plainLines(a.Reason)
+	case cloud.ActWording:
+		a.Story = postedDraft(r)
+	}
 	if a.What == cloud.ActHold && a.Reason == "" {
 		return a, cloud.Refuse(http.StatusBadRequest, "A hold needs a reason. Go back and say why.")
 	}
@@ -407,6 +421,10 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 		}
 		if err != nil {
 			h.site.Fault(w, r, err)
+			return
+		}
+		if slices.Contains(talkActs, r.PostFormValue("what")) {
+			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atTalk, http.StatusSeeOther)
 			return
 		}
 		act := r.PathValue("act")
