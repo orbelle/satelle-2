@@ -148,6 +148,15 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 			return engine.Refusal("this act names no commit")
 		}
 		return f.HandIn(ctx, a.About, *a.Code, by)
+	case cloud.ActTake:
+		var words cloud.Story
+		if a.Story != nil {
+			words = *a.Story
+		}
+		_, err := f.Take(a.Items, words.Title, words.Text, a.Reason, by)
+		return err
+	case cloud.ActDecline:
+		return f.Decline(a.About, a.Reason, by)
 	case cloud.ActMessage:
 		_, err := f.WriteMessage(a.About, a.Reason, by)
 		return err
@@ -162,7 +171,7 @@ func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
 	if a.Story == nil {
 		return engine.Refusal("this act holds no request")
 	}
-	id, before, err := f.request(Story(*a.Story), a.Code, by)
+	id, before, err := f.request(Story(*a.Story), a.Code, a.Process, by)
 	if err != nil || before == 0 {
 		return err
 	}

@@ -72,6 +72,10 @@ satelle apply --repair "the script land is broken" --story sto_1    # the workfl
   workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
   does not stop by itself, put it on hold first with `satelle hold ID REASON`.
 
+The factory can also say that only somebody with the right `manage` starts such a story: see "Who starts a change of the
+process" in [The files of a factory](SUBSTRATE.md). Everybody else
+[asks for the change](#ask-for-a-change-of-the-process).
+
 ## Act on a story
 
 The orchestrator or a person moves a story when its workflow leaves that to
@@ -457,6 +461,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   number of issues is not among them
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
+- Process, with the number of open requests about the process, in a factory that keeps them
+  apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
 - under the heading Operations: Epics, in a factory that names them, Performance, with
   the number of its repositories, Machines and Agents once one is known, and Members
@@ -641,7 +647,9 @@ after no such item waits.
 ### Raising a story
 
 A story is raised by an agent session, at the command line or by an AI client.
-On a page only a [draft of a talk](#talk-a-request-through-with-the-agent) is raised.
+A page raises one only from a [draft of a talk](#talk-a-request-through-with-the-agent),
+or, on the page Process, from the
+[requests about the process](#ask-for-a-change-of-the-process) that are taken up.
 A story is changed on its own page. Who does not know the form of a
 story [asks in plain words](#ask-for-something-in-plain-words) with
 `satelle request`.
@@ -738,6 +746,33 @@ satelle hand-in sto_1f0c2a9b --repository house --branch lamp \
 The same command adds code to a request that has none. It is for whoever raised the request and may `ask`, and for
 whoever may `change`. An AI client uses the tool `hand_in`. A script can put code into a new request and does not hand it
 in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
+
+### Ask for a change of the process
+
+Where only somebody with the right `manage` starts a change of the workflows, gates,
+agents or rules, everybody else asks for one:
+
+```sh
+satelle request --process "The review of a text of one line takes an hour. Can it be left out?"
+```
+
+An AI client does it with the tool `request` and `process`. Say to it that you want to ask
+for a change of the process. The request starts nothing: it waits until somebody takes it
+up or declines it. `satelle story show ID` and the page of the request say what became of
+it, and why.
+
+Somebody with `manage` finds the open ones on the page Process, takes up those that are
+ticked as one story, or declines one with a reason. In a shell:
+
+```sh
+satelle process ls
+satelle process take sto_1f0c2a9b sto_77d01e3c --title "A shorter review" --reason "agreed for texts of one line"
+satelle process decline sto_0b9d4e55 "the review found two faults last week"
+```
+
+The story holds the words of each request and who asked. Without `--title` it has the title
+of the first. `satelle process take ID --text TEXT` puts TEXT above the words of the
+requests, and `satelle process ls --json` gives the whole words of each open one.
 
 ### Pass on what comes from another system
 
@@ -1454,7 +1489,7 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 | Tool | What it changes |
 |---|---|
 | `raise` | raises a story |
-| `request` | [puts in a request](#ask-for-something-in-plain-words) in the words of the person |
+| `request` | [puts in a request](#ask-for-something-in-plain-words) in the words of the person, also one [about the process](#ask-for-a-change-of-the-process) |
 | `hand_in` | [hands in code](#hand-in-code-of-your-own) for a request, the first or a later commit |
 | `change` | replaces what a story says |
 | `move` | moves a story by a route of its workflow, such as to stop or resume it |
@@ -1846,6 +1881,7 @@ these paths and no other:
 14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, and it is taken out.
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 16. A developer hands in a commit of a fork, and sees on its request what became of it.
+17. Somebody without the right asks for a change of the process, the owner takes several requests into one story, it is applied, and whoever asked reads what became of theirs.
 
 Anything smaller is a unit test, beside the code.
 
@@ -1934,7 +1970,7 @@ go test -tags perf -count=1 -v ./engine
 The train may use `make check` as is.
 
 The 15 minute timeout leaves room for a busy machine. The integration package
-takes about a minute on a 16-thread machine. It is the ten
+takes about a minute on a 16-thread machine. It is the
 [paths of a user](#the-paths-of-a-user). They all run in parallel
 (`t.Parallel()`), and at most two of them start containers. They start, watch
 and end programs through `testutil.Start`, which fails the test at once when a

@@ -161,6 +161,8 @@ type Item struct {
 	Category string
 	Tags     []string
 	Revision Revision
+	Process  bool
+	Led      string
 
 	Title      string
 	Text       string
@@ -406,6 +408,13 @@ type Created struct {
 	For        string      `json:",omitempty"`
 	Alert      *FirstAlert `json:",omitempty"`
 	Code       *Code       `json:",omitempty"`
+	Process    bool        `json:",omitempty"`
+	Takes      *Takes      `json:",omitempty"`
+}
+
+type Takes struct {
+	Requests []string
+	Reason   string `json:",omitempty"`
 }
 
 type tagged struct {
@@ -536,6 +545,7 @@ func (f *folder) follow(e ledger.Event) error {
 			} else {
 				f.places(it, e.Operation)
 				f.lands(it, e.Operation)
+				it.led(e)
 			}
 		}
 		if err != nil {
@@ -884,7 +894,7 @@ func (f *folder) fold(e ledger.Event) error {
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For}, Origin: v.Origin,
+		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For}, Origin: v.Origin, Process: v.Process,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	if v.Code != nil {
 		it.handed(*v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence)
@@ -904,6 +914,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 			f.closeDrafts(from)
 		}
 		f.drafts(it, from)
+	}
+	if v.Takes != nil {
+		f.takes(it, e, at, *v.Takes)
 	}
 	var homes, branches []string
 	homeless := false
@@ -926,6 +939,32 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		if len(branches) == 1 && branches[0] != "" {
 			it.Branch = &Chosen{Name: branches[0], Reason: "the stories that it carries are on it"}
 		}
+	}
+}
+
+func (f *folder) takes(it *Item, e ledger.Event, at time.Time, v Takes) {
+	for _, id := range v.Requests {
+		if request := f.state.Items[id]; request != nil {
+			it.joins(request)
+			f.moved(request, at, Action{Step: request.Step, To: f.applied.set(request.Version).Requests.Taken, Onto: request.Version, Cause: CauseRequest,
+				By: e.Actor, Reason: strings.TrimSuffix(it.ID+" takes it up: "+v.Reason, ": "), seq: e.Sequence})
+		}
+	}
+}
+
+func (it *Item) led(e ledger.Event) {
+	switch e.Operation {
+	case OpCreated, OpTried, OpDescribed, OpReworded:
+	case OpRequested, OpMoved, OpAdopted:
+		if e.ActorKind == ledger.KindSatelle {
+			return
+		}
+	default:
+		return
+	}
+	it.Led = ""
+	if e.ActorKind == ledger.KindPerson {
+		it.Led = e.Actor
 	}
 }
 

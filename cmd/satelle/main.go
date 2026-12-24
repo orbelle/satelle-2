@@ -42,16 +42,23 @@ var usage = `satelle COMMAND
   story contributor ID add|remove NAME [--for NUMBER]
                                     let a person of the factory contribute to a story, or no longer; it prints who
                                     contributes now. Whoever raised it always does
-  request [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
+  request [--process] [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
                                     ask for something in plain words, given as one argument or on standard input; it
                                     prints the ID and the address of the page. Without --title the first line is the
-                                    title; SOURCE and LINK say where it came from, and the same two are raised once
+                                    title; SOURCE and LINK say where it came from, and the same two are raised once;
+                                    --process marks it as one about the process: it starts nothing, and waits for
+                                    somebody with the right manage
   request --repository NAME --branch BRANCH --commit COMMIT [--fork ADDRESS] [TEXT]
                                     the same, with a commit that you wrote, which its story starts from; it takes the
                                     options above too
   hand-in REQUEST --repository NAME --branch BRANCH --commit COMMIT [--fork ADDRESS]
                                     hand in a commit for a request that is there, or a later one in place of the one
                                     before, while its story has not passed the step that works on it
+  process ls                        list the open requests about the process that you may see
+  process take ID... [--title TITLE] [--text TEXT] [--reason REASON]
+                                    with the right manage: raise one story of the workflow that applies the factory
+                                    folder from those requests, which end; whoever asked reads REASON
+  process decline ID REASON         with the right manage: end such a request, with a reason that whoever asked reads
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
@@ -173,7 +180,7 @@ var usage = `satelle COMMAND
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
-story ls, story show, status, log and doctor take --json.
+story ls, story show, process ls, status, log and doctor take --json.
 --for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
 `
 
@@ -254,7 +261,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message" || name == "process") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -262,7 +269,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
+	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
@@ -369,8 +376,11 @@ var commands = map[string]command{
 	"story revise":      {2, 2, call.storyRevise},
 	"story tag":         {3, -1, call.storyTag},
 	"story contributor": {3, 3, call.storyContributor},
-	"request":           {0, 15, call.request},
+	"request":           {0, 16, call.request},
 	"hand-in":           {7, 9, call.handIn},
+	"process ls":        {0, 0, call.processList},
+	"process take":      {1, -1, call.processTake},
+	"process decline":   {2, -1, call.processDecline},
 	"story ls":          {0, 2, call.storyList},
 	"story show":        {1, 1, call.storyShow},
 	"move":              {2, -1, call.move},

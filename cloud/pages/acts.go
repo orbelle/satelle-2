@@ -103,6 +103,8 @@ func (s sent) Says() string {
 		return "raise " + s.To + " from the drafts"
 	case cloud.ActTell:
 		return "message to the orchestrator"
+	case cloud.ActTake:
+		return "take up " + strings.Join(s.Items, ", ")
 	}
 	return s.What + " " + s.About
 }
@@ -162,7 +164,7 @@ func (p page) Answers(l line) (forms []form) {
 	if !p.works(it) || it == nil || p.answered(l) {
 		return nil
 	}
-	for _, open := range engine.Asks(it, p.who) {
+	for _, open := range engine.Asks(p.applied, it, p.who) {
 		if open.Event() == l.Ask {
 			forms = append(forms, p.form(cloud.Act{What: cloud.ActAnswer, About: it.ID, For: l.Ask}))
 		}
@@ -316,7 +318,7 @@ func (p page) reply(s *sent, answer uint64) {
 		s.State, s.Why = stateStands, "it could not be taken back: "+read(p.settled[back.ID]).Reason
 	case asked:
 		s.State, s.Back, s.BackAt = stateWaits, true, back.Made
-	case p.named && p.applied.MayTakeBack(p.who, g) == nil:
+	case p.named && p.applied.MayTakeBack(p.who, it, g) == nil:
 		s.Takes = p.back(s.Act)
 	}
 }
@@ -335,10 +337,10 @@ func givenAt(it *engine.Item, answer uint64) (g engine.GivenAnswer, given bool) 
 func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 	it := k.state.Items[a.About]
 	if g, given := givenAt(it, k.acts[a.ID].Sequence); given {
-		return k.applied.MayTakeBack(who, g)
+		return k.applied.MayTakeBack(who, it, g)
 	}
 	if it != nil && it.Call != nil && it.Call.ID == a.For {
-		return k.applied.MayReply(who, it.Call)
+		return k.applied.MayReply(who, it, it.Call)
 	}
 	return nil
 }
@@ -403,13 +405,20 @@ func posted(r *http.Request) (cloud.Act, error) {
 	}
 	a := cloud.Act{ID: r.PathValue("act"), What: r.PostFormValue("what"), About: r.PostFormValue("about"), To: r.PostFormValue("to"),
 		At: r.PostFormValue("at"), For: entered, Answer: cmp.Or(r.PostFormValue("answer"), r.PostFormValue("option")), Reason: strings.TrimSpace(r.PostFormValue("reason"))}
-	switch a.What {
-	case cloud.ActTalk:
+	switch {
+	case a.What == cloud.ActTalk:
 		a.Reason = plainLines(a.Reason)
-	case cloud.ActWording:
+	case a.What == cloud.ActWording:
 		a.Story = postedDraft(r)
-	}
-	if a.What == cloud.ActHold && a.Reason == "" {
+	case a.What == cloud.ActTake:
+		a.Items = r.PostForm["item"]
+		a.Story = &cloud.Story{Title: strings.TrimSpace(r.PostFormValue("title")), Text: strings.TrimSpace(r.PostFormValue("text"))}
+		if len(a.Items) == 0 {
+			return a, cloud.Refuse(http.StatusBadRequest, "No request is chosen. Go back and choose at least one.")
+		}
+	case a.What == cloud.ActDecline && a.Reason == "":
+		return a, cloud.Refuse(http.StatusBadRequest, "A request is declined with a reason, which whoever asked reads. Go back and say why.")
+	case a.What == cloud.ActHold && a.Reason == "":
 		return a, cloud.Refuse(http.StatusBadRequest, "A hold needs a reason. Go back and say why.")
 	}
 	if !a.Whole() {

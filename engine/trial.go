@@ -248,5 +248,5 @@ func (v view) changes(a *Action, onto string) {
 }
 
 func (a Applied) Strays(it *Item) bool {
-	return it.Trial == nil && !it.Ended && a.set(it.Version).Workflows[it.Workflow].has(it.Step) && !a.set(a.Current).Workflows[it.Workflow].has(it.Step)
+	return it.Trial == nil && !it.Ended && !it.Process && a.set(it.Version).Workflows[it.Workflow].has(it.Step) && !a.set(a.Current).Workflows[it.Workflow].has(it.Step)
 }

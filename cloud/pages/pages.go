@@ -151,6 +151,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atProcess, h.page("process", process))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions, h.page("view", actions))
 	for _, kind := range []string{engine.InRunning, engine.InStopped, engine.InHold, engine.InWaiting} {

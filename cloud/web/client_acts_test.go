@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type caller struct {
@@ -102,6 +103,7 @@ func (c *caller) moves() (to map[string]any) {
 func TestAC1EachToolSendsItsAct(t *testing.T) {
 	t.Parallel()
 	c := newCaller(t)
+	c.keepsRequestsAboutTheProcess()
 	wording := cloud.Story{Title: "Ode", Text: "It pours.", Category: "verse", Tags: []string{"long"}, Repository: "attic"}
 	words := map[string]any{"title": " Ode ", "text": "It pours.", "category": "verse", "tags": []string{"long", ""}, "repository": "attic"}
 	calls := []struct {
@@ -114,6 +116,8 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 			cloud.Act{What: cloud.ActRequest, Story: &cloud.Story{Title: "Rain", Text: " \r\nAn ode,\r\nplease. \n", Source: "mail", Link: "https://mail.example/1"}, Code: &cloud.Code{Repository: "attic", Branch: "rain", Commit: strings.Repeat("b", 40)}}},
 		{"hand_in", map[string]any{"story": "sto_1", "repository": "attic", "branch": "rain", "commit": strings.Repeat("a", 40), "fork": "https://forge.example/ann/attic.git"},
 			cloud.Act{What: cloud.ActHandIn, About: "sto_1", Code: &cloud.Code{Repository: "attic", Branch: "rain", Commit: strings.Repeat("a", 40), Fork: "https://forge.example/ann/attic.git"}}},
+		{"request", map[string]any{"text": "One gate less, please.", "process": true},
+			cloud.Act{What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: "One gate less, please."}}},
 		{"change", maps.Collect(both(words, map[string]any{"story": "sto_1", "for": 2})), cloud.Act{What: cloud.ActChange, About: "sto_1", For: 2, Story: &wording}},
 		{"move", map[string]any{"story": "sto_1", "for": 2, "to": "inking", "at": "idea", "reason": "go on"}, cloud.Act{What: cloud.ActMove, About: "sto_1", For: 2, To: "inking", At: "idea", Reason: "go on"}},
 		{"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "no", "reason": "too wet"}, cloud.Act{What: cloud.ActAnswer, About: "sto_1", For: 2, Answer: cloud.No, Reason: "too wet"}},
@@ -121,7 +125,7 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 	}
 	var ids []string
 	for i, call := range calls {
-		call.args["factory"], call.args["key"] = "north", call.tool
+		call.args["factory"], call.args["key"] = "north", fmt.Sprint(call.tool, i)
 		page, data := c.does(call.tool, call.args)
 		id, _ := data["act"].(string)
 		ids = append(ids, id)
@@ -150,6 +154,7 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		"a move to nowhere":   {"move", map[string]any{"story": "sto_1", "for": 2, "to": ""}},
 		"a blank request":     {"request", map[string]any{"text": " \n"}},
 		"code with no commit": {"request", map[string]any{"text": "An ode", "repository": "attic", "branch": "rain"}},
+		"a process with code": {"request", map[string]any{"text": "One gate less", "process": true, "repository": "attic", "branch": "rain", "commit": strings.Repeat("b", 40)}},
 		"code of a stranger":  {"hand_in", map[string]any{"story": "sto_1", "repository": "attic", "branch": "rain", "commit": strings.Repeat("a", 40), "fork": "https://elsewhere.example/ann/attic.git"}},
 		"a zero byte":         {"raise", map[string]any{"title": "a\x00b"}},
 		"a change with less":  {"change", map[string]any{"story": "sto_1", "for": 2, "title": "Ode"}},
@@ -179,6 +184,24 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 	if _, data := c.does("take_back", map[string]any{"factory": "north", "act": ids[0]}); data["state"] != "taken back" {
 		t.Errorf("AC1: an act that was taken back is %v", data)
 	}
+}
+
+func (c *caller) keepsRequestsAboutTheProcess() {
+	c.t.Helper()
+	set, err := engine.Load("../pages/testdata/factory")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	set.Workflows["custom"] = engine.Workflow{Name: "custom", Start: "ruled", Steps: map[string]engine.Step{"ruled": {Command: "rule", Pass: "kept"}, "kept": {End: true}}}
+	set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "custom", Workflow: "custom"})
+	set.Requests = &engine.Requests{Workflow: "essay", Branches: map[string][]string{"attic": {"https://forge.example/*/attic.git"}}, Taken: "printed", Declined: "binned"}
+	set.Applies = &engine.Applies{Workflow: "custom", By: []string{"patron"}, Manage: true, Repository: "attic", Branch: "main"}
+	set.Roles = map[string][]string{"patron": staff.Rights()}
+	set.People = map[string][]string{"ann": {"patron"}}
+	if _, err := c.factory.book.Apply(set, patron); err != nil {
+		c.t.Fatal(err)
+	}
+	c.factory.send()
 }
 
 func both(a, b map[string]any) func(func(string, any) bool) {

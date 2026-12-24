@@ -7,6 +7,7 @@ import (
 	"net/url"
 	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -50,7 +51,7 @@ func (p page) action(it *engine.Item) *action {
 	for i, o := range it.Call.Options {
 		a.Choices = append(a.Choices, choice{o, strconv.Itoa(i + 1)})
 	}
-	if p.named && p.applied.MayReply(p.who, it.Call) == nil {
+	if p.named && p.applied.MayReply(p.who, it, it.Call) == nil {
 		f := p.form(cloud.Act{What: cloud.ActReply, About: it.ID, For: it.Call.ID})
 		a.Form, a.Buttons = &f, buttons(it.Call.Call)
 	}
@@ -173,6 +174,10 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 		return fmt.Sprintf("action %d, %s: %s", action, asked.Call.Title, engine.Replied{Call: *asked.Call, Answer: answer}.Says())
 	}
 	switch e.Operation {
+	case engine.OpCreated:
+		if takes := engine.TakenBy(e); takes != nil {
+			return "created " + e.Subject + ", which takes up " + strings.Join(takes.Requests, ", "), takes.Reason
+		}
 	case engine.OpAsked:
 		var asked engine.Result
 		if json.Unmarshal([]byte(e.Evidence), &asked) == nil && asked.Call != nil {

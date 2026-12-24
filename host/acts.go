@@ -61,12 +61,12 @@ func (s Story) veiled() Story {
 		Source: veil(s.Source), SourceName: veil(s.SourceName), Link: veil(s.Link)}
 }
 
-func (s Story) request(code *cloud.Code) (engine.Created, error) {
+func (s Story) request(code *cloud.Code, process bool) (engine.Created, error) {
 	if !cloud.Story(s).Asks() {
 		return engine.Created{}, engine.Refusal("a request needs a text in UTF-8 that is not blank and holds no zero byte")
 	}
 	v := s.veiled()
-	return engine.Created{Title: cloud.Story(v).Named(), Text: v.Text, Code: (*engine.Code)(code),
+	return engine.Created{Title: cloud.Story(v).Named(), Text: v.Text, Code: (*engine.Code)(code), Process: process,
 		Origin: engine.Origin{Source: strings.TrimSpace(v.Source), Name: strings.TrimSpace(v.SourceName), Link: strings.TrimSpace(v.Link)}}, nil
 }
 
@@ -89,16 +89,16 @@ func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (s
 	return id, f.Book.Create(id, story, by)
 }
 
-func (f *Factory) Request(ctx context.Context, s Story, code *cloud.Code, by engine.Actor) (string, error) {
+func (f *Factory) Request(ctx context.Context, s Story, code *cloud.Code, process bool, by engine.Actor) (string, error) {
 	if _, err := f.Config(ctx); err != nil {
 		return "", err
 	}
-	id, _, err := f.request(s, code, by)
+	id, _, err := f.request(s, code, process, by)
 	return id, err
 }
 
-func (f *Factory) request(s Story, code *cloud.Code, by engine.Actor) (id string, sequence uint64, err error) {
-	story, err := s.request(code)
+func (f *Factory) request(s Story, code *cloud.Code, process bool, by engine.Actor) (id string, sequence uint64, err error) {
+	story, err := s.request(code, process)
 	if err != nil {
 		return "", 0, err
 	}
@@ -114,6 +114,48 @@ func (f *Factory) HandIn(ctx context.Context, id string, code cloud.Code, by eng
 		return err
 	}
 	return f.Book.HandIn(id, engine.Code(code), by)
+}
+
+func (f *Factory) Take(requests []string, title, text, reason string, by engine.Actor) (string, error) {
+	id, err := f.NewID("sto")
+	if err != nil {
+		return "", err
+	}
+	return id, f.Book.Take(requests, id, engine.Created{Title: strings.TrimSpace(veil(title)), Text: veil(text), Reason: strings.TrimSpace(veil(reason))}, by)
+}
+
+func (f *Factory) Decline(id, reason string, by engine.Actor) error {
+	return f.Book.Decline(id, strings.TrimSpace(veil(reason)), by)
+}
+
+func (f *Factory) AboutProcess() ([]engine.Item, error) {
+	reads, err := f.Reader()
+	if err != nil {
+		return nil, err
+	}
+	by, err := f.caller()
+	if err != nil {
+		return nil, err
+	}
+	all := f.MayDo(by, engine.RightManage) == nil
+	open := []engine.Item{}
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, it := range engine.AboutProcess(state) {
+			if all || reads(it.ID) == nil {
+				open = append(open, *it)
+			}
+		}
+	})
+	return open, nil
+}
+
+func (f *Factory) Became(id string) (became string) {
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		if it := state.Items[id]; it != nil {
+			became = engine.Became(state, it)
+		}
+	})
+	return became
 }
 
 func (f *Factory) ReviseStory(ctx context.Context, id, file string, by engine.Actor) error {

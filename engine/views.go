@@ -196,6 +196,8 @@ func (v viewing) place(it *Item) (kind, name string) {
 	_, _, stuck := deciding(v.applied, v.state, time.Time{}).view(it).stuck()
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
+	case it.Process:
+		return InWaiting, ""
 	case is(worked):
 		return InRunning, ""
 	case stuck && it.Paused == nil:

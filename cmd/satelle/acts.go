@@ -306,6 +306,11 @@ func (c call) storyContributor(f *host.Factory) error {
 }
 
 func (c call) request(f *host.Factory) error {
+	about := slices.Index(c.args, "--process")
+	if about >= 0 {
+		c.args = slices.Delete(slices.Clone(c.args), about, about+1)
+	}
+	process := about >= 0
 	s, code, err := c.asked()
 	if err != nil {
 		return err
@@ -317,9 +322,9 @@ func (c call) request(f *host.Factory) error {
 	}
 	var id string
 	if item := scriptOf(by); item != "" {
-		id, err = f.RequestFromScript(c.ctx, item, s, code)
+		id, err = f.RequestFromScript(c.ctx, item, s, code, process)
 	} else if err = c.here(f, act, by); err == nil {
-		id, err = f.Request(c.ctx, s, code, by.Actor)
+		id, err = f.Request(c.ctx, s, code, process, by.Actor)
 	}
 	var kept host.Kept
 	var away host.Away
@@ -328,7 +333,7 @@ func (c call) request(f *host.Factory) error {
 		away, err = kept.Away, nil
 	case errors.As(err, &away):
 		var waits bool
-		if id, waits, err = f.KeepRequest(c.ctx, s, code, by.Actor); !waits {
+		if id, waits, err = f.KeepRequest(c.ctx, s, code, process, by.Actor); !waits {
 			away = host.Away{}
 		}
 	}

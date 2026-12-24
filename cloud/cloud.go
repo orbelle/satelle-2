@@ -87,6 +87,9 @@ const (
 	ActWording     = "wording"
 	ActRaise       = "raise"
 	ActHandIn      = "hand-in"
+	ActTake        = "take"
+	ActDecline     = "decline"
+	AboutProcess   = "process"
 	Yes            = "yes"
 	No             = "no"
 
@@ -574,12 +577,16 @@ type Act struct {
 	Service  bool   `json:"service,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
+
+	Process bool     `json:"process,omitempty"`
+	Items   []string `json:"items,omitempty"`
 }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
 func (a Act) Whole() bool {
 	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
+	texts = append(texts, a.Items...)
 	if s := a.Story; s != nil {
 		texts = append(texts, s.texts()...)
 	}
@@ -625,6 +632,10 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && a.Story != nil
 	case ActHandIn:
 		return a.About != "" && a.Story == nil && a.Code != nil
+	case ActTake:
+		return a.About == AboutProcess && len(a.Items) != 0 && !slices.Contains(a.Items, "")
+	case ActDecline:
+		return a.About != "" && strings.TrimSpace(a.Reason) != ""
 	}
 	return false
 }
@@ -745,6 +756,8 @@ type Order struct {
 	About string `json:"about,omitempty"`
 	Story *Story `json:"story,omitempty"`
 	Code  *Code  `json:"code,omitempty"`
+
+	Process bool `json:"process,omitempty"`
 }
 
 type Answer struct {

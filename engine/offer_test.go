@@ -17,16 +17,19 @@ func (w *world) copied() *Book {
 	return book
 }
 
-func (w *world) agrees(what string) (moves, answers, starts int) {
+func (w *world) agrees(what string, people ...Actor) (moves, answers, starts int) {
 	w.t.Helper()
 	applied, state := w.fold()
 	due, err := w.book.Due()
 	w.must(err)
-	for _, by := range []Actor{owner, bystander, orchestrator} {
+	if len(people) == 0 {
+		people = []Actor{owner, bystander}
+	}
+	for _, by := range append(people, orchestrator) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			same := Created{Title: it.Title, Text: it.Text, Category: it.Category, Tags: it.Tags, Repository: it.Repository}
-			if may, err := Rewordable(applied, state, id), w.copied().Reword(id, same, by); fmt.Sprint(may) != fmt.Sprint(err) {
+			if may, err := Rewordable(applied, state, id, by), w.copied().Reword(id, same, by); fmt.Sprint(may) != fmt.Sprint(err) {
 				w.t.Errorf("AC3: %s: %s is offered to be changed with %v, and changing it says %v", what, id, may, err)
 			}
 			if may, err := Pausable(applied, state, id, by), w.copied().Pause(id, "", time.Time{}, "why", by); fmt.Sprint(may) != fmt.Sprint(err) {
@@ -50,7 +53,7 @@ func (w *world) agrees(what string) (moves, answers, starts int) {
 				}
 			}
 			for _, open := range it.Open {
-				offered := slices.ContainsFunc(Asks(it, by), func(a Attempt) bool { return a.Event() == open.Event() })
+				offered := slices.ContainsFunc(Asks(applied, it, by), func(a Attempt) bool { return a.Event() == open.Event() })
 				if err := w.copied().Finish(open.Answer(Passed, ""), by); (err == nil) != offered {
 					w.t.Errorf("AC1: %s: %s answers %s of %s: %v, and is asked %t", what, by.Name, open.Gate, id, err, offered)
 				}
@@ -133,6 +136,11 @@ func TestAC1WhatIsOfferedIsWhatTheBookTakes(t *testing.T) {
 		"delivery.toml", "from = [\"backlog\"]", "from = [\"first\"]")), owner)
 	back.must(err)
 	back.agrees("the step to come back to is gone")
+
+	kept := governedWorld(t)
+	kept.leads()
+	kept.asksProcess("req_1", "less of it", "cy")
+	kept.agrees("stories of the process are for those with manage", kept.person("ann"), kept.person("bo"))
 }
 
 func TestAC3ThePeopleAreThoseOfTheAppliedSet(t *testing.T) {
@@ -206,7 +214,7 @@ func TestAC3AWordingThatWasChangedSinceIsNotOverwritten(t *testing.T) {
 	if now := w.item("sto_1"); now.Title != "three" || first == 0 {
 		t.Errorf("AC3: the story is %+v", now)
 	}
-	if applied, state := w.fold(); Rewordable(applied, state, "sto_9") == nil {
+	if applied, state := w.fold(); Rewordable(applied, state, "sto_9", owner) == nil {
 		t.Error("AC3: a story that does not exist can be changed")
 	}
 }
@@ -227,11 +235,11 @@ func TestAC4AClientHasNoRoleOfThePerson(t *testing.T) {
 	asked, started := 0, 0
 	for _, id := range state.Order {
 		it := state.Items[id]
-		asked += len(Asks(it, owner))
-		if open := Asks(it, client); len(open) != 0 {
+		asked += len(Asks(applied, it, owner))
+		if open := Asks(applied, it, client); len(open) != 0 {
 			t.Errorf("AC4: a client is asked %+v", open)
 		}
-		for _, open := range Asks(it, owner) {
+		for _, open := range Asks(applied, it, owner) {
 			w.refused(w.copied().Finish(open.Answer(Passed, ""), client), "is for the person")
 		}
 		if way := func(o Way) bool { return o.To == "cancelled" }; !it.Ended && slices.ContainsFunc(Routes(applied, state, id, owner), way) == slices.ContainsFunc(Routes(applied, state, id, client), way) {

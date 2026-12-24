@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"encoding/json"
 	"maps"
 	"slices"
@@ -50,6 +51,9 @@ func (a Applied) within(by Actor, it *Item, right string) (string, error) {
 	if lacks == nil || it == nil || it.IsTask() || it.Contributes(by.person()) || a.May(by, RightContribute) != nil {
 		return role, lacks
 	}
+	if err := a.MayLead(by, it); err != nil {
+		return "", err
+	}
 	return "", refuse("%v; the right %s holds only for the stories that they contribute to, and %s can add them to %s", lacks, RightContribute, strings.Join(a.adders(it, by.Maker), " or "), it.ID)
 }
 
@@ -79,12 +83,58 @@ func (a Applied) adders(it *Item, maker string) (names []string) {
 	return names
 }
 
-func (a Applied) MayReply(by Actor, c *OpenCall) error {
-	return a.May(by, a.toAnswer(by, c.orchestrators()))
+func (a Applied) MayReply(by Actor, it *Item, c *OpenCall) error {
+	return cmp.Or(a.May(by, a.toAnswer(by, c.orchestrators())), a.MayLead(by, it))
 }
 
-func (a Applied) MayTakeBack(by Actor, g GivenAnswer) error {
-	return a.MayReply(by, g.call)
+func (a Applied) MayTakeBack(by Actor, it *Item, g GivenAnswer) error {
+	return a.MayReply(by, it, g.call)
+}
+
+func (a Applied) MayLead(by Actor, it *Item) error {
+	if it.Process {
+		return refuse("%s is a request about the process: somebody with the right %s takes it up or declines it, and nothing else happens to it", it.ID, RightManage)
+	}
+	return a.mayStart(by, it.Workflow)
+}
+
+func (a Applied) mayStart(by Actor, workflow string) error {
+	rule := a.set(a.Current).Applies
+	if rule == nil || !rule.Manage || workflow != rule.Workflow || a.leads(by) {
+		return nil
+	}
+	return refuse("stories of workflow %s are for those with the right %s, and %s is not one of them: ask for the change with satelle request --process \"TEXT\", or with the tool request and process = true",
+		workflow, RightManage, by.Name)
+}
+
+func (a Applied) leads(by Actor) bool {
+	if by.Kind == ledger.KindPerson {
+		return a.May(by, RightManage) == nil
+	}
+	rule := a.set(a.Current).Applies
+	return rule != nil && rule.Orchestrator && (by.Kind == ledger.KindSatelle || by.For == "" && by.is(Orchestrator))
+}
+
+func (a Applied) mayRecord(by Actor, it *Item, n entry) error {
+	if !strings.HasPrefix(n.op, "engine.") || by.Kind == ledger.KindSatelle && n.op != OpCreated && n.op != OpReworded {
+		return nil
+	}
+	to := ""
+	switch v := n.payload.(type) {
+	case declining:
+		return nil
+	case Created:
+		to = v.Workflow
+	case triedEvent:
+		to = v.Workflow
+	}
+	asks := (n.op == OpAsked || n.op == OpReleased) && by.Kind == ledger.KindAgent && by.For == "" && by.is(Orchestrator)
+	if it != nil && (it.Process || !asks) {
+		if err := a.MayLead(by, it); err != nil {
+			return err
+		}
+	}
+	return a.mayStart(by, to)
 }
 
 func (a Applied) toAnswer(by Actor, orchestrators bool) string {

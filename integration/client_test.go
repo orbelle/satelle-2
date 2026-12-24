@@ -102,6 +102,11 @@ func (a *assistant) raises(asked map[string]any) (id string) {
 
 func (a *assistant) sends(tool string, asked map[string]any) (id string) {
 	a.w.t.Helper()
+	return a.carriedOut(a.asksFor(tool, asked).Act).Story
+}
+
+func (a *assistant) asksFor(tool string, asked map[string]any) told {
+	a.w.t.Helper()
 	var got struct{ Data told }
 	a.w.await("the server takes the story", func() bool {
 		said, fault := a.calls(tool, asked)
@@ -110,7 +115,7 @@ func (a *assistant) sends(tool string, asked map[string]any) (id string) {
 		}
 		return !fault && json.Unmarshal([]byte(said), &got) == nil
 	})
-	return a.carriedOut(got.Data.Act).Story
+	return got.Data
 }
 
 func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {

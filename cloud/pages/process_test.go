@@ -1,0 +1,161 @@
+package pages_test
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const wanted = home + "process"
+
+func ruled(set *engine.Set) {
+	set.Repositories = []string{"desk"}
+	set.Workflows["custom"] = engine.Workflow{Name: "custom", Start: "said",
+		Steps:  map[string]engine.Step{"said": {}, "ruled": {Command: "rule", Pass: "kept"}, "kept": {End: true}},
+		Routes: []engine.Route{{From: []string{"said"}, To: "ruled"}, {From: []string{"said"}, To: "kept"}}}
+	set.Workflows["wish"] = engine.Workflow{Name: "wish", Start: "heard",
+		Steps: map[string]engine.Step{"heard": {Agent: "scribe", Skill: "hear", Pass: "granted"}, "granted": {End: true}, "denied": {End: true}}}
+	set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "custom", Workflow: "custom"})
+	set.Roles = map[string][]string{"patron": staff.Rights(), "maker": {"ask", "follow", "see", "change", "answer"}, "user": {"ask", "follow"}}
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {"maker"}, "cy": {"user"}}
+	set.Requests = &engine.Requests{Workflow: "wish", Taken: "granted", Declined: "denied"}
+	set.Applies = &engine.Applies{Workflow: "custom", By: []string{"patron"}, Manage: true, Repository: "desk", Branch: "main"}
+}
+
+func (w *world) wishes(id, title, text, name string) {
+	w.t.Helper()
+	_, _, err := w.book.Request(id, engine.Created{Title: title, Text: text, Process: true}, engine.Client("Claude for "+name, name))
+	w.must(err)
+}
+
+func takeForm(body string) (action string) {
+	if m := regexp.MustCompile(`id="take" method="post" action="([^"]*)"`).FindStringSubmatch(body); m != nil {
+		return m[1]
+	}
+	return ""
+}
+
+func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.staffed, w.source.person = true, "ann"
+	if got := w.get(wanted); got.Code != http.StatusNotFound || strings.Contains(w.page(home+"now"), `href="`+wanted) {
+		t.Errorf("a factory that does not set it answers %d", got.Code)
+	}
+	w.apply(ruled)
+	w.create("sto_80", engine.Created{Title: "Fewer rules", Category: "custom", Repository: "desk"})
+	w.wishes("sto_90", "One gate less", "The critic is *slow*.", "cy")
+	w.wishes("sto_91", "A softer pen", "It scratches.", "bo")
+	w.wishes("sto_92", "No more ink", "It stains.", "cy")
+	list := []string{"Requests about the process 3", "One gate less sto_90, asked by cy at", "The critic is *slow*.", "A softer pen sto_91, asked by bo at", "No more ink"}
+
+	w.source.person = "bo"
+	w.shows(wanted, list...)
+	w.shows(home+"now", "Process 3", "Actions 3")
+	if body := w.get(wanted, "Person", "bo").Body.String(); !strings.Contains(body, "One gate less") || strings.Contains(body, "<form class=\"write\"") || strings.Contains(body, "checkbox") || strings.Contains(body, "Decline") {
+		t.Errorf("whoever has not the right manage gets a form:\n%s", words(body))
+	}
+	w.same("a story of the process, for bo", w.offers(home+"stories/sto_80", "bo"), "Name Add")
+	for _, a := range []url.Values{
+		{"what": {cloud.ActTake}, "about": {cloud.AboutProcess}, "item": {"sto_90"}},
+		{"what": {cloud.ActDecline}, "about": {"sto_90"}, "reason": {"no"}},
+	} {
+		if got := w.post(offered{home + "acts/" + idOf(9), a, ""}); got.Code != http.StatusForbidden || len(w.source.acts) != 0 {
+			t.Errorf("bo sends %v and is answered %d", a, got.Code)
+		}
+	}
+
+	w.source.person = "ann"
+	w.shows(wanted, append(list, "Take it up", "Decline")...)
+	if got := w.offers(home+"stories/sto_80", "ann"); !slices.Contains(got, "Reason Move to ruled") {
+		t.Errorf("ann is offered %q", got)
+	}
+	action := takeForm(w.page(wanted))
+	fields := url.Values{"what": {cloud.ActTake}, "about": {cloud.AboutProcess}}
+	if got := w.post(offered{action, fields, ""}); got.Code != http.StatusBadRequest || len(w.source.acts) != 0 {
+		t.Errorf("taking none is answered %d", got.Code)
+	}
+	fields["item"] = []string{"sto_90", "sto_91"}
+	if got := w.post(offered{action, fields, ""}, "title", "A lighter desk", "text", "Both at once.", "reason", "good ideas"); got.Code != http.StatusSeeOther {
+		t.Fatalf("taking two is answered %d: %s", got.Code, got.Body)
+	}
+	a := w.last()
+	if a.What != cloud.ActTake || !slices.Equal(a.Items, []string{"sto_90", "sto_91"}) || a.Story.Title != "A lighter desk" || a.Story.Text != "Both at once." || a.Reason != "good ideas" {
+		t.Errorf("what is sent is %+v", a)
+	}
+	w.shows(wanted, "ann asked: take up sto_90, sto_91 waits")
+	ann := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}
+	w.must(w.book.Take(a.Items, "sto_93", engine.Created{Title: a.Story.Title, Text: a.Story.Text, Reason: a.Reason}, ann))
+	w.shows(wanted, "Requests about the process 1", "No more ink")
+	w.hides(wanted, "One gate less", "A softer pen")
+	w.shows(home+"stories/sto_93", "A lighter desk", "Both at once.", "sto_90, asked by cy", "sto_91, asked by bo", "created sto_93, which takes up sto_90, sto_91")
+	w.shows(home+"stories/sto_90", "sto_93 takes it up: good ideas; sto_93 is at said", "created sto_93, which takes up sto_90, sto_91")
+
+	if way := regexp.MustCompile(`aria-current="step"><td>[a-z]+<`).FindString(w.page(home + "stories/sto_90")); !strings.HasSuffix(way, ">granted<") {
+		t.Errorf("the way of a request that was taken up ends at %q", way)
+	}
+
+	decline := w.form(wanted, "Decline")
+	if got := w.post(decline, "reason", " "); got.Code != http.StatusBadRequest {
+		t.Errorf("a decline with no reason is answered %d", got.Code)
+	}
+	if got := w.post(decline, "reason", "we need it"); got.Code != http.StatusSeeOther {
+		t.Fatalf("a decline is answered %d: %s", got.Code, got.Body)
+	}
+	if a := w.last(); a.What != cloud.ActDecline || a.About != "sto_92" || a.Reason != "we need it" {
+		t.Errorf("what is sent is %+v", a)
+	}
+}
+
+func TestWhoeverAskedReadsWhatBecameOfTheirRequestAndNothingElse(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.apply(ruled)
+	w.wishes("sto_90", "One gate less", "The critic is slow.", "cy")
+	w.wishes("sto_91", "A secret wish", "Nobody else reads this.", "bo")
+	w.wishes("sto_92", "No more ink", "It stains.", "cy")
+	w.source.staffed, w.source.person = true, "cy"
+	reads := func(id, want string) {
+		t.Helper()
+		w.shows(home+"stories/"+id, "About the process: "+want)
+		w.shows(home, "About the process: "+want)
+		a, err := w.answers().Story(t.Context(), "fac_1", id, 1, 1, 1)
+		w.must(err)
+		data, err := json.Marshal(a)
+		w.must(err)
+		var got struct{ Data pages.OwnAnswer }
+		w.must(json.Unmarshal(data, &got))
+		if !got.Data.Process || got.Data.Became != want {
+			t.Errorf("an AI client of cy reads %s", data)
+		}
+		for name, text := range map[string]string{"the page": w.page(home + "stories/" + id), "the list": w.page(home), "the answer": string(data)} {
+			for _, hidden := range []string{"sto_91", "A secret wish", "Nobody else", "scribe"} {
+				if strings.Contains(text, hidden) {
+					t.Errorf("%s of %s shows %q", name, id, hidden)
+				}
+			}
+		}
+	}
+	reads("sto_90", "waits for somebody with the right manage to take it up or decline it")
+	w.must(w.book.Take([]string{"sto_90", "sto_91"}, "sto_93", engine.Created{Reason: "a good idea"}, patron))
+	w.must(w.book.Decline("sto_92", "we need it", patron))
+	reads("sto_92", "was declined: we need it")
+	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 is at said")
+	w.must(w.book.Move("sto_93", "kept", "", "the gate is gone", patron))
+	reads("sto_90", "sto_93 takes it up: a good idea; sto_93 ended at kept: the gate is gone")
+	for _, path := range []string{wanted, home + "stories/sto_93", home + "stories/sto_91"} {
+		if got := w.get(path); got.Code != http.StatusNotFound {
+			t.Errorf("cy asks for %s and is answered %d", path, got.Code)
+		}
+	}
+}

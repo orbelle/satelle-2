@@ -138,7 +138,7 @@ func TestARequestMadeInAnOutageIsRaisedOnce(t *testing.T) {
 	}
 	keeps := func(link string) string {
 		t.Helper()
-		id, waits, err := w.KeepRequest(t.Context(), wish(link), nil, ann)
+		id, waits, err := w.KeepRequest(t.Context(), wish(link), nil, false, ann)
 		if err != nil || !waits {
 			t.Fatalf("the request is not kept: %v", err)
 		}
@@ -155,7 +155,7 @@ func TestARequestMadeInAnOutageIsRaisedOnce(t *testing.T) {
 	}
 	must(t, w.KeepWords(t.Context(), id, w.worded("Two lamps"), ann))
 	late := keeps("2")
-	first, err := w.Request(t.Context(), wish("2"), nil, ann)
+	first, err := w.Request(t.Context(), wish("2"), nil, false, ann)
 	must(t, err)
 	must(t, w.carryOutKept())
 	it, err := w.item(id)
@@ -171,8 +171,32 @@ func TestARequestMadeInAnOutageIsRaisedOnce(t *testing.T) {
 	if got, _, err := w.do(t.Context(), order); err != nil || got != id {
 		t.Errorf("the script that asks again is given %q %v, and not %s", got, err, id)
 	}
-	if got, waits, err := w.KeepRequest(t.Context(), wish("1"), nil, ann); err != nil || waits || got != id {
+	if got, waits, err := w.KeepRequest(t.Context(), wish("1"), nil, false, ann); err != nil || waits || got != id {
 		t.Errorf("in the next outage the same link is %q %v %v, and not %s", got, waits, err, id)
+	}
+}
+
+func TestARequestAboutTheProcessKeepsItsMarkUntilAMachineIsPrime(t *testing.T) {
+	t.Parallel()
+	w := newGoverned(t)
+	id, waits, err := w.KeepRequest(t.Context(), Story{Text: "one gate less"}, nil, true, ann)
+	if err != nil || !waits {
+		t.Fatalf("the request is not kept: %v", err)
+	}
+	of, waits, err := w.keepOrder(t.Context(), cloud.Order{ID: "run_1", What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: "a softer pen"}})
+	if err != nil || !waits {
+		t.Fatalf("the request of a script is not kept: %v", err)
+	}
+	must(t, w.carryOutKept())
+	due, err := w.Book.Due()
+	must(t, err)
+	for _, id := range []string{id, of} {
+		if it, err := w.item(id); err != nil || !it.Process {
+			t.Errorf("after the outage it is %+v %v", it, err)
+		}
+		if slices.ContainsFunc(due, func(a engine.Action) bool { return a.Item == id && a.Kind != engine.KindWait }) {
+			t.Errorf("%s starts work: %+v", id, due)
+		}
 	}
 }
 

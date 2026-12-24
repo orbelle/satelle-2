@@ -92,13 +92,16 @@ type row struct {
 	Stories    []engine.Linked `json:",omitempty"`
 
 	NewMessages int `json:",omitempty"`
+
+	Process bool   `json:",omitempty"`
+	Became  string `json:",omitempty"`
 }
 
 func rowOf(f *host.Factory, it engine.Item) row {
 	origin := it.Source(cloud.Means)
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
 		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial,
-		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it), NewMessages: it.New()}
+		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it), NewMessages: it.New(), Process: it.Process, Became: f.Became(it.ID)}
 	for _, carried := range it.Carries {
 		r.Carries = append(r.Carries, carried.Item)
 	}
@@ -118,6 +121,13 @@ func (r row) trial() string {
 		return ""
 	}
 	return strings.TrimSuffix(fmt.Sprintf("trial of %.12s by %s: %s", r.Trial.Commit, r.Trial.By, r.Trial.Result), ": ")
+}
+
+func (r row) aboutProcess() [][]string {
+	if !r.Process {
+		return nil
+	}
+	return [][]string{{"about the process", r.Became}}
 }
 
 func (r row) news() string {
@@ -213,7 +223,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
 		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")},
-			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}, alerted(s.Alerts)))
+			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}, alerted(s.Alerts), s.aboutProcess()))
 	switch {
 	case it.TextFromOutside():
 		c.say("")
@@ -1167,6 +1177,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Title                                                                       string
 		Repository, Branch, Fork, Author, Unread, Late                              string
 		Affects                                                                     string
+		Takes                                                                       *engine.Takes
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1206,6 +1217,10 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		if said.Was != "" {
 			what = append(what, "and no longer", said.Was)
 		}
+	}
+	if said.Takes != nil {
+		what = append(what, "taking up", strings.Join(said.Takes.Requests, ", "))
+		said.Reason = said.Takes.Reason
 	}
 	marked := false
 	switch e.Did {

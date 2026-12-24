@@ -16,7 +16,9 @@ type reach struct {
 
 func Needs(applied Applied, state State, id string, brings bool, queued func(string) bool) []string {
 	r := reach{deciding(applied, state, time.Time{}), queued, map[string]bool{}, map[string]bool{}}
-	r.walk(state.Items[id], brings)
+	if it := state.Items[id]; !it.Process {
+		r.walk(it, brings)
+	}
 	delete(r.names, "")
 	return slices.Sorted(maps.Keys(r.names))
 }

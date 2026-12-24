@@ -63,7 +63,7 @@ func (it *Item) joins(from *Item) {
 	from.Stories = include(slices.Clone(from.Stories), it.ID)
 }
 
-func (b *Book) raises(v view, r Result) (raised []entry, err error) {
+func (b *Book) raises(v view, r Result, by Actor) (raised []entry, err error) {
 	may, all := v.step.Raises, slices.Clone(v.it.Stories)
 	if may == nil || r.Gate != "" {
 		return nil, refuse("it gave stories, and step %s has no raises", v.it.Step)
@@ -85,7 +85,7 @@ func (b *Book) raises(v view, r Result) (raised []entry, err error) {
 			return nil, at(err)
 		}
 		s.From = v.it.ID
-		n, err := b.raise(s.ID, s.Created, "", ahead)
+		n, err := b.raise(s.ID, s.Created, by, "", ahead)
 		if err != nil {
 			return nil, at(err)
 		}
@@ -118,6 +118,8 @@ func (v view) unjoined(id string) string {
 		return "it is a task"
 	case it.Trial != nil:
 		return "it is a trial"
+	case it.Process:
+		return "it is a request about the process"
 	case it.Ended:
 		return "it has ended at " + it.Step
 	case v.state.within(it, v.it.ID, map[string]bool{}):
