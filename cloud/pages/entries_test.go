@@ -195,12 +195,15 @@ func TestTheDotHasTheColourOfItsView(t *testing.T) {
 					all[row.id.slice(2)] = ['running', 'held', 'waiting', 'parked'].filter(state => { probe.style.color = 'var(--state-' + state + ')'; return getComputedStyle(probe).color === dot.backgroundColor; }).join(' ') + (parseFloat(dot.width) > 5 ? '' : ' is not there');
 				}
 				return all; })()`, &got)
-			if _, there := got["sto_stopped"]; there {
+			for _, id := range []string{"sto_stopped", "sto_queue", "sto_waits"} {
+				if _, there := got[id]; !there || id != "sto_stopped" && path != home {
+					continue
+				}
 				var plain bool
-				c.Run(`(() => { const badge = document.querySelector('#s-sto_stopped .stage .badge'), probe = badge.cloneNode(true); probe.className = 'badge'; badge.after(probe);
+				c.Run(`(() => { const badge = document.querySelector('#s-`+id+` .stage .badge'), probe = badge.cloneNode(true); probe.className = 'badge'; badge.after(probe);
 					const look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor + s.borderColor; }, same = look(badge) === look(probe); probe.remove(); return same; })()`, &plain)
 				if !plain {
-					t.Errorf("%s: the step of sto_stopped on %s has the colour of a state", scheme, path)
+					t.Errorf("%s: the step of %s on %s has the colour of a state", scheme, id, path)
 				}
 			}
 			for id, tone := range got {

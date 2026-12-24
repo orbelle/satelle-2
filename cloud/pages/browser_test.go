@@ -576,11 +576,11 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 					}
 					c.Run(`(() => {
 						const groups = [...document.querySelectorAll('.group')], box = e => e.getBoundingClientRect(), bar = document.querySelector('#refresh');
-						return {Title: document.querySelector('h1').innerText, Groups: groups.map(e => e.querySelector('h2 a').firstChild.data.trim()),
+						return {Title: document.querySelector('h1').innerText, Groups: groups.map(e => e.querySelector('h2').innerText.replace(/\s*\d+$/, '')),
 							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
 							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
 					})()`, &now)
-					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running"}) || !now.Below || !now.Age || !now.Asks {
+					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running", "Next"}) || !now.Below || !now.Age || !now.Asks {
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}
@@ -731,7 +731,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 			c.Run(`(() => {
 				const box = e => e.getBoundingClientRect(), first = document.querySelector('.views a'), counts = first.querySelectorAll('.count');
 				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(),
-					Beside: counts.length === 1 && counts[0].innerText === '1' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
+					Beside: counts.length === 1 && counts[0].innerText === '3 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
 			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 7 {
@@ -1083,6 +1083,47 @@ func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *te
 	w.must(w.book.Reply(actions[3], engine.ReplyDone, "", patron))
 	w.must(w.book.Reply(actions[1], engine.ReplyDone, "", patron))
 	looks("with the marked ones answered", "--muted", "sto_1", "sto_3")
+}
+
+func TestTheFirstNumberOfActiveIsAmberOnlyWhileAnActionWaitsForTheOperator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	w.create("sto_next", engine.Created{Title: "Ode"})
+	w.toInking("sto_next")
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	looks := func(when, numbers, first string) {
+		t.Helper()
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, home, scheme, 1440)
+			var at struct {
+				Numbers string
+				Colours []string
+			}
+			c.Run(`(() => {
+				const probe = document.createElement('div'), names = {};
+				document.body.append(probe);
+				for (const name of ['muted', 'state-waiting']) { probe.style.color = 'var(--' + name + ')'; names[getComputedStyle(probe).color] = name; }
+				probe.remove();
+				const count = document.querySelector('.views a .count');
+				return {Numbers: count.innerText, Colours: [...count.children].map(e => names[getComputedStyle(e).color] || 'another')};
+			})()`, &at)
+			if want := []string{first, "muted", "muted"}; at.Numbers != numbers || !slices.Equal(at.Colours, want) {
+				t.Errorf("%s, %s: the numbers are %s in %q, and not %s in %q", when, scheme, at.Numbers, at.Colours, numbers, want)
+			}
+		}
+	}
+	looks("with no action", "0 / 0 / 1", "muted")
+	action := w.asks("sto_1", errand)
+	looks("with an action of the orchestrator", "1 / 0 / 1", "muted")
+	w.must(w.book.Release(action, itsKey, keeper))
+	looks("once it is passed on to the operator", "1 / 0 / 1", "state-waiting")
+	w.must(w.book.Reply(action, engine.ReplyDone, "", patron))
+	looks("once the operator answered", "0 / 0 / 1", "muted")
+	w.apply(func(set *engine.Set) { set.People = map[string][]string{"ann": {"patron"}} })
+	w.asks("sto_2", errand)
+	looks("where the operator is asked first", "1 / 0 / 1", "state-waiting")
 }
 
 func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {

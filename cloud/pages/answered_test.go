@@ -55,7 +55,11 @@ func (w *world) lists(when, id string, want bool) {
 	w.t.Helper()
 	for _, person := range viewers {
 		for _, path := range []string{atNow, needs, filter(engine.InActions)} {
-			if _, there := rowsOf(w.as(person, path))["s-"+id]; there != want {
+			body := w.as(person, path)
+			if path == atNow {
+				body = groupOf(body, "Actions")
+			}
+			if _, there := rowsOf(body)["s-"+id]; there != want {
 				w.t.Errorf("%s %s shows %s to %s: %t", when, path, id, person, there)
 			}
 		}
@@ -253,7 +257,8 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	const checks = "1 of 2 passed, patron waits for a machine to take the answer of ann"
 	marked("with no prime")
 	w.checked("with no prime", "sto_3", checks)
-	refreshes(true, "s-sto_2")
+	refreshes(true, "s-sto_2 s-sto_3")
+	w.has("the row of an answered story in Next", words(rowsOf(groupOf(w.page(atNow), "Next"))["s-sto_3"]), "answered by ann, waits for a machine: answer yes")
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}

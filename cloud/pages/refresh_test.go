@@ -692,6 +692,38 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 	refreshed("the entry itself leaves", "2", func() { w.must(w.book.Move("sto_3", "binned", "", "no", patron)) })
 }
 
+func TestTheNumbersOfActiveFollowARefresh(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.toInking("sto_1")
+	d := w.desk(home)
+	d.Run("window.stays = true", nil)
+	shows := func(when, numbers, label, lists string) {
+		t.Helper()
+		d.is(when, "window.stays && document.querySelector('.views a .count').textContent === '"+numbers+"'")
+		d.is(when, "document.querySelector('.views a .count').getAttribute('aria-label') === '"+label+"'")
+		d.is(when, "[...document.querySelectorAll('.group')].map(e => [e.querySelector('h2').innerText, ...[...e.querySelectorAll('tr.row')].map(r => r.id)].join(' ')).join(', ') === '"+lists+"'")
+	}
+	shows("at first", "0 / 0 / 1", "open actions: 0, running: 0, next: 1", "Actions 0, Running 0, Next 1 s-sto_1")
+	for _, s := range []struct {
+		when, numbers, label, lists string
+		do                          func()
+	}{
+		{"once a machine works on it", "0 / 1 / 0", "open actions: 0, running: 1, next: 0", "Actions 0, Running 1 s-sto_1, Next 0", func() { w.start("sto_1") }},
+		{"once it asks", "1 / 0 / 0", "open actions: 1, running: 0, next: 0", "Actions 1 s-sto_1, Running 0, Next 0", func() {
+			_, err := w.book.Ask("sto_1", errand, keeper)
+			w.must(err)
+		}},
+	} {
+		d.change(s.do)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s the page asks for %q", s.when, got)
+		}
+		shows(s.when, s.numbers, s.label, s.lists)
+	}
+}
+
 func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	t.Parallel()
 	w := filled(t)

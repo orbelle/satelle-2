@@ -106,7 +106,12 @@ func (w *world) walked(path string) (all []string) {
 
 func laid(t *testing.T, change func(set *engine.Set)) *world {
 	t.Helper()
-	w := newWorld(t)
+	return laidAt(t, time.Now, change)
+}
+
+func laidAt(t *testing.T, now func() time.Time, change func(set *engine.Set)) *world {
+	t.Helper()
+	w := newWorldAt(t, now)
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}}
 		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
@@ -165,14 +170,38 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	if len(lists) != 3 {
 		t.Fatalf("the menu has not two lists: %q", lists)
 	}
-	w.equal("the work", textsOf(linksOf(lists[1])), "Active 1", "Actions 3", "Stories 8")
+	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Stories 8")
+	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="open actions: 3, running: 1, next: 2">`)
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance 1", "Members")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Stories 0", "Performance 1", "Members")
 	w.shows(home, "No machine has been seen yet.")
 }
 
-func TestTheMenuSaysHowManyRunAndHowManyStoriesAreOpenAndNoOtherNumberBesideActive(t *testing.T) {
+func groupOf(body, name string) string {
+	for _, part := range strings.Split(body, `<section class="group">`)[1:] {
+		part, _, _ = strings.Cut(part, "</section>")
+		if strings.HasPrefix(words(part), name+" ") {
+			return part
+		}
+	}
+	return ""
+}
+
+func (w *world) grouped(person, name string) (all []string) {
+	w.t.Helper()
+	for path := home; ; {
+		part := groupOf(w.as(person, path), name)
+		all = append(all, entriesOf(part)...)
+		older := regexp.MustCompile(`<a href="(\?[^"]*)">Older</a>`).FindStringSubmatch(part)
+		if older == nil {
+			return all
+		}
+		path = home + html.UnescapeString(older[1])
+	}
+}
+
+func TestActiveInTheMenuCountsTheRowsOfActionsRunningAndNext(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.create("sto_ended", engine.Created{Title: "Ended"})
@@ -181,10 +210,32 @@ func TestTheMenuSaysHowManyRunAndHowManyStoriesAreOpenAndNoOtherNumberBesideActi
 	w.finish(w.toPatron("sto_carried"), engine.Passed, "", patron)
 	w.start("sto_carried")
 	w.must(w.book.Do(w.offer(), patron, ""))
-	body := w.page(home)
-	menu, groups := textsOf(viewsOf(body)), headsOf(body)
-	w.equal("the first entry with a stopped story", menu[:1], "Active 1")
-	w.equal("the groups", groups, "Actions 2", "Running 1")
+	for i := range 30 {
+		id := fmt.Sprintf("sto_%02d", i)
+		w.raise(id)
+		w.toInking(id)
+	}
+	const active = "Active 2 / 1 / 34"
+	for _, person := range viewers {
+		for _, path := range []string{home, home + "?coming=2", needs, listed, home + "machines"} {
+			w.equal("the first entry of "+path+" for "+person, textsOf(viewsOf(w.as(person, path)))[:1], active)
+		}
+		w.equal("the groups for "+person, headsOf(w.as(person, home)), "Actions 2", "Running 1", "Next 34")
+		rows := map[string]bool{}
+		for name, want := range map[string]int{"Actions": 2, "Running": 1, "Next": 34} {
+			all := w.grouped(person, name)
+			for _, id := range all {
+				rows[id] = true
+			}
+			if len(all) != want {
+				t.Errorf("%s has %d rows for %s, and not %d: %q", name, len(all), person, want, all)
+			}
+		}
+		if len(rows) != 37 {
+			t.Errorf("Active has %d different rows for %s, and not 37", len(rows), person)
+		}
+	}
+	menu := textsOf(viewsOf(w.page(home)))
 	only := w.page(listed + "?kind=story")
 	if every := w.page(listed); filterOf(every) == filterOf(only) {
 		t.Fatalf("no task is open: %s", filterOf(every))
@@ -194,7 +245,7 @@ func TestTheMenuSaysHowManyRunAndHowManyStoriesAreOpenAndNoOtherNumberBesideActi
 	nuc.Serves = false
 	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
 	w.equal("the group of a machine in trouble", headsOf(w.page(home))[:1], "Issues 1")
-	w.equal("the first entry with a machine in trouble", textsOf(viewsOf(w.page(home)))[:1], "Active 1")
+	w.equal("the first entry with a machine in trouble", textsOf(viewsOf(w.page(home)))[:1], active)
 }
 
 func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
@@ -414,17 +465,79 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 	}
 }
 
-func TestActiveShowsIssuesActionsAndRunningInThisOrder(t *testing.T) {
+func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
-	w.shows(home, "Active Status Members Actions 3 ID Step Who Title Category Age")
+	calm := w.page(home)
+	w.equal("the groups of Active without trouble", headsOf(calm), "Actions 3", "Running 1", "Next 2")
+	if old := regexp.MustCompile(`(?i)"[^"/]*\b(stopped|waiting)\b[^"/]*"|>\s*(stopped|waiting)\b`).FindString(regexp.MustCompile(` (class|id|name|value|formaction)="[^"]*"`).ReplaceAllString(calm, "")); old != "" {
+		t.Errorf("Active calls something %s", old)
+	}
 	nuc := working(5, "nuc")
 	nuc.Serves = false
 	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
 	body := w.page(home)
-	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1")
-	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
+	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1", "Next 2")
+	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs", "sto_waits", "sto_queue")
 	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator Title of sto_stopped")
+}
+
+func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
+	t.Parallel()
+	at := time.Now().UTC().Truncate(time.Second).Add(-24 * time.Hour)
+	w := laidAt(t, func() time.Time { return at }, func(set *engine.Set) {
+		set.Gates["ruler"] = engine.Gate{Ask: "ask-the-ruler", Answer: "hear-the-ruler"}
+		set.Workflows["essay"].Steps["margin"] = engine.Step{Gates: [][]string{{"ruler"}}, Pass: "printed"}
+		essay := set.Workflows["essay"]
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"idea"}, To: "margin"})
+		set.Workflows["essay"] = essay
+	})
+	since := map[string]time.Time{}
+	later := func(id string, do func()) {
+		t.Helper()
+		at = at.Add(time.Hour)
+		since[id] = at
+		do()
+	}
+	ids := []string{"sto_carried", "sto_step", "sto_gate", "sto_told", "sto_queue", "sto_outside", "sto_cellar"}
+	for _, id := range ids {
+		w.raise(id)
+	}
+	queued := func(id string) {
+		t.Helper()
+		w.finish(w.toPatron(id), engine.Passed, "", patron)
+		later(id, func() { w.start(id) })
+	}
+	queued("sto_carried")
+	later("tsk_1", func() { w.must(w.book.Do(w.offer(), patron, "")) })
+	queued("sto_queue")
+	later("sto_step", func() { w.toInking("sto_step") })
+	later("sto_told", func() { w.toInking("sto_told") })
+	w.toInking("sto_gate")
+	begun := w.start("sto_gate")
+	later("sto_gate", func() { w.finish(begun, engine.Passed, "", machine) })
+	w.must(w.book.Move("sto_outside", "margin", "", "measure it", patron))
+	later("sto_outside", func() { w.finish(w.start("sto_outside"), engine.Passed, "", machine) })
+	w.toInking("sto_cellar")
+	later("sto_cellar", func() { w.must(w.book.Move("sto_cellar", "cellar", "", "it is not its turn", patron)) })
+	at = at.Add(time.Hour)
+	nuc := working(4, "nuc")
+	nuc.Offer = json.RawMessage(`{"items":2,"waits":{"sto_told":"no machine has a quill"}}`)
+	w.source.hosts = []cloud.Host{nuc}
+	next := groupOf(w.page(home), "Next")
+	for id, want := range map[string]string{
+		"sto_step": "waits for a machine: step inking", "sto_gate": "waits for a machine: gate critic", "sto_told": "no machine has a quill",
+		"tsk_1": "waits for a machine: step rolling", "sto_carried": "waits for tsk_1, which carries it", "sto_queue": "waits in queue monday",
+		"sto_outside": "gate ruler waits for an answer from outside", "sto_cellar": "set aside from inking: it is not its turn",
+	} {
+		row := rowsOf(next)["s-"+id]
+		if got := says(row); got != want {
+			t.Errorf("the row of %s says %q, and not %q", id, got, want)
+		}
+		if when := `datetime="` + since[id].Format(time.RFC3339) + `"`; !strings.Contains(row, when) {
+			t.Errorf("the row of %s has not %s: %s", id, when, row)
+		}
+	}
 }
 
 func headsOf(body string) (heads []string) {
@@ -535,7 +648,7 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.equal("AC9: Running holds", entriesOf(w.page(home+"running")), "sto_both")
 	w.equal("AC9: Actions holds", entriesOf(w.page(home+"needs")), "sto_asks", "queue-monday")
 	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Start monday")
-	w.same("AC9: on Active", w.offersOpened(home, "ann"), "Reason Yes No", "Reason Hold", "Start monday", "Reason Yes No", "Reason Hold")
+	w.same("AC9: on Active", w.offersOpened(home, "ann"), "Reason Yes No", "Reason Hold", "Start monday", "Reason Yes No", "Reason Hold", "Reason Hold")
 	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold")
 	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
@@ -987,7 +1100,8 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 	action, err := w.book.Ask("try_asks", engine.Call{Kind: engine.CallDo, Title: "Buy ink", Reason: "it is out", Steps: []string{"Go"}}, keeper)
 	w.must(err)
 	w.toPatron("try_gate")
-	w.equal("the menu", textsOf(viewsOf(w.page(home)))[1:2], "Actions 0")
+	w.equal("the menu", textsOf(viewsOf(w.page(home)))[:2], "Active 0 / 0 / 0", "Actions 0")
+	w.equal("the groups of Active", headsOf(w.page(home)), "Actions 0", "Running 0", "Next 0")
 	w.hides(home+"needs", "try_asks", "try_gate", "Sonnet of dust")
 	if tile := words(w.tiles()["Scriptorium"]); !strings.Contains(tile, "Actions 0") {
 		t.Errorf("the tile counts a trial under Actions: %s", tile)

@@ -37,6 +37,7 @@ type kept struct {
 	known   offers
 	now     map[string][]line
 	views   []folder
+	next    folder
 	placed  map[string]placed
 	menu    labels
 	open    int
@@ -476,6 +477,21 @@ func (k *kept) says(l line) string {
 		said = waits
 	}
 	return said + l.Left
+}
+
+func (k *kept) waitsFor(l line) string {
+	said := k.says(l)
+	if !l.Due || !strings.HasPrefix(said, l.What) {
+		return said
+	}
+	if l.due.Works() || l.due.Kind == engine.KindPerson {
+		work := "step " + l.Step
+		if l.Gate != "" {
+			work = engine.WorkOf(l.Gate)
+		}
+		said = work + l.Left
+	}
+	return "waits for a machine: " + said
 }
 
 func (k *kept) tells(l line) string {
