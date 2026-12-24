@@ -414,6 +414,13 @@ factory.
   factory. Its factories change over together: when the new program cannot
   take over, each waits until what runs has ended, or `machine.change_wait` is
   over, in all of them.
+- Its factories share the places of the machine: one with ready work and no
+  place comes before the second place of another. You set how many places there
+  are, and the limits of the load, in `~/.config/satelle/machine.toml`, see
+  [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+- `satelle status` says how many places the machine has, how many this factory
+  holds, and how many the others hold together. It names no other factory. A
+  story that waits for a place says so.
 - On Linux, what a serve starts gives way to your other programs, see
   [A machine that you also work at](#a-machine-that-you-also-work-at).
 - `satelle status` and `satelle doctor` name what is wrong with the service,

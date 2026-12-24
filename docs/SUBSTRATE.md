@@ -25,7 +25,7 @@ kept in the ledger, which is in the database of the factory and which every mach
 
 | Key | What it says | Without it |
 |---|---|---|
-| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit`. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". | `parallel.limit`, and 1 when that is not set |
+| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit`. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". | `parallel.limit`, and 1 when that is not set |
 | `machine.dynamic` | Whether the load of the machine decides how many items it takes. With `false` it always takes up to `machine.items`: neither `machine.load`, `machine.pressure` nor the limits that `parallel.limit` brings count for it. `parallel.limit` and the history still do. | `true` |
 | `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". | with `parallel.limit` 85, else none |
 | `machine.load.memory` | The least free memory, in percent. | with `parallel.limit` 10, else none |
@@ -379,7 +379,8 @@ holds for its whole wait sets it back to `up`. Work that runs is not stopped whe
 always run. `satelle status` and the page Status show the measures, the number and why, and where the number began,
 until it moves.
 
-A machine for which `machine.dynamic` is `false` takes `machine.items`, whatever its load is.
+A machine for which `machine.dynamic` is `false` takes `machine.items`, whatever its load is. Where
+several factories share the machine, it still gets no more than the places of the machine leave it.
 
 A machine that takes fewer items than its most is no issue. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
@@ -388,6 +389,42 @@ find no place before Active says that the factory is short of room.
 satelle setting machine.items=4 "The machines have room for more"
 satelle setting machine.load.cpu=70 machine.load.memory=10 machine.load.down=1m machine.load.up=3m --machine nuc "I work at it too"
 ```
+
+#### Several factories on one machine
+
+The service works for every factory that is given to it, and they share the places of the machine. All together never
+begin more than that number, and no factory gets more than its own `machine.items`, `machine.load` and
+`machine.pressure` allow. All of them go by the same measurement.
+
+How many places the machine has is set by the user who runs the service, in `~/.config/satelle/machine.toml`, or in
+`satelle/machine.toml` in the folder that `XDG_CONFIG_HOME` names. It is not part of any factory, and
+`satelle setting` does not change it:
+
+```toml
+items = 6
+
+[load]
+cpu = 85
+memory = 10
+down = "1m"
+up = "3m"
+```
+
+- `items` is the most places of the machine, at least 1. It is needed.
+- `load` holds the limits of the machine, with the keys and the rules of `machine.load`. With it the number moves between
+  1 and `items`, and begins after a restart as that of a factory does. Without it the number is `items`.
+- Without the file, the machine has as many places as the factory that allows the most at that moment: the largest
+  number of its factories, and not their sum. A machine with one factory so takes what that factory allows.
+- The file is read with each measurement, so a change counts within 15 seconds. One that is wrong does not count: the last
+  good one stays, or else the number follows from the factories. The log of the service and `satelle status` say what is
+  wrong with it.
+- A free place goes first to a factory that has work ready and holds none, then to the one that was given a place the
+  longest ago. A place that nobody else has work for is free for any of them. A factory that could begin work for 30
+  seconds and did not lets the others go first for 5 minutes.
+- Work that runs is not stopped for another factory, nor when the number falls. Its place goes to another when it is
+  free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
+  seconds.
+- A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
 ### How many stories a factory runs
 

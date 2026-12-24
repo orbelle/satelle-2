@@ -60,8 +60,9 @@ type programWatch struct {
 }
 
 type lent struct {
-	watch *programWatch
-	ready func(bool) bool
+	watch  *programWatch
+	places *places
+	ready  func(bool) bool
 }
 
 func (l *lent) together(ready bool) bool {

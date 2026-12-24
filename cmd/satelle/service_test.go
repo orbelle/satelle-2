@@ -384,6 +384,63 @@ func TestTheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	f.refused("serve already runs for this factory", "serve")
 }
 
+func (w *world) places(n int) {
+	w.t.Helper()
+	w.write(filepath.Join(w.stage, ".config/satelle/machine.toml"), fmt.Sprintf("items = %d\n", n))
+}
+
+func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	const script = "echo \"$SATELLE_ITEM\" >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open-$SATELLE_ITEM\"; do sleep 0.1; done\n"
+	crowded := w.small("crowded", oneCommand, "satelle.toml", "name = \"crowded\"\n[machine]\nitems = 3\n")
+	single := w.small("single", oneCommand)
+	for _, f := range []*world{crowded, single} {
+		f.script(f.path("scripts/small"), script)
+		f.commit(f.factory, "Work long")
+		f.ok("apply")
+	}
+	crowded.install()
+	single.ok("service", "add")
+	w.boot()
+	order := func() []string { return strings.Fields(w.read("order")) }
+	opens := func(id string) { w.write(filepath.Join(w.stage, "open-"+id), "") }
+	var many []string
+	for i := range 6 {
+		many = append(many, crowded.story(fmt.Sprintf("Many %d", i), "a text", ""))
+	}
+	crowded.until("the busy factory has every place", func() bool { return len(order()) == 3 })
+	one := single.story("Single", "a text", "")
+	single.until("the single story waits for a place", func() bool {
+		return slices.ContainsFunc(single.status().Places, func(l host.Line) bool {
+			return l.Item == one && strings.Contains(l.What, "it has 3, this factory holds 0 and others hold 3")
+		})
+	})
+	for f, want := range map[*world]string{crowded: "this machine has 3 of at most 3, this factory holds 3 and others hold 0", single: "this machine has 3 of at most 3, this factory holds 0 and others hold 3"} {
+		other := map[*world]*world{crowded: single, single: crowded}[f]
+		if out := f.ok("status"); !strings.Contains(out, want) || strings.Contains(out, other.factory) || strings.Contains(out, filepath.Base(other.factory)) {
+			t.Errorf("status does not say %q, or names the other factory:\n%s", want, out)
+		}
+	}
+	before := order()
+	opens(before[0])
+	w.until("the next work starts", func() bool { return len(order()) > 3 })
+	if got := order(); got[3] != one {
+		t.Errorf("the place that was free went to %s, and not to the single story %s: %v", got[3], one, got)
+	}
+	if items := crowded.items(); items[before[1]].Ended || items[before[2]].Ended || len(crowded.entries("", "lapsed")) != 0 {
+		t.Error("work that ran was stopped for the single story")
+	}
+	opens(one)
+	single.end(one)
+	for _, id := range many {
+		opens(id)
+	}
+	for _, id := range many {
+		crowded.end(id)
+	}
+}
+
 func TestAReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorldWith(t, unable)
@@ -397,6 +454,7 @@ func TestAReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *tes
 	hasty.commit(hasty.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
 	f.script(filepath.Join(bin, "claude"), works+"echo begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
+	w.places(2)
 	f.shell(bin + ":" + testutil.SystemPath())
 	f.ok("apply")
 	f.ok("service", "install")
@@ -452,6 +510,7 @@ func TestWhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T
 	other.commit(other.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
 	f.script(filepath.Join(bin, "claude"), works+"echo \"agent $SATELLE_ITEM\" >> \"$STAGE/order\"\ntest -e \"$STAGE/first\" || { touch \"$STAGE/first\"; "+strings.TrimSpace(waits)+"; }\n"+passes)
+	w.places(3)
 	f.shell(bin + ":" + testutil.SystemPath())
 	f.ok("apply")
 	f.ok("service", "install")

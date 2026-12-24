@@ -233,6 +233,7 @@ type Loop struct {
 	May       func() bool
 	Ends      func() bool
 	Take      func(Action) (worker string, full []string)
+	Starts    func(a Action, worker string, begin func() (bool, error)) (bool, error)
 	Goes      func(Action) bool
 	Leave     func([]Action) bool
 	Keeps     func(id string) bool
@@ -567,9 +568,21 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 				continue
 			}
 		}
-		began, err := s.begin(ctx, a, worker, author)
+		tried := false
+		begin := func() (bool, error) {
+			tried = true
+			return s.begin(ctx, a, worker, author)
+		}
+		starts := s.Starts
+		if starts == nil {
+			starts = func(_ Action, _ string, begin func() (bool, error)) (bool, error) { return begin() }
+		}
+		began, err := starts(a, worker, begin)
 		if err != nil {
 			return changed, err
+		}
+		if !tried {
+			behind = append(behind, worker)
 		}
 		changed = changed || began
 	}

@@ -457,6 +457,9 @@ func head(s host.Status) []string {
 	case s.Serving:
 		lines = append(lines, "load: not measured yet")
 	}
+	if s.Shared != nil {
+		lines = append(lines, s.Shared.String())
+	}
 	if s.Change != nil {
 		lines = append(lines, changes(s))
 	}

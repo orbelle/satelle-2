@@ -204,6 +204,7 @@ type Factory struct {
 	compared time.Time
 	stood    map[string]*stood
 	lent     *lent
+	called   bool
 	remoteID string
 	remotes  remotes
 	folded   engine.Running

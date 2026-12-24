@@ -330,19 +330,24 @@ func (f *Factory) settle(c Config) error {
 		return nil
 	}
 	most := c.Machine.Items
-	now := governor{wait: 1, past: map[string]time.Time{}}
-	if s.left.Number > 0 && s.at.Sub(s.left.At) < remembered {
-		now.number = min(s.left.Number, most)
-		now.began = fmt.Sprintf("it began with the %s that it had when it stopped", several(now.number, "place"))
-		if now.number < most {
-			now.by = s.left.By
-		}
-	} else {
-		now.count(had, most)
-		now.counted = true
-	}
+	now := resumed(s.left, s.at, had, most)
 	g.governor = now
 	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: most, Why: now.began, By: now.by})
+}
+
+func resumed(left cloud.Load, at time.Time, had, most int) governor {
+	now := governor{wait: 1, past: map[string]time.Time{}}
+	if left.Number > 0 && at.Sub(left.At) < remembered {
+		now.number = min(left.Number, most)
+		now.began = fmt.Sprintf("it began with the %s that it had when it stopped", several(now.number, "place"))
+		if now.number < most {
+			now.by = left.By
+		}
+		return now
+	}
+	now.count(had, most)
+	now.counted = true
+	return now
 }
 
 func (f *Factory) recount(ctx context.Context) error {
@@ -413,6 +418,11 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 		f.able.may(c.Machine, f.self().TakesNone())
 	}
 	g := &f.gauge
+	read := g.read
+	if p := f.pool(); p != nil {
+		shared := p.read(now)
+		read = func() []cloud.Measure { return shared }
+	}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.at.IsZero() && now.Sub(g.at) < measuring {
@@ -420,7 +430,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	}
 	first := g.at.IsZero()
 	g.at = now
-	measures := g.read()
+	measures := read()
 	if first {
 		return nil
 	}

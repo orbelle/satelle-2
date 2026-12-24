@@ -462,7 +462,7 @@ func (f *Factory) fullName() string {
 }
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {
-	o := f.able.offer(f.loaded())
+	o := f.ownOffer()
 	o.Runs, o.Room = f.running(), f.crowd.now()
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	stops, kept := f.stops.Load(), f.share.kept()

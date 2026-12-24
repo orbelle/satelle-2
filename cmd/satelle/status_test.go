@@ -167,3 +167,20 @@ func TestStatusShowsEachScheduleWithItsLastRunAndTheNext(t *testing.T) {
 	}
 	w.stop()
 }
+
+func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "places: ") {
+		t.Errorf("status speaks of places that no service shares:\n%s", text)
+	}
+	s.Shared = &host.Shared{Number: 4, Most: 12, Here: 1, Others: 3, Why: "cpu use is 93% and the most is 80%"}
+	want := "\nplaces: this machine has 4 of at most 12, this factory holds 1 and others hold 3: cpu use is 93% and the most is 80%"
+	if text := printed(s); !strings.Contains(text, want+"\n") {
+		t.Errorf("status does not say %q:\n%s", want, text)
+	}
+	s.Shared.Fault = "machine.toml: unknown key colour"
+	if text := printed(s); !strings.Contains(text, want+"; machine.toml: unknown key colour\n") {
+		t.Errorf("status does not say what is wrong with the file:\n%s", text)
+	}
+}
