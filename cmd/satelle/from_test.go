@@ -337,6 +337,9 @@ secrets = ["IMAGES"]
 [secrets.IMAGES]
 command = "vault"
 `)
+			for _, flow := range []string{"delivery", "release", "substrate"} {
+				w.edit("workflows/"+flow+".toml", "park = true", "park = true\nfor = \"person\"")
+			}
 			check := w.ok("check")
 			for _, line := range named {
 				if strings.Contains(check, line) {
