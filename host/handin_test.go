@@ -207,8 +207,14 @@ func TestADraftThatClashesIsGivenToTheCoderWithItsFiles(t *testing.T) {
 	if !slices.Equal(take.Clashed, []string{"wire.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) || !slices.Equal(take.Kept, []string{"lamp.go"}) {
 		t.Errorf("it is recorded as %+v", take)
 	}
-	if prompt := h.prompted(); !strings.Contains(prompt, "- files where what was handed in conflicts with the branch it lands on: wire.go\n") {
-		t.Errorf("the agent is not told which files conflict:\n%s", prompt)
+	prompt := h.prompted()
+	for _, line := range []string{
+		"- files where what was handed in conflicts with the branch it lands on: wire.go\n",
+		"- what was handed in: a first version, and it is in the files here\n",
+	} {
+		if !strings.Contains(prompt, line) {
+			t.Errorf("the agent is not told %q:\n%s", line, prompt)
+		}
 	}
 }
 

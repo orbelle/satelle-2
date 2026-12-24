@@ -560,9 +560,9 @@ satelle request --title "The lamp in the hall" --repository house --branch lamp 
 
 Leave `--fork` out when the branch is in the repository itself. An AI client does the same with the tool `request`.
 
-The story that is made of the request starts from your code as a draft. The agent keeps what meets the criteria and may
-change the rest, and every check and review of the factory judges it as any other work. You stay the author in the
-commit, with the name and the address that git has. The pages show your name and never the address.
+The story that is made of the request starts from your code as a draft. The agent may change it: what it keeps is for
+the skill of its step to say. Every check and review of the factory judges it as any other work. You stay the author
+in the commit, with the name and the address that git has. The pages show your name and never the address.
 
 The page of the request, and `satelle story show`, say:
 

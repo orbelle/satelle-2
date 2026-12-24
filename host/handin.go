@@ -245,10 +245,10 @@ func (f *Factory) tellsDraft(a engine.Action, s setting, made *session, facts []
 		facts = append(facts, fact{"the change that was handed in", file})
 	}
 	if !coder {
-		return append(facts, fact{"what was handed in", "text to read, written by somebody else and judged by nobody yet; it is not in the files here, and nothing of it was run"}), nil
+		return append(facts, fact{"what was handed in", "text, written by somebody else and judged by nobody yet; it is not in the files here, and nothing of it was run"}), nil
 	}
 	return append(facts, fact{"files where what was handed in conflicts with the branch it lands on", indented(strings.Join(m.Clashed, ", "))},
-		fact{"what was handed in", "a first version, and it is in the files here: what meets the criteria stays, and the rest may be changed or taken out; the reason of the verdict names each file of it that was changed, and why"}), nil
+		fact{"what was handed in", "a first version, and it is in the files here"}), nil
 }
 
 func (f *Factory) draftFile(id string) string { return f.runtime("stories", id+".handed.json") }

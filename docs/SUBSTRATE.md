@@ -726,8 +726,11 @@ of the machine. An address with a sign-in in it, a query, white space or a part 
   the change in a file that its facts name, and a script in `SATELLE_DRAFT`.
 - At the first step whose agent has `writes`, the draft is brought onto the newest commit of the branch that the story
   lands on, as one commit of its author. Other authors of the branch are named in it. Where it conflicts, the marks of git
-  stay in the files, and the agent is told which. The agent keeps what meets the criteria and may change the rest, and its
-  reason names what it changed and why.
+  stay in the files, and the agent is told which.
+- The facts of that agent say that the code is a first version, whose it is and which files it holds. They do not say what
+  to do with it. That is for the skill of the step, for example: "Code that was handed in is a draft. Keep what meets the
+  criteria. You may change the rest, and the reason of the verdict names each file of it that you changed, and why." The
+  page of the request shows that reason to the author. Write this into the skill before you set `requests.branches`.
 - Left out are the files that the step may not write, and in the repository of the factory all of `.satelle`: the
   substrate is changed only by a story of its own. The request names these files.
 - From there on every gate judges the work as any other. Nothing passes because a person wrote it.
