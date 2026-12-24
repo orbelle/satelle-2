@@ -119,7 +119,7 @@ func (k *kept) became(name, id string, posts []cloud.Act) (Became, error) {
 		case e.Operation == cloud.OpRefused:
 			said := read(e)
 			if reason = said.Reason; said.Full {
-				reason = noRoom
+				reason = cloud.NoRoom
 			}
 		case k.state.Items[e.Subject] != nil:
 			it = k.state.Items[e.Subject]

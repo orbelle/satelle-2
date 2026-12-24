@@ -22,8 +22,6 @@ type Access struct {
 
 func (a Access) May(right string) bool { return slices.Contains(a.Rights, right) }
 
-const noRoom = "no new request is taken now"
-
 type request struct {
 	ID    string
 	Title string
@@ -89,7 +87,7 @@ func ownAct(a cloud.Act, name string) bool {
 
 func (s sent) plain(k *kept, name string) sent {
 	if s.State == stateRefused && read(k.acts[s.ID]).Full {
-		s.Why = noRoom
+		s.Why = cloud.NoRoom
 	}
 	if !k.state.Items[s.Item].RaisedBy(name) {
 		s.Item = ""

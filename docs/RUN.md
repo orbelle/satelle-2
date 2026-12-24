@@ -824,6 +824,43 @@ Then the page of a request has the part "Talk with an agent".
 - The words are kept in the ledger as they were given. Only the values of secrets are
   taken out.
 
+### Ask a factory in Slack
+
+A member can ask in Slack and read the answers there, when the server has
+[an app at Slack](HOSTING.md#slack). Whoever has the right `manage` sets it up once:
+
+1. Open Members and there "Requests from Slack", and press "Connect a Slack workspace". Slack asks
+   whether the app may come in. A factory has one workspace.
+2. In Slack, invite the app to the channel.
+3. Copy the link of the channel in Slack, and name it on the page. A channel belongs to one
+   factory, and a factory can have several.
+
+Everybody in the channel reads the answers there, also who is no member of the factory.
+
+- **Ask.** Name the app in the channel and say in the same message what you want. That is a
+  request, as in plain words above, with `slack` as its source and the link to your message. The
+  app answers in the thread with its ID and the link to its page.
+- **Write.** What is written in that thread is a [message](#write-with-whoever-asked) of the
+  request, and the answers of the factory come into the thread.
+- **Talk.** Name the app in the thread, and the words also go to
+  [the agent](#talk-a-request-through-with-the-agent), with the same limits. In Slack only
+  whoever raised the request talks with it.
+- **All else is on the page.** Nothing in Slack moves a story, answers a question, raises a draft
+  or changes a member. Each answer has the link to the page where that is done.
+- You count as the member with the address of your Slack account, once Slack has it confirmed, and
+  may do what that member may: `ask` to raise a request and to write in its thread, and also `see`
+  for the thread of somebody else's. Who is no member is told once how to be let in, and nothing
+  is raised.
+- While Slack does not answer, the page says so and how many posts wait. They are posted later, in
+  their order and once each. When Slack refuses the key, the page says to connect the workspace again.
+- A message that is edited or deleted in Slack stays in the request as it was. Files are not taken
+  along, and a post above 39,000 characters is cut, with the link to the rest.
+- Update every machine of the factory first. What comes from Slack waits until a machine with this
+  release is prime.
+- "Disconnect" ends it for the factory, and what waits to be posted is not sent. The app stays in
+  the workspace until somebody removes it there. The ledger says who connected, disconnected or
+  named a channel, as `web.slack`.
+
 ### Hand in code of your own
 
 Where the factory takes code, by [`requests.branches`](SUBSTRATE.md#code-that-comes-with-a-request), a request can hold
@@ -1003,6 +1040,10 @@ satelle message receive sto_1 --way mail --id "<43@mail.example.com>" --from eve
   of the two, and to which no message came in, declines it and says so.
 - `WAY` is a word of your choice, such as `mail`. The one that brings a message in uses the
   same word as the one that carries the answers.
+- For a request that was raised [in Slack](#ask-a-factory-in-slack) the server brings the messages
+  in and carries them out, by the way `slack`. Run no `satelle message take slack` in such a
+  factory: what it takes is not posted. A message that waited when the workspace was disconnected
+  stays at `waits`.
 - A message with a way and an ID that the item has already prints the number that it has,
   and nothing is added. So the program that brings messages in can run again.
 - The values of secrets are taken out before a message is recorded, in both directions, and
@@ -2075,6 +2116,7 @@ these paths and no other:
 17. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
 18. Somebody without the right asks for a change of the process, the owner takes several requests into one story, it is applied, and whoever asked reads what became of theirs.
 19. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
+20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 
 Anything smaller is a unit test, beside the code.
 
