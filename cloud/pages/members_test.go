@@ -125,10 +125,11 @@ func TestTheLastWhoManagesIsToldWhyTheyStay(t *testing.T) {
 	}
 }
 
-func TestMembersAreInvitedChangedAndTakenOutOnAPhoneWithoutScriptsByTheKeyboard(t *testing.T) {
+func TestPeopleAndServicesAreAddedChangedAndTakenOutOnAPhoneWithoutScriptsByTheKeyboard(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.source.crew = staffed()
+	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "reader", Rights: []string{"ask", "follow"}, Last: beaten, Roles: []string{"keeper", "reader"}, Service: true})
 	long := strings.Repeat("unbroken", 12)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -200,36 +201,88 @@ func TestMembersAreInvitedChangedAndTakenOutOnAPhoneWithoutScriptsByTheKeyboard(
 	readable("the question")
 	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
 	did(cloud.CrewChange{Do: pages.DoOut, Name: "bo", Role: "reader"})
+
+	for _, width := range []int{360, 820, 1440} {
+		c.Look(width, 800, "light", "reduce")
+		var kind struct {
+			Text  string
+			Whole bool
+		}
+		c.Run(`(() => { const cell = document.querySelector('#member-monitor .in'), label = cell.querySelector('.chip');
+			return {Text: label.innerText, Whole: label.checkVisibility() && [cell, label].every(e => e.scrollWidth <= e.clientWidth)}; })()`, &kind)
+		if kind.Text != "kind:service" || !kind.Whole {
+			t.Errorf("at %d pixels the label of a service is %+v", width, kind)
+		}
+	}
+	c.Look(360, 800, "light", "reduce")
+	const adds, row = ".panel .filters ", "#member-monitor + tr.detail "
+	reach(adds + "[name=name]")
+	c.Type("sensor" + long)
+	reach(adds + "[name=role]")
+	c.Press("ArrowDown")
+	press(adds+"button[value=service]", "document.querySelector('#key')?.innerText === 'the-key-of-sensor"+long+"'")
+	did(cloud.CrewChange{Do: pages.DoService, Name: "sensor" + long, Role: "mute"})
+	readable("the key")
+
+	press("#member-monitor .turn", "document.querySelector('"+row+"')")
+	readable("the open row of a service")
+	reach(row + "select")
+	c.Press("ArrowUp")
+	press(row+"button[value=role]", "!document.querySelector('tr.detail') && !document.querySelector('.sure')")
+	did(cloud.CrewChange{Do: pages.DoRole, Name: "monitor", Role: "keeper"})
+
+	press("#member-monitor .turn", "document.querySelector('"+row+"')")
+	press(row+"button[value=rekey]", "document.querySelector('.sure h2')?.innerText === 'Replace the key of monitor in Scriptorium?'")
+	readable("the question about the key")
+	press(".sure button", "document.querySelector('#key')?.innerText === 'the-key-of-monitor'")
+	did(cloud.CrewChange{Do: pages.DoRekey, Name: "monitor", Role: "reader"})
+
+	press("#member-monitor .turn", "document.querySelector('"+row+"')")
+	press(row+"button[value=out]", "document.querySelector('.sure h2')?.innerText === 'Take monitor out of Scriptorium?'")
+	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
+	did(cloud.CrewChange{Do: pages.DoOut, Name: "monitor", Role: "reader"})
 }
 
 func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.source.crew = staffed()
-	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
+	posted := time.Now().Add(-2*time.Hour - 10*time.Second)
+	service := cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Last: posted, Roles: []string{"keeper", "reader"}, Service: true}
+	silent := service
+	silent.Name, silent.Last = "silent", time.Time{}
+	w.source.crew.People = append(w.source.crew.People, service, silent)
 	const posts = "raise requests, follow their own requests"
-	if got, want := words(w.line(membersAt, "member-monitor")), "monitor keeper "+posts+" a service, with its key not kept"; got != want {
-		t.Errorf("the closed row says %q, and not %q", got, want)
+	for name, last := range map[string]string{"monitor": "posted 2h 0m", "silent": "not posted yet"} {
+		if got, want := words(w.line(membersAt, "member-"+name)), name+" keeper "+posts+" with a key kind :service "+last; got != want {
+			t.Errorf("the closed row says %q, and not %q", got, want)
+		}
 	}
 	row := w.openedAt(membersAt, "member-monitor")
-	w.has("a service", row, "May "+posts, "Comes in a service, with its key", "Last here not kept", "Give this role", "Take out", "Replace the key")
-	if strings.Contains(row, "Has now") || strings.Contains(w.openedAt(membersAt, "member-bo"), "Replace the key") {
-		t.Errorf("a service or a person is shown what is not theirs: %s", row)
+	w.has("a service", row, "Kind kind :service", "May "+posts, "Comes in with a key", "Last posted "+posted.UTC().Format("2006-01-02 15:04"), "Give this role", "Take out", "Replace the key")
+	w.has("a service that never posted", w.openedAt(membersAt, "member-silent"), "Last posted not posted yet")
+	person := words(w.line(opens(membersAt, "member-bo"), "member-bo"))
+	if strings.Contains(row, "Has now") || strings.Contains(row, "Last here") || strings.Contains(person, "Replace the key") || strings.Contains(person, "kind :service") {
+		t.Errorf("a service or a person is shown what is not theirs: %s, %s", row, person)
 	}
-	sends := func(do, name, role string) *httptest.ResponseRecorder {
+	sends := func(do, name, role, sure string) *httptest.ResponseRecorder {
 		t.Helper()
-		return w.post(offered{action: membersAt, fields: url.Values{"do": {do}, "name": {name}, "role": {role}}})
+		return w.post(offered{action: membersAt, fields: url.Values{"do": {do}, "name": {name}, "role": {role}, "sure": {sure}}})
 	}
+	if got := sends(pages.DoRekey, "monitor", "", "").Body.String(); !strings.Contains(words(got), "Replace the key of monitor in Scriptorium?") || strings.Contains(got, "the-key-of-") || len(w.source.changed) != 0 {
+		t.Errorf("before a key is replaced the page says %s", got)
+	}
+	sure := map[string]string{pages.DoRekey: "yes"}
 	for do, name := range map[string]string{pages.DoService: "sensor", pages.DoRekey: "monitor"} {
-		if got := sends(do, name, "keeper"); got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), `<code class="invitation">the-key-of-`+name+`</code>`) || strings.Contains(got.Body.String(), "The invitation is made") {
+		if got := sends(do, name, "keeper", sure[do]); got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), `<code class="invitation">the-key-of-`+name+`</code>`) || !strings.Contains(got.Body.String(), "It is not shown again.") || strings.Contains(got.Body.String(), "The invitation is made") {
 			t.Errorf("%s answers %d %s", do, got.Code, got.Body)
 		}
 	}
-	if got := sends(pages.DoRole, "monitor", "keeper"); got.Code != http.StatusSeeOther {
+	if got := sends(pages.DoRole, "monitor", "keeper", ""); got.Code != http.StatusSeeOther {
 		t.Errorf("a service, which cannot manage, is asked about as one who will: %d %s", got.Code, got.Body)
 	}
 	before := len(w.source.changed)
-	if got := words(sends(pages.DoOut, "monitor", "").Body.String()); !strings.Contains(got, "Take monitor out of Scriptorium?") || !strings.Contains(got, "Its key ends at once") || len(w.source.changed) != before {
+	if got := words(sends(pages.DoOut, "monitor", "", "").Body.String()); !strings.Contains(got, "Take monitor out of Scriptorium?") || !strings.Contains(got, "Its key ends at once") || len(w.source.changed) != before {
 		t.Errorf("before a service is taken out the page says %s", got)
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 type answered struct {
@@ -37,6 +39,15 @@ func (w *world) keyed(method, path, key, body string) (status int, a answered) {
 	return resp.StatusCode, a
 }
 
+func keyOn(t *testing.T, page *browsertest.Page) string {
+	t.Helper()
+	key := regexp.MustCompile(`<code class="invitation">([\w-]+)</code>`).FindStringSubmatch(page.Body)
+	if key == nil {
+		t.Fatalf("no key is shown: %d\n%s", page.Status, page.Body)
+	}
+	return key[1]
+}
+
 func (w *world) watched() (m *machine, key string) {
 	w.t.Helper()
 	u, err := user.Current()
@@ -60,11 +71,7 @@ func (w *world) watched() (m *machine, key string) {
 			return false
 		}
 		made := w.browser.Submit(page, members, url.Values{"do": {"service"}, "name": {"monitor"}, "role": {"service"}})
-		shown := regexp.MustCompile(`<code class="invitation">([\w-]+)</code>`).FindStringSubmatch(made.Body)
-		if shown == nil {
-			w.t.Fatalf("no key is shown: %d\n%s", made.Status, made.Body)
-		}
-		key = shown[1]
+		key = keyOn(w.t, made)
 		return true
 	})
 	return m, key
@@ -101,7 +108,27 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 		return regexp.MustCompile(`(?m)^ *alerted +2, last .*: The disk is full$`).MatchString(out) && regexp.MustCompile(`(?m)^ *resolved +\S`).MatchString(out) && regexp.MustCompile(`(?m)^ *step +inbox$`).MatchString(out)
 	})
 	const members = "/f/trial/members"
-	sure := w.browser.Submit(w.browser.Open(w.server+members+"?open=member-monitor"), members, url.Values{"do": {"out"}, "name": {"monitor"}})
+	row := func() *browsertest.Page {
+		t.Helper()
+		return w.browser.Open(w.server + members + "?open=member-monitor")
+	}
+	page := row()
+	if says := shown(page.Body); !strings.Contains(says, "with a key kind :service posted ") || !strings.Contains(says, "Last posted 2") {
+		t.Errorf("Members does not show the service and when it last posted:\n%s", says)
+	}
+	asked := w.browser.Submit(page, members, url.Values{"do": {"rekey"}, "name": {"monitor"}})
+	if !strings.Contains(asked.Body, "Replace the key of monitor in trial?") {
+		t.Fatalf("nobody is asked before the key is replaced: %d\n%s", asked.Status, asked.Body)
+	}
+	first := key
+	key = keyOn(t, w.browser.Submit(asked, members, url.Values{"do": {"rekey"}}))
+	if status, a := w.keyed(http.MethodPost, "/v1/requests", first, full); status != http.StatusUnauthorized {
+		t.Errorf("after it was replaced the old key is answered %d %+v", status, a)
+	}
+	if again := posts(full); again != id {
+		t.Errorf("with the new key the alert is in %s, and not in %s", again, id)
+	}
+	sure := w.browser.Submit(row(), members, url.Values{"do": {"out"}, "name": {"monitor"}})
 	if !strings.Contains(sure.Body, "Take monitor out of trial?") {
 		t.Fatalf("nobody is asked once more: %d\n%s", sure.Status, sure.Body)
 	}
@@ -114,7 +141,7 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	if slices.ContainsFunc(m.stories(), func(s story) bool { return s.ID != id }) {
 		t.Errorf("one fault made the stories %+v", m.stories())
 	}
-	if strings.Contains(m.ok("log", "--json"), key) {
-		t.Error("the ledger holds the key")
+	if log := m.ok("log", "--json"); strings.Contains(log, first) || strings.Contains(log, key) {
+		t.Error("the ledger holds a key")
 	}
 }

@@ -23,6 +23,7 @@ const (
 	DoRekey    = "rekey"
 
 	unrecorded = "not recorded yet"
+	unposted   = "not posted yet"
 )
 
 type people struct {
@@ -82,16 +83,28 @@ func (p page) People() table {
 	t.Class = "people"
 	add := func(r row, role, may, in string, last cell, now string, m member) {
 		last.Class = "updated"
-		r.Cells = append(r.Cells, cell{Class: "role", Text: role, Label: "role"}, cell{Class: "may", Text: may}, cell{Class: "in", Text: in}, last)
+		enters, seen := cell{Class: "in", Text: in}, field{Label: "Last here", Text: last.Text, At: last.Ago}
+		var kind []chip
+		if m.Person.Service {
+			kind = []chip{ofKind.chip("service")}
+			enters.Text, enters.Chips, seen.Label = in+" ", kind, "Last posted"
+			if !last.Ago.IsZero() {
+				last.Text = "posted "
+			}
+		}
+		r.Cells = append(r.Cells, cell{Class: "role", Text: role, Label: "role"}, cell{Class: "may", Text: may}, enters, last)
 		if r.Open {
-			r.Fields = []field{{Label: "May", Text: may}}
+			if kind != nil {
+				r.Fields = append(r.Fields, field{Label: "Kind", Chips: kind})
+			}
+			r.Fields = append(r.Fields, field{Label: "May", Text: may})
 			if now != "" {
 				r.Fields = append(r.Fields, field{Label: "Has now", Text: now})
 			}
 			if m.Invitation != 0 {
 				in = m.Person.Address + ", " + in
 			}
-			r.Fields = append(r.Fields, field{Label: "Comes in", Text: in}, field{Label: "Last here", Text: last.Text, At: last.Ago})
+			r.Fields = append(r.Fields, field{Label: "Comes in", Text: in}, seen)
 			m.At, m.Token = c.At, p.Account.Form
 			r.Member = &m
 		}
@@ -106,11 +119,14 @@ func (p page) People() table {
 			now = ""
 		}
 		in := who.Address
-		switch {
-		case who.Service:
-			may, now, in, last.Text = mayDo(who.Rights), "", "a service, with its key", "not kept"
-		case who.Last.IsZero():
+		if who.Last.IsZero() {
 			last.Text = unrecorded
+		}
+		if who.Service {
+			may, now, in = mayDo(who.Rights), "", "with a key"
+			if who.Last.IsZero() {
+				last.Text = unposted
+			}
 		}
 		add(p.row("member-"+who.Name, who.Name), cmp.Or(who.Role, "every right"), may, in, last, now, member{Person: who, Name: who.Name})
 	}
@@ -203,6 +219,9 @@ func (c people) asks(change cloud.CrewChange) *sure {
 		if c.People[i].Service {
 			s.Text = "Its key ends at once, and what it posts from then on is refused. It can be added again by this name, and gets another key."
 		}
+	case change.Do == DoRekey && i >= 0 && c.People[i].Service:
+		s.Title, s.Says = "Replace the key of "+change.Name+" in", "Replace the key of "+change.Name
+		s.Text = "The key that it has now ends at once, and what it posts with that key is refused. The new key is shown once, for you to give to the service."
 	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:
 		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all
 	case change.Do == DoInvite && manages:

@@ -28,6 +28,9 @@ const (
 	openInvite  = "i.used IS NULL AND i.ended IS NULL AND i.expires > clock_timestamp()"
 )
 
+const visited = `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
+	ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'`
+
 const opens = "(f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
 
 type Access struct {
@@ -176,8 +179,10 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	for _, role := range c.Roles {
 		c.Rights[role] = slices.DeleteFunc(staff.Rights(), func(right string) bool { return !staff.Gives(a.crew.Roles[role], right) })
 	}
-	rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), a.email, v.at FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
-		LEFT JOIN cloud.visits v ON v.account = a.id AND v.factory = $1 WHERE m.ended IS NULL AND m.service IS NOT TRUE AND (m.factory = $1 OR a.id = $2)`, a.id, a.Maker)
+	rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), CASE WHEN m.service THEN '' ELSE a.email END,
+			CASE WHEN m.service THEN greatest(v.at, (SELECT max(p.made) FROM cloud.acts p WHERE p.factory = $1 AND p.account = a.id)) ELSE v.at END
+		FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
+		LEFT JOIN cloud.visits v ON v.account = a.id AND v.factory = $1 WHERE m.ended IS NULL AND (m.factory = $1 OR a.id = $2)`, a.id, a.Maker)
 	if err != nil {
 		return c, err
 	}
@@ -215,8 +220,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 }
 
 func (s *Server) Visit(ctx context.Context, account int64, a Access) error {
-	_, err := s.pool.Exec(ctx, `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
-		ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'`, a.id, account)
+	_, err := s.pool.Exec(ctx, visited, a.id, account)
 	return err
 }
 

@@ -126,7 +126,7 @@
 <p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
-<p>Give this key to the service. It is shown only now. A key that the service had before is not good any more.</p>
+<p>Give this key to the service now. It is not shown again. A key that the service had before is not good any more.</p>
 <p><span id="key"><code class="invitation">{{.Key}}</code></span> <button type="button" data-copy="key" hidden>Copy</button></p></section>
 {{end}}{{end}}<section class="group">{{template "list" .People}}</section>
 {{with .Content}}{{if .Roles}}<section class="panel"><h2>Invite a person</h2>

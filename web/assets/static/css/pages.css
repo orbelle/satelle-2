@@ -166,7 +166,7 @@ details .write { margin-top: var(--space-3); }
 .people th:nth-child(5) { width: 9.5rem; }
 .people .row td { vertical-align: top; }
 .people .row :is(.may, .in) { font-size: var(--text-meta); }
-.people .row .may { white-space: normal; }
+.people .row .may, .people .row .in:has(.chip) { white-space: normal; }
 .standing.seen .says > div { flex-wrap: wrap; gap: 0 var(--space-1); }
 .standing .until { font-size: var(--text-meta); }
 .standing.seen th:nth-child(1) { width: 26.5%; }
