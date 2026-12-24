@@ -90,6 +90,43 @@ func TestAReleaseOfThreeSendsOneBackAndLandsTheOtherTwo(t *testing.T) {
 	w.stop()
 }
 
+func TestStoriesOfTwoRepositoriesInOneQueueAreReleasedInATaskForEach(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", `start = "auto"`, `start = "person"`)
+	twin := filepath.Join(filepath.Dir(w.child), "twin")
+	w.must(os.CopyFS(twin, os.DirFS("testdata/child")))
+	w.commit(twin, "The twin")
+	w.edit("satelle.toml", "[repositories.factory]", "[repositories.twin]\npath = \"../twin\"\nbranch = \"main\"\n\n[repositories.factory]")
+	w.commit(w.factory, "A second repository")
+	w.ok("apply")
+	one := w.story("Part one", part("one", "2", "2"))
+	two := w.story("Part two", part("two", "3", "3"), `repository = "twin"`)
+	w.serve()
+	w.at("approved", one, two)
+	var released []string
+	for range 2 {
+		w.until("the queue is offered", func() bool {
+			return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Do == "start release" })
+		})
+		task := w.ok("start", "release")
+		carries := w.items()[task].Carries
+		if len(carries) != 1 {
+			t.Fatalf("the release carries %v", carries)
+		}
+		released = append(released, carries...)
+		w.at("done", task, carries[0])
+	}
+	if !slices.Contains(released, one) || !slices.Contains(released, two) {
+		t.Fatalf("the releases carried %v", released)
+	}
+	for path, want := range map[string][2]string{"parts/one": {"2", "missing"}, "parts/two": {"missing", "3"}} {
+		if got := [2]string{w.onMain(path), w.onMainOf(twin, path)}; got != want {
+			t.Errorf("main of the child and of the twin hold %v at %s", got, path)
+		}
+	}
+	w.stop()
+}
+
 func TestAReleaseNamedByItsScriptIsShownByNameAndToldToItsReviewer(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t,

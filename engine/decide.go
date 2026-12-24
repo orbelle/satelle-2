@@ -232,6 +232,8 @@ func (v view) next() []Action {
 		return nil
 	case v.unwanted() != "":
 		return v.end(CauseOver, v.unwanted())
+	case v.mixed() != "":
+		return v.end(CauseOver, v.mixed())
 	case it.Process:
 		return v.wait("%s", forManage)
 	case it.Paused != nil:
@@ -312,6 +314,22 @@ func (v view) next() []Action {
 	due = v.wait("waits in queue %s", v.step.Queue)
 	due[0].Queue = v.step.Queue
 	return due
+}
+
+func (v view) mixed() string {
+	if v.it.Queue == "" || v.it.bound && v.it.Revision.ID != "" {
+		return ""
+	}
+	var of []string
+	for _, c := range v.it.Carries {
+		if story := v.state.Items[c.Item]; story != nil {
+			of = include(of, cmp.Or(story.Repository, "no repository"))
+		}
+	}
+	if len(of) < 2 {
+		return ""
+	}
+	return fmt.Sprintf("it carries stories of %d repositories (%s), and a task works in one", len(of), strings.Join(of, ", "))
 }
 
 func (v view) called() []Action {
@@ -862,10 +880,11 @@ func (d decider) due() (items, queues []Action) {
 }
 
 func (d decider) queue(name string, waiting []*Item) (first Action) {
-	for i, group := range byBranch(waiting) {
-		a := d.group(name, group)
+	several := slices.ContainsFunc(waiting, func(it *Item) bool { return it.Repository != waiting[0].Repository })
+	for i, group := range byPlace(waiting) {
+		a := d.group(name, group, several)
 		if others := len(waiting) - len(group); others != 0 {
-			a.Reason += fmt.Sprintf("; %d more of another branch wait for a task of their own", others)
+			a.Reason += fmt.Sprintf("; %d more of another repository or branch wait for a task of their own", others)
 		}
 		if a.Kind == KindTask || a.Kind == KindOffer {
 			return a
@@ -877,24 +896,24 @@ func (d decider) queue(name string, waiting []*Item) (first Action) {
 	return first
 }
 
-func byBranch(waiting []*Item) (groups [][]*Item) {
+func byPlace(waiting []*Item) (groups [][]*Item) {
 	at := map[[2]string]int{}
 	for _, it := range waiting {
-		var branch [2]string
+		place := [2]string{it.Repository}
 		if it.Branch != nil {
-			branch = [2]string{it.Repository, it.Branch.Name}
+			place[1] = it.Branch.Name
 		}
-		i, ok := at[branch]
+		i, ok := at[place]
 		if !ok {
 			i = len(groups)
-			at[branch], groups = i, append(groups, nil)
+			at[place], groups = i, append(groups, nil)
 		}
 		groups[i] = append(groups[i], it)
 	}
 	return groups
 }
 
-func (d decider) group(name string, waiting []*Item) Action {
+func (d decider) group(name string, waiting []*Item, several bool) Action {
 	version := d.applied.Current
 	if _, ok := d.applied.set(version).Queues[name]; !ok {
 		version = waiting[0].Version
@@ -909,11 +928,21 @@ func (d decider) group(name string, waiting []*Item) Action {
 		}
 	}
 	full := q.Max != 0 && len(waiting) >= q.Max
-	of := ""
-	if b := waiting[0].Branch; b != nil {
-		of = " of branch " + b.Name
+	var of []string
+	switch repository := waiting[0].Repository; {
+	case several && repository == "":
+		of = append(of, "no repository")
+	case several:
+		of = append(of, "repository "+repository)
 	}
-	switch holds := fmt.Sprintf("queue %s holds %d%s and ", name, len(waiting), of); {
+	if b := waiting[0].Branch; b != nil {
+		of = append(of, "branch "+b.Name)
+	}
+	holds := fmt.Sprintf("queue %s holds %d", name, len(waiting))
+	if len(of) != 0 {
+		holds += " of " + strings.Join(of, " and ")
+	}
+	switch holds += " and "; {
 	case q.AtOnce != 0 && running >= q.AtOnce:
 		a.Reason = holds + fmt.Sprintf("has %d of %d tasks open", running, q.AtOnce)
 	case len(waiting) < q.Min:

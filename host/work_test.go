@@ -638,6 +638,15 @@ func TestATaskOverTwoRepositoriesCouldNotBeDone(t *testing.T) {
 	if err != nil || len(due) == 0 {
 		t.Fatal(err)
 	}
+	var ends []string
+	for _, a := range due {
+		if a.Kind == engine.KindEnd {
+			ends = append(ends, a.Item+": "+a.Reason)
+		}
+	}
+	if want := []string{"tsk_1: it carries stories of 2 repositories (child, factory), and a task works in one"}; !slices.Equal(ends, want) {
+		t.Fatalf("these tasks are to end: %q", ends)
+	}
 	_, err = w.place(t.Context(), "tsk_1")
 	holds(t, err, "carries items of more than one repository (child, factory)")
 	p, err := w.place(t.Context(), "tsk_2")

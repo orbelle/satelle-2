@@ -871,6 +871,10 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Call = nil
 				f.ran(it, at, v.Cause, v.Reason)
 				f.letGo(it, "", "", at)
+			case it.Queue != "":
+				it.Paused = nil
+				it.enter(it.Step, v.seq, at)
+				f.letGo(it, "", "", at)
 			default:
 				return
 			}

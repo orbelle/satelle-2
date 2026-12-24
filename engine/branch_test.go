@@ -103,18 +103,8 @@ func TestAC6ATaskCarriesStoriesOfOneBranch(t *testing.T) {
 			t.Fatalf("the tasks are %v", got)
 		}
 		for id, want := range map[string]string{"tsk_00000001": "sto_1 sto_3", "tsk_00000002": "sto_2 sto_4"} {
-			var made Created
-			for _, e := range w.store.events {
-				if e.Subject == id && e.Operation == OpCreated {
-					w.must(with(e, func(c Created) { made = c }))
-				}
-			}
-			var carried []string
-			for _, c := range made.Carries {
-				carried = append(carried, c.Item)
-			}
-			if strings.Join(carried, " ") != want {
-				t.Errorf("%s carries %v and not %s", id, carried, want)
+			if got := w.beganWith(id); got != want {
+				t.Errorf("%s carries %s and not %s", id, got, want)
 			}
 		}
 		if b := w.item("tsk_00000001").Branch; b != nil {
@@ -132,7 +122,7 @@ func TestAC6ATaskCarriesStoriesOfOneBranch(t *testing.T) {
 		w := branched(t, append([]string{"factory.toml", "min = 1", "min = 2"}, late...)...)
 		w.onBranch("sto_1", "release/1")
 		w.onBranch("sto_2", "main")
-		if a := w.queued(KindEarly); a.Reason != "queue release holds 1 of branch release/1 and starts with 2; 1 more of another branch wait for a task of their own" {
+		if a := w.queued(KindEarly); a.Reason != "queue release holds 1 of branch release/1 and starts with 2; 1 more of another repository or branch wait for a task of their own" {
 			t.Fatal(a.Reason)
 		}
 		w.onBranch("sto_3", "main")
