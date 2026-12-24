@@ -51,6 +51,7 @@ var (
 )
 
 type chip struct {
+	ID    string
 	Name  string
 	Value string
 	Key   string
@@ -102,13 +103,21 @@ func (p page) label(it *engine.Item, f facet, value string) chip {
 	if _, ok := p.Content.(*list); !ok {
 		return p.linked(it, f, value)
 	}
-	c := f.chip(value)
+	c := p.chip(f, value)
 	c.Form = finds
 	return c
 }
 
-func (p page) linked(it *engine.Item, f facet, value string) chip {
+func (p page) chip(f facet, value string) chip {
 	c := f.chip(value)
+	if c.Name == ofTag.name() && p.state.Items[c.Text] != nil {
+		c.ID = c.Text
+	}
+	return c
+}
+
+func (p page) linked(it *engine.Item, f facet, value string) chip {
+	c := p.chip(f, value)
 	if c.Href = p.search(f, value); it.Ended {
 		c.Href += "&ended=1"
 	}
@@ -524,7 +533,7 @@ func (p page) Found(g found) table {
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", Text: e.it.ID}, {Class: "stage", Text: e.it.Step, Label: ofStep.name()}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
+		t.Rows = append(t.Rows, row{Cells: []cell{e.dot(), {Class: "id", ID: e.it.ID}, {Class: "stage", Text: e.it.Step, Label: ofStep.name()}, {}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
 	}
 	return t
 }

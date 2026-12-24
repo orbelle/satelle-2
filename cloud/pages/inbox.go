@@ -121,7 +121,7 @@ func (p page) Requests(g requests) table {
 			e = placed{it: it, view: "Ended"}
 		}
 		done := p.kept.done(it)
-		r.Cells = []cell{e.dot(), {Class: "id", Href: p.Story(it.ID), Text: it.ID}, status, {Class: "who", Text: it.Source(cloud.Means).Source},
+		r.Cells = []cell{e.dot(), {Class: "id", ID: it.ID}, status, {Class: "who", Text: it.Source(cloud.Means).Source},
 			{Class: "says", Turn: title}, {Class: "category", Text: done}, {Class: "updated", Ago: it.Raised.At}}
 		if r.Open {
 			r.Fields = p.wished(it, done)
@@ -134,7 +134,7 @@ func (p page) Requests(g requests) table {
 
 func (p page) wished(it *engine.Item, done string) []field {
 	fields := []field{
-		{Label: "ID", Class: "narrow", Text: it.ID},
+		{Label: "ID", Class: "narrow", Copy: it.ID},
 		{Label: "Source", Class: "narrow", Text: it.Source(cloud.Means).Source},
 		{Label: "Progress", Class: "narrow", Text: done},
 		{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},

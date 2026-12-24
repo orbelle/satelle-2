@@ -460,7 +460,7 @@ func TestWhatAnAgentWroteInAnActionStaysTextAndLeadsOnlyToHttps(t *testing.T) {
 	w.asks("sto_2", engine.Call{Kind: engine.CallDecide, Title: "T", Reason: "R", Options: []engine.Option{{Title: "O " + markup, Follows: "F " + markup, Recommended: true}, {Title: "o", Follows: "f"}}})
 	w.asks("sto_3", engine.Call{Kind: engine.CallAllow, Title: "T", Reason: "R", Act: "A " + markup, Target: "G " + markup, Refused: "N " + markup})
 	detail := w.detail("sto_1")
-	for _, l := range linksOf(detail) {
+	for _, l := range linksOf(strings.Replace(detail, between(detail, `<p class="tags">`, "</p>"), "", 1)) {
 		if len(leads) == 0 || l.text != leads[0] || !strings.EqualFold(l.href, leads[0]) {
 			t.Fatalf("it leads to %+v", l)
 		}
@@ -736,8 +736,8 @@ func TestTheTagsOfAnOpenedActionSayHowLongItWaitsSinceItWasAsked(t *testing.T) {
 		w.must(w.book.Release(action, itsKey, conductor))
 		w.must(w.book.Release(question, "yes It scans well.", conductor))
 		time.Sleep(time.Hour)
-		w.has("the tags of the do", w.openedAt(needs, "s-sto_1"), "who :operator kind :do story :sto_1 waiting : 4h 0m reviewed :orchestrator")
-		w.has("the tags of the question", w.openedAt(needs, "s-sto_2"), "who :operator kind :decide story :sto_2 waiting : 4h 0m reviewed :orchestrator")
+		w.has("the tags of the do", w.openedAt(needs, "s-sto_1"), "who :operator kind :do story : sto_1 waiting : 4h 0m reviewed :orchestrator")
+		w.has("the tags of the question", w.openedAt(needs, "s-sto_2"), "who :operator kind :decide story : sto_2 waiting : 4h 0m reviewed :orchestrator")
 		time.Sleep(time.Hour)
 	})
 }

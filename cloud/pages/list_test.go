@@ -109,7 +109,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 			moved = e.At[:len("2026-12-22T01:02:03")]
 		}
 	}
-	for _, want := range []string{">Ode to rain</button>", ">sto_1</a>", `<time data-ago datetime="` + moved + `Z">`} {
+	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + moved + `Z">`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("AC1: the row lacks %s:\n%s", want, row)
 		}

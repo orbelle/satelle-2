@@ -188,7 +188,7 @@ func (p page) judging(it *engine.Item, question uint64) bool {
 }
 
 func (p page) about(it *engine.Item) chip {
-	return chip{Key: "story", Text: it.ID, Href: p.Story(it.ID)}
+	return chip{Key: "story", ID: it.ID, Href: p.Story(it.ID)}
 }
 
 func (p page) tagged(who, kind string, about chip, since time.Time) (tags []chip) {

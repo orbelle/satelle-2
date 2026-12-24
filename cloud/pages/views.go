@@ -719,7 +719,7 @@ func (p page) given(e placed) row {
 	title.Turn, _ = shorten(s.Chose, longest)
 	title.Says, _ = shorten(p.name(e), why)
 	r.Quiet = true
-	r.Cells = []cell{{Class: "mark", Text: says, Tone: toneOff}, {Class: "id", Href: s.Href, Text: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
+	r.Cells = []cell{{Class: "mark", Text: says, Tone: toneOff}, {Class: "id", ID: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
 		{Class: "who", Names: [][]chip{{{Look: "name", Text: s.By}}}, Label: "by"}, title, {Class: "category", Chips: p.category(e.it)}, p.age(s.Made)}
 	if r.Open {
 		r.Sent, r.Leads = []sent{s}, point{Href: p.leads(e), Text: "Open the story: " + p.Title(e.it.ID)}
@@ -844,7 +844,8 @@ func (p page) closed(e placed) []cell {
 		if e.kind != engine.InStopped && e.kind != engine.InNext {
 			c.Class = p.stands(it)
 		}
-		id.Text, step.Badge, step.Label, category.Chips = it.ID, &c, ofStep.name(), p.category(it)
+		id = cell{Class: "id", ID: it.ID}
+		step.Badge, step.Label, category.Chips = &c, ofStep.name(), p.category(it)
 		title.Turn, _ = shorten(p.name(e), longest)
 	}
 	if e.told || e.listed() {
@@ -860,7 +861,7 @@ func (p page) closed(e placed) []cell {
 			age = cell{Class: "updated", Ago: at}
 		}
 		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "") {
-			id.Text, step.Badge, step.Label = fmt.Sprint(call.ID), &chip{Text: call.Kind}, "action"
+			id.ID, step.Badge, step.Label = fmt.Sprint(call.ID), &chip{Text: call.Kind}, "action"
 		}
 	}
 	if says, waits := p.awaits(e); waits {

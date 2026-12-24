@@ -1,7 +1,8 @@
 // The only script: it applies the saved colour theme before first paint,
-// then shows the theme toggle and the copy buttons, counts ages on, opens
-// a row of a list where it is without moving it, leads back to the place in a
-// list and refreshes the pages of the factories.
+// then shows the theme toggle and the copy buttons, makes each ID on the pages
+// of the factories copy itself, counts ages on, opens a row of a list where it
+// is without moving it, leads back to the place in a list and refreshes the
+// pages of the factories.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -45,6 +46,123 @@
   function copies() {
     if (navigator.clipboard) {
       document.querySelectorAll('[data-copy]').forEach(function (button) { button.hidden = false; });
+    }
+  }
+
+  function factory() {
+    return here().indexOf('/f/') === 0;
+  }
+
+  // Makes each ID in a page of a factory something that copies: those that the
+  // server marked, and those in the words of a sentence. A fetched page gets it
+  // before it is merged, so that a refresh finds both alike.
+  function ids(page) {
+    var main = page.querySelector('main.dash');
+    if (!main || !factory()) {
+      return;
+    }
+    var form = /\b(action )(\d+)\b|\b[a-z]{3}_[0-9a-f]{8}\b/g;
+    var walk = page.createTreeWalker(main, NodeFilter.SHOW_TEXT);
+    var texts = [];
+    while (walk.nextNode()) {
+      if (walk.currentNode.data.search(form) >= 0 && !walk.currentNode.parentElement.closest('a, button, textarea, select, datalist, summary, [data-id]')) {
+        texts.push(walk.currentNode);
+      }
+    }
+    texts.forEach(function (text) {
+      var parts = page.createDocumentFragment();
+      var from = 0;
+      Array.from(text.data.matchAll(form)).forEach(function (found) {
+        var id = page.createElement('span');
+        id.textContent = found[2] || found[0];
+        id.setAttribute('data-id', id.textContent);
+        parts.append(text.data.slice(from, found.index) + (found[1] || ''), id);
+        from = found.index + found[0].length;
+      });
+      parts.append(text.data.slice(from));
+      text.replaceWith(parts);
+    });
+    main.querySelectorAll('[data-id]').forEach(function (id) {
+      var does = 'Copy ' + id.getAttribute('data-id');
+      id.className = 'copies';
+      id.tabIndex = 0;
+      id.setAttribute('role', 'button');
+      id.setAttribute('aria-label', does);
+      id.title = does;
+    });
+  }
+
+  // The ID that was copied last, the place that says so, and what a screen reader is told.
+  var last = { id: '', node: null, timer: 0, times: 0 };
+  var speaker = document.createElement('span');
+  speaker.className = 'said';
+  speaker.setAttribute('role', 'status');
+
+  function hush() {
+    clearTimeout(last.timer);
+    if (last.node) {
+      last.node.removeAttribute('data-copied');
+      last.node = null;
+    }
+    speaker.textContent = '';
+  }
+
+  // The place of the ID that was copied last. A refresh may have put its row elsewhere.
+  function whereabouts(node) {
+    return node.isConnected ? node : Array.from(document.querySelectorAll('.copies')).find(function (e) {
+      return e.getAttribute('data-id') === last.id && e.getClientRects().length;
+    });
+  }
+
+  function claim(node) {
+    last.node = whereabouts(node) || null;
+    if (last.node) {
+      last.node.setAttribute('data-copied', '');
+    }
+  }
+
+  function copyId(node) {
+    var mine = ++last.times;
+    var id = last.id = node.getAttribute('data-id');
+    function tell(words) {
+      speaker.textContent = words;
+      last.timer = setTimeout(hush, 1500);
+    }
+    hush();
+    new Promise(function (done) { done(navigator.clipboard.writeText(id)); }).then(function () {
+      if (mine === last.times) {
+        claim(node);
+        tell('Copied ' + id);
+      }
+    }, function () {
+      var shown = mine === last.times && whereabouts(node);
+      if (shown) {
+        getSelection().selectAllChildren(shown);
+        tell('Not copied. ' + id + ' is selected.');
+      }
+    });
+  }
+
+  // A drag that selected other text is no click on the ID.
+  function clickId(event) {
+    var id = event.target.closest('.copies');
+    if (!id) {
+      return;
+    }
+    event.preventDefault();
+    var selected = String(getSelection()).trim();
+    if (!selected || selected === id.getAttribute('data-id')) {
+      copyId(id);
+    }
+  }
+
+  function pressId(event) {
+    if (!event.target.matches('.copies') || event.key !== 'Enter' && event.key !== ' ') {
+      return;
+    }
+    event.preventDefault();
+    if (!event.repeat) {
+      copyId(event.target);
     }
   }
 
@@ -104,7 +222,7 @@
 
   function unfold(event) {
     var row = event.target.closest('tr.row');
-    if (!row || event.target.closest('a, button') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || String(getSelection())) {
+    if (!row || event.target.closest('a, button, [data-id]') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || String(getSelection())) {
       return;
     }
     var turn = row.querySelector('.turn');
@@ -139,6 +257,9 @@
       return String(node.nodeType);
     }
     var name = node.tagName + '|';
+    if (node.hasAttribute('data-id')) {
+      return name + node.getAttribute('data-id');
+    }
     if (node.id) {
       return '#' + node.id;
     }
@@ -495,6 +616,9 @@
         });
         changed = children(main, now.getElementById('main'));
         changed = children(document.querySelector('.site-header nav'), now.querySelector('.site-header nav')) || changed;
+        if (last.node && !last.node.isConnected) {
+          claim(last.node);
+        }
         var focus = ring.find(function (e) { return e.isConnected && e.tabIndex >= 0; }) || ring.length && main;
         if (focus && focus !== document.activeElement) {
           focus.focus({ preventScroll: true });
@@ -517,6 +641,7 @@
       if (!its) {
         throw new Error('fault');
       }
+      ids(now);
       held = now;
       checked = Date.now();
       return its.getAttribute('data-mark');
@@ -691,6 +816,12 @@
   }
 
   document.addEventListener('DOMContentLoaded', function () {
+    ids(document);
+    if (factory()) {
+      document.body.append(speaker);
+      document.addEventListener('click', clickId);
+      document.addEventListener('keydown', pressId);
+    }
     document.addEventListener('click', unfold);
     document.addEventListener('click', goBack);
     addEventListener('pagehide', leave);

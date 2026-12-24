@@ -108,8 +108,9 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Click("#s-sto_6 .turn")
 	c.Wait(open)
 	c.Run("navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }", nil)
-	c.Click("#i-sto_6")
-	c.Wait("window.copied === 'sto_6' && document.querySelector('#i-sto_6').textContent === 'Copied' && " + open)
+	const field = ".fields dd > [data-id=sto_6]"
+	c.Click(field)
+	c.Wait("window.copied === 'sto_6' && document.querySelector('" + field + "[data-copied]').textContent === 'sto_6' && " + open)
 	c.Click(`.opened .chip[value="epic:night"]`)
 	c.Wait("document.URL.includes('tag=epic%3Anight') && document.URL.includes('category=verse') && document.querySelectorAll('tr.row').length === 1")
 	c.Run("document.querySelector('input[name=q]').focus()", nil)
@@ -299,7 +300,7 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 		table := []look{
 			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "auto", "border-collapse": "collapse"}},
 			{".rows td.id", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "white-space": "nowrap"}},
-			{".rows .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
+			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
 			{".rows td.updated", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours, "white-space": "nowrap"}},
 			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
 			chip(".rows .chip.kv-category", "#b9863f"),
@@ -359,8 +360,8 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			}
 			c.Hover("#s-sto_3 .updated")
 			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}})
-			c.Hover(".opened .copies")
-			compare(look{".opened .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
+			c.Hover(".opened .fields dd > .copies")
+			compare(look{".opened .fields dd > .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
 			c.Hover(".opened [name=tag]")
 			compare(look{".opened [name=tag]:hover", map[string]string{"filter": "brightness(1.12)"}})
 		}
