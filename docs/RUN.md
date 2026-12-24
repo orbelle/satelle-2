@@ -1449,14 +1449,21 @@ How a factory limits its waiting stories, and which it calls urgent, is in
 
 ## A worker in a container
 
-The image `satelle-worker.Dockerfile` starts as a worker of a factory with
-nobody present, and needs no volume:
+Each release publishes the image `ghcr.io/orbelle/satelle-2-worker` for
+`linux/amd64`. It starts as a worker of a factory with nobody present, and needs
+no volume:
 
 ```sh
 docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
   --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
-  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN satelle-2-worker:COMMIT
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
+
+`COMMIT` is the full commit of the release. `:vX.Y.Z` names the same image by its
+version, and `@DIGEST` by the `digest` of the worker in `release.json` of the
+release, which can never lead to another image. When the pull is refused, the
+package is private: sign in to `ghcr.io` with a GitHub token that has
+`read:packages`.
 
 | Variable | What it is |
 |---|---|
@@ -1519,7 +1526,8 @@ secret, and nothing can be changed through the port.
 ### In a container service
 
 A service such as Azure Container Apps asks for a port and a path that answers.
-This is the part of such an app that a worker needs:
+It pulls the image by its address. This is the part of such an app that a worker
+needs:
 
 ```yaml
 properties:
@@ -1541,7 +1549,7 @@ properties:
       maxReplicas: 1
     containers:
       - name: worker
-        image: registry.example/satelle-2-worker:COMMIT
+        image: ghcr.io/orbelle/satelle-2-worker:COMMIT
         env:
           - name: SATELLE_SERVER
             value: https://satelle.example
@@ -1570,13 +1578,42 @@ properties:
             failureThreshold: 3
 ```
 
-- `CODER_KEY` stands for the variables of `agents.NAME.sign_in`.
+- The variables are those of the table above. `CODER_KEY` stands for the ones of
+  `agents.NAME.sign_in`.
+- While the package is private, give the service a sign-in for `ghcr.io` too. In
+  Azure Container Apps that is `registries` under `configuration`.
 - The time to stop is 30 seconds, as with `--stop-timeout 30` above. The service
   sends the signal to stop, and kills what still runs after that time.
 - Name the `Liveness` probe. A default probe that only tries the port does not
   see the 503.
 - Keep one replica. A service that scales to none stops the worker, because
   nobody calls it from outside.
+- Outbound, the worker must reach `SATELLE_SERVER` and the address for machines
+  that this server names, the git addresses of the factory and its repositories,
+  those in `tools.toml`, and what the agent programs and the steps call. The pull
+  needs `ghcr.io` and `pkg-containers.githubusercontent.com`. Nothing needs to
+  come in but the probe.
+- Disk: the image is about 70 MB to pull and 275 MB unpacked. The clones, the
+  tools and a work tree for each item at once come on top. All of it is lost with
+  the container. Azure Container Apps gives a container 1 GiB with up to 0.25
+  vCPU, 2 GiB up to 0.5, 4 GiB up to 1, and 8 GiB above that.
+- Memory: what the agent programs and the commands of the steps need, times the
+  items at once (`machine.items`). No least amount has been measured, so watch the
+  first stories.
+
+A step that needs docker cannot run where the service gives none. Azure Container
+Apps gives none, because it allows no privileged container. Labels keep such a step
+away:
+
+- Start these workers from a [remote](SUBSTRATE.md#remotes) with `labels`, and name
+  one of those labels only at steps and gates that need no docker. A machine with
+  labels takes only work that names one of them, so a step that needs docker and
+  names none, or the label of another remote, never goes there.
+- A gate that names no labels follows its step. One that needs docker at such a step
+  must name the label of a remote that has docker.
+- A worker that is started by hand, as above, has no label and takes every step
+  that names none. Do not use one for a factory with steps that need docker, unless
+  each of those names the label of a remote that has it and no `label_wait`.
 
 ## Remotes
 
@@ -1594,7 +1631,7 @@ variable of `agents.NAME.sign_in`:
 set -eu
 export CODER_KEY="$AGENT_KEY"
 docker run --detach --name "$SATELLE_REMOTE" --stop-timeout 30 --env SATELLE_REMOTE --env SATELLE_SERVER \
-  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY satelle-2-worker:COMMIT
+  --env SATELLE_FACTORY_URL --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN --env CODER_KEY ghcr.io/orbelle/satelle-2-worker:COMMIT
 ```
 
 `box-check`:
@@ -2126,7 +2163,8 @@ needed.
 ## Publish a release
 
 satelle-2 builds and publishes the images and the program on the factory's
-machine, and GitHub only delivers the images. A rollout is a swap of the image
+machine, and GitHub only delivers the images: it copies the worker's into the
+registry and swaps those of the services. A rollout is a swap of the image
 and nothing else. satelle-2-infra owns apps, settings, secrets and tokens, and
 an app's first deploy. Tests run in the factory's stations; GitHub runs no
 tests and builds nothing.
@@ -2138,11 +2176,21 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
 1. `scripts/release/build.sh COMMIT` builds the program for Linux and macOS
    with `install.sh` and `SHA256SUMS`, an image archive for each of
    satelle-server, satelle-hub and the worker, and `release.json`: the
-   commit, the version and each image's kind, archive and sha256. It needs go,
+   commit, the version and each image's kind, archive, the sha256 of that archive
+   and the digest by which a registry knows the image. It needs go,
    docker, git and jq.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
    commit with `gh`. It is a draft until every file is there, so neither the
-   release nor its tag is seen before. Run again, it finishes what is missing.
+   release nor its tag is seen before. Then it starts
+   `.github/workflows/worker.yml` and waits for it, at most 30 minutes
+   (`RELEASE_IMAGE_SECONDS`). That runs `scripts/release/push.sh`, which copies the
+   worker's archive from the draft to `ghcr.io/orbelle/satelle-2-worker`, under the
+   commit and the version and with the digest of `release.json`. When the image does
+   not get there, `publish.sh` fails with the address of the run and the release
+   stays a draft. Run again, it finishes what is missing. It needs `gh` with the
+   scope `repo`, `curl` and `jq`; the right to push is the workflow's own. When the
+   image cannot be pulled without a sign-in it says where an admin makes the package
+   public, and publishes the release all the same.
 3. `scripts/release/live.sh COMMIT [SERVICE...]` waits for the run of the
    workflow and compares the commit in each service's `/healthz` with the one
    released. It fails when a service runs another commit or does not answer, so
@@ -2150,7 +2198,7 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    one that is known not to exist yet: while it does not answer it is reported
    as not deployed yet and is not a failure. It needs `gh` and `curl`.
 
-The tag starts `.github/workflows/deploy.yml`, the one workflow. For the server
+The tag starts `.github/workflows/deploy.yml`, the other workflow. For the server
 and then the hub, which is still made and swapped until its app is
 retired, it runs `scripts/release/deploy.sh` in the GitHub
 environment named after the app (`satelle-2-server`,

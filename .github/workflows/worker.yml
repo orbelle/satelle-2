@@ -1,0 +1,35 @@
+name: worker
+run-name: worker ${{ inputs.tag }} ${{ inputs.sha256 }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      commit:
+        required: true
+      tag:
+        required: true
+      sha256:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  push:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+        with:
+          persist-credentials: false
+      - name: Push the image of the worker
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          COMMIT: ${{ inputs.commit }}
+          TAG: ${{ inputs.tag }}
+          SHA256: ${{ inputs.sha256 }}
+        run: sh scripts/release/push.sh "$COMMIT" "$TAG" "$SHA256"

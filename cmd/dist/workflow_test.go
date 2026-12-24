@@ -142,9 +142,9 @@ func TestAC6NothingHereChangesSettingsOrRunsFlyctlElsewhere(t *testing.T) {
 	}
 }
 
-func TestAC5AC8DeployIsTheOnlyWorkflowAndSwapsTheServerThenTheHub(t *testing.T) {
+func TestTheWorkflowsAreDeployAndWorkerAndDeploySwapsTheServerThenTheHub(t *testing.T) {
 	entries, err := os.ReadDir(filepath.Join(repository, ".github", "workflows"))
-	if err != nil || len(entries) != 1 || entries[0].Name() != "deploy.yml" {
+	if err != nil || len(entries) != 2 || entries[0].Name() != "deploy.yml" || entries[1].Name() != "worker.yml" {
 		t.Fatalf("AC8: the workflows are %v (%v)", entries, err)
 	}
 	raw, err := os.ReadFile(filepath.Join(repository, deployWorkflow))

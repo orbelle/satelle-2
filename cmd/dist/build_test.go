@@ -111,7 +111,7 @@ case $1 in
 build) ;;
 save)
 	dir=$(mktemp -d)
-	echo "$4" >"$dir/index.json"
+	printf '{"manifests":[{"digest":"sha256:%s"}]}' "$(printf %s "$4" | sha256sum | cut -c 1-64)" >"$dir/index.json"
 	tar -cf "$3" -C "$dir" index.json
 	;;
 *) exit 1 ;;
@@ -145,7 +145,7 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	want := []string{"SHA256SUMS", "install.sh", "release.json", "satelle-darwin-amd64", "satelle-darwin-arm64", "satelle-linux-amd64", "satelle-linux-arm64"}
 	var record struct {
 		Commit, Version string
-		Images          []struct{ Kind, Archive, SHA256 string }
+		Images          []struct{ Kind, Archive, SHA256, Digest string }
 	}
 	if err := json.Unmarshal(readBytes(t, filepath.Join(built.dir, "release.json")), &record); err != nil {
 		t.Fatal(err)
@@ -159,6 +159,9 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 		sum := fmt.Sprintf("%x", sha256.Sum256(readBytes(t, filepath.Join(built.dir, image.Archive))))
 		if image.Kind != kind || image.SHA256 != sum {
 			t.Errorf("AC2: the record names %+v for %s, whose sha256 is %s", image, kind, sum)
+		}
+		if named := digest([]byte("satelle-2-" + kind + ":" + commit)); image.Digest != named {
+			t.Errorf("the record names the digest %q for the image %s, whose archive names %s", image.Digest, kind, named)
 		}
 		want = append(want, image.Archive)
 		if step := "satelle-" + kind + ".Dockerfile --build-arg COMMIT=" + commit + " --build-arg VERSION=" + version + " "; !strings.Contains(docker, step) {

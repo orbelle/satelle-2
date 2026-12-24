@@ -1,6 +1,8 @@
 package main
 
 import (
+	"archive/tar"
+	"bytes"
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
@@ -13,7 +15,10 @@ import (
 	"testing"
 )
 
-const standInState = "SATELLE_STAND_IN"
+const (
+	standInState  = "SATELLE_STAND_IN"
+	registryToken = "the-token-of-the-run"
+)
 
 type standInRelease struct {
 	Draft, Latest bool
@@ -33,6 +38,8 @@ type standInApp struct {
 
 type standInRun struct{ Status, Conclusion, Workflow, Commit string }
 
+type standInPush struct{ Title, Status, Conclusion string }
+
 type world struct {
 	Commit   string
 	Tags     map[string]string
@@ -40,11 +47,19 @@ type world struct {
 	Apps     map[string]*standInApp
 	Registry map[string]string
 	Runs     []standInRun
+	Pushes   []standInPush
+	Ends     []string
+	Images   map[string]string
+	SignedIn bool
+	Alters   bool
+	Private  bool
 	Fail     map[string]int
 }
 
+var standIns = []string{"gh", "docker", "flyctl", "curl", "skopeo"}
+
 func isStandIn() bool {
-	return os.Getenv(standInState) != "" && slices.Contains([]string{"gh", "docker", "flyctl", "curl"}, filepath.Base(os.Args[0]))
+	return os.Getenv(standInState) != "" && slices.Contains(standIns, filepath.Base(os.Args[0]))
 }
 
 func standInMain() int {
@@ -72,7 +87,7 @@ func standInMain() int {
 			return 1
 		}
 	}
-	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).docker, "flyctl": (*world).flyctl, "curl": (*world).curl}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
+	err = map[string]func(*world, string, []string) error{"gh": (*world).gh, "docker": (*world).docker, "flyctl": (*world).flyctl, "curl": (*world).curl, "skopeo": (*world).skopeo}[filepath.Base(os.Args[0])](&w, dir, os.Args[1:])
 	w.save(dir)
 	if err != nil {
 		fmt.Fprintln(os.Stderr, err)
@@ -166,6 +181,38 @@ func (w *world) gh(dir string, args []string) error {
 			return fmt.Errorf("no assets match the file pattern")
 		}
 		return os.WriteFile(after(args, "--pattern"), data, 0o600)
+	case what == "workflow run" && tag == "worker.yml":
+		given := map[string]string{}
+		for i, arg := range args {
+			if arg == "-f" {
+				name, value, _ := strings.Cut(args[i+1], "=")
+				given[name] = value
+			}
+		}
+		draft := w.Releases[given["tag"]]
+		if after(args, "--ref") != "main" || draft == nil || !draft.Draft || draft.Target != given["commit"] ||
+			draft.Assets["satelle-2-worker-"+given["commit"]+".oci.tar"] != "sha256:"+given["sha256"] {
+			return fmt.Errorf("no draft holds what the run is asked to push: %q", args)
+		}
+		end := "success"
+		if len(w.Ends) > 0 {
+			end, w.Ends = w.Ends[0], w.Ends[1:]
+		}
+		if end != "never begins" {
+			w.Pushes = append(w.Pushes, standInPush{"worker " + given["tag"] + " " + given["sha256"], "in_progress", end})
+		}
+		return nil
+	case what == "run list" && after(args, "--workflow") == "worker.yml":
+		runs := []any{}
+		for i, p := range w.Pushes {
+			run := map[string]any{"databaseId": i + 1, "status": p.Status, "conclusion": "", "displayTitle": p.Title, "url": fmt.Sprintf("https://github.example/pushes/%d", i+1)}
+			if p.Status == "completed" {
+				run["conclusion"] = p.Conclusion
+			}
+			runs = append(runs, run)
+			w.Pushes[i].Status = "completed"
+		}
+		return answer(runs, jq)
 	case what == "run list":
 		runs := []any{}
 		for i, r := range w.Runs {
@@ -255,7 +302,78 @@ func (w *world) flyctl(_ string, args []string) error {
 	return fmt.Errorf("the stand-in for flyctl does not know %q", args)
 }
 
+func inArchive(path, name string) ([]byte, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer f.Close()
+	for r := tar.NewReader(f); ; {
+		h, err := r.Next()
+		if err != nil {
+			return nil, fmt.Errorf("%s in %s: %w", name, path, err)
+		}
+		if h.Name == name {
+			return io.ReadAll(r)
+		}
+	}
+}
+
+func (w *world) skopeo(_ string, args []string) error {
+	last := args[len(args)-1]
+	if os.Getenv("REGISTRY_AUTH_FILE") == "" {
+		return fmt.Errorf("the sign-in would stay on the machine")
+	}
+	if args[0] == "login" {
+		word, err := io.ReadAll(os.Stdin)
+		w.SignedIn = err == nil && args[1] == "ghcr.io" && slices.Contains(args, "--password-stdin") && strings.TrimSpace(string(word)) == os.Getenv("GH_TOKEN")
+		if !w.SignedIn {
+			return fmt.Errorf("invalid username/password")
+		}
+		return nil
+	}
+	ref, ok := strings.CutPrefix(last, "docker://")
+	if !ok || !w.SignedIn {
+		return fmt.Errorf("unauthorized: %q", args)
+	}
+	switch strings.Join(args[:2], " ") {
+	case "copy --preserve-digests":
+		archive := strings.TrimPrefix(args[2], "oci-archive:")
+		raw, err := inArchive(archive, "index.json")
+		if err != nil {
+			return err
+		}
+		var index struct{ Manifests []struct{ Digest string } }
+		if err := json.Unmarshal(raw, &index); err != nil {
+			return err
+		}
+		manifest, err := inArchive(archive, "blobs/"+strings.Replace(index.Manifests[0].Digest, ":", "/", 1))
+		if err != nil {
+			return err
+		}
+		w.Images[ref] = string(manifest)
+		if w.Alters {
+			w.Images[ref] += " "
+		}
+		return nil
+	case "inspect --raw":
+		manifest, ok := w.Images[ref]
+		if !ok {
+			return fmt.Errorf("manifest unknown")
+		}
+		_, err := io.WriteString(os.Stdout, manifest)
+		return err
+	}
+	return fmt.Errorf("the stand-in for skopeo does not know %q", args)
+}
+
 func (w *world) curl(_ string, args []string) error {
+	if args[len(args)-1] == "https://ghcr.io/token?service=ghcr.io&scope=repository:orbelle/satelle-2-worker:pull" {
+		if w.Private {
+			return fmt.Errorf("curl: (22) The requested URL returned error: 403")
+		}
+		return answer(map[string]string{"token": "for everybody"}, "")
+	}
 	for _, arg := range args {
 		name, ok := strings.CutSuffix(strings.TrimPrefix(arg, "https://"), ".fly.dev/healthz")
 		if !ok {
@@ -284,9 +402,29 @@ type stage struct {
 	world      world
 }
 
+func packedImage(t *testing.T, kind string) (archive, manifest string) {
+	t.Helper()
+	image := "the manifest of " + kind
+	manifest = digest([]byte(image))
+	var all bytes.Buffer
+	tarred := tar.NewWriter(&all)
+	for _, f := range [][2]string{{"index.json", `{"manifests":[{"digest":"` + manifest + `"}]}`}, {"blobs/" + strings.Replace(manifest, ":", "/", 1), image}} {
+		if err := tarred.WriteHeader(&tar.Header{Name: f[0], Mode: 0o600, Size: int64(len(f[1]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := io.WriteString(tarred, f[1]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tarred.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return all.String(), manifest
+}
+
 func newStage(t *testing.T) *stage {
 	t.Helper()
-	s := &stage{t: t, dir: t.TempDir(), tag: "v2.3.4", world: world{Commit: strings.Repeat("ab12", 10), Tags: map[string]string{}, Releases: map[string]*standInRelease{}, Registry: map[string]string{}, Fail: map[string]int{}, Apps: map[string]*standInApp{}}}
+	s := &stage{t: t, dir: t.TempDir(), tag: "v2.3.4", world: world{Commit: strings.Repeat("ab12", 10), Tags: map[string]string{}, Releases: map[string]*standInRelease{}, Registry: map[string]string{}, Images: map[string]string{}, Fail: map[string]int{}, Apps: map[string]*standInApp{}}}
 	s.build = filepath.Join(s.dir, "build")
 	self, err := os.Executable()
 	if err != nil {
@@ -297,7 +435,7 @@ func newStage(t *testing.T) *stage {
 			t.Fatal(err)
 		}
 	}
-	for _, name := range []string{"gh", "docker", "flyctl", "curl"} {
+	for _, name := range standIns {
 		if err := os.Symlink(self, filepath.Join(s.dir, "bin", name)); err != nil {
 			t.Fatal(err)
 		}
@@ -311,8 +449,9 @@ func newStage(t *testing.T) *stage {
 	var images []map[string]string
 	for _, kind := range []string{"server", "hub", "worker"} {
 		archive := "satelle-2-" + kind + "-" + s.world.Commit + ".oci.tar"
-		s.write(archive, "the image "+kind)
-		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte("the image "+kind)), "sha256:")})
+		packed, manifest := packedImage(t, kind)
+		s.write(archive, packed)
+		images = append(images, map[string]string{"kind": kind, "archive": archive, "sha256": strings.TrimPrefix(digest([]byte(packed)), "sha256:"), "digest": manifest})
 		if kind == "worker" {
 			continue
 		}
@@ -346,7 +485,7 @@ func (s *stage) run(script string, args ...string) (string, error) {
 	script = strings.TrimSuffix(script, "-without-token")
 	cmd := exec.Command("sh", append([]string{filepath.Join("..", "..", "scripts", "release", script+".sh"), s.world.Commit}, args...)...)
 	cmd.Env = append(os.Environ(), standInState+"="+s.dir, "PATH="+filepath.Join(s.dir, "bin")+string(os.PathListSeparator)+os.Getenv("PATH"), "GH_REPO=orbelle/satelle-2",
-		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_HEALTH_ATTEMPTS=5", "RELEASE_POLL_SECONDS=0", token)
+		"RELEASE_DIR="+s.build, "RELEASE_WAIT=0", "RELEASE_ATTEMPTS=3", "RELEASE_HEALTH_ATTEMPTS=5", "RELEASE_POLL_SECONDS=0", "GITHUB_ACTOR=ann", "GH_TOKEN="+registryToken, token)
 	return s.finish(cmd)
 }
 
