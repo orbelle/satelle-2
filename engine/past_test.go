@@ -137,8 +137,10 @@ func TestACommitPastTheWorkflowIsRecordedOnceAndKeepsWhatWasSaidOfIt(t *testing.
 	t.Parallel()
 	w := newBranched(t)
 	w.raises("sto_1", "short", "child")
+	made := w.now()
+	w.pass(time.Hour)
 	past := func(commit string) Past {
-		return Past{Repository: "child", Branch: "main", Commit: commit, Author: "Mal", At: w.now(), Subject: "Mend " + commit}
+		return Past{Repository: "child", Branch: "main", Commit: commit, Author: "Mal", At: made, Subject: "Mend " + commit}
 	}
 	w.must(w.book.Strayed([]Past{past("one"), past("two")}, satelle))
 	other := w.another("host-2").Book
@@ -155,7 +157,7 @@ func TestACommitPastTheWorkflowIsRecordedOnceAndKeepsWhatWasSaidOfIt(t *testing.
 	if want := []string{"child one", "child two", "child three", "site one"}; !slices.Equal(got, want) {
 		t.Fatalf("recorded are %v and not %v", got, want)
 	}
-	if first := strays()[0]; first.Past != past("one") {
+	if first := strays()[0]; first.Past != past("one") || !first.Reached.Equal(made.Add(time.Hour)) {
 		t.Errorf("it is recorded as %+v", first)
 	}
 
@@ -173,9 +175,14 @@ func TestACommitPastTheWorkflowIsRecordedOnceAndKeepsWhatWasSaidOfIt(t *testing.
 	w.must(w.book.SawPast(three, owner))
 	w.refused(w.book.SawPast(three, owner), "is nothing that waits to be seen")
 	w.must(w.book.Explain(two, "sto_1", "it was pushed too early", owner))
+	if s := strays(); s[1].Explained != "belongs to sto_1: it was pushed too early" || s[2].Explained != "" {
+		t.Errorf("explained are %+v", s)
+	}
 	w.must(w.book.Explain(two, "", "the hotfix of the night", owner))
 	if s := strays(); s[0].Said || !s[1].Said || !s[2].Said || s[3].Said {
 		t.Errorf("these are still to be seen or not: %+v", s)
+	} else if s[1].Explained != "was meant: the hotfix of the night" {
+		t.Errorf("the last word is not the one that is kept: %+v", s[1])
 	}
 	var kept []string
 	for _, e := range w.store.events[n:] {

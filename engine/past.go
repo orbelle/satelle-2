@@ -29,8 +29,10 @@ func (p Past) name() string { return fmt.Sprintf("commit %.12s of %s", p.Commit,
 
 type Stray struct {
 	Past
-	Event uint64
-	Said  bool
+	Event     uint64
+	Reached   time.Time
+	Said      bool
+	Explained string
 }
 
 type pastEvent struct {
@@ -135,11 +137,23 @@ func (s State) stray(found func(Stray) bool) int { return slices.IndexFunc(s.str
 func (f *folder) strayed(e ledger.Event) error {
 	switch e.Operation {
 	case OpPast:
-		return with(e, func(v pastEvent) { f.state.strays = append(f.state.strays, Stray{Past: v.Past, Event: e.Sequence}) })
+		at, err := time.Parse(time.RFC3339Nano, e.At)
+		if err != nil {
+			return err
+		}
+		return with(e, func(v pastEvent) {
+			f.state.strays = append(f.state.strays, Stray{Past: v.Past, Event: e.Sequence, Reached: at})
+		})
 	case OpPastSeen, OpExplained:
 		return with(e, func(v pastRuling) {
-			if i := f.state.stray(func(s Stray) bool { return s.Event == v.Event }); i >= 0 {
-				f.state.strays[i].Said = true
+			i := f.state.stray(func(s Stray) bool { return s.Event == v.Event })
+			if i < 0 {
+				return
+			}
+			s := &f.state.strays[i]
+			s.Said = true
+			if e.Operation == OpExplained {
+				s.Explained = strings.TrimPrefix(v.Reason, s.name()+" ")
 			}
 		})
 	}
