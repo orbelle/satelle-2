@@ -386,7 +386,7 @@ func (k *kept) entry(key string) (placed, bool) {
 }
 
 func (k *kept) opens(r *http.Request) []string {
-	key := strings.TrimPrefix(r.URL.Query().Get("open"), above)
+	key := r.URL.Query().Get("open")
 	if _, id, ok := nested(key); ok {
 		key = id
 	}
@@ -488,9 +488,7 @@ func actions(k *kept, r *http.Request) (string, any, bool) {
 
 type plant struct {
 	at      string
-	Line    []string
 	Remotes []engine.RemoteStanding
-	Open    []*engine.RemoteRun
 	Off     bool
 	names   []string
 }
@@ -499,20 +497,8 @@ func (p plant) here() string { return p.at }
 
 func (p plant) about() []string { return p.names }
 
-func plants(k *kept, r *http.Request) (string, any, bool) {
-	p := plant{at: k.to(atMachines), names: k.opens(r), Remotes: k.applied.RemoteStandings(k.state), Open: k.state.OpenRemotes(), Off: k.state.Off}
-	if full := k.status.Next.Full; full != nil {
-		p.Line = full.Waits[:min(some, len(full.Waits))]
-	}
-	for _, r := range p.Remotes {
-		p.names = append(p.names, r.Name)
-	}
-	for _, r := range p.Open {
-		p.names = append(p.names, r.ID)
-	}
-	if len(p.Remotes)+len(p.Open) != 0 {
-		p.names = append(p.names, cloud.Remotes)
-	}
+func plants(k *kept, _ *http.Request) (string, any, bool) {
+	p := plant{at: k.to(atMachines), Remotes: k.applied.RemoteStandings(k.state), Off: k.state.Off}
 	for _, s := range k.schedules() {
 		if !slices.Contains(p.names, s.Name) {
 			p.names = append(p.names, s.Name)
@@ -836,9 +822,6 @@ func (p page) unfold(r *row, e placed, t table) {
 		if h.Declined != "" {
 			add(field{Label: "Last move", Text: "was declined: " + h.Declined})
 		}
-	}
-	if it.Above != nil && strings.HasPrefix(r.Value, above) {
-		add(field{Label: "Let in", Text: it.Above.Reason + ", ", At: it.Above.At})
 	}
 	if mark := p.kept.mark(it); mark != "" {
 		add(field{Label: "Factory", Text: mark})

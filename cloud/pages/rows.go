@@ -17,9 +17,10 @@ const (
 	lights  = 15
 	light   = "\u2588"
 	free    = "\u2591"
-	above   = "above-"
 	none    = "—"
 	glimpse = 120
+
+	noMachine = "No machine has been seen yet."
 
 	toneGood = "tone-running"
 	toneSome = "tone-waiting"
@@ -108,7 +109,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"actions", "running", "coming", "page", "above", "ended", "days"} {
+	for _, name := range []string{"actions", "running", "coming", "page", "ended", "days"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}
@@ -123,18 +124,6 @@ func (p page) row(key, name string) row {
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
 
 func (t *table) lists(heads []string) { t.Class, t.Heads = "placed", heads }
-
-func (p page) LetIn() table {
-	t := p.table("above", "No story was let in above the limit.")
-	var shown []engine.Above
-	shown, t.part = cut(p.Status.Next.Above, some, p.query, t.Name)
-	t.part.query = t.query
-	var all []placed
-	for _, a := range shown {
-		all = append(all, p.kept.placed[a.ID])
-	}
-	return p.entries(t, above, all)
-}
 
 func (p page) Held(lines []line) table {
 	var all []placed
@@ -246,29 +235,31 @@ func (m machine) takes() string {
 	return says
 }
 
-func (p page) Machines() table {
-	return p.plants(machines(p.Hosts, p.Status.Runs, p.state), func(m machine) string { return m.Called })
+func (m machine) alias() string {
+	if m.Short == m.Called && m.Given() != m.Short {
+		return none
+	}
+	return m.Short
 }
 
-func (p page) plants(all []machine, name func(machine) string) table {
-	t := p.table("machines", "No machine has been seen yet.", "Machine", "Version", "Role", "Places", "Last seen")
+func (p page) Machines() table {
+	t := p.table("machines", noMachine, "Machine", "Alias", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
+	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
+		t.Rows = append(t.Rows, row{Key: m.key(), Cells: append([]cell{{Class: "says", Text: m.Called}, {Class: "alias", Text: m.alias()}}, p.facts(m)...)})
+	}
+	return t
+}
+
+func (p page) plants(all []machine) table {
+	t := p.table("machines", noMachine, "Machine", "Version", "Role", "Places", "Last seen")
+	t.Class = "seen standing"
 	for _, h := range all {
-		r := p.row(h.key(), name(h))
+		r := p.row(h.key(), h.Short)
 		r.Cells[0].Says = h.takes()
-		version, role := none, badge("", "worker")
-		if runs := h.Host.Runs(); runs != nil {
-			version = strings.TrimPrefix(runs.Version, "v")
-		}
-		if h.Prime {
-			role = badge(toneGood, "prime")
-		}
-		role.Class, role.Label = "role", "role"
-		last := p.age(h.Seen)
-		last.Seen = h.ID
-		r.Cells = append(r.Cells, cell{Class: "version", Text: version}, role, h.places(), last)
+		r.Cells = append(r.Cells, p.facts(h)...)
 		if r.Open {
-			r.Fields = p.machine(h, name(h))
+			r.Fields = p.machine(h)
 			if h.ID != 0 {
 				r.Leads = point{Href: p.search(ofMachine, h.Called), Text: "Its stories"}
 			}
@@ -276,6 +267,20 @@ func (p page) plants(all []machine, name func(machine) string) table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) facts(m machine) []cell {
+	version, role := none, badge("", "worker")
+	if runs := m.Host.Runs(); runs != nil {
+		version = strings.TrimPrefix(runs.Version, "v")
+	}
+	if m.Prime {
+		role = badge(toneGood, "prime")
+	}
+	role.Class, role.Label = "role", "role"
+	last := p.age(m.Seen)
+	last.Seen = m.ID
+	return []cell{{Class: "version", Text: version}, role, m.places(), last}
 }
 
 func (p page) remote(r *engine.RemoteRun) []field {
@@ -286,15 +291,13 @@ func (p page) remote(r *engine.RemoteRun) []field {
 		{Label: "Runs for", Text: r.Ran(p.now)}, {Label: "Why", Text: r.Reason}}
 }
 
-func (p page) machine(h machine, name string) []field {
+func (p page) machine(h machine) []field {
 	fields := []field{{Label: "State", Text: h.state().Badge.Text}}
 	if h.ID == 0 {
 		return append(fields, p.remote(h.Remote)...)
 	}
-	if name != h.Called {
+	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
-	} else if h.Short != h.Called {
-		fields = append(fields, field{Label: "Short name", Text: h.Short})
 	}
 	runs := h.Program
 	var works []point

@@ -171,10 +171,8 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	for key, page := range map[string]string{"machine-4": home + "machines", "agent-scribe": home + "agents"} {
-		if got, want := w.openedAt(standing, key), w.openedAt(page, key); got != want || got == "" {
-			t.Errorf("%s opens on Status as %q, and on its page as %q", key, got, want)
-		}
+	if got, want := w.openedAt(standing, "agent-scribe"), w.openedAt(home+"agents", "agent-scribe"); got != want || got == "" {
+		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
 	}
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	detail := w.line(opens(standing, "machine-4"), "machine-4")

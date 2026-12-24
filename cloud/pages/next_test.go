@@ -9,7 +9,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-func walled(t *testing.T) *world {
+func walled(t *testing.T, more ...func(*engine.Set)) *world {
 	t.Helper()
 	w := newWorld(t)
 	set, err := engine.Load("testdata/factory")
@@ -21,6 +21,9 @@ func walled(t *testing.T) *world {
 	set.Workflows["essay"] = essay
 	set.Gates["wall"] = engine.Gate{Command: "wall", Room: engine.Duration(7 * 24 * 3600e9)}
 	set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed"}}
+	for _, change := range more {
+		change(set)
+	}
 	_, err = w.book.Apply(set, patron)
 	w.must(err)
 	return w
@@ -34,11 +37,9 @@ func (w *world) passes(id, answer, reason string) {
 	w.must(w.book.Do(w.next(id), machine, ""))
 }
 
-func TestAC3ThePageOfTheMachinesShowsThatThereIsNoRoom(t *testing.T) {
+func TestAnAIClientIsToldThatThereIsNoRoomAndWhatWasLetIn(t *testing.T) {
 	t.Parallel()
 	w := walled(t)
-	at := home + "machines"
-	w.hides(at, "ready to start", "Let in above the limit", "is full")
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.create("sto_2", engine.Created{Title: "Elegy", Tags: []string{"after:sto_1"}})
 	w.create("sto_3", engine.Created{Title: "Haiku", Tags: []string{"after:sto_2"}})
@@ -47,14 +48,10 @@ func TestAC3ThePageOfTheMachinesShowsThatThereIsNoRoom(t *testing.T) {
 	w.passes("sto_2", "room", "")
 	w.passes("sto_3", "above", "it is short")
 	w.finish(w.start("sto_4"), engine.Failed, "three are enough", machine)
-	w.shows(at, "idea is full, says gate wall: three are enough 1 waiting for room, the first in line first: sto_4",
-		"ready to start: 1, waiting for another story: 2, let in above the limit: 1",
-		"Let in above the limit 1 ID Step Who Title Category Age sto_3 idea Haiku waits for sto_2, which is at idea")
 	o, _ := told[pages.OverviewAnswer](w)(w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	if o.Ready != 1 || o.Dependent != 2 || o.Full == nil || o.Full.Reason != "three are enough" || o.Full.Waits != 1 || o.Next.Total != 2 || o.Next.Items[0].Story != "sto_1" || o.Next.Items[0].Holds != 2 || o.Above.Items[0].Reason != "it is short" {
 		t.Errorf("AC3: %+v", o)
 	}
-	w.has("AC3: an open row of what was let in", w.opened("above-sto_3"), "Let in it is short, 20")
 }
 
 func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
@@ -92,7 +89,7 @@ func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
 		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, page, 1, 1))
 		return o.Next, at
 	})
-	walk(w, "what was let in above the limit", func(a pages.AboveAnswer) string { return a.Story }, func(a pages.AboveAnswer) string { return `id="above-` + a.Story + `"` }, func(page int) (pages.List[pages.AboveAnswer], string) {
+	walk(w, "what was let in above the limit", func(a pages.AboveAnswer) string { return a.Story }, func(a pages.AboveAnswer) string { return `id="s-` + a.Story + `"` }, func(page int) (pages.List[pages.AboveAnswer], string) {
 		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, page, 1))
 		return o.Above, at
 	})

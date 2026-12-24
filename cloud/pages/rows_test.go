@@ -42,7 +42,7 @@ func (w *world) line(path, key string) string {
 
 func where(key string) string {
 	kind, _, _ := strings.Cut(key, "-")
-	if at := map[string]string{"machine": "machines", "above": "machines", "agent": "agents", "queue": "stories?show=queues%2Fmonday"}[kind]; at != "" {
+	if at := map[string]string{"machine": "status", "agent": "agents", "queue": "stories?show=queues%2Fmonday"}[kind]; at != "" {
 		return home + at
 	}
 	return home
@@ -112,7 +112,6 @@ var everyList = map[string][]string{
 	home:                    {"s-sto_3", "s-sto_6", "s-sto_4"},
 	filter("hold"):          {"s-sto_7"},
 	filter("start/idea"):    {"s-sto_5"},
-	home + "machines":       {"machine-4"},
 	home + "agents":         {"agent-scribe"},
 	home + "status":         {"machine-4", "agent-scribe"},
 	home + "members":        {"member-bo", "invitation-7"},
@@ -212,17 +211,17 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "shed", Signed: cloud.ByDevice}, cloud.Host{ID: 11, Machine: "cellar", Gone: true, Serves: true, Seen: beaten},
 		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: json.RawMessage(`{"items":3}`)})
 	for key, want := range map[string]string{
-		"machine-4": "nuc takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic takes 2 of 2 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "shed — worker — —", "machine-12": "loft — worker — —",
+		"machine-4": "lacks something nuc takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic takes 2 of 2 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — worker — —", "machine-12": "loft — worker — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 		}
 	}
-	if row := w.line(home+"machines", "machine-4"); !strings.Contains(row, `<span class="quiet">takes 0 of 6, limited by disk</span>`) {
+	if row := w.line(standing, "machine-4"); !strings.Contains(row, `<span class="quiet">takes 0 of 6, limited by disk</span>`) {
 		t.Errorf("what limits a machine is not in a neutral colour: %s", row)
 	}
 	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
-	open := w.line(home+"machines?open=machine-4", "machine-4")
+	open := w.line(standing+"?open=machine-4", "machine-4")
 	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip " href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
@@ -245,11 +244,11 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		closed, load string
 	}{
 		{true, false, throttled, "attic takes 2 of 6, limited by processors 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Load cpu use 93.5%"},
-		{false, false, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
-		{true, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "attic — worker — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "attic — worker — 3h 4m", "Load not reported"},
+		{false, false, throttled, "not serving attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving attic — worker — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer attic — worker — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -264,7 +263,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "attic — worker — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work attic — worker — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
@@ -290,7 +289,7 @@ func TestAnOpenMachineNamesWhatItLacksAndWhyAC2(t *testing.T) {
 	} {
 		w.has("AC2: "+key, w.opened(key), want)
 	}
-	w.hides(home+"machines?open=machine-4", "shown elsewhere")
+	w.hides(standing+"?open=machine-4", "shown elsewhere")
 }
 
 func TestAVersionIsShownOnlyWhereItDiffersAC3(t *testing.T) {
@@ -498,10 +497,14 @@ func TestTheWaitingWorkIsASentenceAC7(t *testing.T) {
 		set.Waiting = &engine.Waiting{Min: 12, Max: 12, Last: engine.Duration(c.window), Window: engine.Duration(c.window)}
 		_, err = w.book.Apply(set, patron)
 		w.must(err)
-		w.shows(home+"machines", c.says)
+		if got := w.overview().Intake; got != c.says {
+			t.Errorf("AC7: the waiting work is told as %q, and not %q", got, c.says)
+		}
 	}
 	w.must(w.book.Pause("sto_10m0s", "", time.Time{}, "no paper", keeper))
-	w.shows(home+"machines", "3 stories wait to start, and at most 12 may. 0 finished in the last 10m. On hold: 1.")
+	if got, want := w.overview().Intake, "3 stories wait to start, and at most 12 may. 0 finished in the last 10m. On hold: 1."; got != want {
+		t.Errorf("AC7: with one on hold the waiting work is told as %q, and not %q", got, want)
+	}
 }
 
 func TestEachListOpensWithoutScriptAC8(t *testing.T) {
@@ -572,7 +575,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.turn'), ['font-size', 'color', 'text-decoration-line']),
 			of(row.querySelector('.badge'), ['font-size', 'padding', 'border-radius', 'text-transform', 'letter-spacing'])); })()`
 	var ours, theirs []string
-	c.Open(base + home + "machines")
+	c.Open(base + standing)
 	c.Wait("document.querySelector('#machine-4')")
 	c.Run(styles, &ours)
 	c.Open(base + listed)
@@ -628,13 +631,13 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
-	w.has("AC6: a machine", w.opened("machine-4"), "Short name nuc")
+	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
 	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `<span title="ann-nuc">worthy@nuc</span>`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
 	w.source.hosts[0].Machine = "nuc"
-	if text := w.opened("machine-4"); strings.Contains(text, "Short name") {
+	if text := w.opened("machine-4"); strings.Contains(text, "Name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
 	}
 }

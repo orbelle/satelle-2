@@ -273,7 +273,7 @@ the factory and are given, besides their secrets:
   - gives a step or gate that left a commit all the same back as one that could not be done. The ledger holds the reason,
     and the machine keeps the commit as `refs/satelle/left/ITEM/COMMIT` until the item has ended. A machine that can push
     does the work again, and no machine that only reads is given it again for that item.
-  - is shown by `satelle status` and the page Machines as one that only reads, with the work that it does not get. What
+  - is shown by `satelle status` and the page Status as one that only reads, with the work that it does not get. What
     waits for another machine says the same.
 
   A machine started with `satelle worker --start` tries by itself whether it can push, and notices a new token within
@@ -297,7 +297,7 @@ the factory and are given, besides their secrets:
   - The ledger holds the count, and the next prime goes on with it. A machine keeps the number that its remote had when it
     was started.
 - One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
-  step while work waited. After `tries` in a row no more are started, and the page and `satelle status` say why. A person who
+  step while work waited. After `tries` in a row no more are started, and `satelle status` says why. A person who
   starts one, or switches remotes on, begins the count again.
 - One is started only for work that it may take: one with labels for work that names one of them, and one without for work
   that names none, or whose `label_wait` is over.
@@ -314,7 +314,7 @@ that is 0 or left out does not count. It does not go together with `machine.pres
 `serve` measures every 15 seconds, and the number changes only then. A measure that has a limit and cannot be read
 counts as past it. When the number falls soon after it rose, the wait for the next rise is doubled, up to 8 times `up`; a rise that
 holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
-always run. `satelle status` and the page of the factory show the measures, the number and why.
+always run. `satelle status` and the page Status show the measures, the number and why.
 
 A machine that has `dynamic = false` in `machines.toml` takes `machine.items`, whatever its load is: see "machines.toml".
 
@@ -370,7 +370,7 @@ Parked stories go on before new ones start. Of the stories that have left the st
 not at work, each one above `parallel.waiting` lowers the number for new ones by one; one new story can always start
 when nothing runs. Those that are set aside do not count.
 
-`satelle status` and the page of the factory show how many run and are parked, the number, the hard limit, and what decided
+`satelle status` shows how many run and are parked, the number, the hard limit, and what decided
 the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
 
 ### A trial of a commit
@@ -453,10 +453,10 @@ The programs that the work of the factory needs. Every machine that serves the f
 starts, when a list is applied, and after a step that could not run or a script that ended with 127, for a program that is not there.
 
 - A script, or an agent that may run scripts, is not given to a machine that lacks one of them or has another version. It goes to a
-  machine that has them all. When there is none it waits, and `satelle status` and the page of the factory say that no machine can do it.
+  machine that has them all. When there is none it waits, and `satelle status` and the page Active say that no machine can do it.
 - For a tool with the name of an agent program that `agents.toml` uses, no script is kept away. The check of the agent says whether its
   work can be done.
-- `satelle status`, `satelle doctor` and the page Machines name each tool that is missing and how to mend it: install that version on the
+- `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it: install that version on the
   PATH of the login shell of the machine, or run `satelle worker MACHINE --tools`, which installs it for the use of Satelle alone, in
   `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs there first. No other program does.
 - A machine started with `satelle worker --start` installs them by itself before it takes work. A list that is applied later it installs

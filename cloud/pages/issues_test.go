@@ -170,8 +170,8 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 		says               []string
 	}{
 		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
-		{"issue-lacks-5", home + "machines?open=machine-5", "machine-5", "Open the machine nuc", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
-		{"issue-away-7", home + "machines?open=machine-7", "machine-7", "Open the machine attic", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
+		{"issue-lacks-5", home + "status?open=machine-5", "machine-5", "Open the machine nuc", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
+		{"issue-away-7", home + "status?open=machine-7", "machine-7", "Open the machine attic", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
 	} {
 		if closed := w.closed(c.key); strings.Contains(closed, "to the end") {
 			t.Errorf("the closed row %s holds the whole reason: %s", c.key, closed)

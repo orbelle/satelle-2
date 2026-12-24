@@ -294,7 +294,7 @@ func (w *world) machinesShown() (keys []string) {
 func (w *world) machineWith(text string) (key string) {
 	w.t.Helper()
 	keys := w.machinesShown()
-	if i := slices.IndexFunc(keys, func(key string) bool { return strings.Contains(w.opened("machines", key), text) }); i >= 0 {
+	if i := slices.IndexFunc(keys, func(key string) bool { return strings.Contains(w.opened("status", key), text) }); i >= 0 {
 		return keys[i]
 	}
 	return ""
@@ -398,7 +398,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	}
 	places := map[string]string{"a command line": lines, "docker logs": dockerOK(t, "logs", first), "satelle log": dockerOK(t, "exec", first, "satelle", "log", "--json"),
 		"the page": w.open("/f/trial/"), "the stories": w.open("/f/trial/stories"), "the machines": w.open("/f/trial/machines"), "the agents": w.open("/f/trial/agents"),
-		"the page of the machine": w.opened("machines", machine), "the page of the coder": w.opened("agents", "agent-coder"), "the page of the reader": w.opened("agents", "agent-reader"),
+		"the page of the machine": w.opened("status", machine), "the page of the coder": w.opened("agents", "agent-coder"), "the page of the reader": w.opened("agents", "agent-reader"),
 		"the image": dockerOK(t, "image", "inspect", image), "the history of the image": dockerOK(t, "history", "--no-trunc", image)}
 	for name, secret := range map[string]string{"the key for work": workKey, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 		for where, text := range places {
@@ -406,9 +406,21 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 				t.Errorf("%s holds %s, or one of them is empty", where, name)
 			}
 		}
-		out, err := docker(t, "exec", first, "grep", "-rlF", "-e", secret, "/home/satelle", "/tmp")
-		if left, ok := err.(*exec.ExitError); !ok || left.ExitCode() != 1 {
-			t.Errorf("%s is on the disk, or the disk cannot be searched: %v\n%s", name, err, out)
+		var out string
+		var code int
+		w.await("the disk is searched for "+name+" while no file goes away", func() bool {
+			var err error
+			out, err = docker(t, "exec", first, "grep", "-rlF", "-e", secret, "/home/satelle", "/tmp")
+			code = 0
+			if left, ok := err.(*exec.ExitError); ok {
+				code = left.ExitCode()
+			} else if err != nil {
+				t.Fatal(err)
+			}
+			return code != 2
+		})
+		if code != 1 {
+			t.Errorf("%s is on the disk, or the disk cannot be searched: grep ended with %d\n%s", name, code, out)
 		}
 	}
 
@@ -416,7 +428,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", first); code != "0" {
 		t.Errorf("the container did not end by itself, but with %s", code)
 	}
-	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("machines", machine), "its serve does not run") })
+	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("status", machine), "its serve does not run") })
 
 	for _, g := range gates {
 		g.close()

@@ -106,7 +106,10 @@
     if (!row || event.target.closest('a, button') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || String(getSelection())) {
       return;
     }
-    row.querySelector('.turn').click();
+    var turn = row.querySelector('.turn');
+    if (turn) {
+      turn.click();
+    }
   }
 
   // A form that holds text, a choice or the keyboard is the person's own.

@@ -174,7 +174,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nstands by\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc 2.4.0 prime", "attic — worker")
+	w.shows(page, "nuc — 2.4.0 prime", "attic — — worker")
 	w.shows(home+"agents", "scribe works nuc , attic quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true

@@ -420,9 +420,8 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	case template == "act" && slices.Contains([]string{stateRefused, stateStands}, p.Asked().State):
 		left = without(ids, p.Asked().ID)
 	}
-	plants := template == "machines" || template == "status"
-	all := plants && p.opensMachine()
-	less := template == "now" || plants && !all
+	all := template == "status" && p.opensMachine()
+	less := template == "now" || template == "status" && !all
 	switch p.Mark, p.Ask = mark(all, less), p.Base+"changes"; {
 	case all:
 		p.Ask += "?all=1"

@@ -374,7 +374,6 @@ type status struct {
 	Queued       map[string]string
 	Intake       string
 	Next         *engine.Next
-	Parallel     string
 	Wishes       []engine.Unanswered
 }
 
@@ -506,9 +505,6 @@ func (k *kept) summary(due []engine.Action) status {
 	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state)}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
 		s.Intake = sentence(*i)
-	}
-	if pace := k.state.Pace; pace.Limit != 0 {
-		s.Parallel = pace.Says(k.applied.Flow(k.state, time.Now()))
 	}
 	shown, held := map[string]bool{}, map[string]bool{}
 	for i, h := range s.Held {

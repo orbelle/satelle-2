@@ -491,8 +491,14 @@ these views, by the first that holds:
 6. A view for each queue.
 7. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
-Machines starts with the applied commit, how many stories wait to start and how many
-may, and the load of the groups. It also lists each schedule with its last
+Machines starts with the applied commit and the load of the groups, a bar for each with its
+count and its state. Its table has a line for each machine: the name, the alias, the version, the
+role, the places and when it was last seen. The alias is the word behind the @ in names such as
+`code@home`, and a machine without one has a dash there. No line of the table opens. Why a
+machine takes more or fewer items, how many stories wait to start and how many may, and why the
+backlog is full are in `satelle status`. Under the table each remote has one line: its name, on
+or off, how many of its machines there are and the most there may be, as in `far, on, 2 of 3 machines`.
+The page also lists each schedule with its last
 run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
 it. The search looks through all views. A click on a category or a tag opens Stories
@@ -516,8 +522,9 @@ stories, and the tag on the page of a story leads there. See "Epics" in
 On a screen narrower than 820 pixels the page of a factory shows only Active, without
 the menu, the search and the labels. Every other address still opens there, and has
 a link to Active. Beside its heading Active has one entry there, Status, at
-`/f/FACTORY/status`: the machines and then the agents of the factory, with the rows of
-the pages Machines and Agents. A machine that is not seen or that is in trouble, and an
+`/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
+the page Agents. A machine has its short name, how many items it takes and the rest of its line on
+the page Machines, and here a click opens it. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -554,13 +561,14 @@ place of the ID and the step of the item. The age counts from when it was asked.
 question, and has a link to the story that waits. There the item is held or moved, and
 not in Actions. A question is answered on the page of the story too. See "Actions for the operator".
 
-The page Machines says of each machine how many items it takes at once, of how many, and
-what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
+The page Status, like `satelle status`, says of each machine how many items it takes at once,
+of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
 first number is 0 while `machine.pressure` lets the machine take nothing new.
 
 A machine shows a light for each of its places, up to 15, and an agent the
-machines that have it. A click on a machine, an agent, a category or a tag opens
-the search with it: `stories?machine=NAME` finds what a machine works on, as the
+machines that have it. A click on the machine of a story or of an agent, on a category or on a tag
+opens the search with it. So does "Its stories" in the opened row of an agent, or of a machine
+on Status. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
 
 Performance is experimental. It has a row for each repository of
@@ -623,7 +631,7 @@ serve, or lacks a program or a sign-in. It
 also has one for each agent that is at its limit or cannot be reached, with every
 machine where that is so. A row says what follows from it, as which fallback takes
 over, and since when or until when, where that is known. It opens to the whole
-reason, and links to the machine or the agent.
+reason, and links to the machine on Status or to the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
 row in the colour of waiting only slows it. The row goes at the next refresh once
@@ -1333,9 +1341,9 @@ docker rm --volumes "$SATELLE_REMOTE"
   worked on goes on elsewhere once it has ended. The other machines keep theirs.
 - `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
   stops one. `satelle remote off` starts no more and stops each once it has no
-  work; `satelle remote on` ends that. The page of the factory has the same acts.
-- `satelle status` and the page list them with why each was started, how long it
-  has run and what it does. `satelle log` keeps when each was started and ended.
+  work; `satelle remote on` ends that. No page starts, stops or switches them.
+- The page Machines says how many there are. `satelle status` and the page Status list them with
+  why each was started, how long it has run and what it does. `satelle log` keeps when each was started and ended.
 - A provider that pauses a quiet machine would pause it in the middle of a long
   step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
   for example by running a command in it, and `every` must be shorter than the
@@ -1794,7 +1802,7 @@ satelle update
 - Set that key only when every machine runs a release that knows it. A program
   from before cannot read the applied commit then, and gets no work.
   The same goes for the table `parallel`.
-- `satelle status` and the factory's page show what each machine runs, mark the
+- `satelle status` and the page Status show what each machine runs, mark the
   one that differs from the prime, and say why it does not follow. Each release
   of the prime is tried once: `satelle update` on the machine, a new start of
   its `serve`, or the next release of the prime goes on from there.

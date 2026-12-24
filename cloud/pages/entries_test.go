@@ -106,7 +106,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			filter("running"): {entry, "mark stage updated|says"},
 			filter("stopped"): {entry, "mark stage updated|says"},
 			listed:            {entry, "mark stage updated|says"},
-			home + "machines": {"says version role places updated", "says updated|version role places"},
+			home + "machines": {"says alias version role places updated", "says alias updated|version role places"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {
@@ -528,7 +528,7 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		{home + "?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
 		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
 		{home + "agents?open=agent-scribe", ".opened .open-story", "assignee=scribe", "sto_ode sto_tale"},
-		{home + "machines?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
+		{home + "status?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nuc", "sto_elegy sto_ode"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
 		{listed + "?tag=mood:wet", "#s-sto_ode .category .chip", "category=verse tag=mood:wet", "sto_ode"},
