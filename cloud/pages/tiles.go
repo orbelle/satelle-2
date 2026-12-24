@@ -122,7 +122,7 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 		t.Fault = true
 		return t
 	}
-	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts(now)
+	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts(now, h.source.Cleared(ctx, f.ID))
 	t.ends, t.Word = k.ended(now)
 	t.lates = k.status.lates()
 	return t
@@ -137,7 +137,7 @@ func serving(hosts []cloud.Host) (n int) {
 	return n
 }
 
-func (k *kept) counts(now time.Time) (all []count) {
+func (k *kept) counts(now time.Time, cleared []cloud.Clear) (all []count) {
 	add := func(label string, size int, tone string) {
 		if size == 0 {
 			tone = ""
@@ -146,7 +146,12 @@ func (k *kept) counts(now time.Time) (all []count) {
 	}
 	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
 	add(actions.Label, actions.number(), k.tone(actions.entries))
-	add("Issues", len(k.issues(now)), toneSome)
+	issues, _ := parted(k.found(now), cleared)
+	tone := ""
+	if slices.ContainsFunc(issues, func(i issue) bool { return i.level() >= slows }) {
+		tone = toneSome
+	}
+	add("Issues", len(issues), tone)
 	add(running.Label, running.number(), "")
 	var starts []folder
 	for _, f := range k.views {
@@ -199,9 +204,9 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 			continue
 		}
 		if seen, err := h.seen(ctx, f.ID); err == nil {
-			said = append(said, seen.Head)
+			said = append(said, seen.Head, seen.Cleared)
 			for _, h := range seen.Hosts {
-				said = append(said, troubles(h, time.Now()))
+				said = append(said, troublesOf(h, time.Now()))
 			}
 		}
 	}

@@ -209,10 +209,12 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 	w.source.events["fac_2"] = limbo.source.events["fac_1"]
 	silent := working(5, "nuc")
 	silent.Serves = false
+	harmless := working(4, "home")
+	harmless.Agents = limited("spare", time.Now().Add(time.Hour))
 	c, _ := w.chromium("/f/")
 	list := ""
 	c.Run("document.URL", &list)
-	for issues, hosts := range map[string][]cloud.Host{"Issues 1 waits": {working(4, "home"), silent}, "Issues 0 plain": {working(4, "home")}} {
+	for issues, hosts := range map[string][]cloud.Host{"Issues 1 waits": {working(4, "home"), silent}, "Issues 1 plain": {harmless}, "Issues 0 plain": {working(4, "home")}} {
 		w.source.beat(hosts...)
 		c.Open(list)
 		c.Wait("document.querySelectorAll('.tile').length === 2")
@@ -231,6 +233,28 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 			w.equal(scheme, got, "Actions 3 waits", issues, "Running 1 plain", "idea 1 plain", "Actions 1 plain", issues, "Running 0 plain")
 		}
 	}
+}
+
+func TestATileCountsTheIssuesThatTheMemberSees(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, silent := working(4, "home"), working(5, "nuc")
+	first.Agents, silent.Serves = limited("spare", time.Now().Add(time.Hour)), false
+	w.source.beat(first, silent)
+	says := func(when string, want map[string]string) {
+		t.Helper()
+		for person, issues := range want {
+			if tile := w.pageOf(person, "/f/"); !strings.Contains(tile, "<dt>Issues</dt> <dd"+issues+"</dd>") {
+				t.Errorf("%s: the tile of %s does not hold %q: %s", when, person, issues, tile)
+			}
+		}
+	}
+	const two, one, zero = ` class="tone-waiting">2`, `>1`, `>0`
+	says("at first", map[string]string{"ann": two, "bo": two})
+	w.clears("ann", "issue-away-5")
+	says("once ann cleared what slows the work", map[string]string{"ann": one, "bo": two})
+	w.clears("ann", "issue-limit-scribe")
+	says("once ann cleared both", map[string]string{"ann": zero, "bo": two})
 }
 
 func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {

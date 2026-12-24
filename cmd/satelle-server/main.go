@@ -174,7 +174,9 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if c.Mail != nil {
 		works.Go(func() { c.Mail.Run(running) })
 	}
-	return service.Work{Handler: web.New(c, provider, s, held, machine.New(s, hosts)), Known: hosts.Known, Close: func() {
+	site := web.New(c, provider, s, held, machine.New(s, hosts))
+	works.Go(func() { site.Run(running) })
+	return service.Work{Handler: site, Known: hosts.Known, Close: func() {
 		stop()
 		works.Wait()
 		hosts.Close()

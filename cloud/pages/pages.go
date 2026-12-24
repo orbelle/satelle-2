@@ -47,6 +47,10 @@ type Source interface {
 	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
+	Cleared(ctx context.Context, factory string) []cloud.Clear
+	Clear(ctx context.Context, factory string, c cloud.Clear) error
+	Clearers(ctx context.Context, each func(ctx context.Context, factory string)) error
+	Settle(ctx context.Context, factory string, ended, lowered []cloud.Clear) error
 }
 
 type Site struct {
@@ -110,6 +114,7 @@ type page struct {
 	named   bool
 	offers  offers
 	access  Access
+	cleared []cloud.Clear
 	query   url.Values
 	now     time.Time
 
@@ -151,6 +156,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
+	mux.HandleFunc("POST "+Root+"{factory}/issues/{issue}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atProcess, h.page("process", process))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
@@ -410,6 +416,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	}
 	if template == "act" && p.Asked().State == stateWaits {
 		p.Layout.Again = again
+	}
+	if template == "now" {
+		p.cleared = h.source.Cleared(r.Context(), f.ID)
 	}
 	ids := sentBy(r)
 	left := ids

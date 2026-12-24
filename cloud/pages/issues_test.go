@@ -1,8 +1,15 @@
 package pages_test
 
 import (
+	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"html"
+	"log"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"regexp"
 	"slices"
 	"strings"
@@ -11,6 +18,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -22,6 +30,9 @@ func issuesOf(body string) (keys []string) {
 func (w *world) issue(when, key, tone, want string) {
 	w.t.Helper()
 	row := w.line(home, key)
+	if tone != "held" {
+		want += " Clear"
+	}
 	if got := words(row); got != want {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
@@ -262,7 +273,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" nobody can mend it Full: home by its disk, nuc by its processors 3h 4m")
 	w.has("the open row", w.opened("issue-room"), "Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
 	row := w.line(opens(home, "issue-room"), "issue-room")
-	if strings.Contains(row, "<form") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
+	if strings.Count(row, "<form") != strings.Count(row, "/clear\">") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
 		t.Errorf("the open row asks for something, or does not lead to the machines: %s", row)
 	}
 
@@ -367,7 +378,14 @@ func slowed(t *testing.T, change func(set *engine.Set)) *world {
 
 func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		w := slowed(t, nil)
+		w := slowed(t, func(set *engine.Set) {
+			monday, steps := set.Queues["monday"], set.Workflows["essay"].Steps
+			monday.Min = 5
+			set.Queues["monday"] = monday
+			cellar := steps["cellar"]
+			cellar.IssueAfter = engine.Duration(3 * time.Hour)
+			steps["cellar"] = cellar
+		})
 		at := time.Now().UTC().Format("2 Jan 15:04") + " UTC"
 		for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
 			w.raise(id)
@@ -375,8 +393,8 @@ func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(
 		w.raise("sto_both", "after:sto_1", "after:sto_2")
 		w.raise("sto_next", "after:sto_both")
 		w.queued("sto_1", "sto_2")
-		w.must(w.book.Move("sto_3", "attic", "", "no ink", patron))
-		w.must(w.book.Move("sto_4", "cellar", "", "not now", patron))
+		w.must(w.book.Move("sto_3", "cellar", "", "no ink", patron))
+		w.must(w.book.Move("sto_4", "attic", "", "not now", patron))
 		w.equal("at first", issuesOf(w.page(home)))
 		time.Sleep(2*time.Hour - time.Second)
 		w.equal("a second before the time", issuesOf(w.page(home)))
@@ -385,9 +403,9 @@ func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(
 		w.issue("two in the queue", "issue-queue-monday", "waiting", "nothing moves — 2 wait in queue monday, none has moved on since "+at+", and they hold 2 others back the operator can mend it 2h 0m")
 		w.has("the open queue", w.opened("issue-queue-monday"), "What waits Title of sto_1 Title of sto_2", "Listed after 2h", "Open the queue")
 		time.Sleep(time.Hour)
-		w.equal("after the time of the step", issuesOf(w.page(home)), "issue-parked-essay-attic", "issue-queue-monday")
-		w.issue("one that is parked", "issue-parked-essay-attic", "waiting", "nothing moves — 1 waits at attic of essay, none has moved on since "+at+", and it holds no others back the orchestrator can mend it 3h 0m")
-		for key, row := range map[string]string{"issue-queue-monday": "queue-monday", "issue-parked-essay-attic": "s-sto_3"} {
+		w.equal("after the time of the step", issuesOf(w.page(home)), "issue-parked-essay-cellar", "issue-queue-monday")
+		w.issue("one that is parked", "issue-parked-essay-cellar", "waiting", "nothing moves — 1 waits at cellar of essay, none has moved on since "+at+", and it holds no others back nobody can mend it 3h 0m")
+		for key, row := range map[string]string{"issue-queue-monday": "queue-monday", "issue-parked-essay-cellar": "s-sto_3"} {
 			to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">`).FindStringSubmatch(w.line(opens(home, key), key))
 			if to == nil || !strings.Contains(w.line(strings.ReplaceAll(to[1], "&amp;", "&"), row), `class="detail"`) {
 				t.Errorf("%s leads to %q, which does not open %s", key, to, row)
@@ -406,7 +424,7 @@ func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(
 	})
 }
 
-func TestWhatCostsNothingNowIsANoticeBelowTheIssuesAndNotCounted(t *testing.T) {
+func TestWhatCostsNothingNowStandsLastInTheOneListOfIssues(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	first, second := working(4, "home"), working(5, "nuc")
@@ -415,31 +433,37 @@ func TestWhatCostsNothingNowIsANoticeBelowTheIssuesAndNotCounted(t *testing.T) {
 		until := time.Now().Add(time.Hour)
 		return []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "spare", State: cloud.AtLimit, Until: until}, {Name: "spare", Program: "quill", Model: "goose", State: spare, Until: until}}
 	}
-	check := func(when, issues string, heads []string, rows ...string) {
+	check := func(when, issues, last string, rows ...string) {
 		t.Helper()
 		body := w.page(home)
-		w.equal(when+", the groups", headsOf(body), heads...)
+		w.equal(when+", the groups", headsOf(body), issues, "Actions 0", "Running 0", "Next 0")
 		w.equal(when+", the rows", issuesOf(body), rows...)
 		w.equal(when+", the tile", countsOf(w.tiles()["Scriptorium"])[1:2], issues)
+		if tone, _ := markOf(rowsOf(body)[rows[len(rows)-1]]); !strings.HasPrefix(tone, last) {
+			t.Errorf("%s: the last row has the mark %q, and not %s", when, tone, last)
+		}
 	}
 	first.Agents = crew(cloud.Working)
 	w.source.hosts = []cloud.Host{first, second}
-	check("beside an issue", "Issues 1", []string{"Issues 1", "Notices 1", "Actions 0", "Running 0", "Next 0"}, "issue-away-5", "issue-limit-scribe")
+	check("below what slows the work", "Issues 2", "tone-parked", "issue-away-5", "issue-limit-scribe")
 	w.source.hosts = []cloud.Host{first}
-	check("alone", "Issues 0", []string{"Notices 1", "Actions 0", "Running 0", "Next 0"}, "issue-limit-scribe")
+	check("alone", "Issues 1", "tone-parked", "issue-limit-scribe")
 	first.Agents = crew(cloud.AtLimit)
 	w.source.hosts = []cloud.Host{first}
-	check("once the fallback is at its limit too", "Issues 1", []string{"Issues 1", "Notices 1", "Actions 0", "Running 0", "Next 0"}, "issue-limit-scribe", "issue-limit-spare")
+	check("once the fallback is at its limit too", "Issues 2", "tone-parked", "issue-limit-scribe", "issue-limit-spare")
 	first.Agents, second = crew(cloud.Failing), working(5, "nuc")
 	second.Agents, second.Principal = crew(cloud.Working), "bo"
-	for does, issues := range map[string]string{"own": "Issues 1", "work": "Issues 0"} {
+	for does, tone := range map[string]string{"own": "tone-waiting", "work": "tone-parked"} {
 		second.Does = does
 		w.source.hosts = []cloud.Host{first, second}
-		w.equal("while the fallback works only at a machine that does "+does+", the tile", countsOf(w.tiles()["Scriptorium"])[1:2], issues)
+		check("while the fallback works only at a machine that does "+does, "Issues 2", "tone-parked", "issue-limit-scribe", "issue-fails-spare")
+		if dot, _ := markOf(w.line(home, "issue-limit-scribe")); !strings.HasPrefix(dot, tone) {
+			t.Errorf("while the fallback works only at a machine that does %s, the limit has the mark %q, and not %s", does, dot, tone)
+		}
 	}
 }
 
-func TestEachIssueAndNoticeSaysWhoCanMendIt(t *testing.T) {
+func TestEachIssueSaysWhoCanMendIt(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		const operator, orchestrator, nobody = "the operator", "the orchestrator", "nobody"
 		says := func(w *world, when, key, who string) {
@@ -495,23 +519,22 @@ func TestEachIssueAndNoticeSaysWhoCanMendIt(t *testing.T) {
 			says(w, "a queue with start = "+start, "issue-queue-monday", who)
 		}
 
-		waitsFor := map[string]string{engine.ForPerson: operator, engine.ForOrchestrator: orchestrator, engine.ForHold: nobody, "": operator}
+		waitsFor := []string{engine.ForPerson, engine.ForOrchestrator, engine.ForHold, ""}
 		w = slowed(t, func(set *engine.Set) {
 			essay := set.Workflows["essay"]
-			for of := range waitsFor {
+			for _, of := range waitsFor {
 				essay.Steps["for-"+of] = engine.Step{Park: true, For: of, IssueAfter: engine.Duration(time.Hour)}
 				essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "for-" + of})
 			}
 			set.Workflows["essay"] = essay
 		})
-		for of := range waitsFor {
+		for _, of := range waitsFor {
 			w.raise("sto_" + of)
 			w.must(w.book.Move("sto_"+of, "for-"+of, "", "stop", patron))
 		}
 		time.Sleep(time.Hour)
-		for of, who := range waitsFor {
-			says(w, "a parked step for "+of, "issue-parked-essay-for-"+of, who)
-		}
+		w.equal("of the parked steps, those that nobody is asked about", issuesOf(w.page(home)), "issue-parked-essay-for-hold")
+		says(w, "a parked step for a hold", "issue-parked-essay-for-hold", nobody)
 		time.Sleep(time.Hour)
 	})
 }
@@ -549,4 +572,252 @@ func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
 	}
 	becomes(limited, engine.MessageSent, "")
 	w.equal("after one was sent, the issues", issuesOf(w.page(home)), fmt.Sprint("issue-message-", short))
+}
+
+func (w *world) pageOf(person, path string) string {
+	w.t.Helper()
+	rec := w.get(path, "Person", person)
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s of %s answers %d: %s", path, person, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+func (w *world) clears(person, key string, seen ...string) (left string) {
+	w.t.Helper()
+	row := rowsOf(w.pageOf(person, home))[key]
+	action, level := html.UnescapeString(between(row, `<form method="post" action="`, `"`)), between(row, `name="level" value="`, `"`)
+	if action == "" || !strings.Contains(row, ">Clear</button>") {
+		w.t.Fatalf("%s cannot clear %s: %s", person, key, row)
+	}
+	for _, change := range seen {
+		level = change
+	}
+	r := httptest.NewRequest("POST", action, strings.NewReader(url.Values{"level": {level}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), personKey{}, person)))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != atNow {
+		w.t.Fatalf("the clear of %s is answered %d %s: %s", key, rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	return w.pageOf(person, atNow)
+}
+
+func (w *world) follows() (stop func()) {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		w.handler.(*pages.Pages).Run(ctx, log.New(w.t.Output(), "", 0))
+	}()
+	return func() {
+		cancel()
+		<-done
+		time.Sleep(time.Hour)
+	}
+}
+
+func limited(fallback string, at time.Time) []cloud.Agent {
+	crew := []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: fallback, State: cloud.AtLimit, Until: at}}
+	if fallback != "" {
+		crew = append(crew, cloud.Agent{Name: fallback, Program: "quill", Model: "goose", State: cloud.Working})
+	}
+	return crew
+}
+
+func TestWhatIsUnderActionsHasNoRowInIssues(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for _, first := range []string{engine.ForPerson, engine.ForOrchestrator} {
+			w := slowed(t, func(set *engine.Set) {
+				if first == engine.ForOrchestrator {
+					set.Actions = &engine.Actions{First: first}
+				}
+				monday, steps := set.Queues["monday"], set.Workflows["essay"].Steps
+				monday.Start = first
+				set.Queues["monday"] = monday
+				for _, name := range []string{"attic", "cellar"} {
+					steps[name] = engine.Step{Park: true, For: map[string]string{"attic": first, "cellar": engine.ForHold}[name], IssueAfter: engine.Duration(time.Hour)}
+				}
+			})
+			for _, id := range []string{"sto_queue", "sto_attic", "sto_held", "sto_asks", "sto_step"} {
+				w.raise(id)
+			}
+			w.queued("sto_queue")
+			w.must(w.book.Move("sto_attic", "attic", "", "no ink", patron))
+			w.must(w.book.Move("sto_held", "cellar", "", "not now", patron))
+			w.must(w.book.Move("sto_asks", "cellar", "", "not now", patron))
+			w.create("sto_mail", engine.Created{Title: "A lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}})
+			mail, err := w.book.WriteMessage("sto_mail", "Which one?", engine.Client("ann", ""))
+			w.must(err)
+			w.must(w.book.GiveMessage(mail, "Which one?", machine))
+			w.must(w.book.MessageBecomes(mail, engine.MessageWaits, time.Now(), "5 mails went out", "", machine))
+			host := working(4, "home")
+			host.Offer = json.RawMessage(`{"items":2,"waits":{"sto_step":"no machine can do it"},"nowhere":["sto_step"]}`)
+			w.source.beat(host)
+			time.Sleep(3 * time.Hour)
+			step, message, parked := "issue-step-sto_step", fmt.Sprint("issue-message-", mail), "issue-parked-essay-cellar"
+			w.equal(first+": before anything is asked", issuesOf(w.page(home)), step, message, parked)
+
+			open := map[string]uint64{}
+			for _, id := range []string{"sto_mail", "sto_step", "sto_asks"} {
+				open[id], err = w.book.Ask(id, errand, keeper)
+				w.must(err)
+			}
+			body := w.page(home)
+			w.equal(first+": while each has an action", issuesOf(body), parked)
+			w.has(first+": the step where one of two has an action", words(rowsOf(body)[parked]), "1 waits at cellar of essay")
+			w.has(first+": what is under Actions", strings.Join(entriesOf(body), " "), "sto_mail", "sto_step", "sto_asks", "sto_attic", "queue-monday")
+			w.equal(first+": the tile", countsOf(w.tiles()["Scriptorium"])[1:2], "Issues 1")
+
+			for _, action := range open {
+				w.must(w.book.Reply(action, engine.ReplyDone, "", keeper))
+			}
+			w.equal(first+": once each is answered", issuesOf(w.page(home)), step, message, parked)
+			w.has(first+": the step where none has an action", words(w.line(home, parked)), "2 wait at cellar of essay")
+		}
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestAClearedIssueComesBackWhenItsTroubleBeginsAgainOrGetsWorse(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		until := time.Now().Add(100 * time.Hour)
+		well, silent := working(4, "home"), working(5, "nuc")
+		silent.Serves = false
+		works, stands, slowed := working(5, "nuc"), working(4, "home"), working(4, "home")
+		works.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}}
+		stands.Agents, slowed.Agents = limited("spare", until), limited("", until)
+		slows, stops := []cloud.Host{well, silent}, []cloud.Host{silent}
+		slow, harmless := []cloud.Host{slowed, works}, []cloud.Host{stands}
+		for when, c := range map[string]struct {
+			key   string
+			first []cloud.Host
+			then  [][]cloud.Host
+		}{
+			"it ended and began again":                        {"issue-away-5", slows, [][]cloud.Host{{well, working(5, "nuc")}, slows}},
+			"it stops work now":                               {"issue-away-5", slows, [][]cloud.Host{stops}},
+			"it stopped work and only slows it again":         {"issue-away-5", slows, [][]cloud.Host{stops, slows}},
+			"it cost nothing and slows work now":              {"issue-limit-scribe", harmless, [][]cloud.Host{slow}},
+			"it slowed work, cost nothing and slows it again": {"issue-limit-scribe", slow, [][]cloud.Host{harmless, slow}},
+		} {
+			w := newWorld(t)
+			w.source.beat(c.first...)
+			stop := w.follows()
+			if left := w.clears("ann", c.key); slices.Contains(issuesOf(left), c.key) {
+				t.Errorf("%s: it is not gone once it was cleared", when)
+			}
+			for _, hosts := range c.then {
+				time.Sleep(10 * time.Second)
+				w.source.beat(hosts...)
+			}
+			time.Sleep(10 * time.Second)
+			if !slices.Contains(issuesOf(w.page(home)), c.key) {
+				t.Errorf("%s: the cleared issue did not come back", when)
+			}
+			stop()
+		}
+	})
+}
+
+func TestAClearedIssueStaysAwayWhileItsTroubleIsTheSame(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.create("sto_mail", engine.Created{Title: "A lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}})
+		mail, err := w.book.WriteMessage("sto_mail", "Which one?", engine.Client("ann", ""))
+		w.must(err)
+		w.must(w.book.GiveMessage(mail, "Which one?", machine))
+		w.must(w.book.MessageBecomes(mail, engine.MessageWaits, time.Now(), "5 mails went out", "", machine))
+		first, second := working(4, "home"), working(5, "nuc")
+		calm := first
+		first.Offer = roomIn(first.Offer, `{"items":1,"since":"1999-12-31T22:00:00Z","full":[4]}`)
+		troubled := []cloud.Host{first, second}
+		w.source.beat(troubled...)
+		defer w.follows()()
+		message := fmt.Sprint("issue-message-", mail)
+		w.clears("ann", message)
+		w.clears("ann", "issue-room")
+		stays := func(when string) {
+			t.Helper()
+			time.Sleep(10 * time.Second)
+			w.equal(when+", the issues", issuesOf(w.page(home)))
+		}
+		stays("at first")
+		w.must(w.book.MessageBecomes(mail, engine.MessageWaits, time.Now(), "the daily quota is reached", "", machine))
+		first.Offer = roomIn(calm.Offer, `{"items":3,"since":"1999-12-31T23:00:00Z","full":[4,5]}`)
+		w.source.beat(first, second)
+		stays("with other words, another number and another machine")
+
+		away := first
+		away.Prime = false
+		w.source.beat(away, second)
+		stays("while no machine is prime")
+		w.source.beat(first, second)
+		stays("once one is prime again")
+
+		w.source.unseen = errors.New("the database is away")
+		w.source.beat(calm, second)
+		stays("while nothing can be read")
+		w.source.beat(first, second)
+		w.source.unseen = nil
+		stays("once it can be read again")
+
+		action, err := w.book.Ask("sto_mail", errand, keeper)
+		w.must(err)
+		stays("while an action is open")
+		w.must(w.book.Reply(action, engine.ReplyDone, "", patron))
+		stays("once it is answered")
+		w.equal("what goes on all the time", issuesOf(w.page(home+"?cleared=1")), message, "issue-room")
+	})
+}
+
+func TestAnIssueThatGotWorseSinceThePageWasShownIsNotCleared(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first := working(4, "home")
+	first.Agents = limited("spare", time.Now().Add(time.Hour))
+	w.source.beat(first)
+	w.clears("ann", "issue-limit-scribe")
+	w.source.cleared = nil
+	works := working(5, "nuc")
+	works.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}}
+	first.Agents = limited("", time.Now().Add(time.Hour))
+	w.source.beat(first, works)
+	w.equal("after a clear of what cost nothing when it was shown", issuesOf(w.clears("ann", "issue-limit-scribe", "0")), "issue-limit-scribe")
+}
+
+func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, silent := working(4, "home"), working(5, "nuc")
+	first.Agents, silent.Serves = limited("spare", time.Now().Add(time.Hour)), false
+	w.source.beat(first, silent)
+	const turned = `<a href="?cleared=1">Show `
+	if body := w.page(home); strings.Contains(body, "cleared</a>") {
+		t.Errorf("with nothing cleared there is a link to it: %s", body)
+	}
+	w.clears("ann", "issue-away-5")
+	body := w.clears("ann", "issue-limit-scribe")
+	w.equal("with all cleared, the first group", headsOf(body)[:1], "Issues 0")
+	w.equal("with all cleared, the rows", issuesOf(body))
+	if !strings.Contains(body, turned+"2 cleared</a>") {
+		t.Fatalf("there is no link to the cleared issues: %s", body)
+	}
+	for _, path := range []string{home + "?cleared=1", opens(home+"?cleared=1", "issue-away-5")} {
+		body = w.page(path)
+		w.equal(path+", the rows", issuesOf(body), "issue-away-5", "issue-limit-scribe")
+		w.equal(path+", the first group", headsOf(body)[:1], "Issues 0")
+		for key, who := range map[string]string{"issue-away-5": "the orchestrator can mend it", "issue-limit-scribe": "nobody can mend it"} {
+			row := rowsOf(body)[key]
+			w.has(key, words(row), who, "cleared")
+			if strings.Contains(row, ">Clear</button>") {
+				t.Errorf("%s can be cleared again: %s", key, row)
+			}
+		}
+		if !strings.Contains(between(body, `<form id="list-issues"`, "</form>"), `name="cleared" value="1"`) {
+			t.Errorf("a row that is opened on %s hides the cleared issues", path)
+		}
+		if !strings.Contains(body, ">Hide cleared</a>") {
+			t.Errorf("%s has no link that hides them again", path)
+		}
+	}
 }

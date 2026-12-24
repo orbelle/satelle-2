@@ -41,6 +41,7 @@ type Access struct {
 	Rights  []string
 	Members []staff.Member
 	Out     map[string]bool
+	Cleared []cloud.Clear
 
 	id    int64
 	makes bool
@@ -504,7 +505,8 @@ func (s *Server) TakeOut(ctx context.Context, account int64, factory, name strin
 			return err
 		}
 		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp(), key = NULL WHERE factory = $1 AND name = $2 RETURNING account),
-			unseen AS (DELETE FROM cloud.visits WHERE factory = $1 AND account IN (SELECT account FROM gone))
+			unseen AS (DELETE FROM cloud.visits WHERE factory = $1 AND account IN (SELECT account FROM gone)),
+			uncleared AS (DELETE FROM cloud.cleared WHERE factory = $1 AND account IN (SELECT account FROM gone))
 			DELETE FROM cloud.client_factories WHERE factory = $1 AND client IN (SELECT c.id FROM cloud.clients c JOIN gone ON gone.account = c.account)`, by.id, name); err != nil {
 			return err
 		}

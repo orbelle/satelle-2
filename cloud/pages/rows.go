@@ -79,6 +79,7 @@ type cell struct {
 	Seen    int64
 	Label   string
 	Was     *before
+	Clear   *clearing
 }
 
 type field struct {
@@ -112,7 +113,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"actions", "running", "coming", "page", "ended", "days"} {
+	for _, name := range []string{"actions", "running", "coming", "page", "ended", "days", "cleared"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}

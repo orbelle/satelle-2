@@ -65,6 +65,30 @@ func (o source) Look(ctx context.Context, factory string) func(context.Context) 
 	}
 }
 
+func (o source) Cleared(ctx context.Context, factory string) []cloud.Clear {
+	return sessionOf(ctx).In(factory).Cleared
+}
+
+func (o source) Clear(ctx context.Context, factory string, c cloud.Clear) error {
+	return o.store.Clear(ctx, sessionOf(ctx).ID, factory, c)
+}
+
+func (o source) Settle(ctx context.Context, factory string, ended, lowered []cloud.Clear) error {
+	return o.store.Settle(ctx, sessionOf(ctx).ID, factory, ended, lowered)
+}
+
+func (o source) Clearers(ctx context.Context, each func(ctx context.Context, factory string)) error {
+	return o.report.Task(ctx, service.KindPage, "settle", func(ctx context.Context) error {
+		all, err := o.store.Clearers(ctx)
+		for _, account := range all {
+			for _, a := range account.Access {
+				each(context.WithValue(ctx, sessionKey{}, &session{Account: account}), a.Factory)
+			}
+		}
+		return err
+	})
+}
+
 func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
 	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {

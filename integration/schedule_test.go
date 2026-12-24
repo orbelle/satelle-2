@@ -135,6 +135,15 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		row, _, _ = strings.Cut(row, "</tr>")
 		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
 	})
+	page = w.browser.Open(w.server + "/f/trial/")
+	_, row, _ := strings.Cut(page.Body, one)
+	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(row)
+	if clears == nil {
+		t.Fatalf("Active offers no clear of the issue:\n%s", page.Body)
+	}
+	if left := w.browser.Follow(w.browser.Submit(page, clears[1], nil)); strings.Contains(left.Body, one) || !strings.Contains(left.Body, "Show 1 cleared") {
+		t.Errorf("once its issue was cleared Active is\n%s", left.Body)
+	}
 	taken := len(next.log().slots("audit"))
 	testutil.AwaitFor(t, 10*time.Minute, "the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 }, w.said, w.runs...)
 	log := next.log()

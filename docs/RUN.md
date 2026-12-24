@@ -519,8 +519,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
-Active shows Issues, Notices, Actions, Running and Next, in this order. Issues and Notices are
-each there only while there are any: see "Issues on Active". The other three are always there,
+Active shows Issues, Actions, Running and Next, in this order. Issues is there only while there
+is one, or one that you cleared: see "Issues on Active". The other three are always there,
 and each says so when it holds nothing. The numbers in the menu are those of their rows.
 
 Next has what is past the backlog, on which nobody works, and which goes on by itself: once a
@@ -714,14 +714,30 @@ the operator, the orchestrator or nobody, as with an agent whose limit ends at i
 time. It opens to the whole reason, and links to the machine on Status or to the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
-row in the colour of waiting only slows it. The row goes at the next refresh once
-the trouble is over. The tile of the factory shows the number of issues in amber.
+row in the colour of waiting only slows it. A grey row costs nothing now: an agent at its
+limit whose fallback works, or an agent in trouble that no work waits for. What stops work
+stands first, and the grey rows last. An agent at its limit on a machine that takes any work
+is not grey while its fallback works only on machines that do `own`, for those take only the
+stories of their member. A row goes at the next refresh once the trouble is over.
 
-Notices stands below the issues, in grey, and has what costs nothing now: an agent at its
-limit whose fallback works, and an agent in trouble that no work waits for. Notices are
-not in the number on the tile. An agent at its limit on a machine that takes any work stays
-an issue while its fallback works only on machines that do `own`, for those take only the
-stories of their member.
+What is under Actions has no row in Issues as well, whoever the action is for: a message that
+was not sent, a step that no machine can do, and what stands still at a queue or a parked step.
+The row is there again once the action is over and the trouble is not.
+
+A row that only slows work or costs nothing is a warning, and has a button Clear. It is then
+gone for you, on each of your devices, and stays for the other members. Nothing changes in the
+factory, and nothing is written to its ledger. A row that stops work has no such button. A
+cleared row comes back when its trouble has ended and begins again, or when it gets worse: it
+stops work now, or it slows work and cost nothing before. Other words, another number or another machine in
+the same row do not bring it back. The server looks for that every 5 seconds, also when no page
+is open, and a trouble that ends and begins again between two looks is one trouble. While no
+machine is prime, no trouble counts as ended.
+
+Below the list a link shows the cleared rows again, last, with who can mend each, and
+hides them again. They come into view with `cleared=1` in the address.
+
+The heading and the tile of the factory count the rows that you see, without the cleared ones.
+The number on the tile is amber only while one of them slows or stops work.
 
 Actions is in amber on the tile only while one waits for a person. An issue asks for no
 answer, and is not counted among what needs a person. A machine whose serve was stopped in order, or that was signed

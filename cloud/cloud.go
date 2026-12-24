@@ -179,6 +179,12 @@ type Agent struct {
 	Checked  time.Time `json:"checked,omitzero"`
 }
 
+type Clear struct {
+	Key   string
+	Level int
+	Made  time.Time
+}
+
 type Host struct {
 	ID         int64     `json:"id"`
 	Machine    string    `json:"machine"`

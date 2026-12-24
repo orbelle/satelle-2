@@ -376,6 +376,15 @@ CREATE TABLE cloud.stopped (
 	UNIQUE (factory, address)
 );
 ALTER TABLE cloud.post ADD COLUMN pause timestamptz, ADD COLUMN paused text NOT NULL DEFAULT '';
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.cleared (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	key text NOT NULL,
+	level smallint NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	PRIMARY KEY (factory, account, key)
+);
 `}}
 
 type plain string

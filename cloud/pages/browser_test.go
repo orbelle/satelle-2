@@ -1113,6 +1113,80 @@ func TestAnActionIsAnsweredByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t
 	}
 }
 
+func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, silent := working(4, "home"), working(5, "nuc-of-the-northern-abbey-and-its-daughter-houses")
+	first.Agents, silent.Gone = limited("spare", time.Now().Add(time.Hour)), true
+	first.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"lacks":{"tool quill":"it is not installed"}`)
+	silent.Offer = first.Offer
+	w.source.beat(first, silent)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	reach := func(what, selector string) {
+		t.Helper()
+		for range 80 {
+			c.Press("Tab")
+			var at struct{ There, Seen bool }
+			c.Run(fmt.Sprintf("(e => ({There: e.matches(%q), Seen: getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2}))(document.activeElement)", selector), &at)
+			if at.There {
+				if !at.Seen {
+					t.Errorf("%s has the keyboard and does not show it", what)
+				}
+				return
+			}
+		}
+		t.Fatalf("the keyboard does not reach %s", what)
+	}
+	for _, scheme := range []string{"light", "dark"} {
+		w.source.cleared = nil
+		w.chosen(c, base, home, scheme, 360)
+		var at struct {
+			Fits  bool
+			Names []string
+			Bad   []string
+		}
+		c.Run(`(() => {
+			const buttons = [...document.querySelectorAll('.issues .clears button')], bad = [];
+			for (const e of buttons) {
+				const row = e.closest('tr').getBoundingClientRect(), at = e.getBoundingClientRect();
+				if (at.height < 24 || at.width < 24 || at.left < row.left || at.right > row.right || at.top < row.top || at.bottom > row.bottom) bad.push('it is small or not in its row');
+				if (document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) !== e) bad.push('something lies on it');
+				for (const other of e.closest('tr').querySelectorAll('.says, .updated')) {
+					const by = other.getBoundingClientRect();
+					if (by.left < at.right && by.right > at.left && by.top < at.bottom && by.bottom > at.top) bad.push('it lies on ' + other.className);
+				}
+			}
+			return {Fits: document.documentElement.scrollWidth <= innerWidth, Names: buttons.map(e => e.ariaLabel), Bad: bad};
+		})()`, &at)
+		if !at.Fits || len(at.Bad) != 0 {
+			t.Errorf("%s: the page fits the screen: %t, and of the buttons %q", scheme, at.Fits, at.Bad)
+		}
+		w.equal(scheme+": the names of the buttons", at.Names, "Clear nuc-of-the-northern-abbey-and-its-daughter-houses: no answer", "Clear scribe: at its limit")
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			c.Shoot(filepath.Join(dir, "issues-"+scheme+".png"))
+		}
+		var bad []string
+		if c.Run(unreadable, &bad); len(bad) != 0 {
+			t.Errorf("%s: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
+		}
+		reach("the button Clear", "#issue-away-5 .clears button")
+		c.Press("Enter")
+		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#issue-away-5') && document.querySelector('#issue-limit-scribe')")
+		reach("the link to what was cleared", "a[href='?cleared=1']")
+		c.Press("Enter")
+		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .badge') && !document.querySelector('#issue-away-5 .clears button')")
+		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+		if c.Run(unreadable, &bad); len(bad) != 0 {
+			t.Errorf("%s, with what was cleared: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
+		}
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			c.Shoot(filepath.Join(dir, "cleared-"+scheme+".png"))
+		}
+	}
+}
+
 func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
