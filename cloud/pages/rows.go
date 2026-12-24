@@ -45,6 +45,7 @@ type row struct {
 	Value   string
 	Cells   []cell
 	Open    bool
+	Quiet   bool
 	Stand   *stand
 	Slots   []slot
 	Fields  []field

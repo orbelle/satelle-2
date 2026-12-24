@@ -184,3 +184,39 @@ func TestAnActionOfAProcessStorySaysWhetherTheOrchestratorMayAnswerIt(t *testing
 		})
 	}
 }
+
+func TestTheAnswerToAGateOfAProcessStoryIsTakenBackOnlyByThoseWithManage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.staffed, w.source.person = true, "ann"
+	w.apply(func(set *engine.Set) {
+		ruled(set)
+		set.Workflows["essay"].Steps["ruled"] = engine.Step{Command: "rule", Pass: "printed"}
+		set.Applies.Workflow = "essay"
+	})
+	w.source.beat(working(4, "nuc"))
+	w.create("sto_80", engine.Created{Title: "Fewer rules", Repository: "desk"})
+	w.toPatron("sto_80")
+	if got := w.post(w.form(needs, "Yes No"), "answer", "yes"); got.Code != http.StatusSeeOther {
+		t.Fatalf("the answer of ann is answered %d: %s", got.Code, got.Body)
+	}
+	verdict := w.last()
+	for person, may := range map[string]bool{"ann": true, "bo": false} {
+		row := rowsOf(w.as(person, opens(needs, verdict.ID)))[verdict.ID]
+		w.has("the row under Actions for "+person, words(row), "answered ann")
+		for where, body := range map[string]string{"the row under Actions": row, "the page of the answer": w.as(person, home+"acts/"+verdict.ID)} {
+			if offersBack(body, verdict) != may {
+				t.Errorf("%s lets %s take the answer back: %t", where, person, !may)
+			}
+		}
+	}
+	back := offered{home + "acts/" + verdict.ID + "/back", url.Values{}, ""}
+	w.source.person = "bo"
+	if got := w.post(back); got.Code != http.StatusForbidden || w.last().Back {
+		t.Errorf("bo takes the answer back and is answered %d", got.Code)
+	}
+	w.source.person = "ann"
+	if got := w.post(back); got.Code != http.StatusSeeOther || !w.last().Back {
+		t.Errorf("ann takes the answer back and is answered %d", got.Code)
+	}
+}

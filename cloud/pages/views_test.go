@@ -178,6 +178,37 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	w.shows(home, "No machine has been seen yet.")
 }
 
+func TestTheMenuCountsTheAnswersThatCanBeTakenBackBesideTheOpenActions(t *testing.T) {
+	t.Parallel()
+	for _, held := range []bool{false, true} {
+		w := newWorld(t)
+		w.source.beat(working(4, "nuc"))
+		w.asks("sto_1", choosing)
+		form, open := w.reply("sto_1", "Choose"), 1
+		if held {
+			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
+			open = 0
+		}
+		tag := ""
+		menu := func(when, says, label string) {
+			t.Helper()
+			got := w.get(listed, "If-None-Match", tag)
+			if got.Code != http.StatusOK {
+				t.Fatalf("on hold %t, %s: Stories answers %d", held, when, got.Code)
+			}
+			tag = got.Header().Get("ETag")
+			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(got.Body.String()))[1:2], says)
+			w.has(when, between(got.Body.String(), `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
+		}
+		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("open actions: %d", open)
+		menu("before the answer", before, label)
+		w.post(form, "option", "2")
+		menu("once it was answered", "Actions 0 / 1", "open actions: 0, answers that can still be taken back: 1")
+		w.post(backOf(w.last()))
+		menu("once it was taken back", before, label)
+	}
+}
+
 func groupOf(body, name string) string {
 	for _, part := range strings.Split(body, `<section class="group">`)[1:] {
 		part, _, _ = strings.Cut(part, "</section>")

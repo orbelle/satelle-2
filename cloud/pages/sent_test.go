@@ -84,10 +84,8 @@ func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T
 	t.Parallel()
 	w := filled(t)
 	w.source.beat(working(4, "nuc"))
-	action := w.asks("sto_6", choosing)
 	w.create("sto_7", engine.Created{Title: "Haiku"})
 	w.must(w.book.Pause("sto_7", "", time.Time{}, "no paper", keeper))
-	allow := w.asks("sto_8", permit)
 	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1))
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActMove, About: "sto_2", To: "binned", For: s.Moves[0].For, Made: time.Now()}}
 	r := w.reader()
@@ -97,9 +95,6 @@ func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T
 		subject      string
 		says         string
 	}{
-		{needs + "?open=sto_1", "Yes No", url.Values{"answer": {"yes"}}, "Ode to rain (sto_1)", "answer yes"},
-		{needs + "?open=sto_6", "Choose", url.Values{"option": {"2"}}, "Title of sto_6 (sto_6)", fmt.Sprintf("answer action %d, Which ink: 2: Blue", action)},
-		{needs + "?open=sto_8", "Allow once", url.Values{"answer": {"once"}}, "Title of sto_8 (sto_8)", fmt.Sprintf("answer action %d, Empty the attic: once: allowed for this one run", allow)},
 		{listed + "/sto_3", "Move to inking", nil, "Lost limerick (sto_3)", "move to inking"},
 		{filter("start/idea") + "&open=sto_5", "Hold", url.Values{"reason": {"no ink"}}, "Untouched haiku (sto_5)", "hold"},
 		{filter("hold") + "&open=sto_7", "Take off hold", nil, "Haiku (sto_7)", "take off hold"},
@@ -207,7 +202,11 @@ func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.
 		d.Run("window.stayed = true", nil)
 		d.requests()
 		a := w.last()
-		line("once it was sent", a, "waits for a machine to take it")
+		if a.What == cloud.ActMove {
+			line("once it was sent", a, "waits for a machine to take it")
+		} else {
+			d.is("once it was answered", fmt.Sprintf("!document.getElementById(%q)", a.ID))
+		}
 		return a
 	}
 	refreshes := func(do func()) {
@@ -378,7 +377,7 @@ func takenBackWhereverItIsShown(t *testing.T, prime bool) {
 	offered := func(when string) {
 		t.Helper()
 		row := opens(listed, "sto_1")
-		for _, path := range []string{atNow, row, listed + "/sto_1", home + "acts/" + reply.ID} {
+		for _, path := range []string{opens(needs, reply.ID), row, listed + "/sto_1", home + "acts/" + reply.ID} {
 			body := r.Open(r.base + path).Body
 			if !offersBack(body, reply) || !strings.Contains(words(body), "Take back") {
 				t.Errorf("%s %s has no button:\n%s", when, path, words(body))
@@ -407,39 +406,29 @@ func backOf(a cloud.Act) offered {
 	return offered{home + "acts/" + a.ID + "/back", url.Values{}, ""}
 }
 
-func TestTheButtonGoesAndTheLineSaysSoOnceWorkHasBegun(t *testing.T) {
+func TestTheRowOfAnAnswerGoesWithTheNextRefreshOnceWorkHasBegun(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.asks("sto_1", choosing)
+	action := w.asks("sto_1", choosing)
 	r := w.reader()
 	reply := r.answers("sto_1", "1")
-	d := w.desk(atNow)
-	cookie := r.Cookie(r.base+home, "satelle-sent")
-	d.Run(fmt.Sprintf("document.cookie = 'satelle-sent=%s; path=%s'", cookie.Value, home), nil)
-	d.open(atNow)
-	button := fmt.Sprintf("document.querySelector('#%s form[action$=\"/back\"] button')", reply.ID)
-	line := fmt.Sprintf("document.getElementById('%s').textContent", reply.ID)
+	d := w.desk(opens(needs, reply.ID))
+	d.Run("window.stayed = true", nil)
+	button := fmt.Sprintf("window.stayed && document.querySelector('#of-%s form[action$=\"/back\"] button')", reply.ID)
 	refreshes := func(do func()) {
 		t.Helper()
 		d.change(do)
 		if got := d.tick(10 * time.Second); got != "changes page" {
-			t.Errorf("Active asks for %q", got)
+			t.Errorf("Actions asks for %q", got)
 		}
 	}
 	d.is("before a machine took it", button)
 	refreshes(func() { w.carries(reply) })
-	d.is("after a machine took it", button+" && "+line+".includes('was carried out')")
-	for range 2 {
-		if page := r.Open(r.base + atNow); !offersBack(page.Body, reply) {
-			t.Errorf("a load after a machine took it has no button: %q", linesOf(page.Body))
-		}
-	}
+	d.is("after a machine took it", button)
 	refreshes(func() { w.start("sto_1") })
-	began := w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16]
-	at := strings.Replace(began, "T", " ", 1) + " UTC"
-	d.is("after work began", "!"+button+" && "+line+fmt.Sprintf(".includes('and work has begun: gate worthy began at %s')", at))
-	r.lines("the next load", r.Open(r.base+atNow), "was carried out, and work has begun: gate worthy began at "+at)
-	r.lines("the load after it", r.Open(r.base+atNow))
+	d.is("after work began", fmt.Sprintf("window.stayed && !document.getElementById(%q)", reply.ID))
+	at := strings.Replace(w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16], "T", " ", 1) + " UTC"
+	w.shows(listed+"/sto_1", fmt.Sprintf("answered action %d, Which ink: 1: Black", action))
 	if body := r.Open(r.base + home + "acts/" + reply.ID).Body; offersBack(body, reply) || !strings.Contains(words(body), "work has begun: gate worthy began at "+at) {
 		t.Errorf("the page of the act says %s", words(body))
 	}
@@ -458,26 +447,24 @@ func TestAnAnswerThatIsTakenBackLeadsToNowWhereTheActionIsOpenAgain(t *testing.T
 				t.Errorf("%s %s has its options and its form: %t\n%s", id, when, got, words(detail))
 			}
 		}
-		says := fmt.Sprintf("answer action %d, Which ink: 1: Black ", action)
+		says := fmt.Sprintf("answer action %d, Which ink: 1: Black", action)
 		reply := r.answers(id, "1")
 		open("while the answer waits", false)
 		if taken {
 			w.carries(reply)
 		}
-		now := r.Follow(r.sends(atNow, "Take back", nil))
+		now := r.Follow(r.sends(opens(needs, reply.ID), "Take back", nil))
+		r.lines("once it was pressed", now)
 		if taken {
-			r.lines("once it was pressed", now, says+"is being taken back")
 			back := w.last()
 			if back.What != cloud.ActTakeBack || back.To != reply.ID || offersBack(now.Body, reply) {
 				t.Fatalf("stored is %+v, and Active says %s", back, words(now.Body))
 			}
 			w.carries(back)
-			r.lines("after a machine took it back", r.Open(r.base+atNow), says+"was taken back")
-		} else {
-			r.lines("once it was pressed", now, says+"was taken back")
 		}
 		open("after it was taken back", true)
 		r.lines("loaded once more", r.Open(r.base+atNow))
+		w.shows(home+"acts/"+reply.ID, says, "It was taken back")
 		if again := r.answers(id, "2"); again.ID == reply.ID || again.What != cloud.ActReply || again.Answer != "2" {
 			t.Errorf("the second answer is %+v", again)
 		}
@@ -492,7 +479,7 @@ func TestWhoeverTakesAnAnswerBackTooLateIsToldWhatBeganAndWhen(t *testing.T) {
 	r := w.reader()
 	reply := r.answers("sto_1", "1")
 	w.carries(reply)
-	page := r.Open(r.base + atNow)
+	page := r.Open(r.base + opens(needs, reply.ID))
 	w.start("sto_1")
 	at := strings.Replace(w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16], "T", " ", 1) + " UTC"
 	why := "it is too late to take it back: gate worthy began at " + at
@@ -519,8 +506,65 @@ func TestWhoTakesBackTheAnswerOfAnotherIsToldWhatBecameOfIt(t *testing.T) {
 	w.source.person = "bo"
 	sent := w.post(backOf(reply))
 	cookie := sent.Result().Cookies()[0]
-	now := w.get(atNow, "Person", "bo", "Cookie", cookie.Name+"="+cookie.Value)
-	if got := linesOf(now.Body.String()); len(got) != 1 || !strings.Contains(got[0], "is being taken back") {
-		t.Errorf("bo is shown %q", got)
+	shown := func() []string {
+		return linesOf(w.get(atNow, "Person", "bo", "Cookie", cookie.Name+"="+cookie.Value).Body.String())
+	}
+	if got := shown(); len(got) != 0 {
+		t.Errorf("while it is being taken back bo is shown %q", got)
+	}
+	back := w.last()
+	w.start("sto_1")
+	_, err := w.book.TakeBack(w.answerOf(reply), "", as(back))
+	w.refuses(back, err)
+	if got := shown(); len(got) != 1 || !strings.Contains(got[0], "stands : it is too late to take it back: gate worthy began at ") {
+		t.Errorf("once it was refused bo is shown %q", got)
+	}
+}
+
+func TestAnAnswerHasNoLineOnActiveUnlessItDoesNotCount(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		call   *engine.Call
+		button string
+		values url.Values
+	}{
+		"do":     {&errand, "Done", url.Values{"answer": {"done"}}},
+		"decide": {&choosing, "Choose", url.Values{"option": {"2"}}},
+		"allow":  {&permit, "Allow once", url.Values{"answer": {"once"}}},
+		"a gate": {nil, "Yes No", url.Values{"answer": {"yes"}}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t)
+			w.source.beat(working(4, "nuc"))
+			questions := map[string]engine.Action{}
+			for _, id := range []string{"sto_1", "sto_2"} {
+				if c.call != nil {
+					w.asks(id, *c.call)
+					continue
+				}
+				w.create(id, engine.Created{Title: "Ode"})
+				questions[id] = w.toPatron(id)
+			}
+			r := w.reader()
+			r.lines("once it was sent", r.Follow(r.sends(needs+"?open=sto_1", c.button, c.values)))
+			r.lines("loaded again", r.Open(r.base+atNow))
+			if a := w.last(); c.call != nil {
+				w.carries(a)
+			} else {
+				w.finish(questions["sto_1"], engine.Passed, "", as(a))
+			}
+			r.lines("once a machine took it", r.Open(r.base+atNow))
+
+			sent := r.sends(needs+"?open=sto_2", c.button, c.values)
+			r.lines("while the second waits", r.Follow(sent))
+			refused := w.last()
+			w.refuse(refused, "the shop is closed")
+			const why = "was refused and does not count: the shop is closed"
+			r.lines("once it was refused", r.Open(r.base+atNow), why)
+			r.lines("refused, and loaded again", r.Open(r.base+atNow), why)
+			r.Open(r.base + home + "acts/" + refused.ID)
+			r.lines("after the refusal was read", r.Open(r.base+atNow))
+		})
 	}
 }

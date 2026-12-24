@@ -239,14 +239,9 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 	if sent.Status != http.StatusSeeOther {
 		w.t.Fatalf("%s answers %d:\n%s", sent.URL, sent.Status, sent.Body)
 	}
-	last = w.browser.Follow(sent)
-	at := last.URL.String()
-	if strings.HasSuffix(last.URL.Path, "/now") {
-		link := regexp.MustCompile(`Sent for [^<]*<a href="([^"]+)">`).FindStringSubmatch(last.Body)
-		if link == nil {
-			w.t.Fatalf("Active does not say what was sent:\n%s", last.Body)
-		}
-		at = w.server + link[1]
+	at := w.browser.Follow(sent).URL.String()
+	if strings.HasSuffix(at, "/now") {
+		at = sent.URL.String()
 	}
 	w.await("the page says that it was carried out", func() bool {
 		last = w.browser.Open(at)

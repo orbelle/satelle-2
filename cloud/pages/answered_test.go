@@ -3,6 +3,8 @@ package pages_test
 import (
 	"fmt"
 	"net/http"
+	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -24,13 +26,17 @@ func (w *world) as(person, path string) string {
 	return got.Body.String()
 }
 
-func (w *world) counts(when string, want int) {
+func (w *world) counts(when string, want, backs int) {
 	w.t.Helper()
 	says := fmt.Sprintf("Actions %d", want)
+	entry := says
+	if backs != 0 {
+		entry += fmt.Sprintf(" / %d", backs)
+	}
 	for _, person := range viewers {
 		for _, path := range []string{home, needs, listed, home + "machines"} {
-			if menu := textsOf(viewsOf(w.as(person, path))); !slices.Contains(menu, says) {
-				w.t.Errorf("%s the menu of %s says %q to %s, and not %q", when, path, menu, person, says)
+			if menu := textsOf(viewsOf(w.as(person, path))); !slices.Contains(menu, entry) {
+				w.t.Errorf("%s the menu of %s says %q to %s, and not %q", when, path, menu, person, entry)
 			}
 		}
 		if text := words(w.as(person, home)); strings.Count(text, says) != 2 {
@@ -97,7 +103,7 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 			c.ask(w)
 			w.asks("sto_2", errand)
 			w.lists("before the answer", "sto_1", true)
-			w.counts("before the answer", 2)
+			w.counts("before the answer", 2, 0)
 			old := w.get(listed).Header().Get("ETag")
 			if got := w.get(listed, "If-None-Match", old); got.Code != http.StatusNotModified {
 				t.Errorf("a page that did not change is answered with %d", got.Code)
@@ -120,7 +126,7 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 				s.set()
 				w.lists(s.when, "sto_1", false)
 				w.lists(s.when, "sto_2", true)
-				w.counts(s.when, 1)
+				w.counts(s.when, 1, 1)
 				o := w.overview()
 				if slices.ContainsFunc(o.Person.Items, func(l pages.LineAnswer) bool { return l.Story == "sto_1" }) {
 					t.Errorf("%s the overview lists it: %+v", s.when, o.Person)
@@ -221,7 +227,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	answers := map[string]string{"sto_1": fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "sto_3": "answer yes"}
 	marked := func(when string) {
 		t.Helper()
-		w.counts(when, 3)
+		w.counts(when, 3, 2)
 		for id, says := range answers {
 			w.lists(when, id, true)
 			for _, person := range viewers {
@@ -261,7 +267,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}
-	w.counts("with a prime", 1)
+	w.counts("with a prime", 1, 2)
 	w.checked("with a prime", "sto_3", checks)
 	refreshes(false, "s-sto_2 s-sto_1 s-sto_3")
 	d.is("the prime is lost", "document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine')")
@@ -275,9 +281,9 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 	w.source.beat(working(7, "attic"))
 	w.asks("sto_1", choosing)
 	w.must(w.book.Release(w.asks("sto_2", errand), itsKey, keeper))
-	coloured := func(when string, want bool) {
+	coloured := func(when string, backs int, want bool) {
 		t.Helper()
-		w.counts(when, 2)
+		w.counts(when, 2, backs)
 		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">2</dd>`) != want {
 			t.Errorf("%s Actions on the tile is in amber: %t\n%s", when, !want, tile)
 		}
@@ -292,12 +298,12 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 			t.Errorf("%s it names the orchestrator: %t: %q", when, !tagged, got)
 		}
 	}
-	coloured("before an answer", true)
+	coloured("before an answer", 0, true)
 	who("before an answer", "decide orchestrator Which ink Title of sto_1", true)
 	w.post(w.reply("sto_2", "Done"))
-	coloured("once the operator answered theirs", false)
+	coloured("once the operator answered theirs", 1, false)
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
-	coloured("once both are answered", false)
+	coloured("once both are answered", 2, false)
 	who("once both are answered", "decide — Which ink answered by ann, waits for a machine: ", false)
 }
 
@@ -327,12 +333,12 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 				w.carries(reply)
 			}
 			w.lists("once it is answered", "sto_2", false)
-			w.counts("once it is answered", 2)
-			now := r.Follow(r.sends(atNow, "Take back", nil))
+			w.counts("once it is answered", 2, 1)
+			now := r.Follow(r.sends(opens(needs, reply.ID), "Take back", nil))
 			back := func(when string, form bool) {
 				t.Helper()
 				w.lists(when, "sto_2", true)
-				w.counts(when, 3)
+				w.counts(when, 3, 0)
 				w.equal(when+" Actions", entriesOf(w.page(needs)), "sto_1", "sto_2", "sto_3")
 				for _, path := range []string{atNow, needs, listed + "/sto_2"} {
 					row := rowsOf(w.page(opens(path, "sto_2")))["s-sto_2"]
@@ -357,7 +363,7 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 			_, err := w.book.TakeBack(w.answerOf(reply), "", as(press))
 			w.refuses(press, err)
 			w.equal("after the prime refused it Actions", entriesOf(w.page(needs)), "sto_1", "sto_3")
-			w.counts("after the prime refused it", 2)
+			w.counts("after the prime refused it", 2, 0)
 			r.lines("after the prime refused it", r.Open(r.base+atNow), "stands : it is too late to take it back: ")
 		})
 	}
@@ -381,7 +387,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			c.Open(base + opens(atNow, "sto_1"))
 			c.Wait("document.querySelector('.reply button')")
 			c.Click(".reply button")
-			c.Wait("location.pathname === '" + atNow + "' && document.querySelector('[id^=act_] form button')")
+			c.Wait("location.pathname + location.search === '" + atNow + "' && document.readyState === 'complete'")
 			var there bool
 			if c.Run("Boolean(document.querySelector('#s-sto_1'))", &there); there == prime {
 				t.Errorf("%s the page after the answer shows the action: %t", at, there)
@@ -389,7 +395,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			for _, scripts := range []bool{false, true} {
 				c.Scripts(scripts)
 				c.Open(base + opens(atNow, "sto_1"))
-				c.Wait("document.readyState === 'complete' && document.querySelector('[id^=act_] form button')")
+				c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete'", opens(atNow, "sto_1")))
 				var seen struct{ Fits, Marked, Form bool }
 				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply')),
 					Marked: Boolean(document.querySelector('.opened') && document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine'))})`, &seen)
@@ -402,6 +408,82 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			if c.Run(unreadable, &bad); len(bad) != 0 {
 				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
 			}
+			w.chosen(c, base, opens(needs, w.last().ID), scheme, 360)
+			var row struct{ Fits, Quiet, Button bool }
+			c.Run(`(() => {
+				const probe = document.createElement('div');
+				probe.style.color = 'var(--muted)';
+				document.body.append(probe);
+				const muted = getComputedStyle(probe).color;
+				probe.remove();
+				return {Fits: document.documentElement.scrollWidth <= innerWidth, Quiet: getComputedStyle(document.querySelector('[id^=act_] .turn')).color === muted, Button: Boolean(document.querySelector('.opened form[action$="/back"] button'))};
+			})()`, &row)
+			if !row.Fits || !row.Quiet || !row.Button {
+				t.Errorf("%s the opened answer under Actions is %+v", at, row)
+			}
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1 under Actions: %s", at, strings.Join(bad, ", "))
+			}
 		}
 	}
+}
+
+func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.beat(working(4, "nuc"))
+	action := w.asks("sto_1", choosing)
+	w.asks("sto_2", errand)
+	w.create("sto_3", engine.Created{Title: "Ode"})
+	question := w.toPatron("sto_3")
+	r := w.reader()
+	reply := r.answers("sto_1", "2")
+	r.sends(needs+"?open=sto_3", "Yes No", url.Values{"answer": {"yes"}})
+	verdict := w.last()
+	for _, person := range viewers {
+		body := w.as(person, needs)
+		w.equal("the rows for "+person, entriesOf(body), "sto_2", verdict.ID, reply.ID)
+		w.has("the heading for "+person, words(body), "Actions 1 ID ")
+		if got := words(rowsOf(body)[reply.ID]); !regexp.MustCompile(fmt.Sprintf(`^%d answered ann Which ink: 2: Blue Title of sto_1 \d+[sm]`, action)).MatchString(got) {
+			t.Errorf("%s sees the answer as %q", person, got)
+		}
+		w.has("the answer to a gate", words(rowsOf(body)[verdict.ID]), fmt.Sprintf("%d answered ann gate patron asks patron: yes Ode", verdict.For))
+		for _, a := range []cloud.Act{reply, verdict} {
+			if detail := rowsOf(w.as(person, opens(needs, a.ID)))[a.ID]; !offersBack(detail, a) || !strings.Contains(detail, listed+"/"+a.About) {
+				t.Errorf("the opened row of %s has no button or no link to its story for %s: %s", a.About, person, words(detail))
+			}
+			for _, path := range []string{atNow, filter(engine.InActions)} {
+				if _, there := rowsOf(w.as(person, path))[a.ID]; there {
+					t.Errorf("%s has a row for the answer to %s", path, a.About)
+				}
+			}
+		}
+	}
+	if row := rowsOf(w.as("eve", opens(needs, reply.ID)))[reply.ID]; !strings.Contains(words(row), "answered ann") || offersBack(row, reply) {
+		t.Errorf("eve, whom the factory does not name, sees %s", words(row))
+	}
+	w.finish(question, engine.Passed, "", as(verdict))
+	w.equal("once a machine took both", entriesOf(w.page(needs)), "sto_2", reply.ID)
+}
+
+func TestACarriedOutAnswerKeepsItsRowWhileAGateAsksAPersonAndIsAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}}
+		idea := set.Workflows["essay"].Steps["idea"]
+		idea.Gates = [][]string{{"patron"}}
+		set.Workflows["essay"].Steps["idea"] = idea
+	})
+	w.source.beat(working(4, "nuc"))
+	w.asks("sto_1", choosing)
+	r := w.reader()
+	reply := r.answers("sto_1", "2")
+	w.carries(reply)
+	w.source.acts[0].Event = w.answerOf(reply)
+	w.equal("once it was carried out", entriesOf(w.page(needs)), reply.ID)
+	w.start("sto_1")
+	w.equal("once the gate asks", entriesOf(w.page(needs)), "sto_1", reply.ID)
+	r.sends(needs+"?open=sto_1", "Yes No", url.Values{"answer": {"yes"}})
+	w.equal("once the gate is answered", entriesOf(w.page(needs)), w.last().ID, reply.ID)
 }

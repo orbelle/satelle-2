@@ -70,11 +70,14 @@ func (p page) lines(ids []string, refresh bool) (lines []notice, left []string) 
 		if what, asks := p.unconfirmed(act); asks {
 			s.State, s.Why = statePerson, what
 		}
-		if !fresh && !refresh && (s.State == stateMade || s.State == stateBack) {
+		if replies(s.Act) && s.State != stateRefused && s.State != stateStands {
+			if s.State == stateWaits {
+				left = append(left, act)
+			}
 			continue
 		}
-		if s.What == cloud.ActReply && (s.State == stateWaits || s.Takes != nil) {
-			act = unseen + act
+		if !fresh && !refresh && (s.State == stateMade || s.State == stateBack) {
+			continue
 		}
 		lines, left = append(lines, notice{s, p.subject(s.Act)}), append(left, act)
 	}

@@ -494,7 +494,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   how many items run and how many come next. The first is amber while an action waits for you,
   and not while only the orchestrator has some to deal with. The other two are never coloured. The
   number of issues is not among them
-- Actions, with how many there are
+- Actions, with two numbers, as in 0 / 1: how many actions are open, and how many answers can still be
+  taken back. The first is amber as on Active, the second is never coloured and is left out when it is 0
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
@@ -584,9 +585,14 @@ again after a machine took it. The line of a refusal goes once its page was open
 answer was refused, the line says that it does not count and why, and the action is back in
 its place.
 
-The line of an answer to an action stays for as long as the answer can be taken back, and has
-the button Take back. Once work on the item has begun, the next refresh takes the button
-away, and the line says what began and when. After that it goes when Active is loaded again.
+An answer to an action or to the question of a gate has no such line, unless it was refused or
+could not be taken back. For as long as it can be taken back it has a row on the page Actions, below
+the open actions and in the quiet colour. The row says `answered`, by whom, the option that was chosen
+and how long ago, and opens to the button Take back. Everybody who sees the factory sees the row, and
+whoever may take the answer back has the button. Once the answer can no longer be taken back, the next
+refresh takes the row away. The answer stays in the ledger on the page of the item. The number in the
+heading of the page, and the list Actions on Active, have the open actions alone. On a narrow screen
+the heading Actions on Active leads to the page Actions.
 
 Each row in Actions has the question or the demand as its title, with the story that waits
 behind it. An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
@@ -1049,10 +1055,11 @@ For both ways:
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
-- On the web an answer has the button Take back wherever it is shown as sent: in the line at the top of Active, in the
-  opened row of the item, on the page of the item and on the page of the answer. It works before a machine has taken
+- On the web the button Take back is under Actions, in the row of the answer below the open actions. It is also in the
+  opened row of the item, on the page of the item and on the page of the answer. An answer that was given in a terminal
+  has no row there, and is taken back with `satelle take-back`. The button works before a machine has taken
   the answer and after it. You are back at Active, and there the action is in the list at once. It has its form again
-  once no machine holds the answer any more. When work began before the page knew it, the line says that it is too
+  once no machine holds the answer any more. When work began before the page knew it, a line at the top of Active says that it is too
   late, what began and when, and the answer stands. That line goes once the page of the answer was opened.
 - The ledger on the page of the item says which action was asked, which option was chosen with what note, and that the
   answer was taken back, each with who and when. An answer that was taken back before a machine had it is one record,
@@ -1069,7 +1076,7 @@ For both ways:
   opens when there is room.
 - The question of a gate, such as action 421 above, has the answers `yes` and `no`, each with a note that holds the
   reason. The line under it says what follows from each. The answer is the verdict of the gate for that revision, the same
-  as with `satelle answer`, and cannot be taken back. Only the person or role that the gate names gives it, and the right
+  as with `satelle answer`, and cannot be taken back once a machine has carried it out. Only the person or role that the gate names gives it, and the right
   `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
   another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
   pages Yes needs no words.

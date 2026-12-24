@@ -37,9 +37,14 @@ type placed struct {
 	kind  string
 	view  string
 	holds int
+
+	answer *cloud.Act
 }
 
 func (e placed) key() string {
+	if e.answer != nil {
+		return e.answer.ID
+	}
 	if e.it == nil {
 		return queueKey(e.queue)
 	}
@@ -431,8 +436,11 @@ type viewed struct {
 	Href    string
 	entries []placed
 	names   []string
+	answers int
 	part
 }
+
+func (v viewed) Size() string { return fmt.Sprint(v.number() - v.answers) }
 
 func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 	q := r.URL.Query()
@@ -480,7 +488,13 @@ func now(k *kept, r *http.Request) (string, any, bool) {
 }
 
 func actions(k *kept, r *http.Request) (string, any, bool) {
-	v := k.viewed(*k.view(engine.InActions), r, "page")
+	f := *k.view(engine.InActions)
+	f.entries = slices.Clone(f.entries)
+	for i, a := range k.backs {
+		f.entries = append(f.entries, placed{it: k.state.Items[a.About], answer: &k.backs[i]})
+	}
+	v := k.viewed(f, r, "page")
+	v.answers = len(k.backs)
 	return v.Label, v, true
 }
 
@@ -531,7 +545,6 @@ type place struct {
 	Label  string
 	Href   string
 	Number string
-	Tone   string
 	Counts []count
 	Active bool
 }
@@ -567,8 +580,11 @@ func (p page) Views() []section {
 	work := add(nil, "Active", "", "")
 	work[0].Counts = p.kept.active()
 	f := p.kept.view(engine.InActions)
-	work = add(work, f.Label, f.at, f.Size())
-	work[len(work)-1].Tone = p.kept.tone(f.entries)
+	work = add(work, f.Label, f.at, "")
+	work[1].Counts = p.kept.active()[:1]
+	if n := len(p.kept.backs); n != 0 {
+		work[1].Counts = append(work[1].Counts, count{Label: "answers that can still be taken back", Size: n})
+	}
 	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
 		work = add(work, asked.Label, atInbox, fmt.Sprintf("%d new", len(asked.Entries)))
 	}
@@ -619,6 +635,10 @@ func (p page) Calls(it *engine.Item) table {
 func (p page) entries(t table, prefix string, all []placed) table {
 	t.lists(entryHeads)
 	for _, e := range all {
+		if e.answer != nil {
+			t.Rows = append(t.Rows, p.given(e))
+			continue
+		}
 		r := p.row(prefix+e.key(), "")
 		if prefix == "" && e.it != nil {
 			r.Key = "s-" + r.Key
@@ -638,6 +658,32 @@ func (p page) entries(t table, prefix string, all []placed) table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) given(e placed) row {
+	const says = "answered"
+	s := p.sent(*e.answer)
+	if s.What == cloud.ActAnswer {
+		s.Chose = p.asked(e.it, s.For) + ": " + s.Answer
+		if (p.mine(s.Act) || p.access.May(engine.RightChange)) && p.kept.mayTakeBack(s.Act, p.who) == nil {
+			s.Takes = p.back(s.Act)
+		}
+	}
+	r, title := p.row(e.key(), ""), cell{Class: "says"}
+	title.Turn, _ = shorten(s.Chose, longest)
+	title.Says, _ = shorten(p.name(e), why)
+	r.Quiet = true
+	r.Cells = []cell{{Class: "mark", Text: says, Tone: toneOff}, {Class: "id", Href: s.Href, Text: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
+		{Class: "who", Names: [][]chip{{{Look: "name", Text: s.By}}}, Label: "by"}, title, {Class: "category", Chips: p.category(e.it)}, p.age(s.Made)}
+	if r.Open {
+		r.Sent, r.Leads = []sent{s}, point{Href: p.leads(e), Text: "Open the story: " + p.Title(e.it.ID)}
+	}
+	return r
+}
+
+func (p page) asked(it *engine.Item, question uint64) string {
+	i := slices.IndexFunc(calls(it), func(c *engine.OpenCall) bool { return c.ID == question })
+	return calls(it)[i].Title
 }
 
 func (p page) entry(key string) (placed, bool) { return p.kept.entry(key) }

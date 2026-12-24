@@ -7,7 +7,7 @@
 {{define "open"}}{{template "top" .}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
 {{end}}<ul>
-{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
+{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Counts}} <span class="count" role="img" aria-label="{{$place.Says}}">{{range $i, $count := .}}{{if $i}} / {{end}}<span{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</span>{{end}}</span>{{end}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}</nav>
 <div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{end}}
 
@@ -51,7 +51,7 @@
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}</div></td></tr>
@@ -64,7 +64,7 @@
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
 <div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}</div>{{$page := .}}
-{{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span>{{template "back" .}}</div>
+{{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>
 {{template "list" .}}</section>

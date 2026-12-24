@@ -872,7 +872,7 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 		}
 		c.Run(fmt.Sprintf("[...document.querySelectorAll('.reply button')].find(e => e.textContent === %q).id = 'chosen'", s.button), nil)
 		c.Click("#chosen")
-		c.Wait("location.pathname === '" + atNow + "' && document.querySelector('[id^=act_] a')")
+		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete'")
 		if len(w.source.acts) != 1 {
 			t.Fatalf("%s of %s sent %+v", s.button, s.id, w.source.acts)
 		}
@@ -883,7 +883,9 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 		if c.Run(menuShown, &shown); len(shown) != 0 {
 			t.Errorf("after the answer to %s Active shows %q of the menu, the labels and the search", s.id, shown)
 		}
-		c.Click("[id^=act_] a")
+		c.Open(base + opens(needs, w.last().ID))
+		c.Wait("document.querySelector('.opened .asked a')")
+		c.Click(".opened .asked a")
 		c.Wait("location.pathname.includes('/acts/') && document.querySelector('.views')")
 		if c.Run(menuShown, &shown); !slices.Equal(shown, []string{"a Active"}) {
 			t.Errorf("on the page of the answer to %s the way on is %q, and not Active alone", s.id, shown)
@@ -896,6 +898,7 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.source.beat(working(4, "nuc"))
 	w.asks("sto_1", choosing)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -904,7 +907,6 @@ func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *t
 	c.Open(base + needs + "?open=sto_1")
 	c.Wait("document.querySelector('.reply')")
 	c.Click(".reply button")
-	const button = "document.querySelector('[id^=act_] form button')"
 	fits := func(when string) {
 		t.Helper()
 		ok := false
@@ -912,29 +914,41 @@ func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *t
 			t.Errorf("%s the page is wider than the screen", when)
 		}
 	}
-	c.Wait("location.pathname === '" + atNow + "' && " + button)
-	w.carries(w.last())
+	reach := func(selector string) {
+		t.Helper()
+		var at struct{ Reached, Seen bool }
+		for i := 0; i < 60 && !at.Reached; i++ {
+			c.Press("Tab")
+			c.Run(fmt.Sprintf("({Reached: document.activeElement === document.querySelector(%q), Seen: getComputedStyle(document.activeElement).outlineStyle === 'solid'})", selector), &at)
+		}
+		if !at.Reached || !at.Seen {
+			t.Fatalf("Tab reaches %s: %t, and its outline is seen: %t", selector, at.Reached, at.Seen)
+		}
+	}
+	c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#s-sto_1')")
 	reply := w.last()
-	for _, path := range []string{listed + "/sto_1", home + "acts/" + reply.ID, opens(listed, "sto_1"), atNow} {
+	w.carries(reply)
+	for _, path := range []string{listed + "/sto_1", home + "acts/" + reply.ID, opens(listed, "sto_1"), opens(needs, reply.ID)} {
 		c.Open(base + path)
-		c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.querySelector('form[action$=\"/back\"] button')", strings.Split(path, "#")[0]))
+		c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.querySelector('form[action$=\"/back\"] button')", path))
 		fits(path)
 	}
-	reached := false
-	for i := 0; i < 60 && !reached; i++ {
-		c.Press("Tab")
-		c.Run("document.activeElement === "+button, &reached)
-	}
-	seen := false
-	if c.Run("getComputedStyle(document.activeElement).outlineStyle === 'solid'", &seen); !reached || !seen {
-		t.Fatalf("Tab reaches the button: %t, and its outline is seen: %t", reached, seen)
-	}
+	c.Open(base + atNow)
+	c.Wait("location.pathname === '" + atNow + "' && document.querySelector('.group h2 a')")
+	reach(".group h2 a")
 	c.Press("Enter")
-	c.Wait("location.pathname === '" + atNow + "' && document.querySelector('[id^=act_]')?.textContent.includes('is being taken back')")
+	c.Wait("location.pathname === '" + needs + "' && document.querySelector('#" + reply.ID + "')")
+	fits("with the row closed")
+	reach("#" + reply.ID + " .turn")
+	c.Press("Enter")
+	c.Wait("document.querySelector('.opened form button')")
+	reach(".opened form button")
+	c.Press("Enter")
+	c.Wait("location.pathname === '" + atNow + "' && document.querySelector('#s-sto_1')")
 	fits("once it was pressed")
 	w.carries(w.last())
 	c.Open(base + opens(atNow, "s-sto_1"))
-	c.Wait("document.querySelector('[id^=act_]')?.textContent.includes('was taken back') && document.querySelectorAll('.reply input[type=radio]').length === 3")
+	c.Wait("document.querySelectorAll('.reply input[type=radio]').length === 3")
 	fits("after it was taken back")
 }
 
@@ -1092,7 +1106,7 @@ func TestAnActionIsAnsweredByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t
 		}
 		reach("the button Yes", ".reply button[value=yes]")
 		c.Press("Enter")
-		c.Wait("location.pathname === '" + atNow + "' && document.querySelector('[id^=act_]')")
+		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete'")
 		if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActAnswer || w.source.acts[0].For != question || w.source.acts[0].Answer != "yes" || w.source.acts[0].Reason != "" {
 			t.Errorf("%s: Yes sent %+v", scheme, w.source.acts)
 		}
@@ -1109,36 +1123,42 @@ func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *te
 	}
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	looks := func(when, colour string, want ...string) {
+	looks := func(when, colour string, backs int, want ...string) {
 		t.Helper()
 		for _, path := range []string{home, needs} {
 			for _, scheme := range []string{"light", "dark"} {
 				w.chosen(c, base, path, scheme, 1440)
 				var at struct {
-					Rows      []string
-					Got, Want string
+					Rows, Got []string
+					Want      string
 				}
 				c.Run(fmt.Sprintf(`(() => {
 					const probe = document.createElement('div');
-					probe.style.color = 'var(%s)';
 					document.body.append(probe);
-					const want = getComputedStyle(probe).color;
+					const [want, muted] = ['%s', '--muted'].map(name => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; });
 					probe.remove();
-					return {Rows: [...document.querySelectorAll('tr.row')].map(e => e.id.slice(2)), Got: getComputedStyle(document.querySelector('.views a[href$="/needs"] .count')).color, Want: want};
+					return {Rows: [...document.querySelectorAll('tr.row[id^=s-]')].map(e => e.id.slice(2)),
+						Got: [...document.querySelectorAll('.views a[href$="/needs"] .count > span')].map((e, i) => { const got = getComputedStyle(e).color; return i ? (got === muted ? 'quiet' : got) : got === want ? 'right' : got; }), Want: want};
 				})()`, colour), &at)
-				if !slices.Equal(at.Rows, want) || at.Got != at.Want {
-					t.Errorf("%s: %s, %s: the rows are %q, and not %q, and the number is %s, and not %s", when, path, scheme, at.Rows, want, at.Got, at.Want)
+				if numbers := []string{"right", "quiet"}[:1+min(backs, 1)]; !slices.Equal(at.Rows, want) || !slices.Equal(at.Got, numbers) {
+					t.Errorf("%s: %s, %s: the rows are %q, and not %q, and the numbers are %q, and the first is not %s", when, path, scheme, at.Rows, want, at.Got, at.Want)
 				}
 			}
 		}
 	}
-	looks("with none marked", "--muted", "sto_1", "sto_2", "sto_3", "sto_4")
+	looks("with none marked", "--muted", 0, "sto_1", "sto_2", "sto_3", "sto_4")
 	w.must(w.book.Release(actions[3], itsKey, keeper))
 	w.must(w.book.Release(actions[1], itsKey, keeper))
-	looks("with two marked", "--state-waiting", "sto_2", "sto_4", "sto_1", "sto_3")
-	w.must(w.book.Reply(actions[3], engine.ReplyDone, "", patron))
-	w.must(w.book.Reply(actions[1], engine.ReplyDone, "", patron))
-	looks("with the marked ones answered", "--muted", "sto_1", "sto_3")
+	looks("with two marked", "--state-waiting", 0, "sto_2", "sto_4", "sto_1", "sto_3")
+	answers := func(i int) {
+		a := cloud.Act{ID: idOf(i), By: "ann", What: cloud.ActReply, About: fmt.Sprintf("sto_%d", i+1), For: actions[i], Answer: engine.ReplyDone, Made: time.Now()}
+		w.source.acts = append(w.source.acts, a)
+		w.carries(a)
+	}
+	answers(3)
+	looks("with one of the marked answered", "--state-waiting", 1, "sto_2", "sto_1", "sto_3")
+	answers(1)
+	looks("with the marked ones answered", "--muted", 2, "sto_1", "sto_3")
 }
 
 func TestTheFirstNumberOfActiveIsAmberOnlyWhileAnActionWaitsForTheOperator(t *testing.T) {
