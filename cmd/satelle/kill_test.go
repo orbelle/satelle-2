@@ -247,6 +247,60 @@ func TestServeThatWasKilledLeavesNothingOfAStep(t *testing.T) {
 	w.stop()
 }
 
+func TestAWorktreeWhoseMakingWasCutOffWithServeIsClearedAndItsStoryGoesOn(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		ends    func(w *world, git int)
+		cut     bool
+		cleared bool
+	}{
+		"serve is stopped": {func(w *world, _ int) { w.stop() }, true, true},
+		"the machine is lost": {func(w *world, git int) {
+			w.kill()
+			w.must(syscall.Kill(-git, syscall.SIGKILL))
+			w.until("git has ended", func() bool { return gone(git) })
+		}, true, false},
+		"serve is killed and git goes on": {func(w *world, _ int) { w.kill() }, false, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, "workflows/factory.toml", "min = 1", "min = 2")
+			stop, reached := filepath.Join(w.stage, "stop"), filepath.Join(w.stage, "reached")
+			w.write(stop, "")
+			w.write(filepath.Join(w.child, ".git", "info", "attributes"), "check.sh filter=halts\n")
+			w.git(w.child, "config", "filter.halts.smudge", "echo $$ > '"+reached+".part'; mv '"+reached+".part' '"+reached+"'; while [ -e '"+stop+"' ]; do sleep 0.05; done; cat")
+			id := w.story("Part one", part("one", "2", "2"))
+			w.serve()
+			w.until("git writes the files of the worktree", func() bool { return w.read("reached") != "" })
+			filter, err := strconv.Atoi(strings.TrimSpace(w.read("reached")))
+			w.must(err)
+			group, err := syscall.Getpgid(filter)
+			w.must(err)
+			entry := filepath.Join(w.child, ".git", "worktrees", id)
+			if c.cut {
+				w.write(filepath.Join(entry, "commondir"), "")
+			}
+			c.ends(w, group)
+			if _, err := os.Stat(entry); os.IsNotExist(err) != c.cleared {
+				t.Errorf("git holds the worktree when serve has ended: %v", err)
+			}
+			if c.cut {
+				w.must(os.Remove(stop))
+				w.serve()
+			} else {
+				w.serve()
+				w.until("serve works again", func() bool { return w.status().Serving })
+				w.must(os.Remove(stop))
+			}
+			w.at("approved", id)
+			if n := strings.Count(w.read("serve.log"), "the worktree of "+id+" in repository child at "+w.child+" was half made since "); n != 1 && c.cut || n != 0 && !c.cut {
+				t.Errorf("serve said %d times that it removed the worktree", n)
+			}
+			w.stop()
+		})
+	}
+}
+
 func gone(pid int) bool {
 	data, err := os.ReadFile(fmt.Sprintf("/proc/%d/stat", pid))
 	if err != nil {

@@ -886,7 +886,13 @@ func lacking(s host.Status) section {
 			part.does = append(part.does, "")
 		}
 	}
-	add("this machine", s.Lacks)
+	name := "this machine"
+	if s.Joined != nil {
+		if i := slices.IndexFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
+			name = cloud.NameOf(s.Joined.Hosts, s.Joined.Hosts[i].ID)
+		}
+	}
+	add(name, s.Lacks)
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {

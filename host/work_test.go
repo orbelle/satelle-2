@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -83,6 +84,102 @@ func TestAWorktreeThatIsRightIsNotMadeAgain(t *testing.T) {
 		if !exists(filepath.Join(p.dir, "kept")) {
 			t.Errorf("the folder of %s was made again", id)
 		}
+	}
+}
+
+func TestOnlyAHalfMadeWorktreeOfAStoryIsRemoved(t *testing.T) {
+	entry := func(w *trial, name, file string) string {
+		return filepath.Join(w.child, ".git", "worktrees", name, file)
+	}
+	for what, c := range map[string]struct {
+		leaves  func(w *trial, p place)
+		removed bool
+		ready   bool
+	}{
+		"half made": {func(w *trial, p place) {
+			must(w.t, os.Remove(p.dir+".ready"))
+			write(w.t, entry(w, "sto_1", "locked"), "initializing")
+			write(w.t, entry(w, "sto_1", "commondir"), "")
+		}, true, false},
+		"half made, and its files were still written": {func(w *trial, p place) {
+			must(w.t, os.Remove(p.dir+".ready"))
+			write(w.t, entry(w, "sto_1", "locked"), "initializing")
+		}, true, false},
+		"handed out": {func(w *trial, p place) {}, false, true},
+		"finished, and not yet marked as ready": {func(w *trial, p place) {
+			must(w.t, os.Remove(p.dir+".ready"))
+		}, false, true},
+		"finished and locked by a person": {func(w *trial, p place) {
+			must(w.t, os.Remove(p.dir+".ready"))
+			git(w.t, w.child, "worktree", "lock", p.dir)
+		}, false, true},
+		"finished and locked by a person with a reason": {func(w *trial, p place) {
+			must(w.t, os.Remove(p.dir+".ready"))
+			git(w.t, w.child, "worktree", "lock", "--reason", "I look at it", p.dir)
+		}, false, true},
+	} {
+		t.Run(what, func(t *testing.T) {
+			w := newTrial(t)
+			w.apply()
+			p := w.story("sto_1", "child")
+			commit := w.commit(p, "done")
+			write(t, filepath.Join(p.dir, "open"), "x\n")
+			mine := filepath.Join(filepath.Dir(w.child), "mine", "sto_1")
+			git(t, w.child, "worktree", "add", "--quiet", "-b", "mine", mine)
+			own := filepath.Base(git(t, mine, "rev-parse", "--git-dir"))
+			write(t, entry(w, own, "locked"), "initializing")
+			var said []string
+			w.tell = func(s string) { said = append(said, s) }
+			l, err := w.lockMaking()
+			must(t, err)
+			must(t, l.write(making{Story: "sto_1", Repository: "child", Path: w.child, Since: time.Now()}))
+			l.release()
+			c.leaves(w, p)
+			must(t, w.clears(t.Context()))
+			if exists(p.dir) == c.removed || exists(entry(w, "sto_1", "HEAD")) == c.removed || p.ready() != c.ready {
+				t.Errorf("its folder is there: %t, git holds it: %t, it is ready: %t", exists(p.dir), exists(entry(w, "sto_1", "HEAD")), p.ready())
+			}
+			if !c.removed && (len(said) != 0 || !exists(filepath.Join(p.dir, "open"))) {
+				t.Errorf("what it held is gone, and serve says %q", said)
+			}
+			if c.removed && (len(said) != 1 || !strings.Contains(said[0], "the worktree of sto_1 in repository child at "+w.child+" was half made since ") || !strings.HasSuffix(said[0], ", and is removed")) {
+				t.Errorf("serve says %q", said)
+			}
+			if !exists(filepath.Join(mine, "check.sh")) || !exists(entry(w, own, "HEAD")) {
+				t.Error("a worktree of a person is gone")
+			}
+			_, err = w.made(t.Context(), "sto_1")
+			must(t, err)
+			if at := git(t, p.dir, "rev-parse", "HEAD"); at != commit {
+				t.Errorf("the story goes on at %s and not at its commit %s", at, commit)
+			}
+		})
+	}
+}
+
+func TestAWorktreeWhoseSecondMakingIsCutOffIsNotTakenAsReady(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	p := w.story("sto_1", "child")
+	must(t, os.RemoveAll(p.dir))
+	halted, goOn := w.halts()
+	ctx, cut := context.WithCancel(t.Context())
+	defer cut()
+	over := make(chan error, 1)
+	go func() {
+		_, err := w.made(ctx, "sto_1")
+		over <- err
+	}()
+	testutil.Until(t, 10*time.Millisecond, "git writes the files", halted, nil)
+	cut()
+	if err := <-over; err == nil {
+		t.Fatal("a making that was cut off is said to have ended well")
+	}
+	goOn()
+	_, err := w.made(t.Context(), "sto_1")
+	must(t, err)
+	if !exists(filepath.Join(p.dir, "check.sh")) {
+		t.Error("the story is worked on in half a checkout")
 	}
 }
 

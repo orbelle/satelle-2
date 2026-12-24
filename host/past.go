@@ -302,6 +302,7 @@ func (f *Factory) compareWith(ctx context.Context, name string, r Repository) er
 		return err
 	}
 	tip, err := r.stands(ctx)
+	f.notesNewest(ctx, "", name, r, err)
 	if err != nil {
 		return err
 	}

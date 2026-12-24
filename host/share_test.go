@@ -423,6 +423,36 @@ func TestWorkGivenToAHostWhoseSignInWasJustRevokedLapsesAndIsDoneElsewhere(t *te
 	}
 }
 
+func TestAStoryPutOnHoldWhileItsWorktreeIsMadeLeavesItsMachineFreeForAnother(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	a.until("the prime works on the first", func() bool { return a.runs("sto_1") == "host 1" })
+	halted, goOn := b.halts()
+	a.raise("sto_2")
+	a.until("the second machine makes the worktree of the second", halted)
+	entry := filepath.Join(b.child, ".git", "worktrees", "sto_2")
+	write(t, filepath.Join(entry, "commondir"), "")
+	must(t, a.Hold("sto_2", "", time.Time{}, "it has to wait", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}))
+	b.says("the worktree of sto_2 in repository child at " + b.child + " was half made since ")
+	if exists(entry) || exists(b.workDir("sto_2")) {
+		t.Error("a half-made worktree is left")
+	}
+	goOn()
+	write(t, filepath.Join(fl.stage, "open-sto_3"), "")
+	a.raise("sto_3")
+	a.until("the third ends", func() bool { return a.ended("sto_3") })
+	starts := slices.DeleteFunc(a.did("sto_3", engine.OpStarted), func(s engine.Action) bool { return s.Step != "first" })
+	if len(starts) != 1 || starts[0].Worker != "host 2" {
+		t.Errorf("the third was started as %+v", starts)
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+	a.until("the first ends", func() bool { return a.ended("sto_1") })
+}
+
 func TestTheNextPrimeGoesOnWithTheLeasesThatRunAndWithTheCommitsOfTheOthers(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -2095,6 +2125,7 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	if len(s.Waits) != 1 || !strings.Contains(s.Waits[0].What, "the newest commit of branch main of repository child is not known") || !strings.Contains(s.Waits[0].What, bare) {
 		t.Errorf("status says %+v", s.Waits)
 	}
+	m.lacking("the newest commits of branch main of repository child: git fetch in " + m.child + ": fatal: '" + bare + "'")
 	time.Sleep(3 * every)
 	it, err := m.item("sto_1")
 	must(t, err)
@@ -2107,6 +2138,7 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	if got := read(t, filepath.Dir(ran), "ran"); got != tip+" "+tip+"\n" {
 		t.Errorf("it worked from %q and not from %s", got, tip)
 	}
+	m.lacksNothing()
 }
 
 func TestAHostWhoseRemoteDoesNotAnswerGivesTheStepBack(t *testing.T) {

@@ -18,6 +18,7 @@ type tree struct {
 	ceiling string
 	index   string
 	env     []string
+	holds   *os.File
 }
 
 func (t tree) git(ctx context.Context, args ...string) (string, error) {
@@ -40,12 +41,15 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 	cmd.Env = append(cmd.Env, t.env...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setsid: true}
 	cmd.Cancel = func() error { return syscall.Kill(-cmd.Process.Pid, syscall.SIGKILL) }
+	if t.holds != nil {
+		cmd.ExtraFiles = []*os.File{t.holds}
+	}
 	cmd.Stdin = strings.NewReader(stdin)
 	var out, fault bytes.Buffer
 	cmd.Stdout = &out
 	cmd.Stderr = &fault
 	if err := cmd.Run(); err != nil {
-		return "", fmt.Errorf("git %s in %s: %s", args[0], t.dir, cmp.Or(strings.TrimSpace(fault.String()), err.Error()))
+		return "", gitFault(fmt.Sprintf("git %s in %s: %s", args[0], t.dir, cmp.Or(strings.TrimSpace(fault.String()), err.Error())))
 	}
 	return out.String(), nil
 }
