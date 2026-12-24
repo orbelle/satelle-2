@@ -321,7 +321,8 @@ satelle schedule unhold tidy
 ## The pages of a factory
 
 A factory opens on Now. On a wide screen the views of its work stand on the left,
-each with a count and an address of its own. Every open story and task, and each
+each with a count. Actions has a page of its own, and each other view is a filter
+of the page Stories. Every open story and task, and each
 queue that waits for a person or the orchestrator, is in exactly one view, by the
 first of these that holds:
 
@@ -342,6 +343,14 @@ run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
 it. The search looks through all views, and each
 category and tag under them opens it.
+
+Above the list of the page Stories is one filter for All and one for each view that
+holds something. A filter shows its view alone, together with the words, categories,
+tags and other filters that are chosen, and its number counts what those leave. The
+filter is in the address as `show`, so it can be kept and sent. Items that ended are in
+no view: they are listed under All, when they are switched on. The filter of a queue
+also shows the queue with the form that starts it. The addresses that the views had
+before, such as `/f/FACTORY/running`, lead to their filters.
 
 Epics is there when the table `epics` of the substrate names the tag of the
 epics. Each epic is one row with a bar of its stories: done, waits for a
@@ -790,8 +799,8 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 | `take_back` | takes back an act of the client that is not carried out yet |
 
 Lists come in pages, and each answer names the page of the server that shows the
-same. The entries of a list of `overview` can be in several views; it then names
-the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
+same. The entries of a list of `overview` can be in several views, and the stories
+that `releases` lists in several queues; it then names the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
 often it is told how long to wait.
 
 ## Install a release

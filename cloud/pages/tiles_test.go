@@ -150,13 +150,10 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 		got := countsOf(c.w.tiles()["Scriptorium"])
 		c.w.equal(what, got, c.want...)
 		var shown []string
-		for _, view := range []string{"needs", "stopped", "running"} {
-			shown = append(shown, words(between(c.w.page(home+view), "<h1>", "</h1>")))
-		}
+		shown = append(shown, words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), filterOf(c.w.page(filter("stopped"))), filterOf(c.w.page(filter("running"))))
 		c.w.equal(what+": the page of the factory", got[:3], shown...)
 		if len(got) == 4 && strings.HasPrefix(got[3], "idea ") {
-			head, _, _ := strings.Cut(words(between(c.w.page(home+"start/idea"), "<h1>", "</h1>")), " / ")
-			c.w.equal(what+": the view of its start", got[3:], head)
+			c.w.equal(what+": the view of its start", got[3:], filterOf(c.w.page(filter("start/idea"))))
 		}
 	}
 }

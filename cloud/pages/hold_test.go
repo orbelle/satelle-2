@@ -45,7 +45,7 @@ func TestAC2ThreeViewsAreToldApartAndOnlyTheFirstIsCounted(t *testing.T) {
 	const needs, stopped, hold = home + "needs", home + "stopped", home + "hold"
 	w := threefold(t)
 	w.shows(home, "Actions 0 Nothing needs a person.", "Stopped 0 Nothing waits for the orchestrator.")
-	w.shows(hold, "On hold 0 Nothing is here.")
+	w.shows(hold, "On hold 0", "Nothing fits.")
 	for id, title := range map[string]string{"sto_1": "Ode", "sto_2": "Elegy", "sto_3": "Haiku", "sto_4": "Ballad"} {
 		w.create(id, engine.Created{Title: title})
 	}
@@ -192,7 +192,7 @@ func TestAnOpenStoryOffersHoldOrTakeOffHoldAndATaskOrEndedStoryNeither(t *testin
 	for id, last := range map[string]string{"sto_1": "Reason Hold", "sto_2": "Reason Hold", "sto_3": "Reason Hold", "sto_held": "Reason Take off hold", "sto_gone": "", "tsk_1": ""} {
 		row := opens(listed+"?ended=1", id)
 		if id == "tsk_1" {
-			row = opens(listed+"?show=tasks", id)
+			row = opens(listed+"?kind=task", id)
 		}
 		if !strings.Contains(w.page(row), `<tr class="detail">`) {
 			t.Errorf("%s does not open %s", row, id)

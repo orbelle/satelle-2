@@ -19,9 +19,12 @@ const (
 	atAgents   = "agents"
 	atStories  = "stories"
 	atEpics    = "epics"
+	atActions  = engine.InActions
 
 	shown = 10
 )
+
+var byName = []string{engine.InBefore, engine.InStart, engine.InQueue}
 
 type placed struct {
 	it    *engine.Item
@@ -110,6 +113,7 @@ type folder struct {
 	Empty   string
 	kind    string
 	at      string
+	show    string
 	room    *engine.Intake
 	entries []placed
 }
@@ -143,12 +147,27 @@ func (l labels) First() []label { return l.all[:min(shown, len(l.all))] }
 
 func (l labels) Others() []label { return l.all[len(l.First()):] }
 
+func filterAt(show, open string) string {
+	q := url.Values{"show": {show}}
+	if open != "" {
+		q.Set("open", open)
+	}
+	return atStories + "?" + q.Encode()
+}
+
+func queueAt(name string) string {
+	return filterAt(cloud.ViewAt(engine.InQueue, name), queueKey(name))
+}
+
 func (k *kept) to(path string) string { return Address(k.id) + path }
 
 func (k *kept) leads(key string) string {
 	for _, f := range k.views {
 		if slices.ContainsFunc(f.entries, func(e placed) bool { return e.key() == key }) {
-			return f.at + "?" + url.Values{"open": {key}}.Encode()
+			if f.at == atActions {
+				return f.at + "?" + url.Values{"open": {key}}.Encode()
+			}
+			return filterAt(f.show, key)
 		}
 	}
 	return ""
@@ -168,7 +187,10 @@ func (k *kept) sort(due []engine.Action) {
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
 	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.gone) {
-		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, at: cloud.ViewAt(v.Kind, v.Name), room: v.Room}
+		f := folder{Label: v.Label, Empty: nothing[v.Kind], kind: v.Kind, show: cloud.ViewAt(v.Kind, v.Name), at: atActions, room: v.Room}
+		if v.Kind != engine.InActions {
+			f.at = filterAt(f.show, "")
+		}
 		for _, e := range v.Entries {
 			if e.ID == "" {
 				f.entries = append(f.entries, placed{queue: e.Queue, lines: offers[v.Kind][:1], kind: v.Kind, view: v.Label})
@@ -246,7 +268,6 @@ type viewed struct {
 	folder
 	Param   string
 	Href    string
-	Queue   *line
 	entries []placed
 	names   []string
 	part
@@ -268,12 +289,7 @@ func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 
 func (v viewed) here() string { return v.Href }
 
-func (v viewed) about() []string {
-	if v.Queue != nil {
-		return append(v.names, v.Queue.Queue)
-	}
-	return v.names
-}
+func (v viewed) about() []string { return v.names }
 
 type current struct {
 	base   string
@@ -302,23 +318,10 @@ func now(k *kept, r *http.Request) (string, any, bool) {
 	return "Now", c, true
 }
 
-func view(kind string) build {
-	return func(k *kept, r *http.Request) (string, any, bool) {
-		at := cloud.ViewAt(kind, r.PathValue("name"))
-		i := slices.IndexFunc(k.views, func(f folder) bool { return f.at == at })
-		if i < 0 {
-			return "", nil, false
-		}
-		v := k.viewed(k.views[i], r, "page")
-		v.Empty = cmp.Or(v.Empty, "Nothing is here.")
-		if kind == engine.InQueue {
-			queues := k.queues()
-			if i := slices.IndexFunc(queues, func(l line) bool { return l.Queue == v.Label }); i >= 0 {
-				v.Queue = &queues[i]
-			}
-		}
-		return v.Label, v, true
-	}
+func actions(k *kept, r *http.Request) (string, any, bool) {
+	i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == engine.InActions })
+	v := k.viewed(k.views[i], r, "page")
+	return v.Label, v, true
 }
 
 type plant struct {
@@ -434,7 +437,7 @@ func (p page) entry(key string) (placed, bool) { return p.kept.entry(key) }
 
 func (p page) leads(e placed) string {
 	if e.it == nil {
-		return p.Base + cloud.ViewAt(engine.InQueue, e.queue)
+		return p.Base + queueAt(e.queue)
 	}
 	return p.Story(e.it.ID)
 }

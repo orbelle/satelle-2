@@ -100,7 +100,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"show", "actions", "stopped", "running", "page", "above"} {
+	for _, name := range []string{"actions", "stopped", "running", "page", "above"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}
@@ -134,7 +134,7 @@ func (p page) Held(lines []line) table {
 		e, _ := p.entry(queueKey(l.Queue))
 		all = append(all, e)
 	}
-	return p.entries(p.table("queues", "No queue holds anything."), "", all)
+	return p.entries(table{Name: "queues", Form: finds, query: p.Content.(*list).query}, "", all)
 }
 
 type machine struct {

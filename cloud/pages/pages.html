@@ -73,9 +73,7 @@
 
 {{define "view"}}{{template "open" .}}{{template "find" .}}
 {{$page := .}}{{with .Content}}<h1>{{.Label}} <span class="count">{{.Size}}</span></h1>
-{{with .Queue}}<section class="panel"><p>{{.What}}</p>
-{{template "sent" ($page.Sent .Queue)}}{{template "forms" ($page.Starts .)}}</section>
-{{end}}{{template "list" ($page.Entries .)}}{{end}}
+{{template "list" ($page.Entries .)}}{{end}}
 {{template "close" .}}{{end}}
 
 {{define "machines"}}{{template "open" .}}{{template "find" .}}
@@ -193,21 +191,22 @@
 
 {{define "stories"}}{{template "open" .}}
 <h1>Stories</h1>
-{{$page := .}}{{with .Content}}<nav class="tabs" aria-label="What is listed">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>{{end}}</nav>
-{{if eq .Show "queues"}}<section class="panel">{{template "list" ($page.Held .Queues)}}</section>
-{{else}}<form class="list" id="finds" method="get" action="{{$page.Base}}stories">
+{{$page := .}}{{with .Content}}<form class="list" id="finds" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">{{.Count}} / {{.All}}</span></div>
 {{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-<div class="picked">{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}
+<div class="picked"><nav class="tabs" aria-label="Where it stands">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>
+{{end}}</nav>
+{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
 <div class="list">{{if .Short}}<p class="quiet">This list is too large to show in full, so it is shown in short.</p>
+{{end}}{{if .Queues}}<section class="panel">{{template "rows" ($page.Held .Queues)}}</section>
 {{end}}{{range .Groups}}<section class="group"><h2>{{if .Href}}<a href="{{.Href}}">{{.Label}} <span class="count">{{.Count}}</span></a>{{else}}{{.Label}} <span class="count">{{.Count}}</span>{{end}}</h2>
 {{template "rows" ($page.Found .)}}</section>
 {{else}}<p class="empty">Nothing fits.</p>{{end}}</div>
-{{template "cut" .}}{{end}}{{end}}
+{{template "cut" .}}{{end}}
 {{template "close" .}}{{end}}
 
 {{define "story"}}{{template "open" .}}{{template "find" .}}

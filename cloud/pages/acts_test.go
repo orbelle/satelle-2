@@ -38,7 +38,7 @@ func forms(body string) (found []offered) {
 
 func (w *world) offers(path string, person ...string) (texts []string) {
 	w.t.Helper()
-	for _, o := range forms(w.get(path, append([]string{"Person"}, person...)...).Body.String()) {
+	for _, o := range forms(w.lands(path, append([]string{"Person"}, person...)...).Body.String()) {
 		texts = append(texts, o.text)
 	}
 	return texts
@@ -93,8 +93,8 @@ func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned", "Reason Hold")
 	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold")
 	w.same("AC1: Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
-	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Reason Hold", "Reason Hold", "Reason Hold")
-	w.same("AC1: the list of queues", w.offersOpened(listed+"?show=queues", "ann"), "Start monday")
+	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday", "Reason Hold", "Reason Hold", "Reason Hold")
+	w.same("AC1: the filter of a queue", w.offersOpened(filter("queues/monday"), "ann"), "Start monday", "Reason Hold")
 	w.same("AC1: the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	set, err := engine.Load("testdata/factory")

@@ -310,9 +310,18 @@ func words(body string) string {
 	return strings.Join(strings.Fields(html.UnescapeString(markup.ReplaceAllString(body, " "))), " ")
 }
 
+func (w *world) lands(path string, header ...string) *httptest.ResponseRecorder {
+	w.t.Helper()
+	rec := w.get(path, header...)
+	if rec.Code == http.StatusFound {
+		return w.get(rec.Header().Get("Location"), header...)
+	}
+	return rec
+}
+
 func (w *world) page(path string) string {
 	w.t.Helper()
-	rec := w.get(path)
+	rec := w.lands(path)
 	if rec.Code != http.StatusOK {
 		w.t.Fatalf("%s answered %d: %s", path, rec.Code, rec.Body)
 	}
@@ -371,7 +380,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
-	w.shows("/f/fac_1/stories?show=tasks", "tsk_1", "rolling")
+	w.shows("/f/fac_1/stories?kind=task", "tsk_1", "rolling")
 	w.shows("/f/fac_1/stories/tsk_1", "Workflow press", "Carries Ballad")
 	w.shows("/f/fac_1/stories/sto_4", "Carried by tsk_1")
 }
