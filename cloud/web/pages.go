@@ -134,7 +134,13 @@ var templates = assets.Page("page", `{{template "top" .}}
 <thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Request</th></tr></thead>
 <tbody>{{range .Mailbox.Taken}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Request">{{if .Item}}<a href="{{$.StoryPage .Item}}">{{.Item}}</a>{{else}}waits for a machine to take it{{end}}</td></tr>
 {{end}}</tbody></table>{{else}}<p class="empty">No mail was taken.</p>{{end}}</section>
-{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
+{{with .Mailbox.Stopped}}<section class="panel"><h2>Stopped <span class="count">{{len .}}</span></h2>
+<p>A mail to these addresses came back, or was marked as spam. Nothing more is sent there until you say so.</p>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Address</th><th scope="col">When</th><th scope="col">Why</th><th scope="col">Decide</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{.Address}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why">{{.Why}}</td><td><form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="resume">Send again</button></form></td></tr>
+{{end}}</tbody></table></section>
+{{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>
 {{end}}{{template "bottom" .}}`)

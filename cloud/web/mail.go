@@ -54,6 +54,8 @@ func (w *web) changeMail(out http.ResponseWriter, r *http.Request, s session) er
 		err = w.store.SwitchMail(r.Context(), s.ID, factory, do == "on")
 	case "in":
 		err = w.store.LetIn(r.Context(), s.ID, factory, id)
+	case "resume":
+		err = w.Mail.Resume(r.Context(), s.ID, factory, id)
 	case "drop":
 		err = w.store.Drop(r.Context(), s.ID, factory, id)
 	default:

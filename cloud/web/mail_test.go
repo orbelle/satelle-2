@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -12,10 +13,13 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const mailPage = "/f/north/mail"
@@ -232,5 +236,116 @@ func TestMailThatCameWhileTheServerWasAwayIsTakenOverOnce(t *testing.T) {
 	}
 	if c.Mail.Fetched(taken.ID) != 1 || c.Mail.Fetched(others.ID) != 0 {
 		t.Errorf("the mail that was there is fetched %d times, and the one of others %d times", c.Mail.Fetched(taken.ID), c.Mail.Fetched(others.ID))
+	}
+}
+
+func TestNothingGoesToAnAddressThatBouncedUntilAManagerSaysSo(t *testing.T) {
+	t.Parallel()
+	c := newMailClub(t)
+	c.switchesOn()
+	n, err := c.at.Beat(t.Context(), "north", cloud.Beat{Acts: true, Mail: true, Letters: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	next := 0
+	turn := func() {
+		t.Helper()
+		if n, err = c.at.Beat(t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Mail: true, Letters: true}); err != nil {
+			t.Fatal(err)
+		}
+		for _, a := range n.Acts {
+			by := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: cloud.Web, Act: a.ID}
+			switch {
+			case a.What == cloud.ActLetter && a.To == cloud.LetterGiven:
+				err = c.north.book.GiveMessage(a.For, "Which one?", by)
+			case a.What == cloud.ActLetter:
+				err = c.north.book.MessageBecomes(a.For, a.To, time.Now(), a.Reason, "", by)
+			case a.Story != nil:
+				next++
+				person := patron
+				person.Place, person.Act = cloud.Web, a.ID
+				err = c.north.book.Create(fmt.Sprint("sto_mail_", next), engine.Created{Title: a.Story.Title, Origin: engine.Origin{Source: cloud.Mail, Name: "ann"}, Revision: engine.Revision{ID: "rev"}}, person)
+			default:
+				err = c.north.book.Note("noted", "", struct{}{}, by)
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+		}
+		if len(c.north.kept) != c.north.sent {
+			if _, err := c.at.Send(t.Context(), "north", n.Term, c.north.kept[c.north.sent:]); err != nil {
+				t.Fatal(err)
+			}
+			c.north.sent = len(c.north.kept)
+		}
+	}
+	turn()
+	asks := func() (item string) {
+		t.Helper()
+		if status := c.Mail.Delivers(t, c.server, c.toNorth(posttest.Mail{From: cloudtest.Ann.Email, Subject: "A lamp", DMARC: "pass"})); status != http.StatusNoContent {
+			t.Fatalf("the hook answers %d", status)
+		}
+		turn()
+		return fmt.Sprint("sto_mail_", next)
+	}
+	writes := func(item string) uint64 {
+		t.Helper()
+		writer := patron
+		writer.Roles = append(slices.Clone(writer.Roles), engine.Orchestrator)
+		message, err := c.north.book.WriteMessage(item, "Which one?", writer)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return message
+	}
+	until := func(what string, message uint64, state string) {
+		t.Helper()
+		testutil.Until(t, 50*time.Millisecond, what, func() bool {
+			turn()
+			is := false
+			c.north.book.View(func(_ engine.Applied, all engine.State) {
+				for _, it := range all.Items {
+					is = is || slices.ContainsFunc(it.Messages, func(m engine.Message) bool {
+						return m.ID == message && m.State == state && (state != engine.MessageWaits || m.Reason != "")
+					})
+				}
+			})
+			return is
+		}, c.Log.String)
+	}
+	changer := c.member("bo", "changer")
+	for i, report := range []string{"email.bounced", "email.complained"} {
+		first := writes(asks())
+		until("it went out", first, engine.MessageSent)
+		sent := c.Mail.Sent()
+		body := c.Mail.Report(report, sent[len(sent)-1], time.Now(), nil)
+		if status := c.Mail.Posts(t, c.server, body, c.Mail.Sign(body, time.Now())); status != http.StatusNoContent {
+			t.Fatalf("a report is answered %d", status)
+		}
+		c.Mail.Suppresses(cloudtest.Ann.Email)
+		held := writes(asks())
+		until("the next one waits after "+report, held, engine.MessageWaits)
+		page := c.ann.Open(c.server + mailPage)
+		row := regexp.MustCompile(`<tr><td>ann@example\.com</td><td data-label="When">\d{4}-[^<]+ UTC</td><td data-label="Why">[^<]+</td>.*?name="mail" value="(\d+)"><button type="submit" name="do" value="resume">Send again</button>`).FindStringSubmatch(page.Body)
+		if row == nil {
+			t.Fatalf("the page does not list the address:\n%s", page.Body)
+		}
+		resume := url.Values{"do": {"resume"}, "mail": {row[1]}}
+		stopped := func() int { return c.number("SELECT count(*) FROM cloud.stopped") }
+		if done := c.mails(changer, resume); done.Status != http.StatusNotFound || stopped() != 1 {
+			t.Errorf("somebody without the right manage is answered %d", done.Status)
+		}
+		c.Mail.Away(true)
+		if done := c.mails(c.ann, resume); done.Status != http.StatusServiceUnavailable || stopped() != 1 {
+			t.Errorf("while Resend is away it is answered %d", done.Status)
+		}
+		c.Mail.Away(false)
+		if len(c.Mail.Sent()) != 2*i+1 {
+			t.Errorf("%d mails went out before a person said so", len(c.Mail.Sent()))
+		}
+		if done := c.mails(c.ann, resume); done.Status != http.StatusSeeOther || len(c.Mail.Suppressed()) != 0 || stopped() != 0 {
+			t.Errorf("whoever manages is answered %d, and Resend leaves out %q", done.Status, c.Mail.Suppressed())
+		}
+		until("it goes out once a person said so", held, engine.MessageSent)
 	}
 }

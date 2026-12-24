@@ -180,7 +180,7 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	slices.Sort(got)
 	if want := []string{"accounts.id SELECT", "accounts.principal SELECT", "acts SELECT", "acts.event UPDATE", "acts.handed UPDATE", "cloud USAGE", "credentials.account SELECT", "credentials.expires SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
 		"credentials.id SELECT", "credentials.machine SELECT", "credentials.makes SELECT", "credentials.signed SELECT", "described INSERT", "described SELECT", "described UPDATE", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT",
-		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE", "letters INSERT", "mails SELECT", "mails UPDATE", "members SELECT", "orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
+		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE", "letters INSERT", "mails SELECT", "mails UPDATE", "members SELECT", "orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE", "outgoing INSERT", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
 		t.Errorf("AC2: the hub may %q", got)
 	}
 

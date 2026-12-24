@@ -3,12 +3,14 @@ package host
 import (
 	"context"
 	"fmt"
+	"slices"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-var mailNotes = map[string]string{cloud.MailOn: "mail.on", cloud.MailOff: "mail.off", cloud.MailDropped: "mail.discarded"}
+var mailNotes = map[string]string{cloud.MailOn: "mail.on", cloud.MailOff: "mail.off", cloud.MailDropped: "mail.discarded", cloud.MailResumed: "mail.resumed"}
 
 func (f *Factory) takeMail(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	if a.Story == nil {
@@ -38,4 +40,27 @@ func (f *Factory) takeMail(ctx context.Context, a cloud.Act, by engine.Actor) er
 		return err
 	}
 	return engine.Refusal("this version does not know the mail " + a.To)
+}
+
+func (f *Factory) takeLetter(a cloud.Act, by engine.Actor) error {
+	if a.To != cloud.LetterGiven {
+		at, err := time.Parse(time.RFC3339Nano, a.At)
+		if err != nil {
+			return engine.Refusal("this act names no time")
+		}
+		words := ""
+		if a.Story != nil {
+			words = veil(a.Story.Text)
+		}
+		return f.Book.MessageBecomes(a.For, a.To, at, veil(a.Reason), words, by)
+	}
+	it, err := f.item(a.About)
+	if err != nil {
+		return engine.Refusal(err.Error())
+	}
+	i := slices.IndexFunc(it.Messages, func(m engine.Message) bool { return m.ID == a.For })
+	if i < 0 {
+		return engine.Refusal(fmt.Sprintf("%s has no message %d", a.About, a.For))
+	}
+	return f.Book.GiveMessage(a.For, veil(it.Messages[i].Text), by)
 }

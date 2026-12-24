@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const silent = "the machine or its serve is off, or it does not reach the server"
@@ -59,6 +60,9 @@ func (p page) found() (found []issue) {
 		}
 	}
 	found = append(append(found, p.fullBacklog()...), p.stalls()...)
+	for _, id := range p.state.Order {
+		found = append(found, p.ofMessages(p.state.Items[id])...)
+	}
 	slices.SortStableFunc(found, func(a, b issue) int {
 		held := func(i issue) int {
 			if i.tone == toneBad {
@@ -112,6 +116,21 @@ func (p page) ofStep(it engine.Item, why string) issue {
 	return issue{key: "issue-step-" + it.ID, name: p.Title(it.ID), who: theOrchestrator, badge: "cannot be done", tone: toneBad,
 		follows: p.Title(it.ID) + " waits at " + it.Step, reason: why, when: cell{Text: none},
 		fields: []field{{Label: "Why", Text: why}}, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {it.ID}}.Encode(), Text: "Open " + it.ID}}
+}
+
+func (p page) ofMessages(it *engine.Item) (found []issue) {
+	for _, m := range it.Messages {
+		if m.State == engine.MessageWaits && m.Reason != "" {
+			who := nobody
+			if staff.NeedsPerson(m.Reason) {
+				who = theOperator
+			}
+			found = append(found, issue{key: fmt.Sprintf("issue-message-%d", m.ID), name: p.Title(it.ID), who: who, badge: "not sent", tone: toneSome,
+				follows: "A message to whoever asked for " + p.Title(it.ID) + " waits", reason: m.Reason, when: p.age(m.Stood),
+				fields: []field{{Label: "Why", Text: m.Reason}, {Label: "Since", At: m.Stood}}, leads: point{Href: p.Story(it.ID), Text: "Open " + it.ID}})
+		}
+	}
+	return found
 }
 
 func (p page) ofMachine(m machine, works []machine) (found []issue) {

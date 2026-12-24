@@ -1,6 +1,7 @@
 package post
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -102,47 +103,78 @@ type resend struct {
 	http   http.Client
 }
 
-func (r *resend) ask(ctx context.Context, path string, query url.Values, into any) error {
+type refused struct {
+	status        int
+	name, message string
+	after         time.Duration
+}
+
+func (r refused) Error() string { return fmt.Sprintf("Resend answers %d", r.status) }
+
+func (r *resend) ask(ctx context.Context, method, path, key string, body []byte, into any) error {
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, r.origin+path+"?"+query.Encode(), nil)
+	req, err := http.NewRequestWithContext(ctx, method, r.origin+path, bytes.NewReader(body))
 	if err != nil {
 		return errors.New("Resend cannot be asked for this mail")
 	}
 	req.Header.Set("Authorization", "Bearer "+r.key)
 	req.Header.Set("User-Agent", "satelle-server")
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
 	resp, err := r.http.Do(req)
 	if err != nil {
 		return errors.New("Resend cannot be reached")
 	}
 	defer resp.Body.Close()
-	body, err := io.ReadAll(io.LimitReader(resp.Body, largest+1))
+	answer, err := io.ReadAll(io.LimitReader(resp.Body, largest+1))
 	switch {
 	case err != nil:
 		return errors.New("the answer of Resend ended too early")
-	case len(body) > largest:
+	case len(answer) > largest:
 		return gone("it is too large to be fetched")
 	case resp.StatusCode == http.StatusOK:
-		if json.Unmarshal(body, into) != nil {
+		if into != nil && json.Unmarshal(answer, into) != nil {
 			return errors.New("the answer of Resend cannot be read")
 		}
 		return nil
 	}
 	var said struct {
-		Name string `json:"name"`
+		Name    string `json:"name"`
+		Message string `json:"message"`
 	}
-	json.Unmarshal(body, &said)
-	switch {
-	case resp.StatusCode == http.StatusNotFound:
-		return gone("Resend no longer has its text")
-	case resp.StatusCode == http.StatusForbidden && said.Name == aboveAll:
-		return gone("Resend does not give out its text, because the account is above its quota")
+	json.Unmarshal(answer, &said)
+	seconds, _ := strconv.Atoi(resp.Header.Get("Retry-After"))
+	return refused{resp.StatusCode, said.Name, said.Message, time.Duration(seconds) * time.Second}
+}
+
+func (r *resend) send(ctx context.Context, key string, mail []byte) error {
+	return r.ask(ctx, http.MethodPost, "/emails", key, mail, nil)
+}
+
+func (r *resend) unsuppress(ctx context.Context, address string) error {
+	err := r.ask(ctx, http.MethodDelete, "/suppressions/"+url.PathEscape(address), "", nil, nil)
+	var no refused
+	if errors.As(err, &no) && no.status == http.StatusNotFound {
+		return nil
 	}
-	return fmt.Errorf("Resend answers %d", resp.StatusCode)
+	return err
 }
 
 func (r *resend) get(ctx context.Context, id string) (m received, err error) {
-	err = r.ask(ctx, "/emails/receiving/"+url.PathEscape(id), url.Values{"html_format": {"cid"}}, &m)
+	err = r.ask(ctx, http.MethodGet, "/emails/receiving/"+url.PathEscape(id)+"?html_format=cid", "", nil, &m)
+	var no refused
+	switch {
+	case !errors.As(err, &no):
+	case no.status == http.StatusNotFound:
+		err = gone("Resend no longer has its text")
+	case no.status == http.StatusForbidden && no.name == aboveAll:
+		err = gone("Resend does not give out its text, because the account is above its quota")
+	}
 	return m, err
 }
 
@@ -153,7 +185,7 @@ func (r *resend) list(ctx context.Context, since time.Time) (all []received, err
 			HasMore bool       `json:"has_more"`
 			Data    []received `json:"data"`
 		}
-		if err := r.ask(ctx, "/emails/receiving", query, &one); err != nil {
+		if err := r.ask(ctx, http.MethodGet, "/emails/receiving?"+query.Encode(), "", nil, &one); err != nil {
 			return nil, err
 		}
 		all = append(all, one.Data...)

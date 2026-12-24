@@ -223,6 +223,47 @@ func TestEachChangeOfTheStateOfAMessageIsAnEvent(t *testing.T) {
 	if m := w.item("sto_1").Messages[0]; m.WayID != "m-1" {
 		t.Errorf("the ID that its way gave it is %q", m.WayID)
 	}
+
+	at := w.now()
+	becomes := func(n uint64, state, reason, sent string) error {
+		at = at.Add(time.Minute)
+		return w.book.MessageBecomes(n, state, at, reason, sent, satelle)
+	}
+	fourth := w.writes("sto_1", "four")
+	w.refused(becomes(fourth, MessageWaits, "too many", ""), "was not given out yet")
+	w.must(w.book.GiveMessage(fourth, "four", satelle))
+	w.refused(w.book.GiveMessage(fourth, "four", satelle), "was given out already")
+	w.refused(becomes(fourth, MessageDelayed, "", ""), "is waits, and cannot become delayed")
+	w.refused(becomes(fourth, MessageWaits, " ", ""), "needs a reason")
+	w.refused(becomes(fourth, "lost", "why", ""), "cannot become \"lost\"")
+	w.must(becomes(fourth, MessageWaits, "too many", ""))
+	is(fourth, MessageWaits, "too many")
+	w.must(becomes(fourth, MessageSent, "", "four, by a program"))
+	is(fourth, MessageSent, "")
+	w.refused(becomes(fourth, MessageSent, "", "again"), "is sent, and cannot become sent")
+	w.must(becomes(fourth, MessageWaits, "the quota is reached", ""))
+	w.must(becomes(fourth, MessageSent, "", "four, by a program"))
+	w.must(becomes(fourth, MessageDelayed, "the server is away", ""))
+	w.must(becomes(fourth, MessageDelayed, "the server is still away", ""))
+	is(fourth, MessageDelayed, "the server is still away")
+	w.must(becomes(fourth, MessageDelivered, "", ""))
+	is(fourth, MessageDelivered, "")
+	w.refused(becomes(fourth, MessageBounced, "the mailbox is full", ""), "is delivered, and cannot become bounced")
+	w.must(becomes(fourth, MessageSpam, "it was marked", ""))
+	is(fourth, MessageSpam, "it was marked")
+	it := w.item("sto_1")
+	if m := it.message(fourth); m.Sent != "four, by a program" || m.Text != "four" || !m.Stood.Equal(at) {
+		t.Errorf("what became of it is %+v", m)
+	}
+	fifth := w.writes("sto_1", "five")
+	w.must(w.book.GiveMessage(fifth, "five", satelle))
+	w.must(becomes(fifth, MessageSent, "", "five"))
+	w.must(becomes(fifth, MessageBounced, "the mailbox is full", ""))
+	is(fifth, MessageBounced, "the mailbox is full")
+	want = append(want, "written", "given", "waits", "sent", "waits", "sent", "delayed", "delayed", "delivered", "spam", "written", "given", "sent", "bounced")
+	if got := w.operations("sto_1"); !slices.Equal(got, want) {
+		t.Errorf("the ledger holds %q and not %q", got, want)
+	}
 }
 
 func TestAMessageThatComesAgainIsNotAddedAgain(t *testing.T) {

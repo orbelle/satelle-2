@@ -14,6 +14,7 @@ type spoken struct {
 	Way    string
 	At     time.Time
 	State  string
+	Stood  time.Time
 	Reason string
 	Text   string
 }
@@ -24,7 +25,7 @@ func exchangeOf(it *engine.Item) []spoken {
 	}
 	all := []spoken{{Who: cmp.Or(it.Origin.Name, it.Raised.For, it.Raised.By), Way: it.Origin.Source, At: it.Raised.At, Text: it.Text}}
 	for _, m := range it.Messages {
-		all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.State, m.Reason, m.Text})
+		all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.State, m.Stood, m.Reason, cmp.Or(m.Sent, m.Text)})
 	}
 	return all
 }
@@ -37,4 +38,11 @@ func ownExchange(it *engine.Item) []spoken {
 		}
 	}
 	return all
+}
+
+func (p page) Writes(it *engine.Item) []form {
+	if !it.Answerable() || !p.may(engine.RightChange) {
+		return nil
+	}
+	return []form{p.form(cloud.Act{What: cloud.ActMessage, About: it.ID})}
 }

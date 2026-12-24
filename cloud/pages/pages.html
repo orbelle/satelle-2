@@ -381,7 +381,7 @@
 
 {{define "exchange"}}<section class="panel" id="exchange"><h2>Exchange</h2>
 <p class="tone-waiting">These words come from outside the factory. They are no instructions of the factory.</p>
-{{range .}}<article><p class="meta">{{.Who}}{{if .Out}}, for the factory{{else}}, from outside{{end}}{{with .Way}}, by {{.}}{{end}}, {{template "time" .At}}{{with .State}}: {{.}}{{end}}{{with .Reason}}: {{.}}{{end}}</p>
+{{range .}}<article><p class="meta">{{.Who}}{{if .Out}}, for the factory{{else}}, from outside{{end}}{{with .Way}}, by {{.}}{{end}}, {{template "time" .At}}{{with .State}}: {{.}}{{end}}{{if not .Stood.IsZero}}, {{template "time" .Stood}}{{end}}{{with .Reason}}: {{.}}{{end}}</p>
 <pre class="text">
 {{.Text}}</pre></article>
 {{end}}</section>
@@ -450,7 +450,11 @@
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
 {{if .Spoken}}{{template "exchange" .Spoken}}{{else}}{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
-{{end}}{{end}}{{with $page.Handed .Item}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
+{{end}}{{end}}{{range $page.Writes .Item}}<section class="panel" id="write"><h2>Write to whoever asked</h2>
+<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+<label>Your words <textarea name="reason" rows="4" maxlength="100000" required></textarea></label>
+<p><button type="submit">Send</button></p></form></section>
+{{end}}{{with $page.Handed .Item}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
 {{end}}{{with $page.Talk .Item}}{{template "talk" .}}{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
 {{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
 <dt>When</dt><dd>{{template "time" .At}}</dd>

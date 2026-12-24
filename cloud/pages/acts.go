@@ -107,6 +107,8 @@ func (s sent) Says() string {
 		return "message to the orchestrator"
 	case cloud.ActTake:
 		return "take up " + strings.Join(s.Items, ", ")
+	case cloud.ActMessage:
+		return "message to whoever asked"
 	}
 	return s.What + " " + s.About
 }

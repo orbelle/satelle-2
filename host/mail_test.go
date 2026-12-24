@@ -1,8 +1,10 @@
 package host
 
 import (
+	"fmt"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -100,5 +102,55 @@ func TestAnAnswerByMailIsAddedToTheRequestAlsoBeforeItsFirstMailIsInTheLedger(t 
 	must(t, w.obey(t.Context(), []cloud.Act{refused, late}))
 	if e := w.last(); e.Session != "act_late" || e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "the first mail of this exchange was refused") {
 		t.Errorf("an answer to a mail that was refused is %+v", e)
+	}
+}
+
+func TestThePrimeGivesAMessageToTheServerOnceAndRecordsWhatBecameOfIt(t *testing.T) {
+	t.Parallel()
+	w := newLetterbox(t, "")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}}, ann))
+	writes := func(text string) uint64 {
+		t.Helper()
+		n, err := w.WriteMessage("sto_1", text, writer)
+		must(t, err)
+		return n
+	}
+	at := time.Now().UTC().Truncate(time.Second)
+	acts := 0
+	obeys := func(message uint64, to, reason, words, refused string) {
+		t.Helper()
+		acts++
+		a := cloud.Act{ID: fmt.Sprint("act_letter_", acts), What: cloud.ActLetter, About: "sto_1", To: to, For: message, At: at.Format(time.RFC3339Nano), Reason: reason}
+		if words != "" {
+			a.Story = &cloud.Story{Text: words}
+		}
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		e := w.last()
+		if e.Session != a.ID || e.ActorKind != ledger.KindSatelle || (e.Operation == cloud.OpRefused) != (refused != "") || !strings.Contains(e.Evidence, refused) {
+			t.Errorf("the act %q of message %d is settled by %+v", to, message, e)
+		}
+		before := e.Sequence
+		if must(t, w.obey(t.Context(), []cloud.Act{a})); w.last().Sequence != before {
+			t.Errorf("the act %q of message %d is recorded again", to, message)
+		}
+	}
+	script, server := writes("by a script"), writes("by the server")
+	if taken, err := w.TakeMessage(t.Context(), "mail", satelle); err != nil || taken.ID != script {
+		t.Fatalf("the script is given %+v %v", taken, err)
+	}
+	obeys(script, cloud.LetterGiven, "", "", "was given out already")
+	obeys(server, engine.MessageSent, "", "x", "was not given out yet")
+	obeys(server, cloud.LetterGiven, "", "", "")
+	if taken, err := w.TakeMessage(t.Context(), "mail", satelle); err != nil || taken.Item != "" {
+		t.Errorf("what the server has is given to a script: %+v %v", taken, err)
+	}
+	obeys(server, engine.MessageSent, "", "by the server\n\nand its end", "")
+	obeys(server, engine.MessageSent, "", "again", "cannot become sent")
+	obeys(server, engine.MessageBounced, "the mailbox is full", "", "")
+	if m := w.message("sto_1", server); m.State != engine.MessageBounced || m.Reason != "the mailbox is full" || !m.Stood.Equal(at) || m.Sent != "by the server\n\nand its end" {
+		t.Errorf("the message is %+v", m)
+	}
+	if must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_resumed", By: "ann", What: cloud.ActMail, To: cloud.MailResumed}})); w.last().Operation != "mail.resumed" || w.last().Actor != "ann" {
+		t.Errorf("that an address gets mail again is in the ledger as %+v", w.last())
 	}
 }

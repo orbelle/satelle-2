@@ -179,13 +179,23 @@ func TestNoSecretReachesAMessageInEitherDirection(t *testing.T) {
 		must(t, err)
 		must(t, answers(wish))
 	}
+	t.Setenv("TRIAL_SECRET", "of-another-vault")
+	server, err := w.WriteMessage("sto_1", "of-the-last-vault", writer)
+	must(t, err)
+	t.Setenv("TRIAL_SECRET", "of-the-last-vault")
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_given", What: cloud.ActLetter, About: "sto_1", To: cloud.LetterGiven, For: server}}))
+	if e := w.last(); e.Operation != engine.OpMessageGiven || strings.Contains(e.Evidence, "last-vault") || !strings.Contains(e.Evidence, "[hidden]") {
+		t.Errorf("the server is given %+v", e)
+	}
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_waits", What: cloud.ActLetter, About: "sto_1", To: engine.MessageWaits, For: server, At: time.Now().Format(time.RFC3339Nano), Reason: "held " + key},
+		{ID: "act_sent", What: cloud.ActLetter, About: "sto_1", To: engine.MessageSent, For: server, At: time.Now().Format(time.RFC3339Nano), Story: &cloud.Story{Text: "went " + key}}}))
 	events, err := w.Log("sto_1")
 	must(t, err)
 	kept := ""
 	for _, e := range events {
 		kept += e.Evidence
 	}
-	for _, want := range []string{"from [hidden]", "to [hidden]", "way [hidden]", "id [hidden]", "in [hidden]", "out [hidden]", "sent [hidden]", "why [hidden]", "tell [hidden]", "answer [hidden]", "affects [hidden]", "reason [hidden]"} {
+	for _, want := range []string{"from [hidden]", "to [hidden]", "way [hidden]", "id [hidden]", "in [hidden]", "out [hidden]", "sent [hidden]", "why [hidden]", "tell [hidden]", "answer [hidden]", "affects [hidden]", "reason [hidden]", "held [hidden]", "went [hidden]"} {
 		if !strings.Contains(kept, want) {
 			t.Errorf("the ledger does not hold %q: %s", want, kept)
 		}

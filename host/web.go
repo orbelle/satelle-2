@@ -59,7 +59,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 		by = engine.Client(a.By, person)
 		by.Maker = a.Maker
 	}
-	if a.What == cloud.ActMail && a.To == cloud.MailAnswers {
+	if a.What == cloud.ActMail && a.To == cloud.MailAnswers || a.What == cloud.ActLetter {
 		by, named = satelle, true
 	}
 	by.Place, by.Act = cloud.Web, a.ID
@@ -171,6 +171,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return err
 	case cloud.ActMail:
 		return f.takeMail(ctx, a, by)
+	case cloud.ActLetter:
+		return f.takeLetter(a, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }
