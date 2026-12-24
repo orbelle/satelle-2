@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -19,6 +20,7 @@ const (
 	OpRemoteEnding   = "remote.ending"
 	OpRemoteEnded    = "remote.ended"
 	OpRemoteFault    = "remote.fault"
+	OpRemoteLooked   = "remote.looked"
 	OpRemoteSwitched = "remote.switched"
 )
 
@@ -38,6 +40,7 @@ type Remote struct {
 	Tries   int
 	By      []string `json:",omitempty"`
 	Labels  []string `json:",omitempty"`
+	Items   *int     `json:",omitempty"`
 }
 
 type RemoteRun struct {
@@ -51,6 +54,9 @@ type RemoteRun struct {
 	Joined  time.Time
 	Worked  time.Time
 	Did     bool
+	Took    []uint64
+	Gave    bool
+	Lapsed  bool
 	Ending  time.Time
 	Ended   time.Time
 	Failed  bool
@@ -77,9 +83,25 @@ type remoteEvent struct {
 	Reason  string `json:",omitempty"`
 	Failed  bool   `json:",omitempty"`
 	Off     bool   `json:",omitempty"`
+	Gate    uint64 `json:",omitempty"`
 }
 
 func (r *RemoteRun) Comes() bool { return r.Ending.IsZero() && r.Joined.IsZero() }
+
+func (r Remote) Left(took int) int {
+	if r.Items == nil {
+		return math.MaxInt
+	}
+	return max(0, *r.Items-took)
+}
+
+func (a Applied) Sated(r *RemoteRun, event uint64) string {
+	def, _ := a.Of(r)
+	if def.Left(len(r.Took)) != 0 || slices.Contains(r.Took, event) {
+		return ""
+	}
+	return fmt.Sprintf("it was given its number of items, which is %d", *def.Items)
+}
 
 func (a Applied) Remotes() map[string]Remote { return a.set(a.Current).Remotes }
 
@@ -217,6 +239,22 @@ func (b *Book) EndRemote(id string, end Ending, by Actor) error {
 	})
 }
 
+func (b *Book) Looks(a Action, worker string, by Actor) error {
+	return b.recordAll(by, "", func() ([]entry, error) {
+		r := b.f.hands[worker]
+		if r == nil || slices.Contains(r.Took, a.seq) {
+			return nil, nil
+		}
+		if def, _ := b.f.applied.Of(r); def.Items == nil {
+			return nil, nil
+		}
+		if why := b.f.applied.Sated(r, a.seq); why != "" {
+			return nil, refuse("remote %s does not look at gate %s of %s: %s", r.ID, a.Gate, a.Item, why)
+		}
+		return []entry{{OpRemoteLooked, r.ID, r.Name, remoteEvent{Gate: a.seq}}}, nil
+	})
+}
+
 func (b *Book) RemoteEnded(id string, by Actor) error {
 	return b.onRemote(id, by, "", func(r *RemoteRun) (entry, error) {
 		if r.Ending.IsZero() {
@@ -287,6 +325,10 @@ func (f *folder) remote(e ledger.Event) error {
 		}
 	case OpRemoteFault:
 		r.Fault = v.Reason
+	case OpRemoteLooked:
+		if !slices.Contains(r.Took, v.Gate) {
+			r.Took = append(r.Took, v.Gate)
+		}
 	case OpRemoteEnded:
 		r.Ended = at
 		delete(f.hands, r.Host)
@@ -294,25 +336,31 @@ func (f *folder) remote(e ledger.Event) error {
 	return nil
 }
 
-func (f *folder) holders(id string) (hosts []string) {
+func (f *folder) holders(id string) map[string]int {
 	it := f.state.Items[id]
 	if it == nil || len(f.hands) == 0 {
 		return nil
 	}
+	pieces := map[string]int{}
 	for _, a := range it.Open {
 		if f.hands[a.Worker] != nil {
-			hosts = include(hosts, a.Worker)
+			pieces[a.Worker]++
 		}
 	}
-	return hosts
+	return pieces
 }
 
-func (f *folder) worked(e ledger.Event, before []string) {
+func (f *folder) worked(e ledger.Event, before map[string]int) {
 	after := f.holders(e.Subject)
-	for _, host := range slices.Concat(before, after) {
-		r := f.hands[host]
+	for host, r := range f.hands {
+		had, has := before[host], after[host]
+		if had == 0 && has == 0 {
+			continue
+		}
 		r.Worked, _ = time.Parse(time.RFC3339Nano, e.At)
-		r.Did = r.Did || EndsWork(e) && !slices.Contains(after, host)
+		r.Did = r.Did || EndsWork(e) && has == 0
+		r.Gave = r.Gave || EndsWork(e) && has < had
+		r.Lapsed = r.Lapsed || e.Operation == OpLapsed && has < had
 	}
 }
 

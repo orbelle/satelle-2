@@ -500,7 +500,7 @@ func (s *session) had(ctx context.Context, a Action) (took, waits bool, err erro
 	}
 	if a.Works() {
 		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code}
-		if err := s.Book.begin(a, s.By, start.Worker, author); err != nil {
+		if err := s.Book.begins(a, s.By, start.Worker, author, true); err != nil {
 			return false, true, s.told(err)
 		}
 	}

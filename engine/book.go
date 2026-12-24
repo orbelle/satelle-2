@@ -627,6 +627,10 @@ func (b *Book) Start(a Action, by Actor) error {
 }
 
 func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
+	return b.begins(a, by, worker, author, false)
+}
+
+func (b *Book) begins(a Action, by Actor, worker string, author Author, done bool) error {
 	return b.record(by, RightChange, func() (entry, error) {
 		if a.Kind != KindOffer && by.Kind != ledger.KindSatelle {
 			return entry{}, refuse("only Satelle carries out what is due, and %s is not Satelle", by.Name)
@@ -659,6 +663,11 @@ func (b *Book) begin(a Action, by Actor, worker string, author Author) error {
 			n.For = author.For
 			n.Reason = cmp.Or(author.Reason, a.Reason)
 			if a.Kind != KindPerson {
+				if r := b.f.hands[worker]; r != nil && !done {
+					if why := b.f.applied.Sated(r, 0); why != "" {
+						return entry{}, refuse("%s of %s does not go to remote %s: %s", WorkOf(a.Gate), a.Item, r.ID, why)
+					}
+				}
 				n.Worker = worker
 			} else if n.Question = v.question(a.Gate); n.Question != nil {
 				n.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()

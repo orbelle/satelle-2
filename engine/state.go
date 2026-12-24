@@ -780,6 +780,9 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, Call: it.opensQuestion(v, at), place: it.Place}
+			if r := f.hands[v.Worker]; r != nil {
+				r.Took = append(r.Took, v.seq)
+			}
 			if v.Worker != "" {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq}}
 			}

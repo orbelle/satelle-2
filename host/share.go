@@ -575,7 +575,11 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 		} else if at, ok := f.share.expects(a); ok {
 			who = cloud.Host{ID: at}.Worker()
 		} else {
-			who, why, _ = f.assign(ctx, a)
+			if who, why, _ = f.assign(ctx, a); who != "" {
+				if err := f.Book.Looks(a, who, satelle); err != nil {
+					who, why = "", err.Error()
+				}
+			}
 			if len(a.Labels) != 0 {
 				f.seeks(ctx, a, who, why)
 			}
@@ -825,6 +829,9 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool
 		if !engine.Fits(a.Labels, nil, late) {
 			return "", noLabel, nil
 		}
+		if why := f.sated(f.remoteID, a); why != "" {
+			return "", why, nil
+		}
 		tools, err := f.toolNeeds(ctx, a)
 		if err != nil {
 			return "", err.Error(), nil
@@ -890,13 +897,31 @@ func (f *Factory) isLate(a engine.Action) bool {
 	return w.of == nowOf(a) && time.Since(w.since) >= time.Duration(a.LabelWait)
 }
 
-func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
-	id := h.Remote()
+func (f *Factory) remoteAt(h cloud.Host) string {
 	if h.This {
-		id = f.remoteID
+		return f.remoteID
 	}
-	f.Book.View(func(applied engine.Applied, state engine.State) { labels = applied.Labels(state, id) })
+	return h.Remote()
+}
+
+func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
+	f.Book.View(func(applied engine.Applied, state engine.State) { labels = applied.Labels(state, f.remoteAt(h)) })
 	return labels
+}
+
+func (f *Factory) sated(id string, a engine.Action) (why string) {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		r := state.Remotes[id]
+		if r == nil {
+			return
+		}
+		if def, _ := applied.Of(r); def.Items != nil && r.Comes() {
+			why = "it is not recorded yet that it has joined"
+			return
+		}
+		why = applied.Sated(r, a.Event())
+	})
+	return why
 }
 
 func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
@@ -920,6 +945,10 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		}
 		if kept != "" && len(held[a.Item]) == 0 {
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+kept)
+			continue
+		}
+		if why := f.sated(f.remoteAt(h), a); why != "" {
+			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
 		labels := f.labelsOf(h)
