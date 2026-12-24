@@ -54,6 +54,8 @@ type row struct {
 	Sent   []sent
 	Do     []form
 	Member *member
+
+	Messages *messages
 }
 
 type cell struct {

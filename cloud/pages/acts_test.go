@@ -86,16 +86,16 @@ func (w *world) same(what string, got []string, want ...string) {
 	}
 }
 
-func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
+func TestTheViewsOfferTheAnswersAndTheQueues(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.same("AC1: a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"), "Reason Move to binned", "Reason Hold")
-	w.same("AC1: a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No", "Reason Move to binned", "Reason Hold")
-	w.same("AC1: a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold")
-	w.same("AC1: Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
-	w.same("AC1: the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday", "Reason Hold", "Reason Hold", "Reason Hold")
-	w.same("AC1: the filter of a queue", w.offersOpened(filter("queues/monday"), "ann"), "Start monday", "Reason Hold")
-	w.same("AC1: the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
+	w.same("a story at work", w.offers("/f/fac_1/stories/sto_2", "ann"))
+	w.same("a story that asks", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No")
+	w.same("a story set aside", w.offers("/f/fac_1/stories/sto_3", "ann"))
+	w.same("Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
+	w.same("the search", w.offersOpened(listed, "ann"), "Reason Yes No", "Start monday")
+	w.same("the filter of a queue", w.offersOpened(filter("queues/monday"), "ann"), "Start monday")
+	w.same("the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
 	set, err := engine.Load("testdata/factory")
 	w.must(err)
@@ -118,48 +118,66 @@ func TestAC1AStoryOffersItsRoutesAndTheViewsTheAnswersAndQueues(t *testing.T) {
 	w.shows(home, "Actions 2")
 	w.shows(home+"queues/monday", "queue monday holds 1 and starts with 2")
 	got := w.offersOpened("/f/fac_1/needs", "ann")
-	w.same("AC1: a step that is gone", got, "Reason Yes No", "Reason Hold", "Go on at idea penning shelf Reason Move to inking", "Reason Move to binned", "Reason Hold")
-	w.same("AC1: an early queue", w.offers(home+"queues/monday", "ann"), "Start monday")
+	w.same("a step that is gone", got, "Reason Yes No")
+	w.same("an early queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 }
 
 const again = `<noscript><meta http-equiv="refresh" content="2"></noscript>`
 
+func (w *world) judges(a cloud.Act) {
+	w.t.Helper()
+	var asks engine.Attempt
+	w.book.View(func(_ engine.Applied, state engine.State) {
+		for _, open := range state.Items[a.About].Open {
+			if open.Event() == a.For {
+				asks = open
+			}
+		}
+	})
+	v := engine.Failed
+	if a.Answer == cloud.Yes {
+		v = engine.Passed
+	}
+	w.must(w.book.Finish(asks.Answer(v, a.Reason), as(a)))
+	for i := range w.source.acts {
+		if w.source.acts[i].ID == a.ID {
+			w.source.acts[i].Event = uint64(len(w.source.events["fac_1"]))
+		}
+	}
+}
+
 func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	const story = "/f/fac_1/stories/sto_3"
-	f := w.form(story, "Move to inking")
-	sent := w.post(f, "reason", "try again")
+	const story = "/f/fac_1/stories/sto_1"
+	f := w.form(story, "Yes No")
+	sent := w.post(f, "answer", "yes", "reason", "it rains")
 	at := f.action
 	if to := sent.Header().Get("Location"); sent.Code != http.StatusSeeOther || to != home+"now" || len(w.source.acts) != 1 {
 		t.Fatalf("AC2: %d %s %+v", sent.Code, to, w.source.acts)
 	}
 	a := w.source.acts[0]
-	if a.What != cloud.ActMove || a.About != "sto_3" || a.To != "inking" || a.For == 0 || a.Reason != "try again" {
+	if a.What != cloud.ActAnswer || a.About != "sto_1" || a.Answer != cloud.Yes || a.For == 0 || a.Reason != "it rains" {
 		t.Errorf("AC2: the act is %+v", a)
 	}
-	w.shows(at, "move to inking", "ann asked this", "It waits , since", "Reason: try again", "Take back")
-	w.shows(story, "ann asked: move to inking waits")
+	w.shows(at, "answer yes", "ann asked this", "It waits , since", "Reason: it rains", "Take back")
+	w.shows(story, "ann asked: answer yes waits")
 	if !strings.Contains(w.page(at), again) || strings.Contains(w.page(story), "http-equiv") {
 		t.Error("AC2: only the page of an act that waits asks again by itself")
 	}
 
-	by := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web, Act: a.ID}
-	w.source.settles = func() {
-		w.must(w.book.MoveSince("sto_3", a.For, a.To, "", a.Reason, by))
-		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
-	}
-	w.shows(at, "It was carried out", "Lost limerick")
+	w.source.settles = func() { w.judges(a) }
+	w.shows(at, "It was carried out", "Ode to rain")
 	w.hides(at, "Take back")
 	if strings.Contains(w.page(at), "http-equiv") {
 		t.Error("AC2: the page of an act that is settled asks again")
 	}
-	w.shows(story, "ann asked: move to inking was carried out")
+	w.shows(story, "ann asked: answer yes was carried out")
 
-	w.must(w.book.Note(cloud.OpRefused, "sto_3", map[string]string{"Reason": "it cannot be"}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Act: "act_" + strings.Repeat("0", 32)}))
-	w.source.acts = append(w.source.acts, cloud.Act{ID: "act_" + strings.Repeat("0", 32), By: "ann", What: cloud.ActMove, About: "sto_3", To: "binned", Made: time.Now()})
+	w.must(w.book.Note(cloud.OpRefused, "sto_1", map[string]string{"Reason": "it cannot be"}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Act: "act_" + strings.Repeat("0", 32)}))
+	w.source.acts = append(w.source.acts, cloud.Act{ID: "act_" + strings.Repeat("0", 32), By: "ann", What: cloud.ActAnswer, About: "sto_1", Answer: cloud.No, For: a.For, Made: time.Now()})
 	w.shows("/f/fac_1/acts/act_"+strings.Repeat("0", 32), "It was refused : it cannot be")
-	w.shows(story, "ann asked: move to binned was refused : it cannot be")
+	w.shows(story, "ann asked: answer no was refused : it cannot be")
 	w.hides(story, "was carried out")
 	if w.get("/f/fac_1/acts/act_"+strings.Repeat("1", 32)).Code != http.StatusNotFound {
 		t.Error("AC2: an act that nobody asked has a page")
@@ -169,15 +187,12 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 func TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	const story = listed + "/sto_3"
-	w.post(w.form(story, "Move to inking"))
+	const story = listed + "/sto_1"
+	w.post(w.form(story, "Yes No"), "answer", "yes")
 	settled := w.source.acts[0]
-	w.source.settles = func() {
-		w.must(w.book.MoveSince("sto_3", settled.For, settled.To, "", "", engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: patron.Roles, Place: cloud.Web, Act: settled.ID}))
-		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
-	}
+	w.source.settles = func() { w.judges(settled) }
 	raced := w.page(story)
-	if !strings.Contains(words(raced), "ann asked: move to inking was carried out") {
+	if !strings.Contains(words(raced), "ann asked: answer yes was carried out") {
 		t.Errorf("AC4: the page that was read twice does not show what came in between:\n%s", words(raced))
 	}
 	if got, want := fmt.Sprint(forms(raced)), fmt.Sprint(forms(w.page(story))); got != want {
@@ -185,14 +200,55 @@ func TestAC4APageReadTwiceKnowsTheActsOfWhatCameInBetween(t *testing.T) {
 	}
 }
 
+func TestNoPageMovesCancelsOrHoldsAStory(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	var entered uint64
+	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_3"].EnteredBy })
+	proposed := cloud.Act{ID: idOf(9), What: cloud.ActMove, About: "sto_3", To: "binned", For: entered, Reason: "it is lost"}
+	w.ask(proposed)
+	if len(w.source.acts) != 1 || !w.source.acts[0].Waiting() {
+		t.Fatalf("what an AI client asks for is stored as %+v", w.source.acts)
+	}
+	at := home + "acts/" + idOf(9)
+	w.shows(at, "move to binned", "Only a person may do this", "satelle move sto_3 binned", "it is lost", "Decline")
+	w.hides(at, "Confirm")
+	moves := func(to string) url.Values {
+		return url.Values{"what": {cloud.ActMove}, "about": {"sto_3"}, "to": {to}, "for": {fmt.Sprint(entered)}, "reason": {"why"}}
+	}
+	for _, person := range []string{"ann", "bo", "eve"} {
+		w.source.person = person
+		for name, o := range map[string]offered{
+			"a move":                {home + "acts/" + idOf(1), moves("inking"), ""},
+			"a move to an end":      {home + "acts/" + idOf(2), moves("binned"), ""},
+			"a hold":                {home + "acts/" + idOf(3), url.Values{"what": {cloud.ActHold}, "about": {"sto_2"}, "reason": {"why"}}, ""},
+			"a hold with no reason": {home + "acts/" + idOf(4), url.Values{"what": {cloud.ActHold}, "about": {"sto_2"}}, ""},
+			"taking off a hold":     {home + "acts/" + idOf(5), url.Values{"what": {cloud.ActUnhold}, "about": {"sto_2"}}, ""},
+			"a confirmation":        {at, moves("binned"), ""},
+		} {
+			got := w.post(o)
+			if got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "No page moves, cancels or holds a story. Write to the orchestrator on the page of the story, or do it at a terminal.") {
+				t.Errorf("%s of %s answers %d: %s", name, person, got.Code, got.Body)
+			}
+			if len(w.source.acts) != 1 || !w.source.acts[0].Waiting() {
+				t.Fatalf("after %s of %s this is stored: %+v", name, person, w.source.acts)
+			}
+		}
+	}
+	w.source.person = "ann"
+	if got := w.post(offered{at + "/back", url.Values{}, ""}); got.Code != http.StatusSeeOther || !w.source.acts[0].Back {
+		t.Errorf("declining the move answers %d, and stored is %+v", got.Code, w.source.acts)
+	}
+}
+
 func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_3", "ann"), "Reason Move to inking", "Reason Move to binned", "Reason Hold")
-	w.same("AC3: ann", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
+	w.same("AC3: ann, who has the role", w.offers("/f/fac_1/stories/sto_1", "ann"), "Reason Yes No")
+	w.same("AC3: ann", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
 	w.same("AC3: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
-	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_3", "bo"), "Reason Move to inking", "Reason Hold")
-	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Reason Hold", "Reason Move to inking", "Reason Hold", "Start monday")
+	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_1", "bo"))
+	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Start monday")
 	w.same("AC3: bo", w.offers(home+"queues/monday", "bo"), "Start monday")
 	for _, path := range []string{home, home + "needs", home + "needs?open=sto_3", home + "needs?open=queue-monday", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
 		w.same("AC3: eve, whom the factory does not name", w.offers(path, "eve"))
@@ -204,18 +260,17 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	const story = "/f/fac_1/stories/sto_1"
-	for _, text := range []string{"Move to binned", "Yes No"} {
-		for _, wrong := range []string{"", "0", "-1", "soon", "9223372036854775808", "99999999999999999999"} {
-			if got := w.post(w.form(story, text), "for", wrong, "answer", "yes"); got.Code != http.StatusBadRequest {
-				t.Errorf("AC4: %s, made for %q, answers %d", text, wrong, got.Code)
-			}
+	for _, wrong := range []string{"", "0", "-1", "soon", "9223372036854775808", "99999999999999999999"} {
+		if got := w.post(w.form(story, "Yes No"), "for", wrong, "answer", "yes"); got.Code != http.StatusBadRequest {
+			t.Errorf("AC4: an answer, made for %q, answers %d", wrong, got.Code)
 		}
 	}
 	for name, o := range map[string]offered{
 		"another kind": {fields: url.Values{"what": {"burn"}}}, "no answer": {fields: url.Values{"what": {cloud.ActAnswer}, "answer": {"maybe"}}},
-		"nowhere to go": {fields: url.Values{"to": {""}}}, "about nothing": {fields: url.Values{"about": {""}}}, "a byte that is no text": {fields: url.Values{"reason": {"\x00"}}}, "another ID": {action: "/f/fac_1/acts/one"},
+		"about nothing": {fields: url.Values{"about": {""}}}, "a byte that is no text": {fields: url.Values{"reason": {"\x00"}}}, "another ID": {action: "/f/fac_1/acts/one"},
 	} {
-		f := w.form(story, "Move to binned")
+		f := w.form(story, "Yes No")
+		f.fields.Set("answer", "yes")
 		for field, v := range o.fields {
 			f.fields[field] = v
 		}
@@ -238,7 +293,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	if len(w.source.acts) != 1 || w.source.acts[0].Answer != "yes" || fmt.Sprint(w.source.acts[0].For) != yes.fields.Get("for") {
 		t.Errorf("AC4: one form that is sent three times is %+v", w.source.acts)
 	}
-	w.same("AC4: a question whose answer waits", w.offers(story, "ann"), "Reason Move to binned", "Reason Hold")
+	w.same("AC4: a question whose answer waits", w.offers(story, "ann"))
 	w.refuse(w.source.acts[0], "the shop is closed")
 	if again := w.form(story, "Yes No"); again.action == yes.action {
 		t.Error("AC4: a later page asks for the same act")
@@ -331,8 +386,8 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 	w.asks("sto_3", permit)
 	const story = "/f/fac_1/stories/sto_2"
 	for person, may := range map[string]struct{ change, answer bool }{"ann": {true, true}, "bo": {true, false}} {
-		if got := w.offers(story, person); (len(got) != 0) != may.change {
-			t.Errorf("%s is offered to move and hold: %q", person, got)
+		if got := w.fields(story, person); len(got) != 1 {
+			t.Errorf("%s is offered to write to the orchestrator: %+v", person, got)
 		}
 		if body := w.get(story, "Person", person).Body.String(); strings.Contains(body, "Change it") != may.change {
 			t.Errorf("%s is offered to change the story: %t", person, !may.change)

@@ -74,22 +74,6 @@ func Rewordable(applied Applied, state State, id string) error {
 	return v.rewordable()
 }
 
-func Pausable(applied Applied, state State, id string, by Actor) error {
-	v, err := deciding(applied, state, time.Time{}).open(id)
-	if err != nil {
-		return err
-	}
-	return v.pausable(by)
-}
-
-func Unpausable(applied Applied, state State, id string, by Actor) error {
-	v, err := deciding(applied, state, time.Time{}).open(id)
-	if err != nil {
-		return err
-	}
-	return v.unpausable(by)
-}
-
 func Asks(it *Item, by Actor) (open []Attempt) {
 	for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 		if a := it.Open[k]; a.asks(by) {

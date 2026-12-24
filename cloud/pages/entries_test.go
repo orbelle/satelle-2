@@ -406,14 +406,14 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	}
 }
 
-func TestAnEntryOpenedInTheSearchCanBeMoved(t *testing.T) {
+func TestAMessageIsSentFromAnEntryOpenedInTheSearch(t *testing.T) {
 	w := filled(t)
 	c, _ := w.chromium(listed + "?category=verse&open=sto_3")
-	c.Wait("document.querySelector('.opened input[name=reason]')")
-	c.Run("document.querySelector('.opened input[name=reason]').value = 'there is ink'", nil)
-	c.Click(".opened form button")
-	c.Wait("location.pathname === '/f/fac_1/now'")
-	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActMove || w.source.acts[0].About != "sto_3" || w.source.acts[0].To != "inking" || w.source.acts[0].Reason != "there is ink" {
+	c.Wait("document.querySelector('.opened .message textarea')")
+	c.Run("document.querySelector('.opened .message textarea').value = 'there is ink'", nil)
+	c.Click(".opened .message button")
+	c.Wait("location.pathname + location.hash === '" + listed + "/sto_3#messages' && document.querySelector('article.message')?.textContent.includes('there is ink')")
+	if len(w.source.acts) != 1 || w.last().What != cloud.ActTell || w.last().About != "sto_3" || w.last().Reason != "there is ink" {
 		t.Errorf("the search sent %+v", w.source.acts)
 	}
 }

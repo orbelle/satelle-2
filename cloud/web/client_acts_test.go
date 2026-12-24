@@ -276,24 +276,34 @@ func TestAC4WhatIsForAPersonWaitsOnItsPage(t *testing.T) {
 		t.Fatalf("AC4: %d acts are sent to a machine", n)
 	}
 	page := c.browser.Open(at)
-	for _, want := range []string{"Made-up client for ann proposes this", ">\nit is &lt;dry&gt;\nand old</textarea>", "Confirm", "Decline"} {
+	for _, want := range []string{"Made-up client for ann proposes this", "it is &lt;dry&gt;\nand old", "No page moves a story. Whoever may do it runs <code>satelle move sto_1 binned</code> at a terminal.", "Decline"} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC4: the page does not hold %q:\n%s", want, page.Body)
 		}
 	}
-	path := "/f/north/acts/" + id
-	c.browser.Submit(page, path, url.Values{"reason": {"it is old"}})
-	done := c.browser.Open(at)
-	if !strings.Contains(done.Body, "ann asked this at") || !strings.Contains(done.Body, "Made-up client for ann proposed it.") {
-		t.Errorf("AC3: after it was confirmed the page is\n%s", done.Body)
+	if strings.Contains(page.Body, "Confirm") {
+		t.Errorf("AC4: the page offers to confirm a move:\n%s", page.Body)
 	}
-	rows := c.rows("acts")
-	if len(rows) != 1 || rows[0].By != "ann" || rows[0].Person != "" || rows[0].Client != nil || rows[0].Act.To != "binned" || rows[0].Act.Reason != "it is old" {
-		t.Errorf("AC4: what the person confirmed is stored as %+v", rows)
+	confirms := url.Values{"form": {page.Field("form")}, "what": {"move"}, "about": {"sto_1"}, "to": {"binned"}, "for": {fmt.Sprint(move["for"])}}
+	if got := c.browser.Post(page, "/f/north/acts/"+id, confirms); got.Status != http.StatusForbidden || !strings.Contains(got.Body, "No page moves, cancels or holds a story.") {
+		t.Errorf("AC4: a confirmation of a move that is posted all the same answers %d:\n%s", got.Status, got.Body)
 	}
-	if _, data := c.does("act", map[string]any{"factory": "north", "act": id}); data["by"] != "ann" || data["proposed_by"] != "Made-up client for ann" {
-		t.Errorf("AC5: a proposal that was confirmed is told as %v", data)
+	if rows := c.rows("acts"); len(rows) != 0 {
+		t.Errorf("AC4: a move from a page is stored as %+v", rows)
 	}
+}
+
+func (c *caller) question() any {
+	c.t.Helper()
+	f := c.factory
+	f.answer(engine.Passed, "", machine)
+	f.next()
+	f.answer(engine.Passed, "", machine)
+	f.answer(engine.Passed, "it scans", machine)
+	f.next()
+	f.send()
+	_, story := c.does("story", map[string]any{"factory": "north", "story": "sto_1"})
+	return story["asks"].([]any)[0].(map[string]any)["for"]
 }
 
 func TestAC4AnAnswerIsFilledInForThePerson(t *testing.T) {
@@ -331,6 +341,7 @@ func TestAC6TheSameKeyIsOneAct(t *testing.T) {
 		t.Errorf("AC6: the same act again is %v, and not %v", again["act"], first["act"])
 	}
 	id := first["act"].(string)
+	question := c.question()
 	by := engine.Client("Made-up client for ann", "ann")
 	by.Place, by.Act = cloud.Web, id
 	c.factory.must(c.factory.book.Create("sto_2", engine.Created{Title: "Ode"}, by))
@@ -342,12 +353,12 @@ func TestAC6TheSameKeyIsOneAct(t *testing.T) {
 		t.Errorf("AC6: another act with the same key is answered with %s", said)
 	}
 
-	bin := map[string]any{"factory": "north", "key": "bin", "story": "sto_1", "for": c.moves()["for"], "to": "binned", "reason": "dry"}
-	at, proposed := c.does("move", bin)
-	c.browser.Submit(c.browser.Open(at), strings.TrimPrefix(at, c.server), url.Values{"reason": {"old"}})
+	no := map[string]any{"factory": "north", "key": "no", "story": "sto_1", "for": question, "answer": "no", "reason": "dry"}
+	at, proposed := c.does("answer", no)
+	c.browser.Submit(c.browser.Open(at), strings.TrimPrefix(at, c.server), url.Values{"answer": {"no"}, "reason": {"old"}})
 	same := func(when string) {
 		t.Helper()
-		if _, again := c.does("move", bin); again["act"] != proposed["act"] || again["by"] != "ann" {
+		if _, again := c.does("answer", no); again["act"] != proposed["act"] || again["by"] != "ann" {
 			t.Errorf("AC6: %s the same act is %v", when, again)
 		}
 	}

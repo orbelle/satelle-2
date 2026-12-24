@@ -70,9 +70,9 @@ func TestAContributorIsOfferedTheActsOfTheirOwnStoriesOnly(t *testing.T) {
 		}
 		return found
 	}
-	w.same("their own story", offers("bo", own), "Reason Yes No", "Reason Move to binned", "Reason Hold", "Change")
+	w.same("their own story", offers("bo", own), "Reason Yes No", "Change")
 	w.same("a story of somebody else", offers("bo", other))
-	w.same("whoever may change", offers("ann", other), "Reason Yes No", "Reason Move to binned", "Reason Hold", "Change")
+	w.same("whoever may change", offers("ann", other), "Reason Yes No", "Change")
 	w.same("whoever only sees", offers("gus", own))
 
 	client := func(id string) pages.StoryAnswer {
@@ -89,12 +89,10 @@ func TestAContributorIsOfferedTheActsOfTheirOwnStoriesOnly(t *testing.T) {
 	}
 
 	const denied = "This needs the right change, and bo has it by none of their roles (patron, writer); the right contribute holds only for the stories that they contribute to, and ann can add them to sto_2."
-	for _, text := range []string{"Yes No", "Move to binned", "Hold"} {
-		o := w.formFor("ann", other, text)
-		w.source.person = "bo"
-		if got := w.post(o, "answer", "yes", "reason", "why"); got.Code != http.StatusForbidden || strings.TrimSpace(got.Body.String()) != denied {
-			t.Errorf("bo sends %s for the story of ann, and is answered %d: %s", text, got.Code, got.Body)
-		}
+	o := w.formFor("ann", other, "Yes No")
+	w.source.person = "bo"
+	if got := w.post(o, "answer", "yes", "reason", "why"); got.Code != http.StatusForbidden || strings.TrimSpace(got.Body.String()) != denied {
+		t.Errorf("bo answers the gate of the story of ann, and is answered %d: %s", got.Code, got.Body)
 	}
 	words := offered{action: other, fields: url.Values{"do": {"send"}, "title": {"Mine"}, "for": {"9"}, "seed": {"one"}}}
 	if got := w.post(words); got.Code != http.StatusForbidden || strings.TrimSpace(got.Body.String()) != denied {
@@ -111,8 +109,8 @@ func TestAContributorIsOfferedTheActsOfTheirOwnStoriesOnly(t *testing.T) {
 		t.Fatalf("what was refused is stored: %+v", w.source.acts)
 	}
 
-	if got := w.post(w.formFor("bo", own, "Hold"), "reason", "why"); got.Code != http.StatusSeeOther || w.source.acts[0].What != cloud.ActHold {
-		t.Errorf("bo holds their own story, and is answered %d: %s", got.Code, got.Body)
+	if got := w.post(w.field(own, "bo"), "reason", "Hold it"); got.Code != http.StatusSeeOther || len(w.source.acts) != 1 || w.last().What != cloud.ActTell {
+		t.Errorf("bo writes about their own story, and is answered %d: %s", got.Code, got.Body)
 	}
 
 	w.source.acts = nil
@@ -122,9 +120,13 @@ func TestAContributorIsOfferedTheActsOfTheirOwnStoriesOnly(t *testing.T) {
 	w.must(w.book.Contributor("sto_1", "di", false, patron))
 	w.ask(cloud.Act{ID: idOf(3), What: cloud.ActMove, About: "sto_1", To: "binned", For: entered})
 	at := home + "acts/" + idOf(3)
-	if body := w.readBy("bo", at); !strings.Contains(body, ">Confirm</button>") {
-		t.Errorf("bo is not offered to confirm what a client of di proposes for their story")
+	if body := w.readBy("bo", at); !strings.Contains(body, ">Decline</button>") || strings.Contains(body, ">Confirm</button>") {
+		t.Errorf("bo is not offered to decline alone what a client of di proposes for their story:\n%s", body)
 	}
+	if body := w.readBy("gus", at); strings.Contains(body, ">Decline</button>") {
+		t.Errorf("whoever only sees is offered to decline:\n%s", body)
+	}
+	w.source.person = "bo"
 	if got := w.post(offered{at + "/back", url.Values{}, ""}); got.Code != http.StatusSeeOther || !w.source.acts[0].Back {
 		t.Errorf("bo declines what a client of di proposes for their story, and is answered %d", got.Code)
 	}

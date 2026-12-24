@@ -521,7 +521,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No", "Move to binned")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	w.shows("/f/fac_1/stories/sto_4", "Ballad step :shelf 3 of 4 next :printed")
 

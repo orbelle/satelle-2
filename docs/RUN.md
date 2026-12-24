@@ -117,8 +117,15 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
 ```
 
 - `tell` prints the number of the message, here 412. Whoever has the right `ask` can leave one for any story, task or
-  request, open or ended. The words are one argument or standard input. The prime also takes the act `tell` from the
-  web, but the pages have no form for it yet.
+  request, open or ended. The words are one argument or standard input.
+- On the web, the opened entry of a story and its page have the field **Message the orchestrator about this story** and
+  the button Send. Whoever has the right `ask` sees the field, and whoever may see the factory reads the messages. After
+  Send the message stands on the page of the story with its time and `waits for the orchestrator`, until the answer is
+  below it. The opened entry has those without an answer and the newest that was answered, the page has all.
+- A story with a message that nobody has answered is under Actions, with `orchestrator` under Who and
+  `a message waits for the orchestrator` in its line. After the answer it is back in its view.
+- No page moves, cancels or holds a story. The orchestrator does that, and so does a person at a terminal who has the
+  right.
 - A message changes nothing by itself: no step, no hold and no order, and no work that runs ends.
 - `answer`, `decline` and `--for` are for the orchestrator or a person of the factory with the right `change`. An AI
   client, the agent of a step and a script cannot use them.
@@ -412,11 +419,8 @@ satelle unhold sto_1
 - With `--after` it goes on by itself when that story has ended, at whatever end.
   With `--until` it goes on at that time, which is local unless it names a zone.
   Without either it waits until it is taken off. `unhold` ends any hold.
-- On the web, the opened entry of a story and its page have the button Hold, with
-  a reason, and Take off hold, where a reason may be left out. The people whom the
-  factory names see them. A hold made there lasts until it is taken off: `--after`
-  and `--until` are for the terminal. A prime of an earlier release refuses both,
-  and the page says so.
+- A hold is made and taken off at a terminal. On the web you
+  [write to the orchestrator](#tell-the-orchestrator-what-you-want-of-a-story).
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
@@ -451,7 +455,7 @@ satelle schedule unhold tidy
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with how many items run
+- Active, with how many entries Running has
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
@@ -470,13 +474,15 @@ The page Stories has a filter for each step, queue and state. Every open story a
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
 these views, by the first that holds:
 
-1. Running: a machine works on it.
-2. Actions: it waits for a person or for the orchestrator, which is then named under Who. A schedule whose last task failed waits for the orchestrator.
-3. On hold.
-4. A view for each step before the place where stories wait to start.
-5. A view for each step at that place.
-6. A view for each queue.
-7. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
+1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Who then names
+   `orchestrator`, before whoever works on it. A story that has ended is here too until then.
+2. Running: a machine works on it.
+3. Actions: it waits for a person or for the orchestrator, which is then named under Who. A schedule whose last task failed waits for the orchestrator.
+4. On hold.
+5. A view for each step before the place where stories wait to start.
+6. A view for each step at that place.
+7. A view for each queue.
+8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit, how many stories wait to start and how many
 may, and the load of the groups. It also lists each schedule with its last
@@ -489,8 +495,8 @@ Above the list of the page Stories is one filter for All and one for each view t
 holds something. A filter shows its view alone, together with the words, categories,
 tags and other filters that are chosen, and its number counts what those leave. The
 filter is in the address as `show`, so it can be kept and sent. Items that ended are in
-no view: they are listed under All, when they are switched on. The filter of a queue
-also shows the queue with the form that starts it. The addresses that the views had
+no view, unless a message about them waits: they are listed under All, when they are
+switched on. The filter of a queue also shows the queue with the form that starts it. The addresses that the views had
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
 
 Epics is there when the table `epics` of the substrate names the tag of the
@@ -518,13 +524,13 @@ The opened part holds:
 - what it waits for next, with each item that a tag of `depends` still names
 - the repository, the tags, and how many items it holds back
 - the stories that a task or a queue carries
-- a link to the story, and the forms for a move, a hold, an answer or the
-  start of a queue
+- a link to the story, and the forms for an answer or the start of a queue
+- the messages to the orchestrator about it, and the field for a new one
 
-Active also has the address `/f/FACTORY/now`. After an answer, a move, a hold, taking
-off a hold or the start of a queue the person is there. A line at its top says what was
-sent and for which item, links to the page of what was sent, and says that it waits for a
-machine to take it, that it was refused and why, or that the person has to confirm it.
+Active also has the address `/f/FACTORY/now`. After an answer or the start of a queue the
+person is there. A line at its top says what was sent and for which item, links to the page
+of what was sent, and says that it waits for a machine to take it, or that it was refused
+and why.
 Until a machine took it, its entry on Active has no form. Only the browser that sent it shows
 the line, and only to the person who did. The line goes when Active is opened or loaded
 again after a machine took it. The line of a refusal goes once its page was opened. When an
@@ -1323,7 +1329,8 @@ The access is for one factory. End beside its name takes it away at once.
 What the client does is recorded as made by the client for you, such as
 `Claude for ann`. An answer or a move that the workflow leaves to a person alone
 is not done by the client. It gets the address of a page where you find what it
-proposed, and there you change it, confirm it or decline it.
+proposed. There you change an answer, confirm it or decline it. A move you can only decline
+there: the page names the command `satelle move` that does it at a terminal.
 
 Where a factory describes roles, a client may do at most what your roles there allow,
 and never answers an action that only the operator can answer, or applies settings. See "What a role may do"
@@ -1724,7 +1731,7 @@ acts and looks only where a user does. `./integration` holds one test for each o
 these paths and no other:
 
 1. A person installs satelle, or replaces an older one, and updates it later.
-2. A person signs a machine in, joins a factory, raises a story, and sees it done and released on the web.
+2. A person signs a machine in, joins a factory, raises a story, tells the orchestrator on the web what they want of it, reads the answer, and sees it done and released.
 3. An AI client raises a story and reads how it goes.
 4. Several machines share the stories of a factory, one is killed in the middle, and each story ends once.
 5. The server is away for a while and comes back, and no work is lost or done twice.

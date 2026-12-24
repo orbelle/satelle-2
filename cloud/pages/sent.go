@@ -7,7 +7,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -67,9 +66,6 @@ func (p page) lines(ids []string, refresh bool) (lines []notice, left []string) 
 		if !p.mine(s.Act) && (p.Account == nil || s.BackBy != p.Account.Name) {
 			continue
 		}
-		if what, asks := p.unconfirmed(act); asks {
-			s.State, s.Why = statePerson, what
-		}
 		if !fresh && !refresh && (s.State == stateMade || s.State == stateBack) {
 			continue
 		}
@@ -89,23 +85,6 @@ func (p page) subject(a cloud.Act) string {
 		return title + " (" + a.About + ")"
 	}
 	return a.About
-}
-
-func (p page) unconfirmed(act string) (what string, asks bool) {
-	e := p.settled[act]
-	it := p.state.Items[e.Subject]
-	if e.Operation != engine.OpRequested || it == nil || it.Request == nil {
-		return "", false
-	}
-	if slices.ContainsFunc(p.kept.log[it.ID], func(o ledger.Event) bool { return o.Operation == engine.OpRequested && o.Sequence > e.Sequence }) {
-		return "", false
-	}
-	for _, l := range p.kept.now[it.ID] {
-		if l.Ask > e.Sequence && len(p.Answers(l)) != 0 {
-			return l.What, true
-		}
-	}
-	return "", false
 }
 
 func (p page) answered(l line) bool {
