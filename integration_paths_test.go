@@ -19,6 +19,7 @@ var paths = []string{
 	"TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves",
 	"TestAPersonInstallsSatelleReplacesAnOlderOneAndUpdatesIt",
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
+	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
@@ -80,7 +81,7 @@ func TestIntegrationHasOneTestForEachPath(t *testing.T) {
 
 func TestAPathLooksOnlyWhereAUserDoes(t *testing.T) {
 	t.Parallel()
-	own := []string{"internal/testutil", "internal/pgtest", "internal/browsertest", "cloud/cloudtest", "cloud/oidctest"}
+	own := []string{"internal/testutil", "internal/pgtest", "internal/browsertest", "cloud/cloudtest", "cloud/oidctest", "cloud/posttest"}
 	eachOf(t, func(file string, imp *ast.ImportSpec) {
 		path, _ := strconv.Unquote(imp.Path.Value)
 		if at, ok := strings.CutPrefix(path, modulePath); ok && !slices.Contains(own, at) {

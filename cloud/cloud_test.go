@@ -40,8 +40,8 @@ func TestAC10CloudHoldsNoNameOfAStepGateWorkflowOrQueue(t *testing.T) {
 	if len(names) < 30 {
 		t.Fatalf("only %d names were found: %v", len(names), slices.Sorted(maps.Keys(names)))
 	}
-	for _, oauth := range []string{"code", "scope"} {
-		delete(names, oauth)
+	for _, standard := range []string{"code", "scope", "security"} {
+		delete(names, standard)
 	}
 	err = filepath.WalkDir(".", func(path string, d fs.DirEntry, err error) error {
 		if err != nil || d.IsDir() || !strings.HasSuffix(path, ".go") || strings.HasSuffix(path, "_test.go") {

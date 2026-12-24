@@ -44,7 +44,13 @@ func (w *web) showMembers(out http.ResponseWriter, r *http.Request, s session, l
 	if err != nil {
 		return noFactory(err)
 	}
-	return w.show(out, http.StatusOK, view{Page: "members", Session: &s, Factory: factory, Crew: crew, Link: link})
+	v := view{Page: "members", Session: &s, Factory: factory, Crew: crew, Link: link, HasMail: w.Mail != nil}
+	if id, err := strconv.ParseInt(r.URL.Query().Get("mail"), 10, 64); err == nil && v.Manages() {
+		if v.Address, err = w.store.HeldSender(r.Context(), s.ID, factory, id); err != nil && !errors.Is(err, cloud.ErrNotFound) {
+			return err
+		}
+	}
+	return w.show(out, http.StatusOK, v)
 }
 
 func (w *web) changeMembers(out http.ResponseWriter, r *http.Request, s session) error {
@@ -60,6 +66,8 @@ func (w *web) changeMembers(out http.ResponseWriter, r *http.Request, s session)
 			return noFactory(err)
 		}
 		return w.showMembers(out, r, s, w.Base+invitationPath+secret)
+	case "register":
+		err = w.store.Register(r.Context(), s.ID, factory, r.PostFormValue("address"), name, role)
 	case "withdraw":
 		id, _ := strconv.ParseInt(r.PostFormValue("invitation"), 10, 64)
 		err = w.store.Withdraw(r.Context(), s.ID, factory, id)

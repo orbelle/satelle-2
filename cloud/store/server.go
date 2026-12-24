@@ -78,6 +78,9 @@ func (s *Server) SignIn(ctx context.Context, subject, email string) (string, err
 		if _, err := tx.Exec(ctx, "UPDATE cloud.invitations SET address = '' WHERE expires < now() AND address <> ''"); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, dropOld); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.sessions (hash, account, expires) VALUES ($1, $2, now() + $3::interval)", hash(session), account, SessionLife)
 		return err
 	})

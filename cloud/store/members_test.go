@@ -300,6 +300,19 @@ func TestAChangeOfAMemberWaitsForAPrimeThatKnowsItAndCannotBeTakenBack(t *testin
 	if given := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Members: true}).Acts; len(given) != 0 {
 		t.Errorf("what is recorded is given again: %+v", given)
 	}
+	must(t, d.server.SwitchMail(t.Context(), d.ann.ID, "trial", true))
+	waits = column(t, connect(t, d.Owner), "SELECT id FROM cloud.acts WHERE event IS NULL")
+	if len(waits) != 1 {
+		t.Fatalf("%d changes of the mail wait", len(waits))
+	}
+	must(t, d.server.TakeBack(t.Context(), d.ann, "trial", waits[0]))
+	if given := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Members: true}).Acts; len(given) != 0 {
+		t.Errorf("a prime that knows no mail is given %+v", given)
+	}
+	given = d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Mail: true}).Acts
+	if len(given) != 1 || given[0].Back || given[0].What != cloud.ActMail || given[0].To != cloud.MailOn || given[0].By != "ann" {
+		t.Errorf("the prime that knows mail is given %+v", given)
+	}
 }
 
 func TestAnotherOwnerSparesTheMembersOfAFactory(t *testing.T) {

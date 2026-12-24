@@ -17,6 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/post"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
@@ -50,6 +51,7 @@ type Config struct {
 	Principal string
 	Version   string
 	Kept      int64
+	Mail      *post.Office
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
@@ -112,6 +114,11 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	shows(service.KindMCP, "POST "+authorizePath, w.signedIn(w.allow))
 	page("GET "+membersPath, w.signedIn(w.members))
 	page("POST "+membersPath, w.signedIn(w.changeMembers))
+	if w.Mail != nil {
+		page("GET "+mailPath, w.signedIn(w.mail))
+		page("POST "+mailPath, w.signedIn(w.changeMail))
+		at(service.KindService, "POST "+cloud.HookPath, w.Machine(w.hook))
+	}
 	page("GET "+invitationPath+"{secret}", w.signedIn(w.invitation))
 	page("POST "+invitationPath+"{secret}", w.signedIn(w.accept))
 	factory := w.signedIn(w.factory)

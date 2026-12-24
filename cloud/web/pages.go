@@ -30,6 +30,10 @@ type view struct {
 	Crew      store.Crew
 	Link      string
 	Invited   store.Invitation
+	HasMail   bool
+	Address   string
+	Post      store.Post
+	Writes    string
 
 	Layout assets.Layout
 }
@@ -117,7 +121,8 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
 {{else if eq .Page "members"}}<h1>Members of {{.Factory}}</h1>
-{{if .Link}}<section class="panel"><h2>The invitation is made</h2>
+{{if and .Manages .HasMail}}<p><a href="{{.MailPage}}">Mail to {{.Factory}}</a></p>
+{{end}}{{if .Link}}<section class="panel"><h2>The invitation is made</h2>
 <p>Give this link to whoever you invited. It is shown only now, works once and for 7 days, and only for a sign-in with that address.</p>
 <p><code class="invitation">{{.Link}}</code></p></section>
 {{end}}<section class="panel"><table class="grid-table stack">
@@ -132,12 +137,37 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}</tbody></table></section>
 {{end}}{{if .Crew.Roles}}<section class="panel"><h2>Invite a person</h2>
 <form class="filters" method="post" action="{{.MembersPage}}"><input type="hidden" name="form" value="{{.Form}}">
-<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Address <input name="address" type="email" value="{{.Address}}" autocomplete="off" required></label>
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 <label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="invite">Invite</button></form></section>
+<section class="panel"><h2>Register a service</h2>
+<p>A service that writes by mail needs no key and no sign-in. It asks from the address that you give here.</p>
+<form class="filters" method="post" action="{{.MembersPage}}"><input type="hidden" name="form" value="{{.Form}}">
+<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
+<button type="submit" name="do" value="register">Register</button></form></section>
 {{else}}<p>The settings of this factory describe no role, so nobody can be invited. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and apply it.</p>
-{{end}}{{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
+{{end}}{{end}}{{else if eq .Page "mail"}}<h1>Mail to {{.Factory}}</h1>
+<p><a href="{{.MembersPage}}">Members of {{.Factory}}</a></p>
+<section class="panel"><h2>Address</h2>
+{{if .Post.On}}<p>Whoever is a member with the right <code>ask</code> writes to <code>{{.Writes}}</code>, and the mail becomes a request.</p>
+{{else if .Post.Name}}<p>The address <code>{{.Writes}}</code> is switched off, and mail to it is declined.</p>
+{{else}}<p>{{.Factory}} has no address, and takes no mail.</p>
+{{end}}<form method="post" action="{{.MailPage}}"><input type="hidden" name="form" value="{{.Form}}">{{if .Post.On}}<button type="submit" name="do" value="off">Switch off</button>{{else}}<button type="submit" name="do" value="on">Switch on</button>{{end}}</form></section>
+<section class="panel"><h2>Held <span class="count">{{.Post.Waits}}</span></h2>
+{{if .Post.Held}}<p>No agent sees these mails. What nobody deals with is dropped after 14 days.{{if gt .Post.Waits (len .Post.Held)}} The newest {{len .Post.Held}} are shown.{{end}}</p>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Why it is held</th><th scope="col">Decide</th></tr></thead>
+<tbody>{{range .Post.Held}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why it is held">{{.Why}}</td><td><form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="in">Let in</button> <button type="submit" name="do" value="drop">Drop</button></form> <a href="{{$.InviteFrom .ID}}">Invite</a></td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No mail is held.</p>{{end}}</section>
+<section class="panel"><h2>Taken</h2>
+{{if .Post.Taken}}<table class="grid-table stack">
+<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Request</th></tr></thead>
+<tbody>{{range .Post.Taken}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Request">{{if .Item}}<a href="{{$.StoryPage .Item}}">{{.Item}}</a>{{else}}waits for a machine to take it{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No mail was taken.</p>{{end}}</section>
+{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>
 {{end}}{{template "bottom" .}}`)

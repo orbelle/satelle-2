@@ -1,17 +1,24 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"io"
 	"log"
+	"maps"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 )
@@ -47,6 +54,9 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		t.Errorf("AC1: the usage begins with %.40q", usage)
 	}
 	settings := configured(t, d)
+	if !strings.Contains(usage, "SATELLE_SERVER_RESEND_URL ") {
+		t.Error("the usage does not name SATELLE_SERVER_RESEND_URL")
+	}
 	for _, name := range []string{"SATELLE_SERVER_HUB_URL", "SATELLE_SERVER_HUB_LOGIN", "SATELLE_SERVER_HUB_PASSWORD"} {
 		t.Setenv(name, "")
 		if !strings.Contains(usage, name+" ") {
@@ -100,6 +110,71 @@ func TestAC1TheServerTakesTheseSettingsAndNamesTheOneThatIsMissing(t *testing.T)
 		if err := opened(t); err == nil || strings.Contains(err.Error(), "a-password-1") || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_DATABASE_URL: the check that the database can be reached failed") {
 			t.Errorf("AC8: a database that is not there: %v", err)
 		}
+	}
+}
+
+func TestTheServerStartsWithoutMailUntilItsSettingsAreThere(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	resend := posttest.New(t)
+	settings := map[string]string{"SATELLE_SERVER_RESEND_KEY": resend.Key, "SATELLE_SERVER_RESEND_WEBHOOK_SECRET": resend.Secret, "SATELLE_SERVER_MAIL_DOMAIN": resend.Domain}
+	t.Setenv("SATELLE_SERVER_RESEND_URL", resend.URL)
+	for name := range settings {
+		t.Setenv(name, "")
+	}
+	answers := func() (hook, none *httptest.ResponseRecorder, said string) {
+		t.Helper()
+		var logged cloudtest.Log
+		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(&logged, "", 0)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer work.Close()
+		ask := func(path string) *httptest.ResponseRecorder {
+			body := resend.Webhook(posttest.Mail{ID: "x", To: []string{"a@other.example"}})
+			r := httptest.NewRequest(http.MethodPost, path, bytes.NewReader(body))
+			r.Header = resend.Sign(body, time.Now())
+			w := httptest.NewRecorder()
+			work.Handler.ServeHTTP(w, r)
+			return w
+		}
+		return ask("/hooks/resend"), ask("/hooks/nothing"), logged.String()
+	}
+	without := func(missing ...string) {
+		t.Helper()
+		hook, none, said := answers()
+		if hook.Code != http.StatusNotFound || hook.Code != none.Code || hook.Body.String() != none.Body.String() {
+			t.Errorf("without %v the hook answers %d, and what does not exist %d", missing, hook.Code, none.Code)
+		}
+		if want := "the server has no mail: not set is " + strings.Join(missing, ", "); strings.Contains(said, "no mail") != (len(missing) < 3) || len(missing) < 3 && !strings.Contains(said, want) {
+			t.Errorf("without %v the log says %q", missing, said)
+		}
+		if strings.Contains(said, resend.Key) || strings.Contains(said, resend.Secret) {
+			t.Errorf("the log holds a secret: %s", said)
+		}
+	}
+	names := slices.Sorted(maps.Keys(settings))
+	without(names...)
+	for name, value := range settings {
+		os.Setenv(name, value)
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
+	for _, name := range names {
+		os.Setenv(name, "")
+		without(name)
+		os.Setenv(name, settings[name])
+	}
+	if hook, _, said := answers(); hook.Code != http.StatusNoContent {
+		t.Errorf("with every setting the hook answers %d: %s", hook.Code, said)
+	}
+	for name, want := range map[string]string{"SATELLE_SERVER_RESEND_WEBHOOK_SECRET": "whsec_", "SATELLE_SERVER_MAIL_DOMAIN": "mail domain", "SATELLE_SERVER_RESEND_URL": "SATELLE_SERVER_RESEND_URL"} {
+		was := os.Getenv(name)
+		os.Setenv(name, "not @ good")
+		if err := opened(t); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("with a %s that cannot be right: %v", name, err)
+		}
+		os.Setenv(name, was)
 	}
 }
 

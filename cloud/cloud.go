@@ -46,6 +46,7 @@ const (
 	PassEndPath   = "/v1/passes/end"
 	PassTokenPath = "/v1/passes/token"
 	AddressPath   = "/v1/address"
+	HookPath      = "/hooks/resend"
 
 	signedFor = "satelle login --key\n"
 
@@ -77,6 +78,7 @@ const (
 	ActHold     = "hold"
 	ActUnhold   = "unhold"
 	ActMessage  = "message"
+	ActMail     = "mail"
 	Yes         = "yes"
 	No          = "no"
 
@@ -89,6 +91,16 @@ const (
 	ScheduleStart  = "start"
 	ScheduleHold   = "hold"
 	ScheduleUnhold = "unhold"
+
+	Mail    = "mail"
+	Outside = "somebody outside"
+
+	MailAsks    = "asks"
+	MailLetIn   = "let-in"
+	MailAnswers = "answers"
+	MailOn      = "on"
+	MailOff     = "off"
+	MailDropped = "discarded"
 )
 
 func Means(kind, host string) string {
@@ -659,6 +671,7 @@ type Beat struct {
 
 	Clients bool `json:"clients,omitempty"`
 	Members bool `json:"members,omitempty"`
+	Mail    bool `json:"mail,omitempty"`
 }
 
 type Naming struct {

@@ -50,6 +50,7 @@ type owned struct {
 	page
 	Requests []request
 	Request  request
+	Spoken   []spoken
 	Act      sent
 }
 
@@ -141,7 +142,7 @@ func ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
 	if !k.raisedBy(it, name) {
 		return "", ErrNotFound
 	}
-	o.Request = requestOf(it)
+	o.Request, o.Spoken = requestOf(it), ownExchange(it)
 	return o.Request.Title, nil
 }
 

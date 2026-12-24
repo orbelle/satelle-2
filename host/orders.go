@@ -152,7 +152,7 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	by := satelle
 	by.Act = o.ID
 	if o.What == cloud.ActRequest {
-		id, before, err := f.request(Story(*o.Story), by)
+		id, before, err := f.request(Story(*o.Story), by, f.Book.Request)
 		if err != nil && !errors.Is(err, engine.ErrDone) || before != 0 {
 			return id, before, err
 		}

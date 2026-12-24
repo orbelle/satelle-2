@@ -93,11 +93,11 @@ func (f *Factory) Request(ctx context.Context, s Story, by engine.Actor) (string
 	if _, err := f.Config(ctx); err != nil {
 		return "", err
 	}
-	id, _, err := f.request(s, by)
+	id, _, err := f.request(s, by, f.Book.Request)
 	return id, err
 }
 
-func (f *Factory) request(s Story, by engine.Actor) (id string, sequence uint64, err error) {
+func (f *Factory) request(s Story, by engine.Actor, raise func(string, engine.Created, engine.Actor) (string, uint64, error)) (id string, sequence uint64, err error) {
 	story, err := s.request()
 	if err != nil {
 		return "", 0, err
@@ -106,7 +106,7 @@ func (f *Factory) request(s Story, by engine.Actor) (id string, sequence uint64,
 	if err != nil {
 		return "", 0, err
 	}
-	return f.Book.Request(fresh, story, by)
+	return raise(fresh, story, by)
 }
 
 func (f *Factory) ReviseStory(ctx context.Context, id, file string, by engine.Actor) error {

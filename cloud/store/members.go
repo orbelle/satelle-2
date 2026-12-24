@@ -293,54 +293,81 @@ func elsewhere(ctx context.Context, q querier, account, factory int64, name stri
 	return slices.ContainsFunc(all, func(r reach) bool { return r.Factory == name && r.ID != factory }), nil
 }
 
+func (a Access) admits(ctx context.Context, tx pgx.Tx, address, name, role string) (known int64, err error) {
+	if err := a.takes(role); err != nil {
+		return 0, err
+	}
+	if err := a.names(name); err != nil {
+		return 0, err
+	}
+	if of, err := mail.ParseAddress(address); err != nil || of.Address != address {
+		return 0, refused("That is no address of a person or a service.")
+	}
+	var member, open bool
+	var was, holder string
+	err = tx.QueryRow(ctx, `WITH a AS (SELECT id FROM cloud.accounts WHERE lower(btrim(email)) = lower($2) ORDER BY id = $4 DESC, id LIMIT 1)
+		SELECT coalesce((SELECT id FROM a), 0),
+			EXISTS (SELECT FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1 AND m.ended IS NULL),
+			coalesce((SELECT m.name FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1), ''),
+			coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = $1 AND m.name = $3 AND m.account IS DISTINCT FROM (SELECT id FROM a)), ''),
+			EXISTS (SELECT FROM cloud.invitations i WHERE i.factory = $1 AND (i.name = $3 OR lower(i.address) = lower($2)) AND `+openInvite+`)`,
+		a.id, address, name, a.Maker).Scan(&known, &member, &was, &holder, &open)
+	if err != nil {
+		return 0, err
+	}
+	switch {
+	case member || a.makes && known == a.Maker:
+		return 0, refused("Whoever has that address is a member already.")
+	case was != "" && was != name:
+		return 0, refused("Whoever has that address was a member as %s, and joins again by that name.", was)
+	case holder != "" || name == a.maker():
+		return 0, refused("Another person has or had the name %s in this factory, and what they raised goes by it. Give another name.", name)
+	case open:
+		return 0, refused("An invitation for that name or address is open. Take it back first.")
+	}
+	if known != 0 {
+		if is, err := elsewhere(ctx, tx, known, a.id, a.Factory); err != nil {
+			return 0, err
+		} else if is {
+			return 0, refused("Whoever has that address can open another factory that is called %s, and this server could not tell the two apart for them.", a.Factory)
+		}
+	}
+	return known, nil
+}
+
 func (s *Server) Invite(ctx context.Context, account int64, factory, address, name, role string) (string, error) {
 	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
 	secret := Secret()
 	return secret, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		if err := by.takes(role); err != nil {
+		if _, err := by.admits(ctx, tx, address, name, role); err != nil {
 			return err
-		}
-		if err := by.names(name); err != nil {
-			return err
-		}
-		if a, err := mail.ParseAddress(address); err != nil || a.Address != address {
-			return refused("That is no address of a person.")
-		}
-		var known int64
-		var member, open bool
-		var was, holder string
-		err := tx.QueryRow(ctx, `WITH a AS (SELECT id FROM cloud.accounts WHERE lower(btrim(email)) = lower($2) ORDER BY id = $4 DESC, id LIMIT 1)
-			SELECT coalesce((SELECT id FROM a), 0),
-				EXISTS (SELECT FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1 AND m.ended IS NULL),
-				coalesce((SELECT m.name FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1), ''),
-				coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = $1 AND m.name = $3 AND m.account IS DISTINCT FROM (SELECT id FROM a)), ''),
-				EXISTS (SELECT FROM cloud.invitations i WHERE i.factory = $1 AND (i.name = $3 OR lower(i.address) = lower($2)) AND `+openInvite+`)`,
-			by.id, address, name, by.Maker).Scan(&known, &member, &was, &holder, &open)
-		if err != nil {
-			return err
-		}
-		switch {
-		case member || by.makes && known == by.Maker:
-			return refused("Whoever has that address is a member already.")
-		case was != "" && was != name:
-			return refused("Whoever has that address was a member as %s, and joins again by that name.", was)
-		case holder != "" || name == by.maker():
-			return refused("Another person has or had the name %s in this factory, and what they raised goes by it. Give another name.", name)
-		case open:
-			return refused("An invitation for that name or address is open. Take it back first.")
-		}
-		if known != 0 {
-			if is, err := elsewhere(ctx, tx, known, by.id, factory); err != nil {
-				return err
-			} else if is {
-				return refused("Whoever has that address can open another factory that is called %s, and this server could not tell the two apart for them.", factory)
-			}
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO cloud.invitations (factory, hash, address, name, role, by, expires) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval)",
 			by.id, hash(secret), address, name, role, by.Name, InvitationLife); err != nil {
 			return err
 		}
 		return by.records(ctx, tx, account, by.Name, staff.Invited, name, role, "")
+	})
+}
+
+func (s *Server) Register(ctx context.Context, account int64, factory, address, name, role string) error {
+	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
+	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		of, err := by.admits(ctx, tx, address, name, role)
+		if err != nil {
+			return err
+		}
+		if of == 0 {
+			err := tx.QueryRow(ctx, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('', gen_random_uuid()::text, $1, gen_random_uuid()::text) RETURNING id", address).Scan(&of)
+			if err != nil {
+				return err
+			}
+		}
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud.members (factory, account, name, role) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (factory, account) DO UPDATE SET role = $4, joined = clock_timestamp(), ended = NULL`, by.id, of, name, role); err != nil {
+			return err
+		}
+		return by.records(ctx, tx, account, by.Name, staff.Joined, name, role, "")
 	})
 }
 

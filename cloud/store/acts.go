@@ -19,6 +19,7 @@ const (
 	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
 	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
+	ofServer   = "'" + cloud.ActMember + "', '" + cloud.ActMail + "'"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
 )
 
@@ -139,11 +140,11 @@ func (s *Server) SendFor(ctx context.Context, client int64, account Account, mak
 func (s *Server) Acts(ctx context.Context, account int64, factory string, about ...string) ([]cloud.Act, error) {
 	rows, err := s.pool.Query(ctx, `WITH f AS (SELECT id FROM cloud.factories f WHERE name = $2 AND `+opens+` ORDER BY account <> $1 LIMIT 1),
 		newest AS (SELECT n.id FROM f, unnest($3::text[]) s, LATERAL (SELECT id FROM (
-			(SELECT id, made FROM cloud.acts WHERE factory = f.id AND subject = s AND act->>'what' <> '`+cloud.ActMember+`' ORDER BY made DESC, id DESC LIMIT 1)
+			(SELECT id, made FROM cloud.acts WHERE factory = f.id AND subject = s AND act->>'what' NOT IN (`+ofServer+`) ORDER BY made DESC, id DESC LIMIT 1)
 			UNION ALL (SELECT id, made FROM cloud.proposals p WHERE factory = f.id AND subject = s AND `+notTaken+` ORDER BY made DESC, id DESC LIMIT 1)) both_of
 			ORDER BY made DESC, id DESC LIMIT 1) n)
 		SELECT `+actColumns+`, coalesce(p.principal, '') FROM cloud.acts a JOIN f ON a.factory = f.id LEFT JOIN cloud.proposals p ON p.factory = a.factory AND p.id = a.id
-		WHERE a.act->>'what' <> '`+cloud.ActMember+`' AND (a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+`)
+		WHERE a.act->>'what' NOT IN (`+ofServer+`) AND (a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+`)
 		UNION ALL SELECT p.act, p.id, p.principal, p.subject, p.made, false, p.back IS NOT NULL, 0, p.person, p.back_by, p.back, p.principal FROM cloud.proposals p JOIN f ON p.factory = f.id
 		WHERE (p.id = ANY($3) OR p.id IN (SELECT id FROM newest) OR p.subject = ANY($3) AND p.back IS NULL) AND `+notTaken, account, factory, about)
 	found, err := collectActs(rows, err, func(a *cloud.Act) any { return &a.Proposed })
@@ -154,7 +155,7 @@ func (s *Server) Acts(ctx context.Context, account int64, factory string, about 
 }
 
 func takeBack(ctx context.Context, tx pgx.Tx, factory int64, act, by string) error {
-	if _, err := tx.Exec(ctx, "UPDATE cloud.acts SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND event IS NULL AND act->>'what' <> '"+cloud.ActMember+"' AND (NOT handed OR act->>'what' <> '"+cloud.ActReply+"')", factory, act, by); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE cloud.acts SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND event IS NULL AND act->>'what' NOT IN ("+ofServer+") AND (NOT handed OR act->>'what' <> '"+cloud.ActReply+"')", factory, act, by); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "UPDATE cloud.proposals p SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND "+notTaken, factory, act, by)
@@ -200,8 +201,8 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 	})
 }
 
-func (f *factory) acts(ctx context.Context, clients, members bool) ([]cloud.Act, error) {
-	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND "+toHand+" RETURNING "+actColumns, f.id, clients, members)
+func (f *factory) acts(ctx context.Context, clients, members, mail bool) ([]cloud.Act, error) {
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR a.act->>'what' <> '"+cloud.ActMail+"') AND "+toHand+" RETURNING "+actColumns, f.id, clients, members, mail)
 	return collectActs(rows, err)
 }
 
@@ -242,5 +243,8 @@ func (f *factory) settle(ctx context.Context, fresh []ledger.Event) error {
 	}
 	_, err := f.tx.Exec(ctx, `UPDATE cloud.acts a SET event = d.sequence FROM unnest($2::text[], $3::bigint[]) d (id, sequence)
 		WHERE a.factory = $1 AND a.id = d.id AND a.event IS NULL`, f.id, ids, sequences)
-	return err
+	if err != nil {
+		return err
+	}
+	return f.settleMail(ctx, fresh)
 }

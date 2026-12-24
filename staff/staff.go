@@ -25,6 +25,9 @@ const (
 	Joined    = "member.joined"
 	Changed   = "member.changed"
 	Left      = "member.left"
+
+	MessageWritten = "message.written"
+	MessageSent    = "message.sent"
 )
 
 var all = []string{Ask, Follow, See, Change, Answer, Manage}
