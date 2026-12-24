@@ -119,6 +119,34 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
 ledger with a record that it does not know.
 
+## When something reached the branch without a story
+
+While `satelle serve` runs, the prime looks once a minute at the branch of each entry of `repositories`: at the git
+remote, or in the repository itself where it has none. It compares the commits there with what the stories and tasks of
+the factory landed. A commit that none of them brought is recorded once in the ledger, with its ID, author, time and
+subject. Nothing is stopped by it. `satelle status` names the newest one until a person has said something of it, and
+then the one before:
+
+```sh
+satelle seen 412
+satelle explain 412 --story sto_1 "I pushed the fix of this story by hand"
+satelle explain 412 --meant "the site was down"
+```
+
+- `seen` says only that a person saw it. `explain` also says to which story it belongs or that it was meant, and why. It
+  can be said again, and the last word counts. Everything that was said stays in `satelle log`.
+- Only a person of the factory does either, not an agent or a script, and with several machines on the prime.
+- What landed is what belongs to a story or task that passed to its end: all its commits when the branch holds them, a
+  merge of it, or the one commit that holds its change, as when a git server squashes it. The same change pushed once more
+  is recorded.
+- It starts at the first story of a repository. What was on the branch before that is not counted, and a repository
+  without a story is not compared.
+- A commit that an open story or task may have brought waits until that has ended, and so does one that is found while
+  the command of a step runs in that repository. When the story is cancelled, the commit is recorded.
+- A remote that does not answer is asked again, and nothing is recorded for that repository meanwhile.
+- A story that lands as several rebased commits, or that a person takes to its end by a route, is not recognised. Its
+  commits are recorded, and `explain` says whose they are.
+
 ## Try a commit before it is applied
 
 A change of the substrate can be tried by a real story while every other story stays on the applied commit:

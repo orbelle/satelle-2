@@ -180,6 +180,15 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	})
 	often(every, func() {
+		if _, may := f.role.may(); !may || time.Since(f.compared) < swept || f.lacks(tidying) != nil {
+			return
+		}
+		f.compared = time.Now()
+		if err := f.compare(tidying, tell); err != nil && tidying.Err() == nil {
+			tell("what reached the branches is not known: " + err.Error())
+		}
+	})
+	often(every, func() {
 		if err := f.noteDoing(); err != nil {
 			tell("what runs here cannot be written for the screen: " + err.Error())
 		}

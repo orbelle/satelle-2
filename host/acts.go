@@ -202,6 +202,10 @@ func (f *Factory) Unhold(id, reason string, by engine.Actor) error {
 	return f.Book.Unpause(id, veil(reason), by)
 }
 
+func (f *Factory) Explain(event uint64, story, reason string, by engine.Actor) error {
+	return f.Book.Explain(event, story, veil(reason), by)
+}
+
 func (f *Factory) Order(ids []string, by engine.Actor) error { return f.Book.Order(ids, by) }
 
 func (f *Factory) Tag(ids, add, remove []string, by engine.Actor) ([]string, error) {
@@ -286,6 +290,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && act == "seen":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)
+	case c.Kind == ledger.KindAgent && act == "explain":
+		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says what such a commit was", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "install automode":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":

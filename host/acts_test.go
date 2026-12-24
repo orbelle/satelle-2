@@ -11,7 +11,7 @@ import (
 )
 
 func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
-	acts := []string{"trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "answer", "seen", "start", "serve",
+	acts := []string{"trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "answer", "seen", "explain", "start", "serve",
 		"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}
 	for _, c := range []struct {
 		who  string

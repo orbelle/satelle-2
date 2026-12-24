@@ -56,8 +56,29 @@ type Status struct {
 	Remotes      *Remotes        `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
+	Past         *Strayed        `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
+}
+
+type Strayed struct {
+	engine.Past
+	Event uint64
+	Older int `json:",omitempty"`
+}
+
+func unsaid(list []engine.Stray) (last *Strayed) {
+	for _, s := range list {
+		if s.Said {
+			continue
+		}
+		older := 0
+		if last != nil {
+			older = last.Older + 1
+		}
+		last = &Strayed{s.Past, s.Event, older}
+	}
+	return last
 }
 
 type Remotes struct {
@@ -267,6 +288,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		s.Commit = applied.Sets[applied.Current].Commit
+		s.Past = unsaid(state.Strays())
 		s.Brought = applied.Brought[applied.Current]
 		if rule := applied.Sets[applied.Current].Applies; rule != nil {
 			s.Applies = rule.Workflow
