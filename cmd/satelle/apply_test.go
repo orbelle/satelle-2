@@ -93,6 +93,7 @@ func TestTheAppliedSettingCounts(t *testing.T) {
 	data := w.git(w.factory, "show", "HEAD:.satelle/satelle.toml") + "\n"
 	w.write(filepath.Join(w.stage, "free.toml"), strings.Replace(data, applyTable, "", 1))
 	w.serve()
+	w.env = append(w.env, "SATELLE_FACTORY="+w.factory)
 	id := w.substrate("Take the setting away", "copy .satelle/satelle.toml free.toml")
 	w.at("done", id)
 	if got := w.lastSource(); got == start {
