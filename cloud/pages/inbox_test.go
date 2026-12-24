@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/web/assets"
 )
 
 const asked = home + "inbox"
@@ -300,9 +301,53 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 		wishing(set)
 		set.Inbox = nil
 	})
-	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 1 / 0 / 2", "Actions 1", "Stories 8")
-	if code := w.get(asked).Code; code != 404 {
-		t.Errorf("without an inbox its address answers %d", code)
+	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 1 / 0 / 2", "Actions 1", "Inbox")
+	at(asked, "Inbox", "Inbox")
+}
+
+func TestAFactoryWithoutAnInboxSaysWhatOneIsForAndWhereItIsDescribed(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	body := between(w.page(asked), "<main", "</main>")
+	w.has("the page", words(body), "This factory has no inbox yet.", "An inbox holds the ideas and requests that wait to be looked at.", "The part The inbox of a factory of docs/SUBSTRATE.md describes how a factory gets one.")
+	w.has("the link", body, `<a href="`+assets.Repository+`/blob/main/docs/SUBSTRATE.md#the-inbox-of-a-factory">The inbox of a factory</a>`)
+	for _, unwanted := range []string{`method="post"`, "No request is open."} {
+		if strings.Contains(body, unwanted) {
+			t.Errorf("the page has %q:\n%s", unwanted, body)
+		}
+	}
+}
+
+func TestAFactoryWithoutAnInboxSaysSoWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T) {
+	w := layout(t)
+	b, page := w.browse(home)
+	if page = b.Click(page, "Inbox"); page.URL.Path != asked || !strings.Contains(page.Body, "This factory has no inbox yet.") {
+		t.Fatalf("without scripts the entry leads to %s:\n%s", page.URL, page.Body)
+	}
+
+	c, _ := w.chromium(asked)
+	base := originOf(c)
+	for _, width := range []int{360, 1440} {
+		for _, scheme := range []string{"light", "dark"} {
+			c.Look(width, 900, scheme, "reduce")
+			c.Open(base + asked)
+			c.Wait("location.pathname === '" + asked + "' && document.readyState === 'complete' && document.querySelector('.entries > p')")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
+			var seen struct {
+				Sideways bool
+				Shown    int
+			}
+			c.Run(`(() => ({Sideways: document.documentElement.scrollWidth > innerWidth,
+				Shown: [...document.querySelectorAll('.entries > p')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right <= innerWidth).length}))()`, &seen)
+			if seen.Sideways || seen.Shown != 3 {
+				t.Errorf("%s the page scrolls sideways: %t, and shows %d paragraphs, not 3", at, seen.Sideways, seen.Shown)
+			}
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+			}
+		}
 	}
 }
 

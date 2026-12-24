@@ -170,11 +170,11 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	if len(lists) != 3 {
 		t.Fatalf("the menu has not two lists: %q", lists)
 	}
-	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Stories 8")
+	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Inbox", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="open actions: 3, running: 1, next: 2">`)
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Stories 0", "Performance 1", "Members")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox", "Stories 0", "Performance 1", "Members")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -271,7 +271,7 @@ func TestActiveInTheMenuCountsTheRowsOfActionsRunningAndNext(t *testing.T) {
 	if every := w.page(listed); filterOf(every) == filterOf(only) {
 		t.Fatalf("no task is open: %s", filterOf(every))
 	}
-	w.equal("the entry of all stories", menu[2:3], strings.Replace(filterOf(only), "All", "Stories", 1))
+	w.equal("the entry of all stories", menu[3:4], strings.Replace(filterOf(only), "All", "Stories", 1))
 	nuc := working(5, "nuc")
 	nuc.Serves = false
 	w.source.hosts = []cloud.Host{working(4, "home"), nuc}

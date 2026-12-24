@@ -12,6 +12,10 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
+const described = "docs/SUBSTRATE.md"
+
+var noInbox = &engine.Inbox{}
+
 type requests struct {
 	Label string
 	Count int
@@ -21,6 +25,7 @@ type requests struct {
 type wishes struct {
 	Label  string
 	at     string
+	None   bool
 	Ended  bool
 	Hidden int
 	Turn   string
@@ -29,6 +34,8 @@ type wishes struct {
 }
 
 func (w wishes) here() string { return w.at }
+
+func (w wishes) Described() string { return described }
 
 func (k *kept) done(it *engine.Item) string {
 	if len(it.Stories) == 0 {
@@ -57,7 +64,8 @@ func from(it *engine.Item) string {
 func inbox(k *kept, r *http.Request) (string, any, bool) {
 	in := k.applied.Inbox()
 	if in == nil {
-		return "", nil, false
+		w := wishes{Label: noInbox.Label(), at: k.to(atInbox), None: true}
+		return w.Label, w, true
 	}
 	q, at := r.URL.Query(), url.Values{}
 	w := wishes{Label: in.Label(), at: k.to(atInbox), Ended: q.Get("ended") != "", Turn: "?ended=1"}
