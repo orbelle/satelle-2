@@ -312,7 +312,7 @@ func (p page) machine(h machine) []field {
 	runs := h.Program
 	var works []point
 	for _, l := range h.Runs {
-		works = append(works, point{Href: p.Story(l.Item), Text: cmp.Or(l.Title, l.Item), Chips: []chip{p.linked(p.state.Items[l.Item], ofStep, l.Step)}})
+		works = append(works, point{Href: p.Story(l.Item), Text: cmp.Or(l.Title, l.Item), Chips: []chip{p.stopped(p.state.Items[l.Item], p.linked(p.state.Items[l.Item], ofStep, l.Step))}})
 	}
 	version := []point{{Text: runs.Program}}
 	if runs.Differs {

@@ -55,9 +55,9 @@ func trialLive() seen {
 		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nuc", Items: 1, Places: 3, Of: "bo", Does: "own"}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
-				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Asks: "owner", Since: before(35 * time.Minute)},
-				{Queue: "release", What: "queue release holds 2 and waits to be started by person"},
-				{ID: "sto_stops", Title: "A story stays apart until the release merges it", Step: "blocked", Asks: engine.ForOrchestrator, Since: before(time.Hour)}}},
+				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Stands: engine.StandsOperator, Asks: "owner", Since: before(35 * time.Minute)},
+				{Queue: "release", What: "queue release holds 2 and waits to be started by person", Stands: engine.StandsOperator},
+				{ID: "sto_stops", Title: "A story stays apart until the release merges it", Step: "blocked", Stands: engine.ForOrchestrator, Since: before(time.Hour), Fault: true}}},
 			{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{
 				{ID: "tsk_1", Step: "integration", Since: before(9 * time.Minute), Runs: []engine.Working{{Who: "integration@nuc"}}},
 				{ID: "sto_gates", Title: "A full backlog makes the factory finish what it has begun before it takes in more", Step: "validate", Since: before(32 * time.Second),
@@ -87,7 +87,7 @@ func trialLive() seen {
 func unlinked(rows []string) []string {
 	var plain []string
 	for _, row := range rows {
-		plain = append(plain, strings.NewReplacer(yellow, "", magenta, "", usual, "").Replace(linked.ReplaceAllString(row, "$2")))
+		plain = append(plain, strings.NewReplacer(red, "", yellow, "", magenta, "", usual, "").Replace(linked.ReplaceAllString(row, "$2")))
 	}
 	return plain
 }
@@ -681,6 +681,37 @@ func TestOnlyTheNumberOfOpenActionsIsYellow(t *testing.T) {
 		for _, heading := range []string{want, "Running 3", "Next 2"} {
 			if !slices.Contains(rows, heading) {
 				t.Errorf("while %s is asked no heading is %q:\n%q", name, heading, rows)
+			}
+		}
+	}
+}
+
+func TestTheScreenSaysOperatorOrOrchestratorForEachAction(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Views[0].Entries = []engine.Entry{
+		{ID: "sto_one", Title: "Which ink?", Step: "agree", Stands: engine.StandsOperator, Asks: "owner"},
+		{ID: "sto_two", Title: "Which paper?", Step: "agree", Stands: engine.ForOrchestrator, Asks: "owner"},
+	}
+	_, text := shownAt(t, s, 200, 24)
+	for id, who := range map[string]string{"sto_one": "operator", "sto_two": "orchestrator"} {
+		if !regexp.MustCompile(id+` +agree +`+who+` +Which`).MatchString(text) || strings.Contains(text, "owner") {
+			t.Errorf("%s does not say %s:\n%s", id, who, text)
+		}
+	}
+}
+
+func TestAStepOnTheScreenIsRedOnlyWhereAFaultStoppedIt(t *testing.T) {
+	t.Parallel()
+	for _, width := range []int{80, 200} {
+		s := trialLive()
+		s.live.Wishes = &engine.View{Kind: engine.InWishes, Label: "Messages", Entries: []engine.Entry{{ID: "sto_told", Title: "7: Hold it", Step: "aside", Asks: "ann", Fault: true}}}
+		s.live.Views[0].Entries[2].Step = "aside"
+		s.live.Next.Entries[1].Step, s.live.Next.Entries[1].Fault = "aside", true
+		for _, row := range frame(s, noon, width, 40) {
+			fault := slices.ContainsFunc([]string{"sto_told", "sto_stops", "sto_queue"}, func(id string) bool { return strings.Contains(row, id) })
+			if strings.Contains(row, red+"! aside"+usual) != fault || strings.Contains(row, red) != fault {
+				t.Errorf("at %d columns the step is red with its mark: %t: %q", width, !fault, row)
 			}
 		}
 	}

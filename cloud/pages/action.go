@@ -15,7 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const operator = "operator"
+const operator = engine.StandsOperator
 
 var orchestrator = engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
 

@@ -428,7 +428,7 @@ func TestStatusMarksStoriesOnAnotherCommit(t *testing.T) {
 	text := w.ok("status")
 	for _, want := range []string{
 		"applied " + s.Applied[:12] + " of " + clock(s.Commit.Date) + ": The next one\n",
-		`(?m)^  ` + id + ` +\w+ +One +\d+s\n(    .*\n)*    on commit ` + first[:12], `(?m)^  ` + tried + ` +\w+ +Try it +\d+s\n(    .*\n)*    trial of commit ` + commit[:12],
+		`(?m)^  ` + id + ` +\w+ +backlog +One +\d+s\n(    .*\n)*    on commit ` + first[:12], `(?m)^  ` + tried + ` +\w+ +\w+ +Try it +\d+s\n(    .*\n)*    trial of commit ` + commit[:12],
 	} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status does not say %q:\n%s", want, text)

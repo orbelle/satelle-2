@@ -503,11 +503,10 @@ satelle schedule unhold tidy
 A factory opens on Active. On a wide screen the menu stands on the left:
 
 - Active, with three numbers in the order of the page, as in 1 / 5 / 13: how many actions are open,
-  how many items run and how many come next. The first is amber while an action waits for you,
-  and not while only the orchestrator has some to deal with. The other two are never coloured. The
-  number of issues is not among them
+  how many items run and how many come next. The number of issues is not among them. For the
+  colour of the first see "What the colours mean"
 - Actions, with two numbers, as in 0 / 1: how many actions are open, and how many answers can still be
-  taken back. The first is amber as on Active, the second is never coloured and is left out when it is 0
+  taken back. The first has its colour as on Active, and the second is left out when it is 0
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
   apart. See "Ask for a change of the process"
@@ -539,7 +538,7 @@ these views, by the first that holds:
 1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Who then names
    `orchestrator`, before whoever works on it or has to answer. A story that has ended is here too until then.
 2. Running: a machine works on it.
-3. Actions: it waits for a person or for the orchestrator. Who says which, `operator` in amber or `orchestrator`, and those for the operator come first. A schedule whose last task failed waits for the orchestrator.
+3. Actions: it waits for a person or for the orchestrator. Who says which, `operator` or `orchestrator`, and those for the operator come first. A schedule whose last task failed waits for the orchestrator.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
@@ -583,9 +582,24 @@ the page Machines, and here a click opens it. A machine that is not seen or that
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
-Each entry is one line, and two on a narrow screen: a dot in the colour of its
-view, the ID, the step, who works on it at which machine, the title with why it
-waits or what runs, the category and the age. A click opens the entry in place.
+Each entry is one line, and two on a narrow screen: the ID, the step, Who, the title with why it
+waits or what runs, the category and the age. Who says how the item stands, in every list, by the first that holds:
+
+- `orchestrator`, when a message about it has no answer, and then whoever works on it or has to answer
+- the agent, gate or command that works on it at which machine, as in `coder@home`
+- `operator` or `orchestrator`, whichever of the two it waits for under Actions
+- the step at which it ended
+- `on hold`
+- `next`, when it comes next: it is past the backlog and goes on by itself
+- `backlog`, when it has not left the place where stories wait to start
+- `operator`, for a request about the process, which waits for somebody with the right `manage`
+- `on hold`, when it is at a parked step for another reason
+- `next`, for the rest
+
+On a narrow screen the ID and the category are left out, and Who stays. A queue under Actions says for whom it waits,
+and elsewhere `next` while it holds something. For the colours see "What the colours mean".
+
+A click opens the entry in place.
 The opened part holds:
 
 - the steps of the workflow, with those that are done and the present one marked
@@ -638,8 +652,8 @@ faults, compliance, the stories that were unaided, and last criteria. The icon b
 heading says how its figure is made, to a pointer, the keyboard and a touch. On a
 narrow screen the table scrolls sideways in its frame. The period is 7 days, or 1
 or 28 by a link, and ends with the newest event of the ledger. An arrow says
-whether a figure is better, in green, or worse, in red, than in the period before.
-For Unaided it has no colour. No figure has an arrow when the ledger does not
+whether a figure is better or worse than in the period before, and its words say which.
+For the colours see "What the colours mean". No figure has an arrow when the ledger does not
 reach back that far. A click on a repository shows each part of the period.
 
 A story or a run of a queue counts when it ended at a step of `depends.met_by`,
@@ -650,7 +664,7 @@ it that counts has a workflow with a queue. Its deploys are then the runs of
 that queue, and otherwise the stories that count.
 
 Compliance is the share of the stories that count which kept to their workflow, rounded
-down, and in red below 100%. It is worked out anew from the events of the ledger, and by the
+down. It is worked out anew from the events of the ledger, and by the
 version of the workflow under which each step ran. A story complied when it went from
 the first step to its end only by routes of the workflow, when each step that it left by pass had
 its work and every gate passed for that revision, and when the revision that landed is
@@ -686,13 +700,32 @@ stories were checked and how many finished, and how many criteria were checked a
 lists each criterion that is not met, the newest check first, with its story, the words of the reviewer and the
 bugs that came of it. [SUBSTRATE.md](SUBSTRATE.md) describes the key under "The independent check".
 
+### What the colours mean
+
+No colour says anything that words do not say too.
+
+| Colour | On the pages | On the screen of `satelle` | The words beside it |
+| --- | --- | --- | --- |
+| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; Notices; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status |
+| red | the step of an item where work has stopped by a fault: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
+| red | an issue that stops work, a machine that cannot work, an agent that fails, a group that is over its limit | | what follows from it, or the state |
+| red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
+| amber | `operator` under Who, and the number of Actions in the menu and on the tile while one waits for the operator, and not while only the orchestrator has some. A step is never amber | | `operator` |
+| amber | an issue that only slows work, the number of issues on the tile, a machine that is coming or being stopped, an agent at its limit, a group that is busy | | what follows from it, or the state |
+| green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
+| yellow | | the number of Actions while one is open, also when it is for the orchestrator, and work that has been quiet for too long | the number, and `quiet for` |
+| magenta | | an action that only a person answers | `only you` |
+
+The dot of a machine, an agent or the tile of a factory has the colour of its state, and its words are in the title of the dot.
+A category, an assignee and a workflow have colours that only tell them apart.
+
 ### The inbox
 
 A factory whose substrate has the table `inbox` has the entry Inbox right after Actions,
 with the number of new requests, as in `1 new`. The key `inbox.name` gives it another name.
 The factory still opens on Active. [SUBSTRATE.md](SUBSTRATE.md) describes the table under "The
 inbox of a factory". The requests are grouped by status, the newest first. A row has the
-ID, the status, the source, the title, how many of its stories are done, and how long ago
+ID, the status, Who, the source, the title, how many of its stories are done, and how long ago
 it was raised.
 
 A click opens the row in place. The opened part holds the words of the request, who asked
@@ -713,17 +746,17 @@ over, and since when or until when, where that is known. It also says who can me
 the operator, the orchestrator or nobody, as with an agent whose limit ends at its
 time. It opens to the whole reason, and links to the machine on Status or to the agent.
 
-A row in the colour of a fault stops work: no other machine or agent can do it. A
-row in the colour of waiting only slows it. The row goes at the next refresh once
-the trouble is over. The tile of the factory shows the number of issues in amber.
+What follows, as each row says it, is either that work stops, for no other machine or agent can do it,
+or that it only becomes slower. The row goes at the next refresh once
+the trouble is over. The tile of the factory shows the number of issues. For the colours see "What the colours mean".
 
-Notices stands below the issues, in grey, and has what costs nothing now: an agent at its
+Notices stands below the issues and has what costs nothing now: an agent at its
 limit whose fallback works, and an agent in trouble that no work waits for. Notices are
 not in the number on the tile. An agent at its limit on a machine that takes any work stays
 an issue while its fallback works only on machines that do `own`, for those take only the
 stories of their member.
 
-Actions is in amber on the tile only while one waits for a person. An issue asks for no
+An issue asks for no
 answer, and is not counted among what needs a person. A machine whose serve was stopped in order, or that was signed
 out, is no issue. Neither is one that takes fewer items than its most.
 
@@ -735,7 +768,7 @@ story, for a person, for a hold, for an agent at its limit or for the limit of t
 factory does not count, and neither does one that no machine could do if it had a place.
 
 The row says how many items wait and since when, which machines are full, and whether
-processors, memory or disk limits each. It has the colour of waiting. It opens to what
+processors, memory or disk limits each. It opens to what
 goes on by itself and what would help. Nothing has to be done: work goes on, and another
 machine or a remote would only let more run at once. The row goes at the first refresh
 after no such item waits.
@@ -1128,8 +1161,8 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   Stories, and on Active under Next when it is past the backlog. When the answer is refused, the next refresh brings the action back, and the line at the top says why.
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
-  place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: it no longer
-  puts Actions in amber, and Who names nobody.
+  place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: Who says
+  `next`, and it no longer counts for the colour of Actions.
 - Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
   where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
 
@@ -1262,7 +1295,7 @@ A person deals with it so:
 
 - One marked `only you`, as in `action 412, do, only you: Make a token`, is certain to need a person. The line
   `only you have:` names what for. The orchestrator has looked at it, and can neither answer nor withdraw it from then on.
-  The mark stays until the action ends, and marked actions come first. In a terminal it is magenta.
+  The mark stays until the action ends, and marked actions come first.
 - One without the mark can be left to the orchestrator. A person can also answer it with `satelle reply` or on its page,
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
@@ -1270,8 +1303,7 @@ A person deals with it so:
 - The page of the factory lists those with and without the mark under Actions, the marked ones first. Who says `operator`
   for a marked one and `orchestrator` for the others. Opened, a marked one that was passed on says after the reason what only the operator has
   for it, and one without the mark says that the first answer counts, or, for a story that only somebody with the right `manage` leads, that the
-  orchestrator can only pass it on. The number beside Actions in the menu and on the tile is in amber while
-  one waits for the operator.
+  orchestrator can only pass it on.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
@@ -1297,17 +1329,16 @@ it. A change is on it within three seconds.
   that nobody has answered, the oldest first: the story, its step, who wrote it with their role, the number and the
   text.
 - Actions, Running, Next and Latest follow in this order, as on the page Active. The first three are always there, with a 0
-  when they hold nothing. The number of Actions is yellow while one is open, also when it is for the orchestrator.
+  when they hold nothing.
 - Actions and Running have a line for each entry: ID, step, who works on it and where or whom it
-  waits for, title, and for how long. Running starts with what began last. What `satelle status` has under Stopped is
+  waits for, `operator` or `orchestrator`, title, and for how long. Running starts with what began last. What `satelle status` has under Stopped is
   at the end of Actions, but for a trial, which counts under Waiting in the last line.
 - Next has the same items in the same order as [on the page Active](#the-pages-of-a-factory). A line has the ID, the step, the title,
   what the item waits for, such as `waits for a machine: step code`, and for how long. An action that was answered on the web
   stays under Actions until the machine that is prime has recorded the answer. A story with a message that nobody has
   answered is under Messages, and not in Next.
 - Where actions are for the orchestrator first, the title of an entry that waits for the
-  answer to an action begins with the kind. It is `do, only you: TITLE`, with `only you`
-  in magenta, for one that only a person answers, and
+  answer to an action begins with the kind. It is `do, only you: TITLE` for one that only a person answers, and
   `do, waits for the orchestrator: TITLE` for one without that mark. The marked ones come
   first.
 - Under an entry of Running stands what is done there and how long ago: the file
@@ -1316,7 +1347,7 @@ it. A change is on it within three seconds.
   ended. When several run at once, each has a line that begins with who it is.
   What Satelle hides in a log is hidden here too.
 - When nothing at all has come for 5 minutes, or `machine.quiet_after` in
-  [SUBSTRATE.md](SUBSTRATE.md), the line says `quiet for`, in yellow. What an agent
+  [SUBSTRATE.md](SUBSTRATE.md), the line says `quiet for`. What an agent
   program reports while a long command runs counts as a sign of life.
 - What runs on another machine is as old as the last beat of that machine. A
   machine with an older release sends none of this.
@@ -1327,6 +1358,8 @@ it. A change is on it within three seconds.
   agent, gate or script with its machine, as in `coder@home`, or a person or the
   orchestrator. The end of a run names the one that began it. The place is empty
   for what Satelle did itself.
+- A step where work stopped by a fault begins with `!`, as in `! blocked`. For the colours of the screen see
+  [What the colours mean](#what-the-colours-mean).
 - The last line begins with the number of new requests, under the name of their view,
   in a factory whose substrate has the table `inbox`. Then it has the number in each
   other view. An item in Next is also counted there.

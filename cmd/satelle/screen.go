@@ -29,6 +29,7 @@ const (
 	headRows = 2
 	newest   = 3
 	below    = 76
+	red      = "\x1b[31m"
 	yellow   = "\x1b[33m"
 	magenta  = "\x1b[35m"
 	usual    = "\x1b[39m"
@@ -510,7 +511,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 	for _, l := range lists {
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
-			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: stepOf(e), who: cell{text: whoOf(e)}}
 			if l.Kind == engine.InNext {
 				n.title, n.waits = []cell{{text: e.Title}}, cell{text: e.What}
 				awaits, longest = max(awaits, cells(plain(e.What))), max(longest, cells(plain(e.Title)))
@@ -640,6 +641,13 @@ func schedulesOf(schedules []engine.Scheduled, now time.Time, width int) (rows [
 	return rows
 }
 
+func stepOf(e engine.Entry) cell {
+	if e.Fault {
+		return cell{text: "! " + e.Step, colour: red}
+	}
+	return cell{text: e.Step}
+}
+
 func whoOf(e engine.Entry) string {
 	var who []string
 	for _, r := range e.Runs {
@@ -647,7 +655,7 @@ func whoOf(e engine.Entry) string {
 			who = append(who, r.Who)
 		}
 	}
-	return cmp.Or(strings.Join(who, ", "), e.Asks)
+	return cmp.Or(strings.Join(who, ", "), e.Stands, e.Asks)
 }
 
 func sizeOf(v engine.View) string {

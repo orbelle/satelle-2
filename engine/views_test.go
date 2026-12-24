@@ -288,3 +288,41 @@ func TestAStuckTrialIsForTheOrchestratorAndNamedWithItsStory(t *testing.T) {
 		}
 	}
 }
+
+func TestEachEntrySaysHowItsItemStands(t *testing.T) {
+	t.Parallel()
+	y := viewsYard(t, func(set *Set) {
+		flow := set.Workflows["line"]
+		flow.Steps["attic"] = Step{Park: true, For: ForOrchestrator}
+		flow.Routes = append(flow.Routes, Route{From: []string{"*"}, To: "attic"})
+		set.Workflows["line"] = flow
+	})
+	want := map[string]string{"sto_runs": "", "sto_asks": StandsOperator, "sto_stopped": ForOrchestrator, "sto_paused": StandsOnHold, "sto_shelf": StandsOnHold, "sto_door": StandsBacklog, "sto_yard": StandsBacklog,
+		"sto_queue": StandsNext, "sto_loose": StandsNext}
+	for id := range want {
+		y.create(id, Created{})
+		if id != "sto_door" && id != "sto_shelf" {
+			y.must(y.book.Move(id, "yard", "", "in", owner))
+		}
+	}
+	for id, to := range map[string]string{"sto_asks": "aside", "sto_stopped": "attic", "sto_shelf": "shelf", "sto_queue": "check", "sto_loose": "loose"} {
+		y.must(y.book.Move(id, to, "", "on", owner))
+	}
+	y.must(y.book.Pause("sto_paused", "", time.Time{}, "later", orchestrator))
+	y.must(y.book.Revise("sto_runs", Revision{ID: "made"}, satelle))
+	y.must(y.book.Do(y.due(KindCommand, "sto_runs")[0], satelle, "host 1"))
+	applied, state := y.fold()
+	due, err := y.book.Due()
+	y.must(err)
+	for _, v := range Views(applied, state, due, y.now(), nil) {
+		for _, e := range v.Entries {
+			if e.ID != "" && e.Stands != want[e.ID] {
+				t.Errorf("%s under %s stands with %q, and not %q", e.ID, v.Label, e.Stands, want[e.ID])
+			}
+			delete(want, e.ID)
+		}
+	}
+	if len(want) != 0 {
+		t.Errorf("in no view are %v", want)
+	}
+}

@@ -31,7 +31,7 @@ func TestStatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
 		return !slices.ContainsFunc(w.status().Held, func(h engine.Held) bool { return !strings.HasPrefix(h.Said, "story-shape passed") })
 	})
 	out := w.ok("status")
-	want := `(?m)^Actions 2\n  ` + id + `  inbox  ` + title + `  \d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by owner\n` +
+	want := `(?m)^Actions 2\n  ` + id + `  inbox  operator  ` + title + `  \d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by owner\n` +
 		`    story-shape passed.*\n    move ` + id + ` backlog\|blocked\|cancelled REASON$`
 	if !regexp.MustCompile(want).MatchString(out) {
 		t.Fatalf("status is\n%s", out)

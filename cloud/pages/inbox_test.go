@@ -78,8 +78,8 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 	w.equal("the statuses", headsOf(body), "unheard 2", "growing 1")
 	w.equal("the requests", entriesOf(body), "ask_4", "ask_3", "ask_1")
 	for id, want := range map[string]string{
-		"ask_1": "ask_1 growing slack Two wishes 1 of 3 done 20",
-		"ask_3": "ask_3 unheard the terminal One more verse — 20",
+		"ask_1": "ask_1 growing next slack Two wishes 1 of 3 done 20",
+		"ask_3": "ask_3 unheard backlog the terminal One more verse — 20",
 	} {
 		if got := words(w.rowOf(body, id)); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " UTC") {
 			t.Errorf("%s stands as %q, and not as %q with its age", id, got, want)

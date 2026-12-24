@@ -237,7 +237,7 @@ func TestAnEpicOpensInPlaceWithItsOpenStories(t *testing.T) {
 	address := ""
 	c.Run("location.pathname + location.search", &address)
 	w.equal("the open stories", inner(w.page(address)), ids[1:26]...)
-	w.has("a line", words(between(w.page(address), `id="in-platform/vault:sto_01">`, "</tr>")), "sto_01 idea Title of sto_01")
+	w.has("a line", words(between(w.page(address), `id="in-platform/vault:sto_01">`, "</tr>")), "sto_01 idea backlog Title of sto_01")
 	c.Click(".detail .cut a")
 	c.Wait(turned(vault, true) + " && document.querySelectorAll('.placed .row').length === 5")
 	const story = `[id="in-platform/vault:sto_27"]`

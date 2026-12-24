@@ -25,7 +25,7 @@ func (w *world) issue(when, key, tone, want string) {
 	if got := words(row); got != want {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
-	if !strings.Contains(row, `<span class="dot tone-`+tone+`"`) || !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
+	if !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
 		w.t.Errorf("%s: %s has not the colour %s: %s", when, key, tone, row)
 	}
 }

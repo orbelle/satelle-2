@@ -418,6 +418,10 @@ func TestARunThatFoundNothingEndsAtItsFirstStep(t *testing.T) {
 	if it = w.made()[2]; !it.Run.Failed() {
 		t.Errorf("the word of a script that failed: %+v", it.Run)
 	}
+	applied, state := w.fold()
+	if runs := w.made(); Faulted(applied, state, runs[0].ID) || !Faulted(applied, state, runs[2].ID) {
+		t.Error("a run that failed is no fault, or one that found nothing is")
+	}
 }
 
 func TestARunThatIsDueWhileTheLastOneGoesIsLeftOut(t *testing.T) {

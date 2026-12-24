@@ -248,6 +248,9 @@ func TestAListInShortStillSaysThatAMessageWaits(t *testing.T) {
 	if line := words(rowsOf(body)["s-sto_050"]); !strings.Contains(line, inLine) || !strings.Contains(line, "orchestrator") {
 		t.Errorf("the line of the message is %q", line)
 	}
+	if row := between(body, `<td class="id">sto_051</td>`, "</tr>"); whoIn(row) != "backlog" || strings.Contains(row, `class="dot`) {
+		t.Errorf("a line in short says %q under Who: %s", whoIn(row), row)
+	}
 }
 
 func TestWhoMayNotAskReadsTheMessagesAndHasNoField(t *testing.T) {

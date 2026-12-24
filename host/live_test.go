@@ -522,8 +522,8 @@ func TestTheLiveViewPutsWhatIsStoppedUnderActionsAndATrialUnderWaiting(t *testin
 			t.Errorf("there is a view of what is stopped: %+v", v)
 		}
 		for _, e := range v.Entries {
-			if e.ID == "sto_stops" && e.Asks != engine.ForOrchestrator {
-				t.Errorf("what is stopped waits for %q", e.Asks)
+			if e.ID == "sto_stops" && (e.Asks != engine.ForOrchestrator || e.Stands != engine.ForOrchestrator) {
+				t.Errorf("what is stopped waits for %q and stands with %q", e.Asks, e.Stands)
 			}
 		}
 	}

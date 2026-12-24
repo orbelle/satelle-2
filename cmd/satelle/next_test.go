@@ -67,7 +67,7 @@ func TestStatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 		t.Errorf("%+v", full)
 	}
 	out := w.ok("status")
-	if want := `(?s)\nfield is full, says gate space: 2 wait, and that is enough\nwaits for room, the first in line first: ` + outside + ", " + other + `\n.*\n  ` + root + ` +field +(nobody +)?Root +\d+s\n(    [^\n]*\n)*    holds 1 back\n`; !regexp.MustCompile(want).MatchString(out) || strings.Contains(out, "finish next") {
+	if want := `(?s)\nfield is full, says gate space: 2 wait, and that is enough\nwaits for room, the first in line first: ` + outside + ", " + other + `\n.*\n  ` + root + ` +field +\S+ +Root +\d+s\n(    [^\n]*\n)*    holds 1 back\n`; !regexp.MustCompile(want).MatchString(out) || strings.Contains(out, "finish next") {
 		t.Error(out)
 	}
 
@@ -76,7 +76,7 @@ func TestStatusSaysThatTheBacklogIsFullAndWhy(t *testing.T) {
 	if above := w.status().Next.Above; len(above) != 1 || above[0].ID != bug || above[0].Reason != "the site is down" {
 		t.Errorf("%+v", above)
 	}
-	if out := w.ok("status"); !regexp.MustCompile(`(?s), let in above the limit: 1\n.*\n  ` + bug + ` +field +(nobody +)?Bug +\d+s\n(    [^\n]*\n)*    let in above the limit \d+s ago: the site is down\n`).MatchString(out) {
+	if out := w.ok("status"); !regexp.MustCompile(`(?s), let in above the limit: 1\n.*\n  ` + bug + ` +field +\S+ +Bug +\d+s\n(    [^\n]*\n)*    let in above the limit \d+s ago: the site is down\n`).MatchString(out) {
 		t.Error(out)
 	}
 

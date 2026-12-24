@@ -629,7 +629,7 @@ func TestTheLineOfAnActionAsksFirstAndNamesItsStoryBehindIt(t *testing.T) {
 			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper Title of sto_6 ", doing),
 			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please? Title of sto_7 ", question),
 			"s-sto_1":      "sto_1 inking operator gate patron asks patron Ode to rain ",
-			"s-sto_3":      "sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick ",
+			"s-sto_3":      "sto_3 ! limbo operator set aside from inking: the ink ran dry Lost limerick ",
 			"queue-monday": "Queue operator queue monday holds 1 and waits to be started by person carries 1 ",
 		} {
 			if got := words(w.line(path, key)); !strings.HasPrefix(got, want) {

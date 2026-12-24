@@ -81,7 +81,7 @@ func (p page) Notices() table { return p.inTrouble("notices", "Notice", true) }
 
 func (p page) inTrouble(name, head string, notices bool) table {
 	t := p.table(name, "")
-	t.Class, t.Heads = "issues", []string{"", head, "Where", "What follows", "When"}
+	t.Class, t.Heads = "issues", []string{head, "Where", "What follows", "When"}
 	shorts := cloud.Shorts(p.Hosts)
 	for _, i := range p.found() {
 		if i.notice != notices {
@@ -99,7 +99,7 @@ func (p page) inTrouble(name, head string, notices bool) table {
 			who.Text, who.Label = none, ""
 		}
 		i.when.Class = "updated"
-		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when}
+		r.Cells = []cell{stage, who, r.Cells[0], i.when}
 		if r.Open {
 			r.Fields, r.Leads = i.fields, i.leads
 		}

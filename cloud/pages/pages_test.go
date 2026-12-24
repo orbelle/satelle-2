@@ -456,11 +456,11 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
 	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust step inking", "Actions 3")
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
-	w.shows(home+"start/idea", "sto_5 idea Untouched haiku gate worthy has no result that stands for this revision")
-	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf Ballad waits in queue monday")
+	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku gate worthy has no result that stands for this revision")
+	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf next Ballad waits in queue monday")
 	w.shows(home+"needs",
 		"sto_1 inking operator gate patron asks patron Ode to rain",
-		"sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick",
+		"sto_3 ! limbo operator set aside from inking: the ink ran dry Lost limerick",
 		"Queue operator queue monday holds 1 and waits to be started by person carries 1")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 
@@ -926,7 +926,7 @@ func TestTheStoryPageWritesItsLabelsWithTheirTopics(t *testing.T) {
 	w.toInking("sto_1")
 	w.finish(w.start("sto_1"), engine.Failed, "the ink ran dry", machine)
 	w.start("sto_1")
-	if got := words(between(w.page(listed+"/sto_1"), `<div class="where">`, "</div>")); got != "step :limbo" {
+	if got := words(between(w.page(listed+"/sto_1"), `<div class="where">`, "</div>")); got != "step :! limbo" {
 		t.Errorf("a story beside the way stands at %q", got)
 	}
 }

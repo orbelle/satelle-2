@@ -148,15 +148,15 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 	}
 	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "sto_6 idea worthy @ nuc Epic weigh")
 	w.has("AC1: an open run", w.opened("s-sto_6"), "Why gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Tags workflow :essay Machine nuc, since 20")
-	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea Untouched haiku gate worthy has no result")
+	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea backlog Untouched haiku gate worthy has no result")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Next waits for gate worthy")
 	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
-	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick")
+	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 ! limbo operator set aside from inking: the ink ran dry Lost limerick")
 	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
 	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
 	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator kind :do queue :monday")
-	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea Haiku on hold until it is taken off: no paper")
+	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea on hold Haiku on hold until it is taken off: no paper")
 	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Next is on hold until it is taken off: no paper")
 }
 
@@ -229,7 +229,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	open := w.line(standing+"?open=machine-4", "machine-4")
 	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
-	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip " href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
+	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step" href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
 	attic := w.opened("machine-7")
 	w.has("AC2: the open row", attic, "State idle", "Signed in by ann (key)", "Works on nothing", "Role handed the role back")
 	if strings.Contains(attic, "Takes less") {

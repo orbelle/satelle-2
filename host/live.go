@@ -225,7 +225,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), gone), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
 		l.Inbox = engine.NewRequests(applied, state)
-		l.Wishes = wished(state)
+		l.Wishes = wished(applied, state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
 		set := applied.Sets[applied.Current]
 		l.Process.Commit, l.Process.Date = set.Source, set.Commit.Date
@@ -325,7 +325,7 @@ func nextOf(applied engine.Applied, state engine.State, due []engine.Action, vie
 		if len(hosts) != 0 && !led {
 			instead = "is due, and no machine is prime now"
 		}
-		e := engine.Entry{ID: id, Title: it.Title, Step: it.Step}
+		e := engine.Entry{ID: id, Title: it.Title, Step: it.Step, Fault: engine.Faulted(applied, state, id)}
 		var says []string
 		aside, set := engine.SetAside(applied, state, id)
 		if set {
@@ -364,14 +364,14 @@ func nextOf(applied engine.Applied, state engine.State, due []engine.Action, vie
 	return next
 }
 
-func wished(state engine.State) *engine.View {
+func wished(applied engine.Applied, state engine.State) *engine.View {
 	all := engine.UnansweredWishes(state)
 	if len(all) == 0 {
 		return nil
 	}
 	v := &engine.View{Kind: engine.InWishes, Label: "Messages"}
 	for _, w := range all {
-		v.Entries = append(v.Entries, engine.Entry{ID: w.Item, Step: w.Step, Asks: engine.As(w.From, w.Role), Since: w.At, Title: fmt.Sprintf("%d: %s", w.ID, w.Text)})
+		v.Entries = append(v.Entries, engine.Entry{ID: w.Item, Step: w.Step, Asks: engine.As(w.From, w.Role), Since: w.At, Title: fmt.Sprintf("%d: %s", w.ID, w.Text), Fault: engine.Faulted(applied, state, w.Item)})
 	}
 	return v
 }
