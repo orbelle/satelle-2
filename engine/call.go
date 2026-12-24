@@ -370,14 +370,14 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 	var question *OpenCall
 	var first bool
 	var err error
-	right := func() string {
+	may := func() (string, error) {
 		if it, question, err = b.f.question(action); question != nil || err != nil {
-			return RightChange
+			return b.f.applied.works(by, it)
 		}
 		it, first, err = b.asking(action)
-		return b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators()))
+		return b.f.applied.role(by, b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators())))
 	}
-	return b.judged(by, right, one(func() (entry, error) {
+	return b.judged(by, may, one(func() (entry, error) {
 		if question != nil {
 			return b.judges(it, question, answer, note, by)
 		}
@@ -420,16 +420,16 @@ func (f *folder) mayAnswer(what string, first bool, by Actor) (person bool, err 
 func (b *Book) TakeBack(answer uint64, reason string, by Actor) (item string, err error) {
 	var it *Item
 	var g GivenAnswer
-	right := func() string {
+	may := func() (string, error) {
 		it, g = nil, GivenAnswer{}
 		for _, of := range b.f.state.Items {
 			if i := of.given(answer); i >= 0 {
 				it, g = of, of.Given[i]
 			}
 		}
-		return b.f.applied.toAnswer(by, it != nil && g.call.orchestrators())
+		return b.f.applied.role(by, b.f.applied.toAnswer(by, it != nil && g.call.orchestrators()))
 	}
-	err = b.judged(by, right, one(func() (entry, error) {
+	err = b.judged(by, may, one(func() (entry, error) {
 		person, err := b.f.mayAnswer("an answer is taken back", it != nil && g.call.First, by)
 		switch {
 		case err != nil:

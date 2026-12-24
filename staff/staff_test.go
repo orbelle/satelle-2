@@ -17,6 +17,7 @@ func crew() staff.Staff {
 func TestTheSmallerRightHoldsWhereTheSettingsAndTheMembershipDiffer(t *testing.T) {
 	t.Parallel()
 	s := crew()
+	developer := []string{staff.Ask, staff.Follow, staff.See, staff.Contribute, staff.Change}
 	s.People = map[string][]string{"ann": {"admin"}, "bo": {"developer"}, "cy": {"admin"}, "di": {"user"}, "ed": {"developer"}, "flo": {"developer", "user"}}
 	s.Members = []staff.Member{{Name: "ann"}, {"cy", "user"}, {"di", "developer"}, {"gus", "developer"}, {"flo", "user"}}
 	s.Out["ed"] = true
@@ -24,12 +25,12 @@ func TestTheSmallerRightHoldsWhereTheSettingsAndTheMembershipDiffer(t *testing.T
 		rights, roles []string
 	}{
 		"ann": {staff.Rights(), []string{"admin"}},
-		"bo":  {s.Roles["developer"], []string{"developer"}},
+		"bo":  {developer, []string{"developer"}},
 		"cy":  {s.Roles["user"], nil},
 		"di":  {s.Roles["user"], nil},
 		"ed":  {nil, nil},
 		"flo": {s.Roles["user"], []string{"user"}},
-		"gus": {s.Roles["developer"], []string{"developer"}},
+		"gus": {developer, []string{"developer"}},
 		"who": {nil, nil},
 	} {
 		if got := s.Rights(name); !slices.Equal(got, c.rights) {
@@ -60,5 +61,20 @@ func TestTheLastMemberWhoManagesKeepsThatRight(t *testing.T) {
 	s.Members = []staff.Member{{"cy", "user"}}
 	if s.Managed() {
 		t.Error("a factory without a member who may manage counts as managed")
+	}
+}
+
+func TestARoleWithTheSixEarlierRightsLacksNone(t *testing.T) {
+	t.Parallel()
+	s := crew()
+	s.Roles["earlier"] = []string{"ask", "follow", "see", "change", "answer", "manage"}
+	s.People = map[string][]string{"ann": {"earlier"}, "bo": {"admin"}}
+	s.Members = []staff.Member{{Name: "ann", Role: "earlier"}, {Name: "bo", Role: "developer"}}
+	if got := s.Rights("ann"); !slices.Equal(got, staff.Rights()) {
+		t.Errorf("whoever has the six earlier rights has %v, and not all of %v", got, staff.Rights())
+	}
+	want := []string{"people.bo says admin, and bo is a member as developer: only what both give holds, which is ask, follow, see, change"}
+	if got := s.Lessened(); !slices.Equal(got, want) {
+		t.Errorf("the notes are %q, and not %q", got, want)
 	}
 }

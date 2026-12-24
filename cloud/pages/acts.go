@@ -86,6 +86,11 @@ func (s sent) Says() string {
 		return "hold"
 	case cloud.ActUnhold:
 		return "take off hold"
+	case cloud.ActContributor:
+		if s.To == cloud.ContributorOut {
+			return strings.TrimSpace("take out contributor " + s.At)
+		}
+		return strings.TrimSpace("add contributor " + s.At)
 	}
 	return s.What + " " + s.About
 }
@@ -142,7 +147,7 @@ func (p page) address(act string) string { return p.Base + "acts/" + url.PathEsc
 
 func (p page) Answers(l line) (forms []form) {
 	it := p.state.Items[l.Item]
-	if !p.may(engine.RightChange) || it == nil || p.answered(l) {
+	if !p.works(it) || it == nil || p.answered(l) {
 		return nil
 	}
 	for _, open := range engine.Asks(it, p.who) {
@@ -154,7 +159,7 @@ func (p page) Answers(l line) (forms []form) {
 }
 
 func (p page) Moves(id string) (forms []form) {
-	if !p.may(engine.RightChange) {
+	if !p.works(p.state.Items[id]) {
 		return nil
 	}
 	for _, w := range engine.Routes(p.applied, p.state, id, p.who) {
@@ -165,7 +170,7 @@ func (p page) Moves(id string) (forms []form) {
 
 func (p page) Holds(id string) []form {
 	switch {
-	case !p.may(engine.RightChange):
+	case !p.works(p.state.Items[id]):
 		return nil
 	case engine.Pausable(p.applied, p.state, id, p.who) == nil:
 		return []form{p.form(cloud.Act{What: cloud.ActHold, About: id})}
@@ -350,7 +355,7 @@ func (p page) left(a cloud.Act) error {
 }
 
 func (p page) Confirms(s sent) []form {
-	if !p.may(engine.RightChange) || s.State != statePerson {
+	if !p.works(p.state.Items[s.About]) || s.State != statePerson {
 		return nil
 	}
 	f := form{Act: s.Act, Action: s.Href, Token: p.Account.Form}
@@ -422,7 +427,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
-	if a.What == cloud.ActHold || a.What == cloud.ActUnhold {
+	if a.What == cloud.ActHold || a.What == cloud.ActUnhold || a.What == cloud.ActContributor {
 		if err := h.names(ctx, factory); err != nil {
 			return false, err
 		}
@@ -435,7 +440,7 @@ func notNamed(by actors) error {
 }
 
 func (h *Pages) names(ctx context.Context, factory string) error {
-	_, err := h.read(ctx, factory, engine.RightChange, func(_ Factory, k *kept) (Answer, error) {
+	_, err := h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
 		if by := h.actors(ctx, k); !by.named {
 			return Answer{}, notNamed(by)
 		}
@@ -455,13 +460,14 @@ func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (
 		a, _ := actOf(acts, id)
 		home = a.What == cloud.ActReply
 		answers := home && access.May(engine.RightSee) && access.May(engine.RightAnswer)
-		if !access.May(engine.RightChange) && !answers && !ownAct(a, who) {
+		by := h.actors(ctx, k)
+		proposed := a.Waiting() && by.works(k, k.state.Items[a.About])
+		if !access.May(engine.RightChange) && !answers && !ownAct(a, who) && !proposed {
 			return Answer{}, ErrNotFound
 		}
 		if !home {
 			return Answer{}, nil
 		}
-		by := h.actors(ctx, k)
 		if !by.named {
 			return Answer{}, notNamed(by)
 		}

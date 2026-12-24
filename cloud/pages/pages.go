@@ -113,6 +113,8 @@ type page struct {
 	machines, agents int
 }
 
+func (p page) works(it *engine.Item) bool { return p.named && p.applied.MayWork(p.who, it) == nil }
+
 func (p page) may(right string) bool { return p.named && p.applied.May(p.who, right) == nil }
 
 func (p page) Title(id string) string {
@@ -162,8 +164,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
-	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
-	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, ownStory)))
+	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", h.stories))
+	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))

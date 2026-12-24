@@ -54,6 +54,7 @@ func mayDo(rights []string) string {
 		{engine.RightAsk, engine.RightChange, "raise requests"},
 		{engine.RightFollow, engine.RightSee, "follow their own requests"},
 		{engine.RightSee, "", "see everything of the factory"},
+		{engine.RightContribute, engine.RightChange, "change the stories they contribute to"},
 		{engine.RightChange, "", "change stories and run the work"},
 		{engine.RightAnswer, "", "answer what needs a person"},
 		{engine.RightManage, "", "manage the settings and the members"},

@@ -121,6 +121,20 @@ satelle story tag sto_1 sto_2 --add epic:web --remove epic:cli
 Update every machine of the factory and its server before the first `satelle story tag`. An earlier program refuses a
 ledger with a record that it does not know.
 
+## Let somebody contribute to a story
+
+A role with the right `contribute` changes only the stories that its person contributes to. See "What a role may do" in
+[The files of a factory](SUBSTRATE.md). Whoever raised a story contributes to it. Others are added and taken out:
+
+```sh
+satelle story contributor sto_1 add bo
+satelle story contributor sto_1 remove bo
+```
+
+- A contributor of the story does it, or whoever has the right `change`. It prints who contributes now.
+- The page of the story does the same under Contributors, and Mine in the list of stories shows your own.
+- With several machines the command is run on the prime. It is not kept for later while the server is away.
+
 ## Try a commit before it is applied
 
 A change of the substrate can be tried by a real story while every other story stays on the applied commit:
@@ -591,8 +605,8 @@ comes in and when they were last here: when they last opened a page of this fact
 form there or had their AI client call a tool for it. An open tab that refreshes itself and
 the work of a machine do not count. A row opens to take an invitation back, give a member
 another role, or take one out. Before somebody is taken out, or is given or invited to a role
-with `manage`, the page asks once more. A change holds for their next request. A machine that they signed in no longer reaches the
-factory once they lack one of the six rights.
+with `manage`, the page asks once more. A change holds for their next request. A machine that
+they signed in no longer reaches the factory once they lack one of the rights.
 
 The prime writes each change into the ledger. A prime with an older satelle leaves the
 changes waiting on the server, where they hold already, until it is updated.

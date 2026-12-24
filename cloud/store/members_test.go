@@ -223,7 +223,8 @@ func TestANameOfAFactoryStaysWithOnePerson(t *testing.T) {
 func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	t.Parallel()
 	d := manned(t)
-	bo, _ := d.joins("bo", "admin")
+	d.describes(table{"admin": staff.Rights(), "developer": roles["developer"], "earlier": {"ask", "follow", "see", "change", "answer", "manage"}}, table{"ann": {"admin"}})
+	bo, _ := d.joins("bo", "earlier")
 	reads := func(token string) bool {
 		t.Helper()
 		who, err := d.hub.Who(t.Context(), token)

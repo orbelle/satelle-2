@@ -29,7 +29,7 @@ type club struct {
 }
 
 var ranks = map[string][]string{
-	"asker": {"ask"}, "follower": {"follow"}, "seer": {"see"}, "changer": {"change"}, "answerer": {"answer"}, "manager": {"manage"}, "admin": staff.Rights(),
+	"asker": {"ask"}, "follower": {"follow"}, "seer": {"see"}, "contributor": {"contribute"}, "changer": {"change"}, "answerer": {"answer"}, "manager": {"manage"}, "admin": staff.Rights(),
 }
 
 func ranked(set *engine.Set) {
@@ -111,7 +111,7 @@ func (c *club) gives(values url.Values) {
 }
 
 func has(role string, any ...string) bool {
-	return slices.ContainsFunc(any, func(right string) bool { return slices.Contains(ranks[role], right) })
+	return slices.ContainsFunc(any, func(right string) bool { return staff.Gives(ranks[role], right) })
 }
 
 func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {

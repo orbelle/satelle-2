@@ -125,7 +125,7 @@ func (f *folder) question(action uint64) (*Item, *OpenCall, error) {
 					now = fmt.Sprintf("; action %d asks now", open.ID)
 				}
 			}
-			return nil, nil, refuse("action %d is closed: it asked about revision %s of %s, which was replaced by %s%s", action, old.Was, it.ID, old.Now, now)
+			return it, nil, refuse("action %d is closed: it asked about revision %s of %s, which was replaced by %s%s", action, old.Was, it.ID, old.Now, now)
 		}
 	}
 	return nil, nil, nil

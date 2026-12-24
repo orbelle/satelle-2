@@ -105,6 +105,8 @@ func TestMembersListsPeopleAndOpenInvitationsWithWhatTheirRolesMayDo(t *testing.
 	}
 	w.has("an invitation", w.openedAt(membersAt, "invitation-7"), "May "+reads, "Comes in dee@example.com, by link, until 2031-02-03 04:05 UTC", "Last here not yet", "Take back")
 	w.shows(membersAt, "keeper "+keeps, "mute nothing", "reader "+reads)
+	w.source.crew.Rights["reader"] = []string{"ask", "follow", "see", "contribute"}
+	w.shows(membersAt, "keeper "+keeps, "reader "+reads+", change the stories they contribute to")
 }
 
 func TestTheLastWhoManagesIsToldWhyTheyStay(t *testing.T) {

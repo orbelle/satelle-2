@@ -282,6 +282,26 @@ func (c call) storyTag(f *host.Factory) error {
 	return nil
 }
 
+func (c call) storyContributor(f *host.Factory) error {
+	id, way, name := c.args[0], c.args[1], c.args[2]
+	if way != "add" && way != "remove" {
+		return errUsage
+	}
+	by, err := c.change(f, "story contributor")
+	if err != nil {
+		return err
+	}
+	names, err := f.Contributor(id, name, way == "remove", by.Actor)
+	if err != nil {
+		return err
+	}
+	if len(names) == 0 {
+		names = []string{"nobody"}
+	}
+	c.say("%s contributes to %s", strings.Join(names, ", "), id)
+	return nil
+}
+
 func (c call) request(f *host.Factory) error {
 	s, err := c.asked()
 	if err != nil {

@@ -102,7 +102,7 @@ func (p page) dress(d draft) *draft {
 }
 
 func (p page) Change(t told) *draft {
-	if !p.may(engine.RightChange) {
+	if !p.works(t.Item) {
 		return nil
 	}
 	if t.typed != nil {

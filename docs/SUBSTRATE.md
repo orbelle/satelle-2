@@ -46,7 +46,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name in the factory on the web. A person who is neither named here nor a member has no right once `roles` describes any role; before that they only look. See "Members". Once `roles` describes any role, each role here is one of those. |
-| `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `change`, `answer` and `manage`. Without the table `roles` nothing is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `contribute`, `change`, `answer` and `manage`. Without the table `roles` nothing is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
@@ -93,14 +93,16 @@ which rights each has is the choice of the factory. The rights are these:
 | `ask` | Raise a request: a story. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
-| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request. |
+| `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see` and raising a request, and nothing else of `change`. |
+| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. |
 
 ```toml
 [roles]
 user = ["ask", "follow"]
-developer = ["ask", "follow", "see", "change"]
+developer = ["contribute"]
+maintainer = ["ask", "follow", "see", "change"]
 admin = ["ask", "follow", "see", "change", "answer", "manage"]
 service = ["ask", "follow"]
 
@@ -108,6 +110,7 @@ service = ["ask", "follow"]
 ann = ["admin"]
 bo = ["developer"]
 cy = ["user"]
+di = ["maintainer"]
 monitor = ["service"]
 ```
 
@@ -115,11 +118,23 @@ monitor = ["service"]
   applied. It is refused with the right that is missing. `see` and `follow` are judged for what `satelle` shows in a
   shell: `story ls` lists only what the person may see. The server judges each page, list, count and search, and each
   tool of an AI client, before it answers. What somebody may not see answers as what does not exist.
-- Who has `follow` and not `see` finds on the web their own requests with title, text, step and times, and nothing else
-  of the factory: also no count of others, no machine and no agent. An own request is one that they raised, or that an
-  AI client raised for them.
+- Who has `follow` and not `see` finds on the web their own requests with title, text, step, times and
+  contributors, and nothing else of the factory: also no count of others, no machine and no agent. An own request is one
+  that they raised, or that an AI client raised for them.
+- A story has contributors: who raised it, or the person for whom an AI client did, and the people whom somebody adds. A
+  story that a script or the orchestrator raised starts with none, and a task has none.
+- Whoever has `change` adds and takes out contributors, and so does a contributor who has at least `follow`. Only a
+  person of the factory is added. Whoever raised the story is not taken out. The ledger names each change with who did it:
+  `story.contributor-added` and `story.contributor-removed`.
+- To contribute gives no right by itself: the role has to give `contribute`. Who has it and does not contribute to a story
+  is refused with the right that is missing and the names of those who can add them.
+- The page of a story shows its contributors, and the filter Mine of the list shows the stories that one contributes to.
+  The page has the forms to add and take out once a role names `contribute`. In a shell it is
+  `satelle story contributor`: see "Let somebody contribute to a story" in RUN.md.
+- A program from before `contribute` refuses the file: give the right to a role only when every machine and the server run
+  a release that knows it.
 - The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
-  both that role and `change`.
+  both that role and `change`, or `contribute` for a story of their own.
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
   `manage`. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
@@ -151,7 +166,7 @@ A factory on a server has members. Each has one role that `roles` describes, and
   Members, which shows them. The server also keeps when each member was last in the factory, only the last time and not
   in the ledger, and forgets it when they are taken out.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
-  ledger, so it reaches a factory only while the person who signed it in has all six rights there.
+  ledger, so it reaches a factory only while the person who signed it in has every right there.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
   `member.joined`, `member.changed` and `member.left`.
 - A person under `people` who is no member keeps what `people` gives. Where a member is under `people` too, only what both
@@ -522,7 +537,7 @@ when = { paths = ["deploy/**"] }
   are `yes` and `no` with what follows from each, and its reason names the gate and the revision.
 - The answer is the verdict of the gate, for that revision only: `yes` passes it and `no` fails it, with the note as the
   reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`. It needs the
-  right `change` where the factory describes roles, and cannot be taken back.
+  right `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
 - No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
   orchestrator, which cannot answer it. It passes the question on with `yes` or `no` as its recommendation and the reason
   in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without

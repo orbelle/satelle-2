@@ -558,7 +558,7 @@ func (f Filter) query() (url.Values, error) {
 
 func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list, List[RowAnswer]) {
 	q.Set("page", outer(asked, size, rows))
-	_, content, _ := stories(k, asking(ctx, "", q))
+	_, content, _ := stories(k, asking(ctx, "", q), "")
 	l := content.(*list)
 	return l, inside(l.items(), l.part, rows, size, asked, k.rowOf)
 }
