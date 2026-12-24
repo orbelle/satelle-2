@@ -62,7 +62,7 @@ func (r *reader) sends(path, button string, values url.Values) *browsertest.Page
 func (r *reader) lines(when string, page *browsertest.Page, want ...string) {
 	r.w.t.Helper()
 	got := linesOf(page.Body)
-	if len(got) != len(want) || !strings.Contains(page.Body, "<h1>Now</h1>") {
+	if len(got) != len(want) || !strings.Contains(page.Body, "<h1>Active</h1>") {
 		r.w.t.Fatalf("%s: %s shows the lines %q, and not %q", when, page.URL, got, want)
 	}
 	for i, text := range want {
@@ -80,7 +80,7 @@ func as(a cloud.Act) engine.Actor {
 	return by
 }
 
-func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
+func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	action := w.asks("sto_6", choosing)
@@ -117,7 +117,7 @@ func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	}
 }
 
-func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T) {
+func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	action := w.asks("sto_6", choosing)
@@ -129,7 +129,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 		body := r.Open(r.base + opens(atNow, key)).Body
 		closed, detail, found := strings.Cut(rowsOf(body)[key], `<tr class="detail">`)
 		if !found {
-			t.Fatalf("Now does not open %s:\n%s", key, words(body))
+			t.Fatalf("Active does not open %s:\n%s", key, words(body))
 		}
 		return words(closed), detail
 	}
@@ -137,7 +137,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 		t.Helper()
 		closed, detail = row(key)
 		if got := strings.Contains(detail, `name="what"`); got != want {
-			t.Errorf("%s Now offers a form for %s: %t", when, key, got)
+			t.Errorf("%s Active offers a form for %s: %t", when, key, got)
 		}
 		return closed, detail
 	}
@@ -174,7 +174,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 	}
 }
 
-func TestARefreshOfNowSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.T) {
+func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
@@ -210,7 +210,7 @@ func TestARefreshOfNowSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.T) 
 		t.Helper()
 		d.change(do)
 		if got := d.tick(10 * time.Second); got != "changes page" {
-			t.Errorf("Now asks for %q", got)
+			t.Errorf("Active asks for %q", got)
 		}
 		d.is("after the refresh", "window.stayed")
 	}
@@ -275,7 +275,7 @@ func TestTheLineOfAnActIsForItsSenderAndGoesOnceTheActWasTaken(t *testing.T) {
 
 	sent := holds("sto_2")
 	taken("sto_2")
-	r.lines("taken before Now was shown", r.Follow(sent), "hold was carried out")
+	r.lines("taken before Active was shown", r.Follow(sent), "hold was carried out")
 	r.lines("loaded after that", r.Open(r.base+atNow))
 
 	sent = holds("sto_3")
@@ -288,7 +288,7 @@ func TestTheLineOfAnActIsForItsSenderAndGoesOnceTheActWasTaken(t *testing.T) {
 	r.lines("after the refusal was read", r.Open(r.base+atNow))
 }
 
-func TestGoingBackOrReloadingNowSendsNoActAgain(t *testing.T) {
+func TestGoingBackOrReloadingActiveSendsNoActAgain(t *testing.T) {
 	w := newWorld(t)
 	for i := range 25 {
 		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Title: "Ode"})
@@ -407,7 +407,7 @@ func TestTheButtonGoesAndTheLineSaysSoOnceWorkHasBegun(t *testing.T) {
 		t.Helper()
 		d.change(do)
 		if got := d.tick(10 * time.Second); got != "changes page" {
-			t.Errorf("Now asks for %q", got)
+			t.Errorf("Active asks for %q", got)
 		}
 	}
 	d.is("before a machine took it", button)
@@ -453,7 +453,7 @@ func TestAnAnswerThatIsTakenBackLeadsToNowWhereTheActionIsOpenAgain(t *testing.T
 			r.lines("once it was pressed", now, says+"is being taken back")
 			back := w.last()
 			if back.What != cloud.ActTakeBack || back.To != reply.ID || offersBack(now.Body, reply) {
-				t.Fatalf("stored is %+v, and Now says %s", back, words(now.Body))
+				t.Fatalf("stored is %+v, and Active says %s", back, words(now.Body))
 			}
 			w.carries(back)
 			r.lines("after a machine took it back", r.Open(r.base+atNow), says+"was taken back")

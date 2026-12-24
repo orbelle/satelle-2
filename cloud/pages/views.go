@@ -119,12 +119,7 @@ type folder struct {
 	entries []placed
 }
 
-func (f folder) Size() string {
-	if f.room != nil {
-		return fmt.Sprintf("%d / %d", f.number(), f.room.Limit)
-	}
-	return fmt.Sprint(f.number())
-}
+func (f folder) Size() string { return fmt.Sprint(f.number()) }
 
 func (f folder) number() int {
 	if f.room != nil {
@@ -140,13 +135,14 @@ type label struct {
 }
 
 type labels struct {
-	Name string
-	all  []label
+	Name  string
+	all   []label
+	first int
 }
 
-func (l labels) First() []label { return l.all[:min(shown, len(l.all))] }
+func (l labels) First() []label { return l.all[:l.first] }
 
-func (l labels) Others() []label { return l.all[len(l.First()):] }
+func (l labels) Others() []label { return l.all[l.first:] }
 
 func filterAt(show, open string) string {
 	q := url.Values{"show": {show}}
@@ -209,17 +205,24 @@ func (k *kept) sort(due []engine.Action) {
 		}
 		k.views = append(k.views, f)
 	}
-	categories, tags := map[string]int{}, map[string]int{}
+	k.open = 0
+	categories, tags, carried := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, it := range k.state.Items {
 		if it.Ended {
 			continue
 		}
+		story := 1
+		if it.IsTask() {
+			story = 0
+		}
+		k.open += story
 		categories[it.Category]++
 		for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
 			tags[tag]++
+			carried[tag] += story
 		}
 	}
-	k.groups = []labels{k.labels("Categories", ofCategory, categories), k.labels("Tags", ofTag, tags)}
+	k.groups = []labels{k.labels("Categories", ofCategory, categories, func(string) bool { return false }), k.labels("Tags", ofTag, tags, func(tag string) bool { return carried[tag] < 2 })}
 	k.epics = k.counted()
 }
 
@@ -260,13 +263,16 @@ func (k *kept) opens(r *http.Request) []string {
 	return append(k.answer(e.it), e.it.ID)
 }
 
-func (k *kept) labels(name string, by facet, counts map[string]int) labels {
+func (k *kept) labels(name string, by facet, counts map[string]int, rare func(string) bool) labels {
 	delete(counts, "")
 	l := labels{Name: name}
 	for value, n := range counts {
 		l.all = append(l.all, label{value, k.search(by, value), n})
 	}
 	slices.SortFunc(l.all, func(a, b label) int { return cmp.Or(b.Count-a.Count, strings.Compare(a.Name, b.Name)) })
+	often := slices.DeleteFunc(slices.Clone(l.all), func(a label) bool { return rare(a.Name) })
+	l.all = append(often, slices.DeleteFunc(l.all, func(a label) bool { return !rare(a.Name) })...)
+	l.first = min(shown, len(often))
 	return l
 }
 
@@ -321,7 +327,7 @@ func now(k *kept, r *http.Request) (string, any, bool) {
 		i := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == of[0] })
 		c.Groups = append(c.Groups, k.viewed(k.views[i], r, of[1]))
 	}
-	return "Now", c, true
+	return "Active", c, true
 }
 
 func actions(k *kept, r *http.Request) (string, any, bool) {
@@ -370,11 +376,12 @@ func crew(k *kept, _ *http.Request) (string, any, bool) {
 }
 
 type place struct {
-	Label  string
-	Href   string
-	Number string
-	Tone   string
-	Active bool
+	Label   string
+	Href    string
+	Number  string
+	Tone    string
+	Stopped string
+	Active  bool
 }
 
 func (p page) Views() [][]place {
@@ -385,29 +392,38 @@ func (p page) Views() [][]place {
 	add := func(all []place, label, at, number string) []place {
 		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
 	}
-	work, rest := add(nil, "Now", "", ""), []place(nil)
-	asked := engine.NewRequests(p.kept.applied, p.kept.state)
+	work := add(nil, "Active", "", "")
 	for _, f := range p.views {
-		if len(f.entries) != 0 || f.kind == engine.InRunning {
+		switch f.kind {
+		case engine.InRunning:
+			work[0].Number = f.Size()
+		case engine.InStopped:
+			if len(f.entries) != 0 {
+				work[0].Stopped = f.Size() + " stopped"
+			}
+		case engine.InActions:
 			work = add(work, f.Label, f.at, f.Size())
-			if f.kind == engine.InActions && slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" }) {
+			if slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" }) {
 				work[len(work)-1].Tone = toneSome
 			}
 		}
-		if f.kind == engine.InActions && asked != nil {
-			work = add(work, asked.Label, atInbox, fmt.Sprint(len(asked.Entries)))
-		}
 	}
+	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
+		work = add(work, asked.Label, atInbox, fmt.Sprintf("%d new", len(asked.Entries)))
+	}
+	work = add(work, "Stories", atStories, fmt.Sprint(p.kept.open))
+	var rest []place
+	if p.kept.aim() != nil {
+		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
+	}
+	rest = add(rest, "Performance", atPerformance, "")
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
 	}
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
 	}
-	if p.kept.aim() != nil {
-		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
-	}
-	return [][]place{work, add(rest, "Performance", atPerformance, "")}
+	return [][]place{work, rest}
 }
 
 func (p page) Labels() []labels { return p.groups }

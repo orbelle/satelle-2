@@ -97,7 +97,7 @@ func TestTheMenuCountsTheEpicsWithAnOpenStory(t *testing.T) {
 	}
 	w.printed("sto_1")
 	views := textsOf(viewsOf(w.page(epics)))
-	w.equal("the end of the menu", views[len(views)-4:], "Machines 1", "Agents 1", "Epics 3", "Performance")
+	w.equal("the end of the menu", views[len(views)-4:], "Epics 3", "Performance", "Machines 1", "Agents 1")
 	if title := words(between(w.page(epics), "<h1>", "</h1>")); title != "Epics 3" {
 		t.Errorf("the page is called %q", title)
 	}

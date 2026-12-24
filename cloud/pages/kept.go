@@ -39,6 +39,7 @@ type kept struct {
 	views   []folder
 	placed  map[string]placed
 	groups  []labels
+	open    int
 	epics   []epic
 	hosts   []cloud.Host
 	gone    []string

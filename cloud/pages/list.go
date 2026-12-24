@@ -288,7 +288,7 @@ func (l *list) fits(k *kept, e placed) bool {
 
 func stories(k *kept, r *http.Request) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{names: k.opens(r)}
+	l := &list{names: k.opens(r), at: k.to(atStories)}
 	l.read(q, k.views)
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
@@ -297,9 +297,6 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	var all []hit
 	for _, f := range k.views {
 		g := found{tab: l.tab(f.Label, f.show)}
-		if g.Active {
-			l.at = k.to(f.at)
-		}
 		for _, e := range f.entries {
 			if e.it != nil && e.it.Ended {
 				if l.query.Has(ofKind.name()) {

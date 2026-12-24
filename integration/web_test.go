@@ -123,13 +123,13 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	now := w.browser.Open(w.server + "/f/trial/now")
 	back := regexp.MustCompile(`<form method="post" action="([^"]+/back)">`).FindStringSubmatch(now.Body)
 	if back == nil {
-		t.Fatalf("Now does not offer to take the answer back:\n%s", shown(now.Body))
+		t.Fatalf("Active does not offer to take the answer back:\n%s", shown(now.Body))
 	}
 	now = w.browser.Follow(w.browser.Submit(now, back[1], nil))
 	if !strings.HasSuffix(now.URL.Path, "/now") {
 		t.Errorf("taking it back leads to %s", now.URL)
 	}
-	w.await("Now says that the answer was taken back", func() bool {
+	w.await("Active says that the answer was taken back", func() bool {
 		said := shown(now.Body)
 		now = w.browser.Open(w.server + "/f/trial/now")
 		return strings.Contains(said, "Which ink: 2: Blue was taken back")

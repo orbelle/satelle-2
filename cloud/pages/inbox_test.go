@@ -226,26 +226,26 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 			t.Errorf("%s has %q marked, and not %q", path, on, active)
 		}
 	}
-	at(home, "Now", "Now")
-	at(asked, "Inbox", "Inbox 2")
-	w.equal("with no action", textsOf(viewsOf(w.page(home))[:2]), "Now", "Inbox 2")
+	at(home, "Active", "Active 0")
+	at(asked, "Inbox", "Inbox 2 new")
+	w.equal("with no action", textsOf(viewsOf(w.page(home))[:4]), "Active 0", "Actions 0", "Inbox 2 new", "Stories 6")
 	w.sows("ask_3", nil, seed("sto_verse", "The verse", ""))
-	at(asked, "Inbox", "Inbox 1")
+	at(asked, "Inbox", "Inbox 1 new")
 	w.create("sto_judged", engine.Created{Title: "Judged"})
 	w.toPatron("sto_judged")
 	views := viewsOf(w.page(home))
-	w.equal("with an action", textsOf(views[:3]), "Now", "Actions 1", "Inbox 1")
+	w.equal("with an action", textsOf(views[:3]), "Active 0", "Actions 1", "Inbox 1 new")
 	w.equal("they lead to their pages", hrefs(views[:3]), home, home+"needs", asked)
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.Inbox.Name = "Wishes & more"
 	})
-	at(asked, "Wishes & more", "Wishes & more 1")
+	at(asked, "Wishes & more", "Wishes & more 1 new")
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.Inbox = nil
 	})
-	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:2]), "Now", "Actions 1")
+	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 0", "Actions 1", "Stories 8")
 	if code := w.get(asked).Code; code != 404 {
 		t.Errorf("without an inbox its address answers %d", code)
 	}

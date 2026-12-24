@@ -32,11 +32,16 @@ func working(id int64, name string) cloud.Host {
 	return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: time.Now(), Offer: offers("2.3.32", "0123abcd", 12, 12, "")}
 }
 
-func TestNowSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
+func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	home4, attic := working(4, "home"), working(7, "attic")
-	before := textsOf(viewsOf(w.page(home)))
+	menu := func(body string) []string {
+		return slices.DeleteFunc(textsOf(viewsOf(body)), func(text string) bool {
+			return strings.HasPrefix(text, "Machines") || strings.HasPrefix(text, "Agents")
+		})
+	}
+	before := menu(w.page(home))
 	offer := func(more string) json.RawMessage { return json.RawMessage(`{"items":2` + more + `}`) }
 	for _, c := range []struct {
 		when, kind  string
@@ -65,9 +70,9 @@ func TestNowSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 		body := w.page(home)
 		w.equal(c.when+", the issues", issuesOf(body), key)
 		if heads := headsOf(body); !slices.Equal(heads, []string{"Issues 1", "Actions 2", "Stopped 1", "Running 1"}) {
-			t.Errorf("%s: the groups of Now are %q", c.when, heads)
+			t.Errorf("%s: the groups of Active are %q", c.when, heads)
 		}
-		if views := textsOf(viewsOf(body)); !slices.Equal(views[:len(before)-3], before[:len(before)-3]) {
+		if views := menu(body); !slices.Equal(views, before) {
 			t.Errorf("%s: the views are %q, and not %q", c.when, views, before)
 		}
 		w.source.hosts = []cloud.Host{nuc}
@@ -85,13 +90,13 @@ func TestNowSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	w = newWorld(t)
 	w.source.hosts = []cloud.Host{lacks}
 	w.shows("/f/", "Actions 0")
-	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Now", "Running 0", "Machines 1", "Performance")
+	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance", "Machines 1")
 	if row := w.line(opens(home, "issue-lacks-5"), "issue-lacks-5"); !strings.Contains(row, `class="detail"`) || strings.Contains(row, "<form") || w.source.about != 0 {
 		t.Errorf("an open issue asks for an answer, or for %d acts: %s", w.source.about, row)
 	}
 }
 
-func TestNowSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
+func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	noon := time.Now().Add(26 * time.Hour)
@@ -201,7 +206,7 @@ func TestAMachineThatWasSwitchedOffOrTakenOutIsNoIssue(t *testing.T) {
 		body := w.page(home)
 		w.equal(when, issuesOf(body), want...)
 		if shown := strings.Contains(body, "<h2>Issues"); shown != (len(want) != 0) {
-			t.Errorf("%s: Now has a group Issues: %t", when, shown)
+			t.Errorf("%s: Active has a group Issues: %t", when, shown)
 		}
 	}
 	check("a machine that does not answer", []cloud.Host{working(4, "home"), nuc}, "issue-away-5")
@@ -235,7 +240,7 @@ func TestAMachineThatTakesFewerItemsThanItsMostIsNoIssue(t *testing.T) {
 	body := w.page(home)
 	w.equal("machines that are well used", issuesOf(body))
 	if strings.Contains(body, "<h2>Issues") {
-		t.Errorf("Now has a group Issues: %s", body)
+		t.Errorf("Active has a group Issues: %s", body)
 	}
 }
 
@@ -283,7 +288,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	}
 }
 
-func TestAnIssueLeavesNowOnceTheTroubleIsOver(t *testing.T) {
+func TestAnIssueLeavesActiveOnceTheTroubleIsOver(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	loaded := working(4, "nuc")

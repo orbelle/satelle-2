@@ -93,6 +93,8 @@ details .write { margin-top: var(--space-3); }
 .views a[aria-current] { background: var(--chip); color: var(--accent); font-weight: 600; }
 .views .count, .labels .count { white-space: nowrap; line-height: 1.9; }
 .views .tone-waiting { color: var(--state-waiting); }
+.views .tone-held { color: var(--state-held); }
+.views a > :first-child { margin-left: auto; }
 .labels section + section { margin-top: var(--space-4); }
 .labels h2 { margin: 0 0 var(--space-1); padding: 0 var(--space-3); font-size: 11px; letter-spacing: 0.06em; text-transform: uppercase; color: var(--muted); }
 .labels a { font-size: var(--text-meta); }
@@ -306,7 +308,7 @@ details .write { margin-top: var(--space-3); }
   .mail { grid-template-columns: minmax(0, 1fr); grid-template-rows: none; gap: var(--space-4); }
   .mail .entries { grid-column: 1; grid-row: auto; }
   .views { display: flex; border-bottom: 1px solid var(--line); }
-  .labels, .find, .views li + li, .views ul + ul, .views:has(ul:first-child > li:first-child > [aria-current]) { display: none; }
+  .labels, .find, .views .count, .views li + li, .views ul + ul, .views:has(ul:first-child > li:first-child > [aria-current]) { display: none; }
   .views a:focus-visible { outline-offset: -2px; }
 }
 

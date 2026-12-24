@@ -344,7 +344,7 @@ func configIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
-		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Now says so", configFile)
+		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
 	}
 	if p := c.Parallel; p != nil {
 		if fault := assume(p); fault != "" {

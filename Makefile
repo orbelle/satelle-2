@@ -40,7 +40,7 @@ overlap:
 	@go run ./cmd/with-postgres go run ./cmd/overlap $(PACKAGES)
 
 pictures:
-	SATELLE_TEST_PICTURES=1 go test -count=1 -run '^(TestAC16NowAndTheWaitingStoriesLookAsKept|TestEachKindOfRowLooksAsKeptClosedAndOpen)$$' ./cloud/pages
+	SATELLE_TEST_PICTURES=1 go test -count=1 -run '^(TestActiveAndTheWaitingStoriesLookAsKept|TestEachKindOfRowLooksAsKeptClosedAndOpen)$$' ./cloud/pages
 
 check:
 	@bad=$$(gofmt -l .); test -z "$$bad" || { echo "gofmt needed:" >&2; echo "$$bad" >&2; exit 1; }

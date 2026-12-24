@@ -117,7 +117,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	w.await("what was started by hand ends", func() bool { return killed.ended(by...) })
 	before := len(killed.log().slots("dust"))
 	one, two := killed.issue(), next.issue()
-	w.await("while both machines work Now says that of neither", func() bool {
+	w.await("while both machines work Active says that of neither", func() bool {
 		body := w.open("/f/trial/")
 		return !strings.Contains(body, one) && !strings.Contains(body, two)
 	})
@@ -126,7 +126,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	w.kill(killed.serving)
 	testutil.KillUnder(t, killed.home, w.said)
 	w.await("the other machine is prime", func() bool { return next.status().prime() })
-	w.await("Now says that the first does not answer, and that the work goes on", func() bool {
+	w.await("Active says that the first does not answer, and that the work goes on", func() bool {
 		body := w.open("/f/trial/")
 		_, row, found := strings.Cut(body, one)
 		row, _, _ = strings.Cut(row, "</tr>")
@@ -159,6 +159,6 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return strings.Contains(w.opened("machines", second), "State gone")
 	})
 	if body := w.open("/f/trial/"); strings.Contains(body, two) || !strings.Contains(body, one) {
-		t.Errorf("once the second was stopped in order Now is\n%s", body)
+		t.Errorf("once the second was stopped in order Active is\n%s", body)
 	}
 }

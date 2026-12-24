@@ -97,7 +97,7 @@ func (w *world) looksAsKept(what, file string, shoot func(path string)) {
 	}
 }
 
-func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
+func TestActiveAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	w := layout(t)
 	for _, c := range []struct {
 		id   string
@@ -122,7 +122,7 @@ func TestAC16NowAndTheWaitingStoriesLookAsKept(t *testing.T) {
 				c.Open(base + path)
 				c.Wait("location.pathname + location.search === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
 				c.Run(fmt.Sprintf(stilled, scheme), nil)
-				w.looksAsKept("AC16: "+path, fmt.Sprintf("%s-%d-%s.png", name, width, scheme), c.Shoot)
+				w.looksAsKept(path, fmt.Sprintf("%s-%d-%s.png", name, width, scheme), c.Shoot)
 			}
 		}
 	}

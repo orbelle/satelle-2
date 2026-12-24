@@ -238,7 +238,7 @@ func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 	if strings.HasSuffix(last.URL.Path, "/now") {
 		link := regexp.MustCompile(`Sent for [^<]*<a href="([^"]+)">`).FindStringSubmatch(last.Body)
 		if link == nil {
-			w.t.Fatalf("Now does not say what was sent:\n%s", last.Body)
+			w.t.Fatalf("Active does not say what was sent:\n%s", last.Body)
 		}
 		at = w.server + link[1]
 	}

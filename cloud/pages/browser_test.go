@@ -523,10 +523,10 @@ func TestTheHeaderIsRightInBothThemesAC8(t *testing.T) {
 const menuShown = `(() => {
 	const shown = e => e.checkVisibility();
 	return [...document.querySelectorAll('.views, .labels, .find')].flatMap(e => [e, ...e.querySelectorAll('*')])
-		.filter(e => shown(e) && ![...e.children].some(shown)).map(e => e.localName + ' ' + e.textContent.trim());
+		.filter(e => shown(e) && ![...e.children].some(shown)).map(e => e.localName + ' ' + e.innerText.trim());
 })()`
 
-func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
+func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T) {
 	t.Parallel()
 	full := layout(t)
 	full.raise("sto_tagged", "mood:wet")
@@ -549,7 +549,7 @@ func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
 		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
 			opens(home+"machines", "machine-4"), opens(home+"agents", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
-			menu := []string{"a Now"}
+			menu := []string{"a Active"}
 			if path == home {
 				menu = nil
 			}
@@ -587,7 +587,7 @@ func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
 							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
 							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
 					})()`, &now)
-					if now.Title != "Now" || !slices.Equal(now.Groups, []string{"Actions", "Stopped", "Running"}) || !now.Below || !now.Age || !now.Asks {
+					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Stopped", "Running"}) || !now.Below || !now.Age || !now.Asks {
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}
@@ -602,7 +602,7 @@ func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
 					c.Run(`(() => {
 						const e = document.activeElement, end = e === document.body || passed.has(e);
 						passed.add(e);
-						return {End: end, Refresh: e.matches('#refresh button'), Menu: !end && e.closest('.views, .labels, .find') ? e.localName + ' ' + e.textContent.trim() : ''};
+						return {End: end, Refresh: e.matches('#refresh button'), Menu: !end && e.closest('.views, .labels, .find') ? e.localName + ' ' + e.innerText.trim() : ''};
 					})()`, &at)
 					if at.End {
 						break
@@ -619,7 +619,70 @@ func TestOnANarrowScreenAFactoryIsNowAndEveryOtherPageLeadsToIt(t *testing.T) {
 		}
 		open(home + "machines")
 		c.Click(".views a")
-		c.Wait("location.pathname === '" + home + "' && document.querySelector('h1').innerText === 'Now'")
+		c.Wait("location.pathname === '" + home + "' && document.querySelector('h1').innerText === 'Active'")
+	}
+}
+
+func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	for id, tags := range map[string][]string{"sto_wet": {"mood:wet"}, "sto_also": {"mood:wet", "alone"}} {
+		w.raise(id, tags...)
+	}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for path, marked := range map[string]string{home: "Active", listed + "?tag=mood%3Awet": "Stories"} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, path, scheme, 1440)
+			at := path + ", " + scheme
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s: these are below 4.5:1: %q", at, bad)
+			}
+			var menu struct {
+				Marked, Got, Want string
+				Beside            bool
+				Links             []string
+			}
+			c.Run(`(() => {
+				const probe = document.createElement('div'), box = e => e.getBoundingClientRect();
+				probe.style.color = 'var(--state-held)';
+				document.body.append(probe);
+				const want = getComputedStyle(probe).color;
+				probe.remove();
+				const first = document.querySelector('.views a'), [stopped, runs] = first.querySelectorAll('.count'), gap = box(runs).left - box(stopped).right;
+				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(), Got: getComputedStyle(stopped).color, Want: want,
+					Beside: stopped.innerText === '1 stopped' && runs.innerText === '1' && Math.abs(box(stopped).top - box(runs).top) < 2 && gap > 0 && gap < 20 && box(runs).right <= box(first).right,
+					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
+			})()`, &menu)
+			if menu.Marked != marked || menu.Got != menu.Want || !menu.Beside || len(menu.Links) != 6 {
+				t.Errorf("%s: the menu is %+v", at, menu)
+			}
+			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)
+			for _, want := range menu.Links {
+				c.Press("Tab")
+				var on struct {
+					Text string
+					Seen bool
+				}
+				c.Run("(e => ({Text: e.innerText, Seen: getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2}))(document.activeElement)", &on)
+				if on.Text != want || !on.Seen {
+					t.Errorf("%s: the keyboard is at %q, and not at %q, and shows it: %t", at, on.Text, want, on.Seen)
+				}
+			}
+			reached := false
+			for range 80 {
+				c.Press("Tab")
+				if c.Run("document.activeElement.matches('.labels summary')", &reached); reached {
+					break
+				}
+			}
+			if !reached {
+				t.Fatalf("%s: the keyboard does not reach the other tags", at)
+			}
+			c.Press("Enter")
+			c.Wait("[...document.querySelectorAll('.labels details[open] a')].some(e => e.checkVisibility() && e.innerText.startsWith('alone'))")
+		}
 	}
 }
 
@@ -627,9 +690,10 @@ func TestAWindowThatIsMadeNarrowerOrWiderFollowsWithoutAReload(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.raise("sto_tagged", "mood:wet")
+	w.raise("sto_also", "mood:wet")
 	c, asked := w.chromium(home)
 	base := originOf(c)
-	for path, narrow := range map[string][]string{home: nil, home + "machines": {"a Now"}} {
+	for path, narrow := range map[string][]string{home: nil, home + "machines": {"a Active"}} {
 		c.Look(1440, 900, "light", "reduce")
 		c.Open(base + path)
 		c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])')")
@@ -663,7 +727,7 @@ func TestAWindowThatIsMadeNarrowerOrWiderFollowsWithoutAReload(t *testing.T) {
 	}
 }
 
-func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
+func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	doing, deciding, allowing := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
@@ -708,12 +772,12 @@ func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
 		}
 		var shown []string
 		if c.Run(menuShown, &shown); len(shown) != 0 {
-			t.Errorf("after the answer to %s Now shows %q of the menu, the labels and the search", s.id, shown)
+			t.Errorf("after the answer to %s Active shows %q of the menu, the labels and the search", s.id, shown)
 		}
 		c.Click("[id^=act_] a")
 		c.Wait("location.pathname.includes('/acts/') && document.querySelector('.views')")
-		if c.Run(menuShown, &shown); !slices.Equal(shown, []string{"a Now"}) {
-			t.Errorf("on the page of the answer to %s the way on is %q, and not Now alone", s.id, shown)
+		if c.Run(menuShown, &shown); !slices.Equal(shown, []string{"a Active"}) {
+			t.Errorf("on the page of the answer to %s the way on is %q, and not Active alone", s.id, shown)
 		}
 		c.Click(".views a")
 	}
