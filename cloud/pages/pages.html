@@ -63,7 +63,7 @@
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
 <h1>Now</h1>{{$page := .}}
-{{range .Lines}}<p class="meta" id="{{.ID}}">Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</p>
+{{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span>{{template "back" .}}</div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>
 {{template "list" .}}</section>
@@ -190,11 +190,15 @@
 {{if .Posted}}<section id="preview" aria-label="Preview"><h3>{{or .Title "A story with no title"}}</h3><div class="md">{{.Shown}}</div></section>
 {{end}}</form>{{end}}
 
-{{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">waits for a person</span>, since {{template "time" .Made}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else}}was carried out{{end}}{{end}}
+{{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">waits for a person</span>, since {{template "time" .Made}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
 
-{{define "became"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits for a machine to take it{{end}}</span>, since {{template "time" .Made}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">needs you to confirm it</span>{{with .Why}}: {{.}}{{end}}{{else if eq .State "back"}}was taken back{{else}}was carried out{{end}}{{end}}
+{{define "became"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits for a machine to take it{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">needs you to confirm it</span>{{with .Why}}: {{.}}{{end}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
 
-{{define "sent"}}{{range .}}<p class="meta">{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</p>
+{{define "back"}}{{with .Takes}} <form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Take back</button></form>{{end}}{{end}}
+
+{{define "over"}}{{if .Begun}}, and work has begun: {{.Begun}} at {{template "time" .BegunAt}}{{end}}{{end}}
+
+{{define "sent"}}{{range .}}<div class="meta asked"><span>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</span>{{template "back" .}}</div>
 {{end}}{{end}}
 
 {{define "confirm"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
@@ -212,7 +216,7 @@
 {{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
-{{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
+{{template "back" .}}</section>
 {{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
 {{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "close" .}}{{end}}

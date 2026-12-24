@@ -19,7 +19,7 @@ import (
 const atNow = home + "now"
 
 var (
-	aLine = regexp.MustCompile(`(?s)<p class="meta" id="act_[0-9a-f]+">.*?</p>`)
+	aLine = regexp.MustCompile(`(?s)<div class="meta asked" id="act_[0-9a-f]+">.*?</div>`)
 	aPost = regexp.MustCompile(`(?s)<form [^>]*method="post" action="([^"]*)">(.*?)</form>`)
 )
 
@@ -111,7 +111,7 @@ func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 		now := r.Follow(r.sends(c.path, c.button, c.values))
 		r.lines(c.button, now, all...)
 		page := r.Click(now, c.says)
-		if page.URL.Path != home+"acts/"+w.last().ID || !strings.Contains(page.Body, "Take it back") {
+		if page.URL.Path != home+"acts/"+w.last().ID || !strings.Contains(page.Body, "Take back") {
 			t.Errorf("%s: the line leads to %s:\n%s", c.button, page.URL, words(page.Body))
 		}
 	}
@@ -136,7 +136,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 	offers := func(when, key string, want bool) (closed, detail string) {
 		t.Helper()
 		closed, detail = row(key)
-		if got := strings.Contains(detail, `method="post"`); got != want {
+		if got := strings.Contains(detail, `name="what"`); got != want {
 			t.Errorf("%s Now offers a form for %s: %t", when, key, got)
 		}
 		return closed, detail
@@ -165,7 +165,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 		t.Errorf("the row that nobody answered is %q", closed)
 	}
 	others := rowsOf(w.get(opens(atNow, "s-sto_6"), "Person", "bo").Body.String())["s-sto_6"]
-	if !strings.Contains(others, "ann asked") || strings.Contains(others, `method="post"`) || strings.Contains(others, "waits for a machine") {
+	if !strings.Contains(others, "ann asked") || strings.Contains(others, `name="what"`) || strings.Contains(others, "waits for a machine") {
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
@@ -321,5 +321,190 @@ func TestGoingBackOrReloadingNowSendsNoActAgain(t *testing.T) {
 	c.Wait(shown)
 	if n := posts.Load(); n != 1 || len(w.source.acts) != 1 || w.last().About != "sto_24" {
 		t.Errorf("the form was sent %d times, and stored is %+v", n, w.source.acts)
+	}
+}
+
+func (w *world) carries(a cloud.Act) {
+	w.t.Helper()
+	if a.What == cloud.ActTakeBack {
+		_, err := w.book.TakeBack(w.answerOf(cloud.Act{ID: a.To}), "", as(a))
+		w.must(err)
+		return
+	}
+	w.must(w.book.Reply(a.For, a.Answer, a.Reason, as(a)))
+}
+
+func (w *world) answerOf(a cloud.Act) (sequence uint64) {
+	for _, e := range w.source.events["fac_1"] {
+		if e.Session == a.ID {
+			sequence = e.Sequence
+		}
+	}
+	return sequence
+}
+
+func (r *reader) answers(id, option string) cloud.Act {
+	r.w.t.Helper()
+	r.sends(needs+"?open="+id, "Choose", url.Values{"option": {option}})
+	return r.w.last()
+}
+
+func offersBack(body string, a cloud.Act) bool {
+	return strings.Contains(body, `action="`+home+"acts/"+a.ID+`/back"`)
+}
+
+func TestAnAnswerCanBeTakenBackWhereverItIsShownAsSent(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	action := w.asks("sto_1", choosing)
+	r := w.reader()
+	reply := r.answers("sto_1", "1")
+	offered := func(when string) {
+		t.Helper()
+		row := opens(listed, "sto_1")
+		for _, path := range []string{atNow, row, listed + "/sto_1", home + "acts/" + reply.ID} {
+			body := r.Open(r.base + path).Body
+			if !offersBack(body, reply) || !strings.Contains(words(body), "Take back") {
+				t.Errorf("%s %s has no button:\n%s", when, path, words(body))
+			}
+			if body := w.get(path, "Person", "eve").Body.String(); offersBack(body, reply) {
+				t.Errorf("%s %s offers it to eve, whom the factory does not name", when, path)
+			}
+		}
+		if path := opens(needs, "s-sto_1"); when == "before a machine took it," && !offersBack(r.Open(r.base+path).Body, reply) {
+			t.Errorf("the opened row of the action has no button")
+		}
+	}
+	offered("before a machine took it,")
+	w.carries(reply)
+	offered("after a machine took it,")
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
+	w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(7), By: "ann", What: cloud.ActHold, About: "sto_1", Reason: "no ink", Made: time.Now(), Event: uint64(len(w.source.events["fac_1"]))})
+	offered("on hold,")
+	w.source.person = "eve"
+	if got := w.post(backOf(reply)); got.Code != http.StatusForbidden || len(w.source.acts) != 2 {
+		t.Errorf("eve takes back an answer to action %d: %d, and stored is %+v", action, got.Code, w.source.acts)
+	}
+}
+
+func backOf(a cloud.Act) offered {
+	return offered{home + "acts/" + a.ID + "/back", url.Values{}, ""}
+}
+
+func TestTheButtonGoesAndTheLineSaysSoOnceWorkHasBegun(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	r := w.reader()
+	reply := r.answers("sto_1", "1")
+	d := w.desk(atNow)
+	cookie := r.Cookie(r.base+home, "satelle-sent")
+	d.Run(fmt.Sprintf("document.cookie = 'satelle-sent=%s; path=%s'", cookie.Value, home), nil)
+	d.open(atNow)
+	button := fmt.Sprintf("document.querySelector('#%s form[action$=\"/back\"] button')", reply.ID)
+	line := fmt.Sprintf("document.getElementById('%s').textContent", reply.ID)
+	refreshes := func(do func()) {
+		t.Helper()
+		d.change(do)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("Now asks for %q", got)
+		}
+	}
+	d.is("before a machine took it", button)
+	refreshes(func() { w.carries(reply) })
+	d.is("after a machine took it", button+" && "+line+".includes('was carried out')")
+	for range 2 {
+		if page := r.Open(r.base + atNow); !offersBack(page.Body, reply) {
+			t.Errorf("a load after a machine took it has no button: %q", linesOf(page.Body))
+		}
+	}
+	refreshes(func() { w.start("sto_1") })
+	began := w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16]
+	at := strings.Replace(began, "T", " ", 1) + " UTC"
+	d.is("after work began", "!"+button+" && "+line+fmt.Sprintf(".includes('and work has begun: gate worthy began at %s')", at))
+	r.lines("the next load", r.Open(r.base+atNow), "was carried out, and work has begun: gate worthy began at "+at)
+	r.lines("the load after it", r.Open(r.base+atNow))
+	if body := r.Open(r.base + home + "acts/" + reply.ID).Body; offersBack(body, reply) || !strings.Contains(words(body), "work has begun: gate worthy began at "+at) {
+		t.Errorf("the page of the act says %s", words(body))
+	}
+}
+
+func TestAnAnswerThatIsTakenBackLeadsToNowWhereTheActionIsOpenAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for id, taken := range map[string]bool{"sto_1": false, "sto_2": true} {
+		action := w.asks(id, choosing)
+		r := w.reader()
+		open := func(when string, want bool) {
+			t.Helper()
+			detail := rowsOf(r.Open(r.base + opens(atNow, "s-"+id)).Body)["s-"+id]
+			if got := len(aRadio.FindAllString(detail, -1)) == 3 && aReply.MatchString(detail); got != want {
+				t.Errorf("%s %s has its options and its form: %t\n%s", id, when, got, words(detail))
+			}
+		}
+		says := fmt.Sprintf("answer action %d, Which ink: 1: Black ", action)
+		reply := r.answers(id, "1")
+		open("while the answer waits", false)
+		if taken {
+			w.carries(reply)
+		}
+		now := r.Follow(r.sends(atNow, "Take back", nil))
+		if taken {
+			r.lines("once it was pressed", now, says+"is being taken back")
+			back := w.last()
+			if back.What != cloud.ActTakeBack || back.To != reply.ID || offersBack(now.Body, reply) {
+				t.Fatalf("stored is %+v, and Now says %s", back, words(now.Body))
+			}
+			w.carries(back)
+			r.lines("after a machine took it back", r.Open(r.base+atNow), says+"was taken back")
+		} else {
+			r.lines("once it was pressed", now, says+"was taken back")
+		}
+		open("after it was taken back", true)
+		r.lines("loaded once more", r.Open(r.base+atNow))
+		if again := r.answers(id, "2"); again.ID == reply.ID || again.What != cloud.ActReply || again.Answer != "2" {
+			t.Errorf("the second answer is %+v", again)
+		}
+		w.carries(w.last())
+	}
+}
+
+func TestWhoeverTakesAnAnswerBackTooLateIsToldWhatBeganAndWhen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	r := w.reader()
+	reply := r.answers("sto_1", "1")
+	w.carries(reply)
+	page := r.Open(r.base + atNow)
+	w.start("sto_1")
+	at := strings.Replace(w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16], "T", " ", 1) + " UTC"
+	why := "it is too late to take it back: gate worthy began at " + at
+	now := r.Follow(r.Submit(page, home+"acts/"+reply.ID+"/back", nil))
+	r.lines("pressed too late", now, "stands : "+why)
+	back := w.last()
+	_, err := w.book.TakeBack(w.answerOf(reply), "", as(back))
+	w.refuses(back, err)
+	r.lines("after the machine refused it", r.Open(r.base+atNow), "stands : "+why)
+	if said := w.told(reply.ID); said.State != "carried out" || said.Reason != why {
+		t.Errorf("an AI client is told %+v", said)
+	}
+	w.shows(home+"acts/"+reply.ID, "It stands : "+why)
+	r.Open(r.base + home + "acts/" + reply.ID)
+	r.lines("after its page was read", r.Open(r.base+atNow))
+}
+
+func TestWhoTakesBackTheAnswerOfAnotherIsToldWhatBecameOfIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	reply := w.reader().answers("sto_1", "1")
+	w.carries(reply)
+	w.source.person = "bo"
+	sent := w.post(backOf(reply))
+	cookie := sent.Result().Cookies()[0]
+	now := w.get(atNow, "Person", "bo", "Cookie", cookie.Name+"="+cookie.Value)
+	if got := linesOf(now.Body.String()); len(got) != 1 || !strings.Contains(got[0], "is being taken back") {
+		t.Errorf("bo is shown %q", got)
 	}
 }

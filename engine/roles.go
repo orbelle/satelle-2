@@ -33,6 +33,10 @@ func (a Applied) MayReply(by Actor, c *OpenCall) error {
 	return a.May(by, a.toAnswer(by, c.orchestrators()))
 }
 
+func (a Applied) MayTakeBack(by Actor, g GivenAnswer) error {
+	return a.MayReply(by, g.call)
+}
+
 func (a Applied) toAnswer(by Actor, orchestrators bool) string {
 	if orchestrators && a.May(by, RightAnswer) != nil {
 		return RightChange

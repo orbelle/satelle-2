@@ -720,6 +720,51 @@ func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
 	c.Wait("location.pathname === '" + home + "'")
 }
 
+func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	c.Look(360, 800, "light", "reduce")
+	c.Open(base + needs + "?open=sto_1")
+	c.Wait("document.querySelector('.reply')")
+	c.Click(".reply button")
+	const button = "document.querySelector('[id^=act_] form button')"
+	fits := func(when string) {
+		t.Helper()
+		ok := false
+		if c.Run("document.documentElement.scrollWidth <= innerWidth", &ok); !ok {
+			t.Errorf("%s the page is wider than the screen", when)
+		}
+	}
+	c.Wait("location.pathname === '" + atNow + "' && " + button)
+	w.carries(w.last())
+	reply := w.last()
+	for _, path := range []string{listed + "/sto_1", home + "acts/" + reply.ID, opens(listed, "sto_1"), atNow} {
+		c.Open(base + path)
+		c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.querySelector('form[action$=\"/back\"] button')", strings.Split(path, "#")[0]))
+		fits(path)
+	}
+	reached := false
+	for i := 0; i < 60 && !reached; i++ {
+		c.Press("Tab")
+		c.Run("document.activeElement === "+button, &reached)
+	}
+	seen := false
+	if c.Run("getComputedStyle(document.activeElement).outlineStyle === 'solid'", &seen); !reached || !seen {
+		t.Fatalf("Tab reaches the button: %t, and its outline is seen: %t", reached, seen)
+	}
+	c.Press("Enter")
+	c.Wait("location.pathname === '" + atNow + "' && document.querySelector('[id^=act_]')?.textContent.includes('is being taken back')")
+	fits("once it was pressed")
+	w.carries(w.last())
+	c.Open(base + opens(atNow, "s-sto_1"))
+	c.Wait("document.querySelector('[id^=act_]')?.textContent.includes('was taken back') && document.querySelectorAll('.reply input[type=radio]').length === 3")
+	fits("after it was taken back")
+}
+
 func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
 	w := layout(t)
 	w.raise("sto_26a729d0")
