@@ -283,8 +283,10 @@ func TestASlackPersonHasTheRightsOfTheMemberWithTheirConfirmedAddress(t *testing
 	c.says(bo, thread, "and red")
 	c.finds(thread, "and bo does not have it")
 	c.gives(url.Values{"do": {"register"}, "address": {"pager@example.com"}, "name": {"pager"}, "role": {"user"}})
-	c.gives(url.Values{"do": {"remove"}, "name": {"pager"}, "sure": {"yes"}})
-	c.gives(url.Values{"do": {"service"}, "name": {"pager"}, "role": {"user"}})
+	c.gives(url.Values{"do": {"out"}, "name": {"pager"}, "sure": {"yes"}})
+	if page := c.asks(c.ann, "north", url.Values{"do": {"service"}, "name": {"pager"}, "role": {"user"}}); page.Status != http.StatusOK {
+		t.Fatalf("a service with a key is answered %d\n%s", page.Status, page.Body)
+	}
 	c.Slack.Joins("UPAGER", slacktest.Person{Email: "pager@example.com"})
 	c.finds(c.says("UPAGER", "", named+"I want a siren"), "No member of the factory north has the confirmed address")
 	if held := c.heldBy(request); len(c.items()) != 1 || len(held) != 1 {
