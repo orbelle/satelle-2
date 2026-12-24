@@ -490,7 +490,7 @@ filter `machine` of the tool `stories` does for an AI client.
 Performance is experimental. It has a row for each repository of
 the factory and one for the factory itself: lead time, deploys, change failure
 and time to restore, then throughput, stories in work, stories that wait to
-start and open faults. The icon beside each heading says how its figure is made,
+start and open faults, and last compliance. The icon beside each heading says how its figure is made,
 to a pointer, the keyboard and a touch. On a narrow screen the table scrolls
 sideways in its frame. The period is 7 days, or 1 or 28 by a link, and ends with
 the newest event of the ledger. An arrow says whether a figure is better, in
@@ -504,6 +504,17 @@ keys the figures that need them say none. A trial of a commit is not counted. A
 repository has a queue when a queue has carried its stories, or when a story of
 it that counts has a workflow with a queue. Its deploys are then the runs of
 that queue, and otherwise the stories that count.
+
+Compliance is the share of the stories that count which kept to their workflow, rounded
+down, and in red below 100%. It is worked out anew from the events of the ledger, and by the
+version of the workflow under which each step ran. A story complied when it went from
+the first step to its end only by routes of the workflow, when each step that it left by pass had
+its work and every gate passed for that revision, and when the revision that landed is
+the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
+the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
+past a step that was not done is one. The opened row says how many complied, and lists
+each story that did not, with the step and what is missing. The page of a finished
+story says the same of that story.
 
 ### The inbox
 

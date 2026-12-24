@@ -39,7 +39,7 @@
 
 {{define "bar"}}<svg class="bar" role="group" aria-label="Progress">{{range .}}<g class="part-{{.Part}}" tabindex="0" role="img" aria-label="{{template "part" .Part}}: {{.Count}}"><title>{{template "part" .Part}}: {{.Count}}</title><rect x="{{.At}}" y="14" width="{{.Width}}" height="12"/><text y="38" aria-hidden="true">{{template "part" .Part}}: {{.Count}}</text></g>{{end}}</svg>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if .Only}} <span class="badge tone-waiting only" data-label="who">only you</span>{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if .Only}} <span class="badge tone-waiting only" data-label="who">only you</span>{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}{{range $j, $part := $name}}{{if $j}}@{{end}}{{template "chip" $part}}{{end}}{{end}}{{end}}
 
@@ -376,7 +376,8 @@
 {{if .Asked}}<dt>Request</dt><dd>{{range $i, $from := .Asked}}{{if $i}}<br>{{end}}<a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a>{{end}}</dd>
 {{end}}{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
 {{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
-{{end}}{{template "contributors" ($page.Contributors .Item.ID)}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
+{{end}}{{template "contributors" ($page.Contributors .Item.ID)}}{{if .Judged}}<dt>Compliance</dt><dd>{{range $i, $lack := .Lacks}}{{if $i}}<br>{{end}}{{$lack}}{{else}}complied: it passed every step and check of its workflow{{end}}</dd>
+{{end}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>
 {{end}}{{with .Item.Revision.ID}}<dt>Revision</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Run}}<dt>Schedule</dt><dd>{{.Schedule}}{{with .Machine}} on {{$page.On .}}{{end}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}</dd>
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>

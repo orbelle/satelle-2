@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"syscall"
 	"testing"
 	"time"
 
@@ -24,6 +25,12 @@ var (
 	orchestrator = Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{"orchestrator"}}
 	errKilled    = errors.New("killed")
 )
+
+func writeScript(name string, text []byte) error {
+	syscall.ForkLock.RLock()
+	defer syscall.ForkLock.RUnlock()
+	return os.WriteFile(name, text, 0o755)
+}
 
 type memory struct {
 	mu     sync.Mutex

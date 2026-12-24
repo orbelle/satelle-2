@@ -261,7 +261,7 @@ func TestAC2AScriptAnswersByItsFileAndIsGivenTheLists(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho \"$SATELLE_CODE/$SATELLE_FINISHED/$SATELLE_BESIDE/$SATELLE_DEPENDENTS\"\nprintf 'not now\\nsto_2 sto_3\\n' > \"$SATELLE_ANSWER\"\nexit $1\n"
-	if err := os.WriteFile(filepath.Join(dir, "look"), []byte(strings.ReplaceAll(script, "$1", "${CODE:-0}")), 0o755); err != nil {
+	if err := writeScript(filepath.Join(dir, "look"), []byte(strings.ReplaceAll(script, "$1", "${CODE:-0}"))); err != nil {
 		t.Fatal(err)
 	}
 	here := func(string) string { return dir }

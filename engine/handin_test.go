@@ -200,6 +200,9 @@ func TestCodeHandedInAgainStartsTheCodeStepAnewAndIsRefusedAfterItPassed(t *test
 	if !taken || len(it.Draft.Takes) != 1 || take.Step != "forge" || take.Reason != "wire.go was too long" || !slices.Equal(take.Kept, []string{"lamp.go"}) || !slices.Equal(take.Changed, []string{"wire.go"}) || !it.Coded {
 		t.Errorf("what became of the draft is %+v", it.Draft)
 	}
+	if got := w.breaches("sto_1", w.store.events); len(got) != 0 {
+		t.Errorf("a story whose code was handed in again did not comply: %+v", got)
+	}
 	code.Commit = aCommit
 	w.refused(w.book.HandIn("req_1", code, w.person("ann")), "it is too late to hand in a commit for req_1: sto_1 has passed the step")
 }

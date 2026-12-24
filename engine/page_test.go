@@ -67,7 +67,7 @@ func TestAC1TheRoomOfThePageWorksAsThePageSays(t *testing.T) {
 	script, _, _ = strings.Cut(script, "```")
 	dir := t.TempDir()
 	for name, text := range map[string]string{"delivery.toml": example, "room": script, "story-shape": "#!/bin/sh\n", "plan": "#!/bin/sh\n"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(text), 0o755); err != nil {
+		if err := writeScript(filepath.Join(dir, name), []byte(text)); err != nil {
 			t.Fatal(err)
 		}
 	}

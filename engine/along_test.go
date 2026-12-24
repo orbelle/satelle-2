@@ -3,7 +3,6 @@ package engine
 import (
 	"context"
 	"fmt"
-	"os"
 	"path/filepath"
 	"reflect"
 	"slices"
@@ -76,7 +75,7 @@ func TestAStepsScriptNamesWhatItsTaskTakesAlong(t *testing.T) {
 	c := Commands{Scripts: func(string) string { return dir }, Work: func(string) string { return dir }}
 	script := "#!/bin/sh\nif [ -z \"${SATELLE_TAKE_ALONG:-}\" ]; then echo no file; exit 0; fi\n" +
 		"printf 'sto_1\\n\\nsto_2 its own reason\\n' > \"$SATELLE_TAKE_ALONG\"\necho first\necho they conflict\n"
-	if err := os.WriteFile(filepath.Join(dir, "script"), []byte(script), 0o755); err != nil {
+	if err := writeScript(filepath.Join(dir, "script"), []byte(script)); err != nil {
 		t.Fatal(err)
 	}
 	r := c.Run(t.Context(), Action{Command: "script"})

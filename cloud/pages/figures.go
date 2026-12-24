@@ -3,7 +3,10 @@ package pages
 import (
 	"cmp"
 	"fmt"
+	"maps"
+	"math"
 	"net/http"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -32,14 +35,15 @@ type slot struct {
 }
 
 type tally struct {
-	finished, raised, landed int
-	leads, restores          []time.Duration
+	finished, raised, landed, complied int
+	leads, restores                    []time.Duration
 }
 
 type record struct {
 	now, was tally
 	before   span
 	slots    []slot
+	strays   []*engine.Item
 }
 
 func newRecord(until time.Time, days int) *record {
@@ -189,8 +193,16 @@ func (k *kept) count(r *record, it *engine.Item, queued bool) {
 	}
 	t := r.of(it.Entered)
 	t.finished++
-	if s := r.slot(it.Entered); s != nil {
+	s := r.slot(it.Entered)
+	if s != nil {
 		s.finished++
+	}
+	if s != nil || r.before.holds(it.Entered) {
+		if len(k.breaches(it)) == 0 {
+			t.complied++
+		} else if s != nil {
+			r.strays = append(r.strays, it)
+		}
 	}
 	if !queued {
 		t.landed++
@@ -228,6 +240,8 @@ func whole(v float64) string { return fmt.Sprintf("%.0f", v) }
 
 func percent(v float64) string { return whole(v) + "%" }
 
+func share(v float64) string { return percent(math.Floor(v)) }
+
 type over struct {
 	Name string
 	Wide int
@@ -238,6 +252,7 @@ type column struct {
 	How    string
 	less   bool
 	faults bool
+	all    bool
 	says   func(float64) string
 	of     func(tally) (float64, bool)
 	open   func(standing) int
@@ -256,6 +271,9 @@ var columns = []column{
 	{Name: "In work", How: "open stories that do not wait to start", open: func(s standing) int { return s.works }},
 	{Name: "Waiting", How: "open stories that wait to start", open: func(s standing) int { return s.waits }},
 	{Name: "Open faults", How: "open stories of a fault category", faults: true, open: func(s standing) int { return s.faults }},
+	{Name: "Compliance", How: "finished stories that passed every step and check of their workflow; stops, holds and ways back do not count against it", all: true, says: share, of: func(t tally) (float64, bool) {
+		return 100 * float64(t.complied) / float64(max(t.finished, 1)), t.finished != 0
+	}},
 }
 
 type before struct{ Sign, Tone, Word, Text string }
@@ -349,7 +367,7 @@ func (p page) Performance() table {
 	b := p.Content.(board)
 	t := p.table(atPerformance, "")
 	t.Name, t.Class = "Performance", "figures"
-	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}}, columns, make([]string, len(columns)+1)
+	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 1}}, columns, make([]string, len(columns)+1)
 	records, standings := p.kept.records(b.days), p.kept.standings()
 	for _, name := range p.kept.homes() {
 		r, of := p.row("repository-"+name, name), records[name]
@@ -360,21 +378,26 @@ func (p page) Performance() table {
 			case c.open != nil:
 				made.Text = fmt.Sprint(c.open(standings[name]))
 			case b.Ends:
-				if made.Text, _, _ = c.figure(of.now); !b.Short {
+				text, v, ok := c.figure(of.now)
+				if made.Text = text; c.all && ok && v < 100 {
+					made.Alert = toneBad
+				}
+				if !b.Short {
 					made.Was = c.compared(of)
 				}
 			}
 			r.Cells = append(r.Cells, made)
 		}
 		if r.Open {
-			b.unfold(&r, of)
+			p.period(&r, of, t.query)
 		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (b board) unfold(r *row, of *record) {
+func (p page) period(r *row, of *record, query url.Values) {
+	b := p.Content.(board)
 	if !b.Ends {
 		r.Fields = []field{{Label: "Finished", Text: noneOf}}
 		return
@@ -398,5 +421,30 @@ func (b board) unfold(r *row, of *record) {
 	if b.Faults {
 		raised = fmt.Sprint(of.now.raised)
 	}
-	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised}}
+	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised},
+		{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.finished)}}
+	if len(of.strays) == 0 {
+		return
+	}
+	slices.SortFunc(of.strays, func(a, b *engine.Item) int {
+		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
+	})
+	q := maps.Clone(query)
+	q.Set("open", r.Key)
+	q.Set("strays", p.query.Get("strays"))
+	strays := field{Label: "Did not comply"}
+	var shown []*engine.Item
+	shown, strays.part = cut(of.strays, some, q, "strays")
+	strays.at = "#" + r.Key
+	for _, it := range shown {
+		strays.List = append(strays.List, point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(missing(p.kept.breaches(it)), "; ")})
+	}
+	r.Fields = append(r.Fields, strays)
+}
+
+func missing(breaches []engine.Breach) (all []string) {
+	for _, b := range breaches {
+		all = append(all, b.Step+": "+b.Missing)
+	}
+	return all
 }

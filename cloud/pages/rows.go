@@ -61,6 +61,7 @@ type cell struct {
 	Turn    string
 	Href    string
 	Text    string
+	Alert   string
 	Tone    string
 	Carries int
 	Waits   string
