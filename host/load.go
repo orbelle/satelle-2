@@ -409,6 +409,9 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	if err := f.settle(c); err != nil {
 		return err
 	}
+	if f.role.many() {
+		f.able.may(c.Machine, f.self().TakesNone())
+	}
 	g := &f.gauge
 	g.mu.Lock()
 	defer g.mu.Unlock()
@@ -423,7 +426,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	}
 	l := g.governor.next(now, c.Machine.Load, c.Machine.Items, measures)
 	if c.Machine.steady {
-		l.Why = machinesFile + " has dynamic = false for this machine"
+		l.Why = dynamicKey + " is false for this machine"
 	}
 	return f.keepLoad(l)
 }

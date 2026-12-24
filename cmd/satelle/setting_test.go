@@ -1,0 +1,114 @@
+package main
+
+import (
+	"os"
+	"os/user"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	u, err := user.Current()
+	w.must(err)
+	machine, err := os.Hostname()
+	w.must(err)
+	shows := func(line string, args ...string) {
+		t.Helper()
+		if out := w.ok(append([]string{"setting"}, args...)...); !regexp.MustCompile(`(?m)^ *` + strings.ReplaceAll(line, " ", " +")).MatchString(out) {
+			t.Errorf("setting %v does not show %q:\n%s", args, line, out)
+		}
+	}
+	unusual := func(want ...string) {
+		t.Helper()
+		var got []string
+		text := w.ok("status")
+		for _, s := range w.status().Settings {
+			got = append(got, strings.TrimSpace(s.Key+"="+s.Value+" "+s.Machine))
+			if s.By != u.Username || s.At == nil || !strings.Contains(text, "by "+u.Username+" at "+clock(*s.At)+": "+s.Reason) {
+				t.Errorf("status does not say who set %+v and when:\n%s", s, text)
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("status lists the settings %q, and not %q", got, want)
+		}
+	}
+	shows("machine.items 4 written in satelle.toml")
+	shows("machine.dynamic true as usual")
+	shows("parallel.limit not set as usual")
+	w.refused("needs a reason", "setting", "machine.items=2")
+	w.refused("satelle COMMAND", "setting", "machine.items")
+	w.refused("machine.items cannot be", "setting", "machine.items=none", "why")
+
+	w.ok("setting", "machine.items=2", "it", "is", "hot")
+	w.ok("setting", "machine.items=3", "--machine", machine, "it bears more")
+	quoted := regexp.QuoteMeta(machine)
+	shows("machine.items 2 by " + u.Username + " at .*: it is hot")
+	shows("machine.items on " + quoted + " 3 by " + u.Username + " at .*: it bears more")
+	shows("machine.items on "+quoted+" 3 by", "--machine", machine)
+	unusual("machine.items=2", "machine.items=3 "+machine)
+	if s := w.status(); s.Items != 3 {
+		t.Errorf("the machine takes %d", s.Items)
+	}
+
+	w.ok("setting", "machine.items=", "--machine", machine, "it is hot too")
+	unusual("machine.items=2")
+	w.refused("is not set, so there is nothing to take back", "setting", "machine.items=", "--machine", machine, "again")
+	w.ok("setting", "machine.items=1", "machine.dynamic=true", "as usual")
+	unusual()
+
+	log := w.ok("log")
+	for _, want := range []string{"running.taken machine.items from not set to 4 ", "running.set machine.items from 4 to 2 ", "running.set machine.items on " + machine + " from 3 to not set ",
+		"running.set machine.items from 2 to 1, machine.dynamic from not set to true "} {
+		if !strings.Contains(log, want) {
+			t.Errorf("the log does not hold %q:\n%s", want, log)
+		}
+	}
+	w.env = append(w.env, "CLAUDECODE=1")
+	w.refused("only a person who may answer for the factory", "setting", "machine.items=2", "why")
+	shows("machine.items 1 by")
+}
+
+func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.write(w.path("machines.toml"), "[machines.nuc]\nalias = \"desk\"\ndynamic = false\n")
+	w.rents("on = false\n", "")
+	notes := func() (of []string) {
+		t.Helper()
+		out := w.ok("check")
+		if !strings.HasSuffix(out, " can be applied") {
+			t.Errorf("check says %s", out)
+		}
+		for _, line := range strings.Split(out, "\n") {
+			if strings.Contains(line, "no effect") {
+				of = append(of, line)
+			}
+		}
+		slices.Sort(of)
+		return of
+	}
+	if got := notes(); len(got) != 0 {
+		t.Errorf("before they are taken over check says %q", got)
+	}
+	w.ok("setting", "machine.dynamic=true", "--machine", "desk", "it is judged again")
+	want := []string{
+		"note: machines.toml: machines.nuc.dynamic has no effect: take it out, and change machine.dynamic with satelle setting",
+		"note: remotes.toml: remotes.far.limit has no effect: take it out, and change remotes.far.limit with satelle setting",
+		"note: remotes.toml: remotes.far.on has no effect: take it out, and change remotes.far.on with satelle setting",
+		"note: remotes.toml: remotes.near.limit has no effect: take it out, and change remotes.near.limit with satelle setting",
+		"note: satelle.toml: machine.items has no effect: take it out, and change machine.items with satelle setting",
+	}
+	if got := notes(); !slices.Equal(got, want) {
+		t.Errorf("after they are taken over check says\n%s", strings.Join(got, "\n"))
+	}
+	all := w.status().Remotes.Names
+	if i := slices.IndexFunc(all, func(r engine.RemoteStanding) bool { return r.Name == "far" }); all[i].On || all[i].Most != 1 {
+		t.Errorf("after they are taken over the remote is %+v", all[i])
+	}
+}

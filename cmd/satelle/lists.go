@@ -402,6 +402,10 @@ func (c call) print(s host.Status) {
 	if s.Remotes != nil {
 		c.remotes(*s.Remotes, s.Runs, machinesIn(s))
 	}
+	if len(s.Settings) != 0 {
+		c.say("\nsettings")
+		c.table(settings(s.Settings))
+	}
 	if len(s.Schedules) != 0 {
 		c.say("\nschedules")
 		c.table(timetable(s.Schedules, time.Now()))
@@ -1056,6 +1060,23 @@ func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {
 	c.table(rows)
 }
 
+func settings(all []host.Setting) (rows [][]string) {
+	for _, s := range all {
+		on, by := "", s.Reason
+		if s.Machine != "" {
+			on = "on " + s.Machine
+		}
+		if s.Usual {
+			by = "as usual"
+		}
+		if s.At != nil {
+			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
+		}
+		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
+	}
+	return rows
+}
+
 func timetable(schedules []engine.Scheduled, now time.Time) (rows [][]string) {
 	for _, s := range schedules {
 		goes, next, last := "", "", "never ran"
@@ -1202,6 +1223,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Repository, Branch, Fork, Author, Unread, Late                              string
 		Affects                                                                     string
 		Takes                                                                       *engine.Takes
+		Changes                                                                     []engine.RunningChange
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1247,6 +1269,12 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		said.Reason = said.Takes.Reason
 	}
 	marked := false
+	for i, change := range said.Changes {
+		if i != 0 {
+			what[len(what)-1] += ","
+		}
+		what = append(what, change.String())
+	}
 	switch e.Did {
 	case "started":
 		if q := said.Question; q != nil {

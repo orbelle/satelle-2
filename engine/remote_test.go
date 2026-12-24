@@ -221,9 +221,9 @@ func farOffInFile(source string, names ...string) *Set {
 	return set
 }
 
-func TestNobodySwitchesOnWhatTheFileHasOff(t *testing.T) {
+func TestNobodySwitchesOnARemoteThatItsSettingHasOff(t *testing.T) {
 	w := newWorld(t, farOffInFile("one", "far"))
-	const fixed = "remotes.toml has on = false for far, and only a change of that file switches it on"
+	const fixed = "remotes.far.on is false, and only satelle setting remotes.far.on=true REASON switches it on"
 	w.refused(w.book.StartRemote("rem_1", "far", "", satelle), "remote far is off: "+fixed)
 	w.refused(w.book.StartRemote("rem_1", "far", "", owner), "remote far is off: "+fixed)
 	w.refused(w.book.SwitchRemotes(true, "", owner), "remotes are switched on already: "+fixed)
@@ -233,6 +233,13 @@ func TestNobodySwitchesOnWhatTheFileHasOff(t *testing.T) {
 	w.must(w.book.SwitchRemotes(true, "", owner))
 	w.refused(w.book.StartRemote("rem_2", "far", "", owner), "remote far is off: "+fixed)
 	w.must(w.book.StartRemote("rem_2", "near", "", owner))
+
+	w.must(w.book.TakeRunning([]RunningChange{{Key: "remotes.far.on", To: "false"}, {Key: "remotes.far.limit", To: "1"}}, "taken over", satelle))
+	w.refused(w.book.StartRemote("rem_3", "far", "", owner), "remote far is off: "+fixed)
+	w.must(w.book.SetRunning([]RunningChange{{Key: "remotes.far.on", To: "true"}}, "work waits", fits, owner))
+	w.must(w.book.StartRemote("rem_3", "far", "", owner))
+	w.refused(w.book.StartRemote("rem_4", "far", "", owner), "has 1 of 1 machines")
+	w.refused(w.book.StartRemote("rem_4", "near", "", owner), "remotes.near.limit is not set")
 }
 
 func TestTheTimeSinceARemoteIsOffByTheFileOutlastsLaterCommits(t *testing.T) {
@@ -250,7 +257,7 @@ func TestTheTimeSinceARemoteIsOffByTheFileOutlastsLaterCommits(t *testing.T) {
 		for _, b := range []*Book{w.book, w.another("host-2").Book} {
 			b.View(func(applied Applied, state State) {
 				r := applied.RemoteStandings(state)[0]
-				if r.Name != "far" || r.On || r.File == nil || r.File.By != by || !r.File.At.Equal(at) {
+				if r.Name != "far" || r.On || r.Setting == nil || r.Setting.By != by || !r.Setting.At.Equal(at) {
 					t.Errorf("%s: %s, and not by %s at %s", what, r, by, at)
 				}
 			})

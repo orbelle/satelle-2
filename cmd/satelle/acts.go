@@ -742,7 +742,7 @@ func (c call) remoteOn(f *host.Factory) error {
 	var off []string
 	some := false
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		off = applied.OffInFile()
+		off = applied.OffBySetting()
 		some = len(off) < len(applied.Remotes())
 	})
 	if some {
@@ -751,6 +751,48 @@ func (c call) remoteOn(f *host.Factory) error {
 	if len(off) != 0 {
 		c.say("%s", engine.KeptOff(off...))
 	}
+	return nil
+}
+
+func settingsIn(args []string) (changes []engine.RunningChange, rest []string) {
+	for i, arg := range args {
+		key, value, is := strings.Cut(arg, "=")
+		if !is || key == "" || strings.ContainsAny(key, " \n") {
+			return changes, args[i:]
+		}
+		changes = append(changes, engine.RunningChange{Key: key, To: value})
+	}
+	return changes, nil
+}
+
+func (c call) setting(f *host.Factory) error {
+	machine, args, err := option(c.args, "--machine")
+	if err != nil {
+		return err
+	}
+	changes, reason := settingsIn(args)
+	if len(changes) == 0 {
+		if len(reason) != 0 {
+			return errUsage
+		}
+		if err := mayRead(f, ""); err != nil {
+			return err
+		}
+		all, err := f.Settings(c.ctx, machine)
+		if err != nil {
+			return err
+		}
+		c.table(settings(all))
+		return nil
+	}
+	by, err := c.change(f, "setting")
+	if err != nil {
+		return err
+	}
+	if err := f.Set(c.ctx, changes, machine, strings.Join(reason, " "), by.Actor); err != nil {
+		return err
+	}
+	c.say("it holds on every machine within a minute, and what runs goes on")
 	return nil
 }
 

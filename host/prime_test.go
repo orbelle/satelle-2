@@ -284,7 +284,10 @@ func TestAPrimeThatIsCutOffStartsNothingNewAndNothingItDidIsDroppedWithoutAWord(
 	a.says("this machine is prime under number")
 	b.serve()
 	b.says("and this machine stands by")
-	a.until("everything is sent", func() bool { j, _ := a.Joined(); return j.Unsent == 0 })
+	a.until("both hold every event", func() bool {
+		j, _ := a.Joined()
+		return j.Unsent == 0 && slices.Contains(operations(a.events0(), ""), engine.OpRunningTaken) && slices.Equal(a.events0(), b.events0())
+	})
 	a.cut.Store(true)
 	a.raise("sto_1")
 	a.until("it works while its time runs", func() bool { return a.ended("sto_1") })

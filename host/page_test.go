@@ -54,6 +54,16 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	}
 }
 
+func TestThePageNamesEveryRunningSettingAndNoOther(t *testing.T) {
+	var keys []string
+	for _, k := range runningKeys {
+		keys = append(keys, k.name)
+	}
+	if named := testutil.Documented(testutil.SubstratePage(t), "Running settings"); !slices.Equal(named, keys) {
+		t.Errorf("the page names the settings %q, and the program has %q", named, keys)
+	}
+}
+
 func TestThePageNamesEveryKeyOfAStoryFileAndNoOther(t *testing.T) {
 	var keys []string
 	for _, field := range reflect.VisibleFields(reflect.TypeFor[Story]()) {

@@ -66,7 +66,6 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	for want, change := range map[string][3]string{
 		"satelle.toml: unknown key machine.colour":                                 {"satelle.toml", "items = 2", "items = 2\ncolour = 1"},
 		"satelle.toml: name is missing":                                            {"satelle.toml", `name = "trial"`, ""},
-		"satelle.toml: machine.items is missing":                                   {"satelle.toml", "items = 2", ""},
 		"satelle.toml: repositories.child needs both path and branch":              {"satelle.toml", "branch = \"main\"", ""},
 		"agents.toml: unknown key agents.coder.colour":                             {"agents.toml", "[agents.coder]", "[agents.coder]\ncolour = 1"},
 		`agents.toml: agents.coder.program is "cat", which Satelle has no adapter`: {"agents.toml", `program = "claude"`, `program = "cat"`},
@@ -528,12 +527,11 @@ func config(t *testing.T, text string) (Config, error) {
 
 func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
-		"[parallel]\nhistory = \"1d\"\n":                 "parallel.limit is missing",
-		"[parallel]\nlimit = -1\n":                       "parallel.limit is missing",
+		"[parallel]\nlimit = -1\n":                       "parallel.limit is -1",
 		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
 		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
 		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
-		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is missing",
+		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is -1",
 	} {
 		_, err := config(t, text)
 		holds(t, err, want)

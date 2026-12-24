@@ -85,26 +85,27 @@ func (w *world) rents(farOn, nearOn string) {
 	w.ok("apply")
 }
 
-func TestRemoteOnSaysWhichRemotesTheFileKeepsOff(t *testing.T) {
+func TestRemoteOnSaysWhichRemotesTheirSettingKeepsOff(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.write(w.path("runtime/joined.json"), `{"Server":"`+nowhere+`","Name":"trial","Hosts":[{"id":1,"this":true,"prime":true}]}`)
-	w.rents("", "on = false\n")
-	const near, started = "remotes.toml has on = false for near, and only a change of that file switches it on", "remotes are started when work waits"
+	w.rents("", "")
+	w.ok("setting", "remotes.near.on=false", "too", "dear")
+	const near, started = "remotes.near.on is false, and only satelle setting remotes.near.on=true REASON switches it on", "remotes are started when work waits"
 	w.refused("remote near is off: "+near, "remote", "start", "near")
 	w.refused("switched on already: "+near, "remote", "on")
 	w.ok("remote", "off")
 	w.refused("remotes are switched off", "remote", "start", "far")
 	if out := w.ok("remote", "on"); !strings.Contains(out, started) || !strings.Contains(out, near) {
-		t.Errorf("with one that the file has off, remote on says\n%s", out)
+		t.Errorf("with one that its setting has off, remote on says\n%s", out)
 	}
 	w.refused("remote near is off: "+near, "remote", "start", "near")
 	w.ok("remote", "start", "far")
 
-	w.rents("on = false\n", "on = false\n")
+	w.ok("setting", "remotes.far.on=false", "too", "dear")
 	w.ok("remote", "off")
-	if out := w.ok("remote", "on"); strings.Contains(out, started) || !strings.Contains(out, "on = false for far, near, and only a change of that file switches them on") {
-		t.Errorf("with all of them off in the file, remote on says\n%s", out)
+	if out := w.ok("remote", "on"); strings.Contains(out, started) || !strings.Contains(out, "remotes.far.on and remotes.near.on are false, and only satelle setting remotes.far.on=true remotes.near.on=true REASON switches them on") {
+		t.Errorf("with all of them off by their settings, remote on says\n%s", out)
 	}
 }
 
@@ -114,7 +115,8 @@ func TestStatusSaysWhoOrWhatSwitchedARemoteOffAndWhen(t *testing.T) {
 	me, err := host.Username()
 	w.must(err)
 	began := time.Now().Add(-time.Second)
-	w.rents("", "on = false\n")
+	w.rents("", "")
+	w.ok("setting", "remotes.near.on=false", "too", "dear")
 	when := func(what string, s *engine.Switched, reason string) string {
 		t.Helper()
 		if s == nil {
@@ -135,18 +137,18 @@ func TestStatusSaysWhoOrWhatSwitchedARemoteOffAndWhen(t *testing.T) {
 		}
 	}
 	all := w.status().Remotes.Names
-	if len(all) != 2 || !all[0].On || all[0].File != nil || all[0].Person != nil || all[1].On || all[1].Person != nil {
+	if len(all) != 2 || !all[0].On || all[0].Setting != nil || all[0].Person != nil || all[1].On || all[1].Person != nil {
 		t.Fatalf("status holds %+v", all)
 	}
-	file := when("the file", all[1].File, "")
-	says("far is on, and has 0 of 1 machines", "near is off: remotes.toml has on = false, applied "+file+". It has 0 of 1 machines")
+	setting := when("the setting", all[1].Setting, "too dear")
+	says("far is on, and has 0 of 1 machines", "near is off: remotes.near.on is false, "+setting+": too dear. It has 0 of 1 machines")
 
 	w.ok("remote", "off", "for", "today")
 	all = w.status().Remotes.Names
-	if all[0].On || all[0].File != nil || all[1].On || all[1].File == nil {
+	if all[0].On || all[0].Setting != nil || all[1].On || all[1].Setting == nil {
 		t.Fatalf("status holds %+v", all)
 	}
 	person := when("the person", all[0].Person, "for today")
 	says("far is off: switched off "+person+": for today. It has 0 of 1 machines",
-		"near is off: remotes.toml has on = false, applied "+file+"; switched off "+person+": for today. It has 0 of 1 machines")
+		"near is off: remotes.near.on is false, "+setting+": too dear; switched off "+person+": for today. It has 0 of 1 machines")
 }

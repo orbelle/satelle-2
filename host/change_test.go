@@ -370,9 +370,8 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, a, b := s.handing("", agents(""), nil)
-	a.edit(configFile, "items = 1", "items = 2")
-	a.put(nil)
 	fl.able("coder")
+	a.sets("", "machine.items=2")
 	a.until("each has two places", func() bool {
 		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
 	})

@@ -113,7 +113,7 @@ func wrong(r engine.Remote, most, limit string) string {
 	v := reflect.ValueOf(r)
 	for _, key := range reflect.VisibleFields(v.Type()) {
 		value := v.FieldByIndex(key.Index)
-		if value.Kind() != reflect.Slice && value.Kind() != reflect.Bool && value.Kind() != reflect.Pointer && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
+		if value.Kind() != reflect.Slice && value.Kind() != reflect.Bool && value.Kind() != reflect.Pointer && key.Name != "Key" && (value.IsZero() && key.Name != "Most" || value.CanInt() && value.Int() < 0) {
 			return "." + cmp.Or(called[key.Name], strings.ToLower(key.Name)) + " is missing, or is not more than nothing"
 		}
 	}
@@ -143,7 +143,7 @@ func offNow(applied engine.Applied, state engine.State, name string) string {
 	case state.Off:
 		return "remotes are switched off"
 	case applied.Remotes()[name].Off:
-		return remotesFile + " has on = false for " + name
+		return engine.RemoteOn(name) + " is false"
 	}
 	return ""
 }

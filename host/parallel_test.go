@@ -335,7 +335,7 @@ func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 		m.until(id+" is begun", func() bool { return exists(filepath.Join(stage, id)) })
 	}
 	m.raise("sto_3")
-	m.parallel("limit = 2", "limit = 1")
+	m.sets("", "parallel.limit=1")
 	m.until("the number is 1", func() bool {
 		all := m.paces()
 		return len(all) != 0 && all[len(all)-1].Number == 1
@@ -555,5 +555,71 @@ func TestAnItemThatLostItsPlaceTakesNoOtherOnTop(t *testing.T) {
 	asks(next, "sto_2", "")
 	if most := mostAtWork(t, (&member{trial: w}).events0()); most != 1 {
 		t.Errorf("AC1: %d were at work at once", most)
+	}
+}
+
+func TestAMachineWhoseItemsAreLoweredTakesNoNewOneUntilItIsBelowWhileTheOtherGoesOn(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.items = 2
+	fl := s.fleet(2, "", map[string]string{"small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\npass = \"last\"\n[steps.last]\nend = true\n"}, map[string]string{"hold": hold})
+	fl.ready()
+	a := fl.hosts[0]
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = 2")
+	second := func() (o offer) {
+		for _, h := range a.role.known() {
+			if h.ID == 2 && h.Machine == "attic" {
+				o, _ = offered(h)
+			}
+		}
+		return o
+	}
+	a.until("the second machine has its own name and takes two", func() bool { return second().Items == 2 })
+	at := func(who string) (ids []string) {
+		for i := range 8 {
+			if id := fmt.Sprintf("sto_%d", i+1); a.runs(id) == who {
+				ids = append(ids, id)
+			}
+		}
+		return ids
+	}
+	is := func(first, other int) func() bool {
+		return func() bool { return len(at("host 1")) == first && len(at("host 2")) == other }
+	}
+	for i := range 4 {
+		a.raise(fmt.Sprintf("sto_%d", i+1))
+	}
+	a.until("both work on two", is(2, 2))
+	theirs := at("host 2")
+
+	a.sets("attic", "machine.items=1")
+	a.until("the prime knows that it takes one", func() bool { return second().Items == 1 })
+	if !slices.Equal(at("host 2"), theirs) {
+		t.Errorf("it works on %v, and no longer on %v", at("host 2"), theirs)
+	}
+	next := 5
+	goesToTheFirst := func(when string, other int) {
+		t.Helper()
+		id := fmt.Sprintf("sto_%d", next)
+		next++
+		a.raise(id)
+		fl.open(at("host 1")[0])
+		a.until("a new one goes to the first machine "+when, func() bool { return a.runs(id) == "host 1" })
+		if got := at("host 2"); len(got) != other {
+			t.Errorf("%s it works on %v", when, got)
+		}
+	}
+	goesToTheFirst("while the second has two", 2)
+	fl.open(theirs[0])
+	goesToTheFirst("while the second has one", 1)
+	a.raise("sto_7")
+	fl.open(theirs[1])
+	a.until("the second takes one again when it has none", func() bool { return a.runs("sto_7") == "host 2" })
+	fl.open(append(at("host 1"), "sto_7")...)
+	for i := range 7 {
+		id := fmt.Sprintf("sto_%d", i+1)
+		if n := len(a.did(id, engine.OpStarted)); n != 1 || len(a.did(id, engine.OpLapsed)) != 0 {
+			t.Errorf("the step of %s was begun %d times", id, n)
+		}
 	}
 }

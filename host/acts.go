@@ -319,7 +319,10 @@ func starting(ctx context.Context, root string) (s start, err error) {
 
 func (s start) config(machine string) string {
 	name := filepath.Base(s.top)
-	return fmt.Sprintf("name = %q\n\n%s\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, machine, name, s.branch, s.person)
+	if machine != "" {
+		machine = "\n" + machine
+	}
+	return fmt.Sprintf("name = %q\n%s\n[repositories.%q]\npath = \".\"\nbranch = %q\n\n[people]\n%q = []\n", name, machine, name, s.branch, s.person)
 }
 
 func Init(ctx context.Context, root string) ([]string, error) {
@@ -327,7 +330,7 @@ func Init(ctx context.Context, root string) ([]string, error) {
 	if err != nil {
 		return nil, err
 	}
-	files := []struct{ name, text string }{{configFile, s.config("[machine]\nitems = 1\n")}, {".gitignore", ignored + "\n"}}
+	files := []struct{ name, text string }{{configFile, s.config("")}, {".gitignore", ignored + "\n"}}
 	var wrote []string
 	for _, file := range files {
 		if exists(filepath.Join(s.top, folder, file.name)) {
@@ -364,6 +367,8 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says what such a commit was", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "install automode":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
+	case c.Kind == ledger.KindAgent && act == "setting":
+		return fmt.Errorf("%s is refused: this is a session of %s, and only a person who may answer for the factory changes a running setting", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	}

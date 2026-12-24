@@ -39,6 +39,12 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	if got := w.ok("story", "ls"); got != "" {
 		t.Fatalf("there are stories: %s", got)
 	}
+	w.write(w.path("workflows/small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\nperson = \"owner\"\npass = \"last\"\n[steps.last]\nend = true\n[[workflows.rule]]\nworkflow = \"small\"\n")
+	w.commit(dir, "A workflow")
+	w.ok("apply")
+	if s := w.status(); s.Items != 1 {
+		t.Errorf("without a number of its own the machine takes %d items", s.Items)
+	}
 }
 
 const withoutWords = "note: gate editor: it asks editor and has no question, yes and no: satelle status shows the text of the change instead\n" +
