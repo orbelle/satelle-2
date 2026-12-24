@@ -27,6 +27,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type member struct {
@@ -171,7 +172,7 @@ func (s *site) pairOf(w *trial) (a, b *member) {
 	w.apply()
 	a, b = s.member(w, false), s.member(w.clone(), false)
 	for _, m := range []*member{a, b} {
-		_, err := m.Join(s.t.Context(), m.server)
+		_, err := m.Join(s.t.Context(), m.server, "")
 		must(s.t, err)
 	}
 	return a, b
@@ -184,12 +185,12 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	w.apply()
 	w.events(1100)
 	a := s.member(w, false)
-	_, err := a.Join(t.Context(), a.server)
+	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
 	must(t, a.send(t.Context()))
 
 	b := s.member(w.clone(), false)
-	j, err := b.Join(t.Context(), b.server)
+	j, err := b.Join(t.Context(), b.server, "")
 	if err != nil || j.Unsent != 0 || len(j.Hosts) != 2 || !slices.Equal(b.events0(), a.events0()) {
 		t.Fatalf("AC1: %+v %v, and %d events of %d", j, err, len(b.events0()), len(a.events0()))
 	}
@@ -207,7 +208,7 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 	refused := func(m *member, want string) {
 		t.Helper()
 		before := m.events0()
-		_, err := m.Join(t.Context(), m.server)
+		_, err := m.Join(t.Context(), m.server, "")
 		holds(t, err, want)
 		if j, err := m.Joined(); j != nil || err != nil || !slices.Equal(m.events0(), before) {
 			t.Errorf("AC1: a host that was refused was changed: %+v %v", j, err)
@@ -217,7 +218,7 @@ func TestASecondHostJoinsWithTheLedgerOfTheHubAndAnotherLedgerIsRefusedUntouched
 		}
 	}
 	refused(other, "another factory has joined as trial")
-	_, err = short.Join(t.Context(), short.server)
+	_, err = short.Join(t.Context(), short.server, "")
 	if err != nil || !slices.Equal(short.events0(), a.events0()) {
 		t.Errorf("AC1: a host with the first events of the ledger: %v", err)
 	}
@@ -497,7 +498,7 @@ func TestWhatWasLeftHalfDoneWhenTheLedgerWasFetchedIsDoneNextTime(t *testing.T) 
 	}
 
 	late := s.member(a.clone(), false)
-	_, err = late.Join(t.Context(), late.server)
+	_, err = late.Join(t.Context(), late.server, "")
 	must(t, err)
 	a.raise("sto_2")
 	must(t, late.store.Append(a.events0()[len(late.events0()):]))
@@ -586,7 +587,7 @@ func TestAFactoryThatJoinsEndsWhatItRecordedAlone(t *testing.T) {
 	m.serve()
 	m.counts(0, 4)
 	m.stop()
-	_, err := m.Join(t.Context(), m.server)
+	_, err := m.Join(t.Context(), m.server, "")
 	must(t, err)
 	m.serve()
 	m.counts(0, 8)
@@ -619,7 +620,7 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 	w := newSmall(t)
 	w.apply()
 	m := s.member(w, false)
-	_, err := m.Join(t.Context(), m.server)
+	_, err := m.Join(t.Context(), m.server, "")
 	must(t, err)
 	m.serve()
 	m.until("the hub has the load", func() bool {
@@ -660,7 +661,7 @@ func TestAPersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
 	work, _ := s.forWork(w.clone())
 	must(t, work.PersonMayAct("story new"))
 	for _, m := range []*member{person, device, work} {
-		_, err := m.Join(t.Context(), m.server)
+		_, err := m.Join(t.Context(), m.server, "")
 		must(t, err)
 	}
 	must(t, person.PersonMayAct("story new"))
@@ -674,10 +675,10 @@ func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) 
 	w := newSmall(t)
 	w.apply()
 	person := s.member(w, false)
-	_, err := person.Join(t.Context(), person.server)
+	_, err := person.Join(t.Context(), person.server, "")
 	must(t, err)
 	m, b := s.forWork(w.clone())
-	_, err = m.Join(t.Context(), m.server)
+	_, err = m.Join(t.Context(), m.server, "")
 	must(t, err)
 	_, err = client.Logout(t.Context(), person.server)
 	must(t, err)
@@ -708,4 +709,53 @@ func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) 
 	m.serve()
 	m.until("the next serve says so", func() bool { return strings.Contains(m.said.String()[said:], "is no longer good") })
 	idle("started again")
+}
+
+func TestALoneMachineThatDoesNotLeadDoesNotActAsPrime(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	m := s.member(w, false)
+	_, err := m.Join(t.Context(), m.server, staff.Work)
+	holds(t, err, "events that the server has not got, and only the prime sends them: join as lead and run satelle serve first")
+	if j, err := m.Joined(); j != nil || err != nil {
+		t.Errorf("a join that was refused is kept: %+v %v", j, err)
+	}
+	_, err = m.Join(t.Context(), m.server, staff.Lead)
+	must(t, err)
+	m.serve()
+	const leads = "this machine is prime under number"
+	m.says(leads)
+	j, err := m.Join(t.Context(), m.server, staff.Work)
+	must(t, err)
+	if h := thisOf(j.Hosts); h.Does != staff.Work || h.Chose != "" || !h.Manages {
+		t.Fatalf("the machine that was joined for work is %+v", h)
+	}
+	m.says("no machine is prime now, and this machine stands by for work")
+	if j, err = m.Joined(); err != nil || j.Unsent != 0 {
+		t.Errorf("it stands by with %+v %v", j, err)
+	}
+	const refusal = "apply is refused here: only the prime changes the factory, no machine is prime now, and this one cannot be: it does work"
+	holds(t, m.MayChange(t.Context(), "apply"), refusal)
+	m.cut.Store(true)
+	if err := m.MayChange(t.Context(), "apply"); err == nil {
+		t.Error("without the server a machine that does not lead changes the factory")
+	}
+	m.cut.Store(false)
+	var beats atomic.Int64
+	count := func(r *http.Request) {
+		if r.URL.Path == cloud.PrimePath {
+			beats.Add(1)
+		}
+	}
+	m.asked.Store(&count)
+	m.until("the server was asked again", func() bool { return beats.Load() >= 3 })
+	holds(t, m.MayChange(t.Context(), "apply"), refusal)
+	_, err = m.Join(t.Context(), m.server, staff.Lead)
+	must(t, err)
+	m.until("once it leads it is prime again", func() bool { return strings.Count(m.said.String(), leads) == 2 })
+	must(t, m.MayChange(t.Context(), "apply"))
+	m.raise("sto_1")
+	m.until("it does the work", func() bool { return m.ended("sto_1") })
 }

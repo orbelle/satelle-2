@@ -1,4 +1,4 @@
-␛]8;;https://satelle.example/f/trial/␛\trial␛]8;;␛\  serves  2.9.2      home 2/12  nuc 1/3
+␛]8;;https://satelle.example/f/trial/␛\trial␛]8;;␛\  serves  2.9.2      home of ann, lead 2/12  nuc of bo, own 1/3
 installed 2.9.2    process ␛]8;;https://git.example.com/team/trial/commit/0123abcdef4567890123abcdef4567890123abcd␛\0123abcd␛]8;;␛\ of 2026-12-22 02:59    server satelle.example
 an agent does not work: reviewer@nuc is failing
 

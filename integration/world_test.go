@@ -456,7 +456,7 @@ func (m *machine) serve() {
 func (m *machine) works(how ...string) {
 	m.w.t.Helper()
 	m.login(how...)
-	m.ok("join", "--no-service")
+	m.ok("join", "--as", "lead", "--no-service")
 	m.serve()
 }
 

@@ -306,7 +306,14 @@ func headOf(s seen, width int) string {
 	parts := []cell{{text: s.live.Name, to: s.live.Page}, {text: serves + number(cmp.Or(s.live.Serves, s.program))}}
 	gap := "      "
 	for _, m := range s.live.Machines {
-		parts = append(parts, cell{text: fmt.Sprintf("%s%s %d/%d", gap, m.Machine, m.Items, m.Places)})
+		who := m.Machine
+		if m.Of != "" {
+			who += " of " + m.Of
+		}
+		if m.Does != "" {
+			who += ", " + m.Does
+		}
+		parts = append(parts, cell{text: fmt.Sprintf("%s%s %d/%d", gap, who, m.Items, m.Places)})
 		gap = "  "
 	}
 	return drawn(width, parts...)

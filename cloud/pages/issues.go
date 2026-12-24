@@ -89,7 +89,7 @@ func (p page) Issues() table {
 }
 
 func able(all []machine) []machine {
-	return slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return !m.Serves || m.Gone || m.Cannot() != "" })
+	return slices.DeleteFunc(slices.Clone(all), func(m machine) bool { return !m.Serves || m.Gone || m.TakesNone() || m.Cannot() != "" })
 }
 
 func (p page) ofStep(it engine.Item, why string) issue {
@@ -113,6 +113,8 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 		tone, follows = toneSome, "Takes no work, it goes on at "+shortsOf(works)
 	}
 	switch {
+	case m.TakesNone():
+		return nil
 	case m.Gone:
 		reasons = field{Label: "Why", Text: silent}
 		add("away", "no answer", tone, follows, silent)

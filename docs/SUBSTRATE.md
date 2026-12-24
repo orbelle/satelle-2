@@ -171,8 +171,15 @@ A factory on a server has members. Each has one role that `roles` describes, and
 - The members and their addresses are on the server and not in the repository. Only who has `manage` opens the page
   Members, which shows them. The server also keeps when each member was last in the factory, only the last time and not
   in the ledger, and forgets it when they are taken out.
-- A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
-  ledger, so it reaches a factory only while the person who signed it in has every right there.
+- A change holds for the next request of an open page, an AI client, a machine and a key. A machine does for
+  the factory what was chosen when it joined, `lead`, `work`, `own` or `watch`, and never more than the person who signed
+  it in may: `lead` needs `manage`, `work` needs `change`, `own` needs `contribute` and `watch` needs `see`. See "Sign a
+  machine in" in RUN.md. A person with none of the four has no machine in the factory. Each machine reads the whole ledger.
+- A gate, a review and a step with `criteria` judge a story. None of them runs on a machine of somebody who contributes
+  to the story, or to one that it takes along, unless they have `manage`. A step that only runs a test judges nothing for
+  Satelle: write such a test as a gate.
+- Only a machine that does `lead` or `work` reads the secrets of `secrets`. What a person or an agent has on the machine
+  by itself, as a sign-in at a provider, is not such a secret.
 - A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no sign-in, but a key
   for this one factory, of which the server keeps only the hash. It puts in requests and reads what became of its own.
   Where the server takes mail, a service can be registered with an address in place of a key: it is a member at once,

@@ -143,7 +143,7 @@ func TestAC3MachinesWithOneKeyForWorkAreHostsOfTheirOwn(t *testing.T) {
 	s := open(t)
 	ann, _ := s.ann(t)
 	first := cloudtest.Ledger(1, "{}")[0]
-	_, err := s.hub.Join(t.Context(), s.host(t, ann), "trial", first)
+	_, err := s.hub.Join(t.Context(), s.host(t, ann), "trial", first, "")
 	must(t, err)
 	key := s.keyOf(t, ann, "remotes", "trial", true)
 	tokens := []string{s.withKey(t, key, ""), s.withKey(t, key, "")}
@@ -151,7 +151,7 @@ func TestAC3MachinesWithOneKeyForWorkAreHostsOfTheirOwn(t *testing.T) {
 	for _, token := range tokens {
 		m, err := s.hub.Who(t.Context(), token)
 		must(t, err)
-		_, err = s.hub.Join(t.Context(), m, "trial", first)
+		_, err = s.hub.Join(t.Context(), m, "trial", first, "")
 		must(t, err)
 		who = append(who, m)
 	}
@@ -202,7 +202,7 @@ func TestAC5AKeyOfTheSchemaBeforeGoesOnAsItWas(t *testing.T) {
 		if err != nil || who.Only != "trial" || who.Works {
 			t.Fatalf("AC5: %s: %+v %v", name, who, err)
 		}
-		_, err = hub.Join(t.Context(), who, "trial", events[0])
+		_, err = hub.Join(t.Context(), who, "trial", events[0], "")
 		must(t, err)
 		if _, err := hub.Add(t.Context(), who, "trial", 0, events[1:]); err != nil {
 			t.Errorf("AC5: %s records no act of a person: %v", name, err)

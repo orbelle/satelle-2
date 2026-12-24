@@ -223,7 +223,7 @@ func TestAC7TheListShowsTheFactoriesOfItsAccountAndACopyServesTheSame(t *testing
 	events := cloudtest.Ledger(3, "{}")
 	machine := signedIn(t, server, hub, b)
 	for _, name := range []string{"a & b", "other"} {
-		if _, err := machine.Join(t.Context(), name, events[0]); err != nil {
+		if _, err := machine.Join(t.Context(), name, events[0], ""); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -263,16 +263,16 @@ func TestAC5TheHubAsksForACredentialAndSaysWhatItRefuses(t *testing.T) {
 	server := s.StartServer(cloudtest.Ann, hub).URL
 	machine := signedIn(t, server, hub, s.SignIn(server, cloudtest.Ann))
 	events := cloudtest.Ledger(3, "{}")
-	if _, err := (client.SignIn{Server: server, Hub: hub, Token: "x"}).Join(t.Context(), "trial", events[0]); client.Status(err) != http.StatusUnauthorized || !strings.Contains(err.Error(), "satelle login "+server) {
+	if _, err := (client.SignIn{Server: server, Hub: hub, Token: "x"}).Join(t.Context(), "trial", events[0], ""); client.Status(err) != http.StatusUnauthorized || !strings.Contains(err.Error(), "satelle login "+server) {
 		t.Errorf("AC5: a wrong credential: %v", err)
 	}
 	if _, err := machine.Head(t.Context(), "trial"); client.Status(err) != http.StatusNotFound {
 		t.Errorf("AC5: a factory that has not joined: %v", err)
 	}
-	if _, err := machine.Join(t.Context(), "trial", events[0]); err != nil {
+	if _, err := machine.Join(t.Context(), "trial", events[0], ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "other")[0]); client.Status(err) != http.StatusConflict {
+	if _, err := machine.Join(t.Context(), "trial", cloudtest.Ledger(1, "other")[0], ""); client.Status(err) != http.StatusConflict {
 		t.Errorf("AC5: another ledger of the same name: %v", err)
 	}
 	if _, err := machine.Send(t.Context(), "trial", 0, events[2:]); client.Status(err) != http.StatusConflict || !strings.Contains(err.Error(), "event 2 is next") {

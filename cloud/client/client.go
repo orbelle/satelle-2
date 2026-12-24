@@ -206,8 +206,8 @@ func Moved(ctx context.Context, server string) (SignIn, error) {
 
 func of(factory string) url.Values { return url.Values{"factory": {factory}} }
 
-func (s SignIn) Join(ctx context.Context, factory string, first ledger.Event) (head cloud.Head, err error) {
-	err = s.hub(ctx, http.MethodPost, cloud.FactoriesPath, nil, cloud.Join{Name: factory, First: first}, &head)
+func (s SignIn) Join(ctx context.Context, factory string, first ledger.Event, does string) (head cloud.Head, err error) {
+	err = s.hub(ctx, http.MethodPost, cloud.FactoriesPath, nil, cloud.Join{Name: factory, First: first, Does: does}, &head)
 	return head, err
 }
 

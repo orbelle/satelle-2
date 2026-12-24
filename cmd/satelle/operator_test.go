@@ -211,7 +211,7 @@ esac
 	f.commit(f.factory, "Ask")
 	f.ok("apply")
 	f.ok("login", server.URL)
-	f.ok("join", "--no-service")
+	f.ok("join", "--as", "lead", "--no-service")
 	f.serve()
 	id := f.story("A part", "a text", "")
 

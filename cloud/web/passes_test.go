@@ -14,7 +14,7 @@ import (
 
 func (m maker) isPrimeOf(factory string) {
 	m.t.Helper()
-	if _, err := m.at.Join(m.t.Context(), factory, cloudtest.Ledger(1, "{}")[0]); err != nil {
+	if _, err := m.at.Join(m.t.Context(), factory, cloudtest.Ledger(1, "{}")[0], ""); err != nil {
 		m.t.Fatal(err)
 	}
 	if n, err := m.at.Beat(m.t.Context(), factory, cloud.Beat{}); err != nil || !n.Prime {
@@ -43,7 +43,7 @@ func TestAPassGivesWhatAKeyForWorkGivesAndNothingMore(t *testing.T) {
 	s := cloudtest.New(t)
 	m := newMaker(t, s)
 	events := cloudtest.Ledger(2, "{}")
-	if _, err := m.at.Join(t.Context(), "other", events[0]); err != nil {
+	if _, err := m.at.Join(t.Context(), "other", events[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	m.works = true

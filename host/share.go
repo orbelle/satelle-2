@@ -142,7 +142,7 @@ func (s *share) beat(b *cloud.Beat) {
 	b.Ends = slices.Clone(s.ends)
 }
 
-func (s *share) told(b cloud.Beat, leases, comes []cloud.Lease, who func(int64) string) {
+func (s *share) told(b cloud.Beat, leases, comes []cloud.Lease, who func(int64) string, barred func(cloud.Lease) string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if s.handed {
@@ -152,6 +152,13 @@ func (s *share) told(b cloud.Beat, leases, comes []cloud.Lease, who func(int64) 
 	s.ends = slices.DeleteFunc(s.ends, func(id int64) bool { return slices.Contains(b.Ends, id) })
 	s.errands = slices.DeleteFunc(s.errands, func(e *errand) bool {
 		i := slices.IndexFunc(leases, func(l cloud.Lease) bool { return same(l, e.lease) })
+		if why := barred(e.lease); why != "" {
+			if i >= 0 {
+				s.ends = append(s.ends, leases[i].ID)
+			}
+			e.answer <- lost("%s", why)
+			return true
+		}
 		if i < 0 {
 			if slices.ContainsFunc(b.Gives, func(l cloud.Lease) bool { return same(l, e.lease) }) {
 				e.answer <- lost("%s is no longer a machine of this factory", who(e.lease.Host))
@@ -208,7 +215,7 @@ func (f *Factory) awaited() (leases []cloud.Lease) {
 
 func (f *Factory) drainsOn(h cloud.Host, id string) bool {
 	o, _ := offered(h)
-	if h.This || !slices.Contains(o.Drains, id) {
+	if h.This || !h.OfManager() || !h.TakesAny() || !slices.Contains(o.Drains, id) {
 		return false
 	}
 	return !h.Gone || f.comesBack(h) && f.role.heard().Before(h.Seen.Add(f.workGrace()))
@@ -997,6 +1004,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
 	if a.Prime && !h.This {
 		return onlyPrime, never
+	}
+	if why := f.barred(h, a); why != "" {
+		return why, wanting
 	}
 	if why := f.bound(a.Item, h.Worker()); why != "" {
 		return why, never

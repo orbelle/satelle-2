@@ -259,7 +259,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Errorf("once a machine takes less the closed page Machines asks for %q", got)
 	}
-	d.is("the closed row says what the machine takes", "document.querySelector('#machine-7 .quiet').textContent === 'takes 1 of 2, limited by processors'")
+	d.is("the closed row says what the machine takes", "document.querySelector('#machine-7 .quiet').textContent === 'of ann, takes 1 of 2, limited by processors'")
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("once the page Machines is new it asks for %q", got)
 	}

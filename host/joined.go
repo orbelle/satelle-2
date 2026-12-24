@@ -15,6 +15,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -54,7 +55,9 @@ func (j *joined) others() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return !h.This })
 }
 
-func (f *Factory) alone(j *joined) bool { return !j.others() && !f.role.started }
+func (j *joined) leads() bool { return thisOf(j.Hosts).Leads() }
+
+func (f *Factory) alone(j *joined) bool { return !j.others() && !f.role.started && j.leads() }
 
 func (j *joined) led() bool {
 	return slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return h.This && h.Prime })
@@ -134,7 +137,7 @@ func (s *Store) last() (last uint64, err error) {
 	return last, err
 }
 
-func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
+func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error) {
 	s, err := client.Which(server)
 	if err != nil {
 		return nil, err
@@ -164,7 +167,16 @@ func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
 	if _, _, err := engine.Fold(all); err != nil {
 		return nil, err
 	}
-	if _, err := s.Join(ctx, name, all[0]); err != nil {
+	if unsent := len(all) - int(head.Sequence); unsent > 0 && does != "" && does != staff.Lead {
+		hosts, err := s.Hosts(ctx, name)
+		if err != nil && client.Status(err) != http.StatusNotFound {
+			return nil, err
+		}
+		if !thisOf(hosts).Prime {
+			return nil, fmt.Errorf("this machine holds %d events that the server has not got, and only the prime sends them: join as %s and run satelle serve first", unsent, staff.Lead)
+		}
+	}
+	if _, err := s.Join(ctx, name, all[0], does); err != nil {
 		return nil, err
 	}
 	if err := errors.Join(f.store.Append(more), f.Book.Follow()); err != nil {
@@ -174,7 +186,14 @@ func (f *Factory) Join(ctx context.Context, server string) (*Joined, error) {
 	if err != nil && client.Status(err) != http.StatusNotFound {
 		return nil, err
 	}
-	if err := f.setJoined(func(*joined) *joined {
+	if does != "" && does != staff.Lead && thisOf(hosts).Does == "" {
+		return nil, errors.New("the server does not know what a machine does; it needs a newer release")
+	}
+	if err := f.setJoined(func(was *joined) *joined {
+		if was != nil && was.Server == s.Server && was.Name == name {
+			was.Sent, was.Hosts = max(head.Sequence, 1), hosts
+			return was
+		}
 		return &joined{Server: s.Server, Name: name, Sent: max(head.Sequence, 1), Hosts: hosts}
 	}); err != nil {
 		return nil, err

@@ -12,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -21,7 +22,6 @@ const (
 )
 
 const (
-	untold     = "''"
 	signedInBy = "coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = h.factory AND m.account = c.account), (SELECT a.principal FROM cloud.accounts a WHERE a.id = c.account))"
 )
 
@@ -38,6 +38,8 @@ func fenced(err error) error {
 type factory struct {
 	tx    pgx.Tx
 	id    int64
+	in    Access
+	does  string
 	who   Machine
 	now   time.Time
 	head  cloud.Head
@@ -50,12 +52,21 @@ type factory struct {
 func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
 	f := &factory{tx: tx, who: who}
 	var err error
-	if f.id, err = machineIn(ctx, tx, who.Account, name); err != nil {
+	if f.in, err = machineIn(ctx, tx, who.Account, name); err != nil {
 		return nil, err
 	}
-	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", f.id); err != nil {
+	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", f.in.id); err != nil {
 		return nil, err
 	}
+	if f.in, err = machineIn(ctx, tx, who.Account, name); err != nil {
+		return nil, err
+	}
+	f.id = f.in.id
+	var chose string
+	if err := tx.QueryRow(ctx, "SELECT coalesce((SELECT does FROM cloud.hosts WHERE factory = $1 AND host = $2), '')", f.id, who.Host).Scan(&chose); err != nil {
+		return nil, err
+	}
+	f.does = staff.Fits(chose, f.in.Rights)
 	if err := tx.QueryRow(ctx, "SELECT clock_timestamp()").Scan(&f.now); err != nil {
 		return nil, err
 	}
@@ -110,7 +121,7 @@ func (f *factory) release(ctx context.Context) error {
 	return err
 }
 
-func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool) (leases []cloud.Lease, err error) {
+func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool, takers []int64) (leases []cloud.Lease, err error) {
 	batch := &pgx.Batch{}
 	kept := []int64{}
 	for _, l := range b.Holds {
@@ -125,7 +136,7 @@ func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool) (leases [
 		batch.Queue("DELETE FROM cloud.leases WHERE factory = $1 AND id = ANY($2)", f.id, slices.Concat([]int64{}, b.Ends))
 		for _, l := range b.Gives {
 			batch.Queue(`INSERT INTO cloud.leases (factory, event, turn, host, until) SELECT factory, $2, $3, host, CASE WHEN serves > $5 THEN $6 ELSE $5 END
-				FROM cloud.hosts WHERE factory = $1 AND host = $4 ON CONFLICT DO NOTHING`, f.id, int64(l.Event), l.Turn, l.Host, f.now, f.now.Add(Lease))
+				FROM cloud.hosts WHERE factory = $1 AND host = $4 AND host = ANY($7) ON CONFLICT DO NOTHING`, f.id, int64(l.Event), l.Turn, l.Host, f.now, f.now.Add(Lease), takers)
 		}
 	}
 	if err := f.tx.SendBatch(ctx, batch).Close(); err != nil {
@@ -177,12 +188,20 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents)); err != nil {
 		return n, err
 	}
-	all, err := list(ctx, f.tx, f.id, f.who.Host, untold)
+	all, err := list(ctx, f.tx, f.id, f.who.Host)
 	if err != nil {
 		return n, err
 	}
+	if slices.ContainsFunc(all, func(s serving) bool { return s.ID == f.prime && !s.Manages }) {
+		if err := f.release(ctx); err != nil {
+			return n, err
+		}
+	}
+	if !b.Duties {
+		all = slices.DeleteFunc(all, func(s serving) bool { return !s.This && (!s.TakesAny() || !s.Manages) })
+	}
 	me := all[slices.IndexFunc(all, func(s serving) bool { return s.This })]
-	better := slices.ContainsFunc(all, func(s serving) bool { return s.serves.After(f.now) && s.before(me) })
+	better := slices.ContainsFunc(all, func(s serving) bool { return s.Leads() && s.serves.After(f.now) && s.before(me) })
 	mine := f.valid() && f.prime == f.who.Host
 	switch {
 	case b.Leaves:
@@ -193,7 +212,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		if f.prime == f.who.Host {
 			_, err = f.name(ctx, b.Grace != nil)
 		}
-	case better:
+	case better || !me.Leads():
 		n.Yield = mine
 	case mine || !f.valid():
 		_, err = f.name(ctx, b.Grace != nil)
@@ -201,6 +220,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err != nil {
 		return n, err
 	}
+	takers := []int64{}
 	n.Term, n.Head = f.term, f.head
 	n.Milliseconds = Lease.Milliseconds()
 	if n.Prime = f.valid() && f.prime == f.who.Host; n.Prime {
@@ -209,9 +229,12 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	for _, s := range all {
 		s.Prime = f.valid() && s.ID == f.prime
 		n.Hosts = append(n.Hosts, s.Host)
+		if !s.TakesNone() {
+			takers = append(takers, s.ID)
+		}
 	}
 	leads := n.Prime && !n.Yield && b.Term == f.term
-	if n.Leases, err = f.lease(ctx, b, leads); err == nil && leads && b.Acts {
+	if n.Leases, err = f.lease(ctx, b, leads, takers); err == nil && leads && b.Acts {
 		n.Acts, err = f.acts(ctx, b.Clients, b.Members, b.Services, b.Mail)
 	}
 	if err == nil && leads {
@@ -232,27 +255,27 @@ func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) 
 }
 
 func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
-	id, err := machineIn(ctx, h.pool, who.Account, name)
+	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return nil, err
 	}
 	if _, err := h.pool.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, id, who.Host); err != nil {
+		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, in.id, who.Host); err != nil {
 		return nil, err
 	}
 	return h.Hosts(ctx, who, name)
 }
 
 func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
-	id, err := machineIn(ctx, h.pool, who.Account, name)
+	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return nil, err
 	}
-	return hosts(ctx, h.pool, id, who.Host, untold)
+	return hosts(ctx, h.pool, in.id, who.Host)
 }
 
-func hosts(ctx context.Context, q querier, id, this int64, principal string) ([]cloud.Host, error) {
-	all, err := list(ctx, q, id, this, principal)
+func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error) {
+	all, err := list(ctx, q, id, this)
 	found := []cloud.Host{}
 	for _, s := range all {
 		found = append(found, s.Host)
@@ -260,16 +283,28 @@ func hosts(ctx context.Context, q querier, id, this int64, principal string) ([]
 	return found, err
 }
 
-func list(ctx context.Context, q querier, id, this int64, principal string) ([]serving, error) {
+func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+principal+`
+		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+signedInBy+`, c.account, h.does,
+		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		WHERE h.factory = $1 AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
 	if err != nil {
 		return nil, err
 	}
 	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (s serving, err error) {
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal)
+		var account int64
+		var chose string
+		var of reach
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal, &account, &chose, &of)
+		var rights []string
+		if in, ok := of.access(account); ok {
+			rights = in.Rights
+		}
+		s.Does, s.Manages = staff.Fits(chose, rights), slices.Contains(rights, staff.Manage)
+		if chose = cmp.Or(chose, staff.Lead); chose != s.Does {
+			s.Chose = chose
+		}
 		s.This = s.ID == this
 		return s, err
 	})

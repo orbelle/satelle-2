@@ -620,7 +620,7 @@ func (w *newWorker) join(ctx context.Context) error {
 			w.over(false, "cd "+word(w.root)+" && "+word(w.program)+" join "+w.Server))
 	}
 	if was == nil {
-		if _, err := w.f.Join(ctx, w.Server); err != nil {
+		if _, err := w.f.Join(ctx, w.Server, ""); err != nil {
 			return w.stops(what, err, w.again())
 		}
 	}

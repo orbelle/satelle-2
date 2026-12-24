@@ -14,6 +14,7 @@ const startsAContainer = "dockerRun"
 
 var paths = []string{
 	"TestADeveloperHandsInACommitOfAForkAndSeesOnItsRequestWhatBecameOfIt",
+	"TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt",
 	"TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt",
 	"TestAFactoryGoesOnWhileItsServerMovesFromTwoServicesToOne",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",

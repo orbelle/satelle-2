@@ -341,7 +341,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
 	})
 	m.login()
-	m.ok("join", "--no-service")
+	m.ok("join", "--as", "lead", "--no-service")
 
 	vault := filepath.Join(m.home, "vault")
 	made := m.command("key", "new", "worker", "--work", "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)

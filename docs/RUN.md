@@ -284,6 +284,37 @@ from then on does the work and sends each event of the ledger there. After
 `satelle join --no-service`, `satelle serve` does the same while it runs. A
 second machine joins the same factory from its own checkout in the same way.
 
+`satelle join` asks what the machine does for the factory. `satelle join --as own`
+says it without the question, as a script has to:
+
+| It does | It may be prime | Steps, gates and reviews that it takes | It is given secrets of the factory | What a script on it may ask of the prime | The right that you need |
+|---|---|---|---|---|---|
+| `lead` | yes | any | yes | any change of a story | `manage` |
+| `work` | no | any | yes | any change of a story | `change` |
+| `own` | no | those of stories that you contribute to | no | a new story, and changes of the stories that you contribute to | `contribute` |
+| `watch` | no | none; it is there for the commands and the screen | no | nothing | `see` |
+
+- The same command changes it later. The machine stays the one that it is, and
+  keeps its ledger. A machine that joined before there was a choice does `lead`,
+  or as much of it as your role allows.
+- The first machine of a factory has to be `lead`: only the prime sends the ledger
+  to the server. While no machine does `lead`, nothing is handed out.
+- The server and the prime hold to it, and not only the machine that asks. When
+  your role gets smaller, the machine does the next one in the table that the role
+  allows, and what it may no longer do ends there at once and goes on elsewhere.
+  When the role is back, it does again what was chosen.
+- Whoever contributes to a story does not judge it: its gates, its reviews and the
+  steps that test its criteria do not run on a machine of theirs, unless they have
+  `manage`. When no other machine can, the story waits, and `satelle status` says so.
+- `satelle status`, the page Machines and the screen show whose each machine is and
+  what it does.
+- The orchestrator is not one of the four. It is a session of an agent in the shell
+  of a person, with the right `change`, and works from any machine that has joined.
+  Commands that change the factory are run on the prime.
+- Update the server before the machines, and every machine that does `lead` before
+  one joins to do `own` or `watch`: a prime from before does not see such a machine,
+  and gives it nothing.
+
 - The hub names one machine prime. It hands the steps and gates out, and each
   machine gets only what its agents, secrets and repositories allow. When the
   prime stops, another takes over. Commands that change the factory work on the
@@ -554,7 +585,7 @@ place of the ID and the step of the item. The age counts from when it was asked.
 question, and has a link to the story that waits. There the item is held or moved, and
 not in Actions. A question is answered on the page of the story too. See "Actions for the operator".
 
-The page Machines says of each machine how many items it takes at once, of how many, and
+The page Machines says of each machine whose it is and what it does, how many items it takes at once, of how many, and
 what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
 first number is 0 while `machine.pressure` lets the machine take nothing new.
 
@@ -819,7 +850,8 @@ form there or had their AI client call a tool for it. An open tab that refreshes
 the work of a machine do not count. A row opens to take an invitation back, give a member
 another role, or take one out. Before somebody is taken out, or is given or invited to a role
 with `manage`, the page asks once more. A change holds for their next request. A machine that
-they signed in no longer reaches the factory once they lack one of the rights.
+they signed in does no more than the role allows, see [Sign a machine in](#sign-a-machine-in).
+It no longer reaches the factory once they may not even `see` it.
 
 The prime writes each change into the ledger. A prime with an older satelle leaves the
 changes waiting on the server, where they hold already, until it is updated.
@@ -1079,7 +1111,8 @@ An earlier program refuses the setting and the key. The same holds for the quest
 it. A change is on it within three seconds.
 
 - The first line has the name of the factory, whether it is served, the version
-  that serves, and the places taken on each machine, as in `home 2/12`.
+  that serves, and the places taken on each machine, whose it is
+  and what it does, as in `home of ann, lead 2/12`.
 - The second line has the installed version, the applied commit of the factory
   with its date, and the server that the factory has joined. When a newer commit
   waits to be applied, it says so as `satelle status` does. The commit is a link
@@ -1893,6 +1926,7 @@ these paths and no other:
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 16. A developer hands in a commit of a fork, and sees on its request what became of it.
 17. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
+18. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
 
 Anything smaller is a unit test, beside the code.
 

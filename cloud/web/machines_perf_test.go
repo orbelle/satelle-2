@@ -127,7 +127,7 @@ func TestRenewalsAreAnsweredInTimeUnderTheLoadOfPages(t *testing.T) {
 	}
 	for i := range held {
 		held[i].Server, held[i].Hub = hub.address, hub.address
-		if _, err := held[i].Join(t.Context(), "north", l.events[0]); err != nil {
+		if _, err := held[i].Join(t.Context(), "north", l.events[0], ""); err != nil {
 			t.Fatal(err)
 		}
 	}

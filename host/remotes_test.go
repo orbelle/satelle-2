@@ -99,7 +99,7 @@ func (fl *fleet) comesAs(id string) *member {
 	w := fl.hosts[0].clone()
 	git(fl.t, w.child, "remote", "set-url", "origin", fl.bare)
 	m := fl.member(w, true)
-	_, err := m.Join(fl.t.Context(), m.server)
+	_, err := m.Join(fl.t.Context(), m.server, "")
 	must(fl.t, err)
 	m.remoteID = id
 	m.serve()

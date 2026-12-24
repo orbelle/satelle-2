@@ -37,6 +37,8 @@ var memberRights = append([]string{"credentials.makes SELECT", "described INSERT
 
 var mailRights = append([]string{"letters INSERT", "mails SELECT", "mails UPDATE"}, memberRights...)
 
+var dutyRights = append([]string{"accounts.id SELECT", "accounts.principal SELECT"}, mailRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -341,6 +343,8 @@ CREATE TABLE cloud.post (
 	one boolean PRIMARY KEY DEFAULT true CHECK (one),
 	mark timestamptz NOT NULL
 );
+`}, {Lowest: 2, Rights: dutyRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN does text NOT NULL DEFAULT '';
 `}}
 
 type plain string

@@ -15,6 +15,7 @@ import (
 	"syscall"
 
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -91,6 +92,9 @@ func (f *Factory) mayUse(c Config, a engine.Action) error {
 }
 
 func (f *Factory) read(ctx context.Context, name string, s Secret) (string, error) {
+	if h := f.self(); !h.TakesAny() {
+		return "", fmt.Errorf("secret %s is not read here: this machine does %s, and only one that does %s or %s is given a secret", name, h.DoesNow(), staff.Lead, staff.Work)
+	}
 	file, through, err := f.registered(ofScript, "")
 	if err != nil {
 		return "", err

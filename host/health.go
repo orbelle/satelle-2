@@ -190,7 +190,7 @@ func (w *watch) look(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	if w.f.lacksAt(ctx, source) != nil {
+	if w.f.lacksAt(ctx, source) != nil || w.f.self().TakesNone() {
 		return nil
 	}
 	c, err := w.f.configAt(ctx, source)

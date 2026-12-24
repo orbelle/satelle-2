@@ -234,6 +234,14 @@ func (m machine) places() cell {
 	return c
 }
 
+func (m machine) whose() string {
+	said := []string{m.takes()}
+	if m.Principal != "" {
+		said = slices.Insert(said, 0, "of "+m.Principal)
+	}
+	return strings.Join(slices.DeleteFunc(said, func(s string) bool { return s == "" }), ", ")
+}
+
 func (m machine) takes() string {
 	number, most, limit, ok := m.Takes()
 	if !ok {
@@ -255,8 +263,8 @@ func (p page) plants(all []machine, name func(machine) string) table {
 	t.Class = "seen"
 	for _, h := range all {
 		r := p.row(h.key(), name(h))
-		r.Cells[0].Says = h.takes()
-		version, role := none, badge("", "worker")
+		r.Cells[0].Says = h.whose()
+		version, role := none, badge("", h.Duty())
 		if runs := h.Host.Runs(); runs != nil {
 			version = strings.TrimPrefix(runs.Version, "v")
 		}
@@ -315,7 +323,7 @@ func (p page) machine(h machine, name string) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Version", List: version}}...)
+	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Does", Text: h.DoesNow()}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}

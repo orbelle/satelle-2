@@ -179,12 +179,12 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 	hosts := f.role.known()
 	for _, h := range hosts {
 		name, who := cloud.NameOf(hosts, h.ID), h.Worker()
-		if h.This {
+		if h.This && !h.TakesNone() {
 			adds(name, who, f.number(c), c.Machine.Items, f.loaded())
 			continue
 		}
 		o, ok := offered(h)
-		if !ok || !h.Serves || h.Cannot() != "" {
+		if !ok || !h.Serves || h.TakesNone() || h.Cannot() != "" {
 			if works := len(has[who]); works != 0 {
 				whys = append(whys, fmt.Sprintf("%s takes nothing new and works on %d", name, works))
 			}
