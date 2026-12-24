@@ -133,6 +133,20 @@ details .write { margin-top: var(--space-3); }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
+.figures th:first-child { width: 14%; }
+.figures th { white-space: normal; overflow: visible; }
+.figures th small { display: block; margin-top: 2px; font-size: 11px; font-weight: 400; line-height: 1.4; letter-spacing: 0; text-transform: none; }
+.figures thead tr:first-child > * { border-bottom: 0; padding-bottom: 0; }
+.figures thead tr:first-child th { color: var(--ink); }
+.figures .row .figure { white-space: normal; }
+.figures .figure small { display: block; font-size: 12px; }
+.figures .figure .tone-running { color: var(--state-running); font-weight: 600; }
+.figures .figure .tone-held { color: var(--state-held); font-weight: 600; }
+.slots { list-style: none; margin: 0 0 var(--space-3); padding: 0; font-size: var(--text-meta); }
+.slots li { display: flex; flex-wrap: wrap; gap: 0 var(--space-3); }
+.slots time { min-width: 9.5rem; font-family: var(--mono); font-size: 12px; line-height: 1.8; color: var(--muted); }
+.slots time + span { min-width: 13rem; }
+.slots .meter { font-size: 12px; line-height: 1.8; }
 .says div { display: flex; align-items: baseline; gap: var(--space-2); }
 .says div > * { flex: none; }
 .says .turn, .says .quiet { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
@@ -227,6 +241,23 @@ details .write { margin-top: var(--space-3); }
   .views ul + ul { margin: 0 0 0 var(--space-2); padding: 0 0 0 var(--space-2); border-top: 0; border-left: 1px solid var(--line); }
   .views a { white-space: nowrap; }
   .views a:focus-visible { outline-offset: -2px; }
+}
+
+@container (max-width: 900px) {
+  .figures, .figures tbody, .figures .detail, .figures .detail td { display: block; }
+  .figures .row { border-bottom: 1px solid var(--line); padding: 7px 4px; }
+  .figures .row td { width: auto; border: 0; padding: 0 4px; }
+  .figures thead { display: grid; gap: var(--space-1); padding: 0 4px var(--space-2); border-bottom: 1px solid var(--line); }
+  .figures thead tr { display: contents; }
+  .figures thead :is(td, tr:last-child th:first-child) { display: none; }
+  .figures thead tr > th { width: auto; padding: 0; border: 0; order: 2; }
+  .figures thead tr:last-child th:nth-child(n + 6) { order: 4; }
+  .figures thead tr:first-child th { order: 1; margin-top: var(--space-2); }
+  .figures thead tr:first-child th:last-child { order: 3; }
+  .figures th small { display: inline; }
+  .figures .row { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--space-2) 0; align-items: start; }
+  .figures .row .says { grid-column: 1 / -1; }
+  .figures .figure::before { content: attr(data-label); display: block; font-size: 11px; color: var(--muted); }
 }
 
 @media (max-width: 640px) {

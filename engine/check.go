@@ -524,6 +524,17 @@ func (c *checker) rules() {
 	if s.Rules.Urgent < 0 || marked && s.Rules.Urgent == 0 {
 		c.faults.add("workflows: urgent is %d, and stories that are marked urgent need a number of at least 1", s.Rules.Urgent)
 	}
+	if s.Rules.Faults != nil && len(s.Rules.Faults) == 0 {
+		c.faults.add("workflows: faults names no category")
+	}
+	for i, name := range s.Rules.Faults {
+		if words := strings.Fields(name); len(words) != 1 || words[0] != name {
+			c.faults.add("workflows: faults names %q, and a category is one word", name)
+		}
+		if slices.Contains(s.Rules.Faults[:i], name) {
+			c.faults.add("workflows: faults names %q twice", name)
+		}
+	}
 	if n := s.Depends.Passes; n != nil && *n < 1 {
 		c.faults.add("depends: passes is %d, and the least is 1", *n)
 	}

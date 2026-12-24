@@ -366,6 +366,22 @@ machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
 
+Performance, the last view, is experimental. It has a row for each repository of
+the factory and one for the factory itself: lead time, deploys, change failure
+and time to restore, then throughput, stories in work, stories that wait to
+start and open faults. Each heading says how its figure is made. The period is 7
+days, or 1 or 28 by a link, and ends with the newest event of the ledger. An
+arrow says whether a figure is better, in green, or worse, in red, than in the
+period before. There is none when the ledger does not reach back that far. A
+click on a repository shows each part of the period.
+
+A story or a run of a queue counts when it ended at a step of `depends.met_by`,
+and a story is a fault when its category is in `workflows.faults`. Without these
+keys the figures that need them say none. A trial of a commit is not counted. A
+repository has a queue when a queue has carried its stories, or when a story of
+it that counts has a workflow with a queue. Its deploys are then the runs of
+that queue, and otherwise the stories that count.
+
 A story is raised by an agent session, at the command line or by an AI client,
 and not on a page. It is changed on its own page.
 

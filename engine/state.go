@@ -161,6 +161,7 @@ type Item struct {
 	EnteredBy uint64
 	Entered   time.Time
 	Began     time.Time
+	First     time.Time
 	Since     time.Time
 	Requested time.Time
 	Last      Action
@@ -621,7 +622,12 @@ func (f *folder) fold(e ledger.Event) error {
 				it.resume(at)
 			}
 			delete(it.Waiting, k)
-			it.bound = it.bound || flow.begins(it, v)
+			if flow.begins(it, v) {
+				it.bound = true
+				if it.First.IsZero() {
+					it.First = at
+				}
+			}
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
 			it.Place = cmp.Or(v.Worker, it.Place)
@@ -1108,7 +1114,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 	it.enter(v.To, v.seq, at)
 	it.Again = was.End && v.To == f.applied.set(it.Version).Workflows[it.Workflow].Place()
 	if was.End {
-		it.Past, it.bound, it.Failures, it.Above = false, false, map[string]int{}, nil
+		it.Past, it.bound, it.First, it.Failures, it.Above = false, false, time.Time{}, map[string]int{}, nil
 		if it.Trial != nil {
 			it.ends("", "")
 		}

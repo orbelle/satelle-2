@@ -74,7 +74,7 @@ const stilled = `(() => {
 	for (const e of document.querySelectorAll('time')) { e.removeAttribute('data-ago'); e.textContent = '5m'; }
 	for (const e of document.querySelectorAll('[data-theme-toggle]')) e.style.visibility = 'hidden';
 	const walk = document.createTreeWalker(document.querySelector('main'), NodeFilter.SHOW_TEXT);
-	while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replace(/\u2588/g, 'H').replace(/\u2591/g, 'o').replace(/[\u2713\u2717\u21a9\u2016\u25b6]/g, 'x');
+	while (walk.nextNode()) walk.currentNode.data = walk.currentNode.data.replace(/\u2588/g, 'H').replace(/\u2591/g, 'o').replace(/[\u2191\u2193\u2713\u2717\u21a9\u2016\u25b6]/g, 'x');
 	return document.fonts.ready.then(() => new Promise(done => requestAnimationFrame(() => requestAnimationFrame(() => done(true)))));
 })()`
 
@@ -181,6 +181,22 @@ func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
 					w.looksAsKept(path, fmt.Sprintf("row-%s-%s-%d-%s.png", name, state, width, scheme), func(to string) { c.ShootOf("#of-"+at[1], to) })
 				}
 			}
+		}
+	}
+}
+
+func TestThePerformancePageLooksAsKept(t *testing.T) {
+	w := faulty(t, leaks)
+	w.leaf("sto_7", "leaf", "loft", 23, 0, 0, 1)
+	w.leaf("sto_8", "leak", "loft", 23, 2, 2, 3)
+	path := opens(performance, "repository-loft")
+	c, _ := w.chromium(path)
+	base := originOf(c)
+	for _, width := range []int{1440, 400} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, path, scheme, width)
+			c.Run(fmt.Sprintf(stilled, scheme), nil)
+			w.looksAsKept(path, fmt.Sprintf("performance-%d-%s.png", width, scheme), c.Shoot)
 		}
 	}
 }

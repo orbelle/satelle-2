@@ -15,9 +15,10 @@ import (
 )
 
 const (
-	atMachines = "machines"
-	atAgents   = "agents"
-	atStories  = "stories"
+	atMachines    = "machines"
+	atAgents      = "agents"
+	atStories     = "stories"
+	atPerformance = "performance"
 
 	shown = 10
 )
@@ -370,7 +371,7 @@ func (p page) Views() [][]place {
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
 	}
-	return [][]place{work, rest}
+	return [][]place{work, add(rest, "Performance", atPerformance, "")}
 }
 
 func (p page) Labels() []labels { return p.groups }
