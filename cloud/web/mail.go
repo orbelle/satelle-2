@@ -1,6 +1,7 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -39,7 +40,11 @@ func (w *web) mail(out http.ResponseWriter, r *http.Request, s session) error {
 	if err != nil {
 		return noFactory(err)
 	}
-	return w.show(out, http.StatusOK, view{Page: "mail", Session: &s, Factory: factory, Mailbox: held, Writes: w.Mail.Address(held.Name)})
+	v := view{Page: "mail", Session: &s, Factory: factory, Mailbox: held, Writes: w.Mail.Address(held.Name)}
+	if err := w.pages.Name(r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s)), &v.Layout); err != nil {
+		return err
+	}
+	return w.show(out, http.StatusOK, v)
 }
 
 func (w *web) changeMail(out http.ResponseWriter, r *http.Request, s session) error {

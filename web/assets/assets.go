@@ -176,6 +176,32 @@ func (a Account) Letter() string {
 	return string(unicode.ToUpper(first))
 }
 
+type Switch struct {
+	Ask     string
+	All     string
+	Choices []Choice
+}
+
+type Choice struct {
+	Name  string
+	Href  string
+	Here  bool
+	Stand *Stand
+}
+
+type Stand struct {
+	Fault  bool
+	Active bool
+	Waits  int
+}
+
+func (s Stand) Says() string {
+	if s.Waits == 1 {
+		return "1 action waits"
+	}
+	return fmt.Sprintf("%d actions wait", s.Waits)
+}
+
 // Layout is what the partials read: {{template "head" .Layout}},
 // {{template "header" .Layout}} and {{template "footer" .Layout}}.
 type Layout struct {
@@ -186,6 +212,7 @@ type Layout struct {
 	Build   string // the footer's build stamp, shown in place of Version when set
 	Styles  []string
 	Factory Link
+	Switch  *Switch
 	Again   string
 	Account *Account
 

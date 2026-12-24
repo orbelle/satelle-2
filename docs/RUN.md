@@ -552,6 +552,18 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
+To switch to another factory, click on the name of the factory in the header. A list opens with the
+factories that you may see, in the order of the page Factories, and the open one is marked. Each row says
+whether a machine serves the factory, as `active` or `no machine`, and how many of its actions wait for a
+person, those with `operator` under Who, in amber when there are any. The last entry leads to the page Factories. The numbers are read when
+the list opens, and again each time that it does. While they cannot be read, the list says so and still switches.
+
+A choice opens the same page in the other factory, such as Machines or Actions. It opens Active from the page of one
+story or act, from Stories with a filter, and where the other factory does not have the page or
+you may not open it. The list works by keyboard as the menu of the person does, and Escape shuts it. Without scripts it
+has the names only, and the page Factories has the numbers. Of a factory in which you only follow your own requests the list says
+nothing but the name. If you have one factory there is no list, and its name leads to Active.
+
 Active shows Issues, Actions, Running and Next, in this order. Issues is there only while there
 is one, or one that you cleared: see "Issues on Active". The other three are always there,
 and each says so when it holds nothing. The numbers in the menu are those of their rows.

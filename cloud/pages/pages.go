@@ -156,6 +156,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc(Root, func(w http.ResponseWriter, r *http.Request) { site.Fault(w, r, ErrNotFound) })
 	mux.HandleFunc("GET "+Root+"{$}", h.factories)
 	mux.HandleFunc("GET "+Root+"changes", h.changesOfList)
+	mux.HandleFunc("GET "+Root+"switch", h.switching)
+	mux.HandleFunc("GET "+Root+"{factory}/to/{page}", h.toPage)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
 	mux.HandleFunc("POST "+Root+"{factory}/issues/{issue}/clear", h.clear)
@@ -293,18 +295,22 @@ func (h *Pages) meets(ctx context.Context, k *kept) error {
 }
 
 func (h *Pages) find(ctx context.Context, name, right string) (Factory, error) {
+	f, _, err := h.locate(ctx, name, right)
+	return f, err
+}
+
+func (h *Pages) locate(ctx context.Context, name, right string) (f Factory, list []Factory, err error) {
 	if a := h.source.Access(ctx, name); len(a.Rights) == 0 || right != anyRight && !a.May(right) {
-		return Factory{}, ErrNotFound
+		return Factory{}, nil, ErrNotFound
 	}
-	list, err := h.source.Factories(ctx)
-	if err != nil {
-		return Factory{}, err
+	if list, err = h.source.Factories(ctx); err != nil {
+		return Factory{}, nil, err
 	}
 	i := slices.IndexFunc(list, func(f Factory) bool { return f.ID == name })
 	if i < 0 {
-		return Factory{}, ErrNotFound
+		return Factory{}, nil, ErrNotFound
 	}
-	return list[i], nil
+	return list[i], list, nil
 }
 
 func (h *Pages) toFilter(kind string) http.HandlerFunc {
@@ -326,7 +332,7 @@ func (h *Pages) toFilter(kind string) http.HandlerFunc {
 
 func (h *Pages) page(template string, build build) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+		f, all, err := h.locate(r.Context(), r.PathValue("factory"), engine.RightSee)
 		if err != nil {
 			h.site.Fault(w, r, err)
 			return
@@ -334,7 +340,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, err := k.page(h, f, template, build, w, r, func(all, less bool, lates []int64, now time.Time) string {
+		body, tag, err := k.page(h, f, all, template, build, w, r, func(all, less bool, lates []int64, now time.Time) string {
 			if unseen != nil {
 				return ""
 			}
@@ -348,14 +354,14 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (k *kept) page(h *Pages, f Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, lates []int64, now time.Time) string) (body []byte, tag string, err error) {
+func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, lates []int64, now time.Time) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
 		return nil, "", err
 	}
 	l := h.layout(r, "")
-	l.Factory = assets.Link{Href: Address(f.ID), Label: f.Name}
+	h.heads(r, &l, f, factories)
 	access := h.source.Access(r.Context(), f.ID)
 	if l.Account != nil && access.Name != "" {
 		account := *l.Account

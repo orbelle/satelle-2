@@ -158,7 +158,7 @@ func TestTheListLinksEachFactory(t *testing.T) {
 		t.Fatalf("with two factories the list answers %d", list.Status)
 	}
 	for _, name := range []string{"north", "south"} {
-		if page := b.Click(list, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, `title="`+name+`">`+name+"</a>") {
+		if page := b.Click(list, name); page.URL.Path != "/f/"+name+"/" || !strings.Contains(page.Body, `title="`+name+`"><span>`+name+"</span>") {
 			t.Errorf("the link of %s leads to %s:\n%s", name, page.URL, page.Body)
 		}
 	}

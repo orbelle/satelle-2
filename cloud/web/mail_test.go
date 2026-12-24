@@ -349,3 +349,15 @@ func TestNothingGoesToAnAddressThatBouncedUntilAManagerSaysSo(t *testing.T) {
 		until("it goes out once a person said so", held, engine.MessageSent)
 	}
 }
+
+func TestThePageOfTheMailSwitchesToTheMailOfAnotherFactory(t *testing.T) {
+	t.Parallel()
+	c := newMailClub(t)
+	c.founded("south")
+	b := chromium(t, c.Stage, c.server, mailPage)
+	b.Click("button.factory")
+	b.Wait("document.querySelector('#factories').matches(':popover-open') && document.querySelectorAll('#factories .factory-stand').length === 2")
+	b.Wait("document.querySelector('#factories [aria-current]').textContent.includes('north')")
+	b.Click("#factories li a:not([aria-current])")
+	b.Wait("location.pathname === '/f/south/mail' && document.querySelector('h1').textContent === 'Mail to south' && document.querySelector('.factory').title === 'south'")
+}

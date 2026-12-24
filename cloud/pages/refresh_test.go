@@ -71,6 +71,9 @@ func (w *world) desk(path string) *desk {
 		if strings.HasSuffix(r.URL.Path, "/changes") {
 			kind = "changes"
 		}
+		if r.URL.Path == "/f/switch" {
+			kind = "list"
+		}
 		d.asked = append(d.asked, kind)
 		handler, fault, hold := w.handler, d.fault, d.hold
 		d.mu.Unlock()
