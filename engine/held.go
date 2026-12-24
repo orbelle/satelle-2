@@ -54,6 +54,38 @@ func (v view) aside() (Aside, bool) {
 	return Aside{For: ForPerson}, step.Park || it.Stay != ""
 }
 
+func Mover(applied Applied, state State, id string) string {
+	it := state.Items[id]
+	if it == nil {
+		return ""
+	}
+	return deciding(applied, state, time.Time{}).view(it).mover()
+}
+
+func (v view) mover() string {
+	by := Client(Orchestrator, "")
+	switch {
+	case v.it.Trial != nil:
+		return Orchestrator
+	case v.step.For == ForPerson:
+		return Operator
+	case v.it.Run != nil:
+		return Orchestrator
+	case v.applied.MayLead(by, v.it) != nil:
+		return Operator
+	case v.it.Stay != "":
+		return Orchestrator
+	}
+	ways := v.onward()
+	if len(ways) == 0 {
+		ways = v.routes()
+	}
+	if slices.ContainsFunc(ways, func(r Route) bool { return len(r.By) == 0 || slices.ContainsFunc(r.By, by.is) }) {
+		return Orchestrator
+	}
+	return Operator
+}
+
 func Awaits(applied Applied, state State, now time.Time, id string) string {
 	it := state.Items[id]
 	if it == nil {
@@ -86,6 +118,13 @@ func Holding(applied Applied, state State, now time.Time) (all []Held) {
 func (v view) routes() []Route {
 	return slices.DeleteFunc(slices.Clone(v.flow.Routes), func(r Route) bool {
 		return !v.flow.covers(r, v.it.Step) || v.leads(r) == "" || v.unmet(r.When) != ""
+	})
+}
+
+func (v view) onward() []Route {
+	return slices.DeleteFunc(v.routes(), func(r Route) bool {
+		to := v.flow.Steps[v.leads(r)]
+		return to.End || to.Park
 	})
 }
 
@@ -160,11 +199,8 @@ func (v view) awaits() (what string, asks bool) {
 	}
 	if v.step.Pass == "" {
 		onward = nil
-		for _, r := range v.routes() {
+		for _, r := range v.onward() {
 			to := v.leads(r)
-			if s := v.flow.Steps[to]; s.End || s.Park {
-				continue
-			}
 			if v.judgesRoom(r.Gates) == "" {
 				onward = append(onward, to)
 			}

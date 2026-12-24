@@ -74,7 +74,7 @@ func Stalls(applied Applied, state State, due []Action) (all []Stall) {
 			}
 			if s.For == "" {
 				s.For = ForOrchestrator
-				if slices.ContainsFunc(waits, func(it *Item) bool { return it.Run == nil }) {
+				if slices.ContainsFunc(waits, func(it *Item) bool { return d.view(it).mover() == Operator }) {
 					s.For = ForPerson
 				}
 			}

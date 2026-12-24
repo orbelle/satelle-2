@@ -511,6 +511,9 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
 			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			if l.Kind == engine.InActions && n.who.text == engine.Operator {
+				n.who.colour = yellow
+			}
 			if l.Kind == engine.InNext {
 				n.title, n.waits = []cell{{text: e.Title}}, cell{text: e.What}
 				awaits, longest = max(awaits, cells(plain(e.What))), max(longest, cells(plain(e.Title)))
@@ -608,7 +611,7 @@ func headingOf(l list, to func(string) string) []cell {
 		link = to("")
 	}
 	size := cell{text: sizeOf(l.View), to: link}
-	if l.Kind == engine.InActions && len(l.Entries) != 0 {
+	if l.Kind == engine.InActions && slices.ContainsFunc(l.Entries, func(e engine.Entry) bool { return e.Asks == engine.Operator }) {
 		size.colour = yellow
 	}
 	return []cell{{text: l.Label + " ", to: link}, size}

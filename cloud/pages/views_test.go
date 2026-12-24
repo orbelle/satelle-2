@@ -1148,3 +1148,47 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 	w.shows(listed+"/sto_1", reasons...)
 	w.equal("the search", ids(w.page(listed+"?q=sonnet")), "try_asks", "try_gate")
 }
+
+func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
+	t.Parallel()
+	w := laid(t, func(set *engine.Set) {
+		essay := set.Workflows["essay"]
+		essay.Steps["vault"] = engine.Step{Park: true}
+		essay.Routes[len(essay.Routes)-1].By = []string{"patron", engine.Orchestrator}
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "vault"}, engine.Route{From: []string{"vault"}, To: "idea", By: []string{"patron"}})
+		set.Workflows["essay"] = essay
+	})
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.create(id, engine.Created{Title: "Title of " + id})
+		w.work(id)
+	}
+	says := func(when, id, who string, amber bool) {
+		t.Helper()
+		row := w.line(needs, "s-"+id)
+		w.has(when, words(row), id+" ", " "+who+" ")
+		w.has(when+", opened", w.openedAt(needs, "s-"+id), "who :"+who)
+		if strings.Contains(row, "tone-waiting") != amber {
+			t.Errorf("%s: %s is in amber: %t\n%s", when, id, !amber, row)
+		}
+	}
+	numbers := func(when string, amber bool) {
+		t.Helper()
+		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">2</dd>`) != amber {
+			t.Errorf("%s: Actions on the tile is in amber: %t\n%s", when, !amber, tile)
+		}
+		if entry := between(w.page(home), `/needs"`, "</a>"); strings.Contains(entry, "tone-waiting") != amber {
+			t.Errorf("%s: Actions in the menu is in amber: %t\n%s", when, !amber, entry)
+		}
+	}
+	const both, one = "while the orchestrator may move both", "once one waits for the patron alone"
+	says(both, "sto_1", engine.Orchestrator, false)
+	says(both, "sto_2", engine.Orchestrator, false)
+	numbers(both, false)
+	w.equal(both, entriesOf(w.page(needs)), "sto_1", "sto_2")
+
+	w.must(w.book.Move("sto_2", "vault", "", "no ink", patron))
+	says(one, "sto_1", engine.Orchestrator, false)
+	says(one, "sto_2", engine.Operator, true)
+	numbers(one, true)
+	w.equal(one, entriesOf(w.page(needs)), "sto_2", "sto_1")
+}

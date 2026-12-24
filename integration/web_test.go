@@ -150,6 +150,9 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink A letter .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
 	}
+	if said := m.ok("status"); !regexp.MustCompile(`(?m)^  ` + id + ` +\S+ +operator +A letter `).MatchString(said) {
+		t.Errorf("satelle status does not say operator, as the page does:\n%s", said)
+	}
 	m.ok("hold", id, "let me think")
 	answer := w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}})
 	w.carriedOut(answer)

@@ -27,10 +27,10 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	may := engine.Call{Kind: "decide", Title: "May it go?", Reason: "gate must-hold judges revision one", Gate: "must-hold", Options: []engine.Option{{Title: "yes", Follows: "it goes", Recommended: true}, {Title: "no", Follows: "it stays"}}}
 	s.Actions = []host.Action{{ID: 9, Item: "sto_gate", Call: may, Mark: "the verdict of gate must-hold", Advice: &engine.Advice{By: "claude", Answer: "yes", Reason: "It is small."}}}
 	s.Views = []engine.View{
-		{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{{ID: "sto_ask", Step: "agree", Title: "Ask", Asks: "owner", Since: *ago(61 * time.Second)}, {Queue: "press", What: "queue press waits to be started"},
-			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: "owner", Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}}}},
+		{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{{ID: "sto_ask", Step: "agree", Title: "Ask", Asks: engine.Operator, Since: *ago(61 * time.Second)}, {Queue: "press", What: "queue press waits to be started", Asks: engine.Operator},
+			{ID: "sto_gate", Step: "agree", Title: "Gate", Asks: engine.Operator, Since: *ago(61 * time.Second), Call: &engine.OpenCall{Call: may}}}},
 		{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{placedAs("sto_old", "code", "Old", 3*time.Hour, "coder@nuc"), placedAs("sto_run", "validate", "Run", time.Hour, "reviewer@nuc", "unit@mac")}},
-		{Kind: engine.InStopped, Label: "Stopped", Entries: []engine.Entry{placedAs("sto_stop", "blocked", "Stop", 48*time.Hour)}},
+		{Kind: engine.InStopped, Label: "Stopped", Entries: []engine.Entry{{ID: "sto_stop", Step: "blocked", Title: "Stop", Asks: engine.Orchestrator, Since: *ago(48*time.Hour + time.Second)}}},
 		{Kind: engine.InBefore, Name: "inbox", Label: "inbox", Entries: []engine.Entry{placedAs("sto_in", "inbox", "In", time.Minute)}},
 		{Kind: engine.InHold, Label: "On hold"},
 		{Kind: engine.InStart, Name: "backlog", Label: "backlog", Room: &engine.Intake{Waiting: 1, Limit: 15}, Entries: []engine.Entry{placedAs("sto_wait", "backlog", "Wait", time.Minute)}},
@@ -49,12 +49,12 @@ func TestStatusHasTheCategoriesOfTheWebWithTheDetail(t *testing.T) {
 	s.Next = &engine.Next{Stories: []engine.Blocker{{ID: "sto_run", Holds: 3}}, Above: []engine.Above{{ID: "sto_wait", At: *ago(time.Hour), Reason: "the site is down"}}}
 	want := `
 Actions 3
-  sto_ask   agree     owner                   Ask                              1m
+  sto_ask   agree     operator                Ask                              1m
     gate approval asks owner
     answer sto_ask approval yes|no REASON
-  press                                       queue press waits to be started
+  press               operator                queue press waits to be started
     start press
-  sto_gate  agree     owner                   May it go?                       1m
+  sto_gate  agree     operator                May it go?                       1m
     action 9, decide, only you: May it go?
     gate must-hold judges revision one
     only you have: the verdict of gate must-hold
@@ -64,7 +64,7 @@ Actions 3
     satelle reply 9 yes|no NOTE
 
 Stopped 1
-  sto_stop  blocked                           Stop                             2d
+  sto_stop  blocked   orchestrator            Stop                             2d
     it is not clear
     move sto_stop STEP
 

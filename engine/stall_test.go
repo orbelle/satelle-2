@@ -54,7 +54,7 @@ func TestAParkedStepStandsStillFromTheLastThatLeft(t *testing.T) {
 	w := newWorld(t, allows(holding(t), "aaa", "plan"))
 	stop := func(id string) { w.t.Helper(); w.must(w.book.Move(id, "blocked", "", "stop", owner)) }
 	since := func(at time.Time, ids ...string) Stall {
-		return Stall{Workflow: "delivery", Step: "blocked", For: ForPerson, Waits: ids, Since: at, After: Duration(24 * time.Hour)}
+		return Stall{Workflow: "delivery", Step: "blocked", For: ForOrchestrator, Waits: ids, Since: at, After: Duration(24 * time.Hour)}
 	}
 	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_held"} {
 		w.create(id, Created{Repository: "child"})
@@ -88,6 +88,13 @@ func TestAParkedStepStandsStillFromTheLastThatLeft(t *testing.T) {
 	state.Items["sto_3"].Run = &Run{}
 	if got := Stalls(applied, state, nil); len(got) != 1 || got[0].For != ForOrchestrator {
 		t.Errorf("where only a task of a schedule waits: %+v", got)
+	}
+	_, err = w.book.Apply(holding(t, "delivery.toml", "[steps.blocked]", "[steps.blocked]\nissue_after = \"1d\"", "delivery.toml", "to = \"@prior\"", "to = \"@prior\"\nby = [\"owner\"]"), owner)
+	w.must(err)
+	applied, state = w.fold()
+	state.Items["sto_3"].Version = applied.Current
+	if got := Stalls(applied, state, nil); len(got) != 1 || got[0].For != ForPerson {
+		t.Errorf("where only the owner leads back: %+v", got)
 	}
 	_, err = w.book.Apply(holding(t), owner)
 	w.must(err)

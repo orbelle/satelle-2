@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 )
 
@@ -423,7 +424,14 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	proposes := strings.Replace(asking, `"reason":"both cost money"`, `"reason":"both cost money","only":"the card of the owner"`, 1)
 	first := w.story("Part first", part("first", "2", "2")+"\n"+proposes)
 	w.serve()
+	waitsFor := func(id, who string) {
+		t.Helper()
+		if said := w.ok("status"); !regexp.MustCompile(`(?m)^  ` + id + ` +plan +` + who + ` +Part `).MatchString(said) {
+			t.Errorf("status does not say that %s waits for the %s:\n%s", id, who, said)
+		}
+	}
 	answered := fmt.Sprint(w.action(first).ID)
+	waitsFor(first, engine.Orchestrator)
 	w.contains(w.ok("status"), "\n    action "+answered+", decide, waits for the orchestrator: Which part\n", "\n    proposed as what only you have: the card of the owner\n",
 		"\n    satelle reply "+answered+" 1|2|none|back NOTE\n", "\n    satelle action pass "+answered+" WHAT-ONLY-THE-OPERATOR-HAS\n")
 	env := w.env
@@ -449,11 +457,14 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	second, third := w.story("Part second", part("second", "2", "2")+"\n"+asking), w.story("Part third", part("third", "2", "2")+"\n"+proposes)
 	w.action(second)
 	passed := fmt.Sprint(w.action(third).ID)
+	waitsFor(third, engine.Orchestrator)
 	session(func() {
 		w.refused("say in one line what only the operator has for it", "action", "pass", passed, "")
 		w.ok("action", "pass", passed, "the account at the bank")
 		w.refused("is only for the operator", "reply", passed, "2", "I know")
 	})
+	waitsFor(second, engine.Orchestrator)
+	waitsFor(third, engine.Operator)
 	said, log := w.ok("status"), w.ok("log", third)
 	w.contains(said, "\n    action "+passed+", decide, only you: Which part\n", "\n    only you have: the account at the bank\n")
 	w.contains(log, "released "+passed+" decide, only you", "only you have: the account at the bank")

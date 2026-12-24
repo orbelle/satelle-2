@@ -108,8 +108,13 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 			t.Now = append(t.Now, l)
 		}
 	}
+	moves := len(calls(k.placed[it.ID].it)) == 0 && engine.Mover(k.applied, k.state, it.ID) == engine.Orchestrator
 	for _, l := range k.status.Person {
-		if mine(l) {
+		switch {
+		case !mine(l):
+		case l.Aside && moves:
+			t.Now = append(t.Now, l)
+		default:
 			t.Person = append(t.Person, l)
 		}
 	}
