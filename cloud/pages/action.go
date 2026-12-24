@@ -3,9 +3,11 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -109,3 +111,70 @@ func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64
 	}
 	return r, at
 }
+
+func (k *kept) event(id string, sequence uint64) (e ledger.Event) {
+	log := k.log[id]
+	i, found := slices.BinarySearchFunc(log, sequence, func(e ledger.Event, at uint64) int { return cmp.Compare(e.Sequence, at) })
+	if found {
+		e = log[i]
+	}
+	return e
+}
+
+func (k *kept) answer(it *engine.Item) []string {
+	if len(it.Given) == 0 {
+		return nil
+	}
+	act := k.event(it.ID, it.Given[len(it.Given)-1].Event).Session
+	if !cloud.ActID(act) {
+		return nil
+	}
+	return withBack(act)
+}
+
+type answered struct {
+	ID, For, Reply            uint64
+	Answer, Note, Asked, What string
+	Reason, BackBy            string
+	Sent, BackAt              time.Time
+}
+
+func answeredBy(e ledger.Event) (a answered) {
+	json.Unmarshal([]byte(e.Evidence), &a)
+	return a
+}
+
+func (k *kept) history(e ledger.Event) (did, reason string) {
+	says := func(action uint64, answer string) string {
+		var asked engine.Result
+		json.Unmarshal([]byte(k.event(e.Subject, action).Evidence), &asked)
+		if asked.Call == nil {
+			return fmt.Sprintf("action %d: %s", action, answer)
+		}
+		return fmt.Sprintf("action %d, %s: %s", action, asked.Call.Title, engine.Replied{Call: *asked.Call, Answer: answer}.Says())
+	}
+	switch e.Operation {
+	case engine.OpAsked:
+		var asked engine.Result
+		if json.Unmarshal([]byte(e.Evidence), &asked) == nil && asked.Call != nil {
+			return fmt.Sprintf("asked action %d: %s", e.Sequence, asked.Call.Title), asked.Reason
+		}
+	case engine.OpReplied:
+		a := answeredBy(e)
+		return "answered " + says(a.ID, a.Answer), a.Note
+	case engine.OpTakenBack:
+		a := answeredBy(e)
+		return fmt.Sprintf("took back answer %d to %s", a.Reply, says(a.ID, answeredBy(k.event(e.Subject, a.Reply)).Answer)), a.Reason
+	case cloud.OpTakenBack:
+		if a := answeredBy(e); a.What == cloud.ActReply && a.For != 0 {
+			return fmt.Sprintf("answered %s, at %s; %s took it back at %s, before a machine had it", says(a.For, a.Answer), utc(a.Sent), a.BackBy, utc(a.BackAt)), a.Asked
+		}
+	case cloud.OpRefused:
+		if a := answeredBy(e); a.What == cloud.ActTakeBack {
+			return "was refused to take back an answer", a.Reason
+		}
+	}
+	return "", ""
+}
+
+func utc(at time.Time) string { return at.UTC().Format("2006-01-02 15:04") + " UTC" }

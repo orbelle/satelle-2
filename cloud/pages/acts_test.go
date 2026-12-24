@@ -138,7 +138,7 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 	if a.What != cloud.ActMove || a.About != "sto_3" || a.To != "inking" || a.For == 0 || a.Reason != "try again" {
 		t.Errorf("AC2: the act is %+v", a)
 	}
-	w.shows(at, "move to inking", "ann asked this", "It waits , since", "Reason: try again", "Take it back")
+	w.shows(at, "move to inking", "ann asked this", "It waits , since", "Reason: try again", "Take back")
 	w.shows(story, "ann asked: move to inking waits")
 	if !strings.Contains(w.page(at), again) || strings.Contains(w.page(story), "http-equiv") {
 		t.Error("AC2: only the page of an act that waits asks again by itself")
@@ -150,7 +150,7 @@ func TestAC2ThePageShowsTheResultOrTheReasonOfTheRefusal(t *testing.T) {
 		w.source.acts[0].Event = uint64(len(w.source.events["fac_1"]))
 	}
 	w.shows(at, "It was carried out", "Lost limerick")
-	w.hides(at, "Take it back")
+	w.hides(at, "Take back")
 	if strings.Contains(w.page(at), "http-equiv") {
 		t.Error("AC2: the page of an act that is settled asks again")
 	}

@@ -54,6 +54,11 @@ pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
 .filters label { display: flex; flex-direction: column; min-width: 0; color: var(--muted); }
 .filters input { margin: 0; max-width: 100%; box-sizing: border-box; }
 .filters select { margin: 0; max-width: 100%; box-sizing: border-box; font: inherit; height: var(--control-height); min-width: 9rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+.asked { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2) var(--space-3); }
+.asked > span { min-width: 0; overflow-wrap: anywhere; }
+.asked form { margin: 0; }
+.asked form button[type="submit"] { font-size: var(--text-meta); }
+.rows .opened .asked { margin: var(--space-3) 0 0; }
 .filters .why { flex: 1 1 16rem; }
 
 .write { display: flex; flex-direction: column; gap: var(--space-3); max-width: 90ch; margin: 0; }

@@ -59,16 +59,22 @@ func (p page) mine(a cloud.Act) bool { return p.Account != nil && a.By == p.Acco
 func (p page) lines(ids []string, refresh bool) (lines []notice, left []string) {
 	for _, id := range ids {
 		act, fresh := strings.CutPrefix(id, unseen)
-		i := slices.IndexFunc(p.acts, func(a cloud.Act) bool { return a.ID == act && p.mine(a) })
+		i := slices.IndexFunc(p.acts, func(a cloud.Act) bool { return a.ID == act })
 		if i < 0 {
 			continue
 		}
 		s := p.sent(p.acts[i])
+		if !p.mine(s.Act) && (p.Account == nil || s.BackBy != p.Account.Name) {
+			continue
+		}
 		if what, asks := p.unconfirmed(act); asks {
 			s.State, s.Why = statePerson, what
 		}
 		if !fresh && !refresh && (s.State == stateMade || s.State == stateBack) {
 			continue
+		}
+		if s.What == cloud.ActReply && (s.State == stateWaits || s.Takes != nil) {
+			act = unseen + act
 		}
 		lines, left = append(lines, notice{s, p.subject(s.Act)}), append(left, act)
 	}
@@ -122,7 +128,11 @@ func (p page) pending(e placed) (sent, bool) {
 
 func (p page) awaits(e placed, says string) string {
 	if s, ok := p.pending(e); ok && p.mine(s.Act) {
-		says, _ = shorten("waits for a machine: "+s.Says(), why)
+		state := "waits for a machine: "
+		if s.Back {
+			state = "is being taken back: "
+		}
+		says, _ = shorten(state+s.Says(), why)
 	}
 	return says
 }

@@ -303,6 +303,9 @@ pass`))))
 			c.then(w, id)
 			w.pass(time.Hour)
 			if c.over != "" {
+				if g := w.item(id).Given[0]; (g.BackBy == owner.Name) != (name == "a taking back") {
+					t.Errorf("it was taken back by %q", g.BackBy)
+				}
 				w.keepsAnswer(answer, fmt.Sprintf("answer %d cannot be taken back: %s at %s", answer, c.over, at.Format(time.RFC3339)))
 				return
 			}

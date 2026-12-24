@@ -166,9 +166,20 @@ func (s *source) Send(_ context.Context, _ string, a cloud.Act) error {
 	return nil
 }
 
-func (s *source) TakeBack(_ context.Context, _, act string) error {
-	for i := range s.acts {
-		s.acts[i].Back = s.acts[i].Back || s.acts[i].ID == act
+func (s *source) TakeBack(ctx context.Context, factory, act string) error {
+	i := slices.IndexFunc(s.acts, func(a cloud.Act) bool { return a.ID == act })
+	if i < 0 {
+		return nil
+	}
+	a := &s.acts[i]
+	_, by := s.Who(ctx)
+	taken := a.Handed || slices.ContainsFunc(s.events[factory], func(e ledger.Event) bool { return e.Session == act })
+	switch back := cloud.BackOf(act); {
+	case a.Back:
+	case a.What != cloud.ActReply || !taken:
+		a.Back, a.BackBy, a.BackAt = true, by, time.Now()
+	case !slices.ContainsFunc(s.acts, func(a cloud.Act) bool { return a.ID == back }):
+		s.acts = append(s.acts, cloud.Act{ID: back, By: by, What: cloud.ActTakeBack, About: a.About, To: act, Made: time.Now()})
 	}
 	return nil
 }

@@ -405,6 +405,10 @@ Until a machine took it, its entry on Now has no form. Only the browser that sen
 the line, and only to the person who did. The line goes when Now is opened or loaded
 again after a machine took it. The line of a refusal goes once its page was opened.
 
+The line of an answer to an action stays for as long as the answer can be taken back, and has
+the button Take back. Once work on the item has begun, the next refresh takes the button
+away, and the line says what began and when. After that it goes when Now is loaded again.
+
 An item with an action that is with the operator has a row of its action in Actions
 instead: the ID of the action, `do`, `decide` or `allow`, who asked and at which machine, the
 title with the option that is recommended or the reason, and how long it has been
@@ -578,6 +582,16 @@ For both ways:
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
+- On the web an answer has the button Take back wherever it is shown as sent: in the line at the top of Now, in the
+  opened row of the item, on the page of the item and on the page of the answer. It works before a machine has taken
+  the answer and after it. You are back at Now, and there the action has its form again once the answer is taken
+  back. When work began before the page knew it, the line says that it is too late, what began and when, and the
+  answer stands. That line goes once the page of the answer was opened.
+- The ledger on the page of the item says which action was asked, which option was chosen with what note, and that the
+  answer was taken back, each with who and when. An answer that was taken back before a machine had it is one record,
+  which says both.
+- Update the machines before the server. A prime of an older release refuses to take back an answer that it has carried
+  out, and the page then says that the answer stands.
 - Whoever may answer an action may take an answer to it back, also one that somebody else gave. Where actions are for
   the orchestrator first, that holds for it too, but not for an action marked `only you` or one that it added itself.
 - It is too late once work on the item has begun, such as its step, a gate or a look, or a person has answered what a

@@ -472,3 +472,39 @@ func TestAnOpenedActionBeginsWithWhatOnlyTheOperatorHasForIt(t *testing.T) {
 		}
 	}
 }
+
+func TestTheHistoryOfAnItemSaysWhatWasAskedAnsweredAndTakenBack(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	action := w.asks("sto_1", choosing)
+	by := func(a engine.Actor, i int) engine.Actor {
+		a.Place, a.Act = cloud.Web, idOf(i)
+		return a
+	}
+	early := time.Date(2026, 12, 24, 9, 0, 0, 0, time.UTC)
+	w.must(w.book.Note(cloud.OpTakenBack, "sto_1", map[string]any{"What": cloud.ActReply, "For": action, "Answer": "3", "Asked": "it is loud", "Reason": "bo took it back",
+		"Sent": early, "BackBy": "bo", "BackAt": early.Add(time.Minute)}, by(patron, 1)))
+	w.must(w.book.Reply(action, "2", "it is cheap", by(patron, 2)))
+	answer := uint64(len(w.source.events["fac_1"]))
+	_, err := w.book.TakeBack(answer, "a wrong click", by(bo, 3))
+	w.must(err)
+	w.must(w.book.Reply(action, "1", "it lasts", by(bo, 4)))
+	of := fmt.Sprintf("action %d, Which ink: ", action)
+	want := []string{
+		"bo idea answered " + of + "1: Black it lasts",
+		fmt.Sprintf("bo idea took back answer %d to %s2: Blue a wrong click", answer, of),
+		"ann idea answered " + of + "2: Blue it is cheap",
+		"ann answered " + of + "3: Red, at 2026-12-24 09:00 UTC; bo took it back at 2026-12-24 09:01 UTC, before a machine had it it is loud",
+		fmt.Sprintf("ann idea asked action %d: Which ink", action),
+	}
+	_, table, _ := strings.Cut(w.page(listed+"/sto_1"), `id="ledger"`)
+	rows := regexp.MustCompile(`(?s)<tr id="e(\d+)">.*?</tr>`).FindAllStringSubmatch(table, -1)
+	events := w.source.events["fac_1"]
+	for i, says := range want {
+		e := events[len(events)-1-i]
+		line := fmt.Sprintf("%d %s UTC %s", e.Sequence, strings.Replace(e.At[:16], "T", " ", 1), says)
+		if got := words(rows[i][0]); got != line {
+			t.Errorf("the history says %q, and not %q", got, line)
+		}
+	}
+}

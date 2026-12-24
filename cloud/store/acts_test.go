@@ -136,6 +136,73 @@ func TestAC5AnActIsTakenBackUntilItIsDone(t *testing.T) {
 	}
 }
 
+func TestAnAnswerThatAMachineHasIsTakenBackByAnActOfItsOwn(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	bo := store.Account{ID: d.ann.ID, Principal: "bo"}
+	reply := func(id string) {
+		t.Helper()
+		must(t, d.server.Send(t.Context(), d.ann, "trial", cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: 7, Answer: "1", Reason: "because"}))
+	}
+	back := func(id string) { must(t, d.server.TakeBack(t.Context(), bo, "trial", id)) }
+	stored := func(id string) int {
+		t.Helper()
+		acts, err := d.server.Acts(t.Context(), d.ann.ID, "trial", cloud.BackOf(id))
+		must(t, err)
+		return len(acts)
+	}
+
+	reply("act_early")
+	back("act_early")
+	back("act_early")
+	acts := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true}).Acts
+	if len(acts) != 1 || acts[0].ID != "act_early" || !acts[0].Back || acts[0].BackBy != "bo" || acts[0].BackAt.IsZero() || acts[0].BackAt.Before(acts[0].Made) || stored("act_early") != 0 {
+		t.Errorf("an answer that was withdrawn before it was handed out is given as %+v", acts)
+	}
+	d.settle("act_early")
+	if got := d.given(); len(got) != 0 {
+		t.Errorf("once it is in the ledger the prime is still given %v", got)
+	}
+
+	reply("act_handed")
+	d.given()
+	back("act_handed")
+	back("act_handed")
+	acts = d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true}).Acts
+	if len(acts) != 2 || acts[0].ID != "act_handed" || acts[0].Back || acts[1].ID != cloud.BackOf("act_handed") || acts[1].What != cloud.ActTakeBack ||
+		acts[1].To != "act_handed" || acts[1].About != "sto_1" || acts[1].By != "bo" {
+		t.Errorf("an answer that was handed out and is taken back is given as %+v", acts)
+	}
+
+	reply("act_settled")
+	d.given()
+	d.settle("act_settled")
+	back("act_settled")
+	if a := d.act("act_settled"); a.Back || stored("act_settled") != 1 {
+		t.Errorf("an answer that is in the ledger is %+v, with %d acts that take it back", a, stored("act_settled"))
+	}
+
+	for round := range 10 {
+		id := fmt.Sprint("act_race_", round)
+		reply(id)
+		var all sync.WaitGroup
+		all.Go(func() {
+			if _, err := d.hub.Beat(t.Context(), d.prime, "trial", cloud.Beat{Term: d.term, Acts: true}); err != nil {
+				t.Error(err)
+			}
+		})
+		all.Go(func() {
+			if err := d.server.TakeBack(t.Context(), bo, "trial", id); err != nil {
+				t.Error(err)
+			}
+		})
+		all.Wait()
+		if a := d.act(id); a.Back == (stored(id) == 1) {
+			t.Errorf("a press that meets a beat leaves %+v and %d acts that take it back", a, stored(id))
+		}
+	}
+}
+
 func (d *desk) letIn() (client int64) {
 	d.t.Helper()
 	client, _ = d.claude(d.t, d.ann.ID)

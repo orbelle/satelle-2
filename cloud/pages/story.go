@@ -38,7 +38,7 @@ func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
 	return list[(page-1)*size : min(page*size, len(list))], p
 }
 
-func (t told) about() []string { return []string{t.Item.ID} }
+func (t told) about() []string { return append(t.answer, t.Item.ID) }
 
 type told struct {
 	Item   *engine.Item
@@ -54,6 +54,7 @@ type told struct {
 	Carried part
 	Asked   []*engine.Item
 	typed   *draft
+	answer  []string
 }
 
 type gate struct {
@@ -77,7 +78,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
+	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r), answer: k.answer(it)}
 	for _, id := range it.From {
 		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
@@ -122,7 +123,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	events, t.part = cut(events, rows, q, "page")
 	t.at = "#ledger"
 	for _, e := range events {
-		t.Ledger = append(t.Ledger, entryOf(e, e.Sequence == open))
+		t.Ledger = append(t.Ledger, k.entryOf(e, e.Sequence == open))
 	}
 	return cmp.Or(it.Title, it.ID), t, true
 }
@@ -135,8 +136,27 @@ func steps(flow engine.Workflow, at string) []string {
 	return out
 }
 
-func entryOf(e ledger.Event, open bool) entry {
+func (k *kept) entryOf(e ledger.Event, open bool) entry {
 	s := read(e)
+	did, reason := k.history(e)
+	if did == "" {
+		did, reason = didOf(e, s), s.Reason
+	}
+	out := entry{Event: e, At: moment(e), Did: did, Reason: reason}
+	if open {
+		var b bytes.Buffer
+		if json.Indent(&b, []byte(e.Evidence), "", "  ") != nil {
+			b.Reset()
+			b.WriteString(e.Evidence)
+		}
+		out.Detail = b.String()
+	} else if short := []rune(reason); len(short) > brief {
+		out.Reason = string(short[:brief]) + "…"
+	}
+	return out
+}
+
+func didOf(e ledger.Event, s said) string {
 	did := []string{strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host.")}
 	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict} {
 		if v != "" {
@@ -146,16 +166,5 @@ func entryOf(e ledger.Event, open bool) entry {
 	if s.To != "" {
 		did = append(did, "to", s.To)
 	}
-	out := entry{Event: e, At: moment(e), Did: strings.Join(did, " "), Reason: s.Reason}
-	if open {
-		var b bytes.Buffer
-		if json.Indent(&b, []byte(e.Evidence), "", "  ") != nil {
-			b.Reset()
-			b.WriteString(e.Evidence)
-		}
-		out.Detail = b.String()
-	} else if short := []rune(s.Reason); len(short) > brief {
-		out.Reason = string(short[:brief]) + "…"
-	}
-	return out
+	return strings.Join(did, " ")
 }

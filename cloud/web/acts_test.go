@@ -102,7 +102,7 @@ func TestAC5WithNoMachineThePageSaysSinceWhenItWaitsAndTakesItBack(t *testing.T)
 		t.Errorf("AC5: the story does not say that the act waits:\n%s", story.Body)
 	}
 	back := c.browser.Follow(c.browser.Submit(waits, action+"/back", nil))
-	if !strings.Contains(back.Body, "It was taken back.") || strings.Contains(back.Body, "Take it back") || strings.Contains(back.Body, "http-equiv") {
+	if !strings.Contains(back.Body, "It was taken back.") || strings.Contains(back.Body, "Take back") || strings.Contains(back.Body, "http-equiv") {
 		t.Errorf("AC5: after it was taken back:\n%s", back.Body)
 	}
 }

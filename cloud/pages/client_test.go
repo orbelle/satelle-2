@@ -49,7 +49,7 @@ func TestAC3ThePageNamesTheClient(t *testing.T) {
 	w.ask(cloud.Act{ID: idOf(1), What: cloud.ActMove, About: "sto_3", To: "inking", For: entered, Reason: "try again"})
 	const story = "/f/fac_1/stories/sto_3"
 	at := "/f/fac_1/acts/" + idOf(1)
-	w.shows(at, "move to inking Claude for ann asked this at", "Reason: try again", "Take it back")
+	w.shows(at, "move to inking Claude for ann asked this at", "Reason: try again", "Take back")
 	w.shows(story, "Claude for ann asked: move to inking waits , since")
 	w.settles(idOf(1), func(by engine.Actor) error { return w.book.MoveSince("sto_3", entered, "inking", "", "try again", by) })
 	w.shows(at, "It was carried out")
