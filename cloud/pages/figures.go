@@ -37,6 +37,7 @@ type slot struct {
 type tally struct {
 	finished, raised, landed, complied int
 	leads, restores                    []time.Duration
+	checked, met, unmet, untold        int
 }
 
 type record struct {
@@ -44,6 +45,12 @@ type record struct {
 	before   span
 	slots    []slot
 	strays   []*engine.Item
+	unmet    []unmet
+}
+
+type unmet struct {
+	story *engine.Item
+	engine.Criterion
 }
 
 func newRecord(until time.Time, days int) *record {
@@ -176,8 +183,67 @@ func (k *kept) records(days int) map[string]*record {
 			}
 		}
 	}
+	k.checked(all)
 	k.figures[days] = all
 	return all
+}
+
+func (k *kept) check() *engine.Independent {
+	if c := k.rules().Criteria; c != nil {
+		return c.Check
+	}
+	return nil
+}
+
+func (k *kept) checked(all map[string]*record) {
+	by := k.check()
+	if by == nil {
+		return
+	}
+	type once struct {
+		of *tally
+		id string
+	}
+	seen := map[once]bool{}
+	for _, c := range slices.Backward(k.proven) {
+		if !by.Judges(c.step, c.gate) || k.state.Items[c.item].Trial != nil {
+			continue
+		}
+		id, ok := by.Names(c.text)
+		if !ok {
+			id = c.item
+		}
+		it := k.state.Items[id]
+		if !aStory(it) || !k.finished(it) {
+			continue
+		}
+		r := all[k.home(it.Repository)]
+		if r == nil {
+			continue
+		}
+		t := r.of(c.at)
+		if seen[once{t, id}] {
+			continue
+		}
+		seen[once{t, id}] = true
+		t.checked++
+		for _, one := range c.found {
+			switch one.Verdict {
+			case engine.Met:
+				t.met++
+			case engine.NotMet:
+				if t.unmet++; t == &r.now {
+					r.unmet = append(r.unmet, unmet{it, one})
+				}
+			default:
+				t.untold++
+			}
+		}
+	}
+}
+
+func (t tally) sample() string {
+	return fmt.Sprintf("Stories checked: %d, finished: %d. Criteria checked: %d, could not be told: %d.", t.checked, t.finished, t.met+t.unmet+t.untold, t.untold)
 }
 
 func (k *kept) count(r *record, it *engine.Item, queued bool) {
@@ -274,6 +340,9 @@ var columns = []column{
 	{Name: "Compliance", How: "finished stories that passed every step and check of their workflow; stops, holds and ways back do not count against it", all: true, says: share, of: func(t tally) (float64, bool) {
 		return 100 * float64(t.complied) / float64(max(t.finished, 1)), t.finished != 0
 	}},
+	{Name: "Criteria", How: "criteria that an independent check found met, of those it could tell, in finished stories checked in the period", says: share, of: func(t tally) (float64, bool) {
+		return 100 * float64(t.met) / float64(max(t.met+t.unmet, 1)), t.met+t.unmet != 0
+	}},
 }
 
 type before struct{ Sign, Tone, Word, Text string }
@@ -337,13 +406,14 @@ type board struct {
 	Periods []place
 	Ends    bool
 	Faults  bool
+	Checked bool
 	Short   bool
 }
 
 func (b board) here() string { return b.at }
 
 func performance(k *kept, r *http.Request) (string, any, bool) {
-	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0}
+	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0, Checked: k.check() != nil}
 	for _, days := range periods {
 		if r.URL.Query().Get("days") == fmt.Sprint(days) {
 			b.days = days
@@ -367,8 +437,16 @@ func (p page) Performance() table {
 	b := p.Content.(board)
 	t := p.table(atPerformance, "")
 	t.Name, t.Class = "Performance", "figures"
-	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 1}}, columns, make([]string, len(columns)+1)
+	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 1}, {"Quality", 1}}, slices.Clone(columns), make([]string, len(columns)+1)
 	records, standings := p.kept.records(b.days), p.kept.standings()
+	if b.Ends && b.Checked {
+		var sum tally
+		for _, r := range records {
+			sum.checked, sum.finished = sum.checked+r.now.checked, sum.finished+r.now.finished
+			sum.met, sum.unmet, sum.untold = sum.met+r.now.met, sum.unmet+r.now.unmet, sum.untold+r.now.untold
+		}
+		t.Tells[len(columns)-1].How += ". " + sum.sample()
+	}
 	for _, name := range p.kept.homes() {
 		r, of := p.row("repository-"+name, name), records[name]
 		for _, c := range columns {
@@ -423,23 +501,59 @@ func (p page) period(r *row, of *record, query url.Values) {
 	}
 	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised},
 		{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.finished)}}
-	if len(of.strays) == 0 {
-		return
+	if b.Checked {
+		r.Fields = append(r.Fields, field{Label: "Checked", Text: of.now.sample()})
 	}
+	q := maps.Clone(query)
+	q.Set("open", r.Key)
+	for _, name := range []string{"strays", "unmet"} {
+		q.Set(name, p.query.Get(name))
+	}
+	if len(of.strays) != 0 {
+		r.Fields = append(r.Fields, p.strays(of, r.Key, q))
+	}
+	if len(of.unmet) != 0 {
+		r.Fields = append(r.Fields, p.unmet(of, r.Key, q))
+	}
+}
+
+func (p page) unmet(of *record, key string, q url.Values) field {
+	list := field{Label: "Not met"}
+	var shown []unmet
+	shown, list.part = cut(of.unmet, some, q, "unmet")
+	list.at = "#" + key
+	bugs := map[string][]chip{}
+	if tag := p.kept.check().Bug; tag != "" {
+		for _, id := range p.kept.state.Order {
+			it := p.kept.state.Items[id]
+			if !aStory(it) {
+				continue
+			}
+			for _, name := range it.Tags {
+				if of, ok := strings.CutPrefix(name, tag+":"); ok {
+					bugs[of] = append(bugs[of], chip{Href: p.Story(id), Text: cmp.Or(it.Title, id)})
+				}
+			}
+		}
+	}
+	for _, u := range shown {
+		list.List = append(list.List, point{Href: p.Story(u.story.ID), Text: u.Name + ": " + cmp.Or(u.story.Title, u.story.ID), Note: u.Shown, Chips: bugs[u.story.ID+"/"+u.Name]})
+	}
+	return list
+}
+
+func (p page) strays(of *record, key string, q url.Values) field {
 	slices.SortFunc(of.strays, func(a, b *engine.Item) int {
 		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
 	})
-	q := maps.Clone(query)
-	q.Set("open", r.Key)
-	q.Set("strays", p.query.Get("strays"))
 	strays := field{Label: "Did not comply"}
 	var shown []*engine.Item
 	shown, strays.part = cut(of.strays, some, q, "strays")
-	strays.at = "#" + r.Key
+	strays.at = "#" + key
 	for _, it := range shown {
 		strays.List = append(strays.List, point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(missing(p.kept.breaches(it)), "; ")})
 	}
-	r.Fields = append(r.Fields, strays)
+	return strays
 }
 
 func missing(breaches []engine.Breach) (all []string) {

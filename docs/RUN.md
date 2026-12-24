@@ -554,7 +554,7 @@ filter `machine` of the tool `stories` does for an AI client.
 Performance is experimental. It has a row for each repository of
 the factory and one for the factory itself: lead time, deploys, change failure
 and time to restore, then throughput, stories in work, stories that wait to
-start and open faults, and last compliance. The icon beside each heading says how its figure is made,
+start and open faults, and last compliance and criteria. The icon beside each heading says how its figure is made,
 to a pointer, the keyboard and a touch. On a narrow screen the table scrolls
 sideways in its frame. The period is 7 days, or 1 or 28 by a link, and ends with
 the newest event of the ledger. An arrow says whether a figure is better, in
@@ -579,6 +579,15 @@ the workflow skips by a condition, and a move by hand on a route are no breach. 
 past a step that was not done is one. The opened row says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
+
+Criteria is the share of acceptance criteria that an independent check found met, of those that it
+could tell, rounded down. The key `criteria.check` names the check, and without it the column says none.
+It says none too when nothing was checked in the period, or nothing could be told. A check counts in the period in which it
+was made, for a story that counts, also when that story finished earlier. When a story was checked more than once in a
+period, the newest check counts. The explanation of the column, for all repositories, and the opened row, for its own, say how many
+stories were checked and how many finished, and how many criteria were checked and how many could not be told. The opened row
+lists each criterion that is not met, the newest check first, with its story, the words of the reviewer and the
+bugs that came of it. [SUBSTRATE.md](SUBSTRATE.md) describes the key under "The independent check".
 
 ### The inbox
 

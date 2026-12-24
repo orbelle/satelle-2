@@ -80,7 +80,7 @@ func (w *timed) figure(path, repository, name string) string {
 	return ""
 }
 
-var figureNames = []string{"Lead time", "Deploys", "Change failure", "Time to restore", "Throughput", "In work", "Waiting", "Open faults", "Compliance"}
+var figureNames = []string{"Lead time", "Deploys", "Change failure", "Time to restore", "Throughput", "In work", "Waiting", "Open faults", "Compliance", "Criteria"}
 
 func (w *timed) figures(path, repository string, want ...string) {
 	w.t.Helper()
@@ -138,16 +138,16 @@ func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 	w.start("sto_barn")
 	w.at(20, 12).create("sto_waits", engine.Created{Category: "leaf", Repository: "loft"})
 
-	w.shows(performance, "This page is experimental.", "2026-11-20 12:00 UTC", "Delivery Flow Process")
+	w.shows(performance, "This page is experimental.", "2026-11-20 12:00 UTC", "Delivery Flow Process Quality")
 	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-barn", "repository-loft", "repository-quiet", "repository-Scriptorium")
-	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none", "100%")
-	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none", "100%")
+	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none", "100%", "none")
+	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none", "100%", "none")
 	w.leaf("sto_one", "leaf", "loft", 20, 13, 13, 14)
-	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none", "100%")
-	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none", "100%")
+	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none", "100%", "none")
+	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none", "100%", "none")
 }
 
 func TestOpenStoriesAreWaitingOnlyInTheViewsWhereStoriesWaitToStart(t *testing.T) {
@@ -199,11 +199,11 @@ func TestFaultsAreCountedByTheCategoriesThatTheFactoryNames(t *testing.T) {
 	t.Parallel()
 	const needs = "need the key workflows.faults"
 	w := faulty(t, leaks)
-	w.figures(performance, "loft", "2.0h", "4", "75%", "4.0h", "4", "0", "1", "1", "100%")
-	w.figures(performance, "abbey", "none", "0", "none", "none", "0", "0", "0", "0", "none")
+	w.figures(performance, "loft", "2.0h", "4", "75%", "4.0h", "4", "0", "1", "1", "100%", "none")
+	w.figures(performance, "abbey", "none", "0", "none", "none", "0", "0", "0", "0", "none", "none")
 	w.hides(performance, needs)
 	w.sets(nil)
-	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none", "100%")
+	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none", "100%", "none")
 	w.shows(performance, needs)
 	w.has("an opened row", words(w.line(performance+"?open=repository-loft", "repository-loft")), "Finished 4 Faults raised none Complied 4 of 4")
 }
@@ -246,7 +246,7 @@ func TestAFigureSaysWhetherItIsBetterThanThePeriodBefore(t *testing.T) {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	w.figures(performance+"?days=28", "loft", "4.0h", "3", "none", "none", "3", "0", "0", "none", "100%")
+	w.figures(performance+"?days=28", "loft", "4.0h", "3", "none", "none", "3", "0", "0", "none", "100%", "none")
 	w.hides(performance+"?days=28", " was ")
 	w.shows(performance+"?days=28", "The ledger does not reach back")
 	w.hides(performance, "The ledger does not reach back")
@@ -258,7 +258,7 @@ func TestWithoutEndsThatCountThePageNamesTheKeyItNeeds(t *testing.T) {
 	w.leaf("sto_1", "leaf", "loft", 16, 0, 1, 3)
 	w.at(16, 4).create("sto_2", engine.Created{Category: "leaf", Repository: "loft"})
 	w.shows(performance, "need the key depends.met_by")
-	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none", "none")
+	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none", "none", "none")
 	open := w.line(performance+"?open=repository-loft", "repository-loft")
 	if !strings.Contains(open, `class="detail"`) || strings.Contains(open, "raised") || strings.Contains(open, "█") {
 		t.Errorf("the opened row says %s", words(open))
@@ -483,7 +483,10 @@ func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testi
 }
 
 func TestAnIconBesideEachFigureExplainsItToAPointerTheKeyboardAndATouch(t *testing.T) {
-	w := faulty(t, leaks)
+	w := faulty(t, func(set *engine.Set) {
+		leaks(set)
+		checkedBy("gates.reader")(set)
+	})
 	c, _ := w.chromium(performance)
 	base := originOf(c)
 	const seen = `(() => [...document.querySelectorAll('.figures .tells')].filter(e => e.checkVisibility()).map(e => {
@@ -542,5 +545,202 @@ func TestAnIconBesideEachFigureExplainsItToAPointerTheKeyboardAndATouch(t *testi
 				sees(fmt.Sprintf("how-%d", n))
 			}
 		}
+	}
+}
+
+func checkedBy(by string) func(set *engine.Set) {
+	return func(set *engine.Set) {
+		set.Gates["reader"] = engine.Gate{Review: "read", Agents: []string{"grumbler"}, Criteria: true}
+		set.Gates["rival"] = set.Gates["reader"]
+		set.Workflows["poem"] = engine.Workflow{Name: "poem", Start: "proof", Steps: map[string]engine.Step{"proof": {Gates: [][]string{{"reader", "rival"}}, Pass: "printed", Fail: "printed"}, "printed": {End: true}, "binned": {End: true}},
+			Routes: []engine.Route{{From: []string{"*"}, To: "binned", By: []string{"patron"}}}}
+		set.Workflows["audit"] = engine.Workflow{Name: "audit", Start: "pick", Steps: map[string]engine.Step{"pick": {Command: "pick", Pass: "look"}, "look": {Agent: "grumbler", Skill: "look", Criteria: true, Pass: "reread", Fail: "reread"},
+			"reread": {Gates: [][]string{{"reader"}}, Pass: "heard", Fail: "heard"}, "heard": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "poem", Workflow: "poem"})
+		set.Schedules = map[string]engine.Schedule{"audit": {Workflow: "audit", Every: engine.Duration(1000 * time.Hour), On: engine.OnFactory, Repository: "abbey"}}
+		set.Trial = &engine.Trials{Ends: []string{"proof"}}
+		set.Criteria = &engine.Criteria{Match: `(?m)^- (V\d+):`}
+		if by != "" {
+			set.Criteria.Check = &engine.Independent{By: by, Of: `(?m)^Checks (sto_\w+)$`, Bug: "unmet"}
+		}
+	}
+}
+
+func verses(n int) (text string) {
+	for i := range n {
+		text += fmt.Sprintf("- V%d: It scans.\n", i+1)
+	}
+	return text
+}
+
+func (w *timed) rules(a engine.Action, found ...engine.Ruling) {
+	w.t.Helper()
+	r := a.Answer(engine.Passed, "read")
+	r.Session, r.Family = "ses-"+a.Gate, "bards"
+	for i, verdict := range found {
+		r.Criteria = append(r.Criteria, engine.Criterion{Name: a.Criteria[i], Verdict: verdict, Shown: fmt.Sprintf("<b>%s</b> is %s", a.Criteria[i], verdict)})
+	}
+	w.must(w.book.Finish(r, machine))
+}
+
+func (w *timed) proofs(id string, found map[string][]engine.Ruling) {
+	w.t.Helper()
+	for range found {
+		a := w.start(id)
+		w.rules(a, found[a.Gate]...)
+	}
+}
+
+func (w *timed) read(id, repository string, day int, found map[string][]engine.Ruling) {
+	w.t.Helper()
+	w.at(day, 1).create(id, engine.Created{Title: "Title of " + id, Category: "poem", Repository: repository, Text: verses(len(found["reader"]))})
+	w.proofs(id, found)
+}
+
+func (w *timed) poem(id, repository string, day int, reader, rival []engine.Ruling) {
+	w.t.Helper()
+	w.read(id, repository, day, map[string][]engine.Ruling{"reader": reader, "rival": rival})
+	w.start(id)
+}
+
+func (w *timed) audits(id string, day int, look, reread []engine.Ruling) {
+	w.t.Helper()
+	w.at(day, 5)
+	run := w.starts("audit", "", "host 4")[0]
+	r := w.start(run).Answer(engine.Passed, "")
+	r.Wording = &engine.Wording{Title: "Audit", Text: "Checks " + id + "\n" + verses(len(look))}
+	r.After = &engine.Revision{ID: "rev-" + run}
+	w.must(w.book.Finish(r, machine))
+	w.start(run)
+	w.rules(w.start(run), look...)
+	w.start(run)
+	w.rules(w.start(run), reread...)
+	w.start(run)
+}
+
+const met, notMet, cannotTell = engine.Met, engine.NotMet, engine.CannotTell
+
+func rulings(all ...engine.Ruling) []engine.Ruling { return all }
+
+func TestCriteriaIsTheShareThatTheNamedCheckFoundMetOfThoseItCouldTell(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, checkedBy(""))
+	share := func(what, repository, says string) {
+		t.Helper()
+		if made := words(w.figure(performance, repository, "Criteria")); made != says {
+			t.Errorf("%s: the criteria of %s are %q, and not %q", what, repository, made, says)
+		}
+	}
+	w.poem("sto_old", "loft", 7, rulings(met, notMet), rulings(met, met))
+	w.poem("sto_new", "loft", 15, rulings(met, cannotTell), rulings(met, notMet))
+	share("no check is named", "loft", "none")
+	w.sets(checkedBy("gates.rival"))
+	share("the rival is named", "loft", "50% ↓ worse, was 100%")
+	w.sets(checkedBy("gates.reader"))
+	share("the reader is named", "loft", "100% ↑ better, was 50%")
+	w.audits("sto_new", 15, rulings(notMet, notMet), rulings(met, notMet))
+	share("a task checked the story again", "loft", "50% = the same, was 50%")
+	w.sets(checkedBy("steps.look"))
+	share("a step is named", "loft", "0% was none")
+
+	w.sets(checkedBy("gates.reader"))
+	share("nothing was checked", "abbey", "none")
+	w.poem("sto_blank", "abbey", 16, rulings(cannotTell, cannotTell), rulings(met, met))
+	share("nothing could be told", "abbey", "none")
+	good := map[string][]engine.Ruling{"reader": rulings(met), "rival": rulings(met)}
+	w.read("sto_open", "abbey", 16, good)
+	w.read("sto_dropped", "abbey", 16, good)
+	w.must(w.book.Move("sto_dropped", "binned", "", "no", patron))
+	w.audits("sto_nowhere", 16, rulings(met), rulings(met))
+	tried := &engine.Set{Workflows: map[string]engine.Workflow{}, Gates: map[string]engine.Gate{}, Rules: engine.Rules{Default: "poem"}}
+	checkedBy("gates.reader")(tried)
+	proof := tried.Workflows["poem"].Steps["proof"]
+	proof.Fail = "proof"
+	tried.Workflows["poem"].Steps["proof"] = proof
+	w.must(w.book.Try("sto_tried", engine.Created{Repository: "abbey", Text: "Checks sto_blank\n" + verses(1), Revision: engine.Revision{ID: "rev"}}, tried, patron))
+	w.proofs("sto_tried", good)
+	share("no finished story was found met", "abbey", "none")
+	many := slices.Repeat(rulings(met), 199)
+	w.poem("sto_long", "abbey", 17, append(many, notMet), append(many, met))
+	share("one of 200 is not met", "abbey", "99% was none")
+}
+
+func TestTheOpenedRowAndTheExplanationSayHowMuchWasChecked(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, checkedBy(""))
+	w.poem("sto_l1", "loft", 14, rulings(met, notMet, cannotTell), rulings(met, met, met))
+	w.leaf("sto_l2", "leaf", "loft", 14, 2, 2, 3)
+	w.leaf("sto_l3", "leaf", "loft", 16, 0, 0, 1)
+	w.poem("sto_a1", "abbey", 16, rulings(met, met), rulings(met, met))
+	const needs = "Criteria needs the key criteria.check"
+	says := func(query, repository, row, how string) {
+		t.Helper()
+		body := w.page(performance + query + "&open=repository-" + repository)
+		w.has("the opened row of "+repository, words(rowsOf(body)["repository-"+repository]), "Checked "+row)
+		w.has("the explanation", words(between(body, fmt.Sprintf(`id="how-%d"`, len(figureNames)-1), "</span>")), how)
+	}
+	w.shows(performance, needs)
+	if row := words(w.line(performance+"?open=repository-loft", "repository-loft")); strings.Contains(row, "Checked") {
+		t.Errorf("without a check the opened row says %s", row)
+	}
+	w.sets(checkedBy("gates.reader"))
+	w.hides(performance, needs)
+	const all = "Stories checked: 2, finished: 4. Criteria checked: 5, could not be told: 1."
+	says("?days=7", "loft", "Stories checked: 1, finished: 3. Criteria checked: 3, could not be told: 1.", all)
+	says("?days=7", "abbey", "Stories checked: 1, finished: 1. Criteria checked: 2, could not be told: 0.", all)
+	says("?days=1", "loft", "Stories checked: 0, finished: 1. Criteria checked: 0, could not be told: 0.", "Stories checked: 1, finished: 2. Criteria checked: 2, could not be told: 0.")
+}
+
+func TestTheOpenedRowListsEachCriterionThatIsNotMet(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, checkedBy("gates.reader"))
+	fine := rulings(met, met, met)
+	w.poem("sto_first", "loft", 14, rulings(met, notMet, cannotTell), fine)
+	w.poem("sto_second", "loft", 15, rulings(notMet, notMet, met), fine)
+	w.poem("sto_other", "abbey", 15, rulings(notMet), rulings(met))
+	w.create("sto_bug", engine.Created{Title: "The metre limps", Category: "leaf", Tags: []string{"unmet:sto_second/V2"}})
+	w.create("sto_apart", engine.Created{Title: "Another matter", Category: "leaf", Tags: []string{"unmet:sto_second/V3", "after:sto_first"}})
+	const path = performance + "?days=28&open=repository-loft"
+	listed := func(body string) string { return between(body, ">Not met</dt>", "</dd>") }
+	list := listed(w.page(path))
+	if got, want := words(list), "V1: Title of sto_second <b>V1</b> is not met V2: Title of sto_second <b>V2</b> is not met The metre limps V2: Title of sto_first <b>V2</b> is not met"; got != want {
+		t.Errorf("the row lists %q, and not %q", got, want)
+	}
+	if strings.Contains(list, "<b>V1") {
+		t.Error("the words of the reviewer are taken as markup")
+	}
+	links := regexp.MustCompile(`<a [^>]*href="([^"]*)"[^>]*>([^<]*)</a>`).FindAllStringSubmatch(list, -1)
+	if len(links) != 4 {
+		t.Errorf("the row has the links %q", links)
+	}
+	for _, l := range links {
+		_, title, named := strings.Cut(l[2], ": ")
+		if !named {
+			title = l[2]
+		}
+		if body := w.page(l[1]); !strings.Contains(body, "<h1>"+title+"</h1>") {
+			t.Errorf("%s does not open %s", l[1], title)
+		}
+	}
+
+	w.poem("sto_long", "loft", 16, slices.Repeat(rulings(notMet), 24), slices.Repeat(rulings(met), 24))
+	for i := range 26 {
+		w.stray(fmt.Sprintf("sto_%02d", i), "leaf", "loft", 17, engine.CausePass)
+	}
+	older := func(body, label string) string {
+		t.Helper()
+		links := linksOf(between(between(body, ">"+label+"</dt>", "</dd>"), `<nav class="cut" aria-label="More">`, "</nav>"))
+		w.equal("the parts of "+label, textsOf(links), "Older")
+		rest, _, _ := strings.Cut(links[0].href, "#")
+		return w.page(performance + rest)
+	}
+	strays := between(w.page(path), ">Did not comply</dt>", "<nav")
+	body := older(older(w.page(path), "Did not comply"), "Not met")
+	w.equal("the rest", textsOf(linksOf(between(listed(body), "<ul", "</ul>"))), "V2: Title of sto_second", "V2: Title of sto_first")
+	if rest := between(body, ">Did not comply</dt>", "<nav"); rest == "" || rest == strays {
+		t.Error("the rest of what is not met turns the other list back to its first part")
+	}
+	if !strings.Contains(body, `aria-current="page">28 days<`) {
+		t.Error("the rest is of another period")
 	}
 }

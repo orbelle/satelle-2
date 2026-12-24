@@ -187,6 +187,7 @@
 {{if not .Ends}}<p class="tone-waiting">The figures of a period need the key <code>depends.met_by</code>, which names the steps at which a story is finished.</p>
 {{else if .Short}}<p class="meta">The ledger does not reach back over the period before this one, so nothing is compared.</p>
 {{end}}{{if not .Faults}}<p class="tone-waiting">Change failure, time to restore and open faults need the key <code>workflows.faults</code>, which names the categories that are faults.</p>
+{{end}}{{if not .Checked}}<p class="tone-waiting">Criteria needs the key <code>criteria.check</code>, which names the gate or step whose verdicts are the independent check.</p>
 {{end}}{{end}}{{template "list" .Performance}}
 {{template "close" .}}{{end}}
 

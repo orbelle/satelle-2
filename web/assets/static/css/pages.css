@@ -206,6 +206,7 @@ details .write { margin-top: var(--space-3); }
 .figures { table-layout: auto; overflow-wrap: normal; }
 .figures > tbody > .row > .says > div { width: clamp(7rem, 14cqi, 11rem); }
 .figures th { white-space: normal; overflow: visible; }
+.figures :is(th:not(:first-child), .figure) { padding-inline: clamp(4px, 0.6cqi, 10px); }
 .figures .hint { white-space: nowrap; }
 .figures .how { position: relative; box-sizing: border-box; width: 14px; height: 14px; padding: 0; border: 1px solid currentColor; border-radius: 50%; font-size: 10px; line-height: 1; letter-spacing: 0; text-align: center; text-transform: none; vertical-align: middle; }
 .figures .how::after { content: ""; position: absolute; inset: -7px; }

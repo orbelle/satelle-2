@@ -131,6 +131,10 @@ func TestAFactoryNamesTheTagOfItsEpicsAndTheirTitles(t *testing.T) {
 	}
 }
 
+func checked(key string) string {
+	return "[criteria]\nmatch = \"(AC1)\"\n\n[criteria.check]\n" + key + "\n\n[depends]"
+}
+
 func TestCheckRefusesWhatCannotRun(t *testing.T) {
 	for _, c := range []struct{ file, old, new, want string }{
 		{"delivery.toml", `pass = "plan"`, `pass = "nowhere"`, `names step "nowhere"`},
@@ -180,6 +184,18 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `command = "vet"`, "command = \"vet\"\ncriteria = true", "gate vet: it has criteria, and only a cold reader judges them"},
 		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\ncriteria = true\nroom = \"1h\"", "gate review: it has criteria and room"},
 		{"delivery.toml", `command = "pr"`, "command = \"pr\"\ncriteria = true", "step pr: it has criteria, and only an agent judges them"},
+		{"factory.toml", "[depends]", checked("by = \"review\""), `by is "review", which is not steps.NAME or gates.NAME`},
+		{"factory.toml", "[depends]", checked("by = \"gates.\""), `by is "gates.", which is not steps.NAME or gates.NAME`},
+		{"factory.toml", "[depends]", checked("by = \"gates.reviews\""), `by names gate "reviews", and there is no such gate with criteria`},
+		{"factory.toml", "[depends]", checked("by = \"gates.review\""), `by names gate "review", and there is no such gate with criteria`},
+		{"factory.toml", "[depends]", checked("by = \"steps.code\""), `by names step "code", and no workflow has such a step with criteria`},
+		{"factory.toml", "[depends]", checked("by = \"gates.second\"\n\n[gates.second]\nreview = \"code-review\"\nagents = [\"reviewer\", \"other\"]\ncombine = \"all\"\ncriteria = true"), `by names gate "second", which has more than one agent`},
+		{"factory.toml", "[depends]", checked("of = \"sto_(\""), `of is "sto_(", which is not a regular expression`},
+		{"factory.toml", "[depends]", checked("of = \"sto_[0-9]\""), `of is "sto_[0-9]", and it needs exactly one group`},
+		{"factory.toml", "[depends]", checked("bug = \"un:met\""), `bug is "un:met", and it needs a word`},
+		{"factory.toml", "[depends]", checked("bug = \"un met\""), `bug is "un met", and it needs a word`},
+		{"factory.toml", "[depends]", checked("bug = \"after\""), `bug is "after", which is the tag of depends`},
+		{"factory.toml", "[depends]", checked("bug = \"aim\"\n\n[epics]\ntag = \"aim\""), `bug is "aim", which is the tag of epics`},
 	} {
 		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

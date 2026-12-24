@@ -58,6 +58,7 @@ type kept struct {
 	took    map[string][]string
 	named   map[uint64]bool
 	proofs  map[string][]engine.Breach
+	proven  []check
 
 	asks     []string
 	heard    []cloud.Act
@@ -70,6 +71,12 @@ type judge struct {
 	asked said
 	Who   string
 	At    time.Time
+}
+
+type check struct {
+	item, step, gate, text string
+	at                     time.Time
+	found                  []engine.Criterion
 }
 
 type said struct {
@@ -280,8 +287,19 @@ func (k *kept) take(e ledger.Event) error {
 			}
 		}
 		k.visits(e, was, it)
+		k.ruled(e, was)
 	}
 	return nil
+}
+
+func (k *kept) ruled(e ledger.Event, was engine.Item) {
+	if e.Operation != engine.OpFinished {
+		return
+	}
+	var r engine.Result
+	if json.Unmarshal([]byte(e.Evidence), &r) == nil && len(r.Criteria) != 0 {
+		k.proven = append(k.proven, check{was.ID, e.Station, r.Gate, was.Text, moment(e), r.Criteria})
+	}
 }
 
 func (k *kept) visits(e ledger.Event, was engine.Item, it *engine.Item) {
