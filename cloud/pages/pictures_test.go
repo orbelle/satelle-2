@@ -214,6 +214,7 @@ func TestThePerformancePageLooksAsKept(t *testing.T) {
 	for _, width := range []int{1440, 400} {
 		for _, scheme := range []string{"light", "dark"} {
 			w.chosen(c, base, path, scheme, width)
+			c.Run("scrollTo({top: 0, behavior: 'instant'})", nil)
 			c.Run(fmt.Sprintf(stilled, scheme), nil)
 			w.looksAsKept(path, fmt.Sprintf("performance-%d-%s.png", width, scheme), c.Shoot)
 		}
