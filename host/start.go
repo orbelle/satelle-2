@@ -19,6 +19,11 @@ import (
 const (
 	startedFile = "started.json"
 	attempts    = 3
+
+	stepSignIn = "sign in"
+	stepBring  = "bring the factory"
+	stepJoin   = "join"
+	stepEquip  = "bring the repositories and the tools"
 )
 
 type Start struct {
@@ -70,15 +75,18 @@ func (s Start) Prepare(ctx context.Context, tell func(string)) error {
 	for _, step := range []struct {
 		name string
 		do   func(context.Context) error
-	}{{"sign in", s.signIn}, {"bring the factory", s.bring}, {"join", s.join}} {
+	}{{stepSignIn, s.signIn}, {stepBring, s.bring}, {stepJoin, s.join}} {
 		if err := until(ctx, step.name, step.do, tell); err != nil {
 			return err
 		}
 	}
-	if err := (Starting{Step: "bring the repositories and the tools"}).keep(); err != nil {
+	if err := (Starting{Step: stepEquip}).keep(); err != nil {
 		return err
 	}
 	if err := s.equip(ctx, tell); err != nil {
+		return err
+	}
+	if err := (pulse{}).keep(s.pulseFile()); err != nil {
 		return err
 	}
 	path, err := startingFile()

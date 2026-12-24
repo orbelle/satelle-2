@@ -48,6 +48,10 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	w.refused(neither, "worker", "--start")
 	w.env = append(slices.Clone(plain), "SATELLE_AGENT_SIGNIN_KEY=a-key")
 	w.refused("a worker cannot start: set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_SERVER", "worker", "--start")
+	for _, port := range []string{"x", "0", "65536"} {
+		w.env = append(slices.Clone(plain), "SATELLE_HEALTH_PORT="+port)
+		w.refused(`a worker cannot start: SATELLE_HEALTH_PORT is "`+port+`", which is not a port`, "worker", "--start")
+	}
 	w.env = plain
 	given := w.command("worker", "--start")
 	given.Stdin = strings.NewReader("\na-pass-on-the-input\n")

@@ -200,6 +200,7 @@ func main() {
 
 func exitCode(err error) int {
 	var later host.NotNow
+	var worker workerEnded
 	switch {
 	case err == nil:
 		return 0
@@ -207,6 +208,8 @@ func exitCode(err error) int {
 		return 2
 	case errors.As(err, &later):
 		return notNow
+	case errors.As(err, &worker):
+		return worker.code
 	}
 	return 1
 }
