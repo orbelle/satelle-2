@@ -37,6 +37,8 @@ var memberRights = append([]string{"credentials.makes SELECT", "described INSERT
 
 var mailRights = append([]string{"letters INSERT", "mails SELECT", "mails UPDATE"}, memberRights...)
 
+var outgoingRights = append([]string{"outgoing INSERT"}, mailRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -341,6 +343,36 @@ CREATE TABLE cloud.post (
 	one boolean PRIMARY KEY DEFAULT true CHECK (one),
 	mark timestamptz NOT NULL
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.outgoing (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	message bigint NOT NULL,
+	item text NOT NULL,
+	by_person boolean NOT NULL,
+	state text NOT NULL DEFAULT 'written',
+	act text NOT NULL DEFAULT '',
+	key text UNIQUE,
+	mail text,
+	address text NOT NULL DEFAULT '',
+	reader text NOT NULL DEFAULT '',
+	next timestamptz NOT NULL DEFAULT clock_timestamp(),
+	unsure timestamptz,
+	posted timestamptz,
+	stood timestamptz,
+	why text NOT NULL DEFAULT '',
+	PRIMARY KEY (factory, message)
+);
+CREATE INDEX ON cloud.outgoing (factory, message) WHERE state IN ('written', 'waits');
+CREATE INDEX ON cloud.outgoing (factory, item);
+CREATE TABLE cloud.stopped (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	address text NOT NULL,
+	why text NOT NULL,
+	at timestamptz NOT NULL,
+	UNIQUE (factory, address)
+);
+ALTER TABLE cloud.post ADD COLUMN pause timestamptz, ADD COLUMN paused text NOT NULL DEFAULT '';
 `}}
 
 type plain string

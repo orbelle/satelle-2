@@ -103,6 +103,8 @@ func (s sent) Says() string {
 		return "raise " + s.To + " from the drafts"
 	case cloud.ActTell:
 		return "message to the orchestrator"
+	case cloud.ActMessage:
+		return "message to whoever asked"
 	}
 	return s.What + " " + s.About
 }

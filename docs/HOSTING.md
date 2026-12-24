@@ -110,14 +110,15 @@ it can be removed.
 
 A factory can have an address, and a mail to it becomes a request
 ([Ask by mail](RUN.md#ask-by-mail)). [Resend](https://resend.com) receives the mail, and the
-server takes it over. The server sends no mail. It has mail only with all three of these
-settings. Without any it says nothing about mail, and with some of them its log names those that
-are missing. In both cases there is no page for the mail, and the address of the webhook answers
+server takes it over. What the factory [answers](RUN.md#write-with-whoever-asked) goes out through
+Resend too, from the same address. The server has mail only with all three of these settings.
+Without any it says nothing about mail, and with some of them its log names those that are missing.
+In both cases there is no page for the mail, and the address of the webhook answers
 as one that does not exist.
 
 | Setting | What it is |
 |---|---|
-| `SATELLE_SERVER_RESEND_KEY` | A key of Resend with full access. One that may only send cannot read mail. |
+| `SATELLE_SERVER_RESEND_KEY` | A key of Resend with full access. One that may only send cannot read mail, or take an address off the list of those that get none. |
 | `SATELLE_SERVER_RESEND_WEBHOOK_SECRET` | The signing secret of the webhook. It begins with `whsec_`. |
 | `SATELLE_SERVER_MAIL_DOMAIN` | The domain of the addresses, such as `mail.example.com`. |
 | `SATELLE_SERVER_RESEND_URL` | Another address of the API of Resend, for a trial. Leave it out otherwise. |
@@ -126,19 +127,33 @@ The key reads all mail of its account at Resend, so keep it as you keep the logi
 database. Mail to other domains of the account is not fetched, stored or named in the log.
 
 1. At Resend add the domain, switch receiving on for it, and set the MX record that Resend shows.
-   Take a domain or subdomain that receives no other mail.
-2. Add a webhook for the event `email.received` to `SATELLE_SERVER_BASE_URL` + `/hooks/resend`,
+   Take a domain or subdomain that receives no other mail. Set the records for sending too, and wait
+   until Resend says that the domain is verified: before that no answer goes out.
+2. Add a webhook for the events `email.received`, `email.sent`, `email.delivered`,
+   `email.delivery_delayed`, `email.bounced`, `email.complained`, `email.failed` and
+   `email.suppressed` to `SATELLE_SERVER_BASE_URL` + `/hooks/resend`,
    and copy its signing secret.
 3. Give the server the settings and deploy it.
 4. Update every machine of a factory, and `satelle-hub` where it still runs, before somebody
    switches on the address of that factory. An older prime is not given the mail, which waits on
-   the server until the machine is updated.
+   the server until the machine is updated. An older hub does not hand the answers of a factory to
+   the server, and with an older prime they wait.
 
 - A webhook without a valid signature, or older than five minutes, is answered `401`. While
   Resend or the database does not answer, the server answers `503`, and Resend tries again.
 - At its start and once an hour the server also asks Resend for what came since it last did so,
   and takes over what it missed. When that fails it tries again after 5 minutes. A mail is taken
   once, however often it comes and however many copies of the server run.
+- An answer is sent with a key of its own, so that Resend sends it once, also when the server ends
+  in between. While it is not known whether a mail went out, the server asks again with the same key
+  every 5 minutes. Resend knows a key for 24 hours, so after 23 hours the server gives up and says so.
+- When the quota of the account is reached, all mail that goes out waits until the time that Resend
+  names. Resend names none for the quota of a day or a month itself, so without one the server tries
+  again after the next midnight in UTC.
+- What became of a mail is known only from the webhook. Without its further events a mail stays at
+  `sent`, and a bounce stops nothing.
+- After a bounce or a complaint Resend sends nothing more to that address for the whole account. A
+  factory that says **Send again** takes the address off that list.
 - What this cannot bring back: a mail that was deleted at Resend, and one that names the address
   under none of To, Cc and Bcc, such as a forwarded one, because the list of Resend does not say
   for whom it was received. The webhook does say it.

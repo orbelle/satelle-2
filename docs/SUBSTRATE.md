@@ -98,7 +98,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
 | `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, write and carry the messages of an item, and answer or decline a message to the orchestrator. It includes raising a request, and `contribute` for every story. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
-| `manage` | Apply the substrate, which holds the settings, and on the web invite members, register services, give them another role and take them out, switch the address for mail on and off, and let in or drop mail that is held. |
+| `manage` | Apply the substrate, which holds the settings, and on the web invite members, register services, give them another role and take them out, switch the address for mail on and off, let in or drop mail that is held, and let mail go again to an address that it came back from. |
 
 ```toml
 [roles]

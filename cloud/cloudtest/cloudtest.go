@@ -195,7 +195,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	running, stop := context.WithCancel(context.Background())
 	var works sync.WaitGroup
 	if s.Mail != nil {
-		c.Mail, err = post.New(post.Settings{Key: s.Mail.Key, Secret: s.Mail.Secret, Domain: s.Mail.Domain, Origin: s.Mail.URL}, held, at.Log)
+		c.Mail, err = post.New(post.Settings{Key: s.Mail.Key, Secret: s.Mail.Secret, Domain: s.Mail.Domain, Origin: s.Mail.URL, Base: c.Base}, held, at.Log)
 		must(s.t, err)
 		works.Go(func() { c.Mail.Run(running) })
 	}

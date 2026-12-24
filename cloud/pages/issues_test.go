@@ -329,3 +329,34 @@ func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
 	w.must(w.book.Move("sto_waits", "binned", "", "no", patron))
 	w.equal("once the story has ended, the issues", issuesOf(w.page(home)))
 }
+
+func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_90", engine.Created{Title: "A lamp", Origin: engine.Origin{Source: cloud.Mail, Name: "eve"}})
+	writes := func() uint64 {
+		t.Helper()
+		n, err := w.book.WriteMessage("sto_90", "Which one?", engine.Client("ann", ""))
+		w.must(err)
+		w.must(w.book.GiveMessage(n, "Which one?", machine))
+		return n
+	}
+	becomes := func(n uint64, state, reason string) {
+		t.Helper()
+		w.must(w.book.MessageBecomes(n, state, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second), reason, "", machine))
+	}
+	limited, short := writes(), writes()
+	w.equal("without a reason to wait, the issues", issuesOf(w.page(home)))
+	reasons := map[uint64]string{limited: "5 mails went out in this exchange without an answer", short: "the daily quota of Resend is reached, and it is tried again after 2026-12-26 00:00 UTC"}
+	for n, reason := range reasons {
+		becomes(n, engine.MessageWaits, reason)
+		key := fmt.Sprint("issue-message-", n)
+		w.issue("a message that waits", key, "waiting", "not sent — A message to whoever asked for A lamp waits "+reason+" 3h 4m")
+		if row := w.line(opens(home, key), key); !strings.Contains(row, `href="`+home+`stories/sto_90"`) {
+			t.Errorf("the issue does not lead to the request: %s", row)
+		}
+		w.shows(home+"stories/sto_90", ": waits", reason)
+	}
+	becomes(limited, engine.MessageSent, "")
+	w.equal("after one was sent, the issues", issuesOf(w.page(home)), fmt.Sprint("issue-message-", short))
+}

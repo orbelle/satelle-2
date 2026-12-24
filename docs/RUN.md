@@ -645,6 +645,9 @@ goes on by itself and what would help. Nothing has to be done: work goes on, and
 machine or a remote would only let more run at once. The row goes at the first refresh
 after no such item waits.
 
+A message to whoever asked [by mail](#ask-by-mail) has a row, "not sent", while the server holds it
+back with a reason, as at a limit or at a quota. The row names its request.
+
 ### Raising a story
 
 A story is raised by an agent session, at the command line or by an AI client.
@@ -776,8 +779,23 @@ A service, such as a monitor, writes by mail too. On the page of the members giv
 name and a role that gives `ask` under **Register a service**. It needs no key and no sign-in, and
 may do no more than [a service with a key](#connect-a-monitoring-service).
 
-`satelle log` shows who switched the address on or off and who dropped a mail, without any
-address.
+What the factory [writes back](#write-with-whoever-asked) goes out by mail from the same address, as an
+answer in the same exchange:
+
+- It goes to whoever wrote the last mail of the request, if they may still write to the factory at
+  that moment, or if a person let their mail in. An address in the text or the copy line of a mail gets
+  nothing, and a factory cannot write to somebody who has not written to it.
+- At its end the mail says that a program wrote it for the factory, names the request by its ID, and says
+  so when the words are a person's, without naming them. A link in the text to a page of the server that
+  needs a sign-in is marked with "(needs an account)".
+- A factory sends at most 50 mails within a day, and 5 in one exchange without an answer in between. What
+  is above waits, and so does all mail while the quota of Resend is reached. The page of the request and
+  [Issues](#issues-on-active) say why.
+- After a mail bounced or was marked as spam, nothing more goes to that address. The page of the mail
+  lists it with the reason, and **Send again** lifts that.
+
+`satelle log` shows who switched the address on or off, who dropped a mail and who let mail go to an
+address again, without any address.
 
 ### Pass on what comes from another system
 
@@ -828,9 +846,9 @@ says.
 
 ## Write with whoever asked
 
-An item keeps the messages between the factory and whoever asked for it. Satelle records
-them and knows no mail: another program, or a script of a [schedule](SUBSTRATE.md#schedules),
-brings them in and carries them out.
+An item keeps the messages between the factory and whoever asked for it. For a request that came
+[by mail](#ask-by-mail) the server brings them in and carries them out. For any other way another
+program does, or a script of a [schedule](SUBSTRATE.md#schedules).
 
 ```sh
 satelle message write sto_1 "Which lamp is it?"
@@ -839,8 +857,8 @@ satelle message receive sto_1 --way mail --id "<43@mail.example.com>" --from eve
 ```
 
 - Only a person of the factory or the orchestrator writes a message. The agent of a step, an
-  AI client and a script cannot. The prime also takes the act `message` from the web, but the
-  pages have no form for it yet.
+  AI client and a script cannot. On the web, whoever has the right `change` writes one on the page of
+  the request, under Write to whoever asked.
 - A message goes to whoever wrote the last one that came in, by the same way. When none
   came in, it goes to the `source_name` of the item, by its `source`. An item that lacks one
   of the two, and to which no message came in, declines it and says so.
@@ -867,13 +885,17 @@ satelle message failed 57 "there is no such address"
 ```
 
 `take` prints a message with its item, `ID`, `To` and `Text`. That `ID` is the number that
-the other commands take.
+the other commands take. A message of a request that came by mail through the server is given to the
+server, and `take` does not print it then.
 
 | State | What it means |
 |---|---|
-| `waits` | It was written. Once it was given out, `satelle story show` says when and on which machine. |
+| `waits` | It was written. Once it was given out, `satelle story show` says when and on which machine. With a reason, the server holds it back for now. |
 | `sent` | The way took it. Only a message that was given out can be sent. |
-| `delivered` | It arrived. This is final. |
+| `delayed` | The mail server of its reader does not take it yet. Only the server says this. |
+| `delivered` | It arrived. Only a complaint can still follow. |
+| `bounced` | The mail server of its reader refused it, for the reason given. Only the server says this. This is final. |
+| `refused as spam` | Its reader marked it as spam. Only the server says this. This is final. |
 | `failed` | It did not get there, for the reason given. This is final. |
 
 - A message is given out at most once, also when the program that took it dies before it was

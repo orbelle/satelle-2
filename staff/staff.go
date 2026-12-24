@@ -29,6 +29,7 @@ const (
 	Rekeyed   = "member.rekeyed"
 
 	MessageWritten = "message.written"
+	MessageGiven   = "message.given"
 	MessageSent    = "message.sent"
 )
 

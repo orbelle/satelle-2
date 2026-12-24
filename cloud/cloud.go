@@ -89,6 +89,7 @@ const (
 	ActRaise       = "raise"
 	ActHandIn      = "hand-in"
 	ActMail        = "mail"
+	ActLetter      = "letter"
 	Yes            = "yes"
 	No             = "no"
 
@@ -114,6 +115,9 @@ const (
 	MailOn      = "on"
 	MailOff     = "off"
 	MailDropped = "discarded"
+	MailResumed = "resumed"
+
+	LetterGiven = "given"
 )
 
 func Means(kind, host string) string {
@@ -784,6 +788,7 @@ type Beat struct {
 	Clients bool `json:"clients,omitempty"`
 	Members bool `json:"members,omitempty"`
 	Mail    bool `json:"mail,omitempty"`
+	Letters bool `json:"letters,omitempty"`
 
 	Services bool `json:"services,omitempty"`
 }

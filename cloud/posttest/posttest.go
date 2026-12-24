@@ -9,6 +9,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -30,6 +31,7 @@ type Mail struct {
 	ID          string
 	From        string
 	To          []string
+	Cc          []string
 	ReceivedFor []string
 	Subject     string
 	Text        string
@@ -39,6 +41,30 @@ type Mail struct {
 	DMARC       string
 	Attachments []Attachment
 	At          time.Time
+}
+
+type Sent struct {
+	ID        string
+	Key       string
+	MessageID string
+	From      string            `json:"from"`
+	To        []string          `json:"to"`
+	Subject   string            `json:"subject"`
+	Text      string            `json:"text"`
+	Headers   map[string]string `json:"headers"`
+	Tags      []struct {
+		Name  string `json:"name"`
+		Value string `json:"value"`
+	} `json:"tags"`
+
+	body string
+}
+
+type Refusal struct {
+	Status     int
+	Name       string
+	Message    string
+	RetryAfter int
 }
 
 type Resend struct {
@@ -53,6 +79,12 @@ type Resend struct {
 	away    bool
 	mails   []Mail
 	fetched []string
+
+	sent       []Sent
+	posts      int
+	loses      bool
+	refusal    Refusal
+	suppressed []string
 }
 
 func random() string {
@@ -68,6 +100,8 @@ func New(t testing.TB) *Resend {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /emails/receiving", r.list)
 	mux.HandleFunc("GET /emails/receiving/{id}", r.get)
+	mux.HandleFunc("POST /emails", r.send)
+	mux.HandleFunc("DELETE /suppressions/{address}", r.unsuppress)
 	r.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, req *http.Request) {
 		r.mu.Lock()
 		defer r.mu.Unlock()
@@ -114,7 +148,7 @@ func (r *Resend) Fetched(id string) (times int) {
 }
 
 func (m Mail) fields() map[string]any {
-	return map[string]any{"id": m.ID, "from": m.From, "to": slices.Concat([]string{}, m.To), "cc": []string{}, "bcc": []string{}, "created_at": m.At.UTC().Format("2006-01-02T15:04:05.000000Z"),
+	return map[string]any{"id": m.ID, "from": m.From, "to": slices.Concat([]string{}, m.To), "cc": slices.Concat([]string{}, m.Cc), "bcc": []string{}, "created_at": m.At.UTC().Format("2006-01-02T15:04:05.000000Z"),
 		"subject": m.Subject, "message_id": m.MessageID, "attachments": slices.Concat([]Attachment{}, m.Attachments)}
 }
 
@@ -143,6 +177,103 @@ func (r *Resend) get(w http.ResponseWriter, req *http.Request) {
 		all["authentication"] = map[string]string{"spf": "gray", "dkim": "gray", "dmarc": m.DMARC}
 	}
 	answer(w, all)
+}
+
+func (r *Resend) send(w http.ResponseWriter, req *http.Request) {
+	r.posts++
+	refuse := func(no Refusal) {
+		if no.RetryAfter != 0 {
+			w.Header().Set("Retry-After", strconv.Itoa(no.RetryAfter))
+		}
+		w.WriteHeader(no.Status)
+		json.NewEncoder(w).Encode(map[string]any{"statusCode": no.Status, "name": no.Name, "message": no.Message})
+	}
+	body, err := io.ReadAll(req.Body)
+	s := Sent{Key: req.Header.Get("Idempotency-Key"), ID: random(), body: string(body)}
+	if err != nil || json.Unmarshal(body, &s) != nil || s.From == "" || len(s.To) == 0 || s.Subject == "" || s.Text == "" {
+		refuse(Refusal{Status: http.StatusUnprocessableEntity, Name: "missing_required_field", Message: "Missing a field."})
+		return
+	}
+	s.MessageID = "<" + s.ID + "@" + r.Domain + ">"
+	i := slices.IndexFunc(r.sent, func(o Sent) bool { return o.Key == s.Key && s.Key != "" })
+	switch {
+	case i >= 0 && r.sent[i].body != s.body:
+		refuse(Refusal{Status: http.StatusConflict, Name: "invalid_idempotent_request", Message: "Same idempotency key used with a different request payload."})
+		return
+	case i >= 0:
+		s = r.sent[i]
+	case r.refusal.Status != 0:
+		refuse(r.refusal)
+		return
+	default:
+		r.sent = append(r.sent, s)
+	}
+	if r.loses {
+		panic(http.ErrAbortHandler)
+	}
+	answer(w, map[string]string{"id": s.ID})
+}
+
+func (r *Resend) unsuppress(w http.ResponseWriter, req *http.Request) {
+	i := slices.Index(r.suppressed, req.PathValue("address"))
+	if i < 0 {
+		http.Error(w, `{"name":"not_found"}`, http.StatusNotFound)
+		return
+	}
+	r.suppressed = slices.Delete(r.suppressed, i, i+1)
+	answer(w, map[string]bool{"deleted": true})
+}
+
+func (r *Resend) Sent() []Sent {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.sent)
+}
+
+func (r *Resend) Posted() int {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.posts
+}
+
+func (r *Resend) Loses(loses bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.loses = loses
+}
+
+func (r *Resend) Refuses(with Refusal) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refusal = with
+}
+
+func (r *Resend) Suppresses(address string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.suppressed = append(r.suppressed, address)
+}
+
+func (r *Resend) Suppressed() []string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.suppressed)
+}
+
+func (r *Resend) Report(kind string, s Sent, at time.Time, more map[string]any) []byte {
+	tags := map[string]string{}
+	for _, tag := range s.Tags {
+		tags[tag.Name] = tag.Value
+	}
+	data := map[string]any{"email_id": s.ID, "from": s.From, "to": s.To, "subject": s.Subject, "tags": tags}
+	if kind != "email.failed" && kind != "email.suppressed" {
+		data["message_id"] = s.MessageID
+	}
+	for name, value := range more {
+		data[name] = value
+	}
+	body, _ := json.Marshal(map[string]any{"type": kind, "created_at": at.UTC().Format(time.RFC3339Nano), "data": data})
+	return body
 }
 
 func (r *Resend) list(w http.ResponseWriter, req *http.Request) {

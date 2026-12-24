@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"errors"
 	"slices"
 	"strings"
@@ -15,19 +16,31 @@ import (
 const (
 	OpMessageReceived  = "message.received"
 	OpMessageWritten   = staff.MessageWritten
-	OpMessageGiven     = "message.given"
+	OpMessageGiven     = staff.MessageGiven
 	OpMessageSent      = staff.MessageSent
 	OpMessageDelivered = "message.delivered"
 	OpMessageFailed    = "message.failed"
+	OpMessageWaits     = "message.waits"
+	OpMessageDelayed   = "message.delayed"
+	OpMessageBounced   = "message.bounced"
+	OpMessageSpam      = "message.spam"
 
 	MessageIn  = "in"
 	MessageOut = "out"
 
-	MessageWaits     = "waits"
-	MessageSent      = "sent"
-	MessageDelivered = "delivered"
-	MessageFailed    = "failed"
+	MessageWaits     = staff.Waits
+	MessageSent      = staff.Sent
+	MessageDelayed   = staff.Delayed
+	MessageDelivered = staff.Delivered
+	MessageBounced   = staff.Bounced
+	MessageSpam      = staff.Spam
+	MessageFailed    = staff.Failed
 )
+
+var states = map[string]string{
+	MessageWaits: OpMessageWaits, MessageSent: OpMessageSent, MessageDelayed: OpMessageDelayed, MessageDelivered: OpMessageDelivered,
+	MessageBounced: OpMessageBounced, MessageSpam: OpMessageSpam, MessageFailed: OpMessageFailed,
+}
 
 var errSame = errors.New("the ledger says so already")
 
@@ -44,6 +57,8 @@ type Message struct {
 	Reason    string    `json:",omitempty"`
 	Given     time.Time `json:",omitzero"`
 	GivenOn   string    `json:",omitempty"`
+	Stood     time.Time `json:",omitzero"`
+	Sent      string    `json:",omitempty"`
 }
 
 type Taken struct {
@@ -62,6 +77,9 @@ type messageState struct {
 	Message uint64
 	WayID   string `json:",omitempty"`
 	Reason  string `json:",omitempty"`
+	Text    string `json:",omitempty"`
+
+	Stood time.Time `json:",omitzero"`
 }
 
 func (m Message) fault() error {
@@ -93,6 +111,11 @@ func (it *Item) outside() (to, way string) {
 		}
 	}
 	return strings.TrimSpace(it.Origin.Name), strings.TrimSpace(it.Origin.Source)
+}
+
+func (it *Item) Answerable() bool {
+	to, way := it.outside()
+	return it.Trial == nil && clean(to) && clean(way)
 }
 
 func (it *Item) New() (n int) {
@@ -127,7 +150,7 @@ func (b *Book) WriteMessage(id, text string, by Actor) (message uint64, err erro
 		switch {
 		case it.Trial != nil:
 			return entry{}, refuse("%s is a trial, and a trial writes to nobody", id)
-		case !clean(to) || !clean(way):
+		case !it.Answerable():
 			return entry{}, refuse("%s names nobody outside to answer: no message came in, and it does not have both a source and a name there", id)
 		}
 		if err := textFault(text); err != nil {
@@ -201,63 +224,79 @@ func same(err error) error {
 	return err
 }
 
-func (b *Book) MessageSent(message uint64, wayID string, by Actor) error {
-	return b.becomes(message, MessageSent, messageState{WayID: wayID}, by, func(m Message) error {
+func (b *Book) GiveMessage(message uint64, text string, by Actor) error {
+	return b.onMessage(message, by, func(it *Item, m Message) (entry, error) {
 		switch {
-		case wayID != "" && !clean(wayID):
-			return refuse("the ID that a way gives a message is one line without control characters")
-		case m.Given.IsZero():
-			return refuse("message %d was not given out yet, so it cannot be sent", message)
+		case !m.Given.IsZero():
+			return entry{}, refuse("message %d was given out already", message)
 		case m.State != MessageWaits:
-			return m.stays(MessageSent)
+			return entry{}, refuse("message %d is %s, and is not given out any more", message, m.State)
 		}
-		return nil
+		return entry{OpMessageGiven, it.ID, it.Step, messageState{Message: message, Text: text}}, nil
 	})
+}
+
+func (b *Book) MessageBecomes(message uint64, state string, at time.Time, reason, sent string, by Actor) error {
+	return b.becomes(message, state, messageState{Reason: reason, Text: sent, Stood: at}, by)
+}
+
+func (b *Book) MessageSent(message uint64, wayID string, by Actor) error {
+	return b.said(message, MessageSent, messageState{WayID: wayID}, by)
 }
 
 func (b *Book) MessageDelivered(message uint64, by Actor) error {
-	return b.becomes(message, MessageDelivered, messageState{}, by, func(m Message) error {
-		if m.State != MessageSent {
-			return m.stays(MessageDelivered)
-		}
-		return nil
-	})
+	return b.said(message, MessageDelivered, messageState{}, by)
 }
 
 func (b *Book) MessageFailed(message uint64, reason string, by Actor) error {
-	return b.becomes(message, MessageFailed, messageState{Reason: reason}, by, func(m Message) error {
-		switch {
-		case strings.TrimSpace(reason) == "":
-			return refuse("a message that failed needs a reason")
-		case m.State != MessageWaits && m.State != MessageSent:
-			return m.stays(MessageFailed)
+	return b.said(message, MessageFailed, messageState{Reason: reason}, by)
+}
+
+func (b *Book) becomes(message uint64, state string, v messageState, by Actor) error {
+	return b.onMessage(message, by, func(it *Item, m Message) (entry, error) { return m.becomes(it, state, v) })
+}
+
+func (b *Book) said(message uint64, state string, v messageState, by Actor) error {
+	return same(b.onMessage(message, by, func(it *Item, m Message) (entry, error) {
+		if m.State == state {
+			return entry{}, errSame
 		}
-		return nil
-	})
+		return m.becomes(it, state, v)
+	}))
 }
 
-func (m Message) stays(state string) error {
-	return refuse("message %d is %s, and cannot become %s", m.ID, m.State, state)
+func (m Message) becomes(it *Item, state string, v messageState) (entry, error) {
+	op, known := states[state]
+	needs := state != MessageSent && state != MessageDelivered && state != MessageDelayed
+	switch {
+	case !known:
+		return entry{}, refuse("a message cannot become %q", state)
+	case v.WayID != "" && !clean(v.WayID):
+		return entry{}, refuse("the ID that a way gives a message is one line without control characters")
+	case needs && strings.TrimSpace(v.Reason) == "":
+		return entry{}, refuse("a message that is %s needs a reason", state)
+	case (state == MessageSent || state == MessageWaits) && m.Given.IsZero():
+		return entry{}, refuse("message %d was not given out yet, so it cannot be %s", m.ID, state)
+	case !staff.Follows(state, m.State):
+		return entry{}, refuse("message %d is %s, and cannot become %s", m.ID, m.State, state)
+	}
+	v.Message = m.ID
+	return entry{op, it.ID, it.Step, v}, nil
 }
 
-func (b *Book) becomes(message uint64, state string, v messageState, by Actor, may func(Message) error) error {
-	op := map[string]string{MessageSent: OpMessageSent, MessageDelivered: OpMessageDelivered, MessageFailed: OpMessageFailed}[state]
-	v.Message = message
-	return same(b.record(by, RightChange, func() (entry, error) {
+func (b *Book) onMessage(message uint64, by Actor, build func(it *Item, m Message) (entry, error)) error {
+	return b.record(by, RightChange, func() (entry, error) {
 		for _, it := range b.f.state.Items {
-			m := it.message(message)
-			switch {
+			switch m := it.message(message); {
 			case m == nil:
-				continue
 			case m.Direction != MessageOut:
 				return entry{}, refuse("message %d came in, and only one that goes out has a state", message)
-			case m.State == state:
-				return entry{}, errSame
+			default:
+				return build(it, *m)
 			}
-			return entry{op, it.ID, it.Step, v}, may(*m)
 		}
 		return entry{}, refuse("there is no message %d", message)
-	}))
+	})
 }
 
 func (it *Item) message(id uint64) *Message {
@@ -297,18 +336,17 @@ func (f *folder) messages(e ledger.Event) error {
 	if m == nil {
 		return refuse("%s has no message %d", it.ID, v.Message)
 	}
-	switch e.Operation {
-	case OpMessageGiven:
+	if e.Operation == OpMessageGiven {
 		m.Given, m.GivenOn = at, e.Host
-	case OpMessageSent:
-		m.State = MessageSent
-		if v.WayID != "" {
-			m.WayID = v.WayID
+		return nil
+	}
+	for state, op := range states {
+		if e.Operation == op {
+			m.State, m.Reason, m.Stood = state, v.Reason, v.Stood
 		}
-	case OpMessageDelivered:
-		m.State = MessageDelivered
-	case OpMessageFailed:
-		m.State, m.Reason = MessageFailed, v.Reason
+	}
+	if e.Operation == OpMessageSent {
+		m.WayID, m.Sent = cmp.Or(v.WayID, m.WayID), v.Text
 	}
 	return nil
 }

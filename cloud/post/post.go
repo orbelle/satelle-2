@@ -10,6 +10,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/store"
@@ -20,6 +21,7 @@ const (
 	overlap = time.Hour
 	between = time.Hour
 	sooner  = 5 * time.Minute
+	often   = 5 * time.Second
 )
 
 var (
@@ -34,11 +36,13 @@ type Settings struct {
 	Secret string
 	Domain string
 	Origin string
+	Base   string
 }
 
 type Office struct {
 	domain string
 	secret []byte
+	links  *regexp.Regexp
 	resend resend
 	store  *store.Server
 	log    *log.Logger
@@ -54,7 +58,7 @@ func New(s Settings, held *store.Server, log *log.Logger) (*Office, error) {
 	if !domains.MatchString(domain) {
 		return nil, errors.New("the mail domain is none, such as mail.example.com")
 	}
-	return &Office{domain: domain, secret: key, resend: resend{origin: s.Origin, key: s.Key}, store: held, log: log, turns: make(chan struct{}, atOnce)}, nil
+	return &Office{domain: domain, secret: key, links: linksOf(s.Base), resend: resend{origin: s.Origin, key: s.Key}, store: held, log: log, turns: make(chan struct{}, atOnce)}, nil
 }
 
 func (o *Office) Hook(ctx context.Context, h http.Header, body []byte) error {
@@ -62,14 +66,15 @@ func (o *Office) Hook(ctx context.Context, h http.Header, body []byte) error {
 		return errors.Join(ErrRefused, err)
 	}
 	var said struct {
-		Type string          `json:"type"`
-		Data json.RawMessage `json:"data"`
+		Type      string          `json:"type"`
+		CreatedAt moment          `json:"created_at"`
+		Data      json.RawMessage `json:"data"`
 	}
 	if json.Unmarshal(body, &said) != nil {
 		return errors.New("a signed webhook cannot be read")
 	}
 	if said.Type != "email.received" {
-		return nil
+		return o.reported(ctx, said.Type, said.CreatedAt.Time, said.Data)
 	}
 	var of struct {
 		received
@@ -186,6 +191,9 @@ func (o *Office) pass(ctx context.Context) error {
 }
 
 func (o *Office) Run(ctx context.Context) {
+	var sending sync.WaitGroup
+	sending.Go(func() { o.sends(ctx) })
+	defer sending.Wait()
 	for {
 		next := between
 		err := o.pass(ctx)

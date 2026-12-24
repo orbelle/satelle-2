@@ -60,7 +60,7 @@ Both or neither of these:
   SATELLE_SERVER_HUB_LOGIN           a database login of its own for the hub, which the server makes when it starts
   SATELLE_SERVER_HUB_PASSWORD        its password
 
-The server takes mail for the factories with all of these, and has no mail without one of them:
+The server takes and sends mail for the factories with all of these, and has no mail without one of them:
 
   SATELLE_SERVER_RESEND_KEY             a key of Resend with full access, because one that only sends cannot read mail
   SATELLE_SERVER_RESEND_WEBHOOK_SECRET  the signing secret of the webhook at Resend that posts to /hooks/resend
@@ -157,6 +157,7 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	if hasMail {
+		mail.Base = c.Base
 		if c.Mail, err = post.New(mail, held, s.Log); err != nil {
 			held.Close()
 			return none, fmt.Errorf("the settings of the mail: %w", err)

@@ -232,6 +232,13 @@ func TestAC5AClientsActWaitsForAPrimeThatTakesIt(t *testing.T) {
 	if only := d.act("act_only"); !only.Waiting() || only.Handed || only.By != "Trial for ann" || only.Person != "ann" || only.Answer != cloud.Yes {
 		t.Errorf("AC4: what only the person may do is %+v", only)
 	}
+	cloudtest.Exec(t, d.Owner, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT factory, 'act_letter', account, 'satelle', 'sto_1', '{"what":"letter","about":"sto_1","to":"given","for":7}' FROM cloud.acts WHERE id = 'act_ann'`)
+	if older := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true, Mail: true}).Acts; len(older) != 2 {
+		t.Errorf("a prime that carries no mail out is given %+v", older)
+	}
+	if newer := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Letters: true}).Acts; len(newer) != 2 || newer[1].What != cloud.ActLetter || newer[1].For != 7 {
+		t.Errorf("a prime that carries mail out is given %+v", newer)
+	}
 	acts, err := d.server.Acts(t.Context(), d.ann.ID, "trial", "sto_1")
 	if err != nil || len(acts) != 2 {
 		t.Errorf("AC3: the acts about the story are %+v %v", acts, err)

@@ -207,5 +207,8 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 	if err := f.letters(ctx, fresh); err != nil {
 		return err
 	}
-	return f.settle(ctx, fresh)
+	if err := f.settle(ctx, fresh); err != nil {
+		return err
+	}
+	return f.outgoing(ctx, fresh)
 }

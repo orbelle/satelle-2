@@ -66,6 +66,8 @@ type Mailbox struct {
 	Held  []Letter
 	Waits int
 	Taken []Letter
+
+	Stopped []Stop
 }
 
 func MessageID(raw string) string {
@@ -348,7 +350,12 @@ func (s *Server) Mailbox(ctx context.Context, account int64, factory string) (p 
 			return p, err
 		}
 	}
-	return p, nil
+	rows, err := s.pool.Query(ctx, "SELECT id, address, why, at FROM cloud.stopped WHERE factory = $1 ORDER BY at DESC, id DESC", p.id)
+	if err != nil {
+		return p, err
+	}
+	p.Stopped, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Stop])
+	return p, err
 }
 
 func (s *Server) HeldSender(ctx context.Context, account int64, factory string, id int64) (sender string, err error) {
