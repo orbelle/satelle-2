@@ -91,7 +91,7 @@ func (w *timed) figures(path, repository string, want ...string) {
 func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 	t.Parallel()
 	w := measuring(t, 1, func(set *engine.Set) {
-		set.Repositories = []string{"abbey", "loft", "quiet"}
+		set.Repositories = []string{"abbey", "barn", "loft", "quiet"}
 		set.Trial = &engine.Trials{Ends: []string{"inking"}}
 	})
 	w.leaf("sto_two", "leaf", "loft", 14, 0, 1, 3)
@@ -102,36 +102,45 @@ func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 	tried.Trial = &engine.Trials{Ends: []string{"inking"}}
 	w.must(w.book.Try("sto_tried", engine.Created{Repository: "loft", Revision: engine.Revision{ID: "rev"}}, tried, patron))
 	w.toInking("sto_tried")
+	w.must(w.book.Try("tsk_tried", engine.Created{Repository: "loft", Queue: "monday", Revision: engine.Revision{ID: "rev"}}, tried, patron))
+	w.finish(w.toPatron("tsk_tried"), engine.Passed, "", patron)
+	w.start("tsk_tried")
 
 	w.at(16, 0)
-	for id, repository := range map[string]string{"sto_abbey": "abbey", "sto_quiet": "quiet"} {
-		w.create(id, engine.Created{Repository: repository})
+	carried := []string{"sto_abbey", "sto_quiet", "sto_unnamed", "sto_named"}
+	for i, repository := range []string{"abbey", "quiet", "", "Scriptorium"} {
+		w.create(carried[i], engine.Created{Repository: repository})
 	}
 	w.at(16, 2)
-	abbey, quiet := w.toPatron("sto_abbey"), w.toPatron("sto_quiet")
+	asked := map[string]engine.Action{}
+	for _, id := range carried {
+		asked[id] = w.toPatron(id)
+	}
 	w.at(16, 8)
-	w.finish(abbey, engine.Passed, "", patron)
-	w.start("sto_abbey")
-	w.finish(quiet, engine.Passed, "", patron)
-	w.start("sto_quiet")
+	for _, id := range carried {
+		w.finish(asked[id], engine.Passed, "", patron)
+		w.start(id)
+	}
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.work("tsk_1")
 	w.start("tsk_1")
-	w.start("sto_abbey")
-	w.start("sto_quiet")
+	for _, id := range carried {
+		w.start(id)
+	}
 
-	w.at(17, 0).create("sto_own", engine.Created{Category: "leaf"})
-	own := w.start("sto_own")
-	w.at(19, 12).finish(own, engine.Passed, "", machine)
-	w.start("sto_own")
+	w.at(17, 0).create("sto_barn", engine.Created{Category: "leaf", Repository: "barn"})
+	barn := w.start("sto_barn")
+	w.at(19, 12).finish(barn, engine.Passed, "", machine)
+	w.start("sto_barn")
 	w.at(20, 12).create("sto_waits", engine.Created{Category: "leaf", Repository: "loft"})
 
 	w.shows(performance, "This page is experimental.", "2026-11-20 12:00 UTC", "Delivery Flow")
-	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-loft", "repository-quiet", "repository-Scriptorium")
+	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-barn", "repository-loft", "repository-quiet", "repository-Scriptorium")
 	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none")
 	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none")
 	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none")
-	w.figures(performance, "Scriptorium", "2.5d", "1", "none", "none", "1", "0", "0", "none")
+	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none")
+	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none")
 	w.leaf("sto_one", "leaf", "loft", 20, 13, 13, 14)
 	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none")
 	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none")

@@ -86,7 +86,7 @@ func (k *kept) dates(e ledger.Event) {
 }
 
 func (k *kept) ran(was engine.Item, it *engine.Item) {
-	if it.Queue == "" || !it.Ended || was.Ended {
+	if it.Queue == "" || it.Trial != nil || !it.Ended || was.Ended {
 		return
 	}
 	homes := []string{it.Repository}
@@ -141,11 +141,15 @@ func (k *kept) records(days int) map[string]*record {
 		all[name] = newRecord(k.until, days)
 	}
 	queued, landed := map[string]bool{}, map[string][]time.Time{}
-	for id, homes := range k.runs {
-		for _, home := range homes {
-			queued[k.home(home)] = true
-			if it := k.state.Items[id]; k.counted(it) && it.Trial == nil {
-				landed[k.home(home)] = append(landed[k.home(home)], it.Entered)
+	for id, repositories := range k.runs {
+		homes := map[string]bool{}
+		for _, repository := range repositories {
+			homes[k.home(repository)] = true
+		}
+		for home := range homes {
+			queued[home] = true
+			if it := k.state.Items[id]; k.counted(it) {
+				landed[home] = append(landed[home], it.Entered)
 			}
 		}
 	}
