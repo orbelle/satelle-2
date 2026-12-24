@@ -55,6 +55,9 @@ type kept struct {
 	until   time.Time
 	runs    map[string][]string
 	figures map[int]map[string]*record
+	took    map[string][]string
+	named   map[uint64]bool
+	proofs  map[string][]engine.Breach
 
 	asks     []string
 	heard    []cloud.Act
@@ -83,7 +86,7 @@ type visit struct {
 }
 
 func newKept(id, name string) *kept {
-	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}}
+	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, took: map[string][]string{}, named: map[uint64]bool{}, proofs: map[string][]engine.Breach{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, ways: map[string][]visit{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -245,6 +248,7 @@ func (k *kept) follow(grow func(int64)) error {
 			return err
 		}
 		k.head, k.last = e.Sequence, moment(e)
+		delete(k.proofs, e.Subject)
 		size += weight(e)
 		if e.Session != "" {
 			k.acts[e.Session] = e
@@ -269,6 +273,11 @@ func (k *kept) take(e ledger.Event) error {
 	k.dates(e)
 	if it := k.state.Items[e.Subject]; it != nil {
 		k.ran(was, it)
+		for _, c := range it.Carries {
+			if !slices.Contains(k.took[c.Item], it.ID) {
+				k.took[c.Item] = append(k.took[c.Item], it.ID)
+			}
+		}
 		k.visits(e, was, it)
 	}
 	return nil
@@ -316,6 +325,9 @@ func (k *kept) judged(e ledger.Event) {
 		j.Who, j.At = e.Actor, moment(e)
 	case engine.OpFinished:
 		j.Who, j.At = e.Actor, moment(e)
+		if person := k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate].Person; person != "" && k.applied.Answers(e, person) {
+			k.named[e.Sequence] = true
+		}
 		if j.asked.Kind != engine.KindPerson {
 			j.Who = cmp.Or(j.asked.Agent, j.asked.Command, e.Actor)
 		}
@@ -324,6 +336,19 @@ func (k *kept) judged(e ledger.Event) {
 		}
 	}
 	k.judges[e.Subject][key] = j
+}
+
+func (k *kept) breaches(it *engine.Item) []engine.Breach {
+	if found, ok := k.proofs[it.ID]; ok {
+		return found
+	}
+	events := slices.Clone(k.log[it.ID])
+	for _, task := range k.took[it.ID] {
+		events = append(events, k.log[task]...)
+	}
+	slices.SortFunc(events, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
+	k.proofs[it.ID] = k.applied.Breaches(it.ID, events, func(answer uint64) bool { return k.named[answer] })
+	return k.proofs[it.ID]
 }
 
 func (k *kept) workflow(it *engine.Item) engine.Workflow {

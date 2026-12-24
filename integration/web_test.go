@@ -53,6 +53,9 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
 		t.Errorf("the page does not tell the way of the letter:\n%s", said)
 	}
+	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {
+		t.Errorf("the page does not say that the letter complied:\n%s", said)
+	}
 	if stories := w.browser.Click(letter, "category:letter"); stories.URL.Path != "/f/trial/stories" || !strings.Contains(stories.Body, ">A letter</button>") {
 		t.Errorf("the category of the letter leads to %s, which shows:\n%s", stories.URL, shown(stories.Body))
 	}
@@ -88,7 +91,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	}
 
 	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance 1")
-	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 `).MatchString(said) {
+	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% `).MatchString(said) {
 		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
 	}
 }

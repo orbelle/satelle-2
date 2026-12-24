@@ -987,3 +987,43 @@ func TestTheStoryPageTellsTheWholeWayWithItsTimes(t *testing.T) {
 	})
 	way("in another workflow", "sto_2", "idea 12:00 UTC", "draft 13:00 UTC, here")
 }
+
+func TestTheStoryPageSaysThatItCompliedOrWhatIsMissing(t *testing.T) {
+	t.Parallel()
+	const complied = "Compliance complied: it passed every step and check of its workflow"
+	w := measuring(t, 1, func(set *engine.Set) {
+		gated(set)
+		leaf := set.Workflows["leaf"]
+		leaf.Routes = append(leaf.Routes, engine.Route{From: []string{"printed"}, To: "pile"})
+		set.Workflows["leaf"] = leaf
+	})
+	w.leaf("sto_good", "leaf", "loft", 2, 0, 0, 1)
+	w.stray("sto_gate", "sheet", "loft", 2, engine.CausePass)
+	w.dropped("sto_dropped", "leaf", "loft", 2)
+	w.create("sto_open", engine.Created{Category: "leaf"})
+	w.create("sto_back", engine.Created{})
+	w.finish(w.start("sto_back"), engine.Failed, "it is thin", machine)
+	w.start("sto_back")
+	w.finish(w.toPatron("sto_back"), engine.Passed, "", patron)
+	w.start("sto_back")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	w.start("sto_back")
+
+	w.shows(listed+"/sto_good", complied)
+	w.shows(listed+"/sto_back", complied)
+	w.shows(listed+"/sto_gate", "Compliance pile: gate worthy has no pass for revision rev-sto_gate")
+	for _, id := range []string{"sto_open", "sto_dropped", "tsk_1"} {
+		w.hides(listed+"/"+id, "Compliance")
+	}
+
+	w.must(w.book.Move("sto_good", "pile", "", "once more", patron))
+	w.hides(listed+"/sto_good", "Compliance")
+	w.jumps("sto_good", "printed", engine.CausePass)
+	w.shows(listed+"/sto_good", "Compliance pile: the work of the step did not pass")
+
+	w.must(w.book.Member(staff.Left, staff.Membership{Who: patron.Name}, machine))
+	w.handler = pages.New(w.source, site, pages.Kept)
+	w.shows(listed+"/sto_back", complied)
+}
