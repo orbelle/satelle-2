@@ -12,12 +12,13 @@ func staffed(source string) *Set {
 	set := &Set{Source: source, Rules: Rules{Default: "letter"},
 		Workflows: map[string]Workflow{
 			"letter": {Name: "letter", Start: "inbox", Waits: "yard",
-				Steps:  map[string]Step{"inbox": {}, "yard": {Person: "owner", Pass: "sent"}, "sent": {End: true}, "burnt": {End: true}},
-				Routes: []Route{{From: []string{"inbox"}, To: "yard"}, {From: []string{"inbox"}, To: "burnt", By: []string{"owner"}}}},
+				Steps:  map[string]Step{"inbox": {}, "desk": {Gates: [][]string{{"sign"}}, Pass: "yard"}, "yard": {Person: "owner", Pass: "sent"}, "sent": {End: true}, "burnt": {End: true}},
+				Routes: []Route{{From: []string{"inbox"}, To: "yard"}, {From: []string{"inbox"}, To: "desk"}, {From: []string{"inbox"}, To: "burnt", By: []string{"owner"}}}},
 			"parcel": {Name: "parcel", Start: "bag", Steps: map[string]Step{"bag": {Queue: "post", Pass: "sent"}, "sent": {End: true}}},
 			"small":  {Name: "small", Start: "first", Steps: map[string]Step{"first": {Command: "pass", Pass: "last"}, "last": {End: true, Carried: "pass"}}},
 			"sweep":  {Name: "sweep", Start: "first", Steps: map[string]Step{"first": {Command: "pass", Pass: "last"}, "last": {End: true}}},
 		},
+		Gates:     map[string]Gate{"sign": {Person: "owner", Question: "May {item} go?", Yes: "It is sent.", No: "It stays."}},
 		Queues:    map[string]Queue{"post": {Workflow: "small", Start: "person", Min: 1}},
 		Schedules: map[string]Schedule{"dust": {Workflow: "sweep", Every: Duration(time.Hour), On: OnFactory, Repository: "child"}},
 		Trial:     &Trials{Ends: []string{"yard"}},
@@ -53,9 +54,14 @@ func rostered(t *testing.T, described bool) *world {
 			set.Roles = nil
 		}
 	}
+	sets[0].Actions = &Actions{First: ForOrchestrator}
 	w := newWorld(t, sets[0])
 	raise := func(id, workflow string) { w.must(w.book.Create(id, Created{Workflow: workflow}, w.person("ann"))) }
 	raise("old", "letter")
+	raise("signed", "letter")
+	w.must(w.book.Move("signed", "desk", "", "", w.person("ann")))
+	w.must(w.book.Revise("signed", Revision{ID: "one"}, satelle))
+	w.does(KindPerson, "signed")
 	_, err := w.book.Apply(sets[1], w.person("ann"))
 	w.must(err)
 	for _, id := range []string{"plain", "held", "asked", "told", "doubted", "answered"} {
@@ -184,6 +190,10 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 			}
 			return nil
 		}},
+		{"answer the question of a gate", RightChange, func(w *world, b *Book, by Actor) error { return b.Reply(w.question("signed").ID, "yes", "why", by) }},
+		{"pass on the question of a gate", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.Release(w.question("signed").ID, "yes It is safe.", by)
+		}},
 		{"start a remote", RightChange, func(_ *world, b *Book, by Actor) error { return b.StartRemote("rem_2", "far", "", by) }},
 		{"stop a remote", RightChange, func(_ *world, b *Book, by Actor) error { return b.EndRemote("rem_1", Ending{}, by) }},
 		{"switch remotes", RightChange, func(_ *world, b *Book, by Actor) error { return b.SwitchRemotes(false, "", by) }},
@@ -240,7 +250,7 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 			t.Errorf("%s was refused, and is in the ledger", act.name)
 		}
 		b, store = free.copy()
-		if err := act.do(free, b, free.person("cy")); act.name != "answer a gate" && err != nil {
+		if err := act.do(free, b, free.person("cy")); act.name != "answer a gate" && act.name != "answer the question of a gate" && err != nil {
 			t.Errorf("%s in a factory that describes no role: %v", act.name, err)
 		} else if got := roleOf(t, store); got != "" {
 			t.Errorf("%s: a factory that describes no role names %q", act.name, got)

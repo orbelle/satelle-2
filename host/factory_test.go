@@ -130,7 +130,9 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	w.edit("workflows/factory.toml", "at_once = 1", "at_once = 1\nby = [\"nobody\", \"editor\"]")
 	w.edit("workflows/delivery.toml", `command = "pr"`, "command = \"pr\"\nsecrets = [\"TOKEN\"]")
 	w.edit("workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nsecrets = [\"TOKEN\"]")
-	if notes, err := Check(w.Root); err != nil || len(notes) != 0 {
+	const editor, owner = "gate editor: it asks editor and has no question, yes and no: satelle status shows the text of the change instead",
+		"gate owner: it asks owner and has no question, yes and no: satelle status shows the text of the change instead"
+	if notes, err := Check(w.Root); err != nil || !slices.Equal(notes, []string{editor, owner}) {
 		t.Fatalf("all is filled in, and check says %v %v", notes, err)
 	}
 	w.edit("satelle.toml", `secrets = ["TOKEN"]`, "")
@@ -140,6 +142,7 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	notes, err := Check(w.Root)
 	must(t, err)
 	want := []string{
+		editor, owner,
 		"delivery.toml: workflow delivery, step pr uses secret TOKEN, and no repository in satelle.toml may use it",
 		"release.toml: workflow release, step find-cause is for ann, and people in satelle.toml names nobody who is that",
 		"substrate.toml: workflow substrate, route 3 is for owner or lawyer, and people in satelle.toml names nobody who is that",

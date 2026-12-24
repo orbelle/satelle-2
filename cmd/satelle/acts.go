@@ -537,8 +537,13 @@ func (c call) reply(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
+	question := f.Question(action)
 	if err := f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor); err != nil {
 		return err
+	}
+	if question != nil {
+		c.say("answered %s: %s", question.Title, c.args[1])
+		return nil
 	}
 	given := f.Answered(action)
 	c.say("answered %s: %s", given.Call.Title, given.Says())

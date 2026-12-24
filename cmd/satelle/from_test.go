@@ -323,6 +323,9 @@ func TestAStoryEndsInAFactoryStartedFromAnother(t *testing.T) {
 				t.Fatal("init names nothing to fill in")
 			}
 			w.edit("satelle.toml", " = []", ` = ["owner", "editor"]`)
+			for _, gate := range []string{"owner", "editor"} {
+				w.edit("workflows/factory.toml", "[gates."+gate+"]\n", "[gates."+gate+"]\nquestion = \"May {item} go on?\"\nyes = \"It goes on.\"\nno = \"It goes back.\"\n")
+			}
 			w.write(w.path("satelle.toml"), w.file("satelle.toml")+`
 [repositories.child]
 path = "../child"
@@ -342,7 +345,7 @@ command = "vault"
 			w.ok("apply")
 			id := w.story("Part one", part("one", "2", "2"), `repository = "child"`, `tags = ["risk:high"]`)
 			w.serve()
-			w.until("the owner is asked", func() bool { return len(w.status().Person) == 1 })
+			w.action(id)
 			w.ok("answer", id, "owner", "yes", "I looked at it")
 			w.at("done", id)
 			w.stop()

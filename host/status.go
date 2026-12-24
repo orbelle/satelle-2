@@ -95,6 +95,7 @@ type Line struct {
 	Commit string     `json:",omitempty"`
 	Trial  bool       `json:",omitempty"`
 	Action *Action    `json:",omitempty"`
+	Change *Judged    `json:",omitempty"`
 }
 
 type Action struct {
@@ -107,6 +108,8 @@ type Action struct {
 	Unmarked bool   `json:",omitempty"`
 	Mark     string `json:",omitempty"`
 	Review   string `json:",omitempty"`
+
+	Advice *engine.Advice `json:",omitempty"`
 }
 
 type Load struct {
@@ -608,6 +611,10 @@ func (f *Factory) lapsed(id string) (why string, err error) {
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
+	if c := open.Call; c != nil {
+		s.Actions = append(s.Actions, Action{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
+		return
+	}
 	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
@@ -683,7 +690,8 @@ func (s *Status) place(line Line) {
 }
 
 func (s *Status) shown(id string) bool {
-	return slices.ContainsFunc(slices.Concat(s.Runs, s.Person), func(l Line) bool { return l.Item == id })
+	return slices.ContainsFunc(slices.Concat(s.Runs, s.Person), func(l Line) bool { return l.Item == id }) ||
+		slices.ContainsFunc(s.Actions, func(a Action) bool { return a.Item == id })
 }
 
 func (s *Status) loads(groups []engine.Group, state engine.State) {

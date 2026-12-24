@@ -483,6 +483,9 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
+| `gates.NAME.question` | What that person is asked, in one line. Only for a gate with `person`, and only together with `yes` and `no`. See "The question of a gate". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.yes` | What follows from the answer yes, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `gates.NAME.no` | What follows from the answer no, in one line. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.ask` | The script that puts the question outside. It runs once for each revision. |
 | `gates.NAME.answer` | The script that looks for the answer. |
 | `gates.NAME.every` | How long after `answer` ended it is started again, for a gate with `ask`. Without it `answer` is run at each look of `serve`, twice a second. A new question, and a restart of `serve`, look at once. |
@@ -497,6 +500,39 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.when.tag` | The same for a tag. |
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
+
+### The question of a gate
+
+A gate with `person` asks in the words that the factory gives it:
+
+```toml
+[gates.must-hold]
+person = "owner"
+question = "May {item} change {files}, which must hold?"
+yes = "The change goes on to the release."
+no = "The story goes back to the coder with your reason."
+when = { paths = ["deploy/**"] }
+```
+
+- `{item}` is the ID of the item and `{title}` its title. `{files}` is the changed files that `when.paths` matches, or
+  all changed files when the gate has no `when.paths`, and `no file` when there is none. Nothing else in braces is taken.
+- With these words the gate opens an action of the kind `decide` when it asks. Its title is the question, its options
+  are `yes` and `no` with what follows from each, and its reason names the gate and the revision.
+- The answer is the verdict of the gate, for that revision only: `yes` passes it and `no` fails it, with the note as the
+  reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`. It needs the
+  right `change` where the factory describes roles, and cannot be taken back.
+- No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
+  orchestrator, which cannot answer it. It passes the question on with `yes` or `no` as its recommendation and the reason
+  in one or two sentences. From then on it has the mark `only you`. The person can answer before that too. Without
+  `first` it has the mark from the start.
+- The question is the line of the item in `satelle status` and on the terminal screen. The other gates of its group go
+  on meanwhile.
+- When the item gets another revision, the question is closed. An answer to it is refused and says which revision was
+  replaced by which. When the gate asks again, the new question names the one whose place it takes.
+- It is not reviewed under `actions.decide`, and does not count for `actions.at_once`: its words were reviewed with the
+  factory, and the gate asks at once.
+- A gate with `person` and without these words can still be applied. `satelle check` says that they are missing, and
+  `satelle status` shows the text of the change that the gate judges, file by file.
 
 ### Principles
 
@@ -1430,7 +1466,8 @@ printf '%s\n\n%s\n' "Release 1.4" "It brings the new search and mends the sign-i
 
 The agent or the command of a step can end its work with an action in place of a result. The operator, who is any person
 under `people` in `satelle.toml` with the right `answer` where the factory describes roles, does it, decides it or
-permits it, and the step runs again with the answer. A gate asks for no action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
+permits it, and the step runs again with the answer. The script or the agent of a gate asks for none, and a gate with a
+person and its words opens one by itself: see "The question of a gate". The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
 [Running a factory](RUN.md).
 
 | Key | What it says |
@@ -1592,6 +1629,8 @@ first = "orchestrator"
   answers, with the right `answer` where the factory describes roles, and an answer of the orchestrator or of an agent
   is refused. Nobody but the orchestrator or a person sets it.
 - An action that the orchestrator added with `satelle ask` it can only pass on.
+- The question of a gate it can only pass on too, with a recommendation in place of that line. See "The question of a
+  gate".
 - While an action has no mark, a person can answer it or pass it on too. The first answer holds, unless it is taken
   back. Where the factory describes roles, the right `change` is enough for that, but an action that the orchestrator
   added itself is answered with the right `answer`.
@@ -1628,6 +1667,7 @@ allow_at_once = 1
   left out. One that waits for it holds up no `do` or `decide`.
 - Actions of all kinds and of every item count together, also those of a trial and of an item on hold. One that is
   still reviewed, that its review left to the orchestrator, or that waits for the orchestrator first, does not count.
+  The question of a gate never counts and never waits for room.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,
   and one that `satelle action pass` let through. The operator does not see it and cannot answer it. Its item takes no
   place on a machine. `satelle status` lists it under Stopped, with the reason that the limit is reached.

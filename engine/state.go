@@ -217,6 +217,7 @@ type Item struct {
 	Replied *Replied
 	Refused *Replied
 	Given   []GivenAnswer
+	Closed  []ClosedQuestion
 	Rested  time.Duration
 	Trial   *Trial
 	Run     *Run
@@ -298,6 +299,7 @@ type Attempt struct {
 	Action
 	Started time.Time
 	Asked   bool
+	Call    *OpenCall
 	place   string
 }
 
@@ -656,6 +658,12 @@ func (f *folder) fold(e ledger.Event) error {
 		f.asked(it, e, at, v)
 		return nil
 	case OpReplied, OpReleased, OpWithdrawn:
+		if e.Operation == OpReleased {
+			advised := false
+			if err := with(e, func(v ruling) { advised = it.advised(e.Actor, v) }); err != nil || advised {
+				return err
+			}
+		}
 		if it.Call == nil {
 			return fmt.Errorf("%s has no open action", it.ID)
 		}
@@ -722,7 +730,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.usesPermission()
 			}
 			it.Tries[k] = v.Attempt
-			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}
+			it.Open[k] = Attempt{Action: v, Started: at, Call: it.opensQuestion(v, at), place: it.Place}
 			if v.Worker != "" {
 				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq}}
 			}
@@ -1033,11 +1041,12 @@ func (it *Item) changed(seq uint64, at time.Time) {
 }
 
 func (it *Item) revise(r Revision, seq uint64, at time.Time) {
-	same := r.ID == it.Revision.ID
+	was := it.Revision.ID
 	it.Revision = r
-	if same {
+	if r.ID == was {
 		return
 	}
+	it.closesQuestions(was)
 	if !r.bare() {
 		for _, a := range it.Authors {
 			it.Sessions = include(it.Sessions, a.Session)

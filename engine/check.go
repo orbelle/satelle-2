@@ -413,12 +413,38 @@ func (c *checker) gate(name string, g Gate) {
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
 	}
+	c.words(at, g)
 	c.principles(at, g.Principles, g.Review != "")
 	c.labels(at, g.Labels, g.LabelWait)
 	if len(g.Labels) != 0 && g.Person != "" {
 		c.faults.add("%s: it has labels, and a person is no machine", at)
 	}
 	c.evidence(at, name, g)
+}
+
+func (c *checker) words(at string, g Gate) {
+	texts := []string{g.Question, g.Yes, g.No}
+	switch given := count(texts...); {
+	case given == 0 && g.Person != "":
+		c.notes.add("%s: it asks %s and has no question, yes and no: satelle status shows the text of the change instead", at, g.Person)
+		return
+	case given == 0:
+		return
+	case g.Person == "":
+		c.faults.add("%s: it has question, yes or no, and only a gate with a person asks in words", at)
+	case given != len(texts):
+		c.faults.add("%s: question, yes and no are given together or not at all", at)
+	}
+	for i, key := range []string{"question", "yes", "no"} {
+		if texts[i] != "" && (strings.TrimSpace(texts[i]) == "" || severalLines(texts[i])) {
+			c.faults.add("%s: %s is not one line of text", at, key)
+		}
+		for _, hole := range holes.FindAllString(texts[i], -1) {
+			if !slices.Contains([]string{holeItem, holeTitle, holeFiles}, hole) {
+				c.faults.add("%s: %s holds %s, and only %s, %s and %s are filled in", at, key, hole, holeItem, holeTitle, holeFiles)
+			}
+		}
+	}
 }
 
 func (c *checker) principles(at string, names []string, reads bool) {

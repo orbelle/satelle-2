@@ -424,6 +424,10 @@ func TestAnActionOnTheScreenBeginsWithItsKindAndSaysWhenItIsOnlyForYou(t *testin
 		calls["sto_"+kind], calls["un_"+kind] = &marked, &open
 	}
 	calls["sto_allow"] = &engine.OpenCall{Call: engine.Call{Kind: "allow"}, For: engine.ForPerson, Mark: "the permission"}
+	asked := engine.OpenCall{Call: engine.Call{Kind: "decide", Title: "May it go? " + strings.Repeat("again ", 40), Gate: "must-hold"}, For: engine.ForPerson, First: true}
+	passed := asked
+	passed.Mark = "the verdict of gate must-hold"
+	calls["sto_gate"], calls["un_gate"] = &passed, &asked
 	for _, width := range []int{80, 200} {
 		s := trialLive()
 		s.live.Views[0].Entries = nil
@@ -433,8 +437,12 @@ func TestAnActionOnTheScreenBeginsWithItsKindAndSaysWhenItIsOnlyForYou(t *testin
 		}
 		rows := frame(s, noon, width, 24)
 		_, text := shownAt(t, s, width, 24)
+		if width == 200 && !strings.Contains(text, "decide, waits for the orchestrator: May it go?") {
+			t.Errorf("a question is not the line of its item:\n%s", text)
+		}
 		for id, want := range map[string]string{"sto_do ": "  do, " + magenta + "only you" + usual + ": S", "sto_decide ": "  decide, " + magenta + "only you" + usual + ": S", "sto_allow ": "  allow, " + magenta + "only you" + usual + ": S",
-			"un_do ": "  do, waits for the orchestrator: S", "un_decide ": "  decide, waits for the orchestrator: ", "sto_plain ": "  Say only you"} {
+			"un_do ": "  do, waits for the orchestrator: S", "un_decide ": "  decide, waits for the orchestrator: ", "sto_plain ": "  Say only you",
+			"sto_gate ": "  decide, " + magenta + "only you" + usual + ": M", "un_gate ": "  decide, waits for the orchestrator: "} {
 			i := slices.IndexFunc(unlinked(rows), func(row string) bool { return strings.Contains(row, id) })
 			marks := strings.Count(want, magenta)
 			if i < 0 || !strings.Contains(rows[i], want) || strings.Count(rows[i], magenta) != marks || strings.Count(rows[i], usual) != marks || !strings.HasSuffix(rows[i], "  5m") || cells(unlinked(rows)[i]) != width {

@@ -112,6 +112,22 @@ func TestAC1TheLookOfThePageCanBeApplied(t *testing.T) {
 	}
 }
 
+func TestTheQuestionOfThePageCanBeApplied(t *testing.T) {
+	t.Parallel()
+	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n### The question of a gate\n")
+	_, example, _ := strings.Cut(section, "```toml\n")
+	example, _, _ = strings.Cut(example, "```")
+	dir := t.TempDir()
+	const flow = "name = \"delivery\"\nstart = \"read\"\n[steps.read]\ngates = [\"must-hold\"]\npass = \"done\"\n[steps.done]\nend = true\n[workflows]\ndefault = \"delivery\"\n"
+	if err := os.WriteFile(filepath.Join(dir, "delivery.toml"), []byte(flow+example), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	set := loaded(t, dir)
+	if notes, err := Check(set); err != nil || len(notes) != 0 || set.Gates["must-hold"].Question == "" {
+		t.Fatalf("%v %v", notes, err)
+	}
+}
+
 func TestAC7TheExamplesOfTheBranchOfAStoryCanBeApplied(t *testing.T) {
 	t.Parallel()
 	_, section, _ := strings.Cut(testutil.SubstratePage(t), "\n### The branch of a story\n")

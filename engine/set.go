@@ -168,6 +168,9 @@ type Gate struct {
 	Review      string
 	Principles  []string `json:",omitempty"`
 	Person      string
+	Question    string `json:",omitempty"`
+	Yes         string `json:",omitempty"`
+	No          string `json:",omitempty"`
 	Ask         string
 	Answer      string
 	Secrets     []string `json:",omitempty"`

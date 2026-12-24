@@ -575,7 +575,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 }
 
 func titleOf(e engine.Entry) []cell {
-	title := cell{text: cmp.Or(e.Title, e.What)}
+	title := cell{text: e.Line()}
 	switch {
 	case e.Call == nil:
 		return []cell{title}
