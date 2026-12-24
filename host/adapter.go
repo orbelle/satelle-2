@@ -52,6 +52,7 @@ type session struct {
 	actions  bool
 	raises   *engine.Raises
 	proposes bool
+	criteria []string
 }
 
 type answer struct {
@@ -70,6 +71,7 @@ type answer struct {
 	action  json.RawMessage
 	stories json.RawMessage
 	joins   json.RawMessage
+	rulings json.RawMessage
 	did     string
 }
 
@@ -90,6 +92,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		Action  json.RawMessage
 		Stories json.RawMessage
 		Joins   json.RawMessage
+		Rulings json.RawMessage `json:"criteria"`
 	}
 	if json.Unmarshal(raw, &v) != nil {
 		return
@@ -101,7 +104,7 @@ func (a *answer) judged(raw json.RawMessage) {
 		a.verdict = v.Verdict
 		a.reason = v.Reason
 		a.word, a.because = v.Answer, v.Because
-		a.stories, a.joins = v.Stories, v.Joins
+		a.stories, a.joins, a.rulings = v.Stories, v.Joins, v.Rulings
 		a.branch = engine.Chosen{Name: strings.TrimSpace(v.Branch), Reason: strings.TrimSpace(v.Why)}
 	}
 }
@@ -144,7 +147,34 @@ func (s session) actionSchema() string {
 	return strings.Replace(actionSchema, `"steps":`, proposalSchema+`"steps":`, 1)
 }
 
+func (s session) criteriaSchema() string {
+	about := "the verdict on each criterion of the text"
+	if s.actions {
+		about += "; beside an action it does not count"
+	}
+	verdicts, _ := json.Marshal(engine.Rulings)
+	var each []string
+	for _, name := range s.criteria {
+		quoted, _ := json.Marshal(name)
+		each = append(each, string(quoted)+`:{"type":"object","properties":{"verdict":{"type":"string","enum":`+string(verdicts)+
+			`},"shown_by":{"type":"string","description":"what shows it: tests, a command with its output or a place in the product"}},"required":["verdict","shown_by"],"additionalProperties":false}`)
+	}
+	names, _ := json.Marshal(s.criteria)
+	return `{"type":"object","description":"` + about + `","properties":{` + strings.Join(each, ",") + `},"required":` + string(names) + `,"additionalProperties":false}`
+}
+
 func (s session) schema() string {
+	schema := s.answerSchema()
+	if len(s.criteria) == 0 {
+		return schema
+	}
+	const required = `"required":[`
+	at := strings.LastIndex(schema, required) + len(required)
+	schema = schema[:at] + `"criteria",` + schema[at:]
+	return strings.Replace(schema, `"properties":{`, `"properties":{"criteria":`+s.criteriaSchema()+`,`, 1)
+}
+
+func (s session) answerSchema() string {
 	schema := s.verdictSchema()
 	if s.raises != nil {
 		schema = strings.Replace(schema, `"reason":{"type":"string"}`, `"reason":{"type":"string"},"stories":`+storiesSchema+`,"joins":`+joinsSchema, 1)
@@ -175,6 +205,36 @@ func (s session) verdictSchema() string {
 }
 
 func (s session) inWords() string {
+	words := s.answerWords()
+	if len(s.criteria) == 0 {
+		return words
+	}
+	return strings.TrimSuffix(words, "\n") + `; the object also holds "criteria", which fits this JSON schema: ` + s.criteriaSchema() + "\n"
+}
+
+func (a *answer) criteria() (list []engine.Criterion, err error) {
+	if len(a.rulings) == 0 {
+		return nil, nil
+	}
+	read := json.NewDecoder(bytes.NewReader(a.rulings))
+	if t, err := read.Token(); err != nil || t != json.Delim('{') {
+		return nil, fmt.Errorf("criteria of the answer cannot be read: %s is no object", a.rulings)
+	}
+	for read.More() {
+		var said struct {
+			Verdict engine.Ruling
+			Shown   string `json:"shown_by"`
+		}
+		name, err := read.Token()
+		if err := errors.Join(err, read.Decode(&said)); err != nil {
+			return nil, fmt.Errorf("criteria of the answer cannot be read: %w", err)
+		}
+		list = append(list, engine.Criterion{Name: fmt.Sprint(name), Verdict: said.Verdict, Shown: said.Shown})
+	}
+	return list, nil
+}
+
+func (s session) answerWords() string {
 	words := s.verdictWords()
 	if s.raises != nil {
 		words = strings.TrimSuffix(words, "\n") + `; the object can also hold "stories", which fits this JSON schema: ` + storiesSchema + `, and "joins", which fits this one: ` + joinsSchema + "\n"

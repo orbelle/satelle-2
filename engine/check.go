@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"maps"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"time"
@@ -41,6 +42,7 @@ func Check(s *Set) (notes []string, err error) {
 	c.rules()
 	c.roles()
 	c.requests()
+	c.criteria()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}
@@ -126,6 +128,9 @@ func (c *checker) look(at, name string, w Workflow) {
 	}
 	if !ok || g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: gate is %q, which is neither a command nor a cold reader with one agent", at, l.Gate)
+	}
+	if g.Criteria {
+		c.faults.add("%s: gate %s has criteria, and a waiting story is not judged by them", at, l.Gate)
 	}
 	if slices.Contains(w.gates(), l.Gate) {
 		c.faults.add("%s: gate %s is also one of a step or a route, and the look needs one of its own", at, l.Gate)
@@ -216,6 +221,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	}
 	if s.Command == "" && len(s.Secrets) != 0 {
 		c.faults.add("%s: it lists secrets, and only a command gets them", at)
+	}
+	if s.Criteria && s.Agent == "" {
+		c.faults.add("%s: it has criteria, and only an agent judges them", at)
 	}
 	if s.Prime && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
@@ -407,6 +415,12 @@ func (c *checker) gate(name string, g Gate) {
 	if g.AgentWait != 0 && len(g.Agents) == 0 {
 		c.faults.add("%s: it has agent_wait, and it has no agents to wait for", at)
 	}
+	if g.Criteria && g.Review == "" {
+		c.faults.add("%s: it has criteria, and only a cold reader judges them", at)
+	}
+	if g.Criteria && g.Room != 0 {
+		c.faults.add("%s: it has criteria and room, and what judges the room does not judge the story", at)
+	}
 	if g.Room != 0 && g.Command == "" && (g.Review == "" || len(g.Agents) != 1) {
 		c.faults.add("%s: it has room, and is neither a command nor a cold reader with one agent", at)
 	}
@@ -596,6 +610,18 @@ func (c *checker) requests() {
 	}
 	if c.scheduled(r.Workflow) {
 		c.faults.add("requests: a schedule starts workflow %s, and a request is no task", r.Workflow)
+	}
+}
+
+func (c *checker) criteria() {
+	if c.set.Criteria == nil {
+		return
+	}
+	match := c.set.Criteria.Match
+	if of, err := regexp.Compile(match); err != nil {
+		c.faults.add("criteria: match is %q, which is not a regular expression: %v", match, err)
+	} else if of.NumSubexp() != 1 {
+		c.faults.add("criteria: match is %q, and it needs exactly one group, which is the name of a criterion", match)
 	}
 }
 

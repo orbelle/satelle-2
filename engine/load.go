@@ -37,6 +37,7 @@ type file struct {
 	Groups     []Group
 	Waiting    *Waiting
 	Requests   *Requests
+	Criteria   *Criteria
 	Inbox      *Inbox
 }
 
@@ -125,6 +126,10 @@ func (s *Set) add(name string) error {
 	if f.Requests != nil {
 		once("table requests")
 		s.Requests = f.Requests
+	}
+	if f.Criteria != nil {
+		once("table criteria")
+		s.Criteria = f.Criteria
 	}
 	if f.Inbox != nil {
 		once("table inbox")

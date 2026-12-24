@@ -81,6 +81,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		if r.Verdict, r.Reason, r.Call = "", a.reason, call; err != nil {
 			r.Verdict, r.Reason = engine.Failed, err.Error()
 		}
+		r.Asked = len(s.criteria) != 0
 	case a.verdict == "":
 		r.Reason = fmt.Sprintf("%s ended with no verdict that can be read", agent.Program)
 	default:
@@ -93,6 +94,11 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 		if s.raises != nil {
 			if r.Stories, err = f.answeredStories(a.stories, a.joins); err != nil && r.Verdict == engine.Passed {
 				r.Verdict, r.Reason = engine.Failed, err.Error()
+			}
+		}
+		if len(s.criteria) != 0 {
+			if r.Criteria, err = a.criteria(); err != nil {
+				r.Verdict, r.Reason = engine.Cannot, err.Error()
 			}
 		}
 	}

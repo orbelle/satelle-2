@@ -89,6 +89,8 @@ satelle start release
 
 - Read `story show` and `log` before you move a story that stopped: they hold what
   its gates said. `satelle log` without an ID is the ledger of the whole factory.
+- Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
+  verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
   `satelle log --json` and `satelle doctor --json`.
 - A story that was stopped goes on under the applied workflow. Use `--at` when that

@@ -693,12 +693,12 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 	const secret = "said-in-a-look-4711"
 	conceal(secret)
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`)}}
+	c := &child{session: newUUID(), agent: Agent{Program: "claude"}, exited: true, answer: answer{reason: secret, word: secret, because: []string{"sto_2", secret}, action: json.RawMessage(`{"title":"` + secret + `"}`), rulings: json.RawMessage(`{"AC1":{"shown_by":"` + secret + `"}}`)}}
 	p, err := c.recorded(w.Factory, &loans{})
 	must(t, err)
 	text, err := json.Marshal(p)
 	must(t, err)
-	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` {
+	if strings.Contains(string(text), secret) || !slices.Equal(p.Said.Because, []string{"sto_2", hidden}) || string(p.Said.Action) != `{"title":"`+hidden+`"}` || string(p.Said.Rulings) != `{"AC1":{"shown_by":"`+hidden+`"}}` {
 		t.Errorf("the record says %s", text)
 	}
 	if c.answer.because[1] != secret {
@@ -708,7 +708,7 @@ func TestASecretInAnAnswerIsHiddenWhenAnotherProgramTakesTheSessionOver(t *testi
 
 func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T) {
 	w := newTrial(t)
-	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`)},
+	c := &child{session: newUUID(), agent: Agent{Program: "agy"}, exited: true, answer: answer{refused: []string{"read_url example.com", "mcp x"}, word: "stale", because: []string{"sto_2"}, action: json.RawMessage(`{"title":"t"}`), rulings: json.RawMessage(`{"AC1":{}}`)},
 		doing: activity{Did: "reads a.go", At: time.Unix(1, 0).UTC(), Heard: time.Unix(2, 0).UTC()}}
 	must(t, os.MkdirAll(w.sessionDir(c.session), 0o755))
 	p, err := c.recorded(w.Factory, &loans{})
@@ -720,7 +720,7 @@ func TestWhatWasRefusedIsKeptWhenAnotherProgramTakesTheSessionOver(t *testing.T)
 	again, err := read.child(w.Factory)
 	must(t, err)
 	defer again.log.Close()
-	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || again.doing != c.doing {
+	if !slices.Equal(again.answer.refused, c.answer.refused) || again.answer.word != "stale" || !slices.Equal(again.answer.because, c.answer.because) || string(again.answer.action) != `{"title":"t"}` || string(again.answer.rulings) != `{"AC1":{}}` || again.doing != c.doing {
 		t.Errorf("%+v %+v", again.answer, again.doing)
 	}
 }

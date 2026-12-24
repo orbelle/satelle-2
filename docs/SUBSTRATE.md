@@ -400,7 +400,7 @@ bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 ## The workflow files
 
 A file with `name` describes one workflow. Gates, principles, queues, groups and schedules can be in any file;
-`workflows`, `depends`, `epics`, `waiting` and `inbox` are each written once.
+`workflows`, `depends`, `epics`, `waiting`, `inbox` and `criteria` are each written once.
 
 | Key | What it says |
 |---|---|
@@ -449,6 +449,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.raises.most` | The most stories that one item may have in all, raised and joined, at least 1. |
 | `steps.NAME.stories.done` | The step only waits, until every story of the item has ended. These are the ends of any workflow that count as done. When at least one story is at one of them, the item goes on by `pass`. Such a step has no work, no gates and no queue, and another step of its workflow has `raises`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.stories.cancelled` | The step to go to when none of them is done, or when the item has no stories. |
+| `steps.NAME.criteria` | With `true`, the agent of this step judges each criterion of the text. See "A verdict for each criterion". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.end` | An item that comes here has ended. |
 | `steps.NAME.park` | An item that comes here is set aside, until it is moved. `for` says who moves it. |
 | `steps.NAME.for` | For whom the items of a parked step wait: `person`, `orchestrator`, or `hold` when they are on hold and wait for nobody. `satelle status`, the web and the AI clients list them by it (on the web, on the screen and in `satelle status`, `hold` puts them in Waiting, and On hold has the paused ones), and only `person` is counted as needing a person. Without it they are listed under a person, and the task of a schedule under the orchestrator. |
@@ -480,6 +481,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.principles` | The principles that the reader is given, by name. See "Principles". Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.agents` | The agents that read. |
 | `gates.NAME.evidence` | The results that the reader is given, each as `steps.NAME` or `gates.NAME`. `steps.NAME` is the last result of the step's own work, without that of its gates. `gates.NAME` is the last result of that gate, at whichever step it ran, from each of its agents. The section Evidence of the prompt then holds these and no others, and with `[]` there is no such section. The reason of the last move is not told either. For the gate of a route, the reason given with the asked move still is. Without the key the reader is given the reason of the last move, and the last result of every step and gate. Every workflow that uses the gate must have the steps and gates named. Only for a gate with `review`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `gates.NAME.criteria` | With `true`, each reader judges each criterion of the text. See "A verdict for each criterion". Only for a gate with `review`, and not for one with `room` nor for the one that `look.gate` names. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.combine` | With more than one agent, how many must pass: `all`, `any` or `majority`. |
 | `gates.NAME.other_family` | The reader's model must be of another family than those that did the work. |
 | `gates.NAME.person` | The person or role that answers. |
@@ -497,6 +499,42 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.when.tag` | The same for a tag. |
 | `gates.NAME.when.repository` | The same for the repository of the item. |
 | `gates.NAME.when.paths` | The same for the changed files. |
+
+### A verdict for each criterion
+
+A reader, or the agent of a step, can judge each criterion of a story by itself, and the ledger keeps what it found:
+
+```toml
+[criteria]
+match = '(?m)^- (AC\d+):'
+
+[gates.code-review]
+criteria = true
+```
+
+| Key | What it says |
+|---|---|
+| `criteria.match` | How a criterion is recognised in the text of an item: a regular expression in the syntax of Go, with exactly one group, which is the name of the criterion. A name that is there twice is one criterion. |
+
+- The agent gives for each criterion `met`, `not met` or `cannot tell`, and what shows it: a test, a command with its
+  output or a place in the product.
+- An answer that leaves out a criterion, names one that the text does not have or does not say what shows it does not
+  count. `claude` and `agy` hand it back to the agent within the session. What still comes in that form, from any
+  program, is recorded as `cannot`, with the reason.
+- When one criterion is not met or cannot be told, the verdict is `failed`, whatever the agent says of the whole. The
+  reason begins with those criteria. With several readers this holds for each, and `combine` combines them as ever.
+- An agent that asks the operator for an action instead gives no verdict, and none on the criteria.
+- The event in the ledger has the verdicts in `Criteria`, and in `Worded` the number of the event that gave the item the
+  text they are for.
+- `satelle story show` and the page of the story list each criterion with its newest verdict. After the text was changed
+  they say which verdicts are for an earlier one.
+- Without the table, and for a text in which nothing matches, the agent is asked for one verdict on the whole, as
+  without the key.
+- The names are keys in the form of the answer that the agent's program is given. Let them be of letters, digits, `.`,
+  `-` and `_`.
+
+A program from before these keys cannot read a file that has them: set them only when every machine and the server run a
+release that knows them.
 
 ### Principles
 

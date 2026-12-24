@@ -676,7 +676,7 @@ func (s *session) count(ctx context.Context, a Action, report Report) error {
 		return ctx.Err()
 	}
 	if err != nil {
-		report.Verdict, report.Call = Cannot, nil
+		report.Verdict, report.Call, report.Criteria = Cannot, nil, nil
 		report.Reason = "the revision cannot be read: " + err.Error()
 	}
 	r := a.result(report)
