@@ -192,7 +192,6 @@ func (w *world) given() string { return w.read(".config/satelle/factories/list.j
 func readyToJoin(t *testing.T) (w *world, server string) {
 	t.Helper()
 	w, server = newWorld(t), newCloud(t).URL
-	w.env = append(w.env, "SHELL=/bin/sh")
 	w.ok("login", server)
 	return w, server
 }

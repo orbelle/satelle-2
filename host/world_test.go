@@ -56,18 +56,23 @@ func TestMain(m *testing.M) {
 	os.Setenv("GIT_CONFIG_NOSYSTEM", "1")
 	os.Setenv("STAGE", home)
 	os.Setenv("XDG_CONFIG_HOME", filepath.Join(home, "config"))
-	os.Setenv("PATH", bin+":"+os.Getenv("PATH"))
 	testutil.AtOnce(32)
 	stop := serveShelves()
-	code := testutil.Main(suite{m})
+	code := testutil.Main(testutil.Apart{M: suite{m, bin}})
 	stop()
 	os.RemoveAll(home)
 	os.Exit(code)
 }
 
-type suite struct{ m *testing.M }
+type suite struct {
+	m   *testing.M
+	bin string
+}
 
-func (s suite) Run() int { return pgtest.Main(s.m) }
+func (s suite) Run() int {
+	os.Setenv("PATH", s.bin+":"+os.Getenv("PATH"))
+	return pgtest.Main(s.m)
+}
 
 type trial struct {
 	*Factory

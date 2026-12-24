@@ -157,7 +157,6 @@ func TestOfTwoCheckoutsThatBecomeOneFactoryOnlyTheFirstIsWorkedFor(t *testing.T)
 
 func TestWhileTheProgramChangesNoFactoryIsStarted(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("SHELL", "/bin/sh")
 	a, b := newSmall(t), newSmall(t)
 	for _, w := range []*trial{a, b} {
 		w.apply()
@@ -260,7 +259,6 @@ func TestAChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
 
 func TestWhatAFactoryOfTheServiceHandedOverIsNeverLeftAlone(t *testing.T) {
 	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
-	t.Setenv("SHELL", "/bin/sh")
 	for name, c := range map[string]struct {
 		then   func(s *service, program string)
 		lapsed int

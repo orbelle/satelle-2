@@ -14,6 +14,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/release"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
@@ -168,7 +169,7 @@ func TestDoctorNamesABrokenRepositoryBranchAndAgent(t *testing.T) {
 		w.must(err)
 		w.must(os.Symlink(real, filepath.Join(w.stage, "bin", name)))
 	}
-	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin")+":/usr/bin:/bin", "GIT_CONFIG_GLOBAL=/dev/null")
+	w.env = append(w.env, "PATH="+filepath.Join(w.stage, "bin")+":"+testutil.SystemPath(), "GIT_CONFIG_GLOBAL=/dev/null")
 	w.git(w.child, "branch", "other")
 	out, _ = w.run("doctor")
 	for _, text := range []string{"fault  repository child: ", "fix: git clone URL ", "fault  repository factory: it has no branch trunk", " branch trunk",

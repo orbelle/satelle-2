@@ -115,7 +115,7 @@ func (w *world) boot() *booted {
 	unit, err := os.ReadFile(w.unit())
 	w.must(err)
 	plain := strings.NewReplacer(`%%`, `%`)
-	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=/usr/bin:/bin", testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
+	env := []string{"HOME=" + w.stage, "STAGE=" + w.stage, "PATH=" + testutil.SystemPath(), testutil.ReapEnv + "=" + os.Getenv(testutil.ReapEnv), testutil.CoverEnv + "=" + os.Getenv(testutil.CoverEnv)}
 	for _, e := range regexp.MustCompile(`(?m)^Environment="(.*)"$`).FindAllStringSubmatch(string(unit), -1) {
 		env = append(env, plain.Replace(e[1]))
 	}
@@ -326,10 +326,10 @@ func TestProgramsAreFoundAsInALoginShellAndAfterAnUpdate(t *testing.T) {
 	f.install()
 	old, updated := filepath.Join(w.stage, "agents-1"), filepath.Join(w.stage, "agents-2")
 	f.script(filepath.Join(old, "claude"), works+"echo \"$0\" >> \"$STAGE/agents\"\n"+passes)
-	w.write(filepath.Join(w.stage, "path"), old+":/usr/bin:/bin")
+	w.write(filepath.Join(w.stage, "path"), old+":"+testutil.SystemPath())
 	f.boot()
 	f.end(f.story("One", "a text", ""))
-	w.write(filepath.Join(w.stage, "path"), updated+":/usr/bin:/bin")
+	w.write(filepath.Join(w.stage, "path"), updated+":"+testutil.SystemPath())
 	asked := w.read("shells")
 	w.must(os.Rename(old, updated))
 	w.until("the login shell is asked again", func() bool { return w.read("shells") != asked })
@@ -366,7 +366,7 @@ func TestTheServiceWaitsForAServeByHandAndSaysSo(t *testing.T) {
 	if out := f.install(); !strings.Contains(out, f.factory+": "+waits) {
 		t.Errorf("install says:\n%s", out)
 	}
-	w.write(filepath.Join(w.stage, "path"), bin+":/usr/bin:/bin")
+	w.write(filepath.Join(w.stage, "path"), bin+":"+testutil.SystemPath())
 	f.boot()
 	f.logged(f.factory + ": " + waits)
 	if out := f.ok("status"); !strings.Contains(out, waits) || f.status().Service.Serves != "hand" {
@@ -397,7 +397,7 @@ func TestAReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *tes
 	hasty.commit(hasty.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
 	f.script(filepath.Join(bin, "claude"), works+"echo begin >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"+passes)
-	f.shell(bin + ":/usr/bin:/bin")
+	f.shell(bin + ":" + testutil.SystemPath())
 	f.ok("apply")
 	f.ok("service", "install")
 	hasty.ok("apply")
@@ -452,7 +452,7 @@ func TestWhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T
 	other.commit(other.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
 	f.script(filepath.Join(bin, "claude"), works+"echo \"agent $SATELLE_ITEM\" >> \"$STAGE/order\"\ntest -e \"$STAGE/first\" || { touch \"$STAGE/first\"; "+strings.TrimSpace(waits)+"; }\n"+passes)
-	f.shell(bin + ":/usr/bin:/bin")
+	f.shell(bin + ":" + testutil.SystemPath())
 	f.ok("apply")
 	f.ok("service", "install")
 	other.ok("apply")

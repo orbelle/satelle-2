@@ -34,7 +34,7 @@ func TestMain(m *testing.M) {
 		fmt.Fprintf(os.Stderr, "%s", out)
 		os.Exit(1)
 	}
-	code := testutil.Main(m)
+	code := testutil.Main(testutil.Apart{M: m})
 	os.RemoveAll(dir)
 	os.Exit(code)
 }
