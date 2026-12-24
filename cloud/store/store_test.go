@@ -101,7 +101,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 	account, _ := s.ann(t)
 	token := s.token(t, account, "")
 	events := cloudtest.Ledger(2, "{}")
-	_, err := s.hub.Join(t.Context(), s.host(t, account), "trial", events[0])
+	_, err := s.hub.Join(t.Context(), s.host(t, account), "trial", events[0], "")
 	must(t, err)
 	hub := connect(t, s.Hub)
 	for _, statement := range []string{
@@ -111,6 +111,7 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"UPDATE cloud.factories SET name = 'x'",
 		"DELETE FROM cloud.factories",
 		"SELECT * FROM cloud.accounts",
+		"SELECT email FROM cloud.accounts",
 		"SELECT * FROM cloud.sessions",
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
@@ -171,7 +172,7 @@ func TestAC2NothingOutsideTheSchemaCloudIsReadOrChanged(t *testing.T) {
 	account, _ := s.ann(t)
 	who := s.host(t, account)
 	events := cloudtest.Ledger(3, "{}")
-	_, err = hub.Join(t.Context(), who, "trial", events[0])
+	_, err = hub.Join(t.Context(), who, "trial", events[0], "")
 	must(t, err)
 	_, err = hub.Add(t.Context(), who, "trial", 0, events)
 	must(t, err)
@@ -284,7 +285,7 @@ func TestAC5TheHubTakesOnlyWhatContinuesTheLedgerItHolds(t *testing.T) {
 	other := cloudtest.Ledger(6, "another")
 	who := s.host(t, account)
 	join := func(e ledger.Event) error {
-		_, err := s.hub.Join(t.Context(), who, "trial", e)
+		_, err := s.hub.Join(t.Context(), who, "trial", e, "")
 		return err
 	}
 	add := func(events ...ledger.Event) (uint64, error) {
@@ -349,13 +350,13 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	events := cloudtest.Ledger(4, "{}")
 	anns, bobs := s.host(t, ann), s.host(t, bob)
 	for _, name := range []string{"trial", "a second"} {
-		_, err := s.hub.Join(t.Context(), anns, name, events[0])
+		_, err := s.hub.Join(t.Context(), anns, name, events[0], "")
 		must(t, err)
 	}
 	_, err := s.hub.Add(t.Context(), anns, "trial", 0, events)
 	must(t, err)
 	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts WHERE principal = 'bob'")
-	_, err = s.hub.Join(t.Context(), bobs, "trial", cloudtest.Ledger(1, "of bob")[0])
+	_, err = s.hub.Join(t.Context(), bobs, "trial", cloudtest.Ledger(1, "of bob")[0], "")
 	must(t, err)
 	got, err := reader.Factories(t.Context(), ann)
 	if err != nil || len(got) != 2 || got[0].Name != "a second" || got[1].Name != "trial" || got[1].Events != 4 || got[1].Last.Format("15:04:05.0") != "01:02:03.5" {

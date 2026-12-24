@@ -51,7 +51,7 @@ func (s *site) lone(files map[string]string, b begun) *member {
 	w := newSmall(s.t)
 	w.put(files)
 	m := s.member(w, false)
-	_, err := m.Join(s.t.Context(), m.server)
+	_, err := m.Join(s.t.Context(), m.server, "")
 	must(s.t, err)
 	w.starts(b)
 	return m
@@ -85,7 +85,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	w.remote("")
 	w.apply()
 	a, b := s.member(w, false), s.member(w.clone(), false)
-	_, err := a.Join(t.Context(), a.server)
+	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
 	start := Start{Server: b.server, Root: b.Root}
 	must(t, start.join(t.Context()))

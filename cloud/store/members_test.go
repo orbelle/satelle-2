@@ -223,7 +223,7 @@ func TestANameOfAFactoryStaysWithOnePerson(t *testing.T) {
 func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	t.Parallel()
 	d := manned(t)
-	d.describes(table{"admin": staff.Rights(), "developer": roles["developer"], "earlier": {"ask", "follow", "see", "change", "answer", "manage"}}, table{"ann": {"admin"}})
+	d.describes(table{"admin": staff.Rights(), "developer": roles["developer"], "user": roles["user"], "earlier": {"ask", "follow", "see", "change", "answer", "manage"}}, table{"ann": {"admin"}})
 	bo, _ := d.joins("bo", "earlier")
 	reads := func(token string) bool {
 		t.Helper()
@@ -245,9 +245,9 @@ func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	machine, keyed := d.token(t, bo.ID, ""), d.withKey(t, d.key(t, bo.ID, "first", ""), "")
 	who, err := d.hub.Who(t.Context(), machine)
 	must(t, err)
-	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0])
+	_, err = d.hub.Join(t.Context(), who, "trial", d.events[0], "")
 	must(t, err)
-	if _, err := d.hub.Join(t.Context(), who, "made by bo", cloudtest.Ledger(1, "{}")[0]); !errors.Is(err, cloud.ErrNotFound) {
+	if _, err := d.hub.Join(t.Context(), who, "made by bo", cloudtest.Ledger(1, "{}")[0], ""); !errors.Is(err, cloud.ErrNotFound) {
 		t.Errorf("a machine of a member makes a factory: %v", err)
 	}
 	d.beat(t, d.prime, true)
@@ -265,8 +265,20 @@ func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 	if !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == who.Host && h.Principal == "bo" }) {
 		t.Errorf("the machine of bo is not named as theirs: %+v", hosts)
 	}
+	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "developer"))
+	for name, token := range map[string]string{"a machine": machine, "a key": keyed} {
+		if !reads(token) {
+			t.Errorf("%s of a person with change does not reach the factory", name)
+		}
+	}
+	if n := d.beat(t, who, false); n.Prime || n.Hosts[slices.IndexFunc(n.Hosts, func(h cloud.Host) bool { return h.This })].Does != staff.Work {
+		t.Errorf("without manage the machine is prime, or does not work: %+v", n)
+	}
+	if _, err := d.server.GivePass(t.Context(), machine, "trial", "rem_2", store.PassLife); !errors.Is(err, store.ErrNotPrime) {
+		t.Errorf("a machine without manage is given a pass: %v", err)
+	}
 	for _, change := range []func() error{
-		func() error { return d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "developer") },
+		func() error { return d.server.SetRole(t.Context(), d.ann.ID, "trial", "bo", "user") },
 		func() error { return d.server.TakeOut(t.Context(), d.ann.ID, "trial", "bo") },
 	} {
 		must(t, change())
@@ -284,7 +296,7 @@ func TestAMachineLeavesWithTheRightsOfItsPerson(t *testing.T) {
 		t.Error("a machine of the maker does not reach the factory")
 	}
 	d.joins("cy", "admin")
-	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "ann", "developer"))
+	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "ann", "user"))
 	if reads(anns) {
 		t.Error("a machine of the maker keeps the rights that the maker lost")
 	}

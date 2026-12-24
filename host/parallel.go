@@ -156,6 +156,9 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 	var whys []string
 	hosts := f.role.known()
 	for _, h := range hosts {
+		if h.TakesNone() {
+			continue
+		}
 		takes, most, l := f.number(c), c.Machine.Items, f.loaded()
 		if !h.This {
 			o, ok := offered(h)

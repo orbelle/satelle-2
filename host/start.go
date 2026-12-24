@@ -177,7 +177,7 @@ func (s Start) join(ctx context.Context) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := f.Join(ctx, s.Server); err != nil {
+	if _, err := f.Join(ctx, s.Server, ""); err != nil {
 		return err
 	}
 	if err := f.HandBack(ctx); err != nil {

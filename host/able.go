@@ -278,8 +278,11 @@ func (f *Factory) learn(ctx context.Context) error {
 	}
 	f.able.under(c.Machine.Pressure)
 	look, known := f.looks(ctx)
+	self := f.self()
 	f.able.mu.Lock()
-	f.able.items = c.Machine.Items
+	if f.able.items = c.Machine.Items; self.TakesNone() {
+		f.able.items = 0
+	}
 	f.able.mu.Unlock()
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
@@ -309,7 +312,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
-		if c.onlyRemotes(name) {
+		if c.onlyRemotes(name) || !self.TakesAny() {
 			continue
 		}
 		look(secretOf(name), secretGood, secretBad, func() error {
@@ -319,6 +322,9 @@ func (f *Factory) learn(ctx context.Context) error {
 			return err
 		})
 	}
+	if self.TakesNone() {
+		agents = nil
+	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		look(agentOf(name), agentGood, agentBad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
@@ -326,7 +332,9 @@ func (f *Factory) learn(ctx context.Context) error {
 			return f.answers(ctx, name, agents[name], c)
 		})
 	}
-	f.learnTrials(ctx, c, agents, look)
+	if !self.TakesNone() {
+		f.learnTrials(ctx, c, agents, look)
+	}
 	f.able.keepOnly(known)
 	f.able.mu.Lock()
 	f.able.whole = f.able.whole || ctx.Err() == nil

@@ -232,7 +232,7 @@ func (s stage) load(t *testing.T, pause time.Duration, signIns bool) (stop func(
 	who := s.host(t, account)
 	token := s.token(t, account, "")
 	events := cloudtest.Ledger(3000, "{}")
-	_, err := s.hub.Join(t.Context(), who, "trial", events[0])
+	_, err := s.hub.Join(t.Context(), who, "trial", events[0], "")
 	must(t, err)
 	work := map[string]func(int) error{
 		"Hosts":  func(int) error { _, err := s.server.Hosts(t.Context(), account, "trial"); return err },

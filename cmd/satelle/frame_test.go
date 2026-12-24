@@ -52,7 +52,7 @@ func running(n int) (all []engine.Entry) {
 func trialLive() seen {
 	return seen{program: "satelle 2.9.2", live: host.Live{Name: "trial", Page: address, Server: "https://satelle.example", Serving: true, Serves: "satelle 2.9.2",
 		Process:  host.Process{Commit: commit, Date: time.Date(2026, 12, 22, 2, 59, 7, 0, time.Local), Link: source},
-		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12}, {Machine: "nuc", Items: 1, Places: 3}},
+		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nuc", Items: 1, Places: 3, Of: "bo", Does: "own"}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
 				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Asks: "owner", Since: before(35 * time.Minute)},
@@ -579,7 +579,7 @@ func TestAScreenThatCannotReadTheFactorySaysWhy(t *testing.T) {
 	t.Parallel()
 	s := trialLive()
 	s.err = errors.New("broken")
-	if rows, text := shownAt(t, s, 80, 24); rows[0] != "trial  serves  2.9.2      home 2/12  nuc 1/3" || rows[1] != "broken" || strings.Trim(text, "\n") != rows[0]+"\nbroken" {
+	if rows, text := shownAt(t, s, 80, 24); rows[0] != "trial  serves  2.9.2      home of ann, lead 2/12  nuc of bo, own 1/3" || rows[1] != "broken" || strings.Trim(text, "\n") != rows[0]+"\nbroken" {
 		t.Errorf("a fault is shown as\n%s", text)
 	}
 }

@@ -234,7 +234,7 @@ func TestAC4AKeyOfAFactoryReachesNothingElse(t *testing.T) {
 	s := cloudtest.New(t)
 	m := newMaker(t, s)
 	events := cloudtest.Ledger(2, "{}")
-	if _, err := m.at.Join(t.Context(), "other", events[0]); err != nil {
+	if _, err := m.at.Join(t.Context(), "other", events[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	only, made := m.key("one", "trial")
@@ -243,14 +243,14 @@ func TestAC4AKeyOfAFactoryReachesNothingElse(t *testing.T) {
 		t.Errorf("AC4: the key is for %q", made.Factory)
 	}
 	at := m.signIn(only)
-	if _, err := at.Join(t.Context(), "trial", events[0]); err != nil {
+	if _, err := at.Join(t.Context(), "trial", events[0], ""); err != nil {
 		t.Errorf("AC4: the key does not reach its factory: %v", err)
 	}
 	if head, err := at.Send(t.Context(), "trial", 0, events[1:]); err != nil || head.Sequence != 2 {
 		t.Errorf("AC4: %+v %v", head, err)
 	}
 	for _, name := range []string{"other", "nothing", ""} {
-		_, join := at.Join(t.Context(), name+"x", events[0])
+		_, join := at.Join(t.Context(), name+"x", events[0], "")
 		_, read := at.Head(t.Context(), name)
 		_, write := at.Send(t.Context(), name, 0, events[1:])
 		_, take := at.Events(t.Context(), name, 0)
@@ -421,16 +421,16 @@ func TestAC2AKeyForWorkIsADeviceAndReachesNothingElse(t *testing.T) {
 	s := cloudtest.New(t)
 	m := newMaker(t, s)
 	events := cloudtest.Ledger(2, "{}")
-	if _, err := m.at.Join(t.Context(), "other", events[0]); err != nil {
+	if _, err := m.at.Join(t.Context(), "other", events[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	m.works = true
 	key, _ := m.key("remotes", "trial")
 	at := m.signIn(key)
-	if _, err := at.Join(t.Context(), "trial", events[0]); client.Status(err) != http.StatusNotFound {
+	if _, err := at.Join(t.Context(), "trial", events[0], ""); client.Status(err) != http.StatusNotFound {
 		t.Errorf("AC2: a machine for work registers a factory: %v", err)
 	}
-	if _, err := m.at.Join(t.Context(), "trial", events[0]); err != nil {
+	if _, err := m.at.Join(t.Context(), "trial", events[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	m.onlyWorks(s, at, events)
@@ -439,7 +439,7 @@ func TestAC2AKeyForWorkIsADeviceAndReachesNothingElse(t *testing.T) {
 func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.Event) {
 	t := m.t
 	t.Helper()
-	_, join := at.Join(t.Context(), "trial", events[0])
+	_, join := at.Join(t.Context(), "trial", events[0], "")
 	_, head := at.Head(t.Context(), "trial")
 	_, read := at.Events(t.Context(), "trial", 0)
 	n, beat := at.Beat(t.Context(), "trial", cloud.Beat{})
@@ -453,7 +453,7 @@ func (m maker) onlyWorks(s *cloudtest.Stage, at client.SignIn, events []ledger.E
 		t.Errorf("AC2: it cannot leave: %v", err)
 	}
 	for _, name := range []string{"other", "nothing", ""} {
-		_, join := at.Join(t.Context(), name+"x", events[0])
+		_, join := at.Join(t.Context(), name+"x", events[0], "")
 		_, head := at.Head(t.Context(), name)
 		_, write := at.Send(t.Context(), name, 0, events[1:])
 		_, read := at.Events(t.Context(), name, 0)

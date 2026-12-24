@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func ago(d time.Duration) *time.Time {
@@ -26,7 +27,7 @@ func ago(d time.Duration) *time.Time {
 func busy() host.Status {
 	return host.Status{Name: "trial", Version: version(), Applied: "0123456789abcdef", Newer: "fedcba9876543210", Serving: true, Items: 4,
 		Joined: &host.Joined{Server: "https://satelle.example", Name: "trial", Page: "https://satelle.example/f/trial/", SignedIn: "ann",
-			Hosts: []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}}}}
+			Hosts: []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true, Principal: "ann", Does: staff.Lead, Manages: true}}}}
 }
 
 func printed(s host.Status) string {
@@ -41,9 +42,9 @@ func TestStatusNamesTheServerTheRoleAndThePage(t *testing.T) {
 		change func(*host.Status)
 		want   []string
 	}{
-		"prime":       {func(*host.Status) {}, []string{"joined to https://satelle.example as trial: signed in as ann, 0 events", "this machine: prime", "page https://satelle.example/f/trial/", "a newer commit fedcba987654 waits"}},
-		"stands by":   {func(s *host.Status) { s.Joined.Hosts[0].Prime = false }, []string{"this machine: stands by"}},
-		"handed back": {func(s *host.Status) { s.Joined.Hosts[0].HandedBack = true }, []string{"this machine: prime, handed the role back"}},
+		"prime":       {func(*host.Status) {}, []string{"joined to https://satelle.example as trial: signed in as ann, 0 events", "this machine: prime, of ann, does lead", "page https://satelle.example/f/trial/", "a newer commit fedcba987654 waits"}},
+		"stands by":   {func(s *host.Status) { s.Joined.Hosts[0].Prime = false }, []string{"this machine: stands by, of ann, does lead"}},
+		"handed back": {func(s *host.Status) { s.Joined.Hosts[0].HandedBack = true }, []string{"this machine: prime, handed the role back, of ann, does lead"}},
 		"not signed in": {func(s *host.Status) {
 			s.Joined.SignedIn, s.Joined.Fault, s.Joined.Hosts = "", "run satelle login", nil
 		}, []string{"as trial: run satelle login", "this machine: its role is not known yet"}},
@@ -131,13 +132,14 @@ func TestStatusNamesWhatAMachineLacksAndWhy(t *testing.T) {
 func TestStatusSaysWhichHostDoesWhat(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac"}, cloud.Host{ID: 3, Machine: "pi"})
+	s.Joined.Hosts = append(s.Joined.Hosts, cloud.Host{ID: 2, Machine: "mac", Principal: "bo", Does: staff.Own, Chose: staff.Work}, cloud.Host{ID: 3, Machine: "pi", Principal: "cy", Does: staff.Watch})
 	s.Runs = []host.Line{
 		{Item: "sto_a", Step: "validate", What: "gate tests", Since: ago(time.Minute), Host: "nuc (host 1)", Gate: "tests", Who: "tests@nuc"},
 		{Item: "sto_a", Step: "validate", What: "gate review", Since: ago(time.Minute), Host: "mac (host 2)", Gate: "review", Who: "reviewer@mac"},
 	}
 	said := printed(s)
-	for _, want := range []string{`\nmachines\n +nuc +prime .*does sto_a validate +this machine`, `mac .*does sto_a validate`, `pi .*does nothing now`} {
+	for _, want := range []string{`\nmachines\n +nuc +prime +of ann, does lead .*does sto_a validate +this machine`,
+		`mac .*of bo, does own \(work was chosen, and bo has no right change\) .*does sto_a validate`, `pi .*of cy, does watch .*does nothing now`} {
 		if !regexp.MustCompile(want).MatchString(said) {
 			t.Errorf("status does not say %q:\n%s", want, said)
 		}

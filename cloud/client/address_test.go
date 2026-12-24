@@ -48,7 +48,7 @@ func newMoving(t *testing.T) (*moving, client.SignIn) {
 	if err != nil || s.Hub != m.hub.URL {
 		t.Fatalf("the sign-in names %q: %v", s.Hub, err)
 	}
-	if _, err := s.Join(t.Context(), "trial", cloudtest.Ledger(1, "{}")[0]); err != nil {
+	if _, err := s.Join(t.Context(), "trial", cloudtest.Ledger(1, "{}")[0], ""); err != nil {
 		t.Fatal(err)
 	}
 	return m, s

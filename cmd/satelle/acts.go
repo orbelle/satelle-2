@@ -791,30 +791,6 @@ func (c call) update(here string) error {
 	return host.Update(c.ctx, Version, c.say)
 }
 
-func (c call) join(f *host.Factory) error {
-	if _, err := c.who(f, "join"); err != nil {
-		return err
-	}
-	args := slices.DeleteFunc(slices.Clone(c.args), func(a string) bool { return a == "--no-service" })
-	if len(args) > 1 {
-		return errUsage
-	}
-	j, err := f.Join(c.ctx, strings.Join(args, ""))
-	if err != nil {
-		return err
-	}
-	c.say("joined to %s as %s: serve sends %d events, and each new one", j.Server, j.Name, j.Unsent)
-	if len(j.Hosts) > 1 {
-		c.say("the factory has %d machines: the prime hands the work out, and serve does some of it on each", len(j.Hosts))
-	}
-	if len(args) != len(c.args) {
-		c.say("no service was set up: satelle service install, run in this factory, does it later")
-		return nil
-	}
-	c.joinService(f.Root)
-	return nil
-}
-
 func (c call) joinService(root string) {
 	did, err := host.Install(c.ctx, false, "")
 	for _, what := range did {

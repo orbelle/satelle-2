@@ -24,7 +24,7 @@ type timed struct {
 func (k *kept) schedules() []engine.Scheduled {
 	var there []string
 	for _, h := range k.hosts {
-		if !h.Gone {
+		if !h.Gone && h.TakesAny() {
 			there = append(there, h.Worker())
 		}
 	}

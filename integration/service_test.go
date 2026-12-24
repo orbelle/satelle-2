@@ -25,7 +25,7 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 	var factories []string
 	for _, name := range []string{"trial", "second"} {
 		m.makeFactory(name, nil)
-		if out := m.ok("join"); !strings.Contains(out, m.factory+" is given to the service") {
+		if out := m.ok("join", "--as", "lead"); !strings.Contains(out, m.factory+" is given to the service") {
 			t.Errorf("join says\n%s", out)
 		}
 		factories = append(factories, m.factory)
@@ -44,7 +44,7 @@ func TestTheServiceWorksForTheFactoriesOfAMachine(t *testing.T) {
 	other := w.machine("two", w.older)
 	other.clones("trial")
 	other.login("--device")
-	other.ok("join", "--no-service")
+	other.ok("join", "--as", "lead", "--no-service")
 	other.serve()
 	w.await("the other machine names the version of this one", func() bool {
 		for _, h := range other.status().Joined.Hosts {

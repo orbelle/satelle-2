@@ -65,11 +65,15 @@ type reach struct {
 }
 
 func reaching(account, maker string) string {
-	return `(SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
-		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service) ORDER BY m.joined, m.name)
-			FROM cloud.members m WHERE m.factory = f.id)) ORDER BY f.account <> ` + account + `, f.id), '[]')
+	return `(SELECT coalesce(json_agg(` + reachOf(maker) + ` ORDER BY f.account <> ` + account + `, f.id), '[]')
 		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
 		WHERE f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
+}
+
+func reachOf(maker string) string {
+	return `json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
+		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service) ORDER BY m.joined, m.name)
+			FROM cloud.members m WHERE m.factory = f.id))`
 }
 
 func (r reach) access(account int64) (a Access, ok bool) {
@@ -123,15 +127,19 @@ func accessTo(ctx context.Context, q querier, account int64, factory, maker stri
 	return found[i], nil
 }
 
-func machineIn(ctx context.Context, q querier, account int64, factory string) (int64, error) {
+func machineIn(ctx context.Context, q querier, account int64, factory string) (Access, error) {
 	a, err := accessTo(ctx, q, account, factory, untoldMaker)
-	if err != nil {
-		return 0, err
+	if a.makes && a.Maker == account {
+		a.Rights = staff.Rights()
 	}
-	if a.makes && a.Maker == account || len(a.Rights) == len(staff.Rights()) {
-		return a.id, nil
+	if err == nil && len(a.duties()) == 0 {
+		err = cloud.ErrNotFound
 	}
-	return 0, cloud.ErrNotFound
+	return a, err
+}
+
+func (a Access) duties() []string {
+	return slices.DeleteFunc(staff.Duties(), func(duty string) bool { return !a.May(staff.Needs(duty)) })
 }
 
 func (s *Server) access(ctx context.Context, q querier, account int64, factory string) (Access, error) {

@@ -10,7 +10,9 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func TestEveryFormOfASecretIsHidden(t *testing.T) {
@@ -356,6 +358,30 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 			if got := strings.Contains(env, name+"=a-value\n"); got != want {
 				t.Errorf("AC5: started %v, the agent has %s: %v", started, name, got)
 			}
+		}
+	}
+}
+
+func TestAMachineThatOnlyOwnsOrWatchesReadsNoSecret(t *testing.T) {
+	t.Parallel()
+	for does, want := range map[string]engine.Verdict{"": engine.Passed, staff.Lead: engine.Passed, staff.Work: engine.Passed, staff.Own: engine.Cannot, staff.Watch: engine.Cannot, staff.Nothing: engine.Cannot} {
+		w := newTrial(t)
+		at := t.TempDir()
+		w.edit("scripts/vet", "set -eu", "touch '"+at+"/ran'\nexit 0")
+		w.vault("touch '" + at + "/read'\necho a-value")
+		w.apply()
+		w.story("sto_1", "child")
+		w.role.know([]cloud.Host{{ID: 1, This: true, Principal: "ann", Does: does}})
+		source, err := w.source()
+		must(t, err)
+		a := engine.Action{Item: "sto_1", Command: "vet", Secrets: []string{"BUILDER"}, Source: source}
+		r := w.runner(w.command).Run(t.Context(), a)
+		may := want == engine.Passed
+		if r.Verdict != want || !may && !strings.Contains(r.Reason, "secret BUILDER is not read here: this machine does "+does) || exists(filepath.Join(at, "read")) != may || exists(filepath.Join(at, "ran")) != may {
+			t.Errorf("on a machine that does %q: %+v", does, r)
+		}
+		if a.Secrets = nil; w.runner(w.command).Run(t.Context(), a).Verdict != engine.Passed {
+			t.Errorf("a command without a secret does not run on a machine that does %q", does)
 		}
 	}
 }

@@ -5,12 +5,15 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type Mismatch string
@@ -33,7 +36,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes FROM cloud.credentials c, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes, a.id, a.principal, h.does FROM cloud.credentials c, cloud.accounts a, cloud.hosts h, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -52,7 +55,10 @@ func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
 	return m, missing(err)
 }
 
-func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.Event) (head cloud.Head, err error) {
+func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.Event, does string) (head cloud.Head, err error) {
+	if does != "" && staff.Needs(does) == "" {
+		return head, cloud.Refuse(http.StatusBadRequest, "a machine does %s, and not %q", strings.Join(staff.Duties(), ", "), does)
+	}
 	if first.Sequence != 1 {
 		return head, Mismatch("a factory joins with the first event of its ledger")
 	}
@@ -67,12 +73,15 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 		if err != nil {
 			return err
 		}
+		if may := staff.Fits(does, f.in.Rights); does != "" && may != does {
+			return cloud.Refuse(http.StatusForbidden, "%s needs the right %s, which %s has not got in this factory. This machine may do %s", does, staff.Needs(does), f.in.Name, strings.Join(f.in.duties(), ", "))
+		}
 		fresh, err := f.fresh(ctx, []ledger.Event{first})
 		if err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves) VALUES ($1, $2, $3, $3)
-			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false`, f.id, who.Host, f.now); err != nil {
+		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
+			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
 		if len(fresh) != 0 {
@@ -98,19 +107,19 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 }
 
 func (h *Hub) Head(ctx context.Context, who Machine, name string) (cloud.Head, error) {
-	id, err := machineIn(ctx, h.pool, who.Account, name)
+	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return cloud.Head{}, err
 	}
-	return headOf(ctx, h.pool, id)
+	return headOf(ctx, h.pool, in.id)
 }
 
 func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64) ([]ledger.Event, error) {
-	id, err := machineIn(ctx, h.pool, who.Account, name)
+	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return nil, err
 	}
-	return events(ctx, h.pool, id, after)
+	return events(ctx, h.pool, in.id, after)
 }
 
 func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
@@ -118,6 +127,9 @@ func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, ev
 		f, err := held(ctx, tx, who, name)
 		if err != nil {
 			return err
+		}
+		if !f.in.May(staff.Needs(staff.Lead)) {
+			return ErrNotPrime
 		}
 		if term == 0 {
 			n, err := f.beat(ctx, cloud.Beat{})

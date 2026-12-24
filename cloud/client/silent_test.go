@@ -130,7 +130,7 @@ func TestARequestIsAnsweredAfterItsConnectionWentSilent(t *testing.T) {
 		name string
 		send func(context.Context) error
 	}{
-		{"Join", func(ctx context.Context) error { _, err := s.Join(ctx, "one", ledger.Event{}); return err }},
+		{"Join", func(ctx context.Context) error { _, err := s.Join(ctx, "one", ledger.Event{}, ""); return err }},
 		{"Head", func(ctx context.Context) error { _, err := s.Head(ctx, "one"); return err }},
 		{"Send", func(ctx context.Context) error { _, err := s.Send(ctx, "one", 1, nil); return err }},
 		{"Events", func(ctx context.Context) error { _, err := s.Events(ctx, "one", 0); return err }},

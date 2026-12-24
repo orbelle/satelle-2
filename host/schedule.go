@@ -22,6 +22,9 @@ func (f *Factory) scheduling() func() (serving, kept []string, known bool) {
 		}
 		hosts, now, grace := f.role.known(), f.role.heard(), f.workGrace()
 		for _, h := range hosts {
+			if !h.TakesAny() {
+				continue
+			}
 			if h.This || h.Serves {
 				serving, served[h.ID] = append(serving, h.Worker()), now
 			} else if served[h.ID].IsZero() {
@@ -73,7 +76,7 @@ func (f *Factory) fleet(j *Joined) (there, gone []string) {
 	for _, h := range j.Hosts {
 		if h.Gone && !h.This {
 			gone = append(gone, h.Worker())
-		} else {
+		} else if h.TakesAny() {
 			there = append(there, h.Worker())
 		}
 	}
@@ -108,7 +111,7 @@ func (f *Factory) StartSchedule(name, machine string, by engine.Actor) ([]string
 	if j != nil {
 		serving = nil
 		for _, h := range j.Hosts {
-			if !h.This && !h.Serves {
+			if !h.This && !h.Serves || !h.TakesAny() {
 				continue
 			}
 			serving = append(serving, h.Worker())

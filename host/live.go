@@ -45,6 +45,8 @@ type Taken struct {
 	Machine string
 	Items   int
 	Places  int
+	Of      string
+	Does    string
 }
 
 type Event struct {
@@ -243,11 +245,16 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		if ended[h.Remote()] {
 			continue
 		}
-		at := Taken{Machine: shorts[h.ID], Places: h.Places()}
+		at := Taken{Machine: shorts[h.ID], Places: h.Places(), Of: h.Principal}
+		if joined != nil && h.ID != 0 {
+			at.Does = h.Duty()
+		}
 		lacks := h.Lacks()
 		if h.ID == this {
 			h.Agents, lacks = agents, nil
-			at.Places = cmp.Or(c.Machine.Items, at.Places)
+			if !h.TakesNone() {
+				at.Places = cmp.Or(c.Machine.Items, at.Places)
+			}
 			if l.Serving {
 				lacks = f.lacking()
 			}

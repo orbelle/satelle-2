@@ -284,7 +284,7 @@ func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cl
 	if err != nil {
 		return nil, err
 	}
-	return hosts(ctx, s.pool, a.id, 0, signedInBy)
+	return hosts(ctx, s.pool, a.id, 0)
 }
 
 func events(ctx context.Context, q querier, id int64, after uint64) ([]ledger.Event, error) {

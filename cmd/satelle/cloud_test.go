@@ -1,6 +1,7 @@
 package main
 
 import (
+	"cmp"
 	"crypto/ed25519"
 	"crypto/rand"
 	"encoding/base64"
@@ -20,6 +21,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type cloudStandIn struct {
@@ -29,11 +31,13 @@ type cloudStandIn struct {
 	hosts  map[string]*cloud.Host
 	prime  int64
 	events map[string][]ledger.Event
+	old    bool
+	rights []string
 }
 
 func newCloud(t *testing.T) *cloudStandIn {
 	t.Helper()
-	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}}
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights()}
 	mux := http.NewServeMux()
 	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -99,10 +103,16 @@ func newCloud(t *testing.T) *cloudStandIn {
 	handle("POST "+cloud.PassTokenPath, func(*http.Request) (any, error) {
 		return nil, cloud.Refuse(http.StatusForbidden, "the sign-in was refused")
 	})
-	of("POST "+cloud.FactoriesPath, func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+	of("POST "+cloud.FactoriesPath, func(r *http.Request, this *cloud.Host, _ string) (any, error) {
 		var join cloud.Join
 		if err := json.NewDecoder(r.Body).Decode(&join); err != nil {
 			return nil, err
+		}
+		if join.Does != "" && staff.Fits(join.Does, s.rights) != join.Does {
+			return nil, cloud.Refuse(http.StatusForbidden, "%s needs the right %s", join.Does, staff.Needs(join.Does))
+		}
+		if join.Does = cmp.Or(join.Does, this.Does, staff.Lead); !s.old {
+			this.Does, this.Manages, this.Seen = join.Does, slices.Contains(s.rights, staff.Manage), time.Now().UTC()
 		}
 		if s.events[join.Name] == nil {
 			s.events[join.Name] = []ledger.Event{join.First}
@@ -132,7 +142,7 @@ func newCloud(t *testing.T) *cloudStandIn {
 		if err := json.NewDecoder(r.Body).Decode(&beat); err != nil {
 			return nil, err
 		}
-		if s.prime == 0 && !beat.Leaves {
+		if s.prime == 0 && !beat.Leaves && this.Leads() {
 			s.prime = this.ID
 		}
 		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
@@ -207,7 +217,7 @@ func TestJoinLeavesASoundServiceAsItIs(t *testing.T) {
 	unit, calls := w.read(".config/systemd/user/satelle.service"), w.changing()
 	sound := func(more ...string) {
 		t.Helper()
-		w.tells(w.ok("join"), append(more, w.factory+" is given to the service", "the service runs, starts at boot, and works for this factory")...)
+		w.tells(w.ok("join", "--as", "lead"), append(more, w.factory+" is given to the service", "the service runs, starts at boot, and works for this factory")...)
 		if unit == "" || w.read(".config/systemd/user/satelle.service") != unit || !slices.Equal(w.changing(), calls) || !strings.Contains(w.given(), w.factory) {
 			t.Errorf("join changed the service, or did not give the factory: %v\n%s", w.changing(), w.given())
 		}
@@ -222,7 +232,7 @@ func TestJoinLeavesASoundServiceAsItIs(t *testing.T) {
 func TestJoinWithoutTheServiceOnlyJoins(t *testing.T) {
 	t.Parallel()
 	w, server := readyToJoin(t)
-	for _, args := range [][]string{{"join", "--no-service"}, {"join", server, "--no-service"}} {
+	for _, args := range [][]string{{"join", "--as", "lead", "--no-service"}, {"join", server, "--as", "lead", "--no-service"}} {
 		w.tells(w.ok(args...), "joined to "+server, "satelle service install")
 		if _, err := os.Stat(w.unit()); err == nil || len(w.changing()) != 0 || w.given() != "" {
 			t.Errorf("%v set up a service: %v\n%s", args, w.changing(), w.given())
@@ -235,7 +245,7 @@ func TestJoinSucceedsWhereNoServiceCanBeInstalled(t *testing.T) {
 	t.Parallel()
 	w, server := readyToJoin(t)
 	w.setting("broken")
-	out := w.ok("join")
+	out := w.ok("join", "--as", "lead")
 	w.tells(out, "joined to "+server, "Failed to connect to bus", "satelle serve does the work")
 	if _, err := os.Stat(w.unit()); err == nil || strings.Contains(out, "wrote") {
 		t.Errorf("a unit is left, or join says so:\n%s", out)
@@ -259,7 +269,7 @@ func TestLoginWithAKeySignsInAndSaysNoKey(t *testing.T) {
 			t.Errorf("login with the key of %s says\n%s", how, out)
 		}
 		w.env = plain
-		out = w.ok("join", "--no-service") + w.ok("status")
+		out = w.ok("join", "--as", "lead", "--no-service") + w.ok("status")
 		w.tells(out, "joined to "+server.URL, "signed in as ann with the key setup")
 		files := 0
 		w.must(filepath.WalkDir(w.stage, func(path string, d fs.DirEntry, err error) error {

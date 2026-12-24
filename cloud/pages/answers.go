@@ -681,11 +681,11 @@ func (m machine) role() string {
 	case m.Gone:
 		return "gone"
 	case m.Prime:
-		return "orchestrates and works"
+		return "prime, does " + m.DoesNow()
 	case m.Serves && m.Cannot() == "":
-		return "works"
+		return "does " + m.DoesNow()
 	}
-	return "stands by"
+	return "stands by, does " + m.DoesNow()
 }
 
 func (m machine) signedInAs() string { return fmt.Sprintf("%s (%s)", m.Principal, m.Signed) }

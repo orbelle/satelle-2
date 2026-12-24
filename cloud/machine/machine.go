@@ -69,7 +69,7 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 		if err := may(who, asked.Name); err != nil {
 			return nil, err
 		}
-		return held.Join(r.Context(), who, asked.Name, asked.First)
+		return held.Join(r.Context(), who, asked.Name, asked.First, asked.Does)
 	})
 	of := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error)) {
 		on(pattern, func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error) {

@@ -35,6 +35,8 @@ var passRights = append([]string{"credentials.expires SELECT"}, orderRights...)
 
 var memberRights = append([]string{"credentials.makes SELECT", "described INSERT", "described SELECT", "described UPDATE", "members SELECT"}, passRights...)
 
+var dutyRights = append([]string{"accounts.id SELECT", "accounts.principal SELECT"}, memberRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -298,6 +300,8 @@ CREATE TABLE cloud.visits (
 );
 `}, {Lowest: 2, Rights: memberRights, Tables: `
 ALTER TABLE cloud.members ADD COLUMN service boolean NOT NULL DEFAULT false, ADD COLUMN key bytea UNIQUE;
+`}, {Lowest: 2, Rights: dutyRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN does text NOT NULL DEFAULT '';
 `}}
 
 type plain string

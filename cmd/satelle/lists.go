@@ -417,7 +417,7 @@ func head(s host.Status) []string {
 	}
 	role := "its role is not known yet"
 	if i := slices.IndexFunc(j.Hosts, func(h cloud.Host) bool { return h.This }); i >= 0 {
-		role = roleOf(j.Hosts[i])
+		role = roleOf(j.Hosts[i]) + ", " + dutyOf(j.Hosts[i])
 		at := j.Hosts[i].Compared(j.Hosts)
 		if at.Differs {
 			lines = append(lines, fmt.Sprintf("serve on this machine runs %s, and %s", at.Program, cloud.PrimeRuns(j.Hosts)))
@@ -521,6 +521,14 @@ func roleOf(h cloud.Host) string {
 		role += ", handed the role back"
 	}
 	return role
+}
+
+func dutyOf(h cloud.Host) string {
+	said := "does " + h.DoesNow()
+	if h.Principal != "" {
+		said = "of " + h.Principal + ", " + said
+	}
+	return said
 }
 
 type section struct {
@@ -934,12 +942,12 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load,
+		rows = append(rows, []string{name, short, role, dutyOf(h), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
-		c.say("the prime hands the work out, and every machine that serves does some of it")
+		c.say("the prime hands the work out, and each machine that serves does what it is there for")
 	}
 }
 
