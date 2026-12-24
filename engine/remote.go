@@ -116,21 +116,20 @@ func (s State) OpenOf(name string) (n int) {
 	return n
 }
 
-func (s *Set) mayRemote(name string, by Actor) error {
+func (a Applied) mayRemote(s *Set, name string, by Actor) error {
 	r := s.Remotes[name]
-	_, named := s.People[by.Name]
 	switch {
 	case by.Kind == ledger.KindSatelle:
 	case len(r.By) != 0 && !slices.ContainsFunc(r.By, by.is):
 		return refuse("remote %s is started and stopped by %s, and %s is not one", name, strings.Join(r.By, " or "), by.Name)
-	case len(r.By) == 0 && by.Kind == ledger.KindPerson && !named:
+	case len(r.By) == 0 && by.Kind == ledger.KindPerson && !a.madeBy(by.Maker).StaffOf(s).Named(by.Name):
 		return refuse("remote %s is started and stopped by the people of this factory, and %s is not one", name, by.Name)
 	}
 	return nil
 }
 
 func MayRemote(applied Applied, name string, by Actor) error {
-	return applied.set(applied.Current).mayRemote(name, by)
+	return applied.mayRemote(applied.set(applied.Current), name, by)
 }
 
 func MayStop(applied Applied, r *RemoteRun, by Actor) error {
@@ -138,7 +137,7 @@ func MayStop(applied Applied, r *RemoteRun, by Actor) error {
 	if _, ok := set.Remotes[r.Name]; !ok {
 		set = applied.set(r.Version)
 	}
-	return set.mayRemote(r.Name, by)
+	return applied.mayRemote(set, r.Name, by)
 }
 
 func MaySwitch(applied Applied, by Actor) error {

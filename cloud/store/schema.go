@@ -8,6 +8,8 @@ import (
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type Version struct {
@@ -30,6 +32,8 @@ var actRights = append([]string{"acts SELECT", "acts.event UPDATE", "acts.handed
 var orderRights = append([]string{"orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE"}, actRights...)
 
 var passRights = append([]string{"credentials.expires SELECT"}, orderRights...)
+
+var memberRights = append([]string{"credentials.makes SELECT", "described INSERT", "described SELECT", "described UPDATE", "members SELECT"}, passRights...)
 
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
@@ -247,6 +251,44 @@ CREATE TABLE cloud.passes (
 );
 CREATE INDEX ON cloud.passes (factory, remote);
 ALTER TABLE cloud.credentials ADD COLUMN pass bigint REFERENCES cloud.passes, ADD COLUMN expires timestamptz;
+`}, {Lowest: 2, Rights: memberRights, Tables: `
+CREATE TABLE cloud.members (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	name text NOT NULL,
+	role text NOT NULL,
+	joined timestamptz NOT NULL DEFAULT clock_timestamp(),
+	ended timestamptz,
+	PRIMARY KEY (factory, account),
+	UNIQUE (factory, name)
+);
+CREATE INDEX ON cloud.members (account);
+CREATE TABLE cloud.invitations (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	hash bytea NOT NULL UNIQUE,
+	address text NOT NULL,
+	name text NOT NULL,
+	role text NOT NULL,
+	by text NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	expires timestamptz NOT NULL,
+	used timestamptz,
+	ended timestamptz
+);
+CREATE INDEX ON cloud.invitations (factory);
+CREATE INDEX ON cloud.invitations (lower(btrim(address)));
+CREATE TABLE cloud.described (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	sequence bigint NOT NULL,
+	roles json,
+	people json
+);
+INSERT INTO cloud.described (factory, sequence, roles, people)
+	SELECT factory, sequence, set->'Roles', set->'People' FROM (
+		SELECT DISTINCT ON (factory) factory, sequence, (event::json->>'Evidence')::json->'Set' AS set FROM cloud.events
+		WHERE event LIKE '%"Operation":"` + staff.Applied + `"%' ORDER BY factory, sequence DESC) applied;
+ALTER TABLE cloud.credentials ADD COLUMN makes boolean NOT NULL DEFAULT true;
 `}}
 
 type plain string

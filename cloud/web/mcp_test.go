@@ -399,7 +399,7 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 	b := browsertest.New(t, nil)
 	s.Issuer.SignIn(annIdentity)
 	page := b.Follow(b.Open(asks(server, id, nil)))
-	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read every factory of ann", "This gives it no access to change anything", `href="/clients"`} {
+	for _, want := range []string{"<strong>Trial &lt;b&gt;</strong>", "<strong>client.example</strong>", "It may read what ann may see in each factory", "This gives it no access to change anything", `href="/clients"`} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC2: the page does not say %s:\n%s", want, page.Body)
 		}
@@ -445,7 +445,7 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 		t.Errorf("AC2: the pages do not lead to the clients:\n%s", device.Body)
 	}
 	list := b.Open(server + "/clients")
-	const said = "<h1>Connected AI clients</h1>\n<p>A connected AI client is a program, such as Claude on the web, that you let read your factories by MCP.</p>"
+	const said = "<h1>Connected AI clients</h1>\n<p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>"
 	if !strings.Contains(list.Body, said) || !strings.Contains(list.Body, "<td>Trial</td>") || !strings.Contains(list.Body, "client.example") {
 		t.Errorf("AC2: the list of clients:\n%s", list.Body)
 	}

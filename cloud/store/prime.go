@@ -22,7 +22,7 @@ const (
 
 const (
 	untold     = "''"
-	signedInBy = "(SELECT a.principal FROM cloud.factories f JOIN cloud.accounts a ON a.id = f.account WHERE f.id = h.factory)"
+	signedInBy = "coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = h.factory AND m.account = c.account), (SELECT a.principal FROM cloud.accounts a WHERE a.id = c.account))"
 )
 
 var ErrNotPrime = errors.New("this machine is not prime under that number")
@@ -50,7 +50,7 @@ type factory struct {
 func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
 	f := &factory{tx: tx, who: who}
 	var err error
-	if f.id, err = factoryID(ctx, tx, who.Account, name); err != nil {
+	if f.id, err = machineIn(ctx, tx, who.Account, name); err != nil {
 		return nil, err
 	}
 	if _, err := tx.Exec(ctx, "SELECT pg_advisory_xact_lock($1)", f.id); err != nil {
@@ -212,7 +212,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	}
 	leads := n.Prime && !n.Yield && b.Term == f.term
 	if n.Leases, err = f.lease(ctx, b, leads); err == nil && leads && b.Acts {
-		n.Acts, err = f.acts(ctx, b.Clients)
+		n.Acts, err = f.acts(ctx, b.Clients, b.Members)
 	}
 	if err == nil && leads {
 		n.Orders, err = f.orders(ctx, b.Answers)
@@ -232,7 +232,7 @@ func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) 
 }
 
 func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
-	id, err := factoryID(ctx, h.pool, who.Account, name)
+	id, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return nil, err
 	}
@@ -244,14 +244,14 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 }
 
 func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
-	return hosts(ctx, h.pool, who.Account, name, who.Host, untold)
-}
-
-func hosts(ctx context.Context, q querier, account int64, name string, this int64, principal string) ([]cloud.Host, error) {
-	id, err := factoryID(ctx, q, account, name)
+	id, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return nil, err
 	}
+	return hosts(ctx, h.pool, id, who.Host, untold)
+}
+
+func hosts(ctx context.Context, q querier, id, this int64, principal string) ([]cloud.Host, error) {
 	all, err := list(ctx, q, id, this, principal)
 	found := []cloud.Host{}
 	for _, s := range all {

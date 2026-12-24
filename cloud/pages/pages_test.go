@@ -22,6 +22,7 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -51,6 +52,35 @@ type source struct {
 	seen      []cloud.Host
 	unseen    error
 	closed    string
+	staffed   bool
+	rights    []string
+}
+
+type personKey struct{}
+
+func (s *source) of(ctx context.Context) string {
+	person, _ := ctx.Value(personKey{}).(string)
+	return cmp.Or(person, s.person, "ann")
+}
+
+func (s *source) Account(ctx context.Context) string { return s.of(ctx) }
+
+func (s *source) Access(ctx context.Context, factory string) pages.Access {
+	if s.rights != nil {
+		return pages.Access{Rights: s.rights}
+	}
+	if !s.staffed {
+		return pages.Access{Rights: staff.Rights()}
+	}
+	s.mu.Lock()
+	events := s.events[factory]
+	s.mu.Unlock()
+	applied, _, err := engine.Fold(events)
+	set := applied.Sets[applied.Current]
+	if err != nil || set == nil {
+		return pages.Access{}
+	}
+	return pages.Access{Rights: applied.StaffOf(set).Rights(s.of(ctx))}
 }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
@@ -135,13 +165,13 @@ func (s *source) Acts(_ context.Context, _ string, about ...string) (found []clo
 	return found, nil
 }
 
-func (s *source) Who(context.Context) (client, person string) {
-	return "Claude for " + cmp.Or(s.person, "ann"), cmp.Or(s.person, "ann")
+func (s *source) Who(ctx context.Context, _ string) (client, person string) {
+	return "Claude for " + s.of(ctx), s.of(ctx)
 }
 
 func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bool) error {
 	if !slices.ContainsFunc(s.acts, func(o cloud.Act) bool { return o.ID == a.ID }) {
-		a.By, a.Person = s.Who(ctx)
+		a.By, a.Person = s.Who(ctx, "")
 		if a.Made = time.Now(); proposed {
 			a.Proposed = a.By
 		}
@@ -303,6 +333,9 @@ func (w *world) get(path string, header ...string) *httptest.ResponseRecorder {
 	r := httptest.NewRequest("GET", path, nil)
 	for i := 0; i < len(header); i += 2 {
 		r.Header.Set(header[i], header[i+1])
+	}
+	if person := r.Header.Get("Person"); person != "" {
+		r = r.WithContext(context.WithValue(r.Context(), personKey{}, person))
 	}
 	rec := httptest.NewRecorder()
 	w.handler.ServeHTTP(rec, r)
@@ -696,7 +729,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "figures.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "figures.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "own.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

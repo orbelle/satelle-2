@@ -66,6 +66,7 @@ type said struct {
 	Kind                                                                                      engine.Kind
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version string
 	Part                                                                                      int
+	Full                                                                                      bool
 }
 
 type box struct {
@@ -98,6 +99,11 @@ func (k *kept) Append([]ledger.Event) error {
 
 func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) error {
 	k.fresh = nil
+	defer func() {
+		if a := source.Access(ctx, k.id); a.Members != nil {
+			k.applied.Members, k.applied.Out = a.Members, a.Out
+		}
+	}()
 	err := source.Events(ctx, k.id, k.head, func(e ledger.Event) error {
 		if k.fresh = append(k.fresh, e); len(k.fresh) < batch {
 			return nil

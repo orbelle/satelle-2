@@ -1,6 +1,7 @@
 package store
 
 import (
+	"cmp"
 	"context"
 	"crypto/rand"
 	"crypto/sha256"
@@ -8,6 +9,8 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -59,17 +62,20 @@ func (s *Server) Close() { s.pool.Close() }
 
 func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.pool) }
 
-func (s *Server) SignIn(ctx context.Context, subject string) (string, error) {
+func (s *Server) SignIn(ctx context.Context, subject, email string) (string, error) {
 	session := Secret()
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, claiming); err != nil {
 			return err
 		}
-		account, err := s.owner.account(ctx, tx, subject)
+		account, err := s.owner.signedIn(ctx, tx, subject, email)
 		if err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.sessions WHERE expires < now()"); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cloud.invitations SET address = '' WHERE expires < now() AND address <> ''"); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.sessions (hash, account, expires) VALUES ($1, $2, now() + $3::interval)", hash(session), account, SessionLife)
@@ -82,12 +88,38 @@ type Account struct {
 	ID        int64
 	Principal string
 	Email     string
+	Owner     bool
+	Access    []Access
+}
+
+func (a Account) In(factory string) Access {
+	i := slices.IndexFunc(a.Access, func(o Access) bool { return o.Factory == factory })
+	if i < 0 {
+		return Access{}
+	}
+	return a.Access[i]
+}
+
+const (
+	isOwner  = "lower(btrim(a.email)) = lower(btrim($2))"
+	isMember = "EXISTS (SELECT FROM cloud.members m WHERE m.account = a.id AND m.ended IS NULL)"
+	isGuest  = "EXISTS (SELECT FROM cloud.invitations i WHERE lower(btrim(i.address)) = lower(btrim(a.email)) AND " + openInvite + ")"
+	called   = "coalesce((SELECT m.name FROM cloud.members m WHERE m.account = a.id AND m.ended IS NULL ORDER BY m.joined, m.factory LIMIT 1), a.principal)"
+)
+
+func (a *Account) reach(all []reach) {
+	a.Access = accesses(all, a.ID)
+	if !a.Owner && len(a.Access) == 0 {
+		a.Principal = cmp.Or(a.Email, a.Principal)
+	}
 }
 
 func (s *Server) Session(ctx context.Context, session string) (Account, error) {
 	var a Account
-	err := s.pool.QueryRow(ctx, `SELECT a.id, a.principal, a.email FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now() AND lower(btrim(a.email)) = lower(btrim($2))`, hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email)
+	var all []reach
+	err := s.pool.QueryRow(ctx, "SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all)
+	a.reach(all)
 	return a, missing(err)
 }
 
@@ -146,10 +178,10 @@ func (s *Server) Redeem(ctx context.Context, code, replaces string) (token, prin
 		if _, err := tx.Exec(ctx, "DELETE FROM cloud.devices WHERE code = $1", hash(code)); err != nil {
 			return err
 		}
-		if err := credit(ctx, tx, token, replaces, signing{account: *account, machine: machine, signed: signed}); err != nil {
+		if err := s.credit(ctx, tx, token, replaces, signing{account: *account, machine: machine, signed: signed}); err != nil {
 			return err
 		}
-		return tx.QueryRow(ctx, "SELECT principal FROM cloud.accounts WHERE id = $1", *account).Scan(&principal)
+		return tx.QueryRow(ctx, "SELECT "+called+" FROM cloud.accounts a WHERE id = $1", *account).Scan(&principal)
 	})
 	return token, principal, err
 }
@@ -164,19 +196,21 @@ type signing struct {
 	expires *time.Time
 }
 
+const makes = "(SELECT lower(btrim(a.email)) = lower(btrim($10)) FROM cloud.accounts a WHERE a.id = $2)"
+
 const live = "(c.expires IS NULL OR c.expires > clock_timestamp())"
 
-func credit(ctx context.Context, tx pgx.Tx, token, replaces string, g signing) error {
-	same, err := tx.Exec(ctx, `UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, pass = $7, expires = $8, made = now()
-		WHERE hash = $9 AND account = $2`, hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires, hash(replaces))
+func (s *Server) credit(ctx context.Context, tx pgx.Tx, token, replaces string, g signing) error {
+	same, err := tx.Exec(ctx, `UPDATE cloud.credentials SET hash = $1, machine = $3, signed = $4, key = $5, factory = $6, pass = $7, expires = $8, made = now(), makes = `+makes+`
+		WHERE hash = $9 AND account = $2`, hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires, hash(replaces), s.owner.Email)
 	if err != nil || same.RowsAffected() != 0 {
 		return err
 	}
 	if _, err := tx.Exec(ctx, "DELETE FROM cloud.credentials WHERE hash = $1", hash(replaces)); err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory, pass, expires) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)",
-		hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires)
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.credentials (hash, account, machine, signed, key, factory, pass, expires, makes) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, "+strings.Replace(makes, "$10", "$9", 1)+")",
+		hash(token), g.account, g.machine, g.signed, g.key, g.factory, g.pass, g.expires, s.owner.Email)
 	return err
 }
 
@@ -185,36 +219,42 @@ func (s *Server) Revoke(ctx context.Context, token string) error {
 	return err
 }
 
-func (s *Server) Factories(ctx context.Context, account int64) ([]cloud.Factory, error) {
-	rows, err := s.pool.Query(ctx, `SELECT f.name, e.sequence, e.at FROM cloud.factories f CROSS JOIN LATERAL
-		(SELECT sequence, event::json->>'At' AS at FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e
-		WHERE f.account = $1 ORDER BY f.name`, account)
-	if err != nil {
+func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Factory, err error) {
+	var all []reach
+	var heads []struct {
+		ID, Maker int64
+		Name, At  string
+		Events    uint64
+	}
+	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account, 'Events', e.sequence, 'At', coalesce(e.at, '')) ORDER BY f.name), '[]')
+		FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence, event::json->>'At' AS at FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e WHERE `+opens+")", account).Scan(&all, &heads); err != nil {
 		return nil, err
 	}
-	return pgx.CollectRows(rows, func(row pgx.CollectableRow) (cloud.Factory, error) {
-		var f cloud.Factory
-		var at *string
-		if err := row.Scan(&f.Name, &f.Events, &at); err != nil {
-			return f, err
+	mine := accesses(all, account)
+	for _, h := range heads {
+		if slices.ContainsFunc(mine, func(a Access) bool { return a.id == h.ID }) {
+			f := cloud.Factory{Name: h.Name, Maker: h.Maker, Events: h.Events}
+			f.Last, _ = time.Parse(time.RFC3339Nano, h.At)
+			list = append(list, f)
 		}
-		if at != nil {
-			f.Last, _ = time.Parse(time.RFC3339Nano, *at)
-		}
-		return f, nil
-	})
+	}
+	return list, nil
 }
 
 func (s *Server) Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error) {
-	return events(ctx, s.pool, account, factory, after)
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return nil, err
+	}
+	return events(ctx, s.pool, a.id, after)
 }
 
 func (s *Server) Follow(ctx context.Context, account int64, factory string, after uint64, each func(ledger.Event) error) error {
-	id, err := factoryID(ctx, s.pool, account, factory)
+	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {
 		return err
 	}
-	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence", id, int64(min(after, 1<<62)))
+	rows, err := s.pool.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence", a.id, int64(min(after, 1<<62)))
 	if err != nil {
 		return err
 	}
@@ -232,22 +272,22 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 }
 
 func (s *Server) Head(ctx context.Context, account int64, factory string) (cloud.Head, error) {
-	id, err := factoryID(ctx, s.pool, account, factory)
+	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {
 		return cloud.Head{}, err
 	}
-	return headOf(ctx, s.pool, id)
+	return headOf(ctx, s.pool, a.id)
 }
 
 func (s *Server) Hosts(ctx context.Context, account int64, factory string) ([]cloud.Host, error) {
-	return hosts(ctx, s.pool, account, factory, 0, signedInBy)
-}
-
-func events(ctx context.Context, q querier, account int64, factory string, after uint64) ([]ledger.Event, error) {
-	id, err := factoryID(ctx, q, account, factory)
+	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {
 		return nil, err
 	}
+	return hosts(ctx, s.pool, a.id, 0, signedInBy)
+}
+
+func events(ctx context.Context, q querier, id int64, after uint64) ([]ledger.Event, error) {
 	rows, err := q.Query(ctx, "SELECT event FROM cloud.events WHERE factory = $1 AND sequence > $2 ORDER BY sequence LIMIT $3", id, int64(min(after, 1<<62)), page)
 	if err != nil {
 		return nil, err
@@ -261,9 +301,4 @@ func event(row pgx.CollectableRow) (e ledger.Event, err error) {
 		err = json.Unmarshal([]byte(text), &e)
 	}
 	return e, err
-}
-
-func factoryID(ctx context.Context, q querier, account int64, name string) (id int64, err error) {
-	err = q.QueryRow(ctx, "SELECT id FROM cloud.factories WHERE account = $1 AND name = $2", account, name).Scan(&id)
-	return id, missing(err)
 }

@@ -19,6 +19,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
 
@@ -108,6 +110,10 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	page("POST "+changePath, w.signedIn(w.letChange))
 	shows(service.KindMCP, "GET "+authorizePath, w.brief(w.signedIn(w.authorize)))
 	shows(service.KindMCP, "POST "+authorizePath, w.signedIn(w.allow))
+	page("GET "+membersPath, w.signedIn(w.members))
+	page("POST "+membersPath, w.signedIn(w.changeMembers))
+	page("GET "+invitationPath+"{secret}", w.signedIn(w.invitation))
+	page("POST "+invitationPath+"{secret}", w.signedIn(w.accept))
 	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
@@ -185,7 +191,15 @@ type session struct {
 	client store.Client
 }
 
-func (s session) maker() string { return cmp.Or(s.client.Name, "An AI client") + " for " + s.Principal }
+func (s session) as(factory string) store.Account {
+	a := s.Account
+	a.Principal = cmp.Or(s.In(factory).Name, a.Principal)
+	return a
+}
+
+func (s session) maker(factory string) string {
+	return cmp.Or(s.client.Name, "An AI client") + " for " + s.as(factory).Principal
+}
 
 func (s session) form() string { return derived(s.secret, "form") }
 
@@ -292,10 +306,14 @@ func (w *web) callback(out http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return failed(err)
 	}
-	if !who.Verified() || !strings.EqualFold(strings.TrimSpace(who.Email), w.Email) {
-		return cloud.Refuse(http.StatusForbidden, "You are signed in as %s, and only the owner of this server may use it.", cmp.Or(who.Email, "a person without an email"))
+	var secret string
+	err = cloud.ErrNotFound
+	if who.Verified() {
+		secret, err = w.store.SignIn(r.Context(), who.Subject, who.Email)
 	}
-	secret, err := w.store.SignIn(r.Context(), who.Subject)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusForbidden, "You are signed in as %s, and only the owner of this server and whoever a factory has invited or taken in may use it.", cmp.Or(who.Email, "a person without an email"))
+	}
 	if err != nil {
 		return err
 	}
@@ -319,7 +337,11 @@ func (w *web) events(out http.ResponseWriter, r *http.Request, s session) error 
 	if err != nil {
 		return cloud.Refuse(http.StatusBadRequest, "What comes after \"after\" is not the number of an event.")
 	}
-	events, err := w.reader.Events(r.Context(), s.ID, q.Get("factory"), after)
+	err = cloud.ErrNotFound
+	var events []ledger.Event
+	if s.In(q.Get("factory")).May(engine.RightSee) {
+		events, err = w.reader.Events(r.Context(), s.ID, q.Get("factory"), after)
+	}
 	if errors.Is(err, cloud.ErrNotFound) {
 		return cloud.Refuse(http.StatusNotFound, "There is no such factory.")
 	}

@@ -127,7 +127,9 @@ func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
 		return by, err
 	}
 	c, err := f.Config(ctx)
-	by.Roles = append(slices.Clone(c.People[by.Name]), engine.Orchestrator)
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		by.Roles = append(applied.StaffOf(&engine.Set{Roles: c.Roles, People: c.People}).RolesOf(by.Name), engine.Orchestrator)
+	})
 	return by, err
 }
 

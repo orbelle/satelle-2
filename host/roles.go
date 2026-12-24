@@ -26,7 +26,7 @@ func (f *Factory) Reader() (func(item string) error, error) {
 		return all, nil
 	}
 	return func(item string) error {
-		if r, ok := raised[item]; ok && r.By == by.Name && r.Kind == ledger.KindPerson && by.Kind == ledger.KindPerson {
+		if r, ok := raised[item]; ok && by.Kind == ledger.KindPerson && (r.For == by.Name || r.By == by.Name && r.Kind == ledger.KindPerson) {
 			return applied.May(by.Actor, engine.RightFollow)
 		}
 		return applied.May(by.Actor, engine.RightSee)

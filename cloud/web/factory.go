@@ -33,7 +33,7 @@ func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
 	held, err := o.reader.Factories(ctx, account)
 	var list []pages.Factory
 	for _, f := range held {
-		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(account, 10)})
+		list = append(list, pages.Factory{ID: f.Name, Name: f.Name, Owner: strconv.FormatInt(f.Maker, 10)})
 	}
 	return list, err
 }
@@ -78,31 +78,40 @@ func (o source) Acts(ctx context.Context, factory string, about ...string) ([]cl
 }
 
 func (o source) Send(ctx context.Context, factory string, a cloud.Act) error {
-	return o.store.Send(ctx, sessionOf(ctx).Account, factory, a)
+	return o.store.Send(ctx, sessionOf(ctx).as(factory), factory, a)
 }
 
 func (o source) TakeBack(ctx context.Context, factory, act string) error {
-	return o.store.TakeBack(ctx, sessionOf(ctx).Account, factory, act)
+	return o.store.TakeBack(ctx, sessionOf(ctx).as(factory), factory, act)
 }
 
-func (o source) Who(ctx context.Context) (client, person string) {
+func (o source) Who(ctx context.Context, factory string) (client, person string) {
 	s := sessionOf(ctx)
-	return s.maker(), s.Principal
+	return s.maker(factory), s.as(factory).Principal
+}
+
+func (o source) Account(ctx context.Context) string {
+	return strconv.FormatInt(sessionOf(ctx).ID, 10)
+}
+
+func (o source) Access(ctx context.Context, factory string) pages.Access {
+	a := sessionOf(ctx).In(factory)
+	return pages.Access{Name: a.Name, Rights: a.Rights, Members: a.Members, Out: a.Out}
 }
 
 func (o source) SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error {
 	s := sessionOf(ctx)
-	return o.mayChange(s, factory, o.store.SendFor(ctx, s.client.ID, s.Account, s.maker(), factory, a, proposed))
+	return o.mayChange(s, factory, o.store.SendFor(ctx, s.client.ID, s.as(factory), s.maker(factory), factory, a, proposed))
 }
 
 func (o source) TakeBackFor(ctx context.Context, factory, act string) error {
 	s := sessionOf(ctx)
-	return o.mayChange(s, factory, o.store.TakeBackFor(ctx, s.client.ID, s.Account, s.maker(), factory, act))
+	return o.mayChange(s, factory, o.store.TakeBackFor(ctx, s.client.ID, s.as(factory), s.maker(factory), factory, act))
 }
 
 func (o source) mayChange(s *session, factory string, err error) error {
 	if errors.Is(err, store.ErrNoChange) {
-		return cloud.Refuse(http.StatusForbidden, "%s has not let this client change %s, and nothing was sent. They give or refuse that access at %s", s.Principal, factory, o.base+changeAt(s.client.ID, factory))
+		return cloud.Refuse(http.StatusForbidden, "%s has not let this client change %s, and nothing was sent. They give or refuse that access at %s", s.as(factory).Principal, factory, o.base+changeAt(s.client.ID, factory))
 	}
 	return err
 }

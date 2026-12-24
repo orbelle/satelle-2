@@ -3,19 +3,33 @@ package store
 import (
 	"context"
 	"errors"
+	"strings"
 	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/orbelle/satelle/v2/cloud"
 )
 
 type Owner struct {
 	Namespace string
 	Email     string
 	Principal string
+	bare      bool
+}
+
+func (o Owner) member() string {
+	if o.bare {
+		return "false"
+	}
+	return isMember
 }
 
 func (o Owner) claim(ctx context.Context, pool *pgxpool.Pool, until time.Time) error {
+	if err := pool.QueryRow(ctx, "SELECT to_regclass('cloud.members') IS NULL").Scan(&o.bare); err != nil {
+		return err
+	}
 	if done, err := o.settled(ctx, pool); err != nil || done {
 		return err
 	}
@@ -33,9 +47,9 @@ func (o Owner) claim(ctx context.Context, pool *pgxpool.Pool, until time.Time) e
 
 func (o Owner) settled(ctx context.Context, q querier) (done bool, err error) {
 	var others []int64
-	err = q.QueryRow(ctx, `WITH a AS (SELECT id, principal = $2 AS named, lower(btrim(email)) = lower(btrim($1)) AS owner FROM cloud.accounts)
+	err = q.QueryRow(ctx, `WITH a AS (SELECT id, principal = $2 AS named, lower(btrim(email)) = lower(btrim($1)) AS owner, `+o.member()+` AS member FROM cloud.accounts a)
 		SELECT NOT EXISTS (SELECT FROM a WHERE named AND NOT owner) AND (NOT EXISTS (SELECT FROM a WHERE owner) OR EXISTS (SELECT FROM a WHERE owner AND named)),
-			ARRAY(SELECT id FROM a WHERE NOT owner)`, o.Email, o.Principal).Scan(&done, &others)
+			ARRAY(SELECT id FROM a WHERE NOT owner AND NOT member)`, o.Email, o.Principal).Scan(&done, &others)
 	if err != nil || !done || len(others) == 0 {
 		return done, err
 	}
@@ -46,7 +60,7 @@ func (o Owner) settled(ctx context.Context, q querier) (done bool, err error) {
 }
 
 func (o Owner) endOthers(ctx context.Context, tx pgx.Tx, only int64) error {
-	rows, err := tx.Query(ctx, "SELECT id FROM cloud.accounts WHERE lower(btrim(email)) <> lower(btrim($1)) AND ($2 = 0 OR id = $2::bigint)", o.Email, only)
+	rows, err := tx.Query(ctx, "SELECT id FROM cloud.accounts a WHERE lower(btrim(email)) <> lower(btrim($1)) AND (id = $2::bigint OR $2 = 0 AND NOT "+o.member()+")", o.Email, only)
 	if err != nil {
 		return err
 	}
@@ -66,6 +80,30 @@ func (o Owner) endOthers(ctx context.Context, tx pgx.Tx, only int64) error {
 		}
 	}
 	return nil
+}
+
+func (o Owner) signedIn(ctx context.Context, tx pgx.Tx, subject, email string) (id int64, err error) {
+	if strings.EqualFold(strings.TrimSpace(email), strings.TrimSpace(o.Email)) {
+		return o.account(ctx, tx, subject)
+	}
+	err = tx.QueryRow(ctx, `WITH a AS (SELECT id FROM cloud.accounts
+			WHERE (namespace = $1 AND subject = $2 OR lower(btrim(email)) = lower(btrim($3))) AND lower(btrim(email)) <> lower(btrim($4))
+			ORDER BY namespace = $1 AND subject = $2 DESC, id LIMIT 1)
+		UPDATE cloud.accounts SET namespace = $1, subject = $2, email = $3 FROM a WHERE accounts.id = a.id RETURNING a.id`, o.Namespace, subject, email, o.Email).Scan(&id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = tx.QueryRow(ctx, "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ($1, $2, $3, gen_random_uuid()::text) ON CONFLICT DO NOTHING RETURNING id", o.Namespace, subject, email).Scan(&id)
+	}
+	if err != nil {
+		return 0, missing(err)
+	}
+	var may bool
+	if err := tx.QueryRow(ctx, "SELECT "+isMember+" OR "+isGuest+" FROM cloud.accounts a WHERE id = $1", id).Scan(&may); err != nil {
+		return 0, err
+	}
+	if !may {
+		return 0, cloud.ErrNotFound
+	}
+	return id, nil
 }
 
 func (o Owner) account(ctx context.Context, tx pgx.Tx, subject string) (id int64, err error) {

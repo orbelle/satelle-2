@@ -71,7 +71,12 @@ on GitHub.
   has then changed nothing, and the release before goes on serving.
 - The account of `SATELLE_SERVER_OWNER_EMAIL` is super admin after every start.
   When the setting names another address, the sessions, machine sign-ins, keys
-  and AI clients of the earlier one end.
+  and AI clients of the earlier one end, unless a factory has them as a member.
+- Whoever a factory has invited, and each of its members, signs in too. Everybody else is
+  refused. The provider of the sign-in must let invited people sign up, and must say that
+  their address is confirmed. Only the owner makes factories.
+- While a second service, `satelle-hub`, still runs, update it before anybody is invited: an
+  older one does not judge the rights of members.
 
 ## The public pages
 

@@ -16,6 +16,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -87,7 +88,7 @@ func newDesk(t *testing.T) *desk {
 	d.held, err = store.OpenServer(t.Context(), d.Setup(cloudtest.Ann), nil, log.New(io.Discard, "", 0))
 	must(t, err)
 	t.Cleanup(d.held.Close)
-	session, err := d.held.SignIn(t.Context(), cloudtest.Ann.Subject)
+	session, err := d.held.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
 	who, err := d.held.Session(t.Context(), session)
 	must(t, err)
@@ -177,6 +178,64 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.a.until("the letter is sent", func() bool { return d.a.ended("sto_1") })
 	d.send("ann", cloud.Act{ID: "act_burn", What: "burn", About: "sto_1"})
 	d.refused("act_burn", "does not know the act burn")
+}
+
+func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit("satelle.toml", people, "[roles]\nreader = []\neditor = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nuser = [\"ask\", \"follow\"]\n"+people)
+	git(t, d.a.Root, "commit", "--quiet", "-am", "Describe the roles")
+	d.a.apply()
+	d.a.serve()
+	d.a.until("the server knows the roles", func() bool {
+		crew, err := d.held.Members(t.Context(), d.account, "trial")
+		return err == nil && len(crew.Roles) == 3
+	})
+	invite := func(name string) string {
+		t.Helper()
+		secret, err := d.held.Invite(t.Context(), d.account, "trial", name+"@example.com", name, "user")
+		must(t, err)
+		return secret
+	}
+	invite("dee")
+	crew, err := d.held.Members(t.Context(), d.account, "trial")
+	must(t, err)
+	must(t, d.held.Withdraw(t.Context(), d.account, "trial", crew.Invitations[0].ID))
+	secret := invite("cy")
+	session, err := d.held.SignIn(t.Context(), "sub-cy", "cy@example.com")
+	must(t, err)
+	cy, err := d.held.Session(t.Context(), session)
+	must(t, err)
+	_, err = d.held.Accept(t.Context(), cy.ID, secret)
+	must(t, err)
+	must(t, d.held.SetRole(t.Context(), d.account, "trial", "cy", "editor"))
+	must(t, d.held.TakeOut(t.Context(), d.account, "trial", "cy"))
+	d.a.share.hurry.Store(true)
+	want := []string{
+		"ann member.invited dee user ", "ann member.withdrawn dee user ", "ann member.invited cy user ",
+		"cy member.joined cy user ", "ann member.changed cy editor user", "ann member.left cy  editor",
+	}
+	var got []string
+	d.a.until("each change is in the ledger", func() bool {
+		got = nil
+		for _, e := range d.a.events0() {
+			if !strings.HasPrefix(e.Operation, "member.") {
+				continue
+			}
+			var m staff.Membership
+			must(t, json.Unmarshal([]byte(e.Evidence), &m))
+			got = append(got, strings.Join([]string{e.Actor, e.Operation, m.Who, m.Role, m.Was}, " "))
+			if e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || strings.Contains(e.Evidence, "@") {
+				t.Fatalf("the event is %+v", e)
+			}
+		}
+		return len(got) >= len(want)
+	})
+	d.send("ann", cloud.Act{ID: "act_none", What: cloud.ActStart, About: "post"})
+	d.settled("act_none")
+	if !slices.Equal(got, want) || len(slices.DeleteFunc(d.a.events0(), func(e ledger.Event) bool { return !strings.HasPrefix(e.Operation, "member.") })) != len(want) {
+		t.Errorf("the ledger says\n%s\nand not\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
 }
 
 func TestAnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {

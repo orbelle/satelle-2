@@ -37,12 +37,15 @@ type factory struct {
 
 var patron = engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{"patron"}}
 
-func joined(t *testing.T, at client.SignIn, name string) *factory {
+func joined(t *testing.T, at client.SignIn, name string, with ...func(*engine.Set)) *factory {
 	t.Helper()
 	f := &factory{t: t, name: name, at: at}
 	set, err := engine.Load("../pages/testdata/factory")
 	if err != nil {
 		t.Fatal(err)
+	}
+	for _, change := range with {
+		change(set)
 	}
 	if f.book, err = engine.Open(&f.kept, "nuc", time.Now); err != nil {
 		t.Fatal(err)
