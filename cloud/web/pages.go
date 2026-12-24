@@ -27,11 +27,16 @@ type view struct {
 	Keys      []cloud.Key
 	Clients   []store.Client
 	Asking    asking
+	Crew      store.Crew
+	Link      string
+	Invited   store.Invitation
 
 	Layout assets.Layout
 }
 
 func (v view) Form() string { return v.Session.form() }
+
+func (v view) As() string { return v.Session.as(v.Factory).Principal }
 
 func (view) SignIn() string { return signInPath }
 
@@ -85,25 +90,25 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
-<p>A connected AI client is a program, such as Claude on the web, that you let read your factories by MCP.</p>
-{{if .Clients}}<p>These AI clients read the factories of {{.Session.Principal}}. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
+<p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>
+{{if .Clients}}<p>These AI clients read what {{.Session.Principal}} may see. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
 <section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">May change</th><th scope="col">End</th></tr></thead>
 <tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}<tr><td>{{$name}}</td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td data-label="May change">{{$client := .}}<ul class="plain">{{range $.Factories}}<li>{{if $.May $client .Name}}<form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{$client.ID}}"><input type="hidden" name="factory" value="{{.Name}}">{{.Name}} <button type="submit" name="decision" value="deny" aria-label="End the changes of {{$name}} to {{.Name}}">End</button></form>{{else}}not {{.Name}}: <a href="{{$.ChangeAt $client.ID .Name}}">let it change {{.Name}}</a>{{end}}</li>{{end}}</ul></td><td><form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
 {{end}}</tbody></table></section>
 {{else}}<p>No AI client has access. To connect one, give it the address <code>{{.Asking.Resource}}</code>.</p>
 {{end}}{{else if eq .Page "change"}}{{range .Clients}}<h1>Let {{or .Name "a client that gave no name"}} change {{$.Factory}}?</h1>
-<p>{{if .Name}}The client that calls itself <strong>{{.Name}}</strong>{{else}}The client that gave no name{{end}} and answers to <strong>{{$.Where .Redirect}}</strong> asks to change the factory <strong>{{$.Factory}}</strong> for {{$.Session.Principal}}. Allow it only if you want that.</p>
+<p>{{if .Name}}The client that calls itself <strong>{{.Name}}</strong>{{else}}The client that gave no name{{end}} and answers to <strong>{{$.Where .Redirect}}</strong> asks to change the factory <strong>{{$.Factory}}</strong> for {{$.As}}. Allow it only if you want that.</p>
 <ul><li>It may raise a story, change one, move one, start a queue, and take back what it asked.</li>
-<li>Each act is recorded as made by the client for {{$.Session.Principal}}.</li>
+<li>Each act is recorded as made by the client for {{$.As}}. It can do no more than you may do there.</li>
 <li>What the workflow leaves to a person waits for you on a page, and the client cannot do it.</li>
 <li>It may change no other factory by this. You can end it at any time under <a href="{{$.ClientsPage}}">Connected AI clients</a>.</li></ul>
 <form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{.ID}}"><input type="hidden" name="factory" value="{{$.Factory}}">
 <button type="submit" name="decision" value="allow">Allow</button>
 <button type="submit" name="decision" value="deny">Deny</button></form>
-{{end}}{{else if eq .Page "allow"}}{{with .Asking}}<h1>Let {{or .Name "a client that gave no name"}} read your factories?</h1>
+{{end}}{{else if eq .Page "allow"}}{{with .Asking}}<h1>Let {{or .Name "a client that gave no name"}} read what you may see?</h1>
 <p>{{if .Name}}A client that calls itself <strong>{{.Name}}</strong>{{else}}A client that gave no name{{end}} asks to read what {{$.Session.Principal}} may see. Its access goes to <strong>{{$.Where .To}}</strong>. Allow it only if you started this yourself, and that is where you want it to go.</p>
-<ul><li>It may read every factory of {{$.Session.Principal}}: stories, gates, ledgers, releases, machines and agents.</li>
+<ul><li>It may read what {{$.Session.Principal}} may see in each factory: with every right that is stories, gates, ledgers, releases, machines and agents.</li>
 <li>This gives it no access to change anything. For that it has to ask you apart, for each factory.</li>
 <li>You can end its access at any time under <a href="{{$.ClientsPage}}">Connected AI clients</a>.</li></ul>
 <form method="post" action="{{$.Authorize}}"><input type="hidden" name="form" value="{{$.Form}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
@@ -111,6 +116,30 @@ var templates = assets.Page("page", `{{template "top" .}}
 <button type="submit" name="decision" value="deny">Deny</button></form>
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
+{{else if eq .Page "members"}}<h1>Members of {{.Factory}}</h1>
+{{if .Link}}<section class="panel"><h2>The invitation is made</h2>
+<p>Give this link to whoever you invited. It is shown only now, works once and for 7 days, and only for a sign-in with that address.</p>
+<p><code class="invitation">{{.Link}}</code></p></section>
+{{end}}<section class="panel"><table class="grid-table stack">
+<thead><tr><th scope="col">Name</th><th scope="col">Role</th>{{if .Manages}}<th scope="col">Address</th><th scope="col">Change</th>{{end}}</tr></thead>
+<tbody>{{range .Crew.People}}{{$member := .}}<tr><td>{{.Name}}</td><td data-label="Role">{{or .Role "every right"}}</td>{{if $.Manages}}<td data-label="Address">{{.Address}}</td><td>{{if $.Crew.Roles}}<form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="name" value="{{.Name}}">
+<select name="role" aria-label="Role of {{.Name}}">{{range $.Crew.Roles}}<option{{if eq . $member.Role}} selected{{end}}>{{.}}</option>{{end}}</select>
+<button type="submit" name="do" value="role">Give this role</button> <button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button></form>{{end}}</td>{{end}}</tr>
+{{end}}</tbody></table></section>
+{{if .Manages}}{{with .Crew.Invitations}}<section class="panel"><h2>Open invitations</h2><table class="grid-table stack">
+<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Address</th><th scope="col">Good until</th><th scope="col">Take back</th></tr></thead>
+<tbody>{{range .}}<tr><td>{{.Name}}</td><td data-label="Role">{{.Role}}</td><td data-label="Address">{{.Address}}</td><td data-label="Good until">{{$.Time .Expires}}</td><td><form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="invitation" value="{{.ID}}"><button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button></form></td></tr>
+{{end}}</tbody></table></section>
+{{end}}{{if .Crew.Roles}}<section class="panel"><h2>Invite a person</h2>
+<form class="filters" method="post" action="{{.MembersPage}}"><input type="hidden" name="form" value="{{.Form}}">
+<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
+<button type="submit" name="do" value="invite">Invite</button></form></section>
+{{else}}<p>The settings of this factory describe no role, so nobody can be invited. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and apply it.</p>
+{{end}}{{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
+<p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
+{{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>
 {{end}}{{template "bottom" .}}`)
 
 func (w *web) layout(s *session, path string) assets.Layout {

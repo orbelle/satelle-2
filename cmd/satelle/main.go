@@ -74,6 +74,18 @@ var usage = `satelle COMMAND
   action withdraw ID REASON         for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
   seen N                            say that you saw what status names with this number
+  message write ID [TEXT]           for a person of the factory or the orchestrator: write to whoever asked for the item
+                                    outside, with one argument or standard input as the words; it prints the number
+                                    of the message
+  message receive ID --way WAY --id WAY-ID --from WHO [--to WHO] [TEXT]
+                                    add what somebody outside wrote to an item, open or ended; WAY is a word for how
+                                    it came and WAY-ID is its ID there, and the same two are added once
+  message take WAY                  give out the oldest message that waits to go by WAY, as JSON, and never again; it
+                                    prints nothing when none waits
+  message sent NUMBER [--id WAY-ID]
+                                    say that the way took the message, and which ID it has there
+  message delivered NUMBER          say that the message arrived
+  message failed NUMBER REASON      say that the message did not get there, and why
   start QUEUE                       start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
                                     by itself
@@ -209,7 +221,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -331,6 +343,10 @@ var commands = map[string]command{
 	"seen":            {1, 1, call.seen},
 	"action pass":     {2, -1, call.actionPass},
 	"action withdraw": {2, -1, call.actionWithdraw},
+	"message write":   {1, 2, call.messageWrite},
+	"message receive": {7, 10, call.messageReceive},
+	"message take":    {1, 1, call.messageTake},
+	"message sent":    {1, 3, call.messageSent},
 	"start":           {1, 1, call.start},
 	"remote start":    {1, 1, call.remoteStart},
 	"remote stop":     {1, -1, call.remoteStop},
@@ -345,6 +361,9 @@ var commands = map[string]command{
 	"status":          {0, 0, call.status},
 	"log":             {0, 1, call.log},
 	"doctor":          {0, 0, nil},
+
+	"message delivered": {1, 1, call.messageDelivered},
+	"message failed":    {2, -1, call.messageFailed},
 
 	installAutomode: {1, 1, call.installAutomode},
 }

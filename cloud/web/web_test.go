@@ -57,7 +57,7 @@ func TestAC3OnlyTheOwnersVerifiedEmailSignsIn(t *testing.T) {
 		b := browsertest.New(t, nil)
 		s.Issuer.SignIn(who)
 		page := b.Follow(b.Open(server + "/auth/login"))
-		if page.Status != http.StatusForbidden || !strings.Contains(page.Body, "only the owner of this server may use it") {
+		if page.Status != http.StatusForbidden || !strings.Contains(page.Body, "only the owner of this server and whoever a factory has invited") {
 			t.Errorf("AC3: %s: %d\n%s", name, page.Status, page.Body)
 		}
 		if start := b.Open(server + "/"); !offersSignIn(start) {

@@ -91,14 +91,15 @@ type Applies struct {
 }
 
 type Workflow struct {
-	Name   string
-	Start  string
-	Stuck  string
-	Waits  string `json:",omitempty"`
-	Steps  map[string]Step
-	Routes []Route
-	Look   *Look `json:",omitempty"`
-	Urgent bool  `json:",omitempty"`
+	Name    string
+	Start   string
+	Stuck   string
+	Waits   string `json:",omitempty"`
+	Steps   map[string]Step
+	Routes  []Route
+	Look    *Look  `json:",omitempty"`
+	Urgent  bool   `json:",omitempty"`
+	Message string `json:",omitempty"`
 }
 
 type Look struct {

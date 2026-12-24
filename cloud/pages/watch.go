@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -30,7 +31,7 @@ type Seen struct {
 	Factories []Factory
 }
 
-type watched struct{ person, factory string }
+type watched struct{ account, factory string }
 
 type watch struct {
 	first chan struct{}
@@ -49,8 +50,7 @@ func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
 }
 
 func (h *Pages) look(ctx context.Context, factory string, look func(context.Context) (Seen, error)) (Seen, error) {
-	_, person := h.source.Who(ctx)
-	key := watched{person, factory}
+	key := watched{h.source.Account(ctx), factory}
 	h.watches.mu.Lock()
 	w := h.watches.of[key]
 	if w == nil {
@@ -125,6 +125,10 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
+	if !h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {
+		h.site.Fault(w, r, ErrNotFound)
+		return
+	}
 	seen, err := h.seen(r.Context(), r.PathValue("factory"))
 	if err != nil {
 		fault := error(errUnread)

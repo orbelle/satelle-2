@@ -1,0 +1,459 @@
+package store
+
+import (
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/mail"
+	"slices"
+	"strings"
+	"time"
+	"unicode"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const (
+	InvitationLife = 7 * 24 * time.Hour
+
+	untoldMaker = "''"
+	calledMaker = "(SELECT principal FROM cloud.accounts WHERE id = f.account)"
+	openInvite  = "i.used IS NULL AND i.ended IS NULL AND i.expires > clock_timestamp()"
+)
+
+const opens = "(f.account = $1 AND NOT EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1) OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = $1 AND m.ended IS NULL))"
+
+type Access struct {
+	Factory string
+	Maker   int64
+	Name    string
+	Role    string
+	Rights  []string
+	Members []staff.Member
+	Out     map[string]bool
+
+	id    int64
+	makes bool
+	crew  staff.Staff
+}
+
+func (a Access) May(right string) bool { return slices.Contains(a.Rights, right) }
+
+type row struct {
+	Account int64
+	Name    string
+	Role    string
+	Out     bool
+}
+
+type reach struct {
+	ID      int64
+	Factory string
+	Account int64
+	Maker   string
+	Roles   map[string][]string
+	People  map[string][]string
+	Members []row
+}
+
+func reaching(account, maker string) string {
+	return `(SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
+		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL) ORDER BY m.joined, m.name)
+			FROM cloud.members m WHERE m.factory = f.id)) ORDER BY f.account <> ` + account + `, f.id), '[]')
+		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
+		WHERE f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
+}
+
+func (r reach) access(account int64) (a Access, ok bool) {
+	a = Access{Factory: r.Factory, Maker: r.Account, Out: map[string]bool{}, id: r.ID}
+	a.makes = !slices.ContainsFunc(r.Members, func(m row) bool { return m.Account == r.Account })
+	if a.makes {
+		a.Members = append(a.Members, staff.Member{Name: r.Maker})
+	}
+	if a.makes && account == r.Account {
+		a.Name, ok = r.Maker, true
+	}
+	for _, m := range r.Members {
+		if m.Out {
+			a.Out[m.Name] = true
+			continue
+		}
+		a.Members = append(a.Members, staff.Member{Name: m.Name, Role: m.Role})
+		if m.Account == account {
+			a.Name, ok = m.Name, true
+		}
+	}
+	a.crew = staff.Staff{Roles: r.Roles, People: r.People, Members: a.Members, Out: a.Out}
+	for _, m := range a.Members {
+		if m.Name == a.Name {
+			a.Role = a.crew.RoleOf(m)
+		}
+	}
+	a.Rights = a.crew.Rights(a.Name)
+	return a, ok
+}
+
+func accesses(all []reach, account int64) (found []Access) {
+	for _, r := range all {
+		if a, ok := r.access(account); ok && len(a.Rights) != 0 && !slices.ContainsFunc(found, func(o Access) bool { return o.Factory == a.Factory }) {
+			found = append(found, a)
+		}
+	}
+	return found
+}
+
+func accessTo(ctx context.Context, q querier, account int64, factory, maker string) (a Access, err error) {
+	var all []reach
+	if err := q.QueryRow(ctx, "SELECT "+reaching("$1", maker), account).Scan(&all); err != nil {
+		return a, err
+	}
+	found := accesses(all, account)
+	i := slices.IndexFunc(found, func(a Access) bool { return a.Factory == factory })
+	if i < 0 {
+		return a, cloud.ErrNotFound
+	}
+	return found[i], nil
+}
+
+func machineIn(ctx context.Context, q querier, account int64, factory string) (int64, error) {
+	a, err := accessTo(ctx, q, account, factory, untoldMaker)
+	if err != nil {
+		return 0, err
+	}
+	if a.makes && a.Maker == account || len(a.Rights) == len(staff.Rights()) {
+		return a.id, nil
+	}
+	return 0, cloud.ErrNotFound
+}
+
+func (s *Server) access(ctx context.Context, q querier, account int64, factory string) (Access, error) {
+	return accessTo(ctx, q, account, factory, calledMaker)
+}
+
+func (f *factory) described(ctx context.Context, fresh []ledger.Event) error {
+	for _, e := range slices.Backward(fresh) {
+		if e.Operation != staff.Applied {
+			continue
+		}
+		var said struct {
+			Set struct{ Roles, People map[string][]string }
+		}
+		if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
+			return nil
+		}
+		roles, err := json.Marshal(said.Set.Roles)
+		if err != nil {
+			return err
+		}
+		people, err := json.Marshal(said.Set.People)
+		if err != nil {
+			return err
+		}
+		_, err = f.tx.Exec(ctx, `INSERT INTO cloud.described (factory, sequence, roles, people) VALUES ($1, $2, $3, $4)
+			ON CONFLICT (factory) DO UPDATE SET sequence = $2, roles = $3, people = $4`, f.id, int64(e.Sequence), string(roles), string(people))
+		return err
+	}
+	return nil
+}
+
+type Person struct {
+	Name    string
+	Role    string
+	Rights  []string
+	Address string
+}
+
+type Invitation struct {
+	ID      int64
+	Factory string
+	Name    string
+	Role    string
+	By      string
+	Address string
+	Expires time.Time
+}
+
+type Crew struct {
+	Access
+	People      []Person
+	Invitations []Invitation
+	Roles       []string
+}
+
+func (s *Server) Members(ctx context.Context, account int64, factory string) (c Crew, err error) {
+	if c.Access, err = s.access(ctx, s.pool, account, factory); err != nil {
+		return c, err
+	}
+	if !c.May(staff.See) && !c.May(staff.Manage) {
+		return c, cloud.ErrNotFound
+	}
+	c.Roles = c.crew.Described()
+	addresses := map[string]string{}
+	if c.May(staff.Manage) {
+		rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), a.email FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
+			WHERE m.ended IS NULL AND (m.factory = $1 OR a.id = $2)`, c.id, c.Maker)
+		if err != nil {
+			return c, err
+		}
+		var name, address string
+		if _, err := pgx.ForEachRow(rows, []any{&name, &address}, func() error {
+			addresses[name] = address
+			return nil
+		}); err != nil {
+			return c, err
+		}
+		if rows, err = s.pool.Query(ctx, "SELECT id, '', name, role, by, address, expires FROM cloud.invitations i WHERE factory = $1 AND "+openInvite+" ORDER BY made, id", c.id); err != nil {
+			return c, err
+		}
+		if c.Invitations, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Invitation]); err != nil {
+			return c, err
+		}
+	}
+	for _, m := range c.Access.Members {
+		c.People = append(c.People, Person{m.Name, c.crew.RoleOf(m), c.crew.Rights(m.Name), addresses[m.Name]})
+	}
+	return c, nil
+}
+
+func (s *Server) managing(ctx context.Context, account int64, factory string, do func(tx pgx.Tx, by Access) error) error {
+	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		by, err := s.access(ctx, tx, account, factory)
+		if err != nil {
+			return err
+		}
+		if err := lock(ctx, tx, by.id); err != nil {
+			return err
+		}
+		if by, err = s.access(ctx, tx, account, factory); err != nil {
+			return err
+		}
+		if !by.May(staff.Manage) {
+			return cloud.ErrNotFound
+		}
+		return do(tx, by)
+	})
+}
+
+func (a Access) maker() string {
+	if a.makes {
+		return a.Members[0].Name
+	}
+	return ""
+}
+
+func (a Access) records(ctx context.Context, tx pgx.Tx, account int64, by, op, who, role, was string) error {
+	var id [16]byte
+	rand.Read(id[:])
+	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActMember, About: who, To: op, At: role, Reason: was, Maker: a.maker()}
+	text, err := json.Marshal(act)
+	if err != nil {
+		return err
+	}
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6)", a.id, act.ID, account, by, who, string(text))
+	return err
+}
+
+func refused(format string, args ...any) error {
+	return cloud.Refuse(http.StatusConflict, format, args...)
+}
+
+func (a Access) takes(role string) error {
+	all := a.crew.Described()
+	switch {
+	case len(all) == 0:
+		return refused("The settings of this factory describe no role, so nobody can be invited. Describe the roles under roles in satelle.toml, and apply it.")
+	case !slices.Contains(all, role):
+		return refused("The settings of this factory describe no role %q. The roles are %s.", role, strings.Join(all, ", "))
+	}
+	return nil
+}
+
+func (a Access) names(name string) error {
+	switch {
+	case name == "" || len(name) > 255 || strings.Contains(name, "@") || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }):
+		return refused("A name is one word that can be shown, without a space or an @. The others of the factory see it.")
+	case name == staff.Orchestrator || slices.Contains(a.crew.Described(), name):
+		return refused("%s is the name of a role, and a person has another name.", name)
+	}
+	return nil
+}
+
+func elsewhere(ctx context.Context, q querier, account, factory int64, name string) (is bool, err error) {
+	var all []reach
+	if err := q.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker), account).Scan(&all); err != nil {
+		return false, err
+	}
+	return slices.ContainsFunc(all, func(r reach) bool { return r.Factory == name && r.ID != factory }), nil
+}
+
+func (s *Server) Invite(ctx context.Context, account int64, factory, address, name, role string) (string, error) {
+	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
+	secret := Secret()
+	return secret, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		if err := by.takes(role); err != nil {
+			return err
+		}
+		if err := by.names(name); err != nil {
+			return err
+		}
+		if a, err := mail.ParseAddress(address); err != nil || a.Address != address {
+			return refused("That is no address of a person.")
+		}
+		var known int64
+		var member, open bool
+		var was, holder string
+		err := tx.QueryRow(ctx, `WITH a AS (SELECT id FROM cloud.accounts WHERE lower(btrim(email)) = lower($2) ORDER BY id = $4 DESC, id LIMIT 1)
+			SELECT coalesce((SELECT id FROM a), 0),
+				EXISTS (SELECT FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1 AND m.ended IS NULL),
+				coalesce((SELECT m.name FROM cloud.members m JOIN a ON a.id = m.account WHERE m.factory = $1), ''),
+				coalesce((SELECT m.name FROM cloud.members m WHERE m.factory = $1 AND m.name = $3 AND m.account IS DISTINCT FROM (SELECT id FROM a)), ''),
+				EXISTS (SELECT FROM cloud.invitations i WHERE i.factory = $1 AND (i.name = $3 OR lower(i.address) = lower($2)) AND `+openInvite+`)`,
+			by.id, address, name, by.Maker).Scan(&known, &member, &was, &holder, &open)
+		if err != nil {
+			return err
+		}
+		switch {
+		case member || by.makes && known == by.Maker:
+			return refused("Whoever has that address is a member already.")
+		case was != "" && was != name:
+			return refused("Whoever has that address was a member as %s, and joins again by that name.", was)
+		case holder != "" || name == by.maker():
+			return refused("Another person has or had the name %s in this factory, and what they raised goes by it. Give another name.", name)
+		case open:
+			return refused("An invitation for that name or address is open. Take it back first.")
+		}
+		if known != 0 {
+			if is, err := elsewhere(ctx, tx, known, by.id, factory); err != nil {
+				return err
+			} else if is {
+				return refused("Whoever has that address can open another factory that is called %s, and this server could not tell the two apart for them.", factory)
+			}
+		}
+		if _, err := tx.Exec(ctx, "INSERT INTO cloud.invitations (factory, hash, address, name, role, by, expires) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval)",
+			by.id, hash(secret), address, name, role, by.Name, InvitationLife); err != nil {
+			return err
+		}
+		return by.records(ctx, tx, account, by.Name, staff.Invited, name, role, "")
+	})
+}
+
+func (s *Server) Withdraw(ctx context.Context, account int64, factory string, invitation int64) error {
+	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		var name, role string
+		err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET ended = clock_timestamp(), address = '' WHERE id = $1 AND factory = $2 AND "+openInvite+" RETURNING name, role", invitation, by.id).Scan(&name, &role)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refused("That invitation is not open any more.")
+		}
+		if err != nil {
+			return err
+		}
+		return by.records(ctx, tx, account, by.Name, staff.Withdrawn, name, role, "")
+	})
+}
+
+const invited = "i.hash = $1 AND " + openInvite + " AND lower(btrim(i.address)) = (SELECT lower(btrim(email)) FROM cloud.accounts WHERE id = $2)"
+
+func (s *Server) Invitation(ctx context.Context, account int64, secret string) (i Invitation, err error) {
+	err = s.pool.QueryRow(ctx, "SELECT f.name, i.name, i.role, i.by, i.expires FROM cloud.invitations i JOIN cloud.factories f ON f.id = i.factory WHERE "+invited,
+		hash(secret), account).Scan(&i.Factory, &i.Name, &i.Role, &i.By, &i.Expires)
+	return i, missing(err)
+}
+
+func (s *Server) Accept(ctx context.Context, account int64, secret string) (factory string, err error) {
+	return factory, pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+		var id, maker int64
+		err := tx.QueryRow(ctx, "SELECT f.id, f.name, f.account FROM cloud.invitations i JOIN cloud.factories f ON f.id = i.factory WHERE "+invited, hash(secret), account).Scan(&id, &factory, &maker)
+		if err != nil {
+			return missing(err)
+		}
+		if err := lock(ctx, tx, id); err != nil {
+			return err
+		}
+		var name, role string
+		if err := tx.QueryRow(ctx, "UPDATE cloud.invitations i SET used = clock_timestamp(), address = '' WHERE "+invited+" RETURNING name, role", hash(secret), account).Scan(&name, &role); err != nil {
+			return missing(err)
+		}
+		of, err := s.access(ctx, tx, maker, factory)
+		if errors.Is(err, cloud.ErrNotFound) {
+			of, err = Access{id: id}, nil
+		}
+		if err != nil {
+			return err
+		}
+		if is, err := elsewhere(ctx, tx, account, id, factory); err != nil {
+			return err
+		} else if is {
+			return refused("You can open another factory that is called %s, and this server could not tell the two apart for you.", factory)
+		}
+		err = tx.QueryRow(ctx, `INSERT INTO cloud.members AS m (factory, account, name, role) SELECT $1::bigint, $2::bigint, $3::text, $4::text WHERE $2 <> $5::bigint OR EXISTS (SELECT FROM cloud.members WHERE factory = $1 AND account = $2)
+			ON CONFLICT (factory, account) DO UPDATE SET role = $4, joined = clock_timestamp(), ended = NULL WHERE m.ended IS NOT NULL RETURNING m.name`, id, account, name, role, maker).Scan(&name)
+		if err != nil {
+			return missing(err)
+		}
+		return of.records(ctx, tx, account, name, staff.Joined, name, role, "")
+	})
+}
+
+func (s *Server) changing(ctx context.Context, account int64, factory, name string, do func(tx pgx.Tx, by Access, i int) error) error {
+	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		i := slices.IndexFunc(by.Members, func(m staff.Member) bool { return m.Name == name })
+		if i < 0 {
+			return refused("There is no member %s.", name)
+		}
+		if by.makes && i == 0 {
+			if _, err := tx.Exec(ctx, "INSERT INTO cloud.members (factory, account, name, role, joined) VALUES ($1, $2, $3, $4, '-infinity')", by.id, by.Maker, name, by.crew.RoleOf(by.Members[0])); err != nil {
+				return err
+			}
+		}
+		return do(tx, by, i)
+	})
+}
+
+func (a Access) without(name string, members []staff.Member) error {
+	crew := a.crew
+	if crew.Members = members; !crew.Managed() {
+		return refused("%s is the last member with the right manage, and one always has it. Give that right to another member first.", name)
+	}
+	return nil
+}
+
+func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role string) error {
+	return s.changing(ctx, account, factory, name, func(tx pgx.Tx, by Access, i int) error {
+		if err := by.takes(role); err != nil {
+			return err
+		}
+		was := by.crew.RoleOf(by.Members[i])
+		if by.Members[i].Role == role {
+			return nil
+		}
+		after := slices.Clone(by.Members)
+		after[i].Role = role
+		if err := by.without(name, after); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cloud.members SET role = $3 WHERE factory = $1 AND name = $2", by.id, name, role); err != nil {
+			return err
+		}
+		return by.records(ctx, tx, account, by.Name, staff.Changed, name, role, was)
+	})
+}
+
+func (s *Server) TakeOut(ctx context.Context, account int64, factory, name string) error {
+	return s.changing(ctx, account, factory, name, func(tx pgx.Tx, by Access, i int) error {
+		if err := by.without(name, slices.Delete(slices.Clone(by.Members), i, i+1)); err != nil {
+			return err
+		}
+		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp() WHERE factory = $1 AND name = $2 RETURNING account)
+			DELETE FROM cloud.client_factories WHERE factory = $1 AND client IN (SELECT c.id FROM cloud.clients c JOIN gone ON gone.account = c.account)`, by.id, name); err != nil {
+			return err
+		}
+		return by.records(ctx, tx, account, by.Name, staff.Left, name, "", by.crew.RoleOf(by.Members[i]))
+	})
+}

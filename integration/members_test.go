@@ -1,0 +1,83 @@
+package integration
+
+import (
+	"fmt"
+	"net/http"
+	"net/url"
+	"os/user"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+)
+
+func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
+	t.Parallel()
+	u, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := newWorld(t)
+	w.serveThePages()
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", map[string]string{"satelle.toml": strings.Replace(settings("trial", "items = 1"), "ann = [\"reader\"]\n", fmt.Sprintf("ann = [\"reader\", \"admin\"]\n%q = [\"admin\"]\ncy = [\"admin\"]\n"+
+		"[roles]\nreader = []\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nuser = [\"ask\", \"follow\"]\n", u.Username), 1)})
+	m.works()
+	other := m.raise("Not for cy", "Do it\nmake one made | changed")
+
+	var link string
+	const members = "/f/trial/members"
+	w.await("ann invites cy", func() bool {
+		page := w.browser.Open(w.server + members)
+		if !strings.Contains(page.Body, "Invite a person") {
+			return false
+		}
+		made := w.browser.Submit(page, members, url.Values{"do": {"invite"}, "address": {"cy@example.com"}, "name": {"cy"}, "role": {"user"}})
+		link = regexp.MustCompile(`http://[^<\s]+/invitation/[^<\s]+`).FindString(made.Body)
+		if link == "" {
+			t.Fatalf("no link is shown: %d\n%s", made.Status, made.Body)
+		}
+		return true
+	})
+	cys := *w
+	cys.browser = browsertest.New(t, nil)
+	invited := cloudtest.SignIn(cys.browser, w.issuer, w.server, cloudtest.Person{Subject: "sub-cy", Email: "cy@example.com"}, strings.TrimPrefix(link, w.server))
+	if page := cys.browser.Follow(cys.browser.Submit(invited, link, nil)); page.Status != http.StatusOK || page.URL.Path != "/f/trial/" {
+		t.Fatalf("cy does not join: %d at %s\n%s", page.Status, page.URL, page.Body)
+	}
+
+	client := cys.client()
+	own := client.raises(map[string]any{"key": "one", "title": "A lamp for the hall", "text": "Do it\nmake two made | changed", "repository": "trial"})
+	if text, fault := client.calls("stories", map[string]any{"ended": true}); fault || !strings.Contains(text, own) || strings.Contains(text, other) || strings.Contains(text, "Not for cy") {
+		t.Errorf("the client of cy lists %s", text)
+	}
+	if page := cys.open("/f/trial/"); !strings.Contains(page, "A lamp for the hall") || strings.Contains(page, "Not for cy") || strings.Contains(page, "laptop") {
+		t.Errorf("cy is shown\n%s", page)
+	}
+	for _, path := range []string{"/f/trial/stories/" + other, "/f/trial/now", "/f/trial/machines", members} {
+		if page := cys.browser.Open(w.server + path); page.Status != http.StatusNotFound {
+			t.Errorf("cy opens %s: %d", path, page.Status)
+		}
+	}
+	w.await("cy reads that it is done", func() bool { return client.does("story", map[string]any{"story": own}).Step == "last" })
+
+	w.await("satelle check says that cy has less than the settings say", func() bool {
+		return strings.Contains(m.ok("check"), "people.cy says admin, and cy is a member as user")
+	})
+	if done := w.browser.Submit(w.browser.Open(w.server+members), members, url.Values{"do": {"out"}, "name": {"cy"}}); done.Status != http.StatusSeeOther {
+		t.Fatalf("cy is not taken out: %d\n%s", done.Status, done.Body)
+	}
+	if page := cys.browser.Open(w.server + "/f/trial/"); page.Status == http.StatusOK {
+		t.Errorf("cy was taken out, and is shown\n%s", page.Body)
+	}
+	w.await("satelle log names each change", func() bool {
+		log := m.ok("log")
+		return !slices.ContainsFunc([]string{"member.invited cy as user", "member.joined cy as user", "member.left cy and no longer user"}, func(want string) bool { return !strings.Contains(log, want) })
+	})
+	if log := fmt.Sprint(m.log(), m.ok("log")); strings.Contains(log, "@example.com") {
+		t.Errorf("satelle log holds an address:\n%s", log)
+	}
+}

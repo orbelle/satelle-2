@@ -318,6 +318,7 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
+	w.source.staffed = true
 	w.apply(func(set *engine.Set) {
 		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "developer": {"ask", "follow", "see", "change"},
 			"admin": {"ask", "follow", "see", "change", "answer", "manage"}}
@@ -327,7 +328,7 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 	w.create("sto_2", engine.Created{Title: "Ode"})
 	w.asks("sto_3", permit)
 	const story = "/f/fac_1/stories/sto_2"
-	for person, may := range map[string]struct{ change, answer bool }{"ann": {true, true}, "bo": {true, false}, "cy": {false, false}} {
+	for person, may := range map[string]struct{ change, answer bool }{"ann": {true, true}, "bo": {true, false}} {
 		if got := w.offers(story, person); (len(got) != 0) != may.change {
 			t.Errorf("%s is offered to move and hold: %q", person, got)
 		}
@@ -344,16 +345,29 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 	}
 	var entered uint64
 	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_2"].EnteredBy })
-	for i, person := range []string{"bo", "cy"} {
-		w.source.person = person
-		s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1))
-		if (len(s.Moves) != 0) != (person == "bo") {
-			t.Errorf("a client of %s is offered %+v", person, s.Moves)
+	move := func(i int) cloud.Act {
+		return cloud.Act{ID: idOf(i), What: cloud.ActMove, About: "sto_2", To: "binned", For: entered}
+	}
+	w.source.person = "bo"
+	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1))
+	if len(s.Moves) == 0 {
+		t.Error("a client of bo is offered no move")
+	}
+	w.ask(move(0))
+	if a := w.source.acts[len(w.source.acts)-1]; a.ID != idOf(0) || !a.Waiting() {
+		t.Errorf("the move that a client of bo sends is kept as %+v", a)
+	}
+	w.source.person = "cy"
+	for _, path := range []string{story, "/f/fac_1/needs", "/f/fac_1/changes"} {
+		if got := w.get(path); got.Code != http.StatusNotFound {
+			t.Errorf("%s answers cy with %d", path, got.Code)
 		}
-		w.ask(cloud.Act{ID: idOf(i), What: cloud.ActMove, About: "sto_2", To: "binned", For: entered})
-		if a := w.source.acts[len(w.source.acts)-1]; a.ID != idOf(i) || a.Waiting() != (person == "bo") {
-			t.Errorf("the move that a client of %s sends is kept as %+v", person, a)
-		}
+	}
+	if _, err := w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1); err == nil {
+		t.Error("a client of cy reads the story of another")
+	}
+	if _, err := w.answers().Ask(t.Context(), "fac_1", move(1)); err == nil || !strings.Contains(err.Error(), "the right change") || len(w.source.acts) != 1 {
+		t.Errorf("the move that a client of cy sends is answered with %v, and %d acts are kept", err, len(w.source.acts))
 	}
 }
 
@@ -374,7 +388,7 @@ func TestAnActionThatWaitsForTheOrchestratorIsOfferedToWhoeverMayChange(t *testi
 			}
 		}
 	}
-	offers("unmarked", map[string]bool{"ann": true, "bo": true, "cy": false})
+	offers("unmarked", map[string]bool{"ann": true, "bo": true})
 	w.must(w.book.Release(action, "the key of the mill", keeper))
-	offers("only for the operator", map[string]bool{"ann": true, "bo": false, "cy": false})
+	offers("only for the operator", map[string]bool{"ann": true, "bo": false})
 }

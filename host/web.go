@@ -11,6 +11,8 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const OpAskedAgain = "host.asked-again"
@@ -30,6 +32,7 @@ type notDone struct {
 	Sent   time.Time `json:",omitzero"`
 	BackBy string    `json:",omitempty"`
 	BackAt time.Time `json:",omitzero"`
+	Full   bool      `json:",omitempty"`
 }
 
 func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
@@ -42,12 +45,16 @@ func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
 }
 
 func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
+	if a.What == cloud.ActMember {
+		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
 	var by engine.Actor
 	var named bool
 	person := cmp.Or(a.Person, a.By)
-	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.Person(person) })
+	f.Book.View(func(applied engine.Applied, _ engine.State) { by, named = applied.PersonOf(person, a.Maker) })
 	if a.Person != "" {
 		by = engine.Client(a.By, person)
+		by.Maker = a.Maker
 	}
 	by.Place, by.Act = cloud.Web, a.ID
 	op, err := cloud.OpTakenBack, error(engine.Refusal(cmp.Or(a.BackBy, a.By)+" took it back"))
@@ -73,7 +80,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 			title = cloud.Story(Story(*a.Story).veiled()).Named()
 		}
 	}
-	said := notDone{What: a.What, About: veil(a.About), To: veil(a.To), At: veil(a.At), Answer: veil(a.Answer), Asked: veil(a.Reason), Title: title, Reason: veil(refused.Error())}
+	said := notDone{What: a.What, About: veil(a.About), To: veil(a.To), At: veil(a.At), Answer: veil(a.Answer), Asked: veil(a.Reason), Title: title, Reason: veil(refused.Error()), Full: errors.As(err, new(engine.Crowded))}
 	if a.Back && a.What == cloud.ActReply {
 		said.For, said.Sent, said.BackBy, said.BackAt = a.For, a.Made, cmp.Or(a.BackBy, a.By), a.BackAt
 	}
@@ -130,6 +137,9 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.word(ctx, a, by)
 	case cloud.ActRequest:
 		return f.takeRequest(a, by)
+	case cloud.ActMessage:
+		_, err := f.WriteMessage(a.About, a.Reason, by)
+		return err
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }

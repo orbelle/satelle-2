@@ -290,6 +290,7 @@ func (p page) reply(s *sent, answer uint64) {
 	case g.Over != "" && asked:
 		s.State = stateStands
 		s.Why = "it is too late to take it back: " + g.Over + " at " + utc(g.OverAt)
+		s.Begun, s.BegunAt = g.Over, g.OverAt
 	case g.Over != "":
 		s.Begun, s.BegunAt = g.Over, g.OverAt
 	case asked && p.settled[back.ID].Operation == cloud.OpRefused:
@@ -399,7 +400,7 @@ func posted(r *http.Request) (cloud.Act, error) {
 func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Request) (home bool, err error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		home := false
-		f, err := h.find(r.Context(), r.PathValue("factory"))
+		f, err := h.find(r.Context(), r.PathValue("factory"), anyRight)
 		if err == nil {
 			home, err = do(r.Context(), f.ID, r)
 		}
@@ -408,7 +409,7 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			return
 		}
 		act := r.PathValue("act")
-		if home {
+		if home && h.source.Access(r.Context(), f.ID).May(engine.RightSee) {
 			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
 			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
 			return
@@ -420,6 +421,9 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
 	a, err := posted(r)
 	if err != nil {
+		return false, err
+	}
+	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
 	if a.What == cloud.ActHold || a.What == cloud.ActUnhold {
@@ -435,7 +439,7 @@ func notNamed(by actors) error {
 }
 
 func (h *Pages) names(ctx context.Context, factory string) error {
-	_, err := h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	_, err := h.read(ctx, factory, engine.RightChange, func(_ Factory, k *kept) (Answer, error) {
 		if by := h.actors(ctx, k); !by.named {
 			return Answer{}, notNamed(by)
 		}
@@ -446,11 +450,20 @@ func (h *Pages) names(ctx context.Context, factory string) error {
 
 func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
 	id := r.PathValue("act")
-	_, err = h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+	access, who := h.source.Access(ctx, factory), h.who(ctx, factory)
+	_, err = h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
 		acts, err := h.source.Acts(ctx, factory, id)
-		a, _ := actOf(acts, id)
-		if home = a.What == cloud.ActReply; !home || err != nil {
+		if err != nil {
 			return Answer{}, err
+		}
+		a, _ := actOf(acts, id)
+		home = a.What == cloud.ActReply
+		answers := home && access.May(engine.RightSee) && access.May(engine.RightAnswer)
+		if !access.May(engine.RightChange) && !answers && !ownAct(a, who) {
+			return Answer{}, ErrNotFound
+		}
+		if !home {
+			return Answer{}, nil
 		}
 		by := h.actors(ctx, k)
 		if !by.named {

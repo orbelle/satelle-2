@@ -55,6 +55,7 @@ type Status struct {
 	Parallel     *Parallel       `json:",omitempty"`
 	Remotes      *Remotes        `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
+	Messages     []Line          `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
 }
@@ -221,6 +222,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
+			if n := it.New(); n != 0 {
+				last := it.Messages[len(it.Messages)-1]
+				s.Messages = append(s.Messages, Line{Item: id, Step: it.Step, What: fmt.Sprintf("%d new, the last from %s by %s", n, last.From, last.Way), Since: &last.At})
+			}
 			if aside, ok := engine.SetAside(applied, state, id); ok {
 				asides[id] = aside
 			}
@@ -376,7 +381,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			s.Waits[i].What += ", and nobody looks for it: " + why
 		}
 	}
-	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others} {
+	for _, lines := range [][]Line{s.Runs, s.Places, s.Waits, s.Person, s.Orchestrator, s.OnHold, s.Queues, s.Others, s.Messages} {
 		for i := range lines {
 			lines[i].Title = titles[lines[i].Item]
 		}

@@ -12,10 +12,11 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
-	OpApplied   = "engine.applied"
+	OpApplied   = staff.Applied
 	OpCreated   = "engine.created"
 	OpTried     = "engine.tried"
 	OpEnded     = "engine.ended"
@@ -62,6 +63,7 @@ const (
 	CauseRequest = "request"
 	CauseLook    = "look"
 	CauseNone    = "none"
+	CauseMessage = "message"
 )
 
 type Actor struct {
@@ -71,6 +73,7 @@ type Actor struct {
 	Place string   `json:"-"`
 	Act   string   `json:"-"`
 	For   string   `json:"-"`
+	Maker string   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -92,6 +95,8 @@ type Applied struct {
 	Current string
 	Sets    map[string]*Set
 	Brought map[string]Brought
+	Members []staff.Member
+	Out     map[string]bool
 }
 
 func (a Applied) set(version string) *Set {
@@ -161,6 +166,7 @@ type Item struct {
 	Tagged     uint64
 	Raised     Raised
 	Origin     Origin
+	Messages   []Message
 	From       []string
 	Stories    []string
 
@@ -254,6 +260,7 @@ type Raised struct {
 	Host string
 	At   time.Time
 	Item string `json:",omitempty"`
+	For  string `json:",omitempty"`
 }
 
 type Origin struct {
@@ -379,6 +386,7 @@ type Created struct {
 	On         string    `json:",omitempty"`
 	Origin     Origin    `json:",omitzero"`
 	From       string    `json:",omitempty"`
+	For        string    `json:",omitempty"`
 }
 
 type tagged struct {
@@ -470,7 +478,7 @@ type folder struct {
 }
 
 func newFolder() *folder {
-	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
+	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
 		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Schedules: map[string]*Timetable{}}}
 }
 
@@ -507,6 +515,16 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "remote.") {
 		if err := f.remote(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "member.") {
+		if err := f.member(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "message.") {
+		if err := f.messages(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -794,7 +812,7 @@ func (f *folder) fold(e ledger.Event) error {
 func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	it := &Item{ID: e.Subject, Workflow: v.Workflow, Version: v.Version, Category: v.Category, Tags: v.Tags,
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
-		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From}, Origin: v.Origin,
+		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For}, Origin: v.Origin,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
 	if v.Schedule != "" {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)

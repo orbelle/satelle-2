@@ -167,6 +167,8 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 	}
 	plain, result := ledger.Event{}, ledger.Event{Operation: engine.OpFinished}
 	raised := ledger.Event{Operation: engine.OpCreated, Evidence: `{"Title":"one","From":"sto_1"}`}
+	received := ledger.Event{Operation: engine.OpMessageReceived}
+	reopened := ledger.Event{Operation: engine.OpMoved, Evidence: `{"To":"first","Cause":"message"}`}
 	wide := raised
 	wide.Evidence = `{"From":"sto_1","Text":"` + large.Evidence + `"}`
 	for name, c := range map[string]struct {
@@ -176,6 +178,8 @@ func TestABatchIsBoundedInNumberAndSizeAndNeverEmpty(t *testing.T) {
 		"at the most events":       {slices.Concat(make([]ledger.Event, batch-1), []ledger.Event{result, raised, raised}), batch - 1},
 		"at the largest size":      {[]ledger.Event{large, result, wide, raised}, 1},
 		"larger than a batch":      {[]ledger.Event{result, wide, wide, wide, plain}, 4},
+		"a message and its move":   {slices.Concat(make([]ledger.Event, batch-1), []ledger.Event{received, reopened}), batch - 1},
+		"a move of its own":        {slices.Concat(make([]ledger.Event, batch-1), []ledger.Event{received, {Operation: engine.OpMoved, Evidence: `{"To":"first","Cause":"pass"}`}}), batch},
 		"whole and with a story":   {[]ledger.Event{result, raised, plain}, 3},
 		"a story of nobody's step": {[]ledger.Event{large, {Operation: engine.OpCreated, Evidence: `{"Title":"one"}`}, large}, 2},
 	} {

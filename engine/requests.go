@@ -44,7 +44,7 @@ func (b *Book) Request(id string, c Created, by Actor) (raised string, sequence 
 			return entry{}, errThere
 		}
 		c.Workflow = b.f.applied.set(b.f.applied.Current).Requests.Workflow
-		return b.raise(id, c, 0)
+		return b.raise(id, c, by.For, 0)
 	})
 	if errors.Is(err, errThere) {
 		err = nil

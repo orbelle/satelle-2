@@ -41,7 +41,7 @@ HOST may be the word private: each private address of this machine.
   SATELLE_SERVER_OIDC_CLIENT_ID      this server's name there
   SATELLE_SERVER_OIDC_CLIENT_SECRET  this server's secret there
   SATELLE_SERVER_OIDC_NAMESPACE      the name that accounts of that sign-in service are kept under
-  SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin
+  SATELLE_SERVER_OWNER_EMAIL         the email of the owner, who is always super admin and alone makes factories; whoever a factory invites signs in too
   SATELLE_SERVER_OWNER_PRINCIPAL     the name of the owner
 
 This one is only needed while satelle-hub still runs beside the server:

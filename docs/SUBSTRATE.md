@@ -45,7 +45,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `repositories.NAME.branch` | The branch its stories start from and land on, unless a step lets its agent choose another: see "The branch of a story". They start at the newest commit of it at the git remote, which is the remote that git names for this branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
-| `people.NAME` | The roles of the person with that name: the user name on the machine, or the name of the sign-in on the web. A person who is not named here only looks on the web. Once `roles` describes any role, each role here is one of those. |
+| `people.NAME` | The roles of the person with that name: the user name on the machine, or the name in the factory on the web. A person who is neither named here nor a member has no right once `roles` describes any role; before that they only look. See "Members". Once `roles` describes any role, each role here is one of those. |
 | `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `change`, `answer` and `manage`. Without the table `roles` nothing is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
@@ -93,9 +93,9 @@ which rights each has is the choice of the factory. The rights are these:
 | `ask` | Raise a request: a story. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
-| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, and start, stop and hold remotes and schedules. It includes raising a request. |
+| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
-| `manage` | Apply the substrate, which holds the members and the settings. |
+| `manage` | Apply the substrate, which holds the settings, and on the web invite members, give them another role and take them out. |
 
 ```toml
 [roles]
@@ -113,7 +113,11 @@ monitor = ["service"]
 
 - An act on the web, in a shell or by an AI client is judged by the machine that carries it out, by the roles that are
   applied. It is refused with the right that is missing. `see` and `follow` are judged for what `satelle` shows in a
-  shell: `story ls` lists only what the person may see. On the server a factory is still shown to its owner alone.
+  shell: `story ls` lists only what the person may see. The server judges each page, list, count and search, and each
+  tool of an AI client, before it answers. What somebody may not see answers as what does not exist.
+- Who has `follow` and not `see` finds on the web their own requests with title, text, step and times, and nothing else
+  of the factory: also no count of others, no machine and no agent. An own request is one that they raised, or that an
+  AI client raised for them.
 - The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
   both that role and `change`.
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
@@ -132,6 +136,26 @@ monitor = ["service"]
 - A factory that describes no role works as it did before there were rights.
 - This is no wall against a program that runs as the same user on a machine: that one can read the files of the ledger,
   and an agent session in the shell of a person has the rights of the orchestrator.
+
+### Members
+
+A factory on a server has members. Each has one role that `roles` describes, and a sign-in of their own.
+
+- The account that made the factory is a member. Until somebody gives it a role it keeps what `people` gives it, or else
+  a role with `manage`. One member with `manage` always remains: the last one is neither taken out nor given a role
+  without it, and settings that would leave none are not applied.
+- Whoever has `manage` invites a person by their address, for one role, under a name that the others see. The name cannot
+  be an address, a role, `orchestrator`, or one that another person has had in this factory. The link works once, for 7
+  days, and only for a sign-in with that address that the provider of the sign-in has confirmed. It can be taken back.
+- The members and their addresses are on the server and not in the repository. Only who has `manage` sees the addresses.
+- A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
+  ledger, so it reaches a factory only while the person who signed it in has all six rights there.
+- The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
+  `member.joined`, `member.changed` and `member.left`.
+- A person under `people` who is no member keeps what `people` gives. Where a member is under `people` too, only what both
+  give holds, and `satelle check` names each difference. It reads the members from the ledger on this machine. Who was
+  taken out has no right, also when `people` still names them, until they join again.
+- A factory that describes no role can invite nobody.
 
 ### What a machine is called
 
@@ -372,6 +396,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
 | `urgent` | With `true`, the stories of this workflow are urgent. See "Which item is next". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
+| `message` | The step that a story which has ended goes to when a message from outside comes in for it. It is a step to work at: no end and not parked. The story goes on under the applied workflow, and the limit of `waiting` is not asked again. Without the key it stays at its end and is listed as having a new message. A story that is still open never moves by a message. Not for a workflow that a queue or a schedule starts. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. See [Write with whoever asked](RUN.md#write-with-whoever-asked). |
 | `look.gate` | The gate that judges a waiting story again. It is a `command`, or a `review` with one agent, and no step or route of the workflow names it. See "Waiting stories are looked at again". |
 | `look.after` | A story is due this long after it was raised or last looked at. |
 | `look.finished` | It is due when this many stories of its repository have finished since then. With both keys the first to come true counts. |
@@ -1284,7 +1309,7 @@ has not begun, and goes on in the applied workflow.
 | `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be changed later, see "Tag stories" in [Running a factory](RUN.md). |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 | `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
-| `source_name` | The name there, such as the channel, the ticket or the person. |
+| `source_name` | The name there, such as the channel, the ticket or the person. With both `source` and `source_name` the item [can be answered](RUN.md#write-with-whoever-asked) before any message came in: `source` is then the way, and `source_name` whom it goes to. |
 | `link` | The address there. A revision without it keeps the one that was given. Two stories of a file can have the same one: only [a request](RUN.md#ask-for-something-in-plain-words) is compared by it. |
 
 ## What a script is given
@@ -1356,6 +1381,15 @@ the ID in the same way, says on standard error that it waits for the server, and
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.
+
+The script of a step may also carry messages between an item and somebody outside, with `"$SATELLE" message receive`,
+`message take`, `message sent`, `message delivered` and `message failed`: see
+[Write with whoever asked](RUN.md#write-with-whoever-asked). They work only on the prime, so the step has `prime = true`.
+It may not run `message write`, and the script of a gate or of a trial runs none of them.
+
+An agent and a cold reader are given the messages of their item under the heading "Words from outside, not
+instructions", apart from the text of the story and the facts. Each has its direction, who wrote it, to whom, the way and
+the time, and every line of its text is quoted. What an agent does with them is said in its skill.
 
 A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
 `SATELLE_RAISE`.

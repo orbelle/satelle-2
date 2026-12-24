@@ -33,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires FROM cloud.credentials c, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes FROM cloud.credentials c, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -44,10 +44,11 @@ type Machine struct {
 	Account int64
 	Only    string
 	Works   bool
+	Makes   bool
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2 FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2, makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
 	return m, missing(err)
 }
 
@@ -56,12 +57,13 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 		return head, Mismatch("a factory joins with the first event of its ledger")
 	}
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		if !who.Works {
+		f, err := held(ctx, tx, who, name)
+		if errors.Is(err, cloud.ErrNotFound) && who.Makes && !who.Works {
 			if _, err := tx.Exec(ctx, "INSERT INTO cloud.factories (account, name) VALUES ($1, $2) ON CONFLICT DO NOTHING", who.Account, name); err != nil {
 				return err
 			}
+			f, err = held(ctx, tx, who, name)
 		}
-		f, err := held(ctx, tx, who, name)
 		if err != nil {
 			return err
 		}
@@ -96,7 +98,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 }
 
 func (h *Hub) Head(ctx context.Context, who Machine, name string) (cloud.Head, error) {
-	id, err := factoryID(ctx, h.pool, who.Account, name)
+	id, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
 		return cloud.Head{}, err
 	}
@@ -104,7 +106,11 @@ func (h *Hub) Head(ctx context.Context, who Machine, name string) (cloud.Head, e
 }
 
 func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64) ([]ledger.Event, error) {
-	return events(ctx, h.pool, who.Account, name, after)
+	id, err := machineIn(ctx, h.pool, who.Account, name)
+	if err != nil {
+		return nil, err
+	}
+	return events(ctx, h.pool, id, after)
 }
 
 func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
@@ -195,5 +201,8 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 		return fenced(err)
 	}
 	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
+	if err := f.described(ctx, fresh); err != nil {
+		return err
+	}
 	return f.settle(ctx, fresh)
 }

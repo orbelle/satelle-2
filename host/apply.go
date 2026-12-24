@@ -188,6 +188,7 @@ func Strands(ctx context.Context, dir string) (notes []string, err error) {
 	if err != nil {
 		return nil, err
 	}
+	f.Book.View(func(applied engine.Applied, _ engine.State) { notes = applied.StaffOf(set).Lessened() })
 	bringing := os.Getenv("SATELLE_ITEM")
 	if below, ok := strings.CutPrefix(dir, f.runtime("work")+string(filepath.Separator)); ok {
 		bringing, _, _ = strings.Cut(below, string(filepath.Separator))

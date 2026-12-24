@@ -23,6 +23,7 @@ type tile struct {
 	Name    string
 	Href    string
 	Fault   bool
+	Bare    bool
 	Serving int
 	Last    time.Time
 	Counts  []count
@@ -82,6 +83,13 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 
 func (h *Pages) tile(ctx context.Context, f Factory) tile {
 	t := tile{Name: f.Name, Href: Address(f.ID)}
+	if access := h.source.Access(ctx, f.ID); !access.May(engine.RightSee) {
+		t.Bare = true
+		if !access.May(engine.RightFollow) {
+			t.Href = ""
+		}
+		return t
+	}
 	k := h.keep(f)
 	defer h.release(k)
 	k.mu.Lock()
@@ -161,7 +169,14 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 		return nil, err
 	}
 	for _, f := range all.Factories {
+		access := h.source.Access(ctx, f.ID)
+		if len(access.Rights) == 0 {
+			continue
+		}
 		said = append(said, f.ID, f.Name)
+		if !access.May(engine.RightSee) {
+			continue
+		}
 		if seen, err := h.seen(ctx, f.ID); err == nil {
 			said = append(said, seen.Head, serving(seen.Hosts), goneOf(seen.Hosts))
 		}

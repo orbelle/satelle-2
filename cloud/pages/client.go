@@ -83,7 +83,7 @@ type actors struct {
 }
 
 func (h *Pages) actors(ctx context.Context, k *kept) (by actors) {
-	client, person := h.source.Who(ctx)
+	client, person := h.source.Who(ctx, k.id)
 	by.client = engine.Client(client, person)
 	by.person, by.named = k.applied.Person(person)
 	by.may = by.named && k.applied.May(by.person, engine.RightChange) == nil
@@ -166,7 +166,13 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 	if !a.Whole() {
 		return Answer{}, errAct
 	}
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+	if _, err := h.find(ctx, factory, anyRight); err != nil {
+		return Answer{}, err
+	}
+	if err := h.judge(ctx, factory, a); err != nil {
+		return Answer{}, err
+	}
+	return h.read(ctx, factory, anyRight, func(f Factory, k *kept) (Answer, error) {
 		if a.What == cloud.ActRequest && !k.applied.TakesRequests() {
 			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
 		}
@@ -178,11 +184,15 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 }
 
 func (h *Pages) Act(ctx context.Context, factory, id string) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) { return h.became(ctx, f, k, id) })
+	right := engine.RightFollow
+	if h.source.Access(ctx, factory).May(engine.RightAsk) {
+		right = engine.RightAsk
+	}
+	return h.read(ctx, factory, right, func(f Factory, k *kept) (Answer, error) { return h.became(ctx, f, k, id) })
 }
 
 func (h *Pages) Retract(ctx context.Context, factory, id string) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+	return h.read(ctx, factory, engine.RightAsk, func(f Factory, k *kept) (Answer, error) {
 		if err := h.source.TakeBackFor(ctx, f.ID, id); err != nil {
 			return Answer{}, err
 		}
@@ -199,8 +209,9 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	if err != nil {
 		return Answer{}, err
 	}
+	sees, name := h.source.Access(ctx, f.ID).May(engine.RightSee), h.who(ctx, f.ID)
 	act, found := actOf(acts, id)
-	if !found {
+	if !found || !sees && !ownAct(act, name) {
 		return Answer{}, cloud.Refuse(http.StatusNotFound, "There is no such act in this factory.")
 	}
 	if later(acts, k.head) {
@@ -213,7 +224,11 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 		return Answer{}, err
 	}
 	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts, acts: acts}
-	a := p.sent(act).told()
+	became := p.sent(act)
+	if !sees {
+		became = became.plain(k, name)
+	}
+	a := became.told()
 	if a.Story != "" {
 		a.Page = h.site.Base + p.Story(a.Story)
 	}
@@ -252,12 +267,21 @@ func (s sent) told() ActAnswer {
 }
 
 func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
-	return h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
-		a := FormAnswer{Repositories: known(k.known.Repositories), Categories: known(k.known.Categories), Tags: known(k.known.Tags), First: []FirstAnswer{}}
+	sees := h.source.Access(ctx, factory).May(engine.RightSee)
+	right := engine.RightAsk
+	if sees {
+		right = engine.RightSee
+	}
+	return h.read(ctx, factory, right, func(_ Factory, k *kept) (Answer, error) {
+		offers := k.known
+		if !sees {
+			offers = k.settings()
+		}
+		a := FormAnswer{Repositories: known(offers.Repositories), Categories: known(offers.Categories), Tags: known(offers.Tags), First: []FirstAnswer{}}
 		set := k.applied.Sets[k.applied.Current]
 		if set == nil {
 			a.Note = "No workflow is applied in this factory, so it takes no story."
-			return Answer{atStories, a}, nil
+			return Answer{"", a}, nil
 		}
 		names := []string{}
 		for _, r := range set.Rules.Rule {
@@ -268,6 +292,9 @@ func (h *Pages) Form(ctx context.Context, factory string) (Answer, error) {
 				gates, _ := fitting(slices.Concat(flow.Steps[flow.Start].Gates...), sizeWays)
 				a.First = append(a.First, FirstAnswer{name, flow.Start, append([]string{}, gates...)})
 			}
+		}
+		if !sees {
+			return Answer{"", a}, nil
 		}
 		if a.Example = k.example(set); a.Example == nil {
 			a.Note = "No story of this factory has passed its first gates as they are now, so there is no example."

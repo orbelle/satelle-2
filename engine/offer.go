@@ -7,9 +7,10 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
-const Orchestrator = "orchestrator"
+const Orchestrator = staff.Orchestrator
 
 type Way struct {
 	To string
@@ -17,8 +18,14 @@ type Way struct {
 }
 
 func (a Applied) Person(name string) (Actor, bool) {
-	roles, named := a.set(a.Current).People[name]
-	return Actor{Name: name, Kind: ledger.KindPerson, Roles: append(slices.Clone(roles), Orchestrator)}, named
+	crew := a.staff()
+	return Actor{Name: name, Kind: ledger.KindPerson, Roles: append(crew.RolesOf(name), Orchestrator)}, crew.Named(name)
+}
+
+func (a Applied) PersonOf(name, maker string) (Actor, bool) {
+	by, named := a.madeBy(maker).Person(name)
+	by.Maker = maker
+	return by, named
 }
 
 func Client(name, person string) Actor {

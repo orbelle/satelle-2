@@ -92,7 +92,7 @@ func (d decider) room(refusal, category string, tags []string, ahead int) (note 
 	}
 	rule := d.applied.set(d.applied.Current).Waiting.letsIn(category, tags)
 	if rule == "" {
-		return "", refuse("%s: %s; %s", refusal, i, i.again())
+		return "", Crowded{Refusal(fmt.Sprintf("%s: %s; %s", refusal, i, i.again()))}
 	}
 	return fmt.Sprintf("let in above the limit, %s; %s", rule, i), nil
 }

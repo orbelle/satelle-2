@@ -338,18 +338,21 @@ func (c call) asked() (s host.Story, err error) {
 			return s, err
 		}
 	}
+	s.Text, err = wordsGiven(args)
+	return s, err
+}
+
+func wordsGiven(args []string) (string, error) {
 	switch {
 	case len(args) > 1 || len(args) == 1 && strings.HasPrefix(args[0], "--") && len(strings.Fields(args[0])) == 1:
-		return s, errUsage
+		return "", errUsage
 	case len(args) == 1:
-		s.Text = args[0]
-		return s, nil
+		return args[0], nil
 	case isTerminal(os.Stdin):
-		return s, errUsage
+		return "", errUsage
 	}
 	text, err := io.ReadAll(os.Stdin)
-	s.Text = string(text)
-	return s, err
+	return string(text), err
 }
 
 func (c call) keeps(id string, away host.Away, err error) error {

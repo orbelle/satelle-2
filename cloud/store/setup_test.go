@@ -94,7 +94,7 @@ func TestAC1AC6TheServerMakesTheSameOfAnEmptyDatabaseAndOfThoseOfV234AndV235(t *
 		}
 		said, err := started(t, d.Setup(cloudtest.Ann))
 		must(t, err)
-		if want := "was at version " + c.before + " and is at version 12, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
+		if want := "was at version " + c.before + " and is at version 13, after "; !strings.Contains(said, want) || strings.Count(said, "\n") != 1 {
 			t.Errorf("AC7: on %q the server says %q", c.version, said)
 		}
 		conn := connect(t, d.Owner)
@@ -179,8 +179,8 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	got := column(t, conn, rights, d.HubRole)
 	slices.Sort(got)
 	if want := []string{"acts SELECT", "acts.event UPDATE", "acts.handed UPDATE", "cloud USAGE", "credentials.account SELECT", "credentials.expires SELECT", "credentials.factory SELECT", "credentials.hash SELECT",
-		"credentials.id SELECT", "credentials.machine SELECT", "credentials.signed SELECT", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT",
-		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE", "orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
+		"credentials.id SELECT", "credentials.machine SELECT", "credentials.makes SELECT", "credentials.signed SELECT", "described INSERT", "described SELECT", "described UPDATE", "events INSERT", "events SELECT", "factories INSERT", "factories SELECT",
+		"hosts INSERT", "hosts SELECT", "hosts UPDATE", "leases DELETE", "leases INSERT", "leases SELECT", "leases UPDATE", "members SELECT", "orders DELETE", "orders INSERT", "orders SELECT", "orders UPDATE", "primes INSERT", "primes SELECT", "primes UPDATE", "version SELECT"}; !slices.Equal(got, want) {
 		t.Errorf("AC2: the hub may %q", got)
 	}
 
@@ -263,28 +263,28 @@ func TestAC3AHubThatStartsFirstNeedsNoRestart(t *testing.T) {
 func TestAC4AServiceWorksOnANewerSchemaWhenTheLowestVersionSaysSo(t *testing.T) {
 	t.Parallel()
 	d := cloudtest.Migrated(t)
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 13, lowest = 12")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 14, lowest = 13")
 	cloudtest.Exec(t, d.Server, "CREATE TABLE cloud.later (id integer)", "GRANT SELECT ON cloud.later TO "+d.HubRole)
-	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 13 and is at version 13") {
+	if said, err := started(t, d.Setup(cloudtest.Ann)); err != nil || !strings.Contains(said, "was at version 14 and is at version 14") {
 		t.Errorf("AC4: the release before, on a schema that it may use: %v %s", err, said)
 	}
 	must(t, ready(t, d.Hub))
 	if got := column(t, connect(t, d.Owner), rights, d.HubRole); !slices.Contains(got, "later SELECT") {
 		t.Errorf("AC4: an older server took from the newer hub a right: %q", got)
 	}
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 13")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = 14")
 	refused := func(name, want string) {
 		t.Helper()
 		if err := ready(t, d.Hub); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("AC4: the hub, %s: %v", name, err)
 		}
 	}
-	refused("on a schema that it may not use", "needs a program of version 13 or later")
+	refused("on a schema that it may not use", "needs a program of version 14 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET lowest = NULL")
-	refused("on a later schema that names no lowest version", "needs a program of version 13 or later")
+	refused("on a later schema that names no lowest version", "needs a program of version 14 or later")
 	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 1, lowest = 1")
-	refused("on a schema that is behind", "this program needs 12")
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 12", "ALTER TABLE cloud.version DROP COLUMN lowest")
+	refused("on a schema that is behind", "this program needs 13")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 13", "ALTER TABLE cloud.version DROP COLUMN lowest")
 	must(t, ready(t, d.Hub))
 }
 
@@ -318,7 +318,7 @@ func TestAC7EachCheckThatFailsIsNamedWithWhatRepairsIt(t *testing.T) {
 		q.Set("default_transaction_read_only", "on")
 		u.RawQuery = q.Encode()
 	}), write, "give it the login that owns")
-	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 13, lowest = 13")
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.version SET version = 14, lowest = 14")
 	refused("a schema of later", d.Server, know, "deploy a satelle-server that knows it")
 	empty := cloudtest.Empty(t)
 	cloudtest.Exec(t, empty.Server, "CREATE SCHEMA cloud", "CREATE TABLE cloud.accounts (id integer)")
@@ -346,7 +346,11 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 	defer func() { s.server.Close() }()
 	mayAs := func(name, subject string) {
 		t.Helper()
-		session, err := s.server.SignIn(t.Context(), subject)
+		email := cloudtest.Ann.Email
+		if subject == bob.Subject {
+			email = bob.Email
+		}
+		session, err := s.server.SignIn(t.Context(), subject, email)
 		must(t, err)
 		if who, err := s.server.Session(t.Context(), session); err != nil || who.ID != account || who.Principal != "ann" {
 			t.Errorf("AC5: %s: %+v %v", name, who, err)
@@ -394,7 +398,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 		t.Error("AC5: a key of the earlier owner signs in")
 	}
 	mayAs("the owner that the settings now name", bob.Subject)
-	late, err := earlier.SignIn(t.Context(), cloudtest.Ann.Subject)
+	late, err := earlier.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
 	if _, err := s.server.Session(t.Context(), late); err == nil {
 		t.Error("AC5: a copy with the earlier settings signed the earlier owner in to the new one")
@@ -403,7 +407,7 @@ func TestAC5TheOwnerInTheSettingsIsSuperAdminWhateverTheDatabaseHolds(t *testing
 
 	cloudtest.Exec(t, d.Owner, "TRUNCATE cloud.accounts CASCADE")
 	again(cloudtest.Ann)
-	session, err = s.server.SignIn(t.Context(), "sub-ann")
+	session, err = s.server.SignIn(t.Context(), "sub-ann", cloudtest.Ann.Email)
 	must(t, err)
 	if who, err := s.server.Session(t.Context(), session); err != nil || who.Principal != "ann" {
 		t.Errorf("AC5: a row that was removed: %+v %v", who, err)

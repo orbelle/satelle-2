@@ -45,7 +45,7 @@ func (w *world) person(name string) Actor {
 	return by
 }
 
-func staff(t *testing.T, described bool) *world {
+func rostered(t *testing.T, described bool) *world {
 	t.Helper()
 	sets := []*Set{staffed("one"), staffed("two")}
 	for _, set := range sets {
@@ -79,6 +79,14 @@ func staff(t *testing.T, described bool) *world {
 	said.Session = "another"
 	w.must(w.book.Finish(said, satelle))
 	w.must(w.book.StartRemote("rem_1", "far", "", w.person("ann")))
+	w.must(w.book.Create("written", Created{Workflow: "letter", Origin: Origin{Source: "mail", Name: "eve"}}, w.person("ann")))
+	for range 2 {
+		_, err = w.book.WriteMessage("written", "a word", w.person("ann"))
+		w.must(err)
+	}
+	taken, err := w.book.TakeMessage("mail", satelle)
+	w.must(err)
+	w.must(w.book.MessageSent(taken.ID, "", satelle))
 	return w
 }
 
@@ -123,7 +131,7 @@ func TestCheckRefusesRolesThatLeaveAPersonOrTheFactoryWithoutRights(t *testing.T
 
 func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 	t.Parallel()
-	w, free := staff(t, true), staff(t, false)
+	w, free := rostered(t, true), rostered(t, false)
 	newID := func() (string, error) { return "tsk_new", nil }
 	acts := []struct {
 		name, right string
@@ -187,6 +195,24 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		{"say what was seen", RightChange, func(_ *world, b *Book, by Actor) error {
 			return b.Act(RightChange, "host.seen", "", struct{}{}, by)
 		}},
+		{"write a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.WriteMessage("written", "another word", by)
+			return err
+		}},
+		{"receive a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.ReceiveMessage("written", Message{From: "eve", To: "us", Way: "mail", WayID: "1", Text: "a word"}, by)
+			return err
+		}},
+		{"take a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.TakeMessage("mail", by)
+			return err
+		}},
+		{"say that a message was delivered", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.MessageDelivered(w.item("written").Messages[0].ID, by)
+		}},
+		{"say that a message failed", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.MessageFailed(w.item("written").Messages[0].ID, "no such address", by)
+		}},
 		{"answer an action", RightAnswer, func(w *world, b *Book, by Actor) error { return b.Reply(w.called("told").ID, "1", "", by) }},
 		{"take an answer back", RightAnswer, func(w *world, b *Book, by Actor) error {
 			_, err := b.TakeBack(w.item("answered").Given[0].Event, "", by)
@@ -234,7 +260,7 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 
 func TestTheNamesInByAndPersonHoldBesideTheRights(t *testing.T) {
 	t.Parallel()
-	w := staff(t, true)
+	w := rostered(t, true)
 	acts := map[string]func(b *Book, by Actor) error{
 		"the route from inbox to burnt is for owner, and ann is not one": func(b *Book, by Actor) error { return b.Move("plain", "burnt", "", "", by) },
 		"is for the person owner to answer, and ann is not": func(b *Book, by Actor) error {
@@ -254,7 +280,7 @@ func TestTheNamesInByAndPersonHoldBesideTheRights(t *testing.T) {
 
 func TestTheOrchestratorAndAClientNeverAnswerOrManage(t *testing.T) {
 	t.Parallel()
-	w := staff(t, true)
+	w := rostered(t, true)
 	for role, by := range map[string]Actor{Orchestrator: orchestrator, "keeper": Client("Claude for ann", "ann")} {
 		b, store := w.copy()
 		for what, do := range map[string]func() error{

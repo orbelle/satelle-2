@@ -52,7 +52,7 @@ type more []Rest
 
 type FactoryAnswer struct {
 	Factory string `json:"factory"`
-	Needs   int    `json:"needs_a_person"`
+	Needs   *int   `json:"needs_a_person,omitempty"`
 	Fault   string `json:"fault,omitempty"`
 	Page    string `json:"page"`
 }
@@ -339,8 +339,8 @@ func inside[A, B any](shown []A, p part, whole, size, asked int, show func(A) B)
 	return listOf(shown, p.Count, (p.Number-1)*whole, size, asked, show)
 }
 
-func (h *Pages) read(ctx context.Context, factory string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	f, err := h.find(ctx, factory)
+func (h *Pages) read(ctx context.Context, factory, right string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
+	f, err := h.find(ctx, factory, right)
 	if err != nil {
 		return Answer{}, err
 	}
@@ -357,7 +357,7 @@ func (h *Pages) read(ctx context.Context, factory string, do func(f Factory, k *
 }
 
 func (h *Pages) named(ctx context.Context, factory, story string, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
-	return h.read(ctx, factory, func(f Factory, k *kept) (a Answer, err error) {
+	return h.read(ctx, factory, engine.RightSee, func(f Factory, k *kept) (a Answer, err error) {
 		if story == "" || k.worked(story) {
 			hosts, err := h.source.Hosts(ctx, f.ID)
 			if err != nil {
@@ -381,8 +381,11 @@ func (h *Pages) Factories(ctx context.Context, page int) (Answer, error) {
 		return Answer{}, err
 	}
 	return Answer{h.site.Base + Root, pick(list, perDetail, page, func(f Factory) FactoryAnswer {
+		if !h.source.Access(ctx, f.ID).May(engine.RightSee) {
+			return FactoryAnswer{Factory: f.ID, Page: h.site.Base + Address(f.ID)}
+		}
 		l := h.listed(ctx, f)
-		a := FactoryAnswer{Factory: f.ID, Needs: l.Needs, Page: h.site.Base + l.Href}
+		a := FactoryAnswer{Factory: f.ID, Needs: &l.Needs, Page: h.site.Base + l.Href}
 		if l.Fault {
 			a.Fault = "its ledger cannot be read now"
 		}
@@ -563,6 +566,9 @@ func (k *kept) listed(ctx context.Context, q url.Values, size, asked int) (*list
 }
 
 func (h *Pages) Stories(ctx context.Context, factory string, by Filter, page int) (Answer, error) {
+	if h.only(ctx, factory) {
+		return h.ownStories(ctx, factory, by, page)
+	}
 	return h.named(ctx, factory, "", func(_ Factory, k *kept) (Answer, error) {
 		q, err := by.query()
 		if err != nil {
@@ -588,6 +594,9 @@ func (k *kept) carriedOf(queue, id string) CarriedAnswer {
 }
 
 func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, carries int) (Answer, error) {
+	if h.only(ctx, factory) {
+		return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) { return Answer{cloud.StoryAt(id), r.answer(true)}, nil })
+	}
 	return h.named(ctx, factory, id, func(_ Factory, k *kept) (Answer, error) {
 		q := url.Values{"page": {outer(events, perDetail, rows)}, "carried": {outer(carries, perList, some)}}
 		t, err := k.tell(ctx, id, q)
@@ -622,7 +631,7 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) {
 	_, content, found := story(k, asking(ctx, id, q))
 	if !found {
-		return told{}, cloud.Refuse(http.StatusNotFound, "There is no such story in this factory.")
+		return told{}, noStory
 	}
 	return content.(told), nil
 }
@@ -794,6 +803,9 @@ func (k *kept) remotes() string {
 }
 
 func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Answer, error) {
+	if h.only(ctx, factory) {
+		return h.ownText(ctx, factory, id, of, from)
+	}
 	story := id
 	switch kind, _, _ := strings.Cut(of, " "); kind {
 	case "event", "machine", "agent":
@@ -804,19 +816,28 @@ func (h *Pages) Text(ctx context.Context, factory, id, of string, from int) (Ans
 		if err != nil {
 			return Answer{}, err
 		}
-		if from < 0 || from > len(whole) || from < len(whole) && !utf8.RuneStart(whole[from]) {
-			return Answer{}, refuse("No character of this text begins at byte %d. It has %d bytes, and each answer names the next one to ask from.", from, len(whole))
-		}
-		a := TextAnswer{Of: of, From: from, Bytes: len(whole), Text: fit(whole[from:], sizeText)}
-		if next := from + len(a.Text); next < len(whole) {
-			a.Next = next
-		}
-		return Answer{page, a}, nil
+		return partOf(page, whole, of, from)
 	})
 }
 
+var (
+	noStory = cloud.Refuse(http.StatusNotFound, "There is no such story in this factory.")
+	noText  = refuse("There is no such text. Ask for one that an answer names under more.")
+)
+
+func partOf(page, whole, of string, from int) (Answer, error) {
+	if from < 0 || from > len(whole) || from < len(whole) && !utf8.RuneStart(whole[from]) {
+		return Answer{}, refuse("No character of this text begins at byte %d. It has %d bytes, and each answer names the next one to ask from.", from, len(whole))
+	}
+	a := TextAnswer{Of: of, From: from, Bytes: len(whole), Text: fit(whole[from:], sizeText)}
+	if next := from + len(a.Text); next < len(whole) {
+		a.Next = next
+	}
+	return Answer{page, a}, nil
+}
+
 func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err error) {
-	missing := refuse("There is no such text. Ask for one that an answer names under more.")
+	missing := noText
 	kind, name, _ := strings.Cut(of, " ")
 	switch kind + " " {
 	case "queue ":

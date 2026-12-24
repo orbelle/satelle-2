@@ -65,7 +65,7 @@ func open(t *testing.T) stage {
 
 func (s stage) ann(t *testing.T) (account int64, session string) {
 	t.Helper()
-	session, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject)
+	session, err := s.server.SignIn(t.Context(), cloudtest.Ann.Subject, cloudtest.Ann.Email)
 	must(t, err)
 	who, err := s.server.Session(t.Context(), session)
 	must(t, err)
@@ -115,6 +115,8 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"SELECT * FROM cloud.devices",
 		"SELECT made FROM cloud.credentials",
 		"SELECT * FROM cloud.passes",
+		"SELECT * FROM cloud.invitations",
+		"UPDATE cloud.members SET role = 'x'",
 		"UPDATE cloud.credentials SET expires = NULL",
 		"INSERT INTO cloud.credentials (hash, account, machine) VALUES ('', 1, '')",
 		"DELETE FROM cloud.credentials",
@@ -352,6 +354,7 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 	}
 	_, err := s.hub.Add(t.Context(), anns, "trial", 0, events)
 	must(t, err)
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.factories (account, name) SELECT id, 'trial' FROM cloud.accounts WHERE principal = 'bob'")
 	_, err = s.hub.Join(t.Context(), bobs, "trial", cloudtest.Ledger(1, "of bob")[0])
 	must(t, err)
 	got, err := reader.Factories(t.Context(), ann)
