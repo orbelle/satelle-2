@@ -6,15 +6,15 @@
 
 {{define "open"}}{{template "top" .}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
-{{range $place := .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
+{{range $place := .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Stopped}} <span class="count tone-held">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}{{end}}</nav>
 <div class="entries">{{template "fresh" .}}{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
 
 {{define "close"}}</div>
-<nav class="labels" aria-label="Categories and tags">{{range .Labels}}{{if .First}}<section><h2>{{.Name}}</h2>
-{{template "labels" .First}}{{with .Others}}<details><summary>{{len .}} more</summary>
+<nav class="labels" aria-label="Categories and tags">{{range .Labels}}{{if or .First .Others}}<section><h2>{{.Name}}</h2>
+{{with .First}}{{template "labels" .}}{{end}}{{with .Others}}<details><summary>{{len .}} more</summary>
 {{template "labels" .}}</details>{{end}}</section>
 {{end}}{{end}}</nav></div>
 {{template "bottom" .}}{{end}}
@@ -62,7 +62,7 @@
 {{template "rows" .}}</div>{{template "cut" .}}{{end}}
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
-<h1>Now</h1>{{$page := .}}
+<h1>Active</h1>{{$page := .}}
 {{range .Lines}}<p class="meta" id="{{.ID}}">Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</p>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if .Rows}}<section class="group"><h2>Issues <span class="count">{{len .Rows}}</span></h2>

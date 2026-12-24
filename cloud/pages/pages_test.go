@@ -671,7 +671,7 @@ func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 	w := filled(t)
 	for path, want := range map[string][]string{
-		"/f/fac_1/":              {"inking", "monday", "idea"},
+		"/f/fac_1/":              {"inking", "monday"},
 		"/f/fac_1/machines":      {"Atelier"},
 		"/f/fac_1/stories":       {"inking", "limbo", "shelf", "idea"},
 		"/f/fac_1/stories/sto_4": {"essay", "critic", "worthy", "patron", "printed"},

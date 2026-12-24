@@ -78,13 +78,13 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("AC3: a load changes the mark of a page that does not show it, or not of one that does")
 	}
 	if w.mark("?less=1") != troubles {
-		t.Error("a new measure of a calm machine changes the mark of Now")
+		t.Error("a new measure of a calm machine changes the mark of Active")
 	}
 	held := attic
 	held.Offer = offers("2.3.32", "0123abcd", 1, 2, "")
 	w.source.beat(nuc, held)
 	if w.mark("") != narrow || w.mark("?less=1") == troubles {
-		t.Error("a machine that takes less changes the mark of a page that does not show it, or not that of Now")
+		t.Error("a machine that takes less changes the mark of a page that does not show it, or not that of Active")
 	}
 
 	gone, prime, fails := attic, attic, nuc

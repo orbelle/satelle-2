@@ -76,7 +76,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	w.shows(page, "Scriptorium active last event", "Actions 3", "Broken its ledger cannot be read now")
 
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
-	w.shows(page, "Now", "Sonnet of dust")
+	w.shows(page, "Active", "Sonnet of dust")
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
 	for _, l := range o.Runs.Items {
 		w.shows(home, l.Story+" "+l.Step+" "+strings.Replace(l.Who, "@", " @ ", 1)+" "+l.Title)

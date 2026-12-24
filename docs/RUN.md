@@ -309,7 +309,7 @@ satelle unhold sto_1
   and the page says so.
 - The time on hold does not use up the limit of a step. A story on hold is
   not moved: take it off first.
-- `satelle status`, the view On hold of the pages and the AI clients say what
+- `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped is
   what a parked step or a queue leaves to the orchestrator. Only Actions is
   counted as needing a person. A parked step says with `for` in which list
@@ -339,31 +339,40 @@ satelle schedule unhold tidy
 
 ## The pages of a factory
 
-A factory opens on Now. On a wide screen the views of its work stand on the left,
-each with a count. Actions and Inbox have a page of their own, and each other view is
-a filter of the page Stories. Every open story and task, and each
-queue that waits for a person or the orchestrator, is in exactly one view, by the
-first of these that holds:
+A factory opens on Active. On a wide screen the menu stands on the left:
+
+- Active, with how many items run, and before that how many have stopped, when there
+  are any
+- Actions, with how many there are
+- Inbox, with the number of new requests, in a factory that has one. See "The inbox"
+- Stories, with how many are open. Tasks are not counted
+- below a line: Epics, in a factory that names them, Performance, and Machines and Agents
+  once one is known
+- the categories and the tags of what is open. The first ten of each are shown, and the
+  others open under More. A tag that only one open story carries is always there
+
+Active shows Actions, Stopped and Running, and above them the group Issues while a
+machine or an agent is in trouble. See "Issues on Active".
+
+The page Stories has a filter for each step, queue and state. Every open story and
+task, and each queue that waits for a person or the orchestrator, is in exactly one of
+these views, by the first that holds:
 
 1. Running: a machine works on it.
 2. Actions: a person can decide. Where actions are for the orchestrator first, those that still wait for it are here too.
 3. Stopped: it waits for the orchestrator. A schedule whose last task failed is here too.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
-6. A view for each step at that place. The first shows how many wait and how many may.
+6. A view for each step at that place.
 7. A view for each queue.
 8. Waiting: the rest.
 
-Inbox shows the requests of the factory in addition to that view. See "The inbox".
-
-Now shows Actions, Stopped and Running, and above them the group Issues while a
-machine or an agent is in trouble. See "Issues on Now". A view with nothing in it
-is left out, except Now and Running. Machines starts with the applied commit, the limit of
-stories and the load of the groups. It also lists each schedule with its last
+Machines starts with the applied commit, how many stories wait to start and how many
+may, and the load of the groups. It also lists each schedule with its last
 run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
-it. The search looks through all views, and each
-category and tag under them opens it.
+it. The search looks through all views. A click on a category or a tag opens Stories
+with that filter.
 
 Above the list of the page Stories is one filter for All and one for each view that
 holds something. A filter shows its view alone, together with the words, categories,
@@ -380,9 +389,9 @@ story, and those come first. A click opens an epic in place with its open
 stories, and the tag on the page of a story leads there. See "Epics" in
 [SUBSTRATE.md](SUBSTRATE.md).
 
-On a screen narrower than 820 pixels the page of a factory shows only Now, without
+On a screen narrower than 820 pixels the page of a factory shows only Active, without
 the menu, the search and the labels. Every other address still opens there, and has
-a link to Now.
+a link to Active.
 
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
 view, the ID, the step, who works on it at which machine, the title with why it
@@ -397,12 +406,12 @@ The opened part holds:
 - a link to the story, and the forms for a move, a hold, an answer or the
   start of a queue
 
-Now also has the address `/f/FACTORY/now`. After an answer, a move, a hold, taking
+Active also has the address `/f/FACTORY/now`. After an answer, a move, a hold, taking
 off a hold or the start of a queue the person is there. A line at its top says what was
 sent and for which item, links to the page of what was sent, and says that it waits for a
 machine to take it, that it was refused and why, or that the person has to confirm it.
-Until a machine took it, its entry on Now has no form. Only the browser that sent it shows
-the line, and only to the person who did. The line goes when Now is opened or loaded
+Until a machine took it, its entry on Active has no form. Only the browser that sent it shows
+the line, and only to the person who did. The line goes when Active is opened or loaded
 again after a machine took it. The line of a refusal goes once its page was opened.
 
 An item with an action that is with the operator has a row of its action in Actions
@@ -417,7 +426,7 @@ machines that have it. A click on a machine, an agent, a category or a tag opens
 the search with it: `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
 
-Performance, the last view, is experimental. It has a row for each repository of
+Performance is experimental. It has a row for each repository of
 the factory and one for the factory itself: lead time, deploys, change failure
 and time to restore, then throughput, stories in work, stories that wait to
 start and open faults. Each heading says how its figure is made. The period is 7
@@ -435,9 +444,9 @@ that queue, and otherwise the stories that count.
 
 ### The inbox
 
-A factory whose substrate has the table `inbox` has the view Inbox right after Actions,
-with the number of new requests. The key `inbox.name` gives the view another name. The
-factory still opens on Now. [SUBSTRATE.md](SUBSTRATE.md) describes the table under "The
+A factory whose substrate has the table `inbox` has the entry Inbox right after Actions,
+with the number of new requests, as in `1 new`. The key `inbox.name` gives it another name.
+The factory still opens on Active. [SUBSTRATE.md](SUBSTRATE.md) describes the table under "The
 inbox of a factory". The requests are grouped by status, the newest first. A row has the
 ID, the status, the source, the title, how many of its stories are done, and how long ago
 it was raised.
@@ -450,7 +459,7 @@ Requests that have ended are left out, and a switch above the groups says how ma
 are and shows them. The search finds a request by its words and by its source, as in
 `slack`, `#shop` or `source:slack`.
 
-### Issues on Now
+### Issues on Active
 
 Issues has a row for each machine that does not answer, cannot work, does not
 serve, lacks a program or a sign-in, or takes less work because it is too busy. It
@@ -563,7 +572,7 @@ Or answer it on the page of the factory, in the view Actions, where a click open
 - Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime, and the action leaves the list once it is carried out. You are back at
-  Now at once, and there the action has no form while the answer waits. When somebody
+  Active at once, and there the action has no form while the answer waits. When somebody
   else was first, the page says who and what they answered, and nothing is changed.
 - Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
   where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
@@ -740,7 +749,7 @@ and in `satelle status`.
 
 ## Finish what holds the most back
 
-There is no list of what to finish next. In the views 5 to 8 of the pages, and in
+There is no list of what to finish next. In the views 5 to 8 of the page Stories, and in
 `satelle status`, what holds the most back is the first, and of those that hold back
 as many, the one raised first. `satelle status` says under each story how many it
 holds back. When a gate of the factory says that there is no more room, the lines at
