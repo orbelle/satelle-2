@@ -343,8 +343,9 @@ func next(events []ledger.Event) []ledger.Event {
 }
 
 func ofResult(e ledger.Event) bool {
-	var c struct{ From string }
-	return e.Operation == engine.OpCreated && json.Unmarshal([]byte(e.Evidence), &c) == nil && c.From != ""
+	var c struct{ From, Cause string }
+	return (e.Operation == engine.OpCreated || e.Operation == engine.OpMoved) && json.Unmarshal([]byte(e.Evidence), &c) == nil &&
+		(e.Operation == engine.OpCreated && c.From != "" || c.Cause == engine.CauseMessage)
 }
 
 func MachineMayAct(root, act string) error {

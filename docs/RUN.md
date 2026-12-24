@@ -518,6 +518,66 @@ done < "$at/each"
 - Who can write in the other system can then ask something of the factory. Choose what
   the script takes, as the label does here.
 
+## Write with whoever asked
+
+An item keeps the messages between the factory and whoever asked for it. Satelle records
+them and knows no mail: another program, or a script of a [schedule](SUBSTRATE.md#schedules),
+brings them in and carries them out.
+
+```sh
+satelle message write sto_1 "Which lamp is it?"
+satelle message receive sto_1 --way mail --id "<42@mail.example.com>" --from eve@example.com < answer.txt
+satelle message receive sto_1 --way mail --id "<43@mail.example.com>" --from eve@example.com --to house@example.com "Thank you"
+```
+
+- Only a person of the factory or the orchestrator writes a message. The agent of a step, an
+  AI client and a script cannot. The prime also takes the act `message` from the web, but the
+  pages have no form for it yet.
+- A message goes to whoever wrote the last one that came in, by the same way. When none
+  came in, it goes to the `source_name` of the item, by its `source`. An item that lacks one
+  of the two, and to which no message came in, declines it and says so.
+- `WAY` is a word of your choice, such as `mail`. The one that brings a message in uses the
+  same word as the one that carries the answers.
+- A message with a way and an ID that the item has already prints the number that it has,
+  and nothing is added. So the program that brings messages in can run again.
+- The values of secrets are taken out before a message is recorded, in both directions, and
+  once more as it is given out.
+- `satelle story show` lists the messages in order with their state, and `satelle log` each
+  change. A message that came in is new until somebody writes back or the item moves.
+  `satelle status` lists the items with new messages, also those that have ended, and
+  `satelle story ls` marks them.
+- A story that has ended stays there, unless its workflow names a step with
+  [`message`](SUBSTRATE.md#the-workflow-files).
+
+### Carry the messages out
+
+```sh
+satelle message take mail
+satelle message sent 57 --id "<44@mail.example.com>"
+satelle message delivered 57
+satelle message failed 57 "there is no such address"
+```
+
+`take` prints a message with its item, `ID`, `To` and `Text`. That `ID` is the number that
+the other commands take.
+
+| State | What it means |
+|---|---|
+| `waits` | It was written. Once it was given out, `satelle story show` says when and on which machine. |
+| `sent` | The way took it. Only a message that was given out can be sent. |
+| `delivered` | It arrived. This is final. |
+| `failed` | It did not get there, for the reason given. This is final. |
+
+- A message is given out at most once, also when the program that took it dies before it was
+  sent, or when another machine becomes prime. It then stays at `waits`. When nothing more is
+  heard of it, set it to `failed`, and write a new one if it is still needed.
+- The same state again changes nothing, so a program that is not sure can say it again.
+- The commands work on the prime. In a factory that joined a server, `take` prints a message
+  only after the server has the record, and ends with 75 and prints nothing when serve does
+  not run, the server does not answer, or the record does not reach it within two minutes. In
+  that last case the message is set to `failed`.
+- Update every machine and the server before the first message, so that each of them shows it.
+
 ## Actions for the operator
 
 An item can need something that no agent can do, or a decision. `satelle status` then lists the item under
@@ -884,6 +944,8 @@ is a worker in a container: it keeps to its lease as if there were others.
   minute, or `machine.prime_grace` in `satelle.toml`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
+- `satelle message take` gives nothing out and ends with 75, so that no message goes out
+  twice: see [Carry the messages out](#carry-the-messages-out).
 - When another machine is prime all the same, it takes the results that the old
   one set aside. `satelle status` names each that it cannot take under "only
   on this machine", until a person says `satelle seen N`.

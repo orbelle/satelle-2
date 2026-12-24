@@ -149,11 +149,20 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[requests]\nworkflow = \"wishes\"\n\n[depends]", `requests: workflow "wishes" does not exist`},
 		{"factory.toml", "[depends]", "[requests]\nworkflow = \"release\"\n\n[depends]", "requests: a queue starts workflow release"},
 		{"factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[schedules.daily]\nworkflow = \"article\"\nevery = \"24h\"\non = \"factory\"\nrepository = \"child\"\n\n[depends]", "requests: a schedule starts workflow article"},
+		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"nowhere\"", `message names "nowhere", which is not a step to work at`},
+		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"done\"", `message names "done", which is not a step to work at`},
+		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"blocked\"", `message names "blocked", which is not a step to work at`},
+		{"release.toml", `name = "release"`, "name = \"release\"\nmessage = \"integration\"", "it has message, and a queue starts this workflow"},
 	} {
 		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {
 			t.Errorf("%s with %q: %v, want %q", c.file, c.new, err, c.want)
 		}
+	}
+	scheduled := edited(t, "article.toml", `name = "article"`, "name = \"article\"\nmessage = \"draft\"",
+		"factory.toml", "[depends]", "[schedules.daily]\nworkflow = \"article\"\nevery = \"24h\"\non = \"factory\"\nrepository = \"child\"\n\n[depends]")
+	if _, err := Check(loaded(t, scheduled)); err == nil || !strings.Contains(err.Error(), "it has message, and a schedule starts this workflow") {
+		t.Errorf("a message leads the task of a schedule on: %v", err)
 	}
 	const waiting = "it has stories, and a step that waits for them has no agent"
 	for _, c := range []struct{ old, new, want string }{

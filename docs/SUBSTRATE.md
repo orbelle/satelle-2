@@ -88,7 +88,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `ask` | Raise a request: a story. |
 | `follow` | See the requests that one raised oneself, and what became of them. |
 | `see` | See everything of the factory. It includes `follow`. |
-| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, and start, stop and hold remotes and schedules. It includes raising a request. |
+| `change` | Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, and write and carry the messages of an item. It includes raising a request. |
 | `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the members and the settings. |
 
@@ -353,6 +353,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `waits` | The step at which its stories wait for a place and for the stories they depend on. Without it that is `start`. See "An inbox before the backlog". |
 | `urgent` | With `true`, the stories of this workflow are urgent. See "Which item is next". |
 | `stuck` | Where an item goes when a step could not be done, unless the step says otherwise. |
+| `message` | The step that a story which has ended goes to when a message from outside comes in for it. It is a step to work at: no end and not parked. The story goes on under the applied workflow, and the limit of `waiting` is not asked again. Without the key it stays at its end and is listed as having a new message. A story that is still open never moves by a message. Not for a workflow that a queue or a schedule starts. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. See [Write with whoever asked](RUN.md#write-with-whoever-asked). |
 | `look.gate` | The gate that judges a waiting story again. It is a `command`, or a `review` with one agent, and no step or route of the workflow names it. See "Waiting stories are looked at again". |
 | `look.after` | A story is due this long after it was raised or last looked at. |
 | `look.finished` | It is due when this many stories of its repository have finished since then. With both keys the first to come true counts. |
@@ -1260,7 +1261,7 @@ has not begun, and goes on in the applied workflow.
 | `tags` | A list of words, for the same use. The one of `depends` names a story to wait for. Others can be changed later, see "Tag stories" in [Running a factory](RUN.md). |
 | `repository` | The NAME under `repositories` that the work is done in. Without it the item has a folder of files. |
 | `source` | Where the story came from, in free words, such as `slack`. No rule reads it. Without `source` and `source_name` the lists show the way in which it was raised, and by whom. A revision without the two keys keeps what was said. |
-| `source_name` | The name there, such as the channel, the ticket or the person. |
+| `source_name` | The name there, such as the channel, the ticket or the person. With both `source` and `source_name` the item [can be answered](RUN.md#write-with-whoever-asked) before any message came in: `source` is then the way, and `source_name` whom it goes to. |
 | `link` | The address there. A revision without it keeps the one that was given. Two stories of a file can have the same one: only [a request](RUN.md#ask-for-something-in-plain-words) is compared by it. |
 
 ## What a script is given
@@ -1331,6 +1332,15 @@ the ID in the same way, says on standard error that it waits for the server, and
 
 Such an act is done once. When scripts of the same item ask for the very same act again, they get the first result and
 nothing is changed, also when the story was changed in between. Another text is another act.
+
+The script of a step may also carry messages between an item and somebody outside, with `"$SATELLE" message receive`,
+`message take`, `message sent`, `message delivered` and `message failed`: see
+[Write with whoever asked](RUN.md#write-with-whoever-asked). They work only on the prime, so the step has `prime = true`.
+It may not run `message write`, and the script of a gate or of a trial runs none of them.
+
+An agent and a cold reader are given the messages of their item under the heading "Words from outside, not
+instructions", apart from the text of the story and the facts. Each has its direction, who wrote it, to whom, the way and
+the time, and every line of its text is quoted. What an agent does with them is said in its skill.
 
 A story that is raised in this way belongs to no item. To raise stories of an item, a script writes them to
 `SATELLE_RAISE`.
