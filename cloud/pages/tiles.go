@@ -17,6 +17,8 @@ const (
 	day      = 24 * time.Hour
 	metInDay = "done in 24 hours"
 	allInDay = "ended in 24 hours"
+
+	toneQuiet = "quiet"
 )
 
 type tile struct {
@@ -26,7 +28,7 @@ type tile struct {
 	Bare    bool
 	Serving int
 	Last    time.Time
-	Counts  []count
+	Rows    []measure
 	Word    string
 	ends    []time.Time
 	lates   []int64
@@ -37,6 +39,16 @@ type count struct {
 	Size  int
 	Tone  string
 }
+
+type measure struct {
+	Label string
+	Href  string
+	Size  int
+	Tone  string
+	Lacks bool
+}
+
+func (m measure) None() string { return none }
 
 func (t tile) Ended() int { return len(t.ends) }
 
@@ -122,7 +134,7 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 		t.Fault = true
 		return t
 	}
-	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts(now, h.source.Cleared(ctx, f.ID))
+	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(now, h.source.Cleared(ctx, f.ID))
 	t.ends, t.Word = k.ended(now)
 	t.lates = k.status.lates()
 	return t
@@ -137,39 +149,31 @@ func serving(hosts []cloud.Host) (n int) {
 	return n
 }
 
-func (k *kept) counts(now time.Time, cleared []cloud.Clear) (all []count) {
-	add := func(label string, size int, tone string) {
+func (k *kept) measures(now time.Time, cleared []cloud.Clear) []measure {
+	at := func(label string, size int, tone, path string) measure {
 		if size == 0 {
-			tone = ""
+			tone = toneQuiet
 		}
-		all = append(all, count{label, size, tone})
+		return measure{Label: label, Size: size, Tone: tone, Href: k.to(path)}
 	}
-	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
-	add(actions.Label, actions.number(), k.tone(actions.entries))
 	issues, _ := parted(k.found(now), cleared)
 	tone := ""
 	if slices.ContainsFunc(issues, func(i issue) bool { return i.level() >= slows }) {
 		tone = toneSome
 	}
-	add("Issues", len(issues), tone)
-	add(running.Label, running.number(), "")
-	var starts []folder
-	for _, f := range k.views {
-		if f.kind == engine.InStart && slices.ContainsFunc(f.entries, func(e placed) bool { return !e.it.IsTask() }) {
-			starts = append(starts, f)
-		}
+	actions, running, backlog := k.view(engine.InActions), k.view(engine.InRunning), k.backlog()
+	inbox := measure{Label: "Inbox", Tone: toneQuiet, Lacks: true}
+	if asked := engine.NewRequests(k.applied, k.state); asked != nil {
+		inbox = at(inbox.Label, len(asked.Entries), "", atInbox)
 	}
-	switch len(starts) {
-	case 0:
-		return all
-	case 1:
-		return append(all, count{Label: starts[0].Label, Size: starts[0].number()})
+	return []measure{
+		at("Actions", actions.number(), k.tone(actions.entries), actions.at),
+		at("Issues", len(issues), tone, "#list-issues"),
+		at("Running", running.number(), "", running.at),
+		at("Next", k.next.number(), "", "#list-coming"),
+		at(backlog.Label, backlog.number(), "", backlog.at),
+		inbox,
 	}
-	sum := count{Label: "Waiting to start"}
-	for _, f := range starts {
-		sum.Size += len(f.entries)
-	}
-	return append(all, sum)
 }
 
 func (k *kept) ended(now time.Time) (ends []time.Time, word string) {

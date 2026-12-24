@@ -406,16 +406,23 @@ func (h *Pages) stories(k *kept, r *http.Request) (string, any, bool) {
 func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
 	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
-	l.read(q, k.views)
+	views, backlog := slices.Clone(k.views), k.backlog()
+	l.read(q, append(views, backlog))
 	if name := l.repository(); name != "" {
 		l.at = k.to(inRepository(name))
+	}
+	whole := l.Show == backlog.show
+	if whole {
+		views = slices.Insert(views, slices.IndexFunc(views, func(f folder) bool {
+			return slices.Contains([]string{engine.InStart, engine.InQueue, engine.InWaiting}, f.kind)
+		}), backlog)
 	}
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
 	failed := map[string]bool{}
 	var groups []found
 	var all []hit
-	for _, f := range k.views {
+	for _, f := range views {
 		g := found{tab: l.tab(f.Label, f.show)}
 		for _, e := range f.entries {
 			if e.it != nil && e.it.Ended {
@@ -439,8 +446,10 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 				all = append(all, hit{e, len(groups)})
 			}
 		}
-		every.Count += g.Count
-		if len(f.entries) != 0 || g.Active {
+		if f.show != backlog.show {
+			every.Count += g.Count
+		}
+		if g.Active || len(f.entries) != 0 && !(whole && f.kind == backlog.kind) {
 			l.Tabs = append(l.Tabs, g.tab)
 		}
 		groups = append(groups, g)

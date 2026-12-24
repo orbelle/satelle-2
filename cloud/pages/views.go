@@ -321,6 +321,25 @@ func (k *kept) coming(due []engine.Action) folder {
 	return f
 }
 
+func (k *kept) backlog() folder {
+	f := folder{Label: "Backlog", kind: engine.InStart, show: engine.InStart, at: filterAt(engine.InStart, "")}
+	in, next := k.applied.Inbox(), map[string]bool{}
+	for _, e := range k.next.entries {
+		next[e.key()] = true
+	}
+	for _, v := range k.views {
+		if v.kind != f.kind {
+			continue
+		}
+		for _, e := range v.entries {
+			if !next[e.key()] && !in.Holds(e.it) {
+				f.entries = append(f.entries, e)
+			}
+		}
+	}
+	return f
+}
+
 func (k *kept) active() []count {
 	actions := k.view(engine.InActions)
 	return []count{{Label: "open actions", Size: actions.number(), Tone: k.tone(actions.entries)}, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}

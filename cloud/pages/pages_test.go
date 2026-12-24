@@ -837,7 +837,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 			continue
 		}
 		for _, m := range regexp.MustCompile("\"([^\"\n]*)\"").FindAllStringSubmatch(string(data), -1) {
-			if !strings.Contains(m[1], "/") && m[1] != "Delivery" {
+			if !strings.Contains(m[1], "/") && m[1] != "Delivery" && m[1] != "Backlog" {
 				held.WriteString(strings.NewReplacer("done in 24 hours", "", "of %d done", "").Replace(m[1]) + "\n")
 			}
 		}

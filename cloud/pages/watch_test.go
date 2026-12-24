@@ -160,7 +160,7 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 
 func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
-		for path, shown := range map[string]string{home: `id="issue-queue-monday"`, "/f/": `<dt>Issues</dt> <dd class="tone-waiting">1</dd>`} {
+		for path, shown := range map[string]string{home: `id="issue-queue-monday"`, "/f/": `>Issues</a></dt> <dd class="tone-waiting">1</dd>`} {
 			w := slowed(t, func(set *engine.Set) {
 				monday := set.Queues["monday"]
 				monday.Min = 5

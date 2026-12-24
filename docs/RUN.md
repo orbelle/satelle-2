@@ -499,6 +499,31 @@ satelle schedule unhold tidy
 - A hold does not end the task that goes on. It only keeps the next ones back,
   and after `unhold` none is made for the times that passed meanwhile.
 
+## The page Factories
+
+Factories has a tile for each factory that you may see. A tile has the name, whether a machine
+serves, when the last event was, and six rows, always in this order:
+
+| Row | Its number | A click opens |
+|---|---|---|
+| Actions | the open actions | the page Actions |
+| Issues | the issues on Active | Active, at its issues |
+| Running | the items on which a machine works | Stories with the filter Running |
+| Next | what is in Next on Active | Active, at Next |
+| Backlog | what waits to start and is not in Next | Stories with the filter Backlog |
+| Inbox | the new requests, as in the menu | the page of the inbox |
+
+The names are the same for every factory, whatever its steps and its inbox are called. No item is
+both in Next and in Backlog, and a request of the inbox is never in Backlog. A factory without an
+inbox has a dash in the last row, which a screen reader reads as "no inbox", and that row is no link.
+
+A click anywhere else on the tile opens Active. Actions and Issues are in amber as "Issues on Active"
+says. No other row is, and a 0 is quiet. Below the rows stand how many stories were done in the last
+24 hours and how many machines serve. A tile whose ledger cannot be read says so in place of the rows,
+and one of a factory whose stories you may not see has its name alone.
+
+The rows are plain links, so the page works without scripts and by keyboard.
+
 ## The pages of a factory
 
 The page Factories lists the factories by name, without regard to capital letters and with numbers
@@ -570,7 +595,9 @@ with that filter. In a tag that names an item, the click for that is on the topi
 Above the list of the page Stories is one filter for All and one for each view that
 holds something. A filter shows its view alone, together with the words, categories,
 tags and other filters that are chosen, and its number counts what those leave. The
-filter is in the address as `show`, so it can be kept and sent. Items that ended are in
+filter is in the address as `show`, so it can be kept and sent. The filter Backlog,
+`show=start`, has all that waits to start and is not in Next. It is reached from the tile of the factory, and
+is listed only while it is chosen, in place of the filters of the single steps where stories start. Items that ended are in
 no view, unless a message about them waits: they are listed under All, when they are
 switched on. The filter of a queue also shows the queue with the form that starts it. The addresses that the views had
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
