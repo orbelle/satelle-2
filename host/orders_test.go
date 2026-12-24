@@ -1,11 +1,13 @@
 package host
 
 import (
+	"crypto/rand"
 	"errors"
 	"net/http"
 	"net/url"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -326,7 +328,11 @@ func TestAScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing
 	_, a, b := standing(t)
 	origin := git(t, b.Root, "remote", "get-url", "origin")
 	git(t, b.Root, "remote", "set-url", "origin", filepath.Join(t.TempDir(), "gone"))
-	write(t, filepath.Join(a.Root, folder, "more"), "more\n")
+	large := make([]byte, 200_000)
+	for i := range 40 {
+		rand.Read(large)
+		write(t, filepath.Join(a.Root, folder, "more", strconv.Itoa(i)), string(large))
+	}
 	git(t, a.Root, "add", "--all")
 	git(t, a.Root, "commit", "--quiet", "-m", "More")
 	a.apply()
@@ -340,7 +346,12 @@ func TestAScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing
 		t.Errorf("AC5: without the applied commit it ends with %v", err)
 	}
 	git(t, b.Root, "remote", "set-url", "origin", origin)
-	if _, err := b.runNew("sto_caller", file); err != nil {
+	fetched := make(chan error, 1)
+	go func() { fetched <- b.hold(t.Context(), now) }()
+	b.until("another fetch brings the commit", func() bool { return b.tree().commit(t.Context(), now) != "" })
+	_, err = b.runNew("sto_caller", file)
+	must(t, <-fetched)
+	if err != nil {
 		t.Errorf("AC1: once the commit can be fetched it ends with %v", err)
 	}
 	reads := 0
