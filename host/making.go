@@ -113,7 +113,7 @@ func (l *makingLock) settle(ctx context.Context, m making) error {
 	if err != nil {
 		return err
 	}
-	entries, err := entriesOf(common, m.Story, dir)
+	entries, err := worktreeEntries(common, m.Story, dir)
 	if err != nil {
 		return err
 	}
@@ -136,7 +136,7 @@ func (l *makingLock) settle(ctx context.Context, m making) error {
 	return nil
 }
 
-func entriesOf(common, id, dir string) (found []string, err error) {
+func worktreeEntries(common, id, dir string) (found []string, err error) {
 	at := filepath.Join(common, "worktrees")
 	all, err := os.ReadDir(at)
 	if errors.Is(err, os.ErrNotExist) {
