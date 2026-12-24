@@ -364,6 +364,7 @@ type place struct {
 	Label  string
 	Href   string
 	Number string
+	Tone   string
 	Active bool
 }
 
@@ -373,12 +374,15 @@ func (p page) Views() [][]place {
 		here = c.here()
 	}
 	add := func(all []place, label, at, number string) []place {
-		return append(all, place{label, p.Base + at, number, p.Base+at == here})
+		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
 	}
 	work, rest := add(nil, "Now", "", ""), []place(nil)
 	for _, f := range p.views {
 		if len(f.entries) != 0 || f.kind == engine.InRunning {
 			work = add(work, f.Label, f.at, f.Size())
+			if f.kind == engine.InActions && slices.ContainsFunc(f.entries, func(e placed) bool { return e.action() && e.it.Call.Mark != "" }) {
+				work[len(work)-1].Tone = toneSome
+			}
 		}
 	}
 	if p.machines != 0 {
@@ -408,6 +412,14 @@ func (p page) Entries(v viewed) table {
 	return p.entries(t, "", v.entries)
 }
 
+func (p page) Calls(it *engine.Item) table {
+	t := p.table("action", "")
+	if e := p.kept.placed[it.ID]; e.action() {
+		return p.entries(t, "", []placed{e})
+	}
+	return t
+}
+
 func (p page) entries(t table, prefix string, all []placed) table {
 	t.lists(entryHeads)
 	for _, e := range all {
@@ -416,6 +428,9 @@ func (p page) entries(t table, prefix string, all []placed) table {
 			r.Key = "s-" + r.Key
 		}
 		r.Cells = p.closed(e)
+		if slices.ContainsFunc(r.Cells, func(c cell) bool { return c.Only }) {
+			t.Class = "placed labelled"
+		}
 		if r.Open {
 			p.unfold(&r, e, t)
 			if _, waits := p.pending(e); waits {
@@ -498,8 +513,11 @@ func (p page) asks(e placed) []cell {
 		}
 	}
 	title.Says = p.awaits(e, title.Says)
+	if s, ok := p.pending(e); call.Unmarked() && !(ok && p.mine(s.Act)) {
+		title.Waits = "waits for the orchestrator"
+	}
 	kind := badge("", call.Kind)
-	kind.Class = "stage"
+	kind.Class, kind.Only = "stage", call.Mark != ""
 	return []cell{e.dot(), {Class: "id", Href: p.leads(e), Text: fmt.Sprint(call.ID)}, kind, {Class: "who", Names: p.asker(e.it)}, title, {Class: "category"}, e.age()}
 }
 
@@ -537,9 +555,16 @@ func (p page) told(e placed, label, text string) field {
 func (p page) unfold(r *row, e placed, t table) {
 	add := func(f field) { r.Fields = append(r.Fields, f) }
 	if e.action() {
+		if mark := e.it.Call.Mark; mark != "" {
+			add(field{Label: "Only you have", Class: "own", Text: mark})
+		}
 		add(field{Label: "ID", Class: "narrow", Text: fmt.Sprint(e.it.Call.ID)})
 		add(field{Label: "Who", Class: "narrow", Names: p.asker(e.it)})
-		r.Action, r.Sent = p.action(e.it), p.Sent(e.it.ID)
+		r.Action = p.action(e.it)
+		if _, here := p.Content.(told); here {
+			return
+		}
+		r.Sent = p.Sent(e.it.ID)
 		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(e.it.ID)}
 		return
 	}

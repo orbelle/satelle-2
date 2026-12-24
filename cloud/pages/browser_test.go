@@ -735,3 +735,117 @@ func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
 		}
 	}
 }
+
+const labelled = `(() => {
+	const canvas = document.createElement('canvas');
+	canvas.width = canvas.height = 1;
+	const ink = canvas.getContext('2d', {willReadFrequently: true}), box = e => e.getBoundingClientRect();
+	const light = colour => {
+		ink.fillStyle = colour;
+		ink.fillRect(0, 0, 1, 1);
+		const [r, g, b] = Array.from(ink.getImageData(0, 0, 1, 1).data).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	};
+	const probe = document.createElement('div');
+	probe.style.color = 'var(--state-waiting)';
+	document.body.append(probe);
+	const waits = getComputedStyle(probe).color, bad = [];
+	const whole = e => {
+		const text = document.createRange();
+		text.selectNodeContents(e);
+		return e.checkVisibility() && box(text).right <= box(e).right + 0.005;
+	};
+	probe.remove();
+	for (const row of document.querySelectorAll('tr.row')) {
+		const say = what => bad.push(row.id + ': ' + what), label = row.querySelector('.only'), words = row.querySelector('.waits'), top = box(row).top;
+		if (!label === !words) say('it has both the label and the words, or neither');
+		if (words && innerWidth !== 820 && !whole(words)) say('its words are cut');
+		if (!label) continue;
+		const style = getComputedStyle(label), kind = box(label.previousElementSibling), at = box(label), cell = box(label.parentElement);
+		const [a, b] = [light(style.color), light(style.backgroundColor)].sort((a, b) => b - a), ratio = (a + 0.05) / (b + 0.05);
+		if (style.backgroundColor !== waits) say('its label is ' + style.backgroundColor + ' and not ' + waits);
+		if (ratio < 4.5) say('its label has a contrast of ' + ratio.toFixed(2));
+		if (!whole(label) || at.right > cell.right || at.right > innerWidth || label.innerText.toLowerCase() !== 'only you' || label.closest('[aria-hidden=true]')) say('its label is cut or not read out');
+		const beside = Math.abs(at.top - kind.top) < 2 && at.left >= kind.right && at.left - kind.right < 12, under = at.top >= kind.bottom && at.top - kind.bottom < 12 && Math.abs(at.left - kind.left) < 2;
+		if (!beside && (innerWidth !== 820 || !under)) say('its label is not right after the kind');
+		if (innerWidth === 360 && at.top >= box(row.querySelector('.says')).top) say('its label is not on the first line');
+	}
+	for (const e of [document.documentElement, ...document.querySelectorAll('.table-scroll')]) if (e.scrollWidth > e.clientWidth) bad.push(e.localName + ' is wider than the screen');
+	for (const e of document.querySelectorAll('.opened')) if (box(e).right > innerWidth) bad.push('the opened row is wider than the screen');
+	return {Labels: document.querySelectorAll('tr.row .only').length, Bad: bad};
+})()`
+
+func TestTheLabelOnlyYouIsReadableAndStandsBesideTheKindOnEveryWidth(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	const long = " which goes on for as long as it may go on, and then for a while longer, so that no screen is wide enough"
+	for id, call := range map[string]engine.Call{"sto_1": errand, "sto_2": choosing, "sto_3": errand, "sto_4": choosing} {
+		call.Title += long
+		if action := w.asks(id, call); id < "sto_3" {
+			w.must(w.book.Release(action, itsKey+long+strings.Repeat("unbroken", 20), keeper))
+		}
+	}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	for path, labels := range map[string]int{home: 2, opens(home, "sto_1"): 2, needs: 2, opens(needs, "sto_2"): 2, opens(needs, "sto_3"): 2,
+		listed + "/sto_1": 1, opens(listed+"/sto_1", "sto_1"): 1, listed + "/sto_2": 1, listed + "/sto_4": 0} {
+		for _, width := range []int{360, 820, 1440} {
+			for _, scheme := range []string{"light", "dark"} {
+				w.chosen(c, base, path, scheme, width)
+				var at struct {
+					Labels int
+					Bad    []string
+				}
+				if c.Run(labelled, &at); at.Labels != labels || len(at.Bad) != 0 {
+					t.Errorf("%s at %d pixels, %s: %d labels, and %q", path, width, scheme, at.Labels, at.Bad)
+				}
+				if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+					c.Shoot(filepath.Join(dir, fmt.Sprintf("only-%s-%d-%s.png", strings.NewReplacer("/", "-", "?", "-").Replace(strings.Trim(path, "/")), width, scheme)))
+				}
+			}
+		}
+	}
+}
+
+func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	var actions []uint64
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+		actions = append(actions, w.asks(id, errand))
+	}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	looks := func(when, colour string, want ...string) {
+		t.Helper()
+		for _, path := range []string{home, needs} {
+			for _, scheme := range []string{"light", "dark"} {
+				w.chosen(c, base, path, scheme, 1440)
+				var at struct {
+					Rows      []string
+					Got, Want string
+				}
+				c.Run(fmt.Sprintf(`(() => {
+					const probe = document.createElement('div');
+					probe.style.color = 'var(%s)';
+					document.body.append(probe);
+					const want = getComputedStyle(probe).color;
+					probe.remove();
+					return {Rows: [...document.querySelectorAll('tr.row')].map(e => e.id.slice(2)), Got: getComputedStyle(document.querySelector('.views a[href$="/needs"] .count')).color, Want: want};
+				})()`, colour), &at)
+				if !slices.Equal(at.Rows, want) || at.Got != at.Want {
+					t.Errorf("%s: %s, %s: the rows are %q, and not %q, and the number is %s, and not %s", when, path, scheme, at.Rows, want, at.Got, at.Want)
+				}
+			}
+		}
+	}
+	looks("with none marked", "--muted", "sto_1", "sto_2", "sto_3", "sto_4")
+	w.must(w.book.Release(actions[3], itsKey, keeper))
+	w.must(w.book.Release(actions[1], itsKey, keeper))
+	looks("with two marked", "--state-waiting", "sto_2", "sto_4", "sto_1", "sto_3")
+	w.must(w.book.Reply(actions[3], engine.ReplyDone, "", patron))
+	w.must(w.book.Reply(actions[1], engine.ReplyDone, "", patron))
+	looks("with the marked ones answered", "--muted", "sto_1", "sto_3")
+}
