@@ -122,7 +122,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	events, t.part = cut(events, rows, q, "page")
 	t.at = "#ledger"
 	for _, e := range events {
-		t.Ledger = append(t.Ledger, entryOf(e, e.Sequence == open))
+		t.Ledger = append(t.Ledger, k.entryOf(e, e.Sequence == open))
 	}
 	return cmp.Or(it.Title, it.ID), t, true
 }
@@ -135,7 +135,7 @@ func steps(flow engine.Workflow, at string) []string {
 	return out
 }
 
-func entryOf(e ledger.Event, open bool) entry {
+func (k *kept) entryOf(e ledger.Event, open bool) entry {
 	s := read(e)
 	did := []string{strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host.")}
 	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict} {
@@ -147,6 +147,9 @@ func entryOf(e ledger.Event, open bool) entry {
 		did = append(did, "to", s.To)
 	}
 	out := entry{Event: e, At: moment(e), Did: strings.Join(did, " "), Reason: s.Reason}
+	if did, reason := k.permission(e); did != "" {
+		out.Did, out.Reason = did, reason
+	}
 	if open {
 		var b bytes.Buffer
 		if json.Indent(&b, []byte(e.Evidence), "", "  ") != nil {
@@ -154,7 +157,7 @@ func entryOf(e ledger.Event, open bool) entry {
 			b.WriteString(e.Evidence)
 		}
 		out.Detail = b.String()
-	} else if short := []rune(s.Reason); len(short) > brief {
+	} else if short := []rune(out.Reason); len(short) > brief {
 		out.Reason = string(short[:brief]) + "…"
 	}
 	return out

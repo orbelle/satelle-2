@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"net/url"
 	"slices"
 	"strconv"
@@ -29,6 +30,7 @@ type button struct {
 	Text   string
 	Answer string
 	Bare   bool
+	Beside string
 }
 
 func (e placed) action() bool {
@@ -55,11 +57,19 @@ func (p page) action(it *engine.Item) *action {
 }
 
 func buttons(c engine.Call) []button {
-	back := button{"Send back", engine.ReplyBack, false}
-	if c.Kind == engine.CallDo {
-		return []button{{capital(engine.ReplyDone), engine.ReplyDone, c.Value == ""}, {"Cannot do it", engine.ReplyCannot, true}, back}
+	back := button{Text: "Send back", Answer: engine.ReplyBack}
+	switch c.Kind {
+	case engine.CallDo:
+		return []button{{Text: capital(engine.ReplyDone), Answer: engine.ReplyDone, Bare: c.Value == ""}, {Text: "Cannot do it", Answer: engine.ReplyCannot, Bare: true}, back}
+	case engine.CallAllow:
+		return []button{
+			{Text: "Allow once", Answer: engine.ReplyOnce, Bare: true},
+			{Text: "Always allow", Answer: engine.ReplyAlways, Bare: true, Beside: "asks for a rule of the factory, which comes into force only once it is reviewed"},
+			{Text: "Refuse", Answer: engine.ReplyNo, Bare: true},
+			back,
+		}
 	}
-	return []button{{"Choose", "", true}, {"None of these", engine.ReplyNone, true}, back}
+	return []button{{Text: "Choose", Bare: true}, {Text: "None of these", Answer: engine.ReplyNone, Bare: true}, back}
 }
 
 func secure(address string) bool {
@@ -108,4 +118,29 @@ func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64
 		}
 	}
 	return r, at
+}
+
+func (k *kept) permission(e ledger.Event) (did, reason string) {
+	var said engine.Replied
+	id := e.Sequence
+	switch e.Operation {
+	case engine.OpAsked:
+	case engine.OpReplied:
+		if json.Unmarshal([]byte(e.Evidence), &said) != nil {
+			return "", ""
+		}
+		id = said.ID
+	default:
+		return "", ""
+	}
+	asked, _ := k.replied(e.Subject, id)
+	c := asked.Call
+	switch {
+	case c.Kind != engine.CallAllow:
+		return "", ""
+	case e.Operation == engine.OpAsked:
+		return fmt.Sprintf("asked for permission by %s, action %d: %s", c.By, id, c.Title), fmt.Sprintf("%s; what exactly will happen: %s; to what: %s", c.Reason, c.Act, c.Target)
+	}
+	said.Call = c
+	return fmt.Sprintf("answered action %d, %s: %s", id, c.Title, said.Says()), said.Note
 }

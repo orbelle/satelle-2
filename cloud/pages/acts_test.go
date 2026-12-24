@@ -325,6 +325,7 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 	})
 	w.asks("sto_1", errand)
 	w.create("sto_2", engine.Created{Title: "Ode"})
+	w.asks("sto_3", permit)
 	const story = "/f/fac_1/stories/sto_2"
 	for person, may := range map[string]struct{ change, answer bool }{"ann": {true, true}, "bo": {true, false}, "cy": {false, false}} {
 		if got := w.offers(story, person); (len(got) != 0) != may.change {
@@ -333,10 +334,12 @@ func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {
 		if body := w.get(story, "Person", person).Body.String(); strings.Contains(body, "Change it") != may.change {
 			t.Errorf("%s is offered to change the story: %t", person, !may.change)
 		}
-		detail := w.detail("sto_1", person)
-		w.has("the action for "+person, words(detail), errand.Reason)
-		if aReply.MatchString(detail) != may.answer {
-			t.Errorf("%s is offered to answer the action: %t", person, !may.answer)
+		for id, reason := range map[string]string{"sto_1": errand.Reason, "sto_3": permit.Reason} {
+			detail := w.detail(id, person)
+			w.has("the action for "+person, words(detail), reason)
+			if aReply.MatchString(detail) != may.answer {
+				t.Errorf("%s is offered to answer the action of %s: %t", person, id, !may.answer)
+			}
 		}
 	}
 	var entered uint64
