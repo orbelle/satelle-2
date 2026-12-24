@@ -52,7 +52,7 @@ func (p page) AgentStatus() table {
 	for _, a := range all {
 		found := p.ofAgent(a, all, works)
 		if len(found) != 0 && !slices.ContainsFunc(works, func(m machine) bool { return state(m.Host, a.Agent, p.now).State == cloud.Working }) {
-			stuck[a.Name] = found[0]
+			stuck[a.Name] = found[max(0, slices.IndexFunc(found, func(i issue) bool { return !i.notice }))]
 		}
 	}
 	first := slices.Clone(all)

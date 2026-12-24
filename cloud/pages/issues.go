@@ -14,11 +14,17 @@ import (
 
 const silent = "the machine or its serve is off, or it does not reach the server"
 
-var issueHeads = []string{"", "Issue", "Where", "What follows", "When"}
+const (
+	theOperator     = "the operator"
+	theOrchestrator = "the orchestrator"
+	nobody          = "nobody"
+)
 
 type issue struct {
 	key     string
 	name    string
+	who     string
+	notice  bool
 	badge   string
 	tone    string
 	on      []int64
@@ -30,7 +36,8 @@ type issue struct {
 }
 
 func (k *kept) issues(now time.Time) []issue {
-	return page{kept: k, Base: Address(k.id), Hosts: k.hosts, applied: k.applied, state: k.state, now: now}.found()
+	found := page{kept: k, Base: Address(k.id), Status: k.status, Hosts: k.hosts, applied: k.applied, state: k.state, now: now}.found()
+	return slices.DeleteFunc(found, func(i issue) bool { return i.notice })
 }
 
 func (p page) found() (found []issue) {
@@ -51,6 +58,7 @@ func (p page) found() (found []issue) {
 			}
 		}
 	}
+	found = append(append(found, p.fullBacklog()...), p.stalls()...)
 	slices.SortStableFunc(found, func(a, b issue) int {
 		held := func(i issue) int {
 			if i.tone == toneBad {
@@ -63,15 +71,23 @@ func (p page) found() (found []issue) {
 	return found
 }
 
-func (p page) Issues() table {
-	t := p.table("issues", "")
-	t.Class, t.Heads = "issues", issueHeads
+func (p page) Issues() table { return p.listed("issues", "Issue", false) }
+
+func (p page) Notices() table { return p.listed("notices", "Notice", true) }
+
+func (p page) listed(name, head string, notices bool) table {
+	t := p.table(name, "")
+	t.Class, t.Heads = "issues", []string{"", head, "Where", "What follows", "When"}
 	shorts := cloud.Shorts(p.Hosts)
 	for _, i := range p.found() {
+		if i.notice != notices {
+			continue
+		}
 		r := p.row(i.key, i.follows)
+		r.Cells[0].Waits = i.who + " can mend it"
 		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}
-		stage.Class, stage.Label = "stage", "issue"
+		stage.Class, stage.Label = "stage", strings.ToLower(head)
 		for _, id := range i.on {
 			who.Names = append(who.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, id), shorts[id])})
 		}
@@ -93,7 +109,7 @@ func able(all []machine) []machine {
 }
 
 func (p page) ofStep(it engine.Item, why string) issue {
-	return issue{key: "issue-step-" + it.ID, name: p.Title(it.ID), badge: "cannot be done", tone: toneBad,
+	return issue{key: "issue-step-" + it.ID, name: p.Title(it.ID), who: theOrchestrator, badge: "cannot be done", tone: toneBad,
 		follows: p.Title(it.ID) + " waits at " + it.Step, reason: why, when: cell{Text: none},
 		fields: []field{{Label: "Why", Text: why}}, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {it.ID}}.Encode(), Text: "Open " + it.ID}}
 }
@@ -104,8 +120,8 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 	}
 	reasons, load := field{Label: "Why", List: m.less()}, field{Label: "Load", Text: m.measured()}
 	seen := field{Label: "Last answered", At: m.Seen, Seen: m.ID}
-	add := func(kind, badge, tone, follows, reason string) {
-		found = append(found, issue{key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
+	add := func(kind, who, badge, tone, follows, reason string) {
+		found = append(found, issue{key: fmt.Sprintf("issue-%s-%d", kind, m.ID), name: m.Short, who: who, badge: badge, tone: tone, on: []int64{m.ID}, follows: follows, reason: reason,
 			when: cell{Text: none}, fields: []field{reasons, load, seen}, leads: point{Href: p.Base + atMachines + "?" + url.Values{"open": {m.key()}}.Encode(), Text: "Open the machine " + m.Called}})
 	}
 	tone, follows := toneBad, "No machine takes work"
@@ -115,16 +131,16 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 	switch {
 	case m.Gone:
 		reasons = field{Label: "Why", Text: silent}
-		add("away", "no answer", tone, follows, silent)
+		add("away", theOperator, "no answer", tone, follows, silent)
 		if found[0].when = p.age(m.Seen); !m.Seen.IsZero() {
 			found[0].when.Text = "for "
 		}
 		return found
 	case m.Cannot() != "":
-		add("away", "cannot work", tone, follows, m.Cannot())
+		add("away", theOrchestrator, "cannot work", tone, follows, m.Cannot())
 		return found
 	case !m.Serves:
-		add("away", "not serving", tone, follows, "its serve does not run")
+		add("away", theOrchestrator, "not serving", tone, follows, "its serve does not run")
 		return found
 	}
 	if lacks := m.Lacks(); len(lacks) != 0 {
@@ -148,7 +164,11 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 			}
 			tone, follows = toneBad, "no other machine has "+them
 		}
-		add("lacks", "lacks something", tone, "Has not got "+strings.Join(names, ", ")+", "+follows, lacks[0].Why)
+		who := theOrchestrator
+		if slices.ContainsFunc(lacks, cloud.Lack.SignIn) {
+			who = theOperator
+		}
+		add("lacks", who, "lacks something", tone, "Has not got "+strings.Join(names, ", ")+", "+follows, lacks[0].Why)
 	}
 	return found
 }
@@ -159,7 +179,7 @@ func (p page) shortOfRoom(all []machine) (found []issue) {
 	if !ok || room == nil {
 		return nil
 	}
-	i := issue{key: "issue-room", name: "room", badge: "short of room", tone: toneSome, when: p.age(room.Since),
+	i := issue{key: "issue-room", name: "room", who: nobody, badge: "short of room", tone: toneSome, when: p.age(room.Since),
 		leads: point{Href: p.Base + atMachines, Text: "Open the machines"}}
 	wait := "1 item waits for a place, since "
 	if room.Items != 1 {
@@ -186,6 +206,74 @@ func (p page) shortOfRoom(all []machine) (found []issue) {
 	return []issue{i}
 }
 
+func (p page) fullBacklog() []issue {
+	full := p.Status.Next.Full
+	if full == nil || len(full.Waits) == 0 {
+		return nil
+	}
+	wait := "1 story waits"
+	if n := len(full.Waits); n != 1 {
+		wait = fmt.Sprintf("%d stories wait", n)
+	}
+	return []issue{{key: "issue-full", name: full.Step, who: theOrchestrator, badge: "full", tone: toneSome, reason: full.Reason, when: cell{Text: none},
+		follows: wait + " to get in at " + full.Step + ", and room comes when one there starts or ends",
+		fields: []field{{Label: "Why", Text: cmp.Or(full.Reason, none)},
+			{Label: "What makes room", Text: "A story at " + full.Step + " starts, ends or is put on hold, or a story finishes. Then the first in line is judged again by itself."},
+			p.inLine("First in line", full.Waits)},
+		leads: point{Href: p.Base + atMachines, Text: "Open the machines"}}}
+}
+
+func (p page) inLine(label string, ids []string) field {
+	f := field{Label: label}
+	for _, id := range ids[:min(some, len(ids))] {
+		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id)})
+	}
+	if more := len(ids) - len(f.List); more != 0 {
+		f.List = append(f.List, point{Text: fmt.Sprintf("and %d more", more)})
+	}
+	return f
+}
+
+func (p page) stalls() (found []issue) {
+	for _, s := range p.Status.Stalls {
+		if late(s) > p.now.Unix() {
+			continue
+		}
+		at, i := "in queue "+s.Queue, issue{key: "issue-queue-" + s.Queue, name: s.Queue, leads: point{Href: p.Base + queueAt(s.Queue), Text: "Open the queue"}}
+		if s.Queue == "" {
+			at = "at " + s.Step + " of " + s.Workflow
+			i = issue{key: "issue-parked-" + s.Workflow + "-" + s.Step, name: s.Step, leads: point{Href: p.Base + atStories + "?" + url.Values{"open": {s.Waits[0]}}.Encode(), Text: "Open " + s.Waits[0]}}
+		}
+		i.badge, i.tone, i.when = "nothing moves", toneSome, p.age(s.Since)
+		i.who = map[string]string{engine.ForPerson: theOperator, engine.ForOrchestrator: theOrchestrator, engine.ForHold: nobody}[s.For]
+		wait, hold := "1 waits ", "it holds "
+		if n := len(s.Waits); n != 1 {
+			wait, hold = fmt.Sprintf("%d wait ", n), "they hold "
+		}
+		others := "no others back"
+		switch {
+		case s.Holds == 1:
+			others = "1 other back"
+		case s.Holds > 1:
+			others = fmt.Sprintf("%d others back", s.Holds)
+		}
+		i.follows = wait + at + ", none has moved on since " + s.Since.UTC().Format("2 Jan 15:04") + " UTC, and " + hold + others
+		i.fields = []field{p.inLine("What waits", s.Waits), {Label: "Listed after", Text: hours(s.After)}}
+		found = append(found, i)
+	}
+	return found
+}
+
+func late(s engine.Stall) int64 { return s.Late().Add(time.Second - 1).Unix() }
+
+func (s status) lates() (all []int64) {
+	for _, stall := range s.Stalls {
+		all = append(all, late(stall))
+	}
+	slices.Sort(all)
+	return all
+}
+
 func (m machine) fullBy() string {
 	_, most, limit, ok := m.Takes()
 	switch {
@@ -210,22 +298,28 @@ func (p page) ofAgent(a agent, crew []agent, works []machine) (found []issue) {
 		return on
 	}
 	limited := in(a.Name, cloud.AtLimit)
+	replaced := len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0
+	idle := !p.gives(a.Name)
 	tone, follows := toneSome, ""
 	switch at := in(a.Name, cloud.Working); {
 	case len(at) != 0:
 		follows = a.Name + " still works at " + shortsOf(at)
-	case len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0:
+	case replaced:
 		follows = a.Name + ": the fallback " + a.Fallback + " takes over"
-	case !p.gives(a.Name):
+	case idle:
 		follows = a.Name + ": no work waits for it"
 	default:
 		tone, follows = toneBad, a.Name+": no other agent can do its work now"
 	}
-	add := func(kind, badge string, on []machine) {
+	add := func(kind, who, badge string, on []machine, notice bool) {
 		if len(on) == 0 {
 			return
 		}
-		i := issue{key: "issue-" + kind + "-" + a.Name, name: a.Name, badge: badge, tone: tone, follows: follows, when: cell{Text: none},
+		tone := tone
+		if notice {
+			tone = toneOff
+		}
+		i := issue{key: "issue-" + kind + "-" + a.Name, name: a.Name, who: who, notice: notice, badge: badge, tone: tone, follows: follows, when: cell{Text: none},
 			leads: point{Href: p.Base + atAgents + "?" + url.Values{"open": {"agent-" + a.Name}}.Encode(), Text: "Open the agent " + a.Name}}
 		var until time.Time
 		for _, m := range on {
@@ -241,8 +335,8 @@ func (p page) ofAgent(a agent, crew []agent, works []machine) (found []issue) {
 		i.fields = append(i.fields, field{Label: "Fallback", Text: cmp.Or(a.Fallback, none)})
 		found = append(found, i)
 	}
-	add("limit", "at its limit", limited)
-	add("fails", "unreachable", in(a.Name, cloud.Failing))
+	add("limit", nobody, "at its limit", limited, replaced || idle)
+	add("fails", theOperator, "unreachable", in(a.Name, cloud.Failing), idle)
 	return found
 }
 

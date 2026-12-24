@@ -277,11 +277,19 @@ type Measure struct {
 	Fault string  `json:"fault,omitempty"`
 }
 
-const OfAgent = "agent "
+const (
+	OfAgent  = "agent "
+	OfSecret = "secret "
+	OfRemote = "a git remote of repository "
+)
 
 type Lack struct {
 	What string
 	Why  string
+}
+
+func (l Lack) SignIn() bool {
+	return strings.HasPrefix(l.What, OfSecret) || strings.HasPrefix(l.What, OfRemote)
 }
 
 func Lacking(lacks map[string]string) (all []Lack) {

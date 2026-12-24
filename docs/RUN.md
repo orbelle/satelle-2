@@ -398,9 +398,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
 
-Active shows Issues, Actions and Running, in this order. A part with nothing in it is
-left out, except Actions, which then says that nothing waits for an answer. See "Issues
-on Active".
+Active shows Issues, Notices, Actions and Running, in this order. A part with nothing in
+it is left out, except Actions, which then says that nothing waits for an answer. See
+"Issues on Active".
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
@@ -528,12 +528,18 @@ Issues has a row for each machine that does not answer, cannot work, does not
 serve, or lacks a program or a sign-in. It
 also has one for each agent that is at its limit or cannot be reached, with every
 machine where that is so. A row says what follows from it, as which fallback takes
-over, and since when or until when, where that is known. It opens to the whole
-reason, and links to the machine or the agent.
+over, and since when or until when, where that is known. It also says who can mend it:
+the operator, the orchestrator or nobody, as with an agent whose limit ends at its
+time. It opens to the whole reason, and links to the machine or the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
 row in the colour of waiting only slows it. The row goes at the next refresh once
 the trouble is over. The tile of the factory shows the number of issues in amber.
+
+Notices stands below the issues, in grey, and has what costs nothing now: an agent at its
+limit whose fallback works, and an agent in trouble that no work waits for. Notices are
+not in the number on the tile.
+
 Actions is in amber on the tile only while one waits for a person. An issue asks for no
 answer, and is not counted among what needs a person. A machine whose serve was stopped in order, or that was signed
 out, is no issue. Neither is one that takes fewer items than its most.
@@ -550,6 +556,17 @@ processors, memory or disk limits each. It has the colour of waiting. It opens t
 goes on by itself and what would help. Nothing has to be done: work goes on, and another
 machine or a remote would only let more run at once. The row goes at the first refresh
 after no such item waits.
+
+One row, "full", is there while the backlog is full and stories wait to get in. It says
+how many wait and what makes room, and opens to the first in line. It is there both when
+a gate with `room` said that there is no room and when the table `waiting` is at its limit.
+A story whose move by hand was refused does not wait, and is not counted.
+
+A row "nothing moves" is for a queue or a parked step from which nothing has gone on for
+longer than its `issue_after` in the substrate. Without that key it is never there. It
+says how many wait, since when none has moved on, and how many other stories they hold
+back. An open page shows it by itself once the time is over. See "Steps" and "Queues" in
+[SUBSTRATE.md](SUBSTRATE.md).
 
 ### Raising a story
 

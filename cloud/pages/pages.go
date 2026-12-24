@@ -322,11 +322,11 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, err := k.page(h, f, template, build, w, r, func(all, less bool) string {
+		body, tag, err := k.page(h, f, template, build, w, r, func(all, less bool, lates []int64, now time.Time) string {
 			if unseen != nil {
 				return ""
 			}
-			return mark(seen, all, less, time.Now())
+			return mark(seen, all, less, lates, now)
 		})
 		if err != nil {
 			h.site.Fault(w, r, err)
@@ -336,7 +336,7 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 	}
 }
 
-func (k *kept) page(h *Pages, f Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool) string) (body []byte, tag string, err error) {
+func (k *kept) page(h *Pages, f Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, lates []int64, now time.Time) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
@@ -422,11 +422,17 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	plants := template == "machines" || template == "status"
 	all := plants && p.opensMachine()
 	less := template == "now" || plants && !all
-	switch p.Mark, p.Ask = mark(all, less), p.Base+"changes"; {
+	var lates []int64
+	if template == "now" {
+		lates = p.Status.lates()
+	}
+	switch p.Mark, p.Ask = mark(all, less, lates, p.now), p.Base+"changes"; {
 	case all:
 		p.Ask += "?all=1"
 	case less:
-		p.Ask += "?less=1"
+		if p.Ask += "?less=1"; len(lates) != 0 {
+			p.Ask += "&" + dueIn(lates)
+		}
 	case template == "members" && r.Method == http.MethodPost:
 		p.Ask = ""
 	}

@@ -35,9 +35,9 @@ const (
 )
 
 func agentOf(name string) string      { return cloud.OfAgent + name }
-func secretOf(name string) string     { return "secret " + name }
+func secretOf(name string) string     { return cloud.OfSecret + name }
 func repositoryOf(name string) string { return "repository " + name }
-func remoteOf(name string) string     { return "a git remote of repository " + name }
+func remoteOf(name string) string     { return cloud.OfRemote + name }
 func readingOf(name string) string    { return ofReading + remoteOf(name) }
 
 type finding struct {

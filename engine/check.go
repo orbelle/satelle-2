@@ -238,6 +238,9 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.For != "" && !s.Park {
 		c.faults.add("%s: it has for, and only a parked step says for whom its items wait", at)
 	}
+	if s.IssueAfter != 0 && !s.Park {
+		c.faults.add("%s: it has issue_after, and only a parked step has items set aside", at)
+	}
 	if !reflect.DeepEqual(s.When, When{}) && s.Pass == "" {
 		c.faults.add("%s: when can skip it, and it has no pass to skip to", at)
 	}

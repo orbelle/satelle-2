@@ -97,6 +97,7 @@ type Action struct {
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	seq         uint64
+	crowded     bool
 }
 
 func (a Action) Event() uint64 { return a.seq }
@@ -418,7 +419,9 @@ func (v view) move(to, cause, reason, rule string, evidence []string) []Action {
 	}
 	note, err := v.joins(v.flow, to, v.it.Category, v.it.Tags)
 	if err != nil {
-		return v.wait("%s", err)
+		due := v.wait("%s", err)
+		due[0].crowded = true
+		return due
 	}
 	return v.goes(to, cause, noted(reason, note), rule, evidence)
 }

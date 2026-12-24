@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -95,7 +96,37 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 	return true
 }
 
-func mark(seen Seen, all, less bool, now time.Time) string {
+func dueIn(lates []int64) string {
+	var all []string
+	for _, at := range lates {
+		all = append(all, strconv.FormatInt(at, 10))
+	}
+	return "due=" + strings.Join(all, ",")
+}
+
+func latesOf(r *http.Request) (all []int64) {
+	for text := range strings.SplitSeq(r.URL.Query().Get("due"), ",") {
+		if at, err := strconv.ParseInt(text, 10, 64); err == nil {
+			all = append(all, at)
+		}
+	}
+	return all
+}
+
+func overdue(lates []int64, now time.Time) (said []any) {
+	n := 0
+	for _, at := range lates {
+		if at <= now.Unix() {
+			n++
+		}
+	}
+	if n != 0 {
+		said = append(said, n)
+	}
+	return said
+}
+
+func mark(seen Seen, all, less bool, lates []int64, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
 		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
@@ -119,6 +150,7 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 			}
 		}
 	}
+	said = append(said, overdue(lates, now)...)
 	data, _ := json.Marshal(said)
 	return digest(data)
 }
@@ -150,7 +182,7 @@ func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	for _, host := range seen.Hosts {
 		at[strconv.FormatInt(host.ID, 10)] = host.Seen.UTC()
 	}
-	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), time.Now()), at)
+	tell(w, mark(seen, r.URL.Query().Has("all"), r.URL.Query().Has("less"), latesOf(r), time.Now()), at)
 }
 
 func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {

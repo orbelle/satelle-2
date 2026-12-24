@@ -149,7 +149,7 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 		when, issue, want string
 		scribe            cloud.Agent
 	}{
-		{"at its limit with a stand-in", "issue-limit-scribe", "tone-waiting at its limit", agent("scribe", "spare", cloud.AtLimit)},
+		{"at its limit with a stand-in", "issue-limit-scribe", "tone-parked at its limit", agent("scribe", "spare", cloud.AtLimit)},
 		{"at its limit with none", "issue-limit-scribe", "tone-held at its limit", agent("scribe", "", cloud.AtLimit)},
 		{"out of reach", "issue-fails-scribe", "tone-held unreachable", agent("scribe", "spare", cloud.Failing)},
 	} {

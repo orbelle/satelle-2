@@ -7,6 +7,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"testing/synctest"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -51,16 +52,16 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	}{
 		{"gone", "away", func(h *cloud.Host) {
 			h.Gone, h.Serves, h.Seen = true, false, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second)
-		}, "no answer nuc Takes no work, it goes on at home, attic the machine or its serve is off, or it does not reach the server for 3h 4m",
-			"no answer nuc No machine takes work the machine or its serve is off, or it does not reach the server for 3h 4m", "held"},
-		{"with no serve", "away", func(h *cloud.Host) { h.Serves = false }, "not serving nuc Takes no work, it goes on at home, attic its serve does not run —",
-			"not serving nuc No machine takes work its serve does not run —", "held"},
-		{"unable", "away", func(h *cloud.Host) { h.Offer = offer(`,"cannot":"the commit is away"`) }, "cannot work nuc Takes no work, it goes on at home, attic the commit is away —",
-			"cannot work nuc No machine takes work the commit is away —", "held"},
+		}, "no answer nuc Takes no work, it goes on at home, attic the operator can mend it the machine or its serve is off, or it does not reach the server for 3h 4m",
+			"no answer nuc No machine takes work the operator can mend it the machine or its serve is off, or it does not reach the server for 3h 4m", "held"},
+		{"with no serve", "away", func(h *cloud.Host) { h.Serves = false }, "not serving nuc Takes no work, it goes on at home, attic the orchestrator can mend it its serve does not run —",
+			"not serving nuc No machine takes work the orchestrator can mend it its serve does not run —", "held"},
+		{"unable", "away", func(h *cloud.Host) { h.Offer = offer(`,"cannot":"the commit is away"`) }, "cannot work nuc Takes no work, it goes on at home, attic the orchestrator can mend it the commit is away —",
+			"cannot work nuc No machine takes work the orchestrator can mend it the commit is away —", "held"},
 		{"without a program", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"tool quill":"it is not installed"}`) },
-			"lacks something nuc Has not got tool quill, other machines have it it is not installed —", "lacks something nuc Has not got tool quill, no other machine has it it is not installed —", "held"},
+			"lacks something nuc Has not got tool quill, other machines have it the orchestrator can mend it it is not installed —", "lacks something nuc Has not got tool quill, no other machine has it the orchestrator can mend it it is not installed —", "held"},
 		{"without two secrets", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"secret ONE":"it is gone","secret TWO":"it is old"}`) },
-			"lacks something nuc Has not got secret ONE, secret TWO, other machines have them it is gone —", "lacks something nuc Has not got secret ONE, secret TWO, no other machine has them it is gone —", "held"},
+			"lacks something nuc Has not got secret ONE, secret TWO, other machines have them the operator can mend it it is gone —", "lacks something nuc Has not got secret ONE, secret TWO, no other machine has them the operator can mend it it is gone —", "held"},
 	} {
 		nuc := working(5, "nuc")
 		c.change(&nuc)
@@ -83,7 +84,7 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	attic.Gone = true
 	w.source.hosts = []cloud.Host{home4, lacks, attic}
 	w.equal("what stops work is first", issuesOf(w.page(home)), "issue-lacks-4", "issue-lacks-5", "issue-away-7")
-	w.issue("without a thing that nobody has", "issue-lacks-5", "held", "lacks something nuc Has not got secret ONE, tool quill, no other machine has tool quill it is gone —")
+	w.issue("without a thing that nobody has", "issue-lacks-5", "held", "lacks something nuc Has not got secret ONE, tool quill, no other machine has tool quill the operator can mend it it is gone —")
 
 	w = newWorld(t)
 	w.source.hosts = []cloud.Host{lacks}
@@ -120,21 +121,21 @@ func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 		{"all at work", crew{agent("scribe", "spare", works), agent("spare", "", works)}, crew{agent("scribe", "spare", works), agent("spare", "", works)}, nil},
 		{"not checked", crew{agent("scribe", "", unknown)}, crew{agent("scribe", "", unknown)}, nil},
 		{"one limit on two machines", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", limit), agent("spare", "", works)},
-			[]want{{"issue-limit-scribe", "waiting", "at its limit home , nuc scribe: the fallback spare takes over enough for this week " + until}}},
+			[]want{{"issue-limit-scribe", "parked", "at its limit home , nuc scribe: the fallback spare takes over nobody can mend it enough for this week " + until}}},
 		{"a stand-in at its limit too", crew{agent("scribe", "spare", limit), agent("spare", "", limit)}, nil,
-			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now enough for this week " + until},
-				{"issue-limit-spare", "waiting", "at its limit home spare: no work waits for it enough for this week " + until}}},
+			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now nobody can mend it enough for this week " + until},
+				{"issue-limit-spare", "parked", "at its limit home spare: no work waits for it nobody can mend it enough for this week " + until}}},
 		{"a stand-in that nobody checked", crew{agent("scribe", "spare", limit), agent("spare", "", unknown)}, nil,
-			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now enough for this week " + until}}},
+			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now nobody can mend it enough for this week " + until}}},
 		{"no stand-in", crew{agent("grumbler", "", limit)}, crew{agent("grumbler", "", limit)},
-			[]want{{"issue-limit-grumbler", "held", "at its limit home , nuc grumbler: no other agent can do its work now enough for this week " + until}}},
+			[]want{{"issue-limit-grumbler", "held", "at its limit home , nuc grumbler: no other agent can do its work now nobody can mend it enough for this week " + until}}},
 		{"out of reach, where a stand-in does not help", crew{agent("scribe", "spare", fails), agent("spare", "", works)}, nil,
-			[]want{{"issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now nobody is signed in —"}}},
+			[]want{{"issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now the operator can mend it nobody is signed in —"}}},
 		{"out of reach on one of two machines", crew{agent("scribe", "", works)}, crew{agent("scribe", "", fails)},
-			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe still works at home nobody is signed in —"}}},
+			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe still works at home the operator can mend it nobody is signed in —"}}},
 		{"at its limit on one and out of reach on the other", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", fails), agent("spare", "", works)},
-			[]want{{"issue-limit-scribe", "waiting", "at its limit home scribe: the fallback spare takes over enough for this week " + until},
-				{"issue-fails-scribe", "waiting", "unreachable nuc scribe: the fallback spare takes over nobody is signed in —"}}},
+			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe: the fallback spare takes over the operator can mend it nobody is signed in —"},
+				{"issue-limit-scribe", "parked", "at its limit home scribe: the fallback spare takes over nobody can mend it enough for this week " + until}}},
 	} {
 		first, second := working(4, "home"), working(5, "nuc")
 		first.Agents, second.Agents = c.home, c.nuc
@@ -150,7 +151,7 @@ func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 	first.Agents, second.Agents = crew{agent("scribe", "", fails)}, crew{agent("scribe", "", works)}
 	second.Gone = true
 	w.source.hosts = []cloud.Host{first, second}
-	w.issue("when the machine where it worked is gone", "issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now nobody is signed in —")
+	w.issue("when the machine where it worked is gone", "issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now the operator can mend it nobody is signed in —")
 }
 
 func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
@@ -257,7 +258,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	first.Offer, second.Offer = roomIn(loaded("io pressure"), room(3, "[4,5]")), loaded("cpu use")
 	w.source.hosts = []cloud.Host{first, second}
 	w.equal("one row for the factory", issuesOf(w.page(home)), "issue-room")
-	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" Full: home by its disk, nuc by its processors 25m 10s")
+	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" nobody can mend it Full: home by its disk, nuc by its processors 25m 10s")
 	w.has("the open row", w.opened("issue-room"), "Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
 	row := w.line(opens(home, "issue-room"), "issue-room")
 	if strings.Contains(row, "<form") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
@@ -316,7 +317,7 @@ func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
 	says(`,"nowhere":["sto_waits","sto_gone"]`)
 	const key = "issue-step-sto_waits"
 	w.equal("while no machine can do it, the issues", issuesOf(w.page(home)), key)
-	w.issue("while no machine can do it", key, "held", "cannot be done — Title of sto_waits waits at inking "+why+" —")
+	w.issue("while no machine can do it", key, "held", "cannot be done — Title of sto_waits waits at inking the orchestrator can mend it "+why+" —")
 	w.has("the open issue", w.opened(key), "Why "+why)
 	row := w.line(opens(home, key), key)
 	if !strings.Contains(row, `<a class="open-story" href="`+home+`stories?open=sto_waits">Open sto_waits</a>`) {
@@ -328,4 +329,181 @@ func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
 	w.equal("when it waits again, the issues", issuesOf(w.page(home)), key)
 	w.must(w.book.Move("sto_waits", "binned", "", "no", patron))
 	w.equal("once the story has ended, the issues", issuesOf(w.page(home)))
+}
+
+func TestAFullBacklogIsAnIssueWhileStoriesWaitToGetIn(t *testing.T) {
+	t.Parallel()
+	w := walled(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.passes("sto_1", "room", "")
+	w.equal("with nobody waiting to get in", issuesOf(w.page(home)))
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.finish(w.start("sto_2"), engine.Failed, "one is enough", machine)
+	w.issue("with one that waits", "issue-full", "waiting", "full — 1 story waits to get in at idea, and room comes when one there starts or ends the orchestrator can mend it one is enough —")
+	w.create("sto_3", engine.Created{Title: "Haiku"})
+	w.issue("with two that wait", "issue-full", "waiting", "full — 2 stories wait to get in at idea, and room comes when one there starts or ends the orchestrator can mend it one is enough —")
+	w.has("the open row", w.opened("issue-full"), "Why one is enough", "What makes room A story at idea starts, ends or is put on hold, or a story finishes.", "First in line Elegy Haiku", "Open the machines")
+	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
+	w.passes("sto_2", "room", "")
+	w.equal("once there was room", issuesOf(w.page(home)))
+}
+
+func slowed(t *testing.T, change func(set *engine.Set)) *world {
+	t.Helper()
+	return laid(t, func(set *engine.Set) {
+		monday := set.Queues["monday"]
+		monday.IssueAfter = engine.Duration(2 * time.Hour)
+		set.Queues["monday"] = monday
+		steps := set.Workflows["essay"].Steps
+		attic := steps["attic"]
+		attic.IssueAfter = engine.Duration(3 * time.Hour)
+		steps["attic"] = attic
+		if change != nil {
+			change(set)
+		}
+	})
+}
+
+func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := slowed(t, nil)
+		at := time.Now().UTC().Format("2 Jan 15:04") + " UTC"
+		for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+			w.raise(id)
+		}
+		w.raise("sto_both", "after:sto_1", "after:sto_2")
+		w.raise("sto_next", "after:sto_both")
+		w.queued("sto_1", "sto_2")
+		w.must(w.book.Move("sto_3", "attic", "", "no ink", patron))
+		w.must(w.book.Move("sto_4", "cellar", "", "not now", patron))
+		w.equal("at first", issuesOf(w.page(home)))
+		time.Sleep(2*time.Hour - time.Second)
+		w.equal("a second before the time", issuesOf(w.page(home)))
+		time.Sleep(time.Second)
+		w.equal("after the time of the queue", issuesOf(w.page(home)), "issue-queue-monday")
+		w.issue("two in the queue", "issue-queue-monday", "waiting", "nothing moves — 2 wait in queue monday, none has moved on since "+at+", and they hold 2 others back the operator can mend it 2h 0m")
+		w.has("the open queue", w.opened("issue-queue-monday"), "What waits Title of sto_1 Title of sto_2", "Listed after 2h", "Open the queue")
+		time.Sleep(time.Hour)
+		w.equal("after the time of the step", issuesOf(w.page(home)), "issue-parked-essay-attic", "issue-queue-monday")
+		w.issue("one that is parked", "issue-parked-essay-attic", "waiting", "nothing moves — 1 waits at attic of essay, none has moved on since "+at+", and it holds no others back the orchestrator can mend it 3h 0m")
+		for key, row := range map[string]string{"issue-queue-monday": "queue-monday", "issue-parked-essay-attic": "s-sto_3"} {
+			to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">`).FindStringSubmatch(w.line(opens(home, key), key))
+			if to == nil || !strings.Contains(w.line(strings.ReplaceAll(to[1], "&amp;", "&"), row), `class="detail"`) {
+				t.Errorf("%s leads to %q, which does not open %s", key, to, row)
+			}
+		}
+		w.apply(func(set *engine.Set) {
+			set.People = map[string][]string{"ann": {"patron"}}
+			essay := set.Workflows["essay"]
+			essay.Steps["porch"] = engine.Step{Gates: [][]string{{"worthy"}}, Pass: "idea"}
+			for _, name := range []string{"attic", "cellar"} {
+				essay.Steps[name] = engine.Step{Park: true}
+			}
+		})
+		w.equal("without the key", issuesOf(w.page(home)))
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestWhatCostsNothingNowIsANoticeBelowTheIssuesAndNotCounted(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	first, second := working(4, "home"), working(5, "nuc")
+	second.Serves = false
+	crew := func(spare string) []cloud.Agent {
+		until := time.Now().Add(time.Hour)
+		return []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: "spare", State: cloud.AtLimit, Until: until}, {Name: "spare", Program: "quill", Model: "goose", State: spare, Until: until}}
+	}
+	check := func(when, issues string, heads []string, rows ...string) {
+		t.Helper()
+		body := w.page(home)
+		w.equal(when+", the groups", headsOf(body), heads...)
+		w.equal(when+", the rows", issuesOf(body), rows...)
+		w.equal(when+", the tile", countsOf(w.tiles()["Scriptorium"])[1:2], issues)
+	}
+	first.Agents = crew(cloud.Working)
+	w.source.hosts = []cloud.Host{first, second}
+	check("beside an issue", "Issues 1", []string{"Issues 1", "Notices 1", "Actions 0"}, "issue-away-5", "issue-limit-scribe")
+	w.source.hosts = []cloud.Host{first}
+	check("alone", "Issues 0", []string{"Notices 1", "Actions 0"}, "issue-limit-scribe")
+	first.Agents = crew(cloud.AtLimit)
+	w.source.hosts = []cloud.Host{first}
+	check("once the fallback is at its limit too", "Issues 1", []string{"Issues 1", "Notices 1", "Actions 0"}, "issue-limit-scribe", "issue-limit-spare")
+}
+
+func TestEachIssueAndNoticeSaysWhoCanMendIt(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		const operator, orchestrator, nobody = "the operator", "the orchestrator", "nobody"
+		says := func(w *world, when, key, who string) {
+			t.Helper()
+			if got := words(between(w.line(home, key), `<span class="quiet waits">`, "</span>")); got != who+" can mend it" {
+				t.Errorf("%s: %s says %q, and not that %s can mend it", when, key, got, who)
+			}
+		}
+		offer := func(more string) json.RawMessage { return json.RawMessage(`{"items":2,` + more + `}`) }
+		agent := func(state string) []cloud.Agent {
+			return []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: state, Until: time.Now().Add(time.Hour)}}
+		}
+		w := newWorld(t)
+		w.create("sto_1", engine.Created{})
+		for _, c := range []struct {
+			when, key, who string
+			change         func(h *cloud.Host)
+		}{
+			{"a machine that does not answer", "issue-away-4", operator, func(h *cloud.Host) { h.Gone = true }},
+			{"a machine that does not serve", "issue-away-4", orchestrator, func(h *cloud.Host) { h.Serves = false }},
+			{"a machine that cannot work", "issue-away-4", orchestrator, func(h *cloud.Host) { h.Offer = offer(`"cannot":"the commit is away"`) }},
+			{"without a secret", "issue-lacks-4", operator, func(h *cloud.Host) { h.Offer = offer(`"lacks":{"secret ONE":"it is gone"}`) }},
+			{"without a git remote", "issue-lacks-4", operator, func(h *cloud.Host) { h.Offer = offer(`"lacks":{"a git remote of repository loft":"it takes no push"}`) }},
+			{"without a secret and a tool", "issue-lacks-4", operator, func(h *cloud.Host) { h.Offer = offer(`"lacks":{"secret ONE":"it is gone","tool quill":"it is old"}`) }},
+			{"without a tool", "issue-lacks-4", orchestrator, func(h *cloud.Host) { h.Offer = offer(`"lacks":{"tool quill":"it is old"}`) }},
+			{"an agent at its limit", "issue-limit-scribe", nobody, func(h *cloud.Host) { h.Agents = agent(cloud.AtLimit) }},
+			{"an agent out of reach", "issue-fails-scribe", operator, func(h *cloud.Host) { h.Agents = agent(cloud.Failing) }},
+			{"a step that no machine can do", "issue-step-sto_1", orchestrator, func(h *cloud.Host) { h.Offer = offer(`"waits":{"sto_1":"no machine can do it"},"nowhere":["sto_1"]`) }},
+			{"short of room", "issue-room", nobody, func(h *cloud.Host) {
+				h.Offer = offer(`"room":{"items":1,"since":"1999-12-31T23:00:00Z","full":[4]}`)
+			}},
+		} {
+			h := working(4, "home")
+			c.change(&h)
+			w.source.hosts = []cloud.Host{h}
+			says(w, c.when, c.key, c.who)
+		}
+
+		w = walled(t)
+		w.create("sto_1", engine.Created{})
+		w.finish(w.start("sto_1"), engine.Failed, "it is full", machine)
+		says(w, "a full backlog", "issue-full", orchestrator)
+
+		for start, who := range map[string]string{"person": operator, "orchestrator": orchestrator, "auto": orchestrator} {
+			w = slowed(t, func(set *engine.Set) {
+				monday := set.Queues["monday"]
+				monday.Start, monday.Min = start, 5
+				set.Queues["monday"] = monday
+			})
+			w.raise("sto_1")
+			w.queued("sto_1")
+			time.Sleep(3 * time.Hour)
+			says(w, "a queue with start = "+start, "issue-queue-monday", who)
+		}
+
+		waitsFor := map[string]string{engine.ForPerson: operator, engine.ForOrchestrator: orchestrator, engine.ForHold: nobody, "": operator}
+		w = slowed(t, func(set *engine.Set) {
+			essay := set.Workflows["essay"]
+			for of := range waitsFor {
+				essay.Steps["for-"+of] = engine.Step{Park: true, For: of, IssueAfter: engine.Duration(time.Hour)}
+				essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "for-" + of})
+			}
+			set.Workflows["essay"] = essay
+		})
+		for of := range waitsFor {
+			w.raise("sto_" + of)
+			w.must(w.book.Move("sto_"+of, "for-"+of, "", "stop", patron))
+		}
+		time.Sleep(time.Hour)
+		for of, who := range waitsFor {
+			says(w, "a parked step for "+of, "issue-parked-essay-for-"+of, who)
+		}
+		time.Sleep(time.Hour)
+	})
 }
