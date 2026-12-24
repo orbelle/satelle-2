@@ -64,6 +64,7 @@ type cell struct {
 	Alert   string
 	Tone    string
 	Carries int
+	Waits   string
 	Says    string
 	Badge   *chip
 	Chips   []chip

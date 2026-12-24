@@ -29,6 +29,7 @@ type tile struct {
 	Counts  []count
 	Word    string
 	ends    []time.Time
+	lates   []int64
 }
 
 type count struct {
@@ -61,17 +62,27 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, err)
 		return
 	}
+	now := time.Now()
 	var tiles []tile
+	var lates []int64
 	for _, f := range list {
-		tiles = append(tiles, h.tile(r.Context(), f))
+		t := h.tile(r.Context(), f, now)
+		tiles, lates = append(tiles, t), append(lates, t.lates...)
 	}
 	p := page{Layout: h.layout(r, "Factories"), Content: tiles, Ask: Root + "changes"}
 	faulty := slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault })
+	var asks []string
 	if faulty {
-		p.Ask += "?again=1"
+		asks = append(asks, "again=1")
+	}
+	if len(lates) != 0 {
+		asks = append(asks, dueIn(lates))
+	}
+	if len(asks) != 0 {
+		p.Ask += "?" + strings.Join(asks, "&")
 	}
 	if unseen == nil {
-		p.Mark = markOfList(said, faulty, time.Now())
+		p.Mark = markOfList(said, faulty, lates, now)
 	}
 	body, err := render("factories", p)
 	if err != nil {
@@ -81,7 +92,7 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 	answer(w, r, body, untimed(body, p.Mark))
 }
 
-func (h *Pages) tile(ctx context.Context, f Factory) tile {
+func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 	t := tile{Name: f.Name, Href: Address(f.ID)}
 	if access := h.source.Access(ctx, f.ID); !access.May(engine.RightSee) {
 		t.Bare = true
@@ -111,8 +122,9 @@ func (h *Pages) tile(ctx context.Context, f Factory) tile {
 		t.Fault = true
 		return t
 	}
-	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts()
-	t.ends, t.Word = k.ended(time.Now())
+	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts(now)
+	t.ends, t.Word = k.ended(now)
+	t.lates = k.status.lates()
 	return t
 }
 
@@ -125,7 +137,7 @@ func serving(hosts []cloud.Host) (n int) {
 	return n
 }
 
-func (k *kept) counts() (all []count) {
+func (k *kept) counts(now time.Time) (all []count) {
 	add := func(label string, size int, tone string) {
 		if size == 0 {
 			tone = ""
@@ -134,7 +146,7 @@ func (k *kept) counts() (all []count) {
 	}
 	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
 	add(actions.Label, actions.number(), k.tone(actions.entries))
-	add("Issues", len(k.issues(time.Now())), toneSome)
+	add("Issues", len(k.issues(now)), toneSome)
 	add(running.Label, running.number(), "")
 	var starts []folder
 	for _, f := range k.views {
@@ -196,10 +208,11 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 	return said, nil
 }
 
-func markOfList(said []any, again bool, now time.Time) string {
+func markOfList(said []any, again bool, lates []int64, now time.Time) string {
 	if again {
 		said = append(said, now.Truncate(time.Minute).Unix())
 	}
+	said = append(said, overdue(lates, now)...)
 	data, _ := json.Marshal(said)
 	return digest(data)
 }
@@ -211,5 +224,5 @@ func (h *Pages) changesOfList(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, errUnlisted)
 		return
 	}
-	tell(w, markOfList(said, r.URL.Query().Has("again"), time.Now()), map[string]time.Time{})
+	tell(w, markOfList(said, r.URL.Query().Has("again"), latesOf(r), time.Now()), map[string]time.Time{})
 }

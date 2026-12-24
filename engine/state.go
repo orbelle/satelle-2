@@ -136,12 +136,15 @@ type State struct {
 	ByFile   map[string]Switched
 	Line     []string
 	Ran      map[uint64][]Working
+	Moved    map[Spot]time.Time
 
 	Schedules map[string]*Timetable
 
 	strays   []Stray
 	landings map[string]*landings
 }
+
+type Spot struct{ Queue, Workflow, Step string }
 
 type Account struct {
 	Agent   string
@@ -518,7 +521,7 @@ type folder struct {
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Moved: map[Spot]time.Time{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
 func (s State) ends(seq uint64, open Attempt) {
@@ -678,6 +681,7 @@ func (f *folder) fold(e ledger.Event) error {
 				it.changed(e.Sequence, at)
 				return
 			}
+			f.leavesPark(it, at)
 			if v.Repository != it.Repository {
 				it.Revision, it.Branch, it.revisions, it.Draft = Revision{}, nil, nil, nil
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
@@ -926,6 +930,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	}
 	var homes, branches []string
 	homeless := false
+	if v.Queue != "" && len(v.Carries) != 0 {
+		f.state.Moved[Spot{Queue: v.Queue}] = at
+	}
 	for _, c := range v.Carries {
 		if story := f.state.Items[c.Item]; story != nil {
 			story.carriedBy(it, at)
@@ -1238,6 +1245,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		if story := f.state.Items[a.Item]; story != nil && a.Refused == "" {
 			it.Carries = append(slices.Clone(it.Carries), story.carried())
 			story.carriedBy(it, at)
+			f.state.Moved[Spot{Queue: f.step(story).Queue}] = at
 		}
 	}
 	if v.Stories != nil {
@@ -1316,6 +1324,12 @@ func (f *folder) leave(it *Item, at time.Time) {
 	}
 }
 
+func (f *folder) leavesPark(it *Item, at time.Time) {
+	if f.step(it).Park && it.Trial == nil {
+		f.state.Moved[Spot{Workflow: it.Workflow, Step: it.Step}] = at
+	}
+}
+
 func (f *folder) step(it *Item) Step {
 	return f.applied.set(it.Version).Workflows[it.Workflow].Steps[it.Step]
 }
@@ -1351,6 +1365,7 @@ func (it *Item) above(was Step, cause string, at time.Time) *Above {
 
 func (f *folder) moved(it *Item, at time.Time, v Action) {
 	f.leave(it, at)
+	f.leavesPark(it, at)
 	was := f.step(it)
 	switch v.Cause {
 	case CauseFail, CauseHold:

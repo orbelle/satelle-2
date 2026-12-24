@@ -3,6 +3,7 @@ package pages_test
 import (
 	"encoding/json"
 	"errors"
+	"html"
 	"net/http"
 	"strings"
 	"testing"
@@ -147,4 +148,50 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 			t.Errorf("AC3: with %v the list is not shown, or has a mark", fault)
 		}
 	}
+}
+
+func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		for path, shown := range map[string]string{home: `id="issue-queue-monday"`, "/f/": `<dt>Issues</dt> <dd class="tone-waiting">1</dd>`} {
+			w := slowed(t, nil)
+			w.raise("sto_1")
+			w.queued("sto_1")
+			var ask, mark string
+			open := func() (body string) {
+				t.Helper()
+				body = w.page(path)
+				ask, mark = html.UnescapeString(between(body, `data-ask="`, `"`)), between(body, `data-mark="`, `"`)
+				return body
+			}
+			told := func() bool {
+				t.Helper()
+				var said struct{ Mark string }
+				read := w.source.calls
+				w.must(json.Unmarshal([]byte(w.page(ask)), &said))
+				if said.Mark == "" || w.source.calls != read {
+					t.Fatalf("%s: an asking answers %q and reads the ledger %d times", path, said.Mark, w.source.calls-read)
+				}
+				return said.Mark != mark
+			}
+			if body := open(); strings.Contains(body, shown) || told() {
+				t.Errorf("%s: at first it shows the issue, or is told to fetch itself", path)
+			}
+			time.Sleep(2*time.Hour - time.Second)
+			if told() {
+				t.Errorf("%s: it is told to fetch itself before the time is over", path)
+			}
+			time.Sleep(time.Second)
+			if !told() {
+				t.Errorf("%s: it is not told to fetch itself once the time is over", path)
+			}
+			if body := open(); !strings.Contains(body, shown) || told() {
+				t.Errorf("%s: the new page does not show the issue, or is told to fetch itself again", path)
+			}
+			time.Sleep(time.Hour)
+			if told() {
+				t.Errorf("%s: it is told to fetch itself again later", path)
+			}
+			time.Sleep(time.Hour)
+		}
+	})
 }

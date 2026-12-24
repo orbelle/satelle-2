@@ -419,6 +419,7 @@ type status struct {
 	Next         *engine.Next
 	Parallel     string
 	Wishes       []engine.Unanswered
+	Stalls       []engine.Stall
 }
 
 func (s status) Needs() int {
@@ -546,7 +547,7 @@ type load struct {
 }
 
 func (k *kept) summary(due []engine.Action) status {
-	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state)}
+	s := status{Queued: map[string]string{}, Held: engine.Holding(k.applied, k.state, time.Now()), Next: engine.WhatNext(k.applied, k.state, time.Now()), Wishes: engine.UnansweredWishes(k.state), Stalls: engine.Stalls(k.applied, k.state, due)}
 	if i := k.applied.Intake(k.state, time.Now()); i != nil {
 		s.Intake = sentence(*i)
 	}

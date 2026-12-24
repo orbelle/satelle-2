@@ -121,10 +121,15 @@ func (d decider) holds(it *Item) int {
 	for _, c := range it.Carries {
 		from = append(from, c.Item)
 	}
+	return d.behind(from)
+}
+
+func (d decider) behind(from []string) int {
 	waiters, seen := d.waiters(), map[string]bool{}
 	for _, id := range from {
 		seen[id] = true
 	}
+	own := len(seen)
 	for next := slices.Clone(from); len(next) != 0; next = next[1:] {
 		for _, id := range waiters[next[0]] {
 			if !seen[id] && d.state.Items[id].Trial == nil {
@@ -133,7 +138,7 @@ func (d decider) holds(it *Item) int {
 			}
 		}
 	}
-	return len(seen) - len(from)
+	return len(seen) - own
 }
 
 func HoldsBack(applied Applied, state State) map[string]int {
@@ -395,7 +400,31 @@ func WhatNext(applied Applied, state State, now time.Time) *Next {
 			n.Full = &Full{v.flow.Place(), name, r.Reason, d.line()}
 		}
 	}
+	if n.Full == nil {
+		n.Full = d.fullByTable()
+	}
 	return n
+}
+
+func (d decider) fullByTable() (full *Full) {
+	i := d.applied.Intake(d.state, d.now)
+	if i == nil || i.Waiting < i.Limit {
+		return nil
+	}
+	for _, id := range d.state.Order {
+		v := d.view(d.state.Items[id])
+		if !v.held() {
+			continue
+		}
+		if next := d.item(v.it); len(next) != 1 || !next[0].crowded {
+			continue
+		}
+		if full == nil {
+			full = &Full{Step: v.flow.Place(), Reason: i.String()}
+		}
+		full.Waits = append(full.Waits, id)
+	}
+	return full
 }
 
 func (v view) stopped() bool {
@@ -412,7 +441,11 @@ func (v view) stopped() bool {
 }
 
 func (f Full) String() string {
-	return strings.TrimSuffix(fmt.Sprintf("%s is full, says gate %s: %s", f.Step, f.Gate, f.Reason), ": ")
+	said := f.Step + " is full"
+	if f.Gate != "" {
+		said += ", says gate " + f.Gate
+	}
+	return strings.TrimSuffix(said+": "+f.Reason, ": ")
 }
 
 func (n Next) String() string {

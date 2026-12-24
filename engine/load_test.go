@@ -378,6 +378,23 @@ func TestAC1AgentWaitIsRefusedWhereNoAgentIsAwaited(t *testing.T) {
 	}
 }
 
+func TestIssueAfterIsRefusedOnAStepThatIsNotParked(t *testing.T) {
+	t.Parallel()
+	for step, want := range map[string]string{
+		"blocked":  "",
+		"done":     "workflow delivery, step done: it has issue_after, and only a parked step has items set aside",
+		"approved": "workflow delivery, step approved: it has issue_after, and only a parked step has items set aside",
+	} {
+		at, got := "[steps."+step+"]", ""
+		if _, err := Check(loaded(t, edited(t, "delivery.toml", at, at+"\nissue_after = \"1d\""))); err != nil {
+			got = err.Error()
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", step, got, want)
+		}
+	}
+}
+
 func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	const fault = ": it has prime, and only the work of an agent or a command is given to a machine"
 	for _, c := range []struct{ step, want string }{

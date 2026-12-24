@@ -153,6 +153,7 @@ type Step struct {
 	Raises     *Raises  `json:",omitempty"`
 	Stories    *Awaited `json:",omitempty"`
 	Criteria   bool     `json:",omitempty"`
+	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
 
 type Raises struct {
@@ -212,6 +213,8 @@ type Queue struct {
 	Max      int
 	AtOnce   int `toml:"at_once"`
 	Wait     Duration
+
+	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
 
 type Schedule struct {

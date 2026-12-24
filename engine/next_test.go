@@ -846,3 +846,30 @@ func TestWhatIsAheadNamesTheItemsThatAreNotMet(t *testing.T) {
 		t.Errorf("what has ended waits for %q %v", says, on)
 	}
 }
+
+func TestABacklogAtTheLimitOfItsTableNamesWhoWaitsToGetIn(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, holding(t, "factory.toml", "[depends]", tight, "delivery.toml", inbox, strings.Replace(inbox, "\n\n", "\npass = \"backlog\"\n\n", 1)))
+	w.exits("integration", 1)
+	full := func() *Full {
+		applied, state := w.fold()
+		return WhatNext(applied, state, w.now()).Full
+	}
+	w.create("sto_1", Created{Tags: []string{"after:sto_9"}})
+	w.settle()
+	w.at("sto_1", "backlog")
+	if got := full(); got != nil {
+		t.Errorf("with nobody waiting to get in: %+v", got)
+	}
+	w.create("sto_2", Created{})
+	w.create("sto_3", Created{})
+	w.settle()
+	got := full()
+	if got == nil || !slices.Equal(got.Waits, of("sto_2", "sto_3")) || got.String() != "backlog is full: waiting to start: 1, limit: 1, finished in the last 24h0m0s: 0" {
+		t.Fatalf("with two that wait: %v", got)
+	}
+	w.must(w.book.Move("sto_1", "blocked", "", "stop", owner))
+	if got := full(); got != nil {
+		t.Errorf("once a place is free: %+v", got)
+	}
+}

@@ -771,7 +771,7 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 		w.source.beat(limited)
 	})
 	asks("an agent at its limit", "changes page")
-	d.is("an agent at its limit", same+" && tiles.every(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').includes('Issues 1'))")
+	d.is("an agent at its limit", same+" && tiles.map(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').match(/Issues \\d+/)[0]).join() === 'Issues 1,Issues 0'")
 	d.change(func() {
 		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Seen: nuc.Seen})
 	})

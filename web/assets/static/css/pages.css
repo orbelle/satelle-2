@@ -237,6 +237,7 @@ details .write { margin-top: var(--space-3); }
 .who[data-label] + .says .turn { max-width: 60%; }
 .says .turn:only-child, .who[data-label] + .says .turn:only-child { max-width: 100%; }
 .says .quiet { flex: 1 1 0; font-size: var(--text-meta); }
+.says .waits { flex: none; max-width: calc(100% - 3rem - 2 * var(--space-2)); }
 .dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; background: currentColor; }
 .rows .seg-free { color: var(--state-running); }
 .list .name { padding: 0; color: inherit; }
