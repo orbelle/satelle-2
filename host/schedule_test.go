@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -23,6 +24,11 @@ func (s *site) tidying(n int, on, config string) *fleet {
 	fl := s.fleet(n, config+somebody, map[string]string{"small.toml": twoSteps, "rules.toml": seen, "tidy.toml": tidy + "on = \"" + on + "\"\n"}, farScripts("tidy", tidies))
 	if n > 1 {
 		fl.ready()
+		fl.hosts[0].until("a command there knows that every host serves", func() bool {
+			j, err := fl.hosts[0].joined()
+			must(s.t, err)
+			return len(j.Hosts) == n && !slices.ContainsFunc(j.Hosts, func(h cloud.Host) bool { return !h.Serves })
+		})
 	}
 	return fl
 }
