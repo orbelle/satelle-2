@@ -129,20 +129,27 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		w.carriedOut(w.browser.Submit(story, found[1], values))
 	}
 	hold("Hold", url.Values{"reason": {"let me think"}})
-	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}}))
+	answer := w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}})
+	w.carriedOut(answer)
 	now := w.browser.Open(w.server + "/f/trial/now")
-	back := regexp.MustCompile(`<form method="post" action="([^"]+/back)">`).FindStringSubmatch(now.Body)
-	if back == nil {
-		t.Fatalf("Active does not offer to take the answer back:\n%s", shown(now.Body))
+	if said := shown(now.Body); strings.Contains(said, "answer action") || !strings.Contains(said, "Actions 0 / 1 ") {
+		t.Errorf("after the answer Active says:\n%s", said)
 	}
-	now = w.browser.Follow(w.browser.Submit(now, back[1], nil))
+	row := regexp.MustCompile(`<tr class="row" id="(act_[0-9a-f]+)">`).FindStringSubmatch(w.open("/f/trial/needs"))
+	if row == nil {
+		t.Fatalf("Actions does not list the answer:\n%s", shown(w.open("/f/trial/needs")))
+	}
+	opened := w.browser.Open(w.server + "/f/trial/needs?open=" + row[1])
+	back := regexp.MustCompile(`<form method="post" action="([^"]+/back)">`).FindStringSubmatch(opened.Body)
+	if back == nil || !strings.Contains(shown(opened.Body), "Which ink: 2: Blue") {
+		t.Fatalf("Actions does not offer to take the answer back:\n%s", shown(opened.Body))
+	}
+	now = w.browser.Follow(w.browser.Submit(opened, back[1], nil))
 	if !strings.HasSuffix(now.URL.Path, "/now") {
 		t.Errorf("taking it back leads to %s", now.URL)
 	}
-	w.await("Active says that the answer was taken back", func() bool {
-		said := shown(now.Body)
-		now = w.browser.Open(w.server + "/f/trial/now")
-		return strings.Contains(said, "Which ink: 2: Blue was taken back")
+	w.await("the page of the answer says that it was taken back", func() bool {
+		return strings.Contains(shown(w.browser.Open(answer.URL.String()).Body), "was taken back")
 	})
 	hold("Take off hold", nil)
 	w.await("the page asks for the decision again", func() bool {
@@ -151,7 +158,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		return action != nil
 	})
 	sent := w.browser.Submit(page, action[1], url.Values{"option": {"1"}, "reason": {"it lasts"}})
-	if body := w.open("/f/trial/needs"); strings.Contains(body, "Which ink") {
+	if body := w.open("/f/trial/needs"); strings.Contains(body, `id="s-`+id+`"`) {
 		t.Errorf("the first page after the answer still lists the decision:\n%s", shown(body))
 	}
 	if said := shown(w.open("/f/")); !strings.Contains(said, "Actions 0") {
@@ -161,7 +168,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if !strings.Contains(shown(done.Body), "Which ink: 1: Black") {
 		t.Errorf("the page does not say what was chosen:\n%s", shown(done.Body))
 	}
-	if body := w.open("/f/trial/needs"); strings.Contains(body, "Which ink") {
+	if body := w.open("/f/trial/needs"); strings.Contains(body, `id="s-`+id+`"`) {
 		t.Errorf("the decision is still in the list:\n%s", shown(body))
 	}
 	w.await("the page shows the story at its end", func() bool { return w.pageShows(id, "last") })

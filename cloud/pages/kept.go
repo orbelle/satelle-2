@@ -65,6 +65,7 @@ type kept struct {
 	given    map[uint64]cloud.Act
 	answered map[uint64]cloud.Act
 	again    map[string]*engine.OpenCall
+	backs    []cloud.Act
 }
 
 type judge struct {
@@ -139,6 +140,7 @@ func (k *kept) refresh(ctx context.Context, source Source, grow func(int64)) err
 func (k *kept) lists(due []engine.Action) {
 	k.due, k.asks = due, k.toAsk()
 	k.given, k.again = k.waiting()
+	k.backs = k.recallables()
 	if k.answered = nil; k.led {
 		k.answered = k.given
 	}
@@ -164,9 +166,10 @@ func questions(it *engine.Item) (all []uint64) {
 func (k *kept) toAsk() (about []string) {
 	for _, id := range k.state.Order {
 		it := k.state.Items[id]
-		if len(questions(it)) != 0 {
+		if len(questions(it)) != 0 || it.Call != nil {
 			about = append(about, id)
-		} else if n := len(it.Given); n != 0 && !it.Ended && it.Given[n-1].Over == "" {
+		}
+		if n := len(it.Given); n != 0 && !it.Ended && it.Given[n-1].Over == "" {
 			about = append(about, k.answer(it)...)
 		}
 	}
@@ -199,11 +202,17 @@ func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.O
 	return given, again
 }
 
+func (k *kept) recallables() []cloud.Act {
+	backs := slices.DeleteFunc(slices.Clone(k.heard), func(a cloud.Act) bool { return !k.recallable(k.heard, a) })
+	slices.SortStableFunc(backs, func(a, b cloud.Act) int { return b.Made.Compare(a.Made) })
+	return backs
+}
+
 func (k *kept) heed(acts []cloud.Act) (changed bool) {
 	k.heard = acts
 	given, again := k.waiting()
 	if maps.EqualFunc(given, k.given, func(a, b cloud.Act) bool { return a.ID == b.ID }) && maps.EqualFunc(again, k.again, func(a, b *engine.OpenCall) bool { return a.ID == b.ID }) &&
-		(len(given) == 0 || k.led == (len(k.answered) != 0)) {
+		slices.EqualFunc(k.recallables(), k.backs, func(a, b cloud.Act) bool { return a.ID == b.ID }) && (len(given) == 0 || k.led == (len(k.answered) != 0)) {
 		return false
 	}
 	k.lists(k.due)

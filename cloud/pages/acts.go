@@ -45,6 +45,7 @@ type sent struct {
 	Why    string
 	Item   string
 	Reply  string
+	Chose  string
 	Beyond bool
 	Takes  *form
 
@@ -286,10 +287,6 @@ func (p page) reply(s *sent, answer uint64) {
 		s.State = stateBack
 	case s.State == stateWaits && asked:
 		s.Back, s.BackAt = true, back.Made
-	case s.State == stateWaits:
-		if it != nil && it.Call != nil && it.Call.ID == s.For && p.named && p.kept.mayTakeBack(s.Act, p.who) == nil {
-			s.Takes = p.back(s.Act)
-		}
 	case s.State != stateMade || !given:
 	case g.BackBy != "":
 		s.State, s.BackBy = stateBack, g.BackBy
@@ -303,9 +300,26 @@ func (p page) reply(s *sent, answer uint64) {
 		s.State, s.Why = stateStands, "it could not be taken back: "+read(p.settled[back.ID]).Reason
 	case asked:
 		s.State, s.Back, s.BackAt = stateWaits, true, back.Made
-	case p.named && p.applied.MayTakeBack(p.who, g) == nil:
+	}
+	if p.named && p.kept.recallable(p.acts, s.Act) && p.kept.mayTakeBack(s.Act, p.who) == nil {
 		s.Takes = p.back(s.Act)
 	}
+}
+
+func (k *kept) recallable(acts []cloud.Act, a cloud.Act) bool {
+	it := k.state.Items[a.About]
+	if _, asked := actOf(acts, cloud.BackOf(a.ID)); asked || it == nil || a.Waiting() || a.Back {
+		return false
+	}
+	e, settled := k.acts[a.ID]
+	switch {
+	case a.What == cloud.ActReply && settled:
+		g, given := givenAt(it, e.Sequence)
+		return given && g.Over == "" && g.BackBy == ""
+	case a.What == cloud.ActReply:
+		return it.Call != nil && it.Call.ID == a.For
+	}
+	return a.What == cloud.ActAnswer && !settled && slices.Contains(questions(it), a.For)
 }
 
 func givenAt(it *engine.Item, answer uint64) (g engine.GivenAnswer, given bool) {
@@ -333,6 +347,7 @@ func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
 func (p page) answers(s *sent, settled uint64) {
 	first, at := p.kept.replied(s.About, s.For)
 	own := engine.Replied{Call: first.Call, Answer: s.Answer}
+	s.Chose = strings.TrimPrefix(first.Call.Title+": "+own.Says(), ": ")
 	s.Reply = strings.TrimSuffix(fmt.Sprintf("answer action %d, %s", s.For, first.Call.Title), ", ") + ": " + own.Says()
 	if s.State != stateRefused || at == 0 || at > settled {
 		return

@@ -252,6 +252,7 @@ details .write { margin-top: var(--space-3); }
 .rows .copies:hover { background: var(--chip); color: var(--ink); }
 .rows .copies[data-copied] { color: var(--accent); }
 .rows .turn { padding: 0; }
+.rows .quiet .turn { color: var(--muted); }
 .rows .says a, .rows .id a { color: inherit; }
 .rows .badge { --badge-c: var(--muted); display: inline-block; padding: 0 8px; border: 1px solid color-mix(in srgb, var(--badge-c) 42%, transparent); border-radius: 0; background: color-mix(in srgb, var(--badge-c) 11%, transparent); color: color-mix(in srgb, var(--badge-c) 62%, var(--ink)); font-family: var(--font-body); font-size: 11px; font-weight: 600; letter-spacing: 0.04em; text-transform: uppercase; }
 .rows .st-start { --badge-c: var(--status-open); }
