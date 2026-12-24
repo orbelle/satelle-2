@@ -654,6 +654,8 @@ func (p page) Views() []section {
 	}
 	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
 		work = add(work, asked.Label, atInbox, fmt.Sprintf("%d new", len(asked.Entries)))
+	} else {
+		work = add(work, noInbox.Label(), atInbox, "")
 	}
 	if open := engine.AboutProcess(p.state); len(open) != 0 || p.applied.TakesProcess() {
 		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))

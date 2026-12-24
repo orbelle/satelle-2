@@ -110,6 +110,16 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 			t.Errorf("%s answers %d: %s", path, got.Code, got.Body)
 		}
 	}
+	w.apply(func(set *engine.Set) {
+		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "admin": staff.Rights()}
+		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
+		set.Requests = &engine.Requests{Workflow: "essay"}
+	})
+	if got := w.get(asked); got.Code != http.StatusNotFound || got.Body.String() != nothing {
+		t.Errorf("in a factory without an inbox its page answers %d: %s", got.Code, got.Body)
+	}
+	w.shows(home, "Your requests", "A bell for the door")
+	w.hides(home, "Inbox", "SUBSTRATE")
 	refuses := func(name string, got, none error) {
 		t.Helper()
 		if got == nil || none == nil || got.Error() != none.Error() {

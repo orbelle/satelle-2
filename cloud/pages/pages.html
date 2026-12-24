@@ -77,12 +77,15 @@
 
 {{define "inbox"}}{{template "open" .}}{{template "find" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
-{{with .Content}}<div class="list"><form id="list-inbox" method="get">{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}</form>
+{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
+<p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
+<p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
+{{else}}<div class="list"><form id="list-inbox" method="get">{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}</form>
 <div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
 {{template "rows" ($page.Requests .)}}</section>
 {{else}}<p class="empty">No request is open.</p>{{end}}</div>
-{{template "cut" .}}{{end}}
+{{template "cut" .}}{{end}}{{end}}
 {{template "close" .}}{{end}}
 
 {{define "process"}}{{template "open" .}}{{template "find" .}}

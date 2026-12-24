@@ -714,7 +714,7 @@ func TestTheFiltersAndTheirNumbersStayWithinARepository(t *testing.T) {
 			t.Errorf("%q shows the count %q, and not %q", query, got, count)
 		}
 	}
-	all := w.page(viewsOf(body)[2].href)
+	all := w.page(viewsOf(body)[3].href)
 	w.equal("Stories leads back to all", append(textsOf(filtersOf(all))[:1], words(between(all, "<h1>", "</h1>"))), "All 8", "Stories")
 	verse := w.page(loft + "&category=verse")
 	w.equal("without the repository the category stays", ids(w.page(listed+hrefOf(t, verse, "repository:loft"))), ids(w.page(listed+"?category=verse"))...)
