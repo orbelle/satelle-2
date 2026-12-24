@@ -133,11 +133,7 @@ func (k *kept) counts() (all []count) {
 		all = append(all, count{label, size, tone})
 	}
 	actions, running := k.view(engine.InActions), k.view(engine.InRunning)
-	tone := ""
-	if slices.ContainsFunc(actions.entries, func(e placed) bool { return k.turn(e) == engine.ForPerson }) {
-		tone = toneSome
-	}
-	add(actions.Label, actions.number(), tone)
+	add(actions.Label, actions.number(), k.tone(actions.entries))
 	add("Issues", len(k.issues(time.Now())), toneSome)
 	add(running.Label, running.number(), "")
 	var starts []folder

@@ -155,19 +155,6 @@ func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
 func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
 
-func (p page) Answers(l line) (forms []form) {
-	it := p.state.Items[l.Item]
-	if !p.works(it) || it == nil || p.answered(l) {
-		return nil
-	}
-	for _, open := range engine.Asks(it, p.who) {
-		if open.Event() == l.Ask {
-			forms = append(forms, p.form(cloud.Act{What: cloud.ActAnswer, About: it.ID, For: l.Ask}))
-		}
-	}
-	return forms
-}
-
 func (p page) Moves(id string) (forms []form) {
 	if !p.works(p.state.Items[id]) {
 		return nil

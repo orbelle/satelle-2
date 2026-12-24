@@ -335,9 +335,8 @@ func TestWhoMayAskAndReplyAndWhatIsRefused(t *testing.T) {
 	for _, answer := range []string{"1", "none", "yes", ""} {
 		w.refused(w.book.Reply(id, answer, "it", owner), "the answers are done, cannot, back")
 	}
-	w.refused(w.book.Reply(id, "done", " ", owner), "asks for a value, the account")
 	w.refused(w.book.Reply(id, "back", "", owner), "with a note")
-	w.must(w.book.Reply(id, "done", "7731", owner))
+	w.must(w.book.Reply(id, "done", "", owner))
 	w.refused(w.book.Reply(id, "done", "7731", owner), "there is no open action")
 	w.asks("sto_2", toDecide())
 	for _, answer := range []string{"done", "0", "3", "cannot"} {

@@ -101,17 +101,15 @@ func (p page) unconfirmed(act string) (what string, asks bool) {
 		return "", false
 	}
 	for _, l := range p.kept.now[it.ID] {
-		if l.Ask > e.Sequence && len(p.Answers(l)) != 0 {
+		if l.Ask > e.Sequence && p.judging(it, l.Ask) {
 			return l.What, true
 		}
 	}
 	return "", false
 }
 
-func (p page) answered(l line) bool {
-	return slices.ContainsFunc(p.of(l.Item), func(a cloud.Act) bool {
-		return a.What == cloud.ActAnswer && a.For == l.Ask && p.sent(a).State == stateWaits
-	})
+func (p page) replied(it *engine.Item, question uint64) bool {
+	return slices.ContainsFunc(p.of(it.ID), func(a cloud.Act) bool { return replies(a) && a.For == question && p.sent(a).State == stateWaits })
 }
 
 func replies(a cloud.Act) bool { return a.What == cloud.ActReply || a.What == cloud.ActAnswer }

@@ -46,20 +46,23 @@ func TestAC4TheViewsShowTheHeldStoriesWithTheirMoves(t *testing.T) {
 	w.must(w.book.Create("sto_2", engine.Created{Title: "Elegy", Revision: engine.Revision{ID: "rev-2"}}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web}))
 	w.finish(w.start("sto_2"), engine.Failed, "it is no elegy", machine)
 	w.must(w.book.Do(w.next("sto_2"), machine, ""))
-	w.shows(needs, "Actions 2", "Elegy waits for a change")
+	w.shows(needs, "Actions 2", "waits for a change Elegy")
 	w.shows(needs+"?open=sto_1", "worthy passed: it is worth it")
 	w.shows(needs+"?open=sto_2", "Raised by ann through the page,", "worthy failed: it is no elegy")
 	w.hides(needs, "Nothing waits for an answer.")
 	w.hides(home, "tray 1", "tray 2")
 	w.shows("/f/", "Actions 2")
 	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "step :tray 1 of 5 next :idea")
-	w.same("AC4: ann", w.offersOpened(needs, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold", "Reason Move to binned", "Reason Move to idea", "Reason Hold")
-	w.same("AC4: bo", w.offersOpened(needs, "bo"), "Reason Hold", "Reason Hold")
+	w.same("AC4: ann", w.offersOpened(needs, "ann"))
+	for _, id := range []string{"sto_1", "sto_2"} {
+		w.same("AC4: ann", w.offers(listed+"/"+id, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold")
+		w.same("AC4: bo", w.offers(listed+"/"+id, "bo"), "Reason Hold")
+	}
 
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
 	w.shows(needs, "Actions 1", "Elegy")
 	w.hides(needs, "Ode")
-	f := w.form(needs, "Move to idea")
+	f := w.form(listed+"/sto_2", "Move to idea")
 	w.post(f, "reason", "this too")
 	a := w.source.acts[0]
 	err := w.book.MoveSince("sto_2", a.For, a.To, "", a.Reason, patron)

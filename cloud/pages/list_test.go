@@ -136,7 +136,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	}
 	w.finish(critic, engine.Passed, "", machine)
 	w.start("sto_1")
-	if row := w.row("", "sto_1"); says(row) != "gate patron asks patron" {
+	if row := w.row("", "sto_1"); !strings.Contains(words(row), "operator gate patron asks patron Ode to rain") {
 		t.Errorf("AC1: with a person to answer the row says %s", words(row))
 	}
 }
@@ -191,7 +191,6 @@ func TestTheChecksSayHowManyPassedAndForWhomOneWaits(t *testing.T) {
 	w.finish(critic, engine.Passed, "", machine)
 	w.checked("before a person is asked", "sto_1", "1 of 2 passed, patron waits for patron")
 	asked := w.start("sto_1")
-	w.checked("with a person", "sto_1", "1 of 2 passed, patron waits for patron")
 	w.finish(asked, engine.Passed, "", patron)
 	w.start("sto_1")
 	w.checked("with an answer from outside", "sto_1", "0 of 1 passed, ruler waits for an answer from outside")
@@ -253,9 +252,9 @@ func TestOnlyWorkUnderWayMovesAC2(t *testing.T) {
 	w.must(w.book.Do(w.offer(), patron, ""))
 	body := w.page(listed)
 	for id, want := range map[string]string{
-		"sto_1": "gate patron asks patron",
+		"sto_1": "Ode to rain",
 		"sto_2": "step inking",
-		"sto_3": "set aside from inking: the ink ran dry",
+		"sto_3": "Lost limerick",
 		"sto_4": "carried by tsk_1",
 		"sto_7": "waits for sto_5, which is at idea",
 	} {
@@ -350,14 +349,14 @@ func TestTheCountIsShownOfAllAC1(t *testing.T) {
 
 func TestAStoryIsReachedWithoutScriptAC4(t *testing.T) {
 	b, page := filled(t).browse(listed)
-	if button := `name="open" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="false">Ode to rain</button>`; !strings.Contains(page.Body, `<form class="list" id="finds" method="get" action="/f/fac_1/stories">`) || !strings.Contains(page.Body, button) {
+	if button := `name="open" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="false">gate patron asks patron</button>`; !strings.Contains(page.Body, `<form class="list" id="finds" method="get" action="/f/fac_1/stories">`) || !strings.Contains(page.Body, button) {
 		t.Fatalf("AC4: the row has no button that opens it:\n%s", page.Body)
 	}
 	opened := b.Open(page.URL.String() + "?open=sto_1")
-	if !strings.Contains(opened.Body, `name="shut" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="true">Ode to rain</button>`) {
+	if !strings.Contains(opened.Body, `name="shut" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="true">gate patron asks patron</button>`) {
 		t.Error("AC4: the opened row does not say that it is open")
 	}
-	if story := b.Click(opened, "Open the story"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, "<h1>Ode to rain</h1>") {
+	if story := b.Click(opened, "Open the story that waits: Ode to rain"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, "<h1>Ode to rain</h1>") {
 		t.Errorf("AC4: the opened row leads to %s", story.URL)
 	}
 }

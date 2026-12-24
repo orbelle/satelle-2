@@ -88,7 +88,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
 	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "sto_1 inking Ode to rain gate patron asks patron", "set aside from inking: the ink ran dry")
+	w.shows(o.Person.Page, "sto_1 inking operator gate patron asks patron Ode to rain", "set aside from inking: the ink ran dry")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -147,7 +147,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
-	w.shows(page, r.Queues.Items[0].Queue+" carries 1 "+r.Queues.Items[0].What, "Carries Ballad")
+	w.shows(page, r.Queues.Items[0].What+" carries 1", "Carries Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")

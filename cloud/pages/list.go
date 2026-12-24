@@ -44,6 +44,7 @@ var (
 	ofTag        = facet{"Tag", func(_ *kept, it *engine.Item) []string { return it.Tags }, split}
 	ofMachine    = facet{"Machine", workers, func(*chip) {}}
 	ofNext       = facet{"Next", func(k *kept, it *engine.Item) []string { return []string{k.where(it).next} }, func(*chip) {}}
+	ofQueue      = facet{label: "Queue"}
 	ofKind       = facet{"Kind", func(_ *kept, it *engine.Item) []string { return []string{kindOf(it)} }, func(*chip) {}}
 
 	facets = []facet{ofStep, ofCategory, ofWorkflow, ofAssignee, ofRepository, ofTag, ofMachine, ofNext}
@@ -59,6 +60,7 @@ type chip struct {
 	Href  string
 	Form  string
 	Whole string
+	Aged  *cell
 }
 
 func hue(c *chip) {
@@ -339,8 +341,10 @@ func (l *list) fits(k *kept, e placed) bool {
 			text += "\nsource:" + from(it)
 			whole = append(whole, "status:"+in.Standing(it).Name)
 		}
-		if e.action() {
-			whole = append(whole, "action:"+it.Call.Kind)
+		if e.listed() {
+			for _, call := range calls(it) {
+				whole = append(whole, "action:"+call.Kind)
+			}
 		}
 		kind := ofKind.chip(kindOf(it))
 		all, whole = append(all, kind), append(whole, kind.label())

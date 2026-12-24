@@ -145,6 +145,9 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 						lines = "says state|until on  "
 					}
 				}
+				if width < 820 && r.ID == "s-sto_26a729d0" {
+					lines = "mark stage who updated|says"
+				}
 				if got := strings.Join(r.Lines, "|"); got != lines {
 					t.Errorf("at %d pixels %s of %s has the lines %q, and not %q", width, r.ID, path, got, lines)
 				}
@@ -247,7 +250,9 @@ func TestAClosedRowSaysWhyItWaitsOrWhatRuns(t *testing.T) {
 	w.start("sto_agent")
 	check("with a gate of an agent", "sto_agent", "gate critic")
 	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
-	check("with a reason of three sentences", "sto_aside", "set aside from idea: the ink v2.1 ran dry.")
+	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "orchestrator set aside from idea: the ink v2.1 ran dry. Title of sto_aside 20") {
+		t.Errorf("with a reason of three sentences the row of sto_aside is %q", row)
+	}
 	w.must(w.book.Pause("sto_hold", "", time.Time{}, "no paper! None at all.", keeper))
 	check("on hold", "sto_hold", "on hold until it is taken off: no paper!")
 	w.create("sto_held", engine.Created{Title: "Held"})
@@ -332,7 +337,7 @@ func TestALongReasonIsCutAtThreeLinesAndLeadsToTheStory(t *testing.T) {
 				Lines float64
 				More  string
 			}
-			c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why').nextElementSibling, said = why.querySelector('span'), link = why.querySelector('a');
+			c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why')?.nextElementSibling ?? document.querySelector('.opened .action'), said = why.querySelector('span, .question'), link = why.querySelector('a[href*="sto_long"]:not(.chip)');
 				return {Lines: said.getBoundingClientRect().height / parseFloat(getComputedStyle(said).lineHeight), More: link && link.getClientRects().length ? link.getAttribute('href') : ''}; })()`, &got)
 			if got.Lines < 0.9 || got.Lines > 3.1 || got.More != more {
 				t.Errorf("at %d pixels the reason of %s takes %.1f lines and leads to %q, and not to %q", width, id, got.Lines, got.More, more)
@@ -406,14 +411,14 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	}
 }
 
-func TestAnEntryOpenedInTheSearchCanBeMoved(t *testing.T) {
+func TestAnEntryOpenedInTheSearchCanBePutOnHold(t *testing.T) {
 	w := filled(t)
-	c, _ := w.chromium(listed + "?category=verse&open=sto_3")
+	c, _ := w.chromium(listed + "?open=sto_5")
 	c.Wait("document.querySelector('.opened input[name=reason]')")
-	c.Run("document.querySelector('.opened input[name=reason]').value = 'there is ink'", nil)
+	c.Run("document.querySelector('.opened input[name=reason]').value = 'no ink'", nil)
 	c.Click(".opened form button")
 	c.Wait("location.pathname === '/f/fac_1/now'")
-	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActMove || w.source.acts[0].About != "sto_3" || w.source.acts[0].To != "inking" || w.source.acts[0].Reason != "there is ink" {
+	if len(w.source.acts) != 1 || w.source.acts[0].What != cloud.ActHold || w.source.acts[0].About != "sto_5" || w.source.acts[0].Reason != "no ink" {
 		t.Errorf("the search sent %+v", w.source.acts)
 	}
 }

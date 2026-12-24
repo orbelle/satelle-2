@@ -312,8 +312,6 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	}
 	reply("eve", "act_eve", engine.ReplyDone, "7")
 	d.refused("act_eve", "eve is not one of the people of this factory")
-	reply("ann", "act_empty", engine.ReplyDone, " ")
-	d.refused("act_empty", "asks for a value, the number")
 	reply("ann", "act_mute", engine.ReplyBack, "")
 	d.refused("act_mute", "sent back with a note")
 	reply("ann", "act_odd", "1", "")

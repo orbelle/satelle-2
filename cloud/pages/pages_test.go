@@ -445,9 +445,9 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w.shows(home+"start/idea", "sto_5 idea Untouched haiku gate worthy has no result that stands for this revision")
 	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf Ballad waits in queue monday")
 	w.shows(home+"needs",
-		"sto_1 inking Ode to rain gate patron asks patron",
-		"sto_3 limbo Lost limerick set aside from inking: the ink ran dry",
-		"Queue monday carries 1 queue monday holds 1")
+		"sto_1 inking operator gate patron asks patron Ode to rain",
+		"sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick",
+		"Queue operator queue monday holds 1 and waits to be started by person carries 1")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
@@ -488,7 +488,7 @@ func TestStoriesAreFilteredByTheAddressAC2(t *testing.T) {
 	} {
 		body := w.page("/f/fac_1/stories" + query)
 		for id, title := range titles {
-			if got := strings.Contains(body, ">"+title+"</button>"); got != slices.Contains(want, id) {
+			if got := strings.Contains(body, `id="s-`+id+`"`) && strings.Contains(body, ">"+title+"</"); got != slices.Contains(want, id) {
 				t.Errorf("AC2: %q shows %s: %t", query, id, got)
 			}
 		}
@@ -521,7 +521,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person", "Reason Yes No", "Move to binned")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person gate patron asks patron who :operator kind :decide story :sto_1", "Reason Needed for No Yes No", "Move to binned")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	w.shows("/f/fac_1/stories/sto_4", "Ballad step :shelf 3 of 4 next :printed")
 

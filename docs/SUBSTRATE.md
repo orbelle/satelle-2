@@ -1627,7 +1627,7 @@ person and its words opens one by itself: see "The question of a gate". The orch
 | `steps` | For `do`: what is to be done, one text for each step. At least one. |
 | `links` | For `do`, and may be left out: addresses, such as the one of a pull request. |
 | `command` | For `do`: what the operator copies and runs. For `allow`: the command that will be run. May be left out. |
-| `value` | For `do`, and may be left out: the name of a value to give back. The answer `done` then needs a note, which holds it. |
+| `value` | For `do`, and may be left out: the name of a value to give back. The note of the answer `done` holds it, and is empty when the operator gave none. |
 | `options` | For `decide`: two or more. |
 | `options.title` | What is chosen. |
 | `options.follows` | What follows from it. |

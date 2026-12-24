@@ -70,9 +70,9 @@ func TestAContributorIsOfferedTheActsOfTheirOwnStoriesOnly(t *testing.T) {
 		}
 		return found
 	}
-	w.same("their own story", offers("bo", own), "Reason Yes No", "Reason Move to binned", "Reason Hold", "Change")
+	w.same("their own story", offers("bo", own), "Reason Move to binned", "Reason Hold", "Reason Yes No", "Change")
 	w.same("a story of somebody else", offers("bo", other))
-	w.same("whoever may change", offers("ann", other), "Reason Yes No", "Reason Move to binned", "Reason Hold", "Change")
+	w.same("whoever may change", offers("ann", other), "Reason Move to binned", "Reason Hold", "Reason Yes No", "Change")
 	w.same("whoever only sees", offers("gus", own))
 
 	client := func(id string) pages.StoryAnswer {
