@@ -4,6 +4,7 @@ A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
     .satelle/machines.toml     the machines: what each is called, and whether its load is judged
+    .satelle/remotes.toml      the remotes: the machines that Satelle starts and stops, whether they are on and how many
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that every machine needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
@@ -64,7 +65,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
 | `actions.at_once` | The most actions, `do`, `decide` and `allow` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `actions.allow_at_once` | The most actions of the kind `allow` that are open to the operator at once, at least 1. Without it only `actions.at_once` limits them. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
+| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. The keys `remotes.NAME` hold for a factory without `remotes.toml`: see "remotes.toml". See "Remotes". |
 | `remotes.NAME.start` | The script that starts the machine. |
 | `remotes.NAME.stop` | The script that ends it. |
 | `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. May be left out: then each machine gets a pass of its own, see "Remotes". A program from before that cannot read the file without it: leave it out only when every machine of the factory, the image of the remote, the server and the hub run a release that knows passes. |
@@ -203,9 +204,11 @@ no agent does it. MACHINE is the short name of the machine:
 ### Remotes
 
 A remote is a machine that Satelle starts when work waits, and stops when there is none. It works as any other
-machine that has joined; what kind of machine it is, only the three scripts know. A factory without the table
-`remotes` starts none. A program from before these keys cannot read the file: set them only when every machine of the
-factory runs a release that knows them. All keys but `key`, `secrets`, `by` and `labels` are needed.
+machine that has joined; what kind of machine it is, only the three scripts know. A factory without
+`remotes.toml`, and without the table `remotes` in `satelle.toml`, starts none. "remotes.toml" has all the keys. In
+`satelle.toml` the number is `most`, the time of a script is `limit`, and there is no `on`.
+
+In `remotes.toml`:
 
 ```toml
 [remotes.box]
@@ -214,15 +217,19 @@ start = "box-start"
 stop = "box-stop"
 key = "WORKER_KEY"
 secrets = ["BOX_TOKEN"]
-most = 2
+limit = 2
 after = "2m"
 idle = "10m"
 life = "8h"
 silent = "15m"
 every = "1m"
-limit = "5m"
+script_time = "5m"
 tries = 3
+```
 
+In `satelle.toml`:
+
+```toml
 [secrets.WORKER_KEY]
 command = "read-worker-key"
 
@@ -417,6 +424,61 @@ dynamic = false
 - A program from before this file does not see it, and says nothing about it: it judges the load of its machine and gives it
   no alias. So update every machine first, and add the file after that.
 
+## remotes.toml
+
+The remotes of the factory, a table for each: the machines that it starts and stops by itself, see "Remotes". The file
+may be left out.
+
+| Key | What it says |
+|---|---|
+| `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. |
+| `remotes.NAME.start` | The script that starts the machine. |
+| `remotes.NAME.stop` | The script that ends it. |
+| `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. May be left out: then each machine gets a pass of its own. |
+| `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
+| `remotes.NAME.on` | Whether machines are started from it. Without it that is `true`. With `false` none is started, neither by itself nor by a person, and each that is there is stopped once it has no work. |
+| `remotes.NAME.limit` | How many of these machines may be there at once, at least 1. |
+| `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. |
+| `remotes.NAME.idle` | How long one may have no work before it is stopped. |
+| `remotes.NAME.life` | The longest that one may be there. Longer than `script_time`, because `stop` is started that much earlier. |
+| `remotes.NAME.silent` | How long one may take until it can take work, and how long it may not answer after that. |
+| `remotes.NAME.every` | How often `check` runs, and how often a `stop` that failed is tried again. |
+| `remotes.NAME.script_time` | How long one of these scripts may take. |
+| `remotes.NAME.tries` | After how many failed ones in a row Satelle starts no more by itself, at least 1. |
+| `remotes.NAME.by` | The people and roles that may start, stop and switch it. Without it, anybody whom `people` names. |
+| `remotes.NAME.labels` | The labels that each machine started from it carries. Such a machine is given only work that names one of them. May be left out. See "Which machine a step goes to". |
+
+```toml
+[remotes.box]
+on = true
+limit = 2
+check = "box-check"
+start = "box-start"
+stop = "box-stop"
+key = "WORKER_KEY"
+secrets = ["BOX_TOKEN"]
+after = "2m"
+idle = "10m"
+life = "8h"
+silent = "15m"
+every = "1m"
+script_time = "5m"
+tries = 3
+```
+
+- All keys but `on`, `key`, `secrets`, `by` and `labels` are needed.
+- `satelle remote off` is the quick stop, for when a change of the file would take too long. It switches off every
+  remote, and `satelle remote on` ends that. Nothing but a change of the file switches on what the file has off.
+- `satelle status` says for each remote whether it is on. When it is not, it says whether the file or a person switched
+  it off, who and when. For the file that is who applied the first commit that had it off, and when.
+- The file does not go together with the table `remotes` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
+  two: keep the file, and take the table out.
+- To move over, take the tables `remotes.NAME` out of `satelle.toml` and write them here in the same commit. `most` becomes
+  `limit`, and what was `limit` becomes `script_time`. The secrets stay in `satelle.toml`.
+- A program from before this file does not see it, and says nothing about it. When it applies the substrate, the factory
+  has no remotes. When a newer one has applied it, an older prime starts them all the same, also those with `on = false`,
+  because it does not know that key. So update every machine and the server first, and add the file after that.
+
 ## agents.toml
 
 | Key | What it says |
@@ -497,7 +559,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
-| `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote in `satelle.toml` has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to one without a label. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
@@ -674,12 +736,14 @@ gate lists, and do not refuse it.
 ### Which machine a step goes to
 
 A label is a name that a remote carries. With labels a heavy step runs in a sandbox, and what needs the sign-ins of a
-person stays on that person's machines.
+person stays on that person's machines. In `remotes.toml`:
 
 ```toml
 [remotes.box]
 labels = ["heavy"]
 ```
+
+In a workflow:
 
 ```toml
 [steps.build]

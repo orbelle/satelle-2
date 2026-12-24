@@ -315,6 +315,14 @@ func TestAC6ThePageListsTheRemotesAndOffersTheirActsToThoseWhoMay(t *testing.T) 
 	w.must(w.book.SwitchRemotes(false, "", patron))
 	w.shows(home, "Remotes are switched off")
 	w.same("AC6: with remotes off", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Switch remotes on")
+
+	w.must(w.book.SwitchRemotes(true, "", patron))
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1, Off: true}}
+	})
+	w.shows(home, "near is off: remotes.toml has on = false")
+	w.same("with one that the file has off", w.offers(home, "ann"), "Stop remote rem_works", "Stop remote rem_comes", "Start remote far", "Switch remotes off")
 }
 
 func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {

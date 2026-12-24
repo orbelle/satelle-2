@@ -17,10 +17,11 @@ import (
 func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var machines struct{ Machines map[string]Named }
+	var remotes struct{ Remotes map[string]Rented }
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
-	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(agents), testutil.Keys(tools))
-	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "remotes.NAME.labels", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
+	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(remotes), testutil.Keys(agents), testutil.Keys(tools))
+	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "remotes.NAME.labels", "remotes.NAME.script_time", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -44,7 +45,7 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	if missing := testutil.Undocumented(page, names); len(missing) != 0 {
 		t.Errorf("the page does not name %v", missing)
 	}
-	for section, of := range map[string]any{configFile: Config{}, machinesFile: machines, agentsFile: agents, toolsFile: tools} {
+	for section, of := range map[string]any{configFile: Config{}, machinesFile: machines, remotesFile: remotes, agentsFile: agents, toolsFile: tools} {
 		keys := testutil.Keys(of)
 		named := testutil.Documented(page, section)
 		if gone := testutil.Without(named, keys); len(named) != len(keys) || len(gone) != 0 {

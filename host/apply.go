@@ -339,7 +339,7 @@ func unfilled(set *engine.Set, c Config) []string {
 		person(set.From["queue "+name]+": queue "+name, set.Queues[name].By...)
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		person(configFile+": remotes."+name, c.Remotes[name].By...)
+		person(c.rented+": remotes."+name, c.Remotes[name].By...)
 	}
 	return notes
 }
@@ -424,7 +424,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
 		r := c.Remotes[name]
-		at := fmt.Sprintf("%s: remotes.%s", configFile, name)
+		at := fmt.Sprintf("%s: remotes.%s", c.rented, name)
 		scripts(at, r.Check, r.Start, r.Stop)
 		secret(at, r.Secrets...)
 		if r.Key != "" {

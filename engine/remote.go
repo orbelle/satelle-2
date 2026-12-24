@@ -38,6 +38,13 @@ type Remote struct {
 	Tries   int
 	By      []string `json:",omitempty"`
 	Labels  []string `json:",omitempty"`
+	Off     bool     `toml:"-" json:",omitempty"`
+}
+
+type Switched struct {
+	By     string
+	At     time.Time
+	Reason string `json:",omitempty"`
 }
 
 type RemoteRun struct {
@@ -82,6 +89,24 @@ type remoteEvent struct {
 func (r *RemoteRun) Comes() bool { return r.Ending.IsZero() && r.Joined.IsZero() }
 
 func (a Applied) Remotes() map[string]Remote { return a.set(a.Current).Remotes }
+
+func (a Applied) OffInFile() (names []string) {
+	for name, r := range a.Remotes() {
+		if r.Off {
+			names = append(names, name)
+		}
+	}
+	slices.Sort(names)
+	return names
+}
+
+func KeptOff(names ...string) string {
+	them := "it"
+	if len(names) > 1 {
+		them = "them"
+	}
+	return "remotes.toml has on = false for " + strings.Join(names, ", ") + ", and only a change of that file switches " + them + " on"
+}
 
 func (a Applied) Of(r *RemoteRun) (Remote, string) {
 	set := a.set(r.Version)
@@ -162,6 +187,8 @@ func (b *Book) StartRemote(id, name, reason string, by Actor) error {
 			return entry{}, refuse("%q is not an applied remote", name)
 		case state.Off:
 			return entry{}, refuse("remotes are switched off")
+		case def.Off:
+			return entry{}, refuse("remote %s is off: %s", name, KeptOff(name))
 		case id == "" || state.Remotes[id] != nil:
 			return entry{}, refuse("a new remote needs an ID of its own, and %q is not one", id)
 		case state.OpenOf(name) >= def.Most:
@@ -241,7 +268,14 @@ func (b *Book) SwitchRemotes(on bool, reason string, by Actor) error {
 			return entry{}, err
 		}
 		if on != b.f.state.Off {
-			return entry{}, refuse("remotes are switched %s already", map[bool]string{true: "on", false: "off"}[on])
+			said := "remotes are switched off already"
+			if on {
+				said = "remotes are switched on already"
+				if names := b.f.applied.OffInFile(); len(names) != 0 {
+					said += ": " + KeptOff(names...)
+				}
+			}
+			return entry{}, refuse("%s", said)
 		}
 		return entry{OpRemoteSwitched, "", "", remoteEvent{Off: !on, Reason: reason}}, nil
 	})
@@ -260,7 +294,10 @@ func (f *folder) remote(e ledger.Event) error {
 	switch e.Operation {
 	case OpRemoteSwitched:
 		if s.Off = v.Off; !v.Off {
+			s.Switched = Switched{}
 			clear(s.Failures)
+		} else {
+			s.Switched = Switched{e.Actor, at, v.Reason}
 		}
 		return nil
 	case OpRemoteStarted:
@@ -292,6 +329,24 @@ func (f *folder) remote(e ledger.Event) error {
 		delete(f.hands, r.Host)
 	}
 	return nil
+}
+
+func (f *folder) offInFile(set *Set, by string, at time.Time) {
+	if set == nil {
+		return
+	}
+	off := map[string]Switched{}
+	for name, r := range set.Remotes {
+		if !r.Off {
+			continue
+		}
+		since, ok := f.state.ByFile[name]
+		if !ok {
+			since = Switched{By: by, At: at}
+		}
+		off[name] = since
+	}
+	f.state.ByFile = off
 }
 
 func (f *folder) holders(id string) (hosts []string) {
@@ -343,14 +398,36 @@ type RemoteStanding struct {
 	Failed int    `json:",omitempty"`
 	Rests  bool   `json:",omitempty"`
 	Reason string `json:",omitempty"`
+	On     bool
+	File   *Switched `json:",omitempty"`
+	Person *Switched `json:",omitempty"`
+}
+
+func (s Switched) says() string {
+	text := "by " + s.By + " at " + s.At.UTC().Format(time.RFC3339)
+	if s.Reason != "" {
+		text += ": " + strings.TrimSuffix(s.Reason, ".")
+	}
+	return text
 }
 
 func (r RemoteStanding) String() string {
-	text := fmt.Sprintf("%s has %d of %d machines", r.Name, r.Open, r.Most)
+	var off []string
+	if r.File != nil {
+		off = append(off, "remotes.toml has on = false, applied "+r.File.says())
+	}
+	if r.Person != nil {
+		off = append(off, "switched off "+r.Person.says())
+	}
+	text := r.Name + " is on, and"
+	if !r.On {
+		text = r.Name + " is off: " + strings.Join(off, "; ") + ". It"
+	}
+	text += fmt.Sprintf(" has %d of %d machines", r.Open, r.Most)
 	if r.Failed != 0 {
 		text += fmt.Sprintf(", and failed %d times in a row", r.Failed)
 	}
-	if r.Rests {
+	if r.Rests && r.File == nil {
 		text += ", so none is started by itself until a person starts one or switches remotes on"
 	}
 	if r.Reason != "" {
@@ -362,7 +439,15 @@ func (r RemoteStanding) String() string {
 func (a Applied) RemoteStandings(s State) (all []RemoteStanding) {
 	for _, name := range slices.Sorted(maps.Keys(a.Remotes())) {
 		def, failed := a.Remotes()[name], s.Failures[name]
-		all = append(all, RemoteStanding{name, s.OpenOf(name), def.Most, failed.Row, failed.Row >= def.Tries, failed.Reason})
+		r := RemoteStanding{Name: name, Open: s.OpenOf(name), Most: def.Most, Failed: failed.Row, Rests: failed.Row >= def.Tries, Reason: failed.Reason, On: !s.Off && !def.Off}
+		if def.Off {
+			since := s.ByFile[name]
+			r.File = &since
+		}
+		if s.Off {
+			r.Person = &s.Switched
+		}
+		all = append(all, r)
 	}
 	return all
 }

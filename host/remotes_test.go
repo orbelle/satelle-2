@@ -106,6 +106,11 @@ func (fl *fleet) comesAs(id string) *member {
 	return m
 }
 
+func inRemotesFile(config string) (remotes, rest string) {
+	remotes, rest, _ = strings.Cut(config, "[secrets.")
+	return strings.NewReplacer("\nmost = ", "\nlimit = ", "\nlimit = ", "\nscript_time = ").Replace(remotes), "[secrets." + rest
+}
+
 func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -115,42 +120,68 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 		write(t, filepath.Join(w.Root, folder, "scripts", name), text)
 		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
 	}
-	write(t, path, config+farAway)
+	for _, file := range []string{configFile, remotesFile} {
+		most, limit := "most", "limit"
+		puts := func(text string) { write(t, path, config+text) }
+		if file == remotesFile {
+			most, limit = "limit", "script_time"
+			puts = func(text string) {
+				remotes, rest := inRemotesFile(text)
+				write(t, path, config+rest)
+				write(t, filepath.Join(w.Root, folder, remotesFile), remotes)
+			}
+		}
+		puts(farAway)
+		_, err := Check(w.Root)
+		must(t, err)
+		puts(passed)
+		if _, err := Check(w.Root); err != nil {
+			t.Errorf("%s: a remote without a key is refused: %v", file, err)
+		}
+		refuses := func(from, to, want string) {
+			t.Helper()
+			if !strings.Contains(farAway, from) {
+				t.Fatalf("there is no %s", from)
+			}
+			puts(strings.Replace(farAway, from, to, 1))
+			if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), file+": remotes.far"+want) {
+				t.Errorf("%s: with %q for %q: %v", file, to, from, err)
+			}
+		}
+		called := func(key string) string {
+			switch key {
+			case "most":
+				return most
+			case "limit":
+				return limit
+			}
+			return key
+		}
+		for _, line := range strings.Split(strings.TrimSpace(farAway), "\n")[1:14] {
+			if key, _, _ := strings.Cut(line, " "); key != "secrets" && key != "key" {
+				refuses(line+"\n", "", "."+called(key)+" is missing")
+			}
+		}
+		for _, key := range []string{`after = "1s"`, `idle = "4s"`, `silent = "1h"`, `every = "1s"`, `limit = "30s"`} {
+			name, _, _ := strings.Cut(key, " ")
+			refuses(key, name+` = "0s"`, "."+called(name)+" is missing")
+		}
+		refuses("most = 1", "most = 0", "."+most+" is missing")
+		refuses("most = 1", "most = -1", "."+most+" is missing")
+		refuses("tries = 1", "tries = -1", ".tries is missing")
+		refuses(`life = "1h"`, `life = "30s"`, ".life is 30s, and it must be longer than "+limit+",")
+		refuses(`stop = "far-stop"`, `stop = "nothing"`, ` names script "nothing"`)
+		refuses(`key = "FAR_KEY"`, `key = "OTHER"`, ` names secret "OTHER"`)
+		refuses(`["FAR_TOKEN"]`, `["OTHER"]`, ` names secret "OTHER"`)
+		puts(strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"nobody\"]\n", 1))
+		if notes, err := Check(w.Root); err != nil || !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, file+": remotes.far is for nobody") }) {
+			t.Errorf("%s: %v %v", file, notes, err)
+		}
+	}
+	remotes, _ := inRemotesFile(farAway)
+	write(t, filepath.Join(w.Root, folder, remotesFile), remotes+"most = 1\n")
 	_, err := Check(w.Root)
-	must(t, err)
-	write(t, path, config+passed)
-	if _, err := Check(w.Root); err != nil {
-		t.Errorf("a remote without a key is refused: %v", err)
-	}
-	refuses := func(from, to, want string) {
-		t.Helper()
-		if !strings.Contains(farAway, from) {
-			t.Fatalf("there is no %s", from)
-		}
-		write(t, path, config+strings.Replace(farAway, from, to, 1))
-		if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), "remotes.far"+want) {
-			t.Errorf("AC1: with %q for %q: %v", to, from, err)
-		}
-	}
-	for _, line := range strings.Split(strings.TrimSpace(farAway), "\n")[1:14] {
-		if key, _, _ := strings.Cut(line, " "); key != "secrets" && key != "key" {
-			refuses(line+"\n", "", "."+key+" is missing")
-		}
-	}
-	for _, key := range []string{`after = "1s"`, `idle = "4s"`, `silent = "1h"`, `every = "1s"`, `limit = "30s"`} {
-		name, _, _ := strings.Cut(key, " ")
-		refuses(key, name+` = "0s"`, "."+name+" is missing")
-	}
-	refuses("most = 1", "most = 0", ".most is missing")
-	refuses("tries = 1", "tries = -1", ".tries is missing")
-	refuses(`life = "1h"`, `life = "30s"`, ".life is 30s, and it must be longer than limit")
-	refuses(`stop = "far-stop"`, `stop = "nothing"`, ` names script "nothing"`)
-	refuses(`key = "FAR_KEY"`, `key = "OTHER"`, ` names secret "OTHER"`)
-	refuses(`["FAR_TOKEN"]`, `["OTHER"]`, ` names secret "OTHER"`)
-	write(t, path, config+strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"nobody\"]\n", 1))
-	if notes, err := Check(w.Root); err != nil || !slices.ContainsFunc(notes, func(n string) bool { return strings.Contains(n, "remotes.far is for nobody") }) {
-		t.Errorf("AC1: %v %v", notes, err)
-	}
+	holds(t, err, "remotes.toml: unknown key remotes.far.most")
 }
 
 func TestCheckFailsForALabelThatNoRemoteOfTheSubstrateHas(t *testing.T) {
@@ -511,6 +542,79 @@ func TestAnIdleRemoteIsStoppedAndNeitherTheNumberNorTheLifeIsExceeded(t *testing
 	l.decides("AC2: `stop` is over before its life is", "end rem_1")
 	r.Did = false
 	l.decides("AC3: a life with no step done", "end rem_1 failed")
+}
+
+func TestARemoteThatTheFileHasOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T) {
+	t.Parallel()
+	const why = "remotes.toml has on = false for far"
+	begin := func() *later {
+		l := newLater(t, nil)
+		def := l.applied.Sets["one"].Remotes["far"]
+		off := def
+		off.Off = true
+		l.applied.Sets["two"] = &engine.Set{Source: "two", Remotes: map[string]engine.Remote{"far": off, "near": def}}
+		l.applied.Current = "two"
+		return l
+	}
+	l := begin()
+	l.waiting("a")
+	l.now = l.now.Add(time.Minute)
+	if d := l.decides("work waits", "start"); len(d) == 1 && d[0].name != "near" {
+		t.Errorf("%s is started, which the file has off", d[0].name)
+	}
+
+	l = begin()
+	l.runs("rem_1", time.Second, nil)
+	if d := l.decides("one that comes", "end rem_1"); len(d) == 1 && (d[0].ending.Reason != why || !d[0].ending.Idle) {
+		t.Errorf("it ends with %+v", d[0].ending)
+	}
+
+	l = begin()
+	l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) {
+		r.Host, r.Joined, r.Worked = "host 5", l.now.Add(-time.Hour), l.now
+	})
+	l.host(5, "rem_1", true)
+	l.holds["host 5"] = []string{"sto_1"}
+	l.decides("one that works")
+	delete(l.holds, "host 5")
+	l.decides("one without work", "hold rem_1")
+	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now.Add(-looking)}
+	if d := l.decides("still without work at the next look", "end rem_1"); len(d) == 1 && (d[0].ending.Reason != why || !d[0].ending.Idle) {
+		t.Errorf("it ends with %+v", d[0].ending)
+	}
+}
+
+func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterTheFileSwitchesItsRemoteOff(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	remotes, rest := inRemotesFile(strings.Replace(farAway, `idle = "4s"`, `idle = "1h"`, 1))
+	fl := s.fleet(1, rest+"[people]\nann = []\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + remotesFile: remotes}, farScripts())
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	fl.comesAs(r.ID)
+	a.until("the remote works", func() bool { return exists(filepath.Join(fl.stage, "sto_2")) })
+	a.put(map[string]string{remotesFile: remotes + "on = false\n"})
+	a.raise("sto_3")
+	a.until("the next story waits", func() bool { return a.waitsSince("sto_3", 0) })
+	if r = a.remotesNow()[0]; !r.Ending.IsZero() || a.runs("sto_2") != "host 2" {
+		t.Fatalf("the work of the remote was cut short: %+v", r)
+	}
+	write(t, filepath.Join(fl.stage, "open-sto_2"), "")
+	r = a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
+	if r.Failed || !r.Did || r.Why != "remotes.toml has on = false for far" || len(a.remotesNow()) != 1 || fl.calls("stop", r.ID) != 1 {
+		t.Errorf("it ended as %+v, one of %d", r, len(a.remotesNow()))
+	}
+	for id, want := range map[string]int{"sto_2": 1, "sto_3": 0} {
+		if n := len(slices.DeleteFunc(a.startedBy(id), func(who string) bool { return who != "host 2" })); n != want {
+			t.Errorf("the remote was given %d steps of %s, and not %d", n, id, want)
+		}
+	}
+	for _, id := range []string{"sto_1", "sto_3"} {
+		write(t, filepath.Join(fl.stage, "open-"+id), "")
+	}
 }
 
 func TestARemoteIsStartedOnlyForWorkThatItMayTake(t *testing.T) {

@@ -130,6 +130,7 @@ func TestWhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
 	w.write(w.path(".gitignore"), "/runtime/\n/local\n")
 	w.write(w.path("local"), "of this machine")
 	w.write(w.path("machines.toml"), "[machines.desk]\nalias = \"home\"\n")
+	w.write(w.path("remotes.toml"), "[remotes.far]\nsecrets = [\"IMAGES\"]\n")
 	w.write(w.path("runtime/left"), "committed by mistake")
 	w.git(source, "add", "--force", ".satelle/runtime/left")
 	w.commit(source, "Ignore more")
@@ -145,7 +146,7 @@ func TestWhatBelongsToTheSourceStaysThereAndTheRestIsNamed(t *testing.T) {
 	if !strings.Contains(config, `name = "new"`) || !strings.Contains(config, `[repositories."new"]`) {
 		t.Errorf("satelle.toml is not of this repository:\n%s", config)
 	}
-	for _, name := range []string{"local", "runtime", "machines.toml"} {
+	for _, name := range []string{"local", "runtime", "machines.toml", "remotes.toml"} {
 		if _, err := os.Lstat(w.path(name)); err == nil {
 			t.Errorf("%s of the source is taken", name)
 		}

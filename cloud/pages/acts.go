@@ -200,7 +200,7 @@ func (p page) Starts(l line) []form {
 }
 
 func (p page) RemoteStarts(name string) []form {
-	if !p.may(engine.RightChange) || p.state.Off || engine.MayRemote(p.applied, name, p.who) != nil {
+	if !p.may(engine.RightChange) || p.state.Off || p.applied.Remotes()[name].Off || engine.MayRemote(p.applied, name, p.who) != nil {
 		return nil
 	}
 	return []form{p.form(cloud.Act{What: cloud.ActRemote, About: name, To: cloud.RemoteStart})}

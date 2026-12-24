@@ -119,7 +119,8 @@ var usage = `satelle COMMAND
                                     by itself
   remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
   remote off [REASON]               start no more of them, and stop each once it has no work
-  remote on                         let Satelle start them again
+  remote on                         end "remote off", so that Satelle starts them again; what remotes.toml has off
+                                    stays off
   schedule start NAME [--machine MACHINE]
                                     start the task of a schedule now: on each machine that serves when it has one for
                                     each machine, and with --machine only on that one

@@ -43,8 +43,8 @@ without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
-- The name, repositories, people, roles, secrets, server and machines of the source
-  are not taken. `init` lists what the workflows still need of them, and
+- The name, repositories, people, roles, secrets, server, machines and remotes of the
+  source are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
 - An address that holds a password, a token, a query or a fragment is refused:
@@ -1131,9 +1131,10 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 ## Remotes
 
 A factory can start such workers by itself when work waits, and stop them when
-there is none. `remotes.NAME` in `satelle.toml` names three scripts and says how
-many and how long: see [Remotes](SUBSTRATE.md#remotes). Satelle knows no
-provider. These scripts use docker on the machine that is prime.
+there is none. `remotes.NAME` in `remotes.toml` names three scripts and says
+whether it is on, how many and how long: see [Remotes](SUBSTRATE.md#remotes) and
+[remotes.toml](SUBSTRATE.md#remotestoml). Satelle knows no provider.
+These scripts use docker on the machine that is prime.
 
 `box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
 variable of `agents.NAME.sign_in`:
@@ -1179,10 +1180,14 @@ docker rm --volumes "$SATELLE_REMOTE"
   recorded the server refuses it, so it hands nothing back itself, and what it
   worked on goes on elsewhere once it has ended. The other machines keep theirs.
 - `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
-  stops one. `satelle remote off` starts no more and stops each once it has no
-  work; `satelle remote on` ends that. The page of the factory has the same acts.
-- `satelle status` and the page list them with why each was started, how long it
-  has run and what it does. `satelle log` keeps when each was started and ended.
+  stops one. The page of the factory has the same acts, and the two that follow.
+- `satelle remote off` is the quick stop: it starts no more of any remote and stops
+  each machine once it has no work. `satelle remote on` ends that. It does not
+  switch on a remote with `on = false` in `remotes.toml`, and says so: only a change
+  of the file does.
+- `satelle status` and the page list the remotes, with who or what switched one off
+  and when, and the machines with why each was started, how long it has run and
+  what it does. `satelle log` keeps when each was started and ended.
 - A provider that pauses a quiet machine would pause it in the middle of a long
   step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,
   for example by running a command in it, and `every` must be shorter than the
