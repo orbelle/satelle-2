@@ -479,7 +479,7 @@ func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs", "sto_waits", "sto_queue")
-	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator Title of sto_stopped")
+	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator set aside from idea: no ink Title of sto_stopped")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -644,11 +644,11 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.finish(shelf["patron"], engine.Passed, "", patron)
 	w.start("sto_shelf")
 	w.create("sto_tray", engine.Created{Title: "Tray"})
-	w.same("AC9: in Running", w.offersOpened(home+"running", "ann"), "Reason Yes No", "Reason Hold")
+	w.same("AC9: in Running", w.offersOpened(home+"running", "ann"), "Reason Hold", "Reason Yes No")
 	w.equal("AC9: Running holds", entriesOf(w.page(home+"running")), "sto_both")
 	w.equal("AC9: Actions holds", entriesOf(w.page(home+"needs")), "sto_asks", "queue-monday")
-	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Reason Hold", "Start monday")
-	w.same("AC9: on Active", w.offersOpened(home, "ann"), "Reason Yes No", "Reason Hold", "Start monday", "Reason Yes No", "Reason Hold", "Reason Hold")
+	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
+	w.same("AC9: on Active", w.offersOpened(home, "ann"), "Reason Yes No", "Start monday", "Reason Hold", "Reason Yes No", "Reason Hold")
 	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold")
 	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
 
@@ -663,7 +663,7 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.shows(home+"?open=sto_asks", "ann asked: answer yes waits")
 	w.shows(home+"before/tray?open=sto_tray", "ann asked: move to idea waits")
 	for path, id := range map[string]string{home + "needs": "sto_asks", home + "before/tray": "sto_tray"} {
-		if next := between(w.page(opens(path, id)), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="detail">`) || !strings.Contains(next, "ann asked:") || !strings.Contains(next, `<form class="filters"`) {
+		if next := between(w.page(opens(path, id)), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="detail">`) || !strings.Contains(next, "ann asked:") || strings.Contains(next, `<form class="filters"`) != (id == "sto_tray") {
 			t.Errorf("AC9: at %s the form and the act do not stand with %s:\n%s", path, id, next)
 		}
 	}
@@ -1108,6 +1108,9 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 	}
 	for _, id := range []string{"try_asks", "try_gate"} {
 		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "orchestrator Sonnet of dust")
+	}
+	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "who :orchestrator") || strings.Contains(got, "who :operator") {
+		t.Errorf("the question of a trial is not for the orchestrator: %s", got)
 	}
 	reasons := []string{fmt.Sprintf("its trial try_asks at idea cannot go on: waits for the orchestrator, action %d: Buy ink", action), "its trial try_gate at inking cannot go on: gate patron asks patron"}
 	w.shows(listed+"?open=sto_1", reasons...)

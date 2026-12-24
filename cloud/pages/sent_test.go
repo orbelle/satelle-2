@@ -173,7 +173,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
-	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, "recommended: Blue") {
+	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, "Which ink Title of sto_6") {
 		t.Errorf("after the refusal the row is %q", closed)
 	}
 }

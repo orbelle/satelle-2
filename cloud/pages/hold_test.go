@@ -59,10 +59,10 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.toPatron("sto_1")
 
 	const heads = " ID Step Who Title Category Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking Ode gate patron asks patron", "sto_2 limbo orchestrator Elegy set aside from inking: the ink ran dry", "Queue orchestrator monday carries 1 queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator gate patron asks patron Ode", "sto_2 limbo orchestrator set aside from inking: the ink ran dry Elegy", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 3")
-	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Reason Hold", "Reason Move to inking", "Reason Move to binned", "Reason Hold", "Start monday")
+	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.hides("/f/fac_1/stories/sto_3", "You may move it")
@@ -71,7 +71,7 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 		t.Errorf("AC2: the list does not mark what is on hold alone:\n%s", page)
 	}
 
-	w.post(w.form(needs, "Move to inking"), "reason", "there is ink")
+	w.post(w.form(listed+"/sto_2", "Move to inking"), "reason", "there is ink")
 	w.shows(needs+"?open=sto_2", "ann asked: move to inking waits")
 }
 
@@ -110,16 +110,16 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	w.shows(needs, "Actions 2", "orchestrator Ode waits for the orchestrator", "orchestrator Elegy waits for the orchestrator")
+	w.shows(needs, "Actions 2", "orchestrator waits for the orchestrator, action", "Buy ink for sto_1 Ode", "Buy ink for sto_2 Elegy")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
-	w.shows(needs, "Actions 2", "do ann Buy ink for sto_1", "sto_2 tray orchestrator Elegy", "Buy ink for sto_2: "+engine.NoRoom)
+	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 Ode", "sto_2 tray orchestrator waits for room, action", "Buy ink for sto_2: "+engine.NoRoom+" Elegy")
 	w.shows("/f/", "Actions 2")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
-	w.shows(needs, "Actions 2", "do ann Buy ink for sto_1", "do ann Buy ink for sto_2")
+	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 Ode", "do operator Buy ink for sto_2 Elegy")
 	w.shows("/f/", "Actions 2")
 }
 
@@ -198,8 +198,12 @@ func TestAnOpenStoryOffersHoldOrTakeOffHoldAndATaskOrEndedStoryNeither(t *testin
 			t.Errorf("%s does not open %s", row, id)
 		}
 		for _, path := range []string{listed + "/" + id, row} {
+			last := last
+			if path == row && (id == "sto_1" || id == "sto_3") {
+				last = ""
+			}
 			for _, person := range []string{"ann", "bo"} {
-				got := w.offers(path, person)
+				got := slices.DeleteFunc(w.offers(path, person), func(text string) bool { return text == "Reason Yes No" })
 				at := slices.IndexFunc(got, func(text string) bool { return strings.HasSuffix(strings.ToLower(text), "hold") })
 				switch {
 				case last == "" && at >= 0:
@@ -296,14 +300,19 @@ func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
 	w.toPatron("sto_1")
 	question := uint64(len(w.source.events["fac_1"]))
 	const amber = `<dd class="tone-waiting">1</dd>`
-	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), "sto_1 inking orchestrator Ode")
-	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "Who orchestrator")
-	if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, amber) {
-		t.Errorf("what the orchestrator looks at first is in amber on the tile:\n%s", tile)
+	coloured := func(when string, want bool) {
+		t.Helper()
+		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, amber) != want {
+			t.Errorf("%s Actions on the tile is in amber: %t\n%s", when, !want, tile)
+		}
+		if entry := between(w.page(home), `/needs"`, "</a>"); strings.Contains(entry, "tone-waiting") != want {
+			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
+		}
 	}
+	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide orchestrator Does Ode please? Ode", question))
+	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "who :orchestrator")
+	coloured("before it is passed on", false)
 	w.must(w.book.Release(question, "yes It scans well.", keeper))
-	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), "sto_1 inking Ode")
-	if tile := w.tiles()["Scriptorium"]; !strings.Contains(tile, amber) {
-		t.Errorf("what waits for a person is not in amber on the tile:\n%s", tile)
-	}
+	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Does Ode please? Ode", question))
+	coloured("once it is passed on", true)
 }

@@ -484,7 +484,7 @@ task, and each queue that waits for a person or the orchestrator, is in exactly 
 these views, by the first that holds:
 
 1. Running: a machine works on it.
-2. Actions: it waits for a person or for the orchestrator, which is then named under Who. A schedule whose last task failed waits for the orchestrator.
+2. Actions: it waits for a person or for the orchestrator. Who says which, `operator` in amber or `orchestrator`, and those for the operator come first. A schedule whose last task failed waits for the orchestrator.
 3. On hold.
 4. A view for each step before the place where stories wait to start.
 5. A view for each step at that place.
@@ -548,12 +548,11 @@ The line of an answer to an action stays for as long as the answer can be taken 
 the button Take back. Once work on the item has begun, the next refresh takes the button
 away, and the line says what began and when. After that it goes when Active is loaded again.
 
-An item with an action that is with the operator has a row of its action in Actions
-instead: the ID of the action, `do`, `decide` or `allow`, who asked and at which machine, the
-title with the option that is recommended or the reason, and how long it has been
-with the operator. The opened part holds what the action says, its form, and a link
-to the story that waits. The same row stands on the page of the story, and is
-answered there too. See "Actions for the operator".
+Each row in Actions has the question or the demand as its title, with the story that waits
+behind it. An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
+place of the ID and the step of the item. The age counts from when it was asked. The opened part begins with the
+question, and has a link to the story that waits. There the item is held or moved, and
+not in Actions. A question is answered on the page of the story too. See "Actions for the operator".
 
 The page Machines says of each machine how many items it takes at once, of how many, and
 what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
@@ -914,8 +913,12 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   recommended one chosen, and the buttons Choose, None of these and Send back.
 - A request for permission has the buttons Allow once, Always allow, Refuse and Send back. Always allow asks for a rule
   of the factory, which comes into force only after a review.
-- The field under it takes a note. When the action asks for a value, the field has its name, and Done needs it.
-  Send back always needs a note.
+- A gate or a step that asks a person has the buttons Yes and No.
+- An opened action has the question first, then its tags, why it is asked, what the orchestrator recommends, what
+  follows from each answer, one field for the reason, and the buttons. The tags say whose turn it is, the kind, the
+  story, how long it waits since it was asked, and `reviewed:orchestrator` when the orchestrator passed it on.
+- The field is needed for the buttons that turn something down: No, None of these, Cannot do it, Refuse and Send back.
+  The page says so beside it. The others send with one press. When the action asks for a value, the field has its name.
 - Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
   followed. Read a command before you run it.
 - The answer goes to the machine that is prime. You are back at Active at once, and from that page on the action is
@@ -924,7 +927,7 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   When somebody else was first, the page says who and what they answered, and nothing is changed.
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
   place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: it no longer
-  puts Actions in amber, and Who no longer names the orchestrator.
+  puts Actions in amber, and Who names nobody.
 - Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
   where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
 
@@ -961,8 +964,9 @@ For both ways:
   as with `satelle answer`, and cannot be taken back. Only the person or role that the gate names gives it, and the right
   `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
   another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
-  pages such a gate has its buttons Yes and No as before.
-- `back` needs a note, and so does `done` when the action names a value to give back.
+  pages Yes needs no words.
+- `back` needs a note. `done` needs none, also when the action names a value to give back: the step is then told that the
+  note is empty. A prime of an older release still refuses that, and the page says so.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
   orchestrator first, it replies too, until an action is marked `only you`. An `allow` is marked from the start.
 - Where the factory describes roles, that person has the right `answer`. For an action that waits for the orchestrator
@@ -1060,9 +1064,10 @@ A person deals with it so:
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
-- The page of the factory lists those with and without the mark under Actions, the marked ones first, with `only you`
-  right after the kind. Such a row opens with what only the operator has for it. The others say
-  `waits for the orchestrator` and have it under Who; opened they say who asked. The number beside Actions in the menu is coloured while a marked one is open and not answered.
+- The page of the factory lists those with and without the mark under Actions, the marked ones first. Who says `operator`
+  for a marked one and `orchestrator` for the others. Opened, a marked one that was passed on says after the reason what only the operator has
+  for it, and one without the mark says that the first answer counts. The number beside Actions in the menu and on the tile is in amber while
+  one waits for the operator.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has

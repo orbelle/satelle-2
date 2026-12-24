@@ -155,18 +155,9 @@ func (k *kept) lists(due []engine.Action) {
 }
 
 func questions(it *engine.Item) (all []uint64) {
-	if it.Ended {
-		return nil
+	for _, call := range calls(it) {
+		all = append(all, call.ID)
 	}
-	if it.Call != nil && it.Call.For == engine.ForPerson && it.Paused == nil {
-		all = append(all, it.Call.ID)
-	}
-	for _, open := range it.Open {
-		if open.Kind == engine.KindPerson {
-			all = append(all, open.Event())
-		}
-	}
-	slices.Sort(all)
 	return all
 }
 
@@ -592,21 +583,29 @@ func (k *kept) summary(due []engine.Action) status {
 	return s
 }
 
+func lineIn(it *engine.Item, open engine.Attempt) line {
+	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
+}
+
+func personal(it *engine.Item, open engine.Attempt) line {
+	l := lineIn(it, open)
+	l.What += " asks " + open.Person
+	l.Why, l.Ask = open.Reason, open.Event()
+	if r := it.Request; r != nil {
+		l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
+	}
+	return l
+}
+
 func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
-	l := line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
+	l := lineIn(it, open)
 	switch {
 	case open.Kind == engine.KindPerson:
-		l.What += " asks " + open.Person
-		l.Why = open.Reason
-		if r := it.Request; r != nil {
-			l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
-		}
-		l.Ask = open.Event()
 		if it.Trial != nil {
-			s.Orchestrator = append(s.Orchestrator, l)
+			s.Orchestrator = append(s.Orchestrator, personal(it, open))
 			return true
 		}
-		s.Person = append(s.Person, l)
+		s.Person = append(s.Person, personal(it, open))
 	case open.Worker == "":
 		l.What, l.Outside = l.What+" waits for an answer from outside", true
 		s.Waits = append(s.Waits, l)

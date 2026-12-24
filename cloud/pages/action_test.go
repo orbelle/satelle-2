@@ -68,6 +68,7 @@ func (w *world) detail(id string, person ...string) string {
 var (
 	aReply  = regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]*)">(.*?)</form>`)
 	aHidden = regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`)
+	aLabel  = regexp.MustCompile(`<label for="reason-[^<]*</label>`)
 	aRadio  = regexp.MustCompile(`<input type="radio" name="option" value="([^"]*)"( checked)?>`)
 	aButton = regexp.MustCompile(`<button type="submit"(?: name="([^"]*)" value="([^"]*)")?( formnovalidate)?>([^<]*)</button>`)
 )
@@ -137,14 +138,16 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		time.Sleep(time.Hour)
 		for _, path := range []string{home, needs} {
 			for key, want := range map[string]string{
-				"s-sto_1": fmt.Sprintf("%d do scribe @ attic Fetch the paper The mill gives it only to a person. %s", first, before),
-				"s-sto_2": fmt.Sprintf("%d decide ann Which ink recommended: Blue %s", second, asked),
+				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper Ode %s", first, before),
+				"s-sto_2": fmt.Sprintf("%d decide operator Which ink Sonnet %s", second, asked),
 			} {
 				if got := words(w.line(path, key)); got != want {
 					t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
 				}
 			}
 		}
+		w.has("who asked for the first", w.openedAt(needs, "s-sto_1"), fmt.Sprintf("Asked by scribe @ attic , as action %d", first))
+		w.has("who asked for the second", w.openedAt(needs, "s-sto_2"), fmt.Sprintf("Asked by ann , as action %d", second))
 		time.Sleep(time.Hour)
 	})
 }
@@ -181,9 +184,9 @@ func TestAnOpenedRequestForPermissionShowsWhatWillBeDoneToWhatAndWhatARefusalMea
 	t.Parallel()
 	w := newWorld(t)
 	n := w.endsWith("sto_1", permit)
-	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow only you scribe @ desk Empty the attic")
+	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow operator Empty the attic Title of sto_1")
 	detail := w.detail("sto_1")
-	w.has("the opened request", words(detail), permit.Reason+" What exactly will happen "+permit.Act+" To what "+permit.Target+" Command, as scribe wrote it", "If it is refused "+permit.Refused)
+	w.has("the opened request", words(detail), fmt.Sprintf("%s Asked by scribe @ desk , as action %d What exactly will happen %s To what %s Command, as scribe wrote it", permit.Reason, n, permit.Act, permit.Target), "Refuse "+permit.Refused)
 	if want := fmt.Sprintf("<pre class=\"text\" id=\"command-%d\">\n%s</pre>", n, permit.Command); !strings.Contains(html.UnescapeString(detail), want) || !strings.Contains(detail, fmt.Sprintf(`data-copy="command-%d" hidden>Copy</button>`, n)) {
 		t.Errorf("the command and its button are not shown:\n%s", detail)
 	}
@@ -191,7 +194,7 @@ func TestAnOpenedRequestForPermissionShowsWhatWillBeDoneToWhatAndWhatARefusalMea
 	bare.Command = ""
 	w.asks("sto_2", bare)
 	detail = w.detail("sto_2")
-	w.has("a request with no command", words(detail), "To what "+permit.Target+" If it is refused "+permit.Refused)
+	w.has("a request with no command", words(detail), "To what "+permit.Target+" Allow once ", "Refuse "+permit.Refused)
 	if strings.Contains(detail, "Command, as") || strings.Contains(detail, "data-copy") {
 		t.Errorf("a request with no command shows one:\n%s", detail)
 	}
@@ -202,8 +205,8 @@ func TestAlwaysAllowSaysThatTheRuleComesIntoForceOnlyAfterAReview(t *testing.T) 
 	w := newWorld(t)
 	w.asks("sto_1", permit)
 	const says = "asks for a rule of the factory, which comes into force only once it is reviewed"
-	if got := words(w.detail("sto_1")); !strings.Contains(got, "Allow once Always allow "+says+" Refuse Send back") || strings.Count(got, says) != 1 {
-		t.Errorf("the buttons do not say what Always allow asks for, and that alone: %s", got)
+	if got := words(w.detail("sto_1")); !strings.Contains(got, says+". Refuse "+permit.Refused) || strings.Count(got, says) != 1 || strings.Index(got, says) > strings.Index(got, "Allow once Always allow Refuse Send back") {
+		t.Errorf("what follows from Always allow is not said once, before the buttons: %s", got)
 	}
 }
 
@@ -273,6 +276,9 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 	w.asks("sto_2", valued(errand, "the number of the account"))
 	w.asks("sto_3", choosing)
 	w.asks("sto_4", permit)
+	w.create("sto_5", engine.Created{Title: "Ode"})
+	w.toPatron("sto_5")
+	needed := map[string]string{"sto_1": "Cannot do it and Send back", "sto_2": "Cannot do it and Send back", "sto_3": "None of these and Send back", "sto_4": "Refuse and Send back", "sto_5": "No"}
 	c, _ := w.chromium(needs)
 	base := originOf(c)
 	c.Scripts(false)
@@ -286,18 +292,19 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		id, button, label string
 		needs             bool
 	}{
-		{"sto_1", "Done", "Note or question", false}, {"sto_1", "Cannot do it", "Note or question", false}, {"sto_1", "Send back", "Note or question", true},
-		{"sto_2", "Done", "the number of the account", true}, {"sto_2", "Cannot do it", "the number of the account", false}, {"sto_2", "Send back", "the number of the account", true},
-		{"sto_3", "Choose", "Note or question", false}, {"sto_3", "None of these", "Note or question", false}, {"sto_3", "Send back", "Note or question", true},
-		{"sto_4", "Allow once", "Note or question", false}, {"sto_4", "Always allow", "Note or question", false}, {"sto_4", "Refuse", "Note or question", false}, {"sto_4", "Send back", "Note or question", true},
+		{"sto_1", "Done", "Reason", false}, {"sto_1", "Cannot do it", "Reason", true}, {"sto_1", "Send back", "Reason", true},
+		{"sto_2", "Done", "the number of the account", false}, {"sto_2", "Cannot do it", "the number of the account", true}, {"sto_2", "Send back", "the number of the account", true},
+		{"sto_3", "Choose", "Reason", false}, {"sto_3", "None of these", "Reason", true}, {"sto_3", "Send back", "Reason", true},
+		{"sto_4", "Allow once", "Reason", false}, {"sto_4", "Always allow", "Reason", false}, {"sto_4", "Refuse", "Reason", true}, {"sto_4", "Send back", "Reason", true},
+		{"sto_5", "Yes", "Reason", false}, {"sto_5", "No", "Reason", true},
 	} {
 		w.source.acts = nil
 		c.Open(base + needs + "?open=" + s.id)
 		c.Wait("document.querySelector('.reply') && document.URL.endsWith('open=" + s.id + "')")
 		var fits bool
-		c.Run(fmt.Sprintf("document.documentElement.scrollWidth <= innerWidth && document.querySelector('.reply textarea').labels[0].textContent.trim() === %q", s.label), &fits)
+		c.Run(fmt.Sprintf("document.documentElement.scrollWidth <= innerWidth && (e => e.labels[0].textContent === %q && document.getElementById(e.getAttribute('aria-describedby')).innerText === %q)(document.querySelector('.reply textarea'))", s.label, "Needed for "+needed[s.id]), &fits)
 		if !fits {
-			t.Errorf("%s: the page is wider than the screen, or its field is not %q", s.id, s.label)
+			t.Errorf("%s: the page is wider than the screen, or its field is not %q, needed for %s", s.id, s.label, needed[s.id])
 		}
 		if s.id == "sto_3" {
 			c.Click(".reply input[value='3']")
@@ -488,16 +495,16 @@ func (w *world) looksFirst() {
 	})
 }
 
-func TestAnActionThatOnlyTheOperatorCanAnswerSaysSoRightAfterItsKind(t *testing.T) {
+func TestAnActionNamesTheOperatorOrTheOrchestratorRightAfterItsKind(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.looksFirst()
 	marked, open, allow := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	w.must(w.book.Release(marked, itsKey, keeper))
 	for id, want := range map[string]string{
-		"sto_1": fmt.Sprintf("%d do only you ann Fetch the paper The mill gives it only to a person.", marked),
-		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink waits for the orchestrator recommended: Blue", open),
-		"sto_3": fmt.Sprintf("%d allow only you ann Empty the attic It cannot be undone.", allow),
+		"sto_1": fmt.Sprintf("%d do operator Fetch the paper Title of sto_1", marked),
+		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink Title of sto_2", open),
+		"sto_3": fmt.Sprintf("%d allow operator Empty the attic Title of sto_3", allow),
 	} {
 		story := listed + "/" + id
 		for _, path := range []string{home, needs, story} {
@@ -508,11 +515,11 @@ func TestAnActionThatOnlyTheOperatorCanAnswerSaysSoRightAfterItsKind(t *testing.
 		if n := len(rowsOf(w.page(story))); n != 1 {
 			t.Errorf("the page of %s has %d rows", id, n)
 		}
-		w.hides(story, "Needs a person", "waits for the operator")
+		w.hides(story, "Needs a person", "waits for the operator", "only you")
 	}
 }
 
-func TestAnOpenedActionBeginsWithWhatOnlyTheOperatorHasForIt(t *testing.T) {
+func TestAnOpenedActionSaysAfterItsReasonWhatOnlyTheOperatorHasForIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.looksFirst()
@@ -521,16 +528,16 @@ func TestAnOpenedActionBeginsWithWhatOnlyTheOperatorHasForIt(t *testing.T) {
 	for _, s := range []struct {
 		path, id, button, answer string
 		action                   uint64
-		begins                   string
+		says                     string
 	}{
-		{listed + "/sto_1", "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
-		{needs, "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
-		{listed + "/sto_2", "sto_2", "Choose", "2", open, fmt.Sprintf("ID %d Who orchestrator Asked by ann ", open)},
-		{needs, "sto_2", "Choose", "2", open, fmt.Sprintf("ID %d Who orchestrator Asked by ann ", open)},
+		{listed + "/sto_1", "sto_1", "Done", "done", marked, errand.Command[len(errand.Command)-4:] + " Only the operator has for it: " + itsKey + " Done "},
+		{needs, "sto_1", "Done", "done", marked, errand.Command[len(errand.Command)-4:] + " Only the operator has for it: " + itsKey + " Done "},
+		{listed + "/sto_2", "sto_2", "Choose", "2", open, fmt.Sprintf("Asked by ann , as action %d The orchestrator can deal with this too. The first answer counts. Black ", open)},
+		{needs, "sto_2", "Choose", "2", open, fmt.Sprintf("Asked by ann , as action %d The orchestrator can deal with this too. The first answer counts. Black ", open)},
 	} {
 		w.source.acts = nil
-		if got := w.openedAt(s.path, "s-"+s.id); !strings.HasPrefix(got, s.begins) {
-			t.Errorf("%s opened at %s does not begin with %q: %s", s.id, s.path, s.begins, got)
+		if got := w.openedAt(s.path, "s-"+s.id); !strings.Contains(got, s.says) || strings.Count(got, "Only the operator has") != strings.Count(s.says, "Only the operator has") {
+			t.Errorf("%s opened at %s does not say %q: %s", s.id, s.path, s.says, got)
 		}
 		sent := w.post(w.replyAt(s.path, s.id, s.button))
 		if sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
@@ -574,6 +581,207 @@ func TestTheHistoryOfAnItemSaysWhatWasAskedAnsweredAndTakenBack(t *testing.T) {
 		line := fmt.Sprintf("%d %s UTC %s", e.Sequence, strings.Replace(e.At[:16], "T", " ", 1), says)
 		if got := words(rows[i][0]); got != line {
 			t.Errorf("the history says %q, and not %q", got, line)
+		}
+	}
+}
+
+var conductor = engine.Actor{Name: "satelle", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+
+func questioned(set *engine.Set) {
+	set.Actions = &engine.Actions{First: engine.ForOrchestrator}
+	set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+	gate := set.Gates["patron"]
+	gate.Question, gate.Yes, gate.No = "Does {title} please?", "It is printed.", "It is written again."
+	set.Gates["patron"] = gate
+}
+
+func (w *world) wonders(id string) (question uint64) {
+	w.t.Helper()
+	w.create(id, engine.Created{Title: "Title of " + id})
+	w.toPatron(id)
+	return uint64(len(w.source.events["fac_1"]))
+}
+
+func (w *world) inOrder(what, text string, parts ...string) {
+	w.t.Helper()
+	left := text
+	for _, part := range parts {
+		_, after, found := strings.Cut(left, part)
+		if !found {
+			w.t.Errorf("%s does not show %q in its place: %s", what, part, text)
+			return
+		}
+		left = after
+	}
+}
+
+func TestTheLineOfAnActionAsksFirstAndNamesItsStoryBehindIt(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	doing := w.asks("sto_6", errand)
+	w.apply(func(set *engine.Set) {
+		questioned(set)
+		set.Actions = nil
+	})
+	question := w.wonders("sto_7")
+	for _, path := range []string{home, needs, filter(engine.InActions)} {
+		for key, want := range map[string]string{
+			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper Title of sto_6 ", doing),
+			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please? Title of sto_7 ", question),
+			"s-sto_1":      "sto_1 inking operator gate patron asks patron Ode to rain ",
+			"s-sto_3":      "sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick ",
+			"queue-monday": "Queue operator queue monday holds 1 and waits to be started by person carries 1 ",
+		} {
+			if got := words(w.line(path, key)); !strings.HasPrefix(got, want) {
+				t.Errorf("%s of %s is %q, and does not begin with %q", key, path, got, want)
+			}
+		}
+		w.hides(path, "only you")
+	}
+	w.shows(listed+"?q=action:decide", "Does Title of sto_7 please?")
+}
+
+func TestWhatIsForTheOperatorStandsBeforeWhatIsForTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	w.asks("sto_1", errand)
+	w.create("sto_2", engine.Created{Title: "Ode"})
+	w.toPatron("sto_2")
+	w.create("sto_3", engine.Created{Title: "Ballad"})
+	w.finish(w.toPatron("sto_3"), engine.Passed, "", patron)
+	w.start("sto_3")
+	for _, path := range []string{home, needs, filter(engine.InActions)} {
+		want := []string{"sto_2", "queue-monday", "sto_1"}
+		if path == home {
+			want = append(want, "sto_3")
+		}
+		w.equal(path, entriesOf(w.page(path)), want...)
+	}
+}
+
+func TestTheOperatorAnswersWhatIsForTheOrchestratorAndReadsThatTheFirstAnswerCounts(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(questioned)
+	const counts = "The first answer counts."
+	action, question := w.asks("sto_1", choosing), w.wonders("sto_2")
+	for _, s := range []struct {
+		id, button, what, answer string
+		of                       uint64
+	}{{"sto_1", "Choose", cloud.ActReply, "2", action}, {"sto_2", "Yes", cloud.ActAnswer, "yes", question}} {
+		w.source.acts = nil
+		w.has("what is for the orchestrator", w.openedAt(needs, "s-"+s.id), "who :orchestrator", counts)
+		if sent := w.post(w.reply(s.id, s.button)); sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+			t.Fatalf("%s is answered with %d, and sent %+v", s.id, sent.Code, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != s.what || a.About != s.id || a.For != s.of || a.Answer != s.answer || a.Reason != "" {
+			t.Errorf("%s of %s sent %+v", s.button, s.id, a)
+		}
+	}
+	w.source.acts = nil
+	w.must(w.book.Release(action, itsKey, conductor))
+	w.must(w.book.Release(question, "yes It scans well.", conductor))
+	for _, id := range []string{"sto_1", "sto_2"} {
+		if got := w.openedAt(needs, "s-"+id); strings.Contains(got, counts) || !strings.Contains(got, "who :operator") {
+			t.Errorf("%s, which was passed on, is still for the orchestrator: %s", id, got)
+		}
+	}
+}
+
+func TestAnOpenedActionLeadsFromTheQuestionToTheButtonsInOneOrder(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		questioned(set)
+		set.Gates["muse"] = engine.Gate{Person: "patron", Question: "Does it sing?", Yes: "It is sung.", No: "It is hummed."}
+		inking := set.Workflows["essay"].Steps["inking"]
+		inking.Gates = [][]string{{"critic"}, {"patron", "muse"}}
+		set.Workflows["essay"].Steps["inking"] = inking
+	})
+	w.must(w.book.Release(w.asks("sto_1", errand), itsKey, conductor))
+	w.must(w.book.Release(w.asks("sto_2", choosing), itsKey, conductor))
+	w.asks("sto_3", permit)
+	w.create("sto_4", engine.Created{Title: "Ode"})
+	first := w.toPatron("sto_4").Gate
+	question := uint64(len(w.source.events["fac_1"]))
+	w.start("sto_4")
+	w.must(w.book.Release(question, "yes It scans well.", conductor))
+	const only = "Only the operator has for it: " + itsKey
+	ask := map[string][]string{
+		"patron": {"Does Ode please?", "who :operator", "gate patron judges revision", "The orchestrator recommends yes: It scans well.", "Yes It is printed.", "No It is written again.", "Reason Needed for No", "Yes No"},
+		"muse":   {"Does it sing?", "who :orchestrator", "gate muse judges revision", "Yes It is sung.", "No It is hummed.", "Reason Needed for No", "Yes No"},
+	}
+	if first == "muse" {
+		ask["patron"], ask["muse"] = slices.Delete(ask["patron"], 3, 4), slices.Insert(ask["muse"], 3, "The orchestrator recommends yes: It scans well.")
+		ask["patron"][1], ask["muse"][1] = ask["muse"][1], ask["patron"][1]
+	}
+	second := map[string]string{"patron": "muse", "muse": "patron"}[first]
+	for id, parts := range map[string][]string{
+		"sto_1": {errand.Title, "who :operator", errand.Reason, errand.Steps[1], errand.Links[0], only, "Done The step", "Cannot do it The step", "Send back The step", "Reason Needed for Cannot do it and Send back", "Done Cannot do it Send back"},
+		"sto_2": {choosing.Title, "who :operator", choosing.Reason, only, "Black It is dear.", "Blue recommended It fades.", "None of these The step", "Reason Needed for None of these and Send back", "Choose None of these Send back"},
+		"sto_3": {permit.Title, "who :operator", permit.Reason, permit.Act, permit.Target, "Allow once The step", "Refuse " + permit.Refused, "Reason Needed for Refuse and Send back", "Allow once Always allow Refuse Send back"},
+		"sto_4": append(ask[first], ask[second]...),
+	} {
+		w.inOrder(id, w.openedAt(needs, "s-"+id), append(parts, "Open the story that waits")...)
+	}
+}
+
+func TestTheTagsOfAnOpenedActionSayHowLongItWaitsSinceItWasAsked(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		w := newWorld(t)
+		w.apply(questioned)
+		action, question := w.asks("sto_1", errand), w.wonders("sto_2")
+		time.Sleep(3 * time.Hour)
+		w.must(w.book.Release(action, itsKey, conductor))
+		w.must(w.book.Release(question, "yes It scans well.", conductor))
+		time.Sleep(time.Hour)
+		w.has("the tags of the do", w.openedAt(needs, "s-sto_1"), "who :operator kind :do story :sto_1 waiting : 4h 0m reviewed :orchestrator")
+		w.has("the tags of the question", w.openedAt(needs, "s-sto_2"), "who :operator kind :decide story :sto_2 waiting : 4h 0m reviewed :orchestrator")
+		time.Sleep(time.Hour)
+	})
+}
+
+func TestOnlyWhatTheOrchestratorPassedOnIsTaggedAsReviewed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	w.create("sto_4", engine.Created{Title: "Ode"})
+	w.toPatron("sto_4")
+	w.apply(questioned)
+	w.must(w.book.Release(w.asks("sto_1", errand), itsKey, conductor))
+	w.must(w.book.Release(w.asks("sto_2", errand), itsKey, keeper))
+	w.asks("sto_3", permit)
+	w.asks("sto_5", choosing)
+	w.must(w.book.Release(w.wonders("sto_6"), "no It limps.", conductor))
+	w.must(w.book.Release(w.wonders("sto_7"), "no It limps.", keeper))
+	for id, want := range map[string]bool{"sto_1": true, "sto_2": false, "sto_3": false, "sto_4": false, "sto_5": false, "sto_6": true, "sto_7": false} {
+		if got := w.openedAt(needs, "s-"+id); strings.Contains(got, "reviewed :orchestrator") != want {
+			t.Errorf("%s is tagged as reviewed: %t: %s", id, !want, got)
+		}
+	}
+	w.has("what the orchestrator recommends", w.openedAt(needs, "s-sto_6"), "The orchestrator recommends no: It limps.")
+	w.has("what a person recommends", w.openedAt(needs, "s-sto_7"), "ann recommends no: It limps.")
+}
+
+func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToTheStoryThatDoes(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.asks("sto_6", errand)
+	w.apply(questioned)
+	w.wonders("sto_7")
+	for _, id := range []string{"sto_1", "sto_3", "sto_6", "sto_7"} {
+		for _, path := range []string{home, needs, filter(engine.InActions)} {
+			detail := rowsOf(w.page(opens(path, id)))["s-"+id]
+			if strings.Contains(detail, `value="hold"`) || strings.Contains(detail, `value="move"`) {
+				t.Errorf("%s opened at %s offers a hold or a move: %s", id, path, words(detail))
+			}
+			if !strings.Contains(detail, `<a class="open-story" href="`+listed+"/"+id+`">`) {
+				t.Errorf("%s opened at %s does not lead to its story: %s", id, path, words(detail))
+			}
+		}
+		if page := w.page(listed + "/" + id); !strings.Contains(page, `value="hold"`) || !strings.Contains(page, `value="move"`) {
+			t.Errorf("the page of %s offers no hold or no move", id)
 		}
 	}
 }

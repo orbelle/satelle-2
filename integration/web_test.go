@@ -28,7 +28,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder", `category = "letter"`)
 	presses := func(view, button string, values url.Values) {
 		t.Helper()
-		form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>` + button + `</button>`)
+		form := regexp.MustCompile(`(?s)<form class="(?:filters|reply)" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>` + button + `</button>`)
 		var page *browsertest.Page
 		var action []string
 		w.await("the page offers "+button, func() bool {
@@ -38,7 +38,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		})
 		w.carriedOut(w.browser.Submit(page, action[1], values))
 	}
-	presses("needs?open="+id, "Hold", url.Values{"reason": {"the stamps are gone"}})
+	presses("stories/"+id, "Hold", url.Values{"reason": {"the stamps are gone"}})
 	if page := w.open("/f/trial/stories/" + id); !strings.Contains(page, "on hold until it is taken off: the stamps are gone") {
 		t.Errorf("the page does not say what ends the hold:\n%s", page)
 	}
@@ -46,7 +46,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
 	presses("hold?open="+id, "Take off hold", nil)
-	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}, "reason": {"I like it"}})
+	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
 	letter := w.browser.Open(w.server + "/f/trial/stories/" + id)
@@ -116,7 +116,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	if said := shown(page.Body); !strings.Contains(said, "Which ink recommended: Blue") || !strings.Contains(said, "Black It is dear Blue recommended It fades") {
+	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink A letter .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
 	}
 	hold := func(button string, values url.Values) {

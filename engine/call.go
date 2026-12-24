@@ -399,8 +399,6 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 			return entry{}, refuse("%q does not answer action %d: the answers are %s", answer, action, strings.Join(it.Call.Answers(), ", "))
 		case answer == ReplyBack && blank:
 			return entry{}, refuse("an action is sent back with a note that says what is asked")
-		case answer == ReplyDone && it.Call.Value != "" && blank:
-			return entry{}, refuse("action %d asks for a value, %s, and the note holds it", action, it.Call.Value)
 		case !person && blank:
 			return entry{}, refuse("the orchestrator answers with its reason, and the note holds it")
 		}

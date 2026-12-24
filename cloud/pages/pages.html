@@ -39,7 +39,7 @@
 
 {{define "bar"}}<svg class="bar" role="group" aria-label="Progress">{{range .}}<g class="part-{{.Part}}" tabindex="0" role="img" aria-label="{{template "part" .Part}}: {{.Count}}"><title>{{template "part" .Part}}: {{.Count}}</title><rect x="{{.At}}" y="14" width="{{.Width}}" height="12"/><text y="38" aria-hidden="true">{{template "part" .Part}}: {{.Count}}</text></g>{{end}}</svg>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if .Only}} <span class="badge tone-waiting only" data-label="who">only you</span>{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}{{range $j, $part := $name}}{{if $j}}@{{end}}{{template "chip" $part}}{{end}}{{end}}{{end}}
 
@@ -51,9 +51,9 @@
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
-{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
@@ -207,7 +207,7 @@
 {{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
 {{else if or (eq .What "hold") (eq .What "unhold")}}
 <label class="why">Reason <input name="reason" autocomplete="off"{{if eq .What "hold"}} required{{end}}></label>
-{{end}}{{if or (eq .What "remote") (eq .What "schedule") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{if or (eq .What "remote") (eq .What "schedule") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
 {{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}
@@ -218,8 +218,11 @@
 
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
 
-{{define "action"}}<div class="action"><p class="text">{{.Reason}}</p>
-{{if .Act}}<p class="quiet">What exactly will happen</p>
+{{define "action"}}<div class="action"><h3 class="question">{{.Title}}</h3>
+<p class="tags">{{range .Tags}}{{template "chip" .}} {{end}}</p>
+{{with .Reason}}<p class="text">{{.}}</p>
+{{end}}{{if .Asker}}<p class="quiet">Asked by {{template "names" .Asker}}, as action {{.ID}}</p>
+{{end}}{{if .Act}}<p class="quiet">What exactly will happen</p>
 <p class="text">{{.Act}}</p>
 <p class="quiet">To what</p>
 <p class="text">{{.Target}}</p>
@@ -229,15 +232,20 @@
 {{end}}{{if .Command}}<p class="quiet">Command, as {{.By}} wrote it <button type="button" data-copy="command-{{.ID}}" hidden>Copy</button></p>
 <pre class="text" id="command-{{.ID}}">
 {{.Command}}</pre>
-{{end}}{{if .Refused}}<p class="quiet">If it is refused</p>
-<p class="text">{{.Refused}}</p>
+{{end}}{{with .Advises}}<p class="text">{{.}}</p>
+{{end}}{{with .Only}}<p class="text">Only the operator has for it: {{.}}</p>
+{{end}}{{if .Shared}}<p>The orchestrator can deal with this too. The first answer counts.</p>
 {{end}}{{if .Form}}<form class="reply" method="post" action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
 {{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
 {{end}}</fieldset>
-{{end}}<label>{{.Names}} <textarea name="reason" rows="2" required></textarea></label>
-<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{with .Beside}}<small>{{.}}</small> {{end}}{{end}}</p></form>
-{{else if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
-{{end}}</div>{{end}}
+{{end}}{{template "follows" .}}<div class="field"><label for="reason-{{.ID}}">{{.Names}}</label> <small id="needed-{{.ID}}">{{.Needed}}</small>
+<textarea id="reason-{{.ID}}" name="reason" rows="2" aria-describedby="needed-{{.ID}}" required></textarea></div>
+<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}</p></form>
+{{else}}{{if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
+{{end}}{{template "follows" .}}{{end}}</div>{{end}}
+
+{{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b> <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
+{{end}}{{end}}
 
 {{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}
 <label>Title <input name="title" value="{{.Title}}" autocomplete="off" required></label>
@@ -352,7 +360,7 @@
 
 {{define "chip"}}{{if .Href}}<a class="{{or .Look "chip"}} {{.Class}}" href="{{.Href}}"{{with .Whole}} title="{{.}}"{{end}}>{{template "worded" .}}</a>{{else if .Form}}<button class="{{or .Look "chip"}} {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}"{{with .Whole}} title="{{.}}"{{end}}>{{template "worded" .}}</button>{{else}}<span class="{{or .Look "chip"}} {{.Class}}">{{template "worded" .}}</span>{{end}}{{end}}
 
-{{define "worded"}}{{with .Key}}<b>{{.}}</b>:{{end}}{{.Text}}{{end}}
+{{define "worded"}}{{with .Key}}<b>{{.}}</b>:{{end}}{{.Text}}{{with .Aged}}{{template "aged" .}}{{end}}{{end}}
 
 {{define "ago"}}<time data-ago datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}
 
@@ -382,7 +390,7 @@
 {{template "stand" ($page.Stand .Item)}}
 {{$calls := $page.Calls .Item}}{{if $calls.Rows}}<section class="group"><h2>Action</h2>
 {{template "list" $calls}}</section>
-{{end}}{{range .Person}}{{if not (and .Aside $calls.Rows)}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
+{{end}}{{range .Person}}{{if not (and .Aside $calls.Rows)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
 {{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
 {{end}}{{$moves := $page.Moves .Item.ID}}{{$holds := $page.Holds .Item.ID}}{{if or $moves $holds}}<section class="panel"><h2>{{if $moves}}You may move it{{else}}Hold{{end}}</h2>
 {{template "forms" $moves}}{{template "forms" $holds}}</section>

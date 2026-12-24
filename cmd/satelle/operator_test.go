@@ -162,9 +162,8 @@ func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) 
 	if !strings.Contains(log, "asked do by ") || !strings.Contains(log, "it needs a hand; proposed as what only you have: the account at the printer") {
 		t.Errorf("the log says\n%s", log)
 	}
-	w.refused("asks for a value", "reply", action, "done")
 	w.refused("satelle COMMAND", "reply", "x", "done")
-	w.ok("reply", action, "done", "7")
+	w.ok("reply", action, "done")
 	if len(w.status().Actions) != 0 {
 		t.Error("the action is still open")
 	}
@@ -233,7 +232,6 @@ esac
 	form := reads("Open an account")
 	f.tells(f.ok("status"), ", do: Open an account\n", "\n    proposed as what only you have: the signature of the owner\n")
 	account := fmt.Sprint(form.ID)
-	f.refused("the number of the account", "reply", account, "done")
 	f.ok("reply", account, "done", "7731")
 	f.end(id)
 	if got := f.read("given"); got != " \n2 the calm one\ndone 7731\n" {
