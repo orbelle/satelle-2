@@ -240,6 +240,7 @@ type Waiting struct {
 }
 
 type Inbox struct {
+	Name     string `json:",omitempty"`
 	Workflow string
 	Status   []InboxStatus
 }

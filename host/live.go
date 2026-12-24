@@ -23,6 +23,7 @@ type Live struct {
 	Serves   string
 	Machines []Taken
 	Views    []engine.View
+	Inbox    *engine.View
 	Latest   []Event
 	Process  Process
 	Hosts    []cloud.Host
@@ -215,6 +216,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		l.Views = engine.Views(applied, state, due, time.Now(), gone)
+		l.Inbox = engine.NewRequests(applied, state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
 		set := applied.Sets[applied.Current]
 		l.Process.Commit, l.Process.Date = set.Source, set.Commit.Date

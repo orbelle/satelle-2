@@ -192,6 +192,28 @@ func TestEachIDCountAndTheFactoryLinkToTheirPages(t *testing.T) {
 	}
 }
 
+func TestTheNewRequestsComeFirstInTheLastLineAndLeadToTheirView(t *testing.T) {
+	t.Parallel()
+	last := func(s seen) string { return frame(s, noon, 200, 24)[23] }
+	without := linked.FindAllStringSubmatch(last(trialLive()), -1)
+	for _, n := range []int{3, 0} {
+		s := trialLive()
+		s.live.Inbox = &engine.View{Kind: engine.InInbox, Label: "Wishes", Entries: make([]engine.Entry, n)}
+		row, text := last(s), fmt.Sprintf("Wishes %d", n)
+		links := linked.FindAllStringSubmatch(row, -1)
+		if !strings.HasPrefix(row, links[0][0]) || links[0][1] != address+"inbox" || links[0][2] != text {
+			t.Errorf("the last line does not begin with a link of %q to the view: %q", text, row)
+		}
+		if !slices.EqualFunc(links[1:], without, slices.Equal[[]string]) {
+			t.Errorf("the other counts are %q, and were %q", links[1:], without)
+		}
+		s.live.Page = ""
+		if got := last(s); got != unlinked([]string{row})[0] {
+			t.Errorf("without a page the last line is %q", got)
+		}
+	}
+}
+
 func TestWithoutAServerTheScreenIsTheSameWithoutLinks(t *testing.T) {
 	t.Parallel()
 	with, without := trialLive(), trialLive()

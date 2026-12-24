@@ -420,10 +420,11 @@ filter `machine` of the tool `stories` does for an AI client.
 ### The inbox
 
 A factory whose substrate has the table `inbox` has the view Inbox right after Actions,
-with the number of new requests. The factory still opens on Now.
-[SUBSTRATE.md](SUBSTRATE.md) describes the table under "The inbox of a factory". The
-requests are grouped by status, the newest first. A row has the ID, the status, the
-source, the title, how many of its stories are done, and how long ago it was raised.
+with the number of new requests. The key `inbox.name` gives the view another name. The
+factory still opens on Now. [SUBSTRATE.md](SUBSTRATE.md) describes the table under "The
+inbox of a factory". The requests are grouped by status, the newest first. A row has the
+ID, the status, the source, the title, how many of its stories are done, and how long ago
+it was raised.
 
 A click opens the row in place. The opened part holds the words of the request, who asked
 and from where, and its stories, each with its step and its repository and a link to its
@@ -682,7 +683,9 @@ it. A change is on it within three seconds.
   agent, gate or script with its machine, as in `coder@home`, or a person or the
   orchestrator. The end of a run names the one that began it. The place is empty
   for what Satelle did itself.
-- The last line has the number in each other view.
+- The last line begins with the number of new requests, under the name of their view,
+  in a factory whose substrate has the table `inbox`. Then it has the number in each
+  other view.
 
 In a factory that has joined a server, its name, each ID and each number is a link
 to its page, in a terminal that opens links (OSC 8). The detail is on the pages

@@ -208,6 +208,35 @@ func TestScreenShowsTheFactoryAndKeepsItselfUpToDate(t *testing.T) {
 	s.ends()
 }
 
+func TestTheLastLineOfTheScreenBeginsWithTheNewRequests(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[depends]")
+	lines, _ := w.requested("The lamp flickers.")
+	s := w.screen()
+	s.shows(idle, lines[0], "\ndraft 1")
+	w.edit("workflows/factory.toml", "[depends]", `[inbox]
+name = "Wishes"
+workflow = "article"
+
+[[inbox.status]]
+name = "new"
+steps = ["draft"]
+new = true
+
+[[inbox.status]]
+name = "later"
+steps = ["sign-off", "publish", "done", "dropped"]
+
+[depends]`)
+	w.commit(w.factory, "Name the inbox")
+	w.ok("apply")
+	s.shows("\nWishes 1    draft 1")
+	w.ok("move", lines[0], "dropped", "nobody", "needs", "it")
+	s.shows("\nWishes 0")
+	s.press("q")
+	s.ends()
+}
+
 func (w *world) onATerminal(args ...string) string {
 	w.t.Helper()
 	s := w.terminal()

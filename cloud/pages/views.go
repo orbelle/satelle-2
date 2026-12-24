@@ -380,6 +380,7 @@ func (p page) Views() [][]place {
 		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
 	}
 	work, rest := add(nil, "Now", "", ""), []place(nil)
+	asked := engine.NewRequests(p.kept.applied, p.kept.state)
 	for _, f := range p.views {
 		if len(f.entries) != 0 || f.kind == engine.InRunning {
 			work = add(work, f.Label, f.at, f.Size())
@@ -387,8 +388,8 @@ func (p page) Views() [][]place {
 				work[len(work)-1].Tone = toneSome
 			}
 		}
-		if f.kind == engine.InActions && p.kept.inbox() != nil {
-			work = add(work, "Inbox", atInbox, fmt.Sprint(p.kept.unread()))
+		if f.kind == engine.InActions && asked != nil {
+			work = add(work, asked.Label, atInbox, fmt.Sprint(len(asked.Entries)))
 		}
 	}
 	if p.machines != 0 {

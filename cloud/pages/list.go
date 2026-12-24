@@ -268,7 +268,7 @@ func (l *list) fits(k *kept, e placed) bool {
 		for _, c := range all {
 			text += "\n" + c.Key + ":" + c.Text
 		}
-		if k.request(it) {
+		if k.applied.Inbox().Holds(it) {
 			text += "\nsource:" + from(it)
 		}
 		all = append(all, ofKind.chip(kindOf(it)))

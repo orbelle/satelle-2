@@ -238,6 +238,11 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 	w.equal("they lead to their pages", hrefs(views[:3]), home, home+"needs", asked)
 	w.apply(func(set *engine.Set) {
 		wishing(set)
+		set.Inbox.Name = "Wishes & more"
+	})
+	at(asked, "Wishes & more", "Wishes & more 1")
+	w.apply(func(set *engine.Set) {
+		wishing(set)
 		set.Inbox = nil
 	})
 	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:2]), "Now", "Actions 1")

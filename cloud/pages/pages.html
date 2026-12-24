@@ -72,7 +72,7 @@
 {{end}}{{template "close" .}}{{end}}
 
 {{define "inbox"}}{{template "open" .}}{{template "find" .}}
-<h1>Inbox</h1>{{$page := .}}
+<h1>{{.Content.Label}}</h1>{{$page := .}}
 {{with .Content}}<div class="list"><form id="list-inbox" method="get">{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}</form>
 <div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>

@@ -19,6 +19,7 @@ type requests struct {
 }
 
 type wishes struct {
+	Label  string
 	at     string
 	Ended  bool
 	Hidden int
@@ -28,36 +29,6 @@ type wishes struct {
 }
 
 func (w wishes) here() string { return w.at }
-
-func (k *kept) inbox() *engine.Inbox {
-	if set := k.applied.Sets[k.applied.Current]; set != nil {
-		return set.Inbox
-	}
-	return nil
-}
-
-func (k *kept) request(it *engine.Item) bool {
-	in := k.inbox()
-	return in != nil && it.Workflow == in.Workflow && !it.IsTask()
-}
-
-func (k *kept) standing(it *engine.Item) engine.InboxStatus {
-	for _, s := range k.inbox().Status {
-		if slices.Contains(s.Steps, it.Step) {
-			return s
-		}
-	}
-	return engine.InboxStatus{Name: it.Step}
-}
-
-func (k *kept) unread() (n int) {
-	for _, it := range k.state.Items {
-		if k.request(it) && !it.Ended && k.standing(it).New {
-			n++
-		}
-	}
-	return n
-}
 
 func (k *kept) done(it *engine.Item) string {
 	if len(it.Stories) == 0 {
@@ -84,12 +55,12 @@ func from(it *engine.Item) string {
 }
 
 func inbox(k *kept, r *http.Request) (string, any, bool) {
-	in := k.inbox()
+	in := k.applied.Inbox()
 	if in == nil {
 		return "", nil, false
 	}
 	q, at := r.URL.Query(), url.Values{}
-	w := wishes{at: k.to(atInbox), Ended: q.Get("ended") != "", Turn: "?ended=1"}
+	w := wishes{Label: in.Label(), at: k.to(atInbox), Ended: q.Get("ended") != "", Turn: "?ended=1"}
 	if w.Ended {
 		w.Turn = "?"
 		at.Set("ended", "1")
@@ -100,14 +71,14 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 	}
 	for _, id := range slices.Backward(k.state.Order) {
 		it := k.state.Items[id]
-		if !k.request(it) {
+		if !in.Holds(it) {
 			continue
 		}
 		if it.Ended && !w.Ended {
 			w.Hidden++
 			continue
 		}
-		name := k.standing(it).Name
+		name := in.Standing(it).Name
 		i := slices.IndexFunc(groups, func(g requests) bool { return g.Label == name })
 		if i < 0 {
 			i = len(groups)
@@ -133,7 +104,7 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 			w.Groups = append(w.Groups, g)
 		}
 	}
-	return "Inbox", w, true
+	return w.Label, w, true
 }
 
 func (p page) Requests(g requests) table {

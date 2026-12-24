@@ -258,6 +258,9 @@ func frame(s seen, now time.Time, width, height int) []string {
 		return s.live.Page + path
 	}
 	lists, others := listsOf(s.live.Views)
+	if s.live.Inbox != nil {
+		others = slices.Insert(others, 0, *s.live.Inbox)
+	}
 	planned := schedulesOf(s.live.Schedules, now, width)
 	planned = planned[:min(len(planned), max(0, height-1-len(rows)))]
 	left := fit(lists, height-1-len(rows)-len(planned))
