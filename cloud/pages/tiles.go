@@ -27,6 +27,7 @@ type tile struct {
 	Serving int
 	Last    time.Time
 	Counts  []count
+	Waits   int
 	Word    string
 	ends    []time.Time
 	lates   []int64
@@ -93,15 +94,9 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
-	t := tile{Name: f.Name, Href: Address(f.ID)}
-	if access := h.source.Access(ctx, f.ID); !access.May(engine.RightSee) {
-		t.Bare = true
-		switch {
-		case access.onlyManages():
-			t.Href += atMembers
-		case !access.May(engine.RightFollow):
-			t.Href = ""
-		}
+	access := h.source.Access(ctx, f.ID)
+	t := tile{Name: f.Name, Href: access.opens(f), Bare: !access.May(engine.RightSee)}
+	if t.Bare {
 		return t
 	}
 	k := h.keep(f)
@@ -123,9 +118,20 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 		return t
 	}
 	t.Serving, t.Last, t.Counts = serving(hosts), k.last, k.counts(now)
+	t.Waits = k.persons(k.view(engine.InActions).entries)
 	t.ends, t.Word = k.ended(now)
 	t.lates = k.status.lates()
 	return t
+}
+
+func (a Access) opens(f Factory) string {
+	switch {
+	case a.onlyManages():
+		return Address(f.ID) + atMembers
+	case !a.May(engine.RightSee) && !a.May(engine.RightFollow):
+		return ""
+	}
+	return Address(f.ID)
 }
 
 func serving(hosts []cloud.Host) (n int) {

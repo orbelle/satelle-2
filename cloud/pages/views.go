@@ -71,8 +71,17 @@ func (k *kept) turn(e placed) string {
 	return engine.ForPerson
 }
 
+func (k *kept) persons(entries []placed) (n int) {
+	for _, e := range entries {
+		if k.turn(e) == engine.ForPerson {
+			n++
+		}
+	}
+	return n
+}
+
 func (k *kept) tone(entries []placed) string {
-	if slices.ContainsFunc(entries, func(e placed) bool { return k.turn(e) == engine.ForPerson }) {
+	if k.persons(entries) != 0 {
 		return toneSome
 	}
 	return ""

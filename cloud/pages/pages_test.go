@@ -591,7 +591,7 @@ func TestEachPageOfAFactoryNamesItAC3(t *testing.T) {
 	w.source.acts = append(w.source.acts, cloud.Act{ID: "act_" + strings.Repeat("a", 32), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()})
 	for _, path := range []string{"/f/fac_1/", "/f/fac_1/needs", "/f/fac_1/stories", "/f/fac_1/stories/sto_1", "/f/fac_1/machines", "/f/fac_1/acts/act_" + strings.Repeat("a", 32)} {
 		head := header(w.page(path))
-		if !strings.Contains(words(head), "satelle - Scriptorium ") || !strings.Contains(head, `<a class="factory" href="/f/fac_1/" title="Scriptorium">Scriptorium</a>`) {
+		if !strings.Contains(words(head), "satelle - Scriptorium ") || !strings.Contains(head, `<a class="factory" href="/f/fac_1/" title="Scriptorium">Scriptorium</a>`) || strings.Contains(head, `popovertarget="factories"`) {
 			t.Errorf("AC3: the header of %s does not name its factory:\n%s", path, head)
 		}
 	}
@@ -722,7 +722,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 
 func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 	w := filled(t)
-	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/status", "/performance", "/stories", "/stories/sto_1"} {
+	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/status", "/performance", "/stories", "/stories/sto_1", "/to/machines"} {
 		hidden, missing := w.get("/f/fac_2"+path), w.get("/f/fac_9"+path)
 		if path == "" {
 			if hidden.Code != missing.Code || strings.ReplaceAll(hidden.Body.String(), "fac_2", "fac_9") != missing.Body.String() {

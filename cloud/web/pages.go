@@ -167,12 +167,16 @@ func (w *web) strict(out http.ResponseWriter) {
 }
 
 func (w *web) show(out http.ResponseWriter, status int, v view) error {
+	named, target := v.Layout, v.Asking.origin()
 	v.Layout = w.layout(v.Session, "")
+	if v.Layout.Factory, v.Layout.Switch = named.Factory, named.Switch; named.Switch != nil {
+		target += "; connect-src 'self'"
+	}
 	var body bytes.Buffer
 	if err := templates.Execute(&body, v); err != nil {
 		return err
 	}
-	w.send(out, status, v.Asking.origin(), "no-store", body.Bytes())
+	w.send(out, status, target, "no-store", body.Bytes())
 	return nil
 }
 

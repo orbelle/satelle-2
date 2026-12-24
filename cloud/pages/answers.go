@@ -362,6 +362,10 @@ func (h *Pages) read(ctx context.Context, factory, right string, do func(f Facto
 	if err != nil {
 		return Answer{}, err
 	}
+	return h.of(ctx, f, do)
+}
+
+func (h *Pages) of(ctx context.Context, f Factory, do func(f Factory, k *kept) (Answer, error)) (Answer, error) {
 	k := h.keep(f)
 	defer h.release(k)
 	k.mu.Lock()

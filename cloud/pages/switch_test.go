@@ -1,0 +1,427 @@
+package pages_test
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const (
+	switcher = "button[popovertarget=factories]"
+	listOpen = "document.querySelector('#factories').matches(':popover-open')"
+	numbered = "document.querySelectorAll('#factories .factory-stand').length"
+)
+
+type choice struct {
+	name, href, stand string
+	here              bool
+}
+
+var (
+	aChoice = regexp.MustCompile(`(?s)<li id="factory-[^"]*">(.*?)</li>`)
+	aName   = regexp.MustCompile(`<span class="factory-name">(.*?)</span>`)
+	aWay    = regexp.MustCompile(`<a href="([^"]*)"`)
+	aTile   = regexp.MustCompile(`<li class="panel tile"><h2>(?:<a [^>]*>)?([^<]*)<`)
+	anAsk   = regexp.MustCompile(`data-ask="(/f/switch[^"]*)"`)
+)
+
+func choicesOf(body string) (all []choice) {
+	for _, m := range aChoice.FindAllStringSubmatch(between(body, `<div id="factories"`, "</ul>"), -1) {
+		c := choice{name: html.UnescapeString(aName.FindStringSubmatch(m[1])[1]), here: strings.Contains(m[1], `aria-current="true"`)}
+		if link := aWay.FindStringSubmatch(m[1]); link != nil {
+			c.href = html.UnescapeString(link[1])
+		}
+		if _, stand, found := strings.Cut(m[1], `<span class="factory-stand">`); found {
+			c.stand = words(stand)
+		}
+		all = append(all, c)
+	}
+	return all
+}
+
+func namesOf(all []choice) (names []string) {
+	for _, c := range all {
+		names = append(names, c.name)
+	}
+	return names
+}
+
+func (w *world) beside(id, name string, changes ...func(*engine.Set)) *world {
+	w.t.Helper()
+	w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: name})
+	w.source.events[id] = nil
+	book, err := engine.Open(store{w.source, id}, "desk", time.Now)
+	w.must(err)
+	other := &world{w.t, w.source, book, w.handler}
+	other.apply(func(*engine.Set) {})
+	for _, change := range changes {
+		other.apply(change)
+	}
+	return other
+}
+
+func (w *world) counted(path string, header ...string) []choice {
+	w.t.Helper()
+	ask := anAsk.FindStringSubmatch(w.lands(path, header...).Body.String())
+	if ask == nil {
+		w.t.Fatalf("%s has no list of factories", path)
+	}
+	return choicesOf(w.get(html.UnescapeString(ask[1]), header...).Body.String())
+}
+
+func full(set *engine.Set) {
+	ruled(set)
+	set.Inbox = &engine.Inbox{Workflow: "wish", Status: []engine.InboxStatus{{Name: "open", Steps: []string{"heard"}, New: true}, {Name: "over", Steps: []string{"granted", "denied"}}}}
+	set.Epics = &engine.Epics{Tag: "aim"}
+}
+
+func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpenOne(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.apply(full)
+	w.source.crew, w.source.slack = staffed(), &cloud.SlackLink{}
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.beside("fac_2", "Atelier")
+	w.beside("fac_3", "Bindery")
+	slices.Reverse(w.source.factories)
+	var order []string
+	for _, m := range aTile.FindAllStringSubmatch(w.page("/f/"), -1) {
+		order = append(order, m[1])
+	}
+	if len(order) != 3 {
+		t.Fatalf("the page Factories has %q", order)
+	}
+	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "acts/" + idOf(1)} {
+		head := header(w.page(home + path))
+		all := choicesOf(head)
+		if !slices.Equal(namesOf(all), order) || !strings.Contains(head, `popovertarget="factories" title="Scriptorium"><span>Scriptorium</span>`) {
+			t.Errorf("the header of %q lists %q, and the page Factories %q:\n%s", path, namesOf(all), order, head)
+		}
+		for _, c := range all {
+			if c.here != (c.name == "Scriptorium") || c.href == "" || c.here && c.href != home {
+				t.Errorf("on %q the row is %+v", path, c)
+			}
+		}
+		if last := linksOf(between(head, `<div id="factories"`, "</div>")); len(last) != 4 || !strings.Contains(between(head, "</ul>", "</div>"), `<a href="/f/">Factories</a>`) {
+			t.Errorf("on %q the last entry does not lead to Factories: %v", path, last)
+		}
+	}
+}
+
+func TestARowSaysWhetherItsFactoryIsActiveAndHowManyActionsWaitForAPerson(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	_, err := w.book.Tell("sto_5", "Hold it", keeper)
+	w.must(err)
+	one := w.beside("fac_2", "Atelier")
+	one.create("sto_1", engine.Created{Title: "Ode"})
+	one.toPatron("sto_1")
+	none := w.beside("fac_3", "Bindery")
+	none.create("sto_1", engine.Created{Title: "Ode"})
+	_, err = none.book.Tell("sto_1", "Hold it", keeper)
+	w.must(err)
+	none.shows("/f/fac_3/", "Actions 1")
+	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_4", Name: "Cellar"})
+	for word, hosts := range map[string][]cloud.Host{"active": {{ID: 4, Serves: true}}, "no machine": {{ID: 4, Serves: true, Gone: true}}} {
+		w.source.beat(hosts...)
+		var stands []string
+		for _, c := range w.counted(home) {
+			stands = append(stands, c.stand)
+		}
+		if want := []string{word + " 3 actions wait", word + " 1 action waits", word + " 0 actions wait", "its ledger cannot be read now"}; !slices.Equal(stands, want) {
+			t.Errorf("the rows say %q, and not %q", stands, want)
+		}
+	}
+
+	c, _ := w.chromium(home)
+	c.Click(switcher)
+	c.Wait(numbered + " === 4")
+	var amber []bool
+	c.Run(`(() => {
+		const probe = document.createElement('i');
+		probe.style.color = 'var(--state-waiting)';
+		document.body.append(probe);
+		const colour = getComputedStyle(probe).color;
+		return [...document.querySelectorAll('#factories .factory-stand > span:last-child')].map(e => getComputedStyle(e).color === colour);
+	})()`, &amber)
+	if !slices.Equal(amber, []bool{true, true, false, false}) {
+		t.Errorf("these numbers are amber: %v", amber)
+	}
+}
+
+func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	may := func(change func(*engine.Set), rights ...string) func(*engine.Set) {
+		return func(set *engine.Set) {
+			change(set)
+			set.Roles = map[string][]string{"patron": rights, "admin": staff.Rights()}
+			set.People = map[string][]string{"ann": {"patron"}, "dee": {"admin"}}
+		}
+	}
+	w.apply(may(full, staff.Rights()...))
+	w.source.staffed, w.source.crew, w.source.slack = true, staffed(), &cloud.SlackLink{}
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.beside("fac_2", "Atelier", may(full, staff.Rights()...))
+	w.beside("fac_3", "Bindery", may(func(*engine.Set) {}, "see"))
+	w.beside("fac_4", "Cellar", may(full, "manage"))
+	w.beside("fac_5", "Dungeon", may(full, "ask"))
+	lands := func(from, factory string) string {
+		t.Helper()
+		for _, c := range choicesOf(w.page(home + from)) {
+			if c.name != factory {
+				continue
+			}
+			if c.href == "" {
+				return ""
+			}
+			got := w.get(c.href)
+			if to := got.Header().Get("Location"); got.Code == http.StatusFound {
+				if code := w.get(to).Code; code != http.StatusOK {
+					t.Errorf("from %q the choice of %s ends at %s, which answers %d", from, factory, to, code)
+				}
+				return to
+			}
+			return c.href
+		}
+		t.Fatalf("%q does not list %s", from, factory)
+		return ""
+	}
+	for from, to := range map[string][2]string{
+		"":                           {"", ""},
+		"now":                        {"", ""},
+		"needs":                      {"needs", "needs"},
+		"machines":                   {"machines", "machines"},
+		"agents":                     {"agents", "agents"},
+		"status?open=machine-4":      {"status", "status"},
+		"performance?days=7":         {"performance", "performance"},
+		"stories":                    {"stories", "stories"},
+		"stories?open=sto_1&page=1":  {"stories", "stories"},
+		"stories?shut=sto_1":         {"stories", "stories"},
+		"stories?q=":                 {"stories", "stories"},
+		"stories?q=rain":             {"", ""},
+		"stories?show=running":       {"", ""},
+		"stories?tag=mood%3Awet":     {"", ""},
+		"stories?ended=1&open=sto_1": {"", ""},
+		"stories/sto_1":              {"", ""},
+		"acts/" + idOf(1):            {"", ""},
+		"inbox":                      {"inbox", ""},
+		"process":                    {"process", ""},
+		"epics":                      {"epics", ""},
+		"members":                    {"members", ""},
+		"slack":                      {"slack", ""},
+	} {
+		for i, factory := range []string{"Atelier", "Bindery"} {
+			if got, want := lands(from, factory), fmt.Sprintf("/f/fac_%d/%s", i+2, to[i]); got != want {
+				t.Errorf("from %q the choice of %s opens %s, and not %s", from, factory, got, want)
+			}
+		}
+		if got := lands(from, "Cellar"); got != "/f/fac_4/members" && (from != "slack" || got != "/f/fac_4/slack") {
+			t.Errorf("from %q whoever only manages comes to %s", from, got)
+		}
+		if got := lands(from, "Dungeon"); got != "" {
+			t.Errorf("from %q a factory with no page for the person leads to %s", from, got)
+		}
+	}
+	w.source.closed = "fac_2"
+	if got := w.get("/f/fac_2/to/inbox").Header().Get("Location"); got != "/f/fac_2/" {
+		t.Errorf("while the ledger cannot be read the choice opens %q", got)
+	}
+	for _, path := range []string{"/f/fac_5/to/machines", "/f/fac_9/to/machines"} {
+		if code := w.get(path).Code; code != http.StatusNotFound {
+			t.Errorf("%s answers %d", path, code)
+		}
+	}
+}
+
+func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.beside("fac_2", "Atelier").create("sto_1", engine.Created{Title: "Ode"})
+	w.beside("fac_3", "Bindery")
+	w.source.listed = 0
+	if n := w.reads(home); n != len(w.source.events["fac_1"]) || w.source.listed != 1 {
+		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
+	}
+	d := w.desk(listed)
+	d.is("before it opens", numbered+" === 0")
+	d.Click(switcher)
+	d.Wait(listOpen + " && " + numbered + " === 3")
+	if got := d.requests(); got != "list" {
+		t.Errorf("the list that opens asks for %q", got)
+	}
+	d.Press("Tab")
+	d.Press("Tab")
+	d.Wait("document.activeElement.closest('#factories li')")
+	d.Run("window.row = document.activeElement", nil)
+	d.change(func() {
+		w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron))
+		w.source.mu.Lock()
+		w.source.read = 0
+		w.source.mu.Unlock()
+	})
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Errorf("a refresh with the list open asks for %q", got)
+	}
+	w.source.mu.Lock()
+	if n := w.source.read; n != len(w.source.events["fac_1"]) {
+		t.Errorf("a refresh reads %d events", n)
+	}
+	w.source.mu.Unlock()
+	d.is("after the refresh", listOpen+" && document.activeElement === row && row.isConnected && document.querySelector('#main').textContent.includes('A haiku with a new name') && "+numbered+" === 3")
+
+	d.Press("Escape")
+	d.Wait("!" + listOpen)
+	d.serve(http.StatusInternalServerError, nil)
+	d.Click(switcher)
+	const fault = "document.querySelector('#factories [role=status]').checkVisibility()"
+	d.Wait(fault)
+	d.is("while the numbers cannot be read", "[...document.querySelectorAll('#factories li a')].filter(e => e.checkVisibility()).length === 3")
+	d.Press("Escape")
+	d.Wait("!" + listOpen)
+	d.serve(0, nil)
+	d.requests()
+	d.Click(switcher)
+	d.Wait(listOpen + " && !" + fault)
+	if got := d.requests(); got != "list" {
+		t.Errorf("the list that opens again asks for %q", got)
+	}
+}
+
+func TestTheListOfFactoriesOpensAndShutsByMouseAndKeyboardWithAndWithoutScripts(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.beside("fac_2", "Atelier")
+	c, _ := w.chromium(home + "machines")
+	base := ""
+	c.Run("location.origin", &base)
+	const row = "document.querySelector('#factories a').checkVisibility()"
+	open, shut := listOpen+" && "+row, "!"+listOpen+" && !"+row
+	for _, scripts := range []bool{true, false} {
+		c.Scripts(scripts)
+		c.Open(base + home + "agents")
+		c.Wait(fmt.Sprintf("location.pathname === '%sagents' && document.querySelector('[data-theme-toggle]').hidden === %t", home, !scripts))
+		c.Wait(shut)
+		for _, beside := range []string{switcher, ".site-footer a"} {
+			c.Click(switcher)
+			c.Wait(open)
+			if beside != switcher {
+				c.Run("document.querySelector('.site-footer a').removeAttribute('href')", nil)
+			}
+			c.Click(beside)
+			c.Wait(shut)
+		}
+		c.Run("document.querySelector('"+switcher+"').focus()", nil)
+		c.Press("Enter")
+		c.Wait(open)
+		c.Press("Enter")
+		c.Wait(shut)
+		c.Press("Enter")
+		c.Wait(open)
+		if scripts {
+			c.Wait(numbered + " === 2")
+		}
+		c.Press("Tab")
+		c.Wait("document.activeElement === document.querySelector('#factories li a')")
+		c.Press("Escape")
+		c.Wait(shut + " && document.activeElement.matches('" + switcher + "')")
+		c.Press("Enter")
+		c.Wait(open)
+		c.Press("Tab")
+		c.Press("Tab")
+		c.Wait("document.activeElement.textContent.includes('Atelier')")
+		c.Press("Enter")
+		c.Wait("location.pathname === '/f/fac_2/agents' && document.querySelector('.factory').title === 'Atelier'")
+	}
+}
+
+func TestALongNameOrManyFactoriesScrollTheListAndMoveNothingElse(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.source.factories[0].Name = strings.Repeat("scriptorium-of-the-northern-abbey-", 6)
+	for i := range 40 {
+		id := fmt.Sprintf("many_%d", i)
+		w.source.factories = append(w.source.factories, pages.Factory{ID: id, Name: id})
+		w.source.events[id] = w.source.events["fac_1"]
+	}
+	c, _ := w.chromium(home)
+	base := ""
+	c.Run("location.origin", &base)
+	const (
+		stands = `['main', '.site-header nav', '.account', '.brand', '.factory'].map(s => { const r = document.querySelector(s).getBoundingClientRect(); return [r.x, r.y, r.width, r.height].join(' '); }).join(', ')`
+		inside = `(e => { const r = e.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.top >= 0 && r.bottom <= innerHeight; })`
+	)
+	for _, width := range []int{360, 1200} {
+		for _, scheme := range []string{"light", "dark"} {
+			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
+			c.Look(width, 800, scheme, "reduce")
+			c.Open(base + home)
+			c.Wait("location.pathname === '" + home + "' && document.querySelector('#refresh button:not([hidden])')")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			var before, after string
+			c.Run(stands, &before)
+			c.Click(switcher)
+			c.Wait(listOpen + " && " + numbered + " === 41")
+			if c.Run(stands, &after); after != before {
+				t.Errorf("%s the list moves the page from %s to %s", at, before, after)
+			}
+			var wrong []string
+			c.Run(`(() => {
+				const list = document.querySelector('#factories'), wrong = [];
+				if (!`+inside+`(list)) wrong.push('the list is not inside the screen');
+				if (list.scrollHeight <= list.clientHeight) wrong.push('the list does not scroll');
+				if (list.scrollWidth > list.clientWidth) wrong.push('the list scrolls sideways');
+				if (document.documentElement.scrollWidth > innerWidth) wrong.push('the page scrolls sideways');
+				if (list.getBoundingClientRect().top < document.querySelector('.factory').getBoundingClientRect().bottom) wrong.push('the list covers the name');
+				return wrong;
+			})()`, &wrong)
+			var bad []string
+			if c.Run(unreadable, &bad); len(wrong) != 0 || len(bad) != 0 {
+				t.Errorf("%s %q, and below 4.5:1 are %q", at, wrong, bad)
+			}
+			c.Run("document.querySelector('#factories > a').focus()", nil)
+			c.Wait(inside + "(document.querySelector('#factories > a')) && scrollY === 0")
+			c.Press("Enter")
+			c.Wait("location.pathname === '/f/' && document.querySelectorAll('.tile').length === 41")
+		}
+	}
+}
+
+func TestTheListTellsWhoOnlyFollowsNothingOfTheFactoryButItsName(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	may := func(rights ...string) func(*engine.Set) {
+		return func(set *engine.Set) {
+			set.Roles = map[string][]string{"patron": {}, "admin": staff.Rights(), "user": rights}
+			set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
+		}
+	}
+	w.apply(may("ask", "follow"))
+	w.beside("fac_2", "Atelier", may("see"))
+	w.source.staffed, w.source.person = true, "cy"
+	w.source.beat(cloud.Host{ID: 4, Serves: true})
+	w.shows(home, "Your requests")
+	want := []choice{{"Scriptorium", home, "", true}, {"Atelier", "/f/fac_2/", "active 0 actions wait", false}}
+	if got := w.counted(home); !slices.Equal(got, want) {
+		t.Errorf("the list says %+v, and not %+v", got, want)
+	}
+	from := w.counted("/f/fac_2/machines")
+	if len(from) != 2 || from[0].stand != "" || w.get(from[0].href).Header().Get("Location") != home {
+		t.Errorf("from the other factory the list says %+v", from)
+	}
+	body := w.get("/f/switch?" + url.Values{"of": {"fac_2"}, "at": {"machines"}}.Encode()).Body.String()
+	if row := between(body, `<li id="factory-Scriptorium">`, "</li>"); words(row) != "Scriptorium" || strings.Contains(row, "dot") {
+		t.Errorf("the row says %s", row)
+	}
+}

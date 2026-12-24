@@ -1,7 +1,7 @@
 // The only script: it applies the saved colour theme before first paint,
 // then shows the theme toggle and the copy buttons, counts ages on, opens
 // a row of a list where it is without moving it, leads back to the place in a
-// list and refreshes the pages of the factories.
+// list, reads the numbers of the list of factories and refreshes their pages.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -358,10 +358,23 @@
     arrow.href = place.at;
   }
 
+  function request(address) {
+    var stop = new AbortController();
+    var late = setTimeout(function () { stop.abort(); }, 20000);
+    return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
+      if (answer.type === 'opaqueredirect') {
+        throw new Error('out');
+      }
+      if (!answer.ok) {
+        throw new Error('fault');
+      }
+      return answer.text();
+    }).finally(function () { clearTimeout(late); });
+  }
+
   function refresh(bar) {
     var beat = 10000;
     var longest = 300000;
-    var patience = 20000;
     var idle = 60000;
     var news = 'New data is shown.';
     var main = document.getElementById('main');
@@ -454,18 +467,7 @@
       function newest(then) {
         return function (value) { return mine === asking ? then(value) : new Promise(function () {}); };
       }
-      var stop = new AbortController();
-      var late = setTimeout(function () { stop.abort(); }, patience);
-      return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
-        if (answer.type === 'opaqueredirect') {
-          throw new Error('out');
-        }
-        if (!answer.ok) {
-          throw new Error('fault');
-        }
-        return answer.text();
-      }).finally(function () { clearTimeout(late); })
-        .then(newest(function (text) { return text; }), newest(function (error) { throw error; }));
+      return request(address).then(newest(function (text) { return text; }), newest(function (error) { throw error; }));
     }
 
     function selected() {
@@ -690,7 +692,32 @@
     }
   }
 
+  // The list of the factories gets its numbers each time that it opens.
+  function switcher() {
+    var list = document.getElementById('factories');
+    var asked = 0;
+    if (!list) {
+      return;
+    }
+    list.addEventListener('toggle', function (event) {
+      if (event.newState !== 'open') {
+        return;
+      }
+      var mine = ++asked;
+      request(list.getAttribute('data-ask')).then(function (text) {
+        if (mine === asked) {
+          children(list, new DOMParser().parseFromString(text, 'text/html').getElementById('factories'));
+        }
+      }).catch(function () {
+        if (mine === asked) {
+          list.querySelector('[role=status]').hidden = false;
+        }
+      });
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
+    switcher();
     document.addEventListener('click', unfold);
     document.addEventListener('click', goBack);
     addEventListener('pagehide', leave);

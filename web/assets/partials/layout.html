@@ -31,7 +31,8 @@
 </head>{{end}}
 
 {{define "header"}}<header class="site-header"><div class="site-header-inner">
-<div class="place"><a class="brand" href="{{.Home}}" aria-label="satelle, home"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>{{with .Factory}}{{if .Label}} <span>-</span> <a class="factory" href="{{.Href}}" title="{{.Label}}">{{.Label}}</a>{{end}}{{end}}</div>
+<div class="place"><a class="brand" href="{{.Home}}" aria-label="satelle, home"><span class="mark">{{template "mark"}}</span>&nbsp;satelle</a>{{with .Factory}}{{if .Label}} <span>-</span> {{if $.Switch}}<button type="button" class="factory" popovertarget="factories" title="{{.Label}}"><span>{{.Label}}</span><svg viewBox="0 0 12 12" aria-hidden="true" focusable="false"><path d="M2.5 4.5 6 8l3.5-3.5"/></svg></button>
+{{template "switch" $.Switch}}{{else}}<a class="factory" href="{{.Href}}" title="{{.Label}}">{{.Label}}</a>{{end}}{{end}}{{end}}</div>
 <nav>
 {{range .Nav}}<a href="{{.Href}}"{{if .Active}} class="active" aria-current="page"{{end}}>{{.Label}}</a>
 {{end}}{{if .GitHub}}<a class="github" href="{{repository}}" aria-label="GitHub" title="GitHub"><svg viewBox="0 0 16 16" width="16" height="16" aria-hidden="true" focusable="false" fill="currentColor"><path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.02-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82a7.65 7.65 0 0 1 2-.27c.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.01 8.01 0 0 0 16 8c0-4.42-3.58-8-8-8z"/></svg></a>
@@ -48,6 +49,17 @@
 <form method="post" action="{{.SignOut}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit"><svg viewBox="0 0 24 24" aria-hidden="true" focusable="false"><path d="M10 4H5v16h5M9 12h11M16 8l4 4-4 4"/></svg>Log out</button></form>
 </div>{{end}}
 </div></header>{{end}}
+
+{{define "switch"}}<div id="factories" class="factory-list" popover data-ask="{{.Ask}}">
+<p class="tone-held" role="status" hidden>The numbers cannot be read now.</p>
+<ul>
+{{range .Choices}}<li id="factory-{{.Name}}">{{if .Href}}<a href="{{.Href}}"{{if .Here}} aria-current="true"{{end}}>{{template "choice" .}}</a>{{else}}<span>{{template "choice" .}}</span>{{end}}</li>
+{{end}}</ul>
+<hr>
+<a href="{{.All}}">Factories</a>
+</div>{{end}}
+
+{{define "choice"}}<span class="factory-mark" aria-hidden="true">{{if .Here}}✓{{end}}</span><span class="factory-name">{{.Name}}</span>{{with .Stand}} <span class="factory-stand">{{if .Fault}}<span class="tone-held">its ledger cannot be read now</span>{{else}}<span><span class="dot {{if .Active}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Active}}active{{else}}no machine{{end}}</span> <span{{if .Waits}} class="tone-waiting"{{end}}>{{.Says}}</span>{{end}}</span>{{end}}{{end}}
 
 {{define "top"}}{{template "head" .Layout}}
 <body>
