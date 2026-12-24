@@ -309,6 +309,9 @@ func (c call) print(s host.Status) {
 		c.say("%s", line)
 	}
 	c.say("%s", brought(s))
+	for _, line := range strayed(s.Past) {
+		c.say("%s", line)
+	}
 	c.views(s)
 	if len(s.Messages) != 0 {
 		c.say("\nnew messages")
@@ -464,6 +467,17 @@ func applied(s host.Status) string {
 		text += ": " + s.Commit.Title
 	}
 	return text
+}
+
+func strayed(p *host.Strayed) []string {
+	if p == nil {
+		return nil
+	}
+	line := fmt.Sprintf("commit %.12s by %s of %s reached branch %s of %s without a story: %s", p.Commit, plain(p.Author), clock(p.At), p.Branch, p.Repository, plain(p.Subject))
+	if p.Older != 0 {
+		line += fmt.Sprintf(" (and %d older)", p.Older)
+	}
+	return []string{line, fmt.Sprintf("  satelle seen %d, or satelle explain %d --story ID REASON, or satelle explain %d --meant REASON", p.Event, p.Event, p.Event)}
 }
 
 func brought(s host.Status) string {

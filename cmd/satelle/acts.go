@@ -398,6 +398,29 @@ func (c call) seen(f *host.Factory) error {
 	return f.Saw(event, by.Actor)
 }
 
+func (c call) explain(f *host.Factory) error {
+	story, args, err := option(c.args, "--story")
+	if err != nil {
+		return err
+	}
+	meant := len(args) > 1 && args[1] == "--meant"
+	if meant {
+		args = slices.Delete(args, 1, 2)
+	}
+	if meant == (story != "") || len(args) < 2 {
+		return errUsage
+	}
+	event, err := strconv.ParseUint(args[0], 10, 64)
+	if err != nil {
+		return errUsage
+	}
+	by, err := c.change(f, "explain")
+	if err != nil {
+		return err
+	}
+	return f.Explain(event, story, strings.Join(args[1:], " "), by.Actor)
+}
+
 func option(args []string, name string) (value string, rest []string, err error) {
 	rest = slices.Clone(args)
 	i := slices.Index(rest, name)

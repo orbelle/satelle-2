@@ -81,6 +81,9 @@ var usage = `satelle COMMAND
   action withdraw ID REASON         for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
   seen N                            say that you saw what status names with this number
+  explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
+                                    reached the branch without one; said again, the last word counts
+  explain N --meant REASON          say that such a commit was meant to come without a story
   message write ID [TEXT]           for a person of the factory or the orchestrator: write to whoever asked for the item
                                     outside, with one argument or standard input as the words; it prints the number
                                     of the message
@@ -349,6 +352,7 @@ var commands = map[string]command{
 	"reply":             {2, -1, call.reply},
 	"take-back":         {1, -1, call.takeBack},
 	"seen":              {1, 1, call.seen},
+	"explain":           {3, -1, call.explain},
 	"action pass":       {2, -1, call.actionPass},
 	"action withdraw":   {2, -1, call.actionWithdraw},
 	"message write":     {1, 2, call.messageWrite},

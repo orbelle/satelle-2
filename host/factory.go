@@ -167,6 +167,8 @@ type Factory struct {
 	absent   sync.Map
 	paused   sync.Map
 	swept    time.Time
+	compared time.Time
+	stood    map[string]*stood
 	lent     *lent
 	remoteID string
 	remotes  remotes

@@ -135,6 +135,9 @@ type State struct {
 	Ran      map[uint64][]Working
 
 	Schedules map[string]*Timetable
+
+	strays   []Stray
+	landings map[string]*landings
 }
 
 type Account struct {
@@ -234,6 +237,8 @@ type Item struct {
 	bound  bool
 	worked time.Duration
 	crowd  time.Duration
+
+	revisions []Revision
 }
 
 type Fresh struct {
@@ -494,7 +499,7 @@ type folder struct {
 
 func newFolder() *folder {
 	return &folder{applied: Applied{Sets: map[string]*Set{}, Brought: map[string]Brought{}, Out: map[string]bool{}}, acts: map[string]made{}, placed: map[string]*Item{}, called: map[string]*Item{}, hands: map[string]*RemoteRun{},
-		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Schedules: map[string]*Timetable{}}}
+		state: State{Items: map[string]*Item{}, Limits: map[Account]Limit{}, Finished: map[string]int{}, Remotes: map[string]*RemoteRun{}, Failures: map[string]RemoteFailures{}, Ran: map[uint64][]Working{}, Schedules: map[string]*Timetable{}, landings: map[string]*landings{}}}
 }
 
 func (s State) ends(seq uint64, open Attempt) {
@@ -522,6 +527,7 @@ func (f *folder) follow(e ledger.Event) error {
 				err = fmt.Errorf("the ledger does not hold step %s of %s that it is at", it.Step, it.Workflow)
 			} else {
 				f.places(it, e.Operation)
+				f.lands(it, e.Operation)
 			}
 		}
 		if err != nil {
@@ -551,6 +557,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "alert.") {
 		if err := f.alerts(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "branch.") {
+		if err := f.strayed(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
 	if strings.HasPrefix(e.Operation, "schedule.") {
@@ -640,7 +651,7 @@ func (f *folder) fold(e ledger.Event) error {
 				return
 			}
 			if v.Repository != it.Repository {
-				it.Revision, it.Branch = Revision{}, nil
+				it.Revision, it.Branch, it.revisions = Revision{}, nil, nil
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
@@ -855,6 +866,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
 	}
 	it.alerted(v, at)
+	it.keeps(v.Revision)
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it
@@ -1063,6 +1075,7 @@ func (it *Item) changed(seq uint64, at time.Time) {
 func (it *Item) revise(r Revision, seq uint64, at time.Time) {
 	was := it.Revision.ID
 	it.Revision = r
+	it.keeps(r)
 	if r.ID == was {
 		return
 	}
