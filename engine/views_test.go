@@ -225,6 +225,27 @@ func TestActionsThatOnlyTheOperatorCanAnswerComeFirst(t *testing.T) {
 			t.Errorf("a permission is not first, or without its action: %+v", v.Entries)
 		}
 	}
+
+	w = newWorld(t, firstly(holding(t, "delivery.toml", "to = \"backlog\"\nby = [\"owner\"]", "to = \"backlog\"\nby = [\"owner\", \"orchestrator\"]", "delivery.toml", `gates = ["plan-review"]`, `gates = ["owner"]`)))
+	for _, id := range []string{"sto_moves", "sto_unmarked", "sto_marked"} {
+		w.create(id, Created{Title: id})
+	}
+	w.create("sto_gate", Created{Title: "sto_gate", Tags: []string{"risk:high"}})
+	w.asks("sto_unmarked", toDo())
+	w.asks("sto_marked", toDo())
+	w.must(w.book.Release(w.called("sto_marked").ID, "the account", orchestrator))
+	w.approve("sto_gate")
+	w.settle()
+	applied, state = w.fold()
+	due, err = w.book.Due()
+	w.must(err)
+	var asked []string
+	for _, e := range Views(applied, state, due, w.now(), nil)[0].Entries {
+		asked = append(asked, e.ID+" "+e.Asks)
+	}
+	if want := []string{"sto_marked operator", "sto_gate operator", "sto_moves orchestrator", "sto_unmarked orchestrator"}; !slices.Equal(asked, want) {
+		t.Errorf("Actions holds %q, and not %q", asked, want)
+	}
 }
 
 func TestAStuckTrialIsForTheOrchestratorAndNamedWithItsStory(t *testing.T) {

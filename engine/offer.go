@@ -11,7 +11,10 @@ import (
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-const Orchestrator = staff.Orchestrator
+const (
+	Orchestrator = staff.Orchestrator
+	Operator     = "operator"
+)
 
 type Way struct {
 	To string

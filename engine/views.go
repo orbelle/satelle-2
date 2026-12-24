@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"maps"
 	"slices"
-	"strings"
 	"time"
 )
 
@@ -76,7 +75,11 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		if a.Item == "" {
 			if a.Kind == KindOffer {
 				kind := listed(a.Person)
-				offers[kind] = append(offers[kind], Entry{Queue: a.Queue, What: a.Reason})
+				e := Entry{Queue: a.Queue, What: a.Reason, Asks: Operator}
+				if kind == InStopped {
+					e.Asks = Orchestrator
+				}
+				offers[kind] = append(offers[kind], e)
 			}
 			continue
 		}
@@ -111,7 +114,7 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		switch view.Kind {
 		case InActions, InStopped:
 			view.Entries = append(view.Entries, offers[view.Kind]...)
-			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return a.Call.after() - b.Call.after() })
+			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return a.after() - b.after() })
 		case InBefore, InStart, InQueue, InWaiting:
 			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return back[b.ID] - back[a.ID] })
 		}
@@ -173,11 +176,14 @@ func (v view) comes() bool {
 	return !asks || v.step.Park || v.it.Call != nil || len(v.it.Open) != 0
 }
 
-func (c *OpenCall) after() int {
-	if c != nil && c.Mark != "" {
+func (e Entry) after() int {
+	switch {
+	case e.Call != nil && e.Call.Mark != "":
 		return 0
+	case e.Asks == Operator:
+		return 1
 	}
-	return 1
+	return 2
 }
 
 func listed(of string) string {
@@ -240,7 +246,12 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	if open := it.questions(); e.Call == nil && len(open) != 0 {
 		e.Call = open[0]
 	}
-	var asks []string
+	switch kind {
+	case InActions:
+		e.Asks = v.asks(it)
+	case InStopped:
+		e.Asks = Orchestrator
+	}
 	var began time.Time
 	for _, key := range slices.Sorted(maps.Keys(it.Open)) {
 		open := it.Open[key]
@@ -248,9 +259,6 @@ func (v viewing) entry(it *Item, kind string) Entry {
 		case kind == InRunning && worked(open):
 			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started, open.Event()})
 		case kind == InActions && person(open):
-			if !slices.Contains(asks, open.Person) {
-				asks = append(asks, open.Person)
-			}
 		default:
 			continue
 		}
@@ -258,10 +266,29 @@ func (v viewing) entry(it *Item, kind string) Entry {
 			began = open.Started
 		}
 	}
-	if e.Asks = strings.Join(asks, ", "); !began.IsZero() {
+	if !began.IsZero() {
 		e.Since = began
 	}
 	return e
+}
+
+func (v viewing) asks(it *Item) string {
+	var calls []*OpenCall
+	if it.Call != nil && it.Call.For == ForPerson && it.Paused == nil {
+		calls = append(calls, it.Call)
+	}
+	for _, open := range it.Open {
+		if person(open) {
+			calls = append(calls, open.Call)
+		}
+	}
+	switch {
+	case len(calls) == 0:
+		return Mover(v.applied, v.state, it.ID)
+	case slices.ContainsFunc(calls, func(c *OpenCall) bool { return c == nil || !c.Unmarked() }):
+		return Operator
+	}
+	return Orchestrator
 }
 
 func (v viewing) empty(used map[string][]string) []View {

@@ -12,16 +12,25 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-func inboxed(t *testing.T) *world {
+func inboxed(t *testing.T, by ...string) *world {
 	t.Helper()
 	return newWorld(t, "workflows/delivery.toml", `start = "backlog"`, "start = \"inbox\"\nwaits = \"backlog\"",
 		"workflows/delivery.toml", "[steps.backlog]\ngates = [\"story-shape\"]", "[steps.inbox]\ngates = [\"story-shape\"]\n\n[steps.backlog]",
-		"workflows/delivery.toml", "[[route]]", "[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\nby = [\"owner\"]\n\n[[route]]")
+		"workflows/delivery.toml", "[[route]]", "[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\nby = [\""+strings.Join(append([]string{"owner"}, by...), `", "`)+"\"]\n\n[[route]]")
 }
 
 func TestStatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
 	t.Parallel()
-	w := inboxed(t)
+	for who, by := range map[string][]string{engine.Operator: nil, engine.Orchestrator: {engine.Orchestrator}} {
+		t.Run(who, func(t *testing.T) {
+			t.Parallel()
+			listsAndMoves(t, inboxed(t, by...), who, strings.Join(append([]string{"owner"}, by...), " or "))
+		})
+	}
+}
+
+func listsAndMoves(t *testing.T, w *world, who, by string) {
+	t.Helper()
 	u, err := user.Current()
 	w.must(err)
 	title := strings.TrimSpace(strings.Repeat("a long title ", 12))
@@ -31,7 +40,7 @@ func TestStatusListsTheHeldStoriesAndMoveDecides(t *testing.T) {
 		return !slices.ContainsFunc(w.status().Held, func(h engine.Held) bool { return !strings.HasPrefix(h.Said, "story-shape passed") })
 	})
 	out := w.ok("status")
-	want := `(?m)^Actions 2\n  ` + id + `  inbox  ` + title + `  \d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by owner\n` +
+	want := `(?m)^Actions 2\n  ` + id + `  inbox  ` + who + `  ` + title + `  \d+[sm]\n    raised \d+[sm] ago by ` + regexp.QuoteMeta(u.Username) + ` through the terminal; waits for a move to backlog by ` + by + `\n` +
 		`    story-shape passed.*\n    move ` + id + ` backlog\|blocked\|cancelled REASON$`
 	if !regexp.MustCompile(want).MatchString(out) {
 		t.Fatalf("status is\n%s", out)

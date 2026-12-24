@@ -55,8 +55,8 @@ func trialLive() seen {
 		Machines: []host.Taken{{Machine: "home", Items: 2, Places: 12, Of: "ann", Does: "lead"}, {Machine: "nuc", Items: 1, Places: 3, Of: "bo", Does: "own"}},
 		Views: []engine.View{
 			{Kind: engine.InActions, Label: "Actions", Entries: []engine.Entry{
-				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Asks: "owner", Since: before(35 * time.Minute)},
-				{Queue: "release", What: "queue release holds 2 and waits to be started by person"},
+				{ID: "sto_asks", Title: "Is the starter factory public or private?", Step: "agree", Asks: engine.Operator, Since: before(35 * time.Minute)},
+				{Queue: "release", What: "queue release holds 2 and waits to be started by person", Asks: engine.Operator},
 				{ID: "sto_stops", Title: "A story stays apart until the release merges it", Step: "blocked", Asks: engine.ForOrchestrator, Since: before(time.Hour)}}},
 			{Kind: engine.InRunning, Label: "Running", Entries: []engine.Entry{
 				{ID: "tsk_1", Step: "integration", Since: before(9 * time.Minute), Runs: []engine.Working{{Who: "integration@nuc"}}},
@@ -664,9 +664,9 @@ func TestNextGivesUpItsLinesFirstAndActionsAndRunningLast(t *testing.T) {
 	}
 }
 
-func TestOnlyTheNumberOfOpenActionsIsYellow(t *testing.T) {
+func TestOnlyWhatWaitsForTheOperatorIsYellow(t *testing.T) {
 	t.Parallel()
-	for name, asks := range map[string][]string{"a person": {"owner"}, "the orchestrator": {engine.ForOrchestrator}, "nobody": nil} {
+	for name, asks := range map[string][]string{"the operator": {engine.Operator}, "the orchestrator": {engine.ForOrchestrator}, "nobody": nil} {
 		s := trialLive()
 		s.live.Page, s.live.Process.Link = "", ""
 		s.live.Views[0].Entries = nil
@@ -675,9 +675,16 @@ func TestOnlyTheNumberOfOpenActionsIsYellow(t *testing.T) {
 		}
 		want := "Actions 0"
 		if len(asks) != 0 {
+			want = "Actions 1"
+		}
+		only := slices.Contains(asks, engine.Operator)
+		if only {
 			want = "Actions " + yellow + "1" + usual
 		}
 		rows := frame(s, noon, 80, 24)
+		if strings.Contains(strings.Join(rows, "\n"), "  "+yellow+engine.Operator+usual+"  ") != only {
+			t.Errorf("while %s is asked the word operator is yellow: %t\n%q", name, !only, rows)
+		}
 		for _, heading := range []string{want, "Running 3", "Next 2"} {
 			if !slices.Contains(rows, heading) {
 				t.Errorf("while %s is asked no heading is %q:\n%q", name, heading, rows)

@@ -152,7 +152,7 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Next waits for gate worthy")
 	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
-	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 limbo operator set aside from inking: the ink ran dry Lost limerick")
+	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 limbo orchestrator set aside from inking: the ink ran dry Lost limerick")
 	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
 	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
 	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator kind :do queue :monday")

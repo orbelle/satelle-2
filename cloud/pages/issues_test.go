@@ -519,11 +519,16 @@ func TestEachIssueSaysWhoCanMendIt(t *testing.T) {
 			says(w, "a queue with start = "+start, "issue-queue-monday", who)
 		}
 
-		waitsFor := []string{engine.ForPerson, engine.ForOrchestrator, engine.ForHold, ""}
+		waitsFor := []string{engine.ForPerson, engine.ForOrchestrator, engine.ForHold, "", "back"}
 		w = slowed(t, func(set *engine.Set) {
 			essay := set.Workflows["essay"]
 			for _, of := range waitsFor {
-				essay.Steps["for-"+of] = engine.Step{Park: true, For: of, IssueAfter: engine.Duration(time.Hour)}
+				step := engine.Step{Park: true, For: of, IssueAfter: engine.Duration(time.Hour)}
+				if of == "back" {
+					step.For = ""
+					essay.Routes = append(essay.Routes, engine.Route{From: []string{"for-back"}, To: engine.Prior})
+				}
+				essay.Steps["for-"+of] = step
 				essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "for-" + of})
 			}
 			set.Workflows["essay"] = essay

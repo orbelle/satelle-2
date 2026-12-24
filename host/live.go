@@ -286,7 +286,6 @@ func unstopped(views []engine.View, state engine.State) []engine.View {
 		if it := state.Items[e.ID]; it != nil && it.Trial != nil {
 			into = &views[at(engine.InWaiting)]
 		}
-		e.Asks = cmp.Or(e.Asks, engine.ForOrchestrator)
 		into.Entries = append(into.Entries, e)
 	}
 	return slices.Delete(views, stopped, stopped+1)

@@ -3,8 +3,8 @@ installed 2.9.2    process ␛]8;;https://git.example.com/team/trial/commit/0123
 an agent does not work: reviewer@nuc is failing
 
 ␛]8;;https://satelle.example/f/trial/needs␛\Actions ␛]8;;␛\␛[33m␛]8;;https://satelle.example/f/trial/needs␛\3␛]8;;␛\␛[39m
-  ␛]8;;https://satelle.example/f/trial/stories/sto_asks␛\sto_asks␛]8;;␛\   agree        owner                     Is the starter factory public or private?                                                                                                        35m
-  ␛]8;;https://satelle.example/f/trial/queues/release␛\release␛]8;;␛\                                           queue release holds 2 and waits to be started by person
+  ␛]8;;https://satelle.example/f/trial/stories/sto_asks␛\sto_asks␛]8;;␛\   agree        ␛[33moperator␛[39m                  Is the starter factory public or private?                                                                                                        35m
+  ␛]8;;https://satelle.example/f/trial/queues/release␛\release␛]8;;␛\                 ␛[33moperator␛[39m                  queue release holds 2 and waits to be started by person
   ␛]8;;https://satelle.example/f/trial/stories/sto_stops␛\sto_stops␛]8;;␛\  blocked      orchestrator              A story stays apart until the release merges it                                                                                                   1h
 ␛]8;;https://satelle.example/f/trial/running␛\Running ␛]8;;␛\␛]8;;https://satelle.example/f/trial/running␛\3␛]8;;␛\
   ␛]8;;https://satelle.example/f/trial/stories/sto_gates␛\sto_gates␛]8;;␛\  validate     unit@home, reviewer@home  A full backlog makes the factory finish what it has begun before it takes in more                                                                32s

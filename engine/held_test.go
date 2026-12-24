@@ -320,3 +320,69 @@ func TestAC4AHeldStorySaysWhoRaisedItAndWhatWasJudged(t *testing.T) {
 		t.Fatal(got)
 	}
 }
+
+func (w *world) awaited(id string) string {
+	w.t.Helper()
+	applied, state := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	for _, v := range Views(applied, state, due, w.now(), nil) {
+		for _, e := range v.Entries {
+			if e.ID == id {
+				return v.Kind + " " + e.Asks
+			}
+		}
+	}
+	return ""
+}
+
+func TestAMoveIsForTheOrchestratorWhereTheWorkflowLetsItMove(t *testing.T) {
+	t.Parallel()
+	const agreed, back = "to = \"backlog\"\nby = [\"owner\"]", "[[route]]\nfrom = [\"blocked\"]\nto = \"@prior\"\n"
+	stop := func(w *world) { w.must(w.book.Move("sto_1", "blocked", "", "stop", owner)) }
+	for name, c := range map[string]struct {
+		changes []string
+		then    func(w *world)
+		want    string
+	}{
+		"to a person or the orchestrator":      {[]string{agreed, `to = "backlog"` + "\n" + `by = ["owner", "orchestrator"]`}, nil, Orchestrator},
+		"to anybody":                           {[]string{agreed, `to = "backlog"`}, nil, Orchestrator},
+		"to a person, and both may cancel":     {nil, nil, Operator},
+		"for a change":                         {nil, func(w *world) { w.exits("story-shape", 1) }, Orchestrator},
+		"parked, with a way back for anybody":  {nil, stop, Orchestrator},
+		"parked, with a way back for a person": {[]string{back, back + "by = [\"owner\"]\n"}, stop, Operator},
+		"parked for a person":                  {[]string{"[steps.blocked]", "[steps.blocked]\nfor = \"person\""}, stop, Operator},
+		"parked, and only to be cancelled":     {[]string{back, ""}, stop, Orchestrator},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			if len(c.changes) != 0 {
+				c.changes = append([]string{"delivery.toml"}, c.changes...)
+			}
+			w := newWorld(t, holding(t, c.changes...))
+			w.create("sto_1", Created{})
+			if c.then != nil {
+				c.then(w)
+			}
+			w.settle()
+			if got := w.awaited("sto_1"); got != InActions+" "+c.want {
+				t.Errorf("it is in %q and waits for a move of the %s\n%s", got, c.want, w.history("sto_1"))
+			}
+		})
+	}
+	for want, changes := range map[string][]func(*Set){Operator: nil, Orchestrator: {lets}} {
+		w := governedWorld(t, changes...)
+		w.proposes("sto_1", toProcess("Another way"), w.person("ann"))
+		w.settle()
+		if got := w.awaited("sto_1"); got != InActions+" "+want {
+			t.Errorf("a change of the process is in %q and waits for the %s", got, want)
+		}
+	}
+	w := newWorld(t, holding(t, "delivery.toml", "[steps.blocked]", "[steps.blocked]\nfor = \"person\""))
+	w.create("sto_1", Created{})
+	stop(w)
+	applied, state := w.fold()
+	if state.Items["sto_1"].Run = (&Run{}); Mover(applied, state, "sto_1") != Operator {
+		t.Error("a task of a schedule at a step for a person does not wait for the operator")
+	}
+}

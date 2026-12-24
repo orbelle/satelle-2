@@ -57,22 +57,24 @@ func queueKey(name string) string { return "queue-" + name }
 func (k *kept) turn(e placed) string {
 	switch {
 	case e.told, e.kind == engine.InStopped:
-		return engine.ForOrchestrator
+		return engine.Orchestrator
 	case e.kind != engine.InActions:
 		return ""
 	}
 	left := k.left(e.it)
 	switch {
-	case len(left) == 0 && len(calls(e.it)) != 0:
+	case e.it != nil && len(calls(e.it)) == 0:
+		return engine.Mover(k.applied, k.state, e.it.ID)
+	case e.it != nil && len(left) == 0:
 		return ""
 	case len(left) != 0 && !slices.ContainsFunc(left, func(c *engine.OpenCall) bool { return !c.Unmarked() }):
-		return engine.ForOrchestrator
+		return engine.Orchestrator
 	}
-	return engine.ForPerson
+	return engine.Operator
 }
 
 func (k *kept) tone(entries []placed) string {
-	if slices.ContainsFunc(entries, func(e placed) bool { return k.turn(e) == engine.ForPerson }) {
+	if slices.ContainsFunc(entries, func(e placed) bool { return k.turn(e) == engine.Operator }) {
 		return toneSome
 	}
 	return ""
@@ -256,7 +258,7 @@ func (k *kept) sort(due []engine.Action) {
 		into.entries = append(into.entries, e)
 	}
 	others := func(e placed) int {
-		if k.turn(e) == engine.ForPerson {
+		if k.turn(e) == engine.Operator {
 			return 0
 		}
 		return 1
@@ -773,9 +775,9 @@ func (p page) awaited(e placed) [][]chip {
 	if e.listed() || e.kind == engine.InStopped {
 		who = nil
 		switch p.kept.turn(e) {
-		case engine.ForPerson:
+		case engine.Operator:
 			who = [][]chip{{{Look: "name", Text: operator, Class: toneSome}}}
-		case engine.ForOrchestrator:
+		case engine.Orchestrator:
 			return [][]chip{{orchestrator}}
 		}
 	}

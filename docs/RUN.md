@@ -473,7 +473,8 @@ satelle unhold sto_1
 - `satelle status`, the filter On hold of the page Stories and the AI clients say what
   each one waits for and since when; the screen has their number. Stopped in
   `satelle status` is what a parked step or a queue leaves to the orchestrator. On the web and on the
-  screen it is under Actions, with `orchestrator` as the one it waits for. A parked step says with `for` in which list
+  screen it is under Actions, with `orchestrator` as the one it waits for. A story under Actions in `satelle status`
+  can wait for the orchestrator too: the row says `operator` or `orchestrator`. A parked step says with `for` in which list
   its stories are, see [SUBSTRATE.md](SUBSTRATE.md).
 
 Update every machine of the factory and its server before the first hold. An
@@ -542,7 +543,7 @@ these views, by the first that holds:
 1. Actions, when a message to the orchestrator about it has no answer, whatever else holds. Who then names
    `orchestrator`, before whoever works on it or has to answer. A story that has ended is here too until then.
 2. Running: a machine works on it.
-3. Actions: it waits for a person or for the orchestrator. Who says which, `operator` in amber or `orchestrator`, and those for the operator come first. A schedule whose last task failed waits for the orchestrator.
+3. Actions: it waits for a person or for the orchestrator. Who says which, `operator` in amber or `orchestrator`, and those for the operator come first. It says `operator` only where the workflow lets nobody but a person act, or where the orchestrator passed the item on. What waits for a move is for the orchestrator when a route onward names it in `by` or has no `by`, and so is what waits for a change of its text. A person can still do it. `satelle status` and the screen say the same. A schedule whose last task failed waits for the orchestrator.
 4. On hold.
 5. A view for each step before the place where stories wait to start.
 6. A view for each step at that place.
@@ -1306,7 +1307,7 @@ A person deals with it so:
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
 - The page of the factory lists those with and without the mark under Actions, the marked ones first. Who says `operator`
-  for a marked one and `orchestrator` for the others. Opened, a marked one that was passed on says after the reason what only the operator has
+  for a marked one and `orchestrator` for the others, as `satelle status` and the screen do. Opened, a marked one that was passed on says after the reason what only the operator has
   for it, and one without the mark says that the first answer counts, or, for a story that only somebody with the right `manage` leads, that the
   orchestrator can only pass it on. The number beside Actions in the menu and on the tile is in amber while
   one waits for the operator.
@@ -1335,7 +1336,8 @@ it. A change is on it within three seconds.
   that nobody has answered, the oldest first: the story, its step, who wrote it with their role, the number and the
   text.
 - Actions, Running, Next and Latest follow in this order, as on the page Active. The first three are always there, with a 0
-  when they hold nothing. The number of Actions is yellow while one is open, also when it is for the orchestrator.
+  when they hold nothing. The number of Actions is yellow while one waits for the operator, and so is the word `operator` in its line. It has
+  no colour while all wait for the orchestrator.
 - Actions and Running have a line for each entry: ID, step, who works on it and where or whom it
   waits for, title, and for how long. Running starts with what began last. What `satelle status` has under Stopped is
   at the end of Actions, but for a trial, which counts under Waiting in the last line.
