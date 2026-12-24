@@ -59,7 +59,7 @@ func keptUp(t *testing.T, set *Set) *upkept {
 
 func (w *upkept) script(name, text string) {
 	w.t.Helper()
-	w.must(os.WriteFile(filepath.Join(w.scripts, name), []byte("#!/bin/sh\necho x >> \"$WORLD/ran/"+name+"\"\n"+text+"\n"), 0o755))
+	w.must(writeScript(filepath.Join(w.scripts, name), []byte("#!/bin/sh\necho x >> \"$WORLD/ran/"+name+"\"\n"+text+"\n")))
 }
 
 func (w *upkept) runs(l *Loop) {

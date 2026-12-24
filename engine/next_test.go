@@ -233,7 +233,7 @@ func TestAC1ARoomGateIsGivenTheFacts(t *testing.T) {
 
 	dir := t.TempDir()
 	script := "#!/bin/sh\necho \"$SATELLE_READY/$SATELLE_DEPENDENT/$SATELLE_ON_HOLD/$SATELLE_STOPPED/$SATELLE_FINISHED/$SATELLE_HOLDS_BACK\"\necho above > \"$SATELLE_ANSWER\"\n"
-	y.must(os.WriteFile(filepath.Join(dir, "room"), []byte(script), 0o755))
+	y.must(writeScript(filepath.Join(dir, "room"), []byte(script)))
 	here := func(string) string { return dir }
 	facts := y.facts()
 	r := Commands{Scripts: here, Work: here}.Run(t.Context(), Action{Command: "room", Backlog: &facts})
