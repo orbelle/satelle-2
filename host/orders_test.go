@@ -343,6 +343,16 @@ func TestAScriptOnAHostWithoutTheAppliedCommitFetchesItOrIsTriedAgain(t *testing
 	if _, err := b.runNew("sto_caller", file); err != nil {
 		t.Errorf("AC1: once the commit can be fetched it ends with %v", err)
 	}
+	reads := 0
+	err = b.afterSupply(t.Context(), func() error {
+		if reads++; reads == 1 {
+			return errors.New("the commit was not there yet")
+		}
+		return nil
+	})
+	if err != nil {
+		t.Errorf("when serve fetches the commit just after it was missed it ends with %v", err)
+	}
 }
 
 func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {

@@ -44,14 +44,16 @@ func (f *Factory) fromScript(ctx context.Context, item, act, about, file string,
 
 func (f *Factory) afterSupply(ctx context.Context, read func() error) error {
 	err := read()
-	if err != nil && f.lacks(ctx) != nil {
+	if err == nil {
+		return nil
+	}
+	if f.lacks(ctx) != nil {
 		source, _ := f.source()
 		if err := f.hold(ctx, source); err != nil {
 			return NotNow{err}
 		}
-		err = read()
 	}
-	return err
+	return read()
 }
 
 func (f *Factory) RequestFromScript(ctx context.Context, item string, s Story) (id string, err error) {
