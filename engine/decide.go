@@ -76,6 +76,7 @@ type Action struct {
 	Queue       string     `json:",omitempty"`
 	By          string     `json:",omitempty"`
 	Role        string     `json:",omitempty"`
+	ForMessage  uint64     `json:",omitempty"`
 	Gates       [][]string `json:",omitempty"`
 	Code        string     `json:",omitempty"`
 	Because     []string   `json:",omitempty"`
@@ -688,6 +689,7 @@ func (v view) request() []Action {
 			v.changes(&due[0], onto)
 			due[0].By = r.By
 			due[0].Role = r.Role
+			due[0].ForMessage = r.ForMessage
 			return due
 		}
 		why = err.Error()

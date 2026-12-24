@@ -846,3 +846,25 @@ cy = ["user"]
 		t.Errorf("a developer moves it: %s %s", e.Operation, e.Evidence)
 	}
 }
+
+func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.serve()
+	must(t, d.a.Book.Create("sto_1", engine.Created{Title: "our own", Repository: "child"}, ann))
+	act := cloud.Act{ID: "act_tell", What: cloud.ActTell, About: "sto_1", Reason: "Cancel it"}
+	d.send("bo", act)
+	e := d.settled("act_tell")
+	act.By = "bo"
+	must(t, d.a.obey(t.Context(), []cloud.Act{act}))
+	it, err := d.a.item("sto_1")
+	must(t, err)
+	if len(it.Wishes) != 1 || it.Wishes[0].ID != e.Sequence || it.Wishes[0].From != "bo" || it.Wishes[0].Text != "Cancel it" || it.Wishes[0].State != engine.WishOpen || len(it.Messages) != 0 {
+		t.Errorf("the story holds %+v and %+v", it.Wishes, it.Messages)
+	}
+	if e.Actor != "bo" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != engine.OpWishTold || e.Subject != "sto_1" {
+		t.Errorf("the event is %+v", e)
+	}
+	d.send("bo", cloud.Act{ID: "act_none", What: cloud.ActTell, About: "sto_none", Reason: "Cancel it"})
+	d.refused("act_none", "there is no item sto_none")
+}

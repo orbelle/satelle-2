@@ -575,6 +575,36 @@ func TestTheScreenHasNoOtherList(t *testing.T) {
 	}
 }
 
+func TestTheScreenListsUnansweredMessagesOldestFirst(t *testing.T) {
+	t.Parallel()
+	s := trialLive()
+	s.live.Views = nil
+	s.live.Wishes = &engine.View{Kind: engine.InWishes, Label: "Messages"}
+	for i := range 12 {
+		s.live.Wishes.Entries = append(s.live.Wishes.Entries, engine.Entry{ID: fmt.Sprintf("sto_w%d", i), Step: "code", Asks: "ann as user", Title: fmt.Sprintf("%d: wish\nof ann", 40+i), Since: before(time.Duration(60-i) * time.Minute)})
+	}
+	for height, kept := range map[int]int{40: 12, 12: 7} {
+		rows, text := shownAt(t, s, 100, height)
+		at := slices.Index(rows, "Messages 12")
+		if at < 0 || len(rows) < at+kept+2 {
+			t.Fatalf("at %d rows there is no list of messages:\n%s", height, text)
+		}
+		for i := range kept {
+			if want := fmt.Sprintf("  sto_w%d ", i); !strings.HasPrefix(rows[at+1+i], want) || !strings.Contains(rows[at+1+i], fmt.Sprintf("ann as user  %d: wish of ann", 40+i)) {
+				t.Errorf("at %d rows line %d is %q", height, i, rows[at+1+i])
+			}
+		}
+		if more := strings.Contains(text, fmt.Sprintf("  %d more", 12-kept)); more != (kept < 12) {
+			t.Errorf("at %d rows what is left out is not counted:\n%s", height, text)
+		}
+	}
+	for _, link := range linked.FindAllStringSubmatch(strings.Join(frame(s, noon, 100, 40), "\n"), -1) {
+		if strings.HasPrefix(link[2], "Messages") {
+			t.Errorf("the heading leads to %s, where there is no page", link[1])
+		}
+	}
+}
+
 func TestAScreenThatCannotReadTheFactorySaysWhy(t *testing.T) {
 	t.Parallel()
 	s := trialLive()

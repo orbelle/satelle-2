@@ -140,6 +140,9 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActMessage:
 		_, err := f.WriteMessage(a.About, a.Reason, by)
 		return err
+	case cloud.ActTell:
+		_, err := f.Tell(a.About, a.Reason, by)
+		return err
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }

@@ -275,6 +275,9 @@ func (f *folder) messages(e ledger.Event) error {
 	if err != nil {
 		return err
 	}
+	if slices.Contains([]string{OpWishTold, OpWishAnswered, OpWishDeclined}, e.Operation) {
+		return it.wishes(e, at)
+	}
 	it.Messages = slices.Clone(it.Messages)
 	if e.Operation == OpMessageReceived || e.Operation == OpMessageWritten {
 		return with(e, func(v wordsOfMessage) {

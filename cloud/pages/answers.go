@@ -71,6 +71,7 @@ type OverviewAnswer struct {
 	Orchestrator List[LineAnswer]  `json:"for_the_orchestrator"`
 	OnHold       List[LineAnswer]  `json:"on_hold"`
 	Held         List[HeldAnswer]  `json:"held"`
+	Wishes       List[WishAnswer]  `json:"messages_to_the_orchestrator"`
 	Queues       List[QueueAnswer] `json:"queues"`
 	Groups       List[GroupAnswer] `json:"groups"`
 }
@@ -122,6 +123,18 @@ type HeldAnswer struct {
 	Awaits   string    `json:"now"`
 	Declined string    `json:"declined,omitempty"`
 	More     more      `json:"more,omitempty"`
+}
+
+type WishAnswer struct {
+	Number uint64    `json:"number"`
+	Story  string    `json:"story"`
+	Title  string    `json:"title,omitempty"`
+	Step   string    `json:"step"`
+	From   string    `json:"from"`
+	Role   string    `json:"role,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+	Text   string    `json:"text"`
+	More   more      `json:"more,omitempty"`
 }
 
 type QueueAnswer struct {
@@ -421,6 +434,17 @@ func heldOf(h engine.Held) HeldAnswer {
 	return a
 }
 
+func wishOf(w engine.Unanswered) WishAnswer {
+	of := fmt.Sprintf("event %d", w.ID)
+	a := WishAnswer{Number: w.ID, Story: w.Item, At: w.At.UTC()}
+	a.Title = a.More.cut(w.Title, sizeTitle, "title")
+	a.Step = a.More.cut(w.Step, sizeName, facets[0].name())
+	a.From = a.More.part(w.From, sizeName, of)
+	a.Role = a.More.part(w.Role, sizeName, of)
+	a.Text = a.More.part(w.Text, sizeReason, of)
+	return a
+}
+
 func fullOf(f *engine.Full) *FullAnswer {
 	if f == nil {
 		return nil
@@ -452,7 +476,7 @@ func queueOf(l line) QueueAnswer {
 	return a
 }
 
-func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above int) (Answer, error) {
+func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, person, held, queues, groups, orchestrator, hold, next, above, wishes int) (Answer, error) {
 	return h.named(ctx, factory, "", func(f Factory, k *kept) (Answer, error) {
 		o := OverviewAnswer{
 			Applied:      k.status.Applied,
@@ -468,6 +492,7 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 			Orchestrator: pick(k.status.Orchestrator, perList, orchestrator, k.lineOf),
 			OnHold:       pick(k.status.OnHold, perList, hold, k.lineOf),
 			Held:         pick(k.status.Held, perList, held, heldOf),
+			Wishes:       pick(k.status.Wishes, perList, wishes, wishOf),
 			Queues:       pick(k.status.Queues, perList, queues, queueOf),
 			Groups: pick(k.status.Load, perList, groups, func(l load) GroupAnswer {
 				return GroupAnswer{l.Group, l.Items, l.Full, l.State}
@@ -480,6 +505,9 @@ func (h *Pages) Overview(ctx context.Context, factory string, runs, waits, perso
 		o.Orchestrator.Page = first(k, base, o.Orchestrator.Number, k.status.Orchestrator, line.key)
 		o.OnHold.Page = first(k, base, o.OnHold.Number, k.status.OnHold, line.key)
 		o.Held.Page = first(k, base, o.Held.Number, k.status.Held, func(h engine.Held) string { return h.ID })
+		if o.Wishes.Total != 0 {
+			o.Wishes.Page = base + cloud.StoryAt(k.status.Wishes[(o.Wishes.Number-1)*perList].Item)
+		}
 		o.Next.Page = first(k, base, o.Next.Number, k.status.Next.Stories, func(b engine.Blocker) string { return b.ID })
 		if o.Above.Total != 0 {
 			o.Above.Page = base + atMachines + "?above=" + outer(o.Above.Number, perList, some)
@@ -617,13 +645,20 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 			a := EventAnswer{Event: e.Sequence, At: e.At.UTC()}
 			a.Actor = a.More.part(e.Actor, sizeName, of)
 			a.Did = a.More.part(e.Did, sizeBrief, of)
-			a.Reason = a.More.part(read(e.Event).Reason, sizeReason, of)
+			a.Reason = a.More.part(reasonOf(e.Event), sizeReason, of)
 			return a
 		})
 		a.Carried = inside(t.Carries, t.Carried, some, perList, carries, func(c engine.Carried) CarriedAnswer { return k.carriedOf("", c.Item) })
 		k.may(&a, t.Item, h.actors(ctx, k))
 		return Answer{cloud.StoryAt(id) + t.To(t.Number), a}, nil
 	})
+}
+
+func reasonOf(e ledger.Event) string {
+	if _, text := wished(e); text != "" {
+		return text
+	}
+	return read(e).Reason
 }
 
 func (k *kept) tell(ctx context.Context, id string, q url.Values) (told, error) {

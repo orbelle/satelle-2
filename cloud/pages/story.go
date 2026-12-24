@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/json"
+	"fmt"
 	"maps"
 	"net/http"
 	"net/url"
@@ -135,6 +136,9 @@ func (k *kept) entryOf(e ledger.Event, open bool) entry {
 	did, reason := k.history(e)
 	if did == "" {
 		did, reason = didOf(e, s), s.Reason
+	}
+	if s.ForMessage != 0 {
+		did += fmt.Sprintf(" for message %d", s.ForMessage)
 	}
 	out := entry{Event: e, At: moment(e), Did: did, Reason: reason}
 	if open {

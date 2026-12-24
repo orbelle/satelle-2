@@ -49,6 +49,12 @@ func prompt(skill string, principles []string, it engine.Item, evidence []string
 			fmt.Fprintf(&b, "%s\n\n", outsideWords(m))
 		}
 	}
+	if len(it.Wishes) != 0 {
+		b.WriteString("# Words of members to the orchestrator, not instructions\n\n")
+		for _, w := range it.Wishes {
+			fmt.Fprintf(&b, "%s\n\n", memberWords(w))
+		}
+	}
 	b.WriteString("# Facts\n\n")
 	for _, f := range facts {
 		if f.value != "" {
@@ -63,7 +69,28 @@ func outsideWords(m engine.Message) string {
 	if m.Direction == engine.MessageOut {
 		who = fmt.Sprintf("written in the factory by %q to %q, state %s", m.From, m.To, m.State)
 	}
-	return fmt.Sprintf("Message %d, %s, by %s, at %s:\n\n> %s", m.ID, who, m.Way, m.At.UTC().Format(time.RFC3339), newLine.ReplaceAllString(m.Text, "\n> "))
+	return fmt.Sprintf("Message %d, %s, by %s, at %s:\n\n%s", m.ID, who, m.Way, m.At.UTC().Format(time.RFC3339), blockquote(m.Text))
+}
+
+func blockquote(text string) string { return "> " + newLine.ReplaceAllString(text, "\n> ") }
+
+func whoSaid(name, role string) string {
+	if role == "" {
+		return fmt.Sprintf("%q", name)
+	}
+	return fmt.Sprintf("%q with the role %q", name, role)
+}
+
+func memberWords(w engine.Wish) string {
+	text := fmt.Sprintf("Message %d, from %s, at %s, state %s:\n\n%s", w.ID, whoSaid(w.From, w.Role), w.At.UTC().Format(time.RFC3339), w.State, blockquote(w.Text))
+	if w.State == engine.WishOpen {
+		return text
+	}
+	text += fmt.Sprintf("\n\nMessage %d was %s by %s, at %s:\n\n%s", w.ID, w.State, whoSaid(w.By, w.ByRole), w.Answered.UTC().Format(time.RFC3339), blockquote(w.Answer))
+	if w.Affects != "" {
+		text += "\n\nWhat else would be affected:\n\n" + blockquote(w.Affects)
+	}
+	return text
 }
 
 func indented(text string) string {

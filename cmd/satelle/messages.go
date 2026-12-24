@@ -8,16 +8,57 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-func (c call) messageWrite(f *host.Factory) error {
+var forWish = []string{"move", "hold", "unhold", "order", "start", "ask", "story new", "story revise", "story tag", "action pass", "action withdraw"}
+
+func wishIn(args []string) (message uint64, rest []string, err error) {
+	number, rest, err := option(args, "--for")
+	if err != nil || number == "" {
+		return 0, rest, err
+	}
+	if message, err = strconv.ParseUint(number, 10, 64); err != nil || message == 0 {
+		return 0, nil, errUsage
+	}
+	return message, rest, nil
+}
+
+func (c call) messageTell(f *host.Factory) error {
+	return c.writes(f, "message tell", f.Tell)
+}
+
+func (c call) messageAnswer(f *host.Factory) error {
 	text, err := wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
-	by, err := c.change(f, "message write")
+	return c.ofMessage(f, "message answer", c.args[0], func(message uint64, by engine.Actor) error {
+		return f.AnswerWish(message, text, by)
+	})
+}
+
+func (c call) messageDecline(f *host.Factory) error {
+	affects, args, err := option(c.args, "--affects")
+	if err != nil || affects == "" || len(args) < 2 {
+		return errUsage
+	}
+	return c.ofMessage(f, "message decline", args[0], func(message uint64, by engine.Actor) error {
+		return f.DeclineWish(message, affects, strings.Join(args[1:], " "), by)
+	})
+}
+
+func (c call) messageWrite(f *host.Factory) error {
+	return c.writes(f, "message write", f.WriteMessage)
+}
+
+func (c call) writes(f *host.Factory, act string, do func(id, text string, by engine.Actor) (uint64, error)) error {
+	text, err := wordsGiven(c.args[1:])
 	if err != nil {
 		return err
 	}
-	message, err := f.WriteMessage(c.args[0], text, by.Actor)
+	by, err := c.change(f, act)
+	if err != nil {
+		return err
+	}
+	message, err := do(c.args[0], text, by.Actor)
 	if err != nil {
 		return err
 	}

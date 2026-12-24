@@ -50,7 +50,7 @@ func TestAC3ThePageOfTheMachinesShowsThatThereIsNoRoom(t *testing.T) {
 	w.shows(at, "idea is full, says gate wall: three are enough 1 waiting for room, the first in line first: sto_4",
 		"ready to start: 1, waiting for another story: 2, let in above the limit: 1",
 		"Let in above the limit 1 ID Step Who Title Category Age sto_3 idea Haiku waits for sto_2, which is at idea")
-	o, _ := told[pages.OverviewAnswer](w)(w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
+	o, _ := told[pages.OverviewAnswer](w)(w.answers().Overview(t.Context(), "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	if o.Ready != 1 || o.Dependent != 2 || o.Full == nil || o.Full.Reason != "three are enough" || o.Full.Waits != 1 || o.Next.Total != 2 || o.Next.Items[0].Story != "sto_1" || o.Next.Items[0].Holds != 2 || o.Above.Items[0].Reason != "it is short" {
 		t.Errorf("AC3: %+v", o)
 	}
@@ -81,7 +81,7 @@ func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
 	w.create("out", engine.Created{Title: nasty(60)})
 	w.finish(w.start("out"), engine.Failed, nasty(90), machine)
 	p, ctx := w.answers(), t.Context()
-	first, err := p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
+	first, err := p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1)
 	w.must(err)
 	known := map[string]string{}
 	w.rests(first, known)
@@ -89,11 +89,11 @@ func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
 		t.Errorf("AC4: the reasons are not told in whole: %d and %d bytes", len(known[" full"]), len(known["new_0 above"]))
 	}
 	walk(w, "what to finish next", func(n pages.NextAnswer) string { return n.Story }, func(n pages.NextAnswer) string { return `id="s-` + n.Story + `"` }, func(page int) (pages.List[pages.NextAnswer], string) {
-		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, page, 1))
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, page, 1, 1))
 		return o.Next, at
 	})
 	walk(w, "what was let in above the limit", func(a pages.AboveAnswer) string { return a.Story }, func(a pages.AboveAnswer) string { return `id="above-` + a.Story + `"` }, func(page int) (pages.List[pages.AboveAnswer], string) {
-		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, page))
+		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, page, 1))
 		return o.Above, at
 	})
 }

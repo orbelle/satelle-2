@@ -258,6 +258,9 @@ func frame(s seen, now time.Time, width, height int) []string {
 		return s.live.Page + path
 	}
 	lists, others := listsOf(s.live.Views)
+	if w := s.live.Wishes; w != nil {
+		lists = slices.Insert(lists, 0, list{View: *w, kept: len(w.Entries), rest: "%d more"})
+	}
 	if s.live.Inbox != nil {
 		others = slices.Insert(others, 0, *s.live.Inbox)
 	}
@@ -542,7 +545,11 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 		*widest--
 	}
 	for i, l := range lists {
-		rows = append(rows, drawn(width, cell{text: fmt.Sprintf("%s %s", l.Label, sizeOf(l.View)), to: to(cloud.ViewAt(l.Kind, l.Name))}))
+		head := cell{text: fmt.Sprintf("%s %s", l.Label, sizeOf(l.View))}
+		if l.Kind != engine.InWishes {
+			head.to = to(cloud.ViewAt(l.Kind, l.Name))
+		}
+		rows = append(rows, drawn(width, head))
 		for at, n := range lines[i] {
 			var parts []cell
 			for _, c := range []struct {

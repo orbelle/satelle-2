@@ -394,3 +394,36 @@ func TestAnActionThatWaitsForTheOrchestratorIsOfferedToWhoeverMayChange(t *testi
 	w.must(w.book.Release(action, "the key of the mill", keeper))
 	offers("only for the operator", map[string]bool{"ann": true, "bo": false})
 }
+
+func TestTheLedgerOfAStoryNamesTheMessageThatAnActWasDoneFor(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	long := strings.Repeat("Hold it. ", 100)
+	first, err := w.book.Tell("sto_1", long, keeper)
+	w.must(err)
+	second, err := w.book.Tell("sto_1", "Bin it", keeper)
+	w.must(err)
+	holds := keeper
+	holds.Wish = first
+	w.must(w.book.Pause("sto_1", "", time.Time{}, "no paper", holds))
+	w.must(w.book.AnswerWish(first, "It is on hold", keeper))
+	w.must(w.book.DeclineWish(second, "sto_2", "It is needed", keeper))
+	did := []struct{ did, reason string }{
+		{fmt.Sprintf("declined message %d", second), "It is needed; what else would be affected: sto_2"},
+		{fmt.Sprintf("answered message %d", first), "It is on hold"},
+		{fmt.Sprintf("paused for message %d", first), "no paper"},
+		{fmt.Sprintf("message %d to the orchestrator", second), "Bin it"},
+		{fmt.Sprintf("message %d to the orchestrator", first), "Hold it. Hold it."},
+	}
+	a, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1))
+	for i, want := range did {
+		w.shows(home+"stories/sto_1", want.did, want.reason)
+		if e := a.Ledger.Items[i]; e.Did != want.did || !strings.HasPrefix(e.Reason, want.reason) {
+			t.Errorf("event %d is told as %q with %q, and not as %+v", e.Event, e.Did, e.Reason, want)
+		}
+	}
+	if e := a.Ledger.Items[4]; !slices.Contains(e.More, pages.Rest{Of: fmt.Sprintf("event %d", first)}) {
+		t.Errorf("a long message that was cut does not say where the rest is: %+v", e.More)
+	}
+}

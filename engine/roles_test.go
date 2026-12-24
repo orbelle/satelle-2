@@ -93,6 +93,7 @@ func rostered(t *testing.T, described bool) *world {
 	taken, err := w.book.TakeMessage("mail", satelle)
 	w.must(err)
 	w.must(w.book.MessageSent(taken.ID, "", satelle))
+	w.tells("written", "Hold it", w.person("ann"))
 	return w
 }
 
@@ -208,6 +209,16 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		{"write a message", RightChange, func(_ *world, b *Book, by Actor) error {
 			_, err := b.WriteMessage("written", "another word", by)
 			return err
+		}},
+		{"leave the orchestrator a message", RightAsk, func(_ *world, b *Book, by Actor) error {
+			_, err := b.Tell("plain", "Hold it", by)
+			return err
+		}},
+		{"answer a message to the orchestrator", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.AnswerWish(w.item("written").Wishes[0].ID, "It is held", by)
+		}},
+		{"decline a message to the orchestrator", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.DeclineWish(w.item("written").Wishes[0].ID, "plain", "It is needed", by)
 		}},
 		{"receive a message", RightChange, func(_ *world, b *Book, by Actor) error {
 			_, err := b.ReceiveMessage("written", Message{From: "eve", To: "us", Way: "mail", WayID: "1", Text: "a word"}, by)

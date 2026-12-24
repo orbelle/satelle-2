@@ -832,6 +832,55 @@ func TestAC2TheOverviewToolTakesThePagesOfTheNewLists(t *testing.T) {
 	}
 }
 
+func TestTheOverviewToolListsTheUnansweredMessagesOldestFirst(t *testing.T) {
+	t.Parallel()
+	s, server, _, f := staged(t)
+	keeper := engine.Actor{Name: "ann", Kind: ledger.KindPerson, Roles: []string{engine.Orchestrator}}
+	var open []uint64
+	for i := range 8 {
+		id := fmt.Sprintf("sto_%d", 9-i)
+		f.story(id, "Ode")
+		n, err := f.book.Tell(id, fmt.Sprintf("Wish %d", i)+strings.Repeat(" at once", 100*(i/7)), keeper)
+		f.must(err)
+		open = append(open, n)
+	}
+	f.must(f.book.AnswerWish(open[1], "It is done", keeper))
+	open = slices.Delete(open, 1, 2)
+	f.send()
+	s.Issuer.SignIn(annIdentity)
+	session := connected(t, s, server, browsertest.New(t, nil))
+	var got []pages.WishAnswer
+	for page := 1; page <= 2; page++ {
+		text, fault := called(t, session, "overview", map[string]any{"factory": "north", "messages_page": page})
+		var said struct{ Data pages.OverviewAnswer }
+		if err := json.Unmarshal([]byte(text), &said); err != nil || fault {
+			t.Fatalf("%v %s", err, text)
+		}
+		l := said.Data.Wishes
+		if l.Total != 7 || l.Number != page || len(l.Items) != []int{5, 2}[page-1] || !strings.HasSuffix(l.Page, "/stories/"+l.Items[0].Story) {
+			t.Errorf("page %d is %+v", page, l)
+		}
+		got = append(got, l.Items...)
+	}
+	var numbers []uint64
+	for _, w := range got {
+		numbers = append(numbers, w.Number)
+	}
+	if !slices.Equal(numbers, open) {
+		t.Fatalf("the messages are %v, and not %v", numbers, open)
+	}
+	if w := got[0]; w.Story != "sto_9" || w.Title != "Ode" || w.From != "ann" || w.Text != "Wish 0" || w.At.IsZero() {
+		t.Errorf("the oldest is %+v", w)
+	}
+	last := got[6]
+	if len(last.More) != 1 {
+		t.Fatalf("the long message says nothing of its rest: %+v", last)
+	}
+	if text, fault := called(t, session, "text", map[string]any{"factory": "north", "story": last.Story, "of": last.More[0].Of}); fault || strings.Count(text, " at once") != 100 {
+		t.Errorf("the rest of the message is %s", text)
+	}
+}
+
 func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
 	t.Parallel()
 	c := newCaller(t)

@@ -37,6 +37,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 	if items := w.items(); len(items) != 1 || items[own].Title != "Mine" {
 		t.Errorf("story ls lists %+v", items)
 	}
+	message := w.ok("message", "tell", other, "Please hold it")
 	w.write(w.path("skills/more.md"), "more\n")
 	w.commit(w.factory, "More")
 	for _, c := range []struct {
@@ -49,6 +50,8 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 		{"see", []string{"story", "show", other}},
 		{"change", []string{"move", own, "blocked", "stop"}},
 		{"change", []string{"hold", own, "why"}},
+		{"change", []string{"hold", other, "--for", message, "why"}},
+		{"change", []string{"message", "answer", message, "I do"}},
 		{"answer", []string{"reply", action, "done", "7"}},
 		{"answer", []string{"claude", "install", "automode"}},
 		{"manage", []string{"apply"}},
@@ -58,7 +61,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 
 	w.env = session
 	w.ok("hold", other, "why")
-	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") {
+	if out := w.ok("log", other); !strings.Contains(out, "claude as orchestrator") || !strings.Contains(out, u.Username+" as user") {
 		t.Errorf("the ledger does not name the orchestrator: %s", out)
 	}
 	w.refused("this needs the right manage", "apply")

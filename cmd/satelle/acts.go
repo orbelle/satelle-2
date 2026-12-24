@@ -23,6 +23,9 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
+	if by.Wish = c.forMessage; c.forMessage != 0 && by.Inside != "" {
+		return by, fmt.Errorf("%s --for is refused: only a person of the factory or the orchestrator does something for a message", act)
+	}
 	return by, f.May(c.ctx, by, act)
 }
 
@@ -180,7 +183,7 @@ func (c call) storyNew(f *host.Factory) error {
 		id, err = f.NewStory(c.ctx, args[0], by.Actor)
 	}
 	var away host.Away
-	if errors.As(err, &away) {
+	if c.forMessage == 0 && errors.As(err, &away) {
 		id, err = f.KeepStory(c.ctx, args[0], by.Actor)
 		return c.keeps(id, away, f.UnknownKey(c.ctx, by, act, err))
 	}
@@ -244,7 +247,7 @@ func (c call) storyRevise(f *host.Factory) error {
 	}
 	err = c.here(f, act, by)
 	var away host.Away
-	if errors.As(err, &away) {
+	if c.forMessage == 0 && errors.As(err, &away) {
 		return c.keeps(c.args[0], away, f.UnknownKey(c.ctx, by, act, f.KeepWords(c.ctx, c.args[0], c.args[1], by.Actor)))
 	}
 	if err != nil {

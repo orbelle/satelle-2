@@ -11,7 +11,7 @@ import (
 )
 
 func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
-	acts := []string{"trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "answer", "seen", "start", "serve",
+	acts := []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "answer", "seen", "start", "serve",
 		"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}
 	for _, c := range []struct {
 		who  string
@@ -19,7 +19,7 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 		may  []string
 	}{
 		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
-		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "start", "serve",
+		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "move", "adopt", "start", "serve",
 			"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "request", "story revise",
 			"message receive", "message take", "message sent", "message delivered", "message failed"}},

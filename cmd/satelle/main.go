@@ -31,10 +31,12 @@ var usage = `satelle COMMAND
   apply --repair REASON [--story ID]
                                     for a person at a terminal: apply without a story, because that workflow cannot
                                     run; ID is its story that stands still
-  story new FILE [--commit COMMIT]  raise a story from a TOML file; --commit makes it a trial of that commit of the
+  story new FILE [--commit COMMIT] [--for NUMBER]
+                                    raise a story from a TOML file; --commit makes it a trial of that commit of the
                                     factory, which need not be applied, and changes nothing for other stories
-  story revise ID FILE              replace what a story says with a TOML file
-  story tag ID... [--add TAG]... [--remove TAG]...
+  story revise ID FILE [--for NUMBER]
+                                    replace what a story says with a TOML file
+  story tag ID... [--add TAG]... [--remove TAG]... [--for NUMBER]
                                     give tags to stories and take tags away, open or ended, and nothing else of them
                                     changes; a tag that the applied files act on is refused
   request [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
@@ -44,18 +46,19 @@ var usage = `satelle COMMAND
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
-  move ID STEP [--at STEP] [--adopt] [REASON]
+  move ID STEP [--at STEP] [--adopt] [--for NUMBER] [REASON]
                                     take a route; --at names the step to go on at,
                                     --adopt goes on at STEP under the applied workflow
-  hold ID [--after STORY | --until TIME] REASON
+  hold ID [--after STORY | --until TIME] [--for NUMBER] REASON
                                     put a story on hold where it is; it goes on by itself when STORY has ended or at
                                     TIME, such as 2026-12-24T15:00, and else when it is taken off
-  unhold ID [REASON]                take a story off hold; it goes on at the same step
-  order ID...                       put stories that are still before the step where stories wait in an order: when
+  unhold ID [--for NUMBER] [REASON]
+                                    take a story off hold; it goes on at the same step
+  order ID... [--for NUMBER]        put stories that are still before the step where stories wait in an order: when
                                     there is room, the first of them that lacks nothing else goes on; a new order takes
                                     the place of the last one, and the stories that are not named come last
   answer ID GATE yes|no REASON      answer what a person is asked
-  ask ITEM FILE                     ask the operator for the action in a TOML file, for an open item that has none; it
+  ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
                                     in the file proposes what only the operator has for it
   reply ACTION done|cannot|NUMBER|none|once|always|yes|no|back [NOTE]
@@ -69,15 +72,24 @@ var usage = `satelle COMMAND
                                     person that the gate names gives them, as with answer
   take-back ANSWER [REASON]         for whoever may answer the action: take back an answer to it, by the number that reply
                                     printed and the log shows, until work on the item goes on; the action is open again
-  action pass ID REASON             for the orchestrator: let an action that was reviewed and did not pass through to
+  action pass ID [--for NUMBER] REASON
+                                    for the orchestrator: let an action that was reviewed and did not pass through to
                                     the operator; where actions are for the orchestrator first, REASON is one line that
                                     says what only the operator has for it, and marks it only you for good;
                                     for an allow it is the reason;
                                     for the question of a gate REASON is yes or no, which is recommended, and then why in
                                     one or two sentences
-  action withdraw ID REASON         for the orchestrator: end such an action, or an allow that the operator does not have
+  action withdraw ID [--for NUMBER] REASON
+                                    for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
   seen N                            say that you saw what status names with this number
+  message tell ID [TEXT]            for whoever may ask: leave the orchestrator a message about an item, open or ended,
+                                    with one argument or standard input as the words; it prints the number of the message
+                                    and changes nothing else
+  message answer NUMBER [TEXT]      for the orchestrator: answer that message
+  message decline NUMBER --affects WHAT REASON
+                                    for the orchestrator: decline it; WHAT is one line that names what else would be
+                                    affected
   message write ID [TEXT]           for a person of the factory or the orchestrator: write to whoever asked for the item
                                     outside, with one argument or standard input as the words; it prints the number
                                     of the message
@@ -90,7 +102,7 @@ var usage = `satelle COMMAND
                                     say that the way took the message, and which ID it has there
   message delivered NUMBER          say that the message arrived
   message failed NUMBER REASON      say that the message did not get there, and why
-  start QUEUE                       start a queue that waits for you, or for more items
+  start QUEUE [--for NUMBER]        start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
                                     by itself
   remote stop ID [REASON]           stop that machine; what it works on goes on elsewhere
@@ -150,6 +162,7 @@ var usage = `satelle COMMAND
                                     running serve it can take over
 
 story ls, story show, status, log and doctor take --json.
+--for NUMBER is for the orchestrator: the message that this is done for, which the ledger then names as the cause.
 `
 
 var (
@@ -174,6 +187,7 @@ type call struct {
 	json        bool
 	colours     bool
 	key         string
+	forMessage  uint64
 	environment []string
 }
 
@@ -236,6 +250,12 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
+	}
+	if slices.Contains(forWish, name) {
+		var err error
+		if c.forMessage, args, err = wishIn(args); err != nil {
+			return err
+		}
 	}
 	c.args = args
 	if name == "serve" || name == "service run" {
@@ -347,6 +367,9 @@ var commands = map[string]command{
 	"seen":            {1, 1, call.seen},
 	"action pass":     {2, -1, call.actionPass},
 	"action withdraw": {2, -1, call.actionWithdraw},
+	"message tell":    {1, 2, call.messageTell},
+	"message answer":  {1, 2, call.messageAnswer},
+	"message decline": {4, -1, call.messageDecline},
 	"message write":   {1, 2, call.messageWrite},
 	"message receive": {7, 10, call.messageReceive},
 	"message take":    {1, 1, call.messageTake},

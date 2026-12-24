@@ -186,6 +186,23 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 			return "was refused to take back an answer", a.Reason
 		}
 	}
+	return wished(e)
+}
+
+func wished(e ledger.Event) (did, reason string) {
+	var said struct {
+		Message       uint64
+		Text, Affects string
+	}
+	json.Unmarshal([]byte(e.Evidence), &said)
+	switch e.Operation {
+	case engine.OpWishTold:
+		return fmt.Sprintf("message %d to the orchestrator", e.Sequence), said.Text
+	case engine.OpWishDeclined:
+		return fmt.Sprintf("declined message %d", said.Message), said.Text + "; what else would be affected: " + said.Affects
+	case engine.OpWishAnswered:
+		return fmt.Sprintf("answered message %d", said.Message), said.Text
+	}
 	return "", ""
 }
 

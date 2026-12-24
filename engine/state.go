@@ -74,6 +74,7 @@ type Actor struct {
 	Act   string   `json:"-"`
 	For   string   `json:"-"`
 	Maker string   `json:"-"`
+	Wish  uint64   `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -167,6 +168,7 @@ type Item struct {
 	Raised     Raised
 	Origin     Origin
 	Messages   []Message
+	Wishes     []Wish
 	From       []string
 	Stories    []string
 

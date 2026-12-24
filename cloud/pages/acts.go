@@ -86,6 +86,8 @@ func (s sent) Says() string {
 		return "hold"
 	case cloud.ActUnhold:
 		return "take off hold"
+	case cloud.ActTell:
+		return "message to the orchestrator"
 	}
 	return s.What + " " + s.About
 }

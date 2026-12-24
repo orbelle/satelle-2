@@ -57,6 +57,8 @@ type Status struct {
 	Unheard      []Unheard       `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
 
+	Wishes []engine.Unanswered `json:",omitempty"`
+
 	Schedules []engine.Scheduled `json:",omitempty"`
 }
 
@@ -278,6 +280,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Waiting = engine.WaitingStories(applied, state)
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
+		s.Wishes = engine.UnansweredWishes(state)
 		s.Views = engine.Views(applied, state, due, time.Now(), gone)
 		linked(s.Views, state)
 		if c.Parallel != nil {
