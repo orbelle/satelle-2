@@ -1125,7 +1125,7 @@ func (b *Book) lose(a Action, reason string, by Actor) error {
 		if !ok || v.it.Visit != a.Visit || open.Attempt != a.Attempt {
 			return entry{}, refuse("attempt %d for %s is no longer under way", a.Attempt, a.Item)
 		}
-		return entry{OpLapsed, a.Item, v.it.Step, Action{Worker: open.Worker, Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Reason: reason}}, nil
+		return entry{OpLapsed, a.Item, v.it.Step, Action{Worker: cmp.Or(open.Worker, a.Worker), Gate: a.Gate, Part: a.Part, Attempt: a.Attempt, Reason: reason, Left: a.Left}}, nil
 	})
 }
 

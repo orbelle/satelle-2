@@ -846,11 +846,14 @@ func TestThePrimeGoesOnFromWhatAnotherHostDidAndItsWorkIsKept(t *testing.T) {
 				last = w.commit(p, "last")
 				return engine.Report{Verdict: engine.Passed}, nil
 			})
-			if r := run.Run(t.Context(), a); last != "" || !strings.Contains(r.Lost, done.ID+", which this machine does not hold") {
-				t.Fatalf("it does not wait for the commit of the other host: %+v", r)
-			}
-			git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)
 			r := run.Run(t.Context(), a)
+			if own {
+				if last != "" || !strings.Contains(r.Lost, done.ID+", which this machine does not hold") {
+					t.Fatalf("it does not wait for the commit of the other host: %+v", r)
+				}
+				git(t, bare, "update-ref", shared("sto_1", done.ID), done.ID)
+				r = run.Run(t.Context(), a)
+			}
 			if r.Verdict != engine.Passed {
 				t.Fatalf("%+v", r)
 			}

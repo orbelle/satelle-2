@@ -30,6 +30,7 @@ const (
 const (
 	theHub    = "the hub"
 	ofTool    = "tool "
+	ofReading = "reading of "
 	lacksFile = "lacks.json"
 )
 
@@ -37,10 +38,21 @@ func agentOf(name string) string      { return cloud.OfAgent + name }
 func secretOf(name string) string     { return "secret " + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return "a git remote of repository " + name }
+func readingOf(name string) string    { return ofReading + remoteOf(name) }
 
 type finding struct {
 	until time.Time
 	fault string
+	reads bool
+}
+
+type onlyReads string
+
+func (o onlyReads) Error() string { return string(o) }
+
+func readsOnly(err error) bool {
+	var o onlyReads
+	return errors.As(err, &o)
 }
 
 type able struct {
@@ -69,6 +81,9 @@ func (a *able) offer(load *cloud.Load) offer {
 			o.Lacks[need] = fault
 		} else {
 			o.Has = append(o.Has, need)
+		}
+		if a.found[need].reads {
+			o.Has = append(o.Has, ofReading+need)
 		}
 	}
 	return o
@@ -159,7 +174,11 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	}
 	now := finding{until: time.Now().Add(good)}
 	if err := look(); err != nil {
-		now = finding{time.Now().Add(bad), veil(err.Error())}
+		reads := readsOnly(err)
+		if reads && was.reads {
+			bad = good
+		}
+		now = finding{time.Now().Add(bad), veil(err.Error()), reads}
 	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -225,6 +244,18 @@ func (f *Factory) learnAlone(ctx context.Context) error {
 	return f.noteLacks()
 }
 
+func (a *able) reads(need string) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.found[need].reads
+}
+
+func (a *able) onlyReads(need string, err error) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.found[need] = finding{time.Now().Add(accessGood), veil(err.Error()), true}
+}
+
 func (f *Factory) learn(ctx context.Context) error {
 	source, err := f.source()
 	if err != nil {
@@ -259,8 +290,8 @@ func (f *Factory) learn(ctx context.Context) error {
 			}
 			return err
 		})
-		good := again
-		if f.role.started {
+		good, tries := again, f.role.started || f.able.reads(remoteOf(name))
+		if tries {
 			good = accessGood
 		}
 		look(remoteOf(name), good, again, func() error {
@@ -268,7 +299,7 @@ func (f *Factory) learn(ctx context.Context) error {
 			if why := f.begun.Repositories[name]; err != nil && why != "" {
 				return errors.New(why)
 			}
-			if err != nil || !f.role.started {
+			if err != nil || !tries {
 				return err
 			}
 			return r.lets(ctx, remote)
@@ -310,7 +341,7 @@ func (r Repository) lets(ctx context.Context, remote string) error {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
 	}
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
-		return fmt.Errorf("the remote %s takes no push: %w", remote, err)
+		return onlyReads(fmt.Sprintf("it only reads: the remote %s takes no push, so it gets gates and commands without writes, and no step of an agent and no command with writes: %v", remote, err))
 	}
 	return nil
 }

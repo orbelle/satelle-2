@@ -234,15 +234,148 @@ func (s *site) refused(service, want string) {
 	m.until("it works when the remote lets it", func() bool { return m.ended("sto_1") })
 }
 
-func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotPushToOrRead(t *testing.T) {
+func TestAMachineThatIsAloneTakesNoWorkOfARepositoryItCannotRead(t *testing.T) {
 	t.Parallel()
-	for service, want := range map[string]string{
-		"git-receive-pack": "the remote origin takes no push",
-		"git-upload-pack":  "branch main of the remote origin cannot be read",
+	newSite(t, cloudtest.Migrated(t)).refused("git-upload-pack", "branch main of the remote origin cannot be read")
+}
+
+func (w *trial) onlyReads(bare string) {
+	w.t.Helper()
+	address, refuse := gitHost(w.t, filepath.Dir(bare))
+	git(w.t, w.child, "remote", "set-url", "origin", address+"/"+filepath.Base(bare))
+	push := "git-receive-pack"
+	refuse.Store(&push)
+}
+
+func TestAMachineThatOnlyReadsSaysSoAndWhichWorkItDoesNotGet(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	m := s.lone(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "command = \"small\"\n", "command = \"small\"\nwrites = [\"**\"]\n", 1)}, begun{})
+	m.onlyReads(m.remote(""))
+	m.serve()
+	m.raise("sto_1")
+	const reads, without = "it only reads: the remote origin takes no push", "no step of an agent and no command with writes"
+	m.waits("sto_1", reads, without)
+	m.lacking("a git remote of repository child: " + reads)
+	m.lacking(without)
+	m.until("the hub tells the others", func() bool {
+		return slices.ContainsFunc(m.role.known(), func(h cloud.Host) bool {
+			return slices.ContainsFunc(h.Lacks(), func(l cloud.Lack) bool {
+				return l.What == remoteOf("child") && strings.Contains(l.Why, reads) && strings.Contains(l.Why, without)
+			})
+		})
+	})
+	if len(m.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("a machine that only reads was given a command with writes")
+	}
+}
+
+func TestAMachineThatIsAloneAndOnlyReadsDoesAStoryThatCommitsNothing(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	stage := t.TempDir()
+	m := s.lone(map[string]string{
+		"workflows/small.toml": strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"small\"\ngates = [\"seen\"]\n", 1),
+		"workflows/rules.toml": seen,
+		"scripts/look":         "#!/bin/sh\nset -e\ntouch " + stage + "/looks\nwhile [ ! -e " + stage + "/go ]; do sleep 0.1; done\n",
+	}, begun{})
+	bare := m.remote("")
+	m.onlyReads(bare)
+	tip := lands(t, bare, "main", "before")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the gate runs", func() bool { return exists(filepath.Join(stage, "looks")) })
+	lands(t, bare, "main", "between")
+	write(t, filepath.Join(stage, "go"), "")
+	m.until("the story ends", func() bool { return m.ended("sto_1") })
+	it, err := m.item("sto_1")
+	must(t, err)
+	git(t, bare, "merge-base", "--is-ancestor", tip, it.Revision.ID)
+	if lost := m.did("sto_1", engine.OpLapsed); len(lost) != 0 {
+		t.Errorf("work that committed nothing was given back: %+v", lost)
+	}
+}
+
+func TestACommitLeftOnAMachineThatOnlyReadsIsDoneAgainByOneThatCanPush(t *testing.T) {
+	t.Parallel()
+	gated := strings.Replace(oneStep, "pass =", "gates = [\"seen\"]\npass =", 1)
+	for name, c := range map[string]struct {
+		flow, gate string
+		reader     int
+		person     bool
+	}{
+		"a step on a worker":                {strings.Replace(oneStep, "\"small\"\npass", "\"leaves\"\npass", 1), "", 1, false},
+		"a gate on a worker":                {gated, "seen", 1, false},
+		"a step on the prime":               {strings.Replace(oneStep, "\"small\"\npass", "\"leaves\"\npass", 1), "", 0, false},
+		"a gate on the prime":               {gated, "seen", 0, false},
+		"a gate on the machine of a person": {gated, "seen", 1, true},
 	} {
-		t.Run(service, func(t *testing.T) {
+		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			newSite(t, cloudtest.Migrated(t)).refused(service, want)
+			fl := newSite(t, cloudtest.Migrated(t)).fleet(2, "", map[string]string{
+				"small.toml": c.flow,
+				"busy.toml":  "name = \"busy\"\nstart = \"first\"\n[steps.first]\ncommand = \"hold\"\nwrites = [\"**\"]\npass = \"last\"\n[steps.last]\nend = true\n",
+				"rules.toml": strings.Replace(seen, "\"look\"", "\"leaves\"", 1),
+			}, map[string]string{"hold": hold,
+				"leaves": "[ ! -e made ] || exit 0\necho x > made\ngit add made\ngit commit --quiet -m made\ntouch $stage/left\nwhile [ ! -e $stage/go ]; do sleep 0.1; done\n"})
+			prime, reads, pushes := fl.hosts[0], fl.hosts[c.reader], fl.hosts[1-c.reader]
+			fl.hosts[1].stop()
+			reads.stop()
+			if !c.person {
+				reads.trial.starts(begun{})
+			}
+			reads.onlyReads(fl.bare)
+			if reads == prime {
+				prime.serve()
+				prime.until("it is prime again", func() bool { return strings.Count(prime.said.String(), "this machine is prime under number") == 2 })
+			}
+			fl.hosts[1].serve()
+			prime.until("the prime knows what each machine can do", func() bool {
+				return slices.ContainsFunc(prime.role.known(), func(h cloud.Host) bool {
+					o, _ := offered(h)
+					return h.This == (reads == prime) && h.Serves && slices.Contains(o.Has, readingOf("child")) != c.person
+				}) && slices.ContainsFunc(prime.role.known(), func(h cloud.Host) bool {
+					o, _ := offered(h)
+					return h.This == (pushes == prime) && h.Serves && slices.Contains(o.Has, remoteOf("child"))
+				})
+			})
+			reader, pusher := reads.me(), pushes.me()
+			busy := func(id string) {
+				must(t, prime.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "busy"}, ann))
+			}
+			write(t, filepath.Join(fl.stage, "open-sto_3"), "")
+			busy("sto_1")
+			prime.until("the machine that can push is full", func() bool { return prime.runs("sto_1") == pusher })
+			prime.raise("sto_2")
+			prime.until("the other one commits", func() bool { return exists(filepath.Join(fl.stage, "left")) })
+			busy("sto_3")
+			prime.until("the prime looked at every worktree since", func() bool {
+				it, err := prime.item("sto_3")
+				return err == nil && it.Revision.ID != ""
+			})
+			write(t, filepath.Join(fl.stage, "go"), "")
+			prime.lists("sto_2", func(s Status) []Line { return s.Places }, "this work left a commit on such a machine before")
+			left := git(t, reads.child, "for-each-ref", "--format=%(objectname)", "refs/satelle/left/sto_2/")
+			if lost := prime.did("sto_2", engine.OpLapsed); len(lost) != 1 || lost[0].Gate != c.gate || lost[0].Worker != reader || left == "" ||
+				!strings.Contains(lost[0].Reason, left) || !strings.Contains(lost[0].Reason, "takes no push") {
+				t.Fatalf("commit %q is kept, and the ledger says %+v", left, lost)
+			}
+			write(t, filepath.Join(fl.stage, "open-sto_1"), "")
+			prime.until("the story ends", func() bool { return prime.ended("sto_2") })
+			var who []string
+			for _, a := range prime.did("sto_2", engine.OpStarted) {
+				if a.Gate == c.gate {
+					who = append(who, a.Worker)
+				}
+			}
+			if len(who) < 2 || who[0] != reader || slices.Contains(who[1:], reader) {
+				t.Errorf("the work was given to %v, and %s only reads", who, reader)
+			}
+			it, err := prime.item("sto_2")
+			must(t, err)
+			if got := git(t, pushes.child, "show", it.Revision.ID+":made"); got != "x" {
+				t.Errorf("the story ended with %q", got)
+			}
 		})
 	}
 }

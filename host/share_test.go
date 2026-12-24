@@ -515,6 +515,14 @@ func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails
 	if o := a.offer(nil); len(o.Has) != 0 {
 		t.Errorf("an old answer is given: %+v", o)
 	}
+	refused := onlyReads("it only reads")
+	looks = 0
+	for range 3 {
+		a.learn("one", time.Hour, 0, look(refused))
+	}
+	if o := a.offer(nil); looks != 2 || o.Lacks["one"] != "it only reads" || !slices.Equal(o.Has, []string{"reading of one"}) {
+		t.Errorf("a push that is refused twice is tried %d times, and the offer is %+v", looks, o)
+	}
 }
 
 func runsAs(t *testing.T, model, script string) {
@@ -1531,6 +1539,76 @@ func (w *trial) two(other offer) {
 	text, err := json.Marshal(other)
 	must(w.t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+}
+
+func (w *trial) besideAReader() {
+	w.t.Helper()
+	reads := able{items: 9, found: map[string]finding{repositoryOf("child"): {}, agentOf("writer"): {}, remoteOf("child"): {fault: "it only reads", reads: true}}}
+	text, err := json.Marshal(reads.offer(nil))
+	must(w.t, err)
+	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+}
+
+func TestAMachineThatOnlyReadsIsGivenGatesAndCommandsWithoutWrites(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.besideAReader()
+	all := []string{"**"}
+	for name, c := range map[string]struct {
+		a   engine.Action
+		why string
+	}{
+		"a command":                    {engine.Action{Kind: engine.KindCommand, Command: "small"}, ""},
+		"a gate with a command":        {engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}, ""},
+		"a gate with a review":         {engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}, ""},
+		"a gate that asks":             {engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}, ""},
+		"a look for an answer":         {engine.Action{Kind: engine.KindCheck, Command: "small", Gate: "seen"}, ""},
+		"a command with writes":        {engine.Action{Kind: engine.KindCommand, Command: "small", Writes: all}, "it only reads"},
+		"an agent that writes":         {engine.Action{Kind: engine.KindAgent, Agent: "writer", Writes: all}, "it only reads"},
+		"an agent without writes":      {engine.Action{Kind: engine.KindAgent, Agent: "writer"}, "it only reads"},
+		"a command that left a commit": {engine.Action{Kind: engine.KindCommand, Command: "small", Left: true}, "left a commit on such a machine before"},
+		"a gate that left a commit":    {engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen", Left: true}, "left a commit on such a machine before"},
+	} {
+		c.a.Item, c.a.Step = "sto_1", "first"
+		who, why, _ := w.assign(t.Context(), c.a)
+		if c.why == "" && who != "host 2" || c.why != "" && (who != "" || !strings.Contains(why, c.why)) {
+			t.Errorf("%s goes to %q: %s", name, who, why)
+		}
+	}
+}
+
+func TestAMachineThatOnlyReadsWaitsForTheCommitToBeAtTheRemote(t *testing.T) {
+	t.Parallel()
+	for name, prime := range map[string]bool{"another machine": false, "the prime itself": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newSmall(t)
+			w.apply()
+			w.story("sto_1", "child")
+			made := w.revision("sto_1")
+			want := "host 2"
+			if prime {
+				want = "host 1"
+				w.starts(begun{})
+				w.able.items, w.able.whole = 1, true
+				w.able.found = map[string]finding{repositoryOf("child"): {}, remoteOf("child"): {fault: "it only reads", reads: true}}
+				w.role.set(false, true, 1, time.Now().Add(time.Hour))
+				w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}})
+			} else {
+				w.besideAReader()
+			}
+			a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small", Revision: made}
+			if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, "is not at the git remote yet") {
+				t.Errorf("before its commit is at the remote the work goes to %q: %s", who, why)
+			}
+			w.pushed.Store("sto_1", made.ID)
+			if who, why, _ := w.assign(t.Context(), a); who != want {
+				t.Errorf("once its commit is at the remote the work goes to %q: %s", who, why)
+			}
+		})
+	}
 }
 
 func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
