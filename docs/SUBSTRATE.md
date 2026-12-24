@@ -656,6 +656,35 @@ criteria = true
 A program from before these keys cannot read a file that has them: set them only when every machine and the server run a
 release that knows them.
 
+#### The independent check
+
+The page Performance shows how many criteria of the finished stories one check found met. The factory names that check:
+
+```toml
+[criteria.check]
+by = "gates.second-look"
+of = '(?m)^Checks (sto_[0-9a-f]+)$'
+bug = "unmet"
+```
+
+| Key | What it says |
+|---|---|
+| `criteria.check.by` | The gate or step whose verdicts are the independent check, as `gates.NAME` or `steps.NAME`. It has `criteria = true`, and a gate has one agent. |
+| `criteria.check.of` | How the text of the item that was judged names the story that it checks: a regular expression in the syntax of Go, with exactly one group, which is the ID of the story. The first match counts. |
+| `criteria.check.bug` | The tag of a bug that came of a criterion that is not met. It is not the tag of `depends` or `epics`. |
+
+- The check can be a gate or step of the workflow of the story itself. Then `of` is not needed: without it, and where it
+  matches nothing, the item that was judged is the story that was checked.
+- It can also be a gate or step of another item, such as the task of a schedule. The script of the task writes the line that
+  `of` finds, and the criteria of the story, to the file that `SATELLE_WORDING` names. See "A title for a task".
+- A story with the tag `unmet:sto_1/AC2` came of criterion AC2 of sto_1. It can have several such tags. A criterion whose
+  name has white space cannot be named by a tag.
+- The key that is applied now holds for all verdicts in the ledger, also for those from before it was set.
+- Checks of a trial, and of a story that has not finished at a step of `depends.met_by`, are not counted.
+
+A program from before this table cannot read a file that has it: set it only when every machine and the server run a release
+that knows it.
+
 ### Principles
 
 A principle is a text that is written once and given to the agents of the steps and gates that list it.

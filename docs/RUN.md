@@ -566,7 +566,7 @@ filter `machine` of the tool `stories` does for an AI client.
 Performance is experimental. It has a row for each repository of the factory and
 one for the factory itself: lead time, deploys, change failure and time to
 restore, then throughput, stories in work, stories that wait to start and open
-faults, compliance, and last the stories that were unaided. The icon beside each
+faults, compliance, the stories that were unaided, and last criteria. The icon beside each
 heading says how its figure is made, to a pointer, the keyboard and a touch. On a
 narrow screen the table scrolls sideways in its frame. The period is 7 days, or 1
 or 28 by a link, and ends with the newest event of the ledger. An arrow says
@@ -608,6 +608,15 @@ says how many were unaided, and lists the ten newest that had help and the numbe
 rest. Each has the step that it left for help, and whether it was moved by Satelle or by
 hand. By hand is a move that somebody asked for, an adoption that somebody asked
 for, and a change of the text that sends the story to a step.
+
+Criteria is the share of acceptance criteria that an independent check found met, of those that it
+could tell, rounded down. The key `criteria.check` names the check, and without it the column says none.
+It says none too when nothing was checked in the period, or nothing could be told. A check counts in the period in which it
+was made, for a story that counts, also when that story finished earlier. When a story was checked more than once in a
+period, the newest check counts. The explanation of the column, for all repositories, and the opened row, for its own, say how many
+stories were checked and how many finished, and how many criteria were checked and how many could not be told. The opened row
+lists each criterion that is not met, the newest check first, with its story, the words of the reviewer and the
+bugs that came of it. [SUBSTRATE.md](SUBSTRATE.md) describes the key under "The independent check".
 
 ### The inbox
 

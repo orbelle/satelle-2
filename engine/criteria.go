@@ -11,6 +11,32 @@ import (
 
 type Criteria struct {
 	Match string
+	Check *Independent `json:",omitempty"`
+}
+
+type Independent struct {
+	By  string
+	Of  string `json:",omitempty"`
+	Bug string `json:",omitempty"`
+}
+
+func (c *Independent) Judges(step, gate string) bool {
+	if gate != "" {
+		return c.By == "gates."+gate
+	}
+	return c.By == "steps."+step
+}
+
+func (c *Independent) Names(text string) (story string, ok bool) {
+	of, err := regexp.Compile(c.Of)
+	if c.Of == "" || err != nil {
+		return "", false
+	}
+	found := of.FindStringSubmatch(text)
+	if len(found) != 2 {
+		return "", false
+	}
+	return found[1], true
 }
 
 type Ruling string

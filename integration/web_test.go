@@ -91,7 +91,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	}
 
 	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance 1")
-	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% 100% `).MatchString(said) {
+	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% 100% none `).MatchString(said) {
 		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
 	}
 }

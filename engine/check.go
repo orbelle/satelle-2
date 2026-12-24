@@ -656,6 +656,39 @@ func (c *checker) criteria() {
 	} else if of.NumSubexp() != 1 {
 		c.faults.add("criteria: match is %q, and it needs exactly one group, which is the name of a criterion", match)
 	}
+	if c.set.Criteria.Check != nil {
+		c.independent(c.set.Criteria.Check)
+	}
+}
+
+func (c *checker) independent(check *Independent) {
+	kind, name, _ := strings.Cut(check.By, ".")
+	switch {
+	case kind != "steps" && kind != "gates" || name == "":
+		c.faults.add("criteria.check: by is %q, which is not steps.NAME or gates.NAME", check.By)
+	case kind == "steps":
+		if !slices.ContainsFunc(slices.Collect(maps.Values(c.set.Workflows)), func(w Workflow) bool { return w.Steps[name].Criteria }) {
+			c.faults.add("criteria.check: by names step %q, and no workflow has such a step with criteria", name)
+		}
+	case !c.set.Gates[name].Criteria:
+		c.faults.add("criteria.check: by names gate %q, and there is no such gate with criteria", name)
+	case len(c.set.Gates[name].Agents) > 1:
+		c.faults.add("criteria.check: by names gate %q, which has more than one agent, and the check gives one verdict on each criterion", name)
+	}
+	if of, err := regexp.Compile(check.Of); err != nil {
+		c.faults.add("criteria.check: of is %q, which is not a regular expression: %v", check.Of, err)
+	} else if check.Of != "" && of.NumSubexp() != 1 {
+		c.faults.add("criteria.check: of is %q, and it needs exactly one group, which is the ID of the checked story", check.Of)
+	}
+	switch {
+	case check.Bug == "":
+	case !tagName(check.Bug):
+		c.faults.add("criteria.check: bug is %q, and it needs a word without a colon or white space", check.Bug)
+	case check.Bug == c.set.Depends.Tag:
+		c.faults.add("criteria.check: bug is %q, which is the tag of depends", check.Bug)
+	case c.set.Epics != nil && check.Bug == c.set.Epics.Tag:
+		c.faults.add("criteria.check: bug is %q, which is the tag of epics", check.Bug)
+	}
 }
 
 func (c *checker) rules() {
@@ -755,8 +788,12 @@ func oneLine(text string) bool {
 	return strings.TrimSpace(text) != "" && !strings.ContainsAny(text, "\r\n")
 }
 
+func tagName(name string) bool {
+	return name != "" && !strings.ContainsFunc(name, func(r rune) bool { return r == ':' || unicode.IsSpace(r) })
+}
+
 func (c *checker) epics(e *Epics) {
-	if e.Tag == "" || strings.ContainsFunc(e.Tag, func(r rune) bool { return r == ':' || unicode.IsSpace(r) }) {
+	if !tagName(e.Tag) {
 		c.faults.add("epics: tag is %q, and it needs a word without a colon or white space", e.Tag)
 	} else if e.Tag == c.set.Depends.Tag {
 		c.faults.add("epics: tag is %q, which is the tag of depends", e.Tag)
