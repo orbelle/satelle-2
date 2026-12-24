@@ -383,3 +383,32 @@ func TestAC7AnAccountReadsItsOwnFactoriesAndNoOthers(t *testing.T) {
 		t.Errorf("AC7: bob reads %+v %v", got, err)
 	}
 }
+
+func TestFactoriesAreInTheOrderOfTheirNamesWithNumbersByValue(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	machine := s.host(t, ann)
+	events := cloudtest.Ledger(3, "{}")
+	for _, name := range []string{"factory-10", "factory-100000000000000000000", "Bindery", "factory-2b", "factory-2", "FACTORY-10", "factory", "factory-99999999999999999999", "Factory-3", "atelier", "factory-02"} {
+		_, err := s.hub.Join(t.Context(), machine, name, events[0], "")
+		must(t, err)
+	}
+	want := []string{"atelier", "Bindery", "factory", "factory-02", "factory-2", "factory-2b", "Factory-3", "FACTORY-10", "factory-10", "factory-99999999999999999999", "factory-100000000000000000000"}
+	ordered := func(when string) {
+		t.Helper()
+		list, err := s.server.Factories(t.Context(), ann)
+		must(t, err)
+		var got []string
+		for _, f := range list {
+			got = append(got, f.Name)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s the factories are\n%q, not\n%q", when, got, want)
+		}
+	}
+	ordered("after they joined")
+	_, err := s.hub.Add(t.Context(), machine, "factory-2b", 0, events)
+	must(t, err)
+	ordered("after one went on")
+}

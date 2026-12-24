@@ -231,7 +231,7 @@ func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Fac
 		Name, At  string
 		Events    uint64
 	}
-	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account, 'Events', e.sequence, 'At', coalesce(e.at, '')) ORDER BY f.name), '[]')
+	if err := s.pool.QueryRow(ctx, "SELECT "+reaching("$1", calledMaker)+`, (SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Name', f.name, 'Maker', f.account, 'Events', e.sequence, 'At', coalesce(e.at, ''))), '[]')
 		FROM cloud.factories f CROSS JOIN LATERAL (SELECT sequence, event::json->>'At' AS at FROM cloud.events WHERE factory = f.id ORDER BY sequence DESC LIMIT 1) e WHERE `+opens+")", account).Scan(&all, &heads); err != nil {
 		return nil, err
 	}
@@ -243,7 +243,31 @@ func (s *Server) Factories(ctx context.Context, account int64) (list []cloud.Fac
 			list = append(list, f)
 		}
 	}
+	slices.SortFunc(list, func(a, b cloud.Factory) int { return byName(a.Name, b.Name) })
 	return list, nil
+}
+
+func byName(a, b string) int {
+	return cmp.Or(natural(strings.ToLower(a), strings.ToLower(b)), strings.Compare(a, b))
+}
+
+func natural(a, b string) int {
+	for a != "" && b != "" {
+		restA, restB := strings.TrimLeft(a, "0123456789"), strings.TrimLeft(b, "0123456789")
+		if len(restA) == len(a) || len(restB) == len(b) {
+			if a[0] != b[0] {
+				return cmp.Compare(a[0], b[0])
+			}
+			a, b = a[1:], b[1:]
+			continue
+		}
+		numberA, numberB := strings.TrimLeft(a[:len(a)-len(restA)], "0"), strings.TrimLeft(b[:len(b)-len(restB)], "0")
+		if by := cmp.Or(cmp.Compare(len(numberA), len(numberB)), strings.Compare(numberA, numberB)); by != 0 {
+			return by
+		}
+		a, b = restA, restB
+	}
+	return cmp.Compare(len(a), len(b))
 }
 
 func (s *Server) Events(ctx context.Context, account int64, factory string, after uint64) ([]ledger.Event, error) {
