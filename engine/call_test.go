@@ -22,6 +22,10 @@ func toDecide() *Call {
 		{Title: "the red one", Follows: "it is dear"}, {Title: "the blue one", Follows: "it is slow", Recommended: true}}}
 }
 
+func toAllow() *Call {
+	return &Call{Kind: "allow", Title: "Delete the old pictures", Reason: "nobody can bring them back", Act: "Delete every picture", Target: "the bucket", Command: "rm --all Bucket", Refused: "the bucket stays"}
+}
+
 const redOne = "[[options]]\ntitle = \"red\"\nfollows = \"dear\"\n"
 
 func manned(set *Set) *Set {
@@ -48,17 +52,36 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 	const do, decide = "kind = \"do\"\ntitle = \"t\"\nreason = \"r\"\n", "kind = \"decide\"\ntitle = \"t\"\nreason = \"r\"\n"
 	const best = "recommended = true\n"
 	const only = "only = \"the account at the bank\"\n"
+	parts := []string{"kind = \"allow\"\n", "title = \"t\"\n", "reason = \"r\"\n", "act = \"a\"\n", "target = \"b\"\n", "refused = \"c\"\n"}
+	allow := strings.Join(parts, "")
+	without := func(i int) string { return strings.Join(slices.Delete(slices.Clone(parts), i, i+1), "") }
 	for text, want := range map[string]string{
-		do + "steps = [\"a\"]\n":                                    "",
-		do + only + "steps = [\"a\"]\n":                             "",
-		decide + only + redOne + best + redOne:                      "",
-		do + "only = \" \"\nsteps = [\"a\"]\n":                      "",
-		do + "only = \"the account\\nand more\"\nsteps = [\"a\"]\n": "what only the operator has for it is one line",
+		allow:                                  "",
+		allow + "command = \"make\"\n":         "",
+		without(1):                             "it has no title",
+		without(2):                             "it has no reason",
+		without(3):                             "an allow names in act exactly what is allowed",
+		without(4):                             "an allow names in target what the act is applied to",
+		without(5):                             "an allow says in refused what happens without it",
+		without(3) + "act = \" \"\n":           "an allow names in act exactly what is allowed",
+		allow + "steps = [\"a\"]\n":            "an allow has no steps, links, value, options or only",
+		allow + "links = [\"a\"]\n":            "an allow has no steps, links, value, options or only",
+		allow + "value = \"a\"\n":              "an allow has no steps, links, value, options or only",
+		allow + "only = \"a\"\n":               "an allow has no steps, links, value, options or only",
+		allow + redOne:                         "an allow has no steps, links, value, options or only",
+		do + "steps = [\"a\"]\n" + parts[3]:    "a do has no act, target or refused",
+		decide + parts[4] + redOne:             "a decide has no act, target or refused",
+		do + "steps = [\"a\"]\n" + parts[5]:    "a do has no act, target or refused",
+		do + "steps = [\"a\"]\n":               "",
+		do + only + "steps = [\"a\"]\n":        "",
+		decide + only + redOne + best + redOne: "",
+		do + "only = \" \"\nsteps = [\"a\"]\n": "",
+		do + "only = \"the account\\nand more\"\nsteps = [\"a\"]\n":                                                                             "what only the operator has for it is one line",
 		do + "steps = [\"a\", \"b\"]\nlinks = [\"https://example.com\"]\ncommand = \"\"\"\nmake\nmake install\"\"\"\nvalue = \"the account\"\n": "",
 		decide + redOne + best + redOne:                            "",
 		decide + redOne + redOne + redOne + redOne + redOne + best: "",
-		"title = \"t\"\nreason = \"r\"\n":                          `its kind is "", and not do or decide`,
-		"kind = \"beg\"\ntitle = \"t\"\nreason = \"r\"\n":          `its kind is "beg", and not do or decide`,
+		"title = \"t\"\nreason = \"r\"\n":                          `its kind is "", and not do, decide or allow`,
+		"kind = \"beg\"\ntitle = \"t\"\nreason = \"r\"\n":          `its kind is "beg", and not do, decide or allow`,
 		"kind = \"do\"\nreason = \"r\"\nsteps = [\"a\"]\n":         "it has no title",
 		"kind = \"do\"\ntitle = \"t\"\nsteps = [\"a\"]\n":          "it has no reason",
 		do:                                "a do has steps",
@@ -423,6 +446,22 @@ func TestAnActionOverTheLimitWaitsItsTurnAndOpensWhenAnotherEnds(t *testing.T) {
 	w.opened("sto_4")
 	w.replies("sto_4", "done", "")
 	w.opened("sto_2")
+
+	set, one := allowing(startingAt(t, "code"), 2), 1
+	set.Actions.AllowAtOnce = &one
+	w = newWorld(t, set)
+	for i, c := range []*Call{toAllow(), toAllow(), toDo(), toDo(), toAllow()} {
+		id := "sto_" + strconv.Itoa(i+1)
+		w.create(id, Created{})
+		w.asks(id, c)
+	}
+	w.opened("sto_1", "sto_3")
+	w.replies("sto_3", "done", "")
+	w.opened("sto_1", "sto_4")
+	w.replies("sto_1", "no", "")
+	w.opened("sto_2", "sto_4")
+	w.replies("sto_2", "once", "")
+	w.opened("sto_4", "sto_5")
 }
 
 func TestAnotherLimitClosesNoOpenActionAndOpensWhatHasRoom(t *testing.T) {
@@ -571,4 +610,289 @@ func TestTheOrchestratorCanOnlyPassOnWhatItAskedForItself(t *testing.T) {
 	w.must(w.book.Release(own, "the account", orchestrator))
 	w.must(w.book.Reply(own, "done", "", owner))
 	w.must(w.book.Reply(w.unmarked("sto_3"), "done", "I know", orchestrator))
+}
+
+func TestOnlyAPersonGivesAPermission(t *testing.T) {
+	t.Parallel()
+	agent := Actor{Name: "agent", Kind: ledger.KindAgent}
+	for name, c := range map[string]struct{ first, added bool }{"a step": {false, false}, "a step, with the orchestrator first": {true, false}, "satelle ask": {false, true}, "satelle ask, with the orchestrator first": {true, true}} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			set := manned(startingAt(t, "code"))
+			if c.first {
+				set = firstly(set)
+			}
+			w := newWorld(t, set)
+			w.create("sto_1", Created{})
+			if c.added {
+				w.asks("sto_1", toAllow())
+			} else {
+				w.reports["coder"] = []Report{{Call: toAllow()}}
+				w.settle()
+			}
+			if c.first && !c.added {
+				w.isFor("sto_1", ForOrchestrator)
+				w.must(w.book.Release(w.called("sto_1").ID, "it cannot go on without", orchestrator))
+			}
+			w.isFor("sto_1", ForPerson)
+			id := w.called("sto_1").ID
+			for _, answer := range []string{"once", "always", "no", "back"} {
+				for _, by := range []Actor{orchestrator, agent, Client("Claude for ann", owner.Name)} {
+					if err := w.book.Reply(id, answer, "I say so", by); err == nil {
+						t.Errorf("%s answers %s", by.Name, answer)
+					}
+				}
+				w.must(w.book.Reply(id, answer, "I say so", owner))
+				given := w.item("sto_1").Given
+				event := given[len(given)-1].Event
+				for _, by := range []Actor{orchestrator, agent} {
+					if _, err := w.book.TakeBack(event, "", by); err == nil {
+						t.Errorf("%s takes %s back", by.Name, answer)
+					}
+				}
+				w.back(event)
+			}
+			w.refused(w.book.Reply(id, "back", " ", owner), "with a note")
+			w.refused(w.book.Reply(id, "done", "", owner), "the answers are once, always, no, back")
+		})
+	}
+}
+
+func TestTheOrchestratorEndsARequestForPermissionOnlyBeforeTheOperatorHasIt(t *testing.T) {
+	t.Parallel()
+	asked := func(t *testing.T, set *Set, before ...string) *world {
+		w := newWorld(t, set)
+		for _, id := range before {
+			w.create(id, Created{})
+			w.asks(id, toDo())
+		}
+		w.create("sto_1", Created{})
+		a := w.starting("sto_1", "")
+		w.must(w.book.Do(a, satelle, w.loop.Worker))
+		result := a.Answer("", "")
+		result.Report = Report{Call: toAllow()}
+		w.must(w.book.Finish(result, satelle))
+		return w
+	}
+	reviewed := func(t *testing.T) *Set {
+		set := judging(startingAt(t, "code"), 1)
+		set.Actions.Allow = &ActionReview{Agent: "checker", Skill: "judge-allow", Refusals: 1}
+		return set
+	}
+	for name, c := range map[string]struct {
+		w   *world
+		who string
+	}{
+		"while it is reviewed":                {asked(t, reviewed(t)), ForReview},
+		"while it waits for the orchestrator": {asked(t, firstly(startingAt(t, "code"))), ForOrchestrator},
+		"while it waits for room":             {asked(t, allowing(startingAt(t, "code"), 1), "sto_0"), ForOrchestrator},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := c.w
+			w.isFor("sto_1", c.who)
+			id := w.called("sto_1").ID
+			w.refused(w.book.Withdraw(id, " ", orchestrator), "with a reason")
+			w.refused(w.book.Withdraw(id, "use the copy", Actor{Name: "agent", Kind: ledger.KindAgent}), "agent is neither")
+			w.must(w.book.Withdraw(id, "use the copy", orchestrator))
+			if r := w.item("sto_1").Refused; r == nil || r.Note != "use the copy" || r.Call.Act != toAllow().Act {
+				t.Errorf("the step is told %+v", r)
+			}
+			w.starting("sto_1", "")
+		})
+	}
+
+	w := asked(t, firstly(startingAt(t, "code")))
+	id := w.called("sto_1").ID
+	w.refused(w.book.Release(id, "", orchestrator), "with a reason")
+	w.must(w.book.Release(id, "it is needed", orchestrator))
+	w.isFor("sto_1", ForPerson)
+	w.refused(w.book.Withdraw(id, "use the copy", orchestrator), "is only for the operator")
+}
+
+func (w *world) runs(id string) (Action, string) {
+	w.t.Helper()
+	if w.item(id).Revision.ID == "" {
+		w.read(id)
+	}
+	a := w.starting(id, "")
+	w.must(w.book.Do(a, satelle, w.loop.Worker))
+	it := w.item(id)
+	return a, it.Replied.Permission(id)
+}
+
+func TestAPermissionIsGivenToOneRunOfItsStepAndNoOther(t *testing.T) {
+	t.Parallel()
+	allowed := func(t *testing.T, step, answer string) *world {
+		w := newWorld(t, manned(startingAt(t, step)))
+		w.create("sto_1", Created{})
+		w.asks("sto_1", toAllow())
+		w.replies("sto_1", answer, "")
+		return w
+	}
+	texts := map[string]string{}
+	for _, answer := range []string{"once", "always"} {
+		w := allowed(t, "code", answer)
+		at := w.now()
+		w.pass(time.Minute)
+		id := w.item("sto_1").Replied.ID
+		_, texts[answer] = w.runs("sto_1")
+		want := "action " + strconv.FormatUint(id, 10) + "\nallowed: Delete every picture\nto what: the bucket\ncommand: rm --all Bucket\nallowed by: ann, " + at.Format(time.RFC3339) +
+			"\nit covers this act on sto_1 for this one run of step code, and nothing else"
+		if texts[answer] != want {
+			t.Errorf("after %s the run is told\n%s\nand not\n%s", answer, texts[answer], want)
+		}
+		w.must(w.book.Restart())
+		if _, state := w.fold(); state.Items["sto_1"].Replied.Permission("sto_1") != want {
+			t.Errorf("read anew, the ledger gives %+v", state.Items["sto_1"].Replied)
+		}
+	}
+	if texts["once"] != texts["always"] {
+		t.Errorf("once gives\n%s\nand always\n%s", texts["once"], texts["always"])
+	}
+
+	w := allowed(t, "code", "always")
+	w.reports["coder"] = []Report{{Verdict: Passed}}
+	var had []bool
+	run := w.loop.Runners[KindAgent]
+	w.loop.Runners[KindAgent] = fake(func(ctx context.Context, a Action) Report {
+		it := w.item("sto_1")
+		had = append(had, it.Replied.Permission(a.Item) != "")
+		return run.Run(ctx, a)
+	})
+	w.exits("vet", 1)
+	w.until("sto_1", "done")
+	if len(had) < 2 || !had[0] || slices.Contains(had[1:], true) {
+		t.Errorf("after a gate failed the runs had it: %v", had)
+	}
+
+	w = allowed(t, "code", "once")
+	w.runs("sto_1")
+	w.asks("sto_1", toAllow())
+	if w.isFor("sto_1", ForPerson); w.called("sto_1").Title != toAllow().Title {
+		t.Error("the same act cannot be asked for again after it was allowed")
+	}
+
+	for name, again := range map[string]func(*world, Action){
+		"the host went away": func(w *world, _ Action) { w.must(w.book.Lapse("sto_1", w.loop.Worker, "gone", satelle)) },
+		"the agent was at its limit": func(w *world, a Action) {
+			r := a.Answer("", "")
+			r.Report = Report{Verdict: Cannot, Reason: "at its limit", Limit: &Limit{Account: Account{Program: "one"}, Until: w.now()}}
+			w.must(w.book.limited(r, satelle))
+		},
+	} {
+		w = allowed(t, "code", "once")
+		a, first := w.runs("sto_1")
+		again(w, a)
+		if _, second := w.runs("sto_1"); first == "" || second != "" {
+			t.Errorf("when %s, the runs had %q and %q", name, first, second)
+		}
+	}
+
+	const twoSteps = "start = \"first\"\n[steps.first]\ncommand = \"vet\"\npass = \"second\"\n[steps.second]\ncommand = \"vet\"\npass = \"done\"\n"
+	small := func(t *testing.T) *world {
+		w := newWorld(t, manned(smallFlow(t, "aaa", twoSteps)))
+		w.create("sto_1", Created{})
+		return w
+	}
+	for name, c := range map[string]struct {
+		open func(*testing.T) *world
+		then func(*world)
+		has  bool
+	}{
+		"an adoption at the same step": {small, func(w *world) {
+			w.applies(manned(smallFlow(w.t, "bbb", twoSteps)))
+			w.does(KindAdopt, "sto_1")
+		}, true},
+		"an adoption at another step": {small, func(w *world) {
+			w.applies(manned(smallFlow(w.t, "bbb", "start = \"second\"\n[steps.second]\ncommand = \"vet\"\npass = \"done\"\n")))
+			w.must(w.book.Adopt("sto_1", "second", "it is better", owner))
+		}, false},
+		"another workflow": {func(t *testing.T) *world {
+			w := newWorld(t, manned(loaded(t, inboxLook(t))))
+			w.waiting("sto_1")
+			return w
+		}, func(w *world) {
+			w.must(w.book.Reword("sto_1", Created{Title: "another", Category: "small", Repository: "child"}, owner))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := c.open(t)
+			w.asks("sto_1", toAllow())
+			w.replies("sto_1", "once", "")
+			c.then(w)
+			if r := w.item("sto_1").Replied; (r.Permission("sto_1") != "") != c.has {
+				t.Errorf("the item has %+v", r)
+			}
+		})
+	}
+
+	for name, leaves := range map[string]struct {
+		step string
+		do   func(*world)
+	}{
+		"a move there and back": {"code", func(w *world) {
+			w.must(w.book.Move("sto_1", "blocked", "", "wait", owner))
+			w.must(w.book.Move("sto_1", Prior, "", "go on", owner))
+		}},
+		"a step without work": {"blocked", func(w *world) { w.must(w.book.Move("sto_1", Prior, "", "go on", owner)) }},
+		"the answer taken back": {"code", func(w *world) {
+			w.back(w.item("sto_1").Given[0].Event)
+			w.replies("sto_1", "back", "why?")
+		}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newWorld(t, manned(startingAt(t, "code")))
+			w.create("sto_1", Created{})
+			if leaves.step != "code" {
+				w.must(w.book.Move("sto_1", leaves.step, "", "wait", owner))
+			}
+			w.asks("sto_1", toAllow())
+			w.replies("sto_1", "once", "")
+			if r := w.item("sto_1").Replied; r.Permission("sto_1") == "" {
+				t.Fatalf("it was not allowed: %+v", r)
+			}
+			leaves.do(w)
+			if _, had := w.runs("sto_1"); had != "" {
+				t.Errorf("the run has\n%s", had)
+			}
+		})
+	}
+}
+
+func TestAnActThatWasRefusedIsNotAskedForAgain(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	w.asks("sto_1", toAllow())
+	first := w.called("sto_1").ID
+	w.replies("sto_1", "no", "keep them until March")
+	same := toAllow()
+	same.Title, same.Reason, same.Refused = "Another title", "another reason", "another end"
+	same.Act, same.Target, same.Command = " delete  every\nPICTURE ", "The bucket", "rm  --all Bucket\n"
+	want := "the same act was refused before: ann answered action " + strconv.FormatUint(first, 10) + " with no at " + w.now().Format(time.RFC3339) + ": keep them until March"
+	_, err := w.book.Ask("sto_1", *same, orchestrator)
+	w.refused(err, want)
+	w.reports["coder"] = []Report{{Call: same}, {Verdict: Cannot, Reason: "enough"}}
+	w.settle()
+	if moves := w.moves("sto_1"); len(moves) == 0 || !strings.HasSuffix(moves[0].Reason, want) {
+		t.Fatalf("the step that asked again moved so: %+v\n%s", moves, w.history("sto_1"))
+	}
+	if _, err := w.book.Ask("sto_1", *same, orchestrator); err == nil {
+		t.Error("after a move the act can be asked for again")
+	}
+	w.create("sto_2", Created{})
+	w.asks("sto_2", same)
+	w.back(w.given("sto_2", "no"))
+	w.replies("sto_2", "back", "why?")
+	w.asks("sto_2", same)
+	w.replies("sto_2", "no", "")
+	for _, other := range []func(*Call){func(c *Call) { c.Act = "Copy every picture" }, func(c *Call) { c.Target = "another bucket" }, func(c *Call) { c.Command = "rm --all bucket" }} {
+		c := toAllow()
+		other(c)
+		w.asks("sto_2", c)
+		w.replies("sto_2", "once", "")
+	}
 }

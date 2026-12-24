@@ -194,7 +194,7 @@ func (p page) gives(name string) bool {
 			return true
 		}
 	}
-	return set.Actions != nil && slices.ContainsFunc([]*engine.ActionReview{set.Actions.Do, set.Actions.Decide}, func(r *engine.ActionReview) bool { return r != nil && r.Agent == name })
+	return slices.ContainsFunc(engine.CallKinds, func(kind string) bool { r := set.Actions.Of(kind); return r != nil && r.Agent == name })
 }
 
 func shortsOf(all []machine) string {

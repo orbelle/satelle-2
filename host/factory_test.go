@@ -92,6 +92,10 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"owner\""},
 		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = 0"},
 		`roles.user: "aks" is not a right: the rights are ask, follow`:                       {"satelle.toml", "items = 2", "items = 2\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]"},
+		"actions.allow: it needs an agent, a skill, and refusals of at least 1":              {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"reviewer\"\nrefusals = 1"},
+		`satelle.toml: actions.allow names agent "gone", and agents.toml does not hold it`:   {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
+		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
+		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "items = 2", "items = 2\n[actions]\nallow_at_once = 0"},
 		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = -1"},
 	} {
 		w := newTrial(t)
@@ -106,7 +110,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 	w := newTrial(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"orchestrator\"\ndealt = 3\nat_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2")
+	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"orchestrator\"\ndealt = 3\nat_once = 1\nallow_at_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2\n[actions.allow]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1")
 	if _, err := Check(w.Root); err != nil {
 		t.Fatalf("sound settings are refused: %v", err)
 	}

@@ -117,10 +117,12 @@ const (
 
 const verdictInWords = "- how to answer: end the reply with one JSON object and nothing more: {\"verdict\": \"passed\", \"failed\" or \"cannot\", \"reason\": \"why\"}\n"
 
-const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do or to decide, before the step runs again with the answer",` +
-	`"properties":{"kind":{"type":"string","enum":["do","decide"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it"},` +
+const actionSchema = `{"type":"object","description":"takes the place of the verdict: what the operator is asked to do, to decide or to allow, before the step runs again with the answer",` +
+	`"properties":{"kind":{"type":"string","enum":["do","decide","allow"]},"title":{"type":"string"},"reason":{"type":"string","description":"why no agent can do it; for allow: why you may not do it by yourself"},` +
 	`"steps":{"type":"array","items":{"type":"string"},"description":"for do: at least one"},"links":{"type":"array","items":{"type":"string"},"description":"for do, or left out"},` +
-	`"command":{"type":"string","description":"for do, or left out: what to copy and run"},"value":{"type":"string","description":"for do, or left out: the name of the value to give back"},` +
+	`"command":{"type":"string","description":"for do or allow, or left out: what to copy and run, and for allow the command that will be run"},"value":{"type":"string","description":"for do, or left out: the name of the value to give back"},` +
+	`"act":{"type":"string","description":"for allow: exactly what is allowed"},"target":{"type":"string","description":"for allow: what the act is applied to"},` +
+	`"refused":{"type":"string","description":"for allow: what happens if it is refused"},` +
 	`"options":{"type":"array","description":"for decide: at least two, and exactly one is recommended","items":{"type":"object","properties":{"title":{"type":"string"},` +
 	`"follows":{"type":"string","description":"what follows from it"},"recommended":{"type":"boolean"}},"required":["title","follows"],"additionalProperties":false}}},` +
 	`"required":["kind","title","reason"],"additionalProperties":false}`
@@ -133,7 +135,7 @@ const (
 	joinsSchema = `{"type":"array","description":"with the verdict passed: the IDs of open stories that already do what is asked, or left out","items":{"type":"string"}}`
 )
 
-const proposalSchema = `"only":{"type":"string","description":"left out unless nobody but the operator can deal with it: what only they have for it, in one line; it is a proposal"},`
+const proposalSchema = `"only":{"type":"string","description":"for do or decide, and left out unless nobody but the operator can deal with it: what only they have for it, in one line; it is a proposal"},`
 
 func (s session) actionSchema() string {
 	if !s.proposes {

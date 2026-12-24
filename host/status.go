@@ -242,8 +242,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				} else {
 					line := Line{Item: id, Step: it.Step, Since: &a.Since, Action: &a,
 						What: fmt.Sprintf("action %d was reviewed: %s: %s", c.ID, c.Review.Verdict, c.Review.Reason), Do: fmt.Sprintf("action pass|withdraw %d REASON", c.ID)}
+					if c.Review.Verdict == "" {
+						line.What = fmt.Sprintf("action %d waits for the orchestrator", c.ID)
+					}
 					if c.Waits != 0 {
-						line.What, line.Do = fmt.Sprintf("action %d waits: %s", c.ID, engine.NoRoom), fmt.Sprintf("action withdraw %d REASON", c.ID)
+						line.What, line.Do = fmt.Sprintf("action %d waits: %s", c.ID, c.NoRoom()), fmt.Sprintf("action withdraw %d REASON", c.ID)
 					}
 					s.Orchestrator = append(s.Orchestrator, line)
 				}

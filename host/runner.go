@@ -265,6 +265,7 @@ func (f *Factory) replied(it engine.Item, a engine.Action) ([]string, error) {
 		return nil, err
 	}
 	return []string{"SATELLE_ASKED=" + asked, "SATELLE_REPLY=" + r.Answer, "SATELLE_REPLY_NOTE=" + veil(r.Note),
+		"SATELLE_PERMISSION=" + veil(r.Permission(it.ID)),
 		"SATELLE_REFUSED=" + refused, "SATELLE_REFUSED_REASON=" + veil(no.Note)}, nil
 }
 
@@ -527,7 +528,11 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 		if err != nil {
 			return s, agent, made, err
 		}
-		facts = append(facts, fact{"action that the operator was asked for", indented(asked)}, fact{"answer of the operator", indented(r.Says())},
+		answer := fact{"answer of the operator", indented(r.Says())}
+		if permission := r.Permission(a.Item); permission != "" {
+			answer = fact{"permission", indented(permission)}
+		}
+		facts = append(facts, fact{"action that the operator was asked for", indented(asked)}, answer,
 			fact{"note of the operator", indented(r.Note)})
 		if r.Orchestrator {
 			facts = append(facts, fact{"answered by", "the orchestrator, " + r.By})

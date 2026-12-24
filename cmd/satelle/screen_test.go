@@ -200,6 +200,8 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 		{Sequence: 1, Operation: "engine.asked", Subject: "sto_a", Station: "code", Evidence: `{"First":true,"Call":{"Kind":"do","Title":"Ask only you","Reason":"it costs money","Only":"the card","By":"coder"}}`},
 		{Sequence: 2, Operation: "engine.released", Subject: "sto_a", Station: "code", Evidence: `{"ID":1,"Kind":"do","Only":"the account"}`},
 		{Sequence: 3, Operation: "engine.released", Subject: "sto_b", Station: "code", Evidence: `{"ID":9,"Reason":"it needs a key"}`},
+		{Sequence: 4, Operation: "engine.asked", Subject: "sto_c", Station: "code", Evidence: `{"First":true,"Call":{"Kind":"allow","Title":"Clean up","Reason":"it is for good","Act":"Delete it","Target":"the bucket","By":"coder"}}`},
+		{Sequence: 5, Operation: "engine.replied", Subject: "sto_c", Station: "code", Evidence: `{"ID":4,"Answer":"always"}`},
 	}
 	said := func(colours bool) string {
 		var out bytes.Buffer
@@ -207,13 +209,14 @@ func TestTheLogColoursOnlyTheMarkAndKeepsItsColumnsInLine(t *testing.T) {
 		return out.String()
 	}
 	bare, coloured := said(false), said(true)
-	for _, want := range []string{"asked do, waits for the orchestrator by coder: Ask only you ", "it costs money; proposed as what only you have: the card\n", "released 1 do, only you ", "  only you have: the account\n", "released 9 "} {
+	for _, want := range []string{"asked do, waits for the orchestrator by coder: Ask only you ", "it costs money; proposed as what only you have: the card\n", "released 1 do, only you ", "  only you have: the account\n", "released 9 ",
+		"asked allow, only you by coder: Clean up ", "it is for good; what will be done: Delete it; to what: the bucket\n", "replied 4 always: allowed for this one run, and wanted as a rule (Clean up)"} {
 		if !strings.Contains(bare, want) {
 			t.Errorf("the log does not say %q:\n%s", want, bare)
 		}
 	}
 	marked := regexp.MustCompile(`\x1b\[35m([^\x1b]+)\x1b\[39m`).FindAllStringSubmatch(coloured, -1)
-	if len(marked) != 1 || marked[0][1] != "only you" || !strings.Contains(coloured, "released 1 do, "+marked[0][0]) {
+	if len(marked) != 2 || marked[0][1] != "only you" || marked[1][1] != "only you" || !strings.Contains(coloured, "asked allow, "+marked[1][0]) || !strings.Contains(coloured, "released 1 do, "+marked[0][0]) {
 		t.Errorf("the coloured parts are %q in\n%q", marked, coloured)
 	}
 	if got := strings.NewReplacer(magenta, "", usual, "").Replace(coloured); got != bare {

@@ -19,14 +19,22 @@ import (
 const (
 	CallDo     = "do"
 	CallDecide = "decide"
+	CallAllow  = "allow"
 
 	ReplyDone   = "done"
 	ReplyCannot = "cannot"
 	ReplyNone   = "none"
 	ReplyBack   = "back"
+	ReplyOnce   = "once"
+	ReplyAlways = "always"
+	ReplyNo     = "no"
 
 	NoRoom = "the limit of actions that are open to the operator at once is reached"
+
+	thePermission = "the permission"
 )
+
+var CallKinds = []string{CallDo, CallDecide, CallAllow}
 
 type Call struct {
 	Kind    string   `toml:"kind"`
@@ -38,6 +46,9 @@ type Call struct {
 	Command string   `toml:"command,omitempty,multiline" json:",omitempty"`
 	Value   string   `toml:"value,omitempty" json:",omitempty"`
 	Options []Option `toml:"options,omitempty" json:",omitempty"`
+	Act     string   `toml:"act,omitempty" json:",omitempty"`
+	Target  string   `toml:"target,omitempty" json:",omitempty"`
+	Refused string   `toml:"refused,omitempty" json:",omitempty"`
 	By      string   `toml:"-" json:",omitempty"`
 }
 
@@ -70,13 +81,15 @@ type Replied struct {
 	Answer string
 	Note   string
 	By     string
+	At     time.Time
 
 	Orchestrator bool
+
+	used bool
 }
 
 type GivenAnswer struct {
 	Event uint64
-	At    time.Time
 	Replied
 	Over   string
 	OverAt time.Time
@@ -85,6 +98,7 @@ type GivenAnswer struct {
 	replied *Replied
 	refused *Replied
 	work    *Outcome
+	undone  bool
 }
 
 type takenBack struct {
@@ -149,6 +163,7 @@ func (c Call) Changed(change func(string) string) *Call {
 	}
 	c.Kind, c.Title, c.Reason, c.Only = change(c.Kind), change(c.Title), change(c.Reason), change(c.Only)
 	c.Command, c.Value = change(c.Command), change(c.Value)
+	c.Act, c.Target, c.Refused = change(c.Act), change(c.Target), change(c.Refused)
 	c.Steps, c.Links, c.Options = each(c.Steps), each(c.Links), slices.Clone(c.Options)
 	for i, o := range c.Options {
 		c.Options[i].Title, c.Options[i].Follows = change(o.Title), change(o.Follows)
@@ -164,12 +179,24 @@ func (c Call) fault() error {
 		return refuse("the action does not fit: "+format, args...)
 	}
 	switch {
-	case c.Kind != CallDo && c.Kind != CallDecide:
-		return wrong("its kind is %q, and not %s or %s", c.Kind, CallDo, CallDecide)
+	case !slices.Contains(CallKinds, c.Kind):
+		return wrong("its kind is %q, and not %s, %s or %s", c.Kind, CallDo, CallDecide, CallAllow)
 	case blank(c.Title):
 		return wrong("it has no title")
 	case blank(c.Reason):
 		return wrong("it has no reason")
+	case c.Kind == CallAllow && (len(c.Steps)+len(c.Links)+len(c.Options) != 0 || c.Value != "" || c.Only != ""):
+		return wrong("an %s has no steps, links, value, options or only", CallAllow)
+	case c.Kind == CallAllow && blank(c.Act):
+		return wrong("an %s names in act exactly what is allowed", CallAllow)
+	case c.Kind == CallAllow && blank(c.Target):
+		return wrong("an %s names in target what the act is applied to", CallAllow)
+	case c.Kind == CallAllow && blank(c.Refused):
+		return wrong("an %s says in refused what happens without it", CallAllow)
+	case c.Kind == CallAllow:
+		return nil
+	case c.Act != "" || c.Target != "" || c.Refused != "":
+		return wrong("a %s has no act, target or refused", c.Kind)
 	case severalLines(c.Only):
 		return wrong("what only the operator has for it is one line")
 	case c.Kind == CallDo && (len(c.Steps) == 0 || slices.ContainsFunc(c.Steps, blank)):
@@ -202,8 +229,11 @@ func (c Call) fault() error {
 }
 
 func (c Call) Answers() (answers []string) {
-	if c.Kind == CallDo {
+	switch c.Kind {
+	case CallDo:
 		return []string{ReplyDone, ReplyCannot, ReplyBack}
+	case CallAllow:
+		return []string{ReplyOnce, ReplyAlways, ReplyNo, ReplyBack}
 	}
 	for i := range c.Options {
 		answers = append(answers, strconv.Itoa(i+1))
@@ -215,7 +245,62 @@ func (r Replied) Says() string {
 	if n, err := strconv.Atoi(r.Answer); err == nil && n > 0 && n <= len(r.Call.Options) {
 		return r.Answer + ": " + r.Call.Options[n-1].Title
 	}
+	means := map[string]string{ReplyOnce: "allowed for this one run", ReplyAlways: "allowed for this one run, and wanted as a rule", ReplyNo: "refused"}
+	if said := means[r.Answer]; r.Call.Kind == CallAllow && said != "" {
+		return r.Answer + ": " + said
+	}
 	return r.Answer
+}
+
+func (r *Replied) allows() bool {
+	return r != nil && r.Call.Kind == CallAllow && (r.Answer == ReplyOnce || r.Answer == ReplyAlways)
+}
+
+func (r *Replied) Permission(item string) string {
+	if !r.allows() {
+		return ""
+	}
+	text := fmt.Sprintf("action %d\nallowed: %s\nto what: %s", r.ID, r.Call.Act, r.Call.Target)
+	if command := strings.Trim(r.Call.Command, "\n"); command != "" {
+		text += "\ncommand: " + command
+	}
+	return text + fmt.Sprintf("\nallowed by: %s, %s\nit covers this act on %s for this one run of step %s, and nothing else", r.By, r.At.UTC().Format(time.RFC3339), item, r.Step)
+}
+
+func (it *Item) usesPermission() {
+	if !it.Replied.allows() {
+		return
+	}
+	if it.Replied.used {
+		it.Replied = nil
+		return
+	}
+	now := *it.Replied
+	now.used = true
+	it.Replied = &now
+}
+
+func (it *Item) dropsPermission() {
+	if it.Replied.allows() {
+		it.Replied = nil
+	}
+}
+
+func (c Call) sameAct(other Call) bool {
+	words := func(text string) string { return strings.Join(strings.Fields(text), " ") }
+	return strings.EqualFold(words(c.Act), words(other.Act)) && strings.EqualFold(words(c.Target), words(other.Target)) && words(c.Command) == words(other.Command)
+}
+
+func (it *Item) mayAsk(c Call) error {
+	if err := c.fault(); err != nil || c.Kind != CallAllow {
+		return err
+	}
+	for _, g := range slices.Backward(it.Given) {
+		if !g.undone && g.Call.Kind == CallAllow && g.Answer == ReplyNo && g.Call.sameAct(c) {
+			return refuse("%s", strings.TrimSuffix(fmt.Sprintf("the same act was refused before: %s answered action %d with %s at %s: %s", g.By, g.ID, g.Answer, g.At.UTC().Format(time.RFC3339), g.Note), ": "))
+		}
+	}
+	return nil
 }
 
 func (c OpenCall) Unmarked() bool { return c.First && c.Mark == "" && c.For == ForPerson }
@@ -225,13 +310,20 @@ func (c OpenCall) orchestrators() bool { return c.First && c.Mark == "" && !c.Ow
 func (c OpenCall) awaits() string {
 	switch {
 	case c.Waits != 0:
-		return fmt.Sprintf("waits for room, action %d: %s: %s", c.ID, c.Title, NoRoom)
+		return fmt.Sprintf("waits for room, action %d: %s: %s", c.ID, c.Title, c.NoRoom())
 	case c.For == ForReview:
 		return fmt.Sprintf("waits until action %d is reviewed", c.ID)
 	case c.For == ForOrchestrator, c.Unmarked():
 		return fmt.Sprintf("waits for the orchestrator, action %d: %s", c.ID, c.Title)
 	}
 	return fmt.Sprintf("waits for the operator, action %d: %s", c.ID, c.Title)
+}
+
+func (c Call) NoRoom() string {
+	if c.Kind == CallAllow {
+		return NoRoom + ", of all kinds or of " + CallAllow + " alone"
+	}
+	return NoRoom
 }
 
 func EndsWork(e ledger.Event) bool {
@@ -250,7 +342,7 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 		if open := v.it.Call; open != nil {
 			return entry{}, refuse("%s has an open action already, %d: %s", id, open.ID, open.Title)
 		}
-		if err := c.fault(); err != nil {
+		if err := v.it.mayAsk(c); err != nil {
 			return entry{}, err
 		}
 		c.By, c.Only = by.Name, strings.TrimSpace(c.Only)
@@ -366,6 +458,7 @@ func (it *Item) takenBack(e ledger.Event, at time.Time, answer uint64) error {
 		return fmt.Errorf("%s has no answer %d that can be taken back", it.ID, answer)
 	}
 	g := it.Given[i]
+	it.changesLast(func(g *GivenAnswer) { g.undone = true })
 	it.resume(at)
 	it.again(e.Sequence, at)
 	it.Call, it.Replied, it.Refused, it.Work = g.call, g.replied, g.refused, g.work
@@ -450,6 +543,7 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 			return entry{}, refuse("an action is passed or withdrawn with a reason")
 		case err != nil:
 			return entry{}, err
+		case op == OpWithdrawn && it.Call.Kind == CallAllow && it.Call.For != ForPerson:
 		case op == OpWithdrawn && it.Call.Mark != "" && by.Kind != ledger.KindPerson:
 			return entry{}, it.Call.onlyOperator()
 		case it.Call.For != ForOrchestrator:
@@ -523,7 +617,10 @@ func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 	}
 	it.Call = &OpenCall{Call: *v.Call, ID: e.Sequence, At: at, Step: it.Step, For: ForReview, Added: v.Attempt == 0, Said: v.Reason, Revision: v.Revision,
 		First: v.First, Own: v.Attempt == 0 && e.ActorKind == ledger.KindAgent}
-	if f.applied.set(it.Version).Actions.of(v.Call.Kind) == nil {
+	if v.Call.Kind == CallAllow {
+		it.Call.Mark = thePermission
+	}
+	if f.applied.set(it.Version).Actions.Of(v.Call.Kind) == nil {
 		it.goesOn(e.Sequence, at)
 	}
 }
@@ -542,27 +639,34 @@ func (it *Item) lineUp(seq uint64, at time.Time) *OpenCall {
 }
 
 func (it *Item) goesOn(seq uint64, at time.Time) {
-	if it.Call.First {
+	switch {
+	case it.Call.First && it.Call.Kind != CallAllow:
 		it.hands(ForPerson, at)
-		return
+	case it.Call.First && !it.Call.Added:
+		it.hands(ForOrchestrator, at)
+	default:
+		it.lineUp(seq, at)
 	}
-	it.lineUp(seq, at)
 }
 
 func (f *folder) opens(at time.Time) {
 	for {
 		var next *Item
-		open := 0
+		open, allows := 0, 0
 		for _, it := range f.called {
-			switch {
-			case it.Call.Unmarked():
-			case it.Call.For == ForPerson:
+			if it.Call.For == ForPerson && !it.Call.Unmarked() {
 				open++
-			case it.Call.Waits != 0 && (next == nil || it.Call.Waits < next.Call.Waits):
+				if it.Call.Kind == CallAllow {
+					allows++
+				}
+			}
+		}
+		for _, it := range f.called {
+			if it.Call.Waits != 0 && (next == nil || it.Call.Waits < next.Call.Waits) && f.applied.set(f.applied.Current).Actions.room(it.Call.Kind, open, allows) {
 				next = it
 			}
 		}
-		if next == nil || !f.applied.set(f.applied.Current).Actions.room(open) {
+		if next == nil {
 			return
 		}
 		next.hands(ForPerson, at)
@@ -576,13 +680,13 @@ func (f *folder) reviewed(it *Item, e ledger.Event, at time.Time, v Result) {
 		return
 	}
 	if v.Verdict == Failed && !it.Call.Added {
-		if it.Refusals++; it.Refusals < f.applied.set(it.Version).Actions.of(it.Call.Kind).Refusals {
+		if it.Refusals++; it.Refusals < f.applied.set(it.Version).Actions.Of(it.Call.Kind).Refusals {
 			it.refused(e, at, v.Reason)
 			return
 		}
 	}
 	to := ForOrchestrator
-	if it.Call.First {
+	if it.Call.First && it.Call.Kind != CallAllow {
 		to = ForPerson
 	}
 	it.hands(to, at).Review = Outcome{Verdict: v.Verdict, Reason: v.Reason}
@@ -600,20 +704,24 @@ func (it *Item) again(seq uint64, at time.Time) {
 }
 
 func (it *Item) replied(e ledger.Event, at time.Time, v reply) {
-	said := Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor, Orchestrator: e.ActorKind == ledger.KindAgent}
-	it.Given = append(slices.Clone(it.Given), GivenAnswer{Event: e.Sequence, At: at, Replied: said, call: it.Call, replied: it.Replied, refused: it.Refused, work: it.Work})
+	said := Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor, At: at, Orchestrator: e.ActorKind == ledger.KindAgent}
+	it.Given = append(slices.Clone(it.Given), GivenAnswer{Event: e.Sequence, Replied: said, call: it.Call, replied: it.Replied, refused: it.Refused, work: it.Work})
 	it.Replied = &said
 	it.Refused = nil
 	it.again(e.Sequence, at)
 }
 
 func (r *Replied) at(step string) *Replied {
+	if r.allows() && r.Step != step {
+		return nil
+	}
 	along := *r
 	along.Step = step
 	return &along
 }
 
 func (it *Item) takesAlong(was Step, v Action) {
+	it.dropsPermission()
 	for _, had := range []**Replied{&it.Replied, &it.Refused} {
 		switch r := *had; {
 		case r == nil || r.Step != v.Step:

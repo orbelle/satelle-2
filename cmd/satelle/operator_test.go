@@ -469,3 +469,59 @@ func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T
 	w.at("done", third)
 	w.stop()
 }
+
+const wiping = `asks-plan {"kind":"allow","title":"Wipe the store","reason":"nobody can bring it back","act":"Delete every part","target":"the store of parts","command":"wipe --all","refused":"the store stays full"}`
+
+func TestAnAgentAsksForPermissionAndTheOperatorAllowsOrRefusesIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	allowed, refused := w.story("Part allowed", part("allowed", "2", "2")+"\n"+wiping), w.story("Part refused", part("refused", "2", "2")+"\n"+wiping)
+	w.serve()
+	waiting := func(id string, not string) (action string) {
+		t.Helper()
+		w.until("the orchestrator has the request of "+id, func() bool {
+			for _, l := range w.status().Orchestrator {
+				if l.Item == id && l.Action != nil && fmt.Sprint(l.Action.ID) != not {
+					action = fmt.Sprint(l.Action.ID)
+				}
+			}
+			return action != ""
+		})
+		return action
+	}
+	env := w.env
+	session := func(do func()) {
+		w.env = append(slices.Clone(env), "CLAUDECODE=1")
+		do()
+		w.env = env
+	}
+	withdrawn := waiting(allowed, "")
+	first, second := "", waiting(refused, "")
+	w.contains(w.ok("status"), "\nStopped 2\n", "    action "+withdrawn+" waits for the orchestrator\n", "    satelle action pass|withdraw "+withdrawn+" REASON")
+	session(func() {
+		w.ok("action", "withdraw", withdrawn, "try", "it", "again")
+		first = waiting(allowed, withdrawn)
+		w.ok("action", "pass", first, "it", "is", "needed")
+		w.ok("action", "pass", second, "it", "is", "needed")
+		w.refused("is only for the operator", "reply", first, "once", "I know")
+		w.refused("is only for the operator", "action", "withdraw", first, "too late")
+	})
+	w.contains(w.ok("status"), "    action "+first+", allow, only you: Wipe the store\n    nobody can bring it back\n    only you have: the permission\n    what will be done: Delete every part\n"+
+		"    to what: the store of parts\n    with the command:\n    wipe --all\n    if it is refused: the store stays full\n    satelle reply "+first+" once|always|no|back NOTE")
+	w.contains(w.ok("reply", first, "always"), "answered Wipe the store: always: allowed for this one run, and wanted as a rule")
+	w.ok("reply", second, "no", "keep", "it")
+	w.at("done", allowed, refused)
+	for what, has := range map[string][]string{
+		"the reason of the withdrawal": {"- item: " + allowed, "- why it was refused: try it again\n"},
+		"the permission":               {"- item: " + allowed, "- permission: action " + first + "\n  allowed: Delete every part\n  to what: the store of parts\n  command: wipe --all\n  allowed by: ", "it covers this act on " + allowed + " for this one run of step plan, and nothing else\n"},
+		"the refusal":                  {"- item: " + refused, "- answer of the operator: no: refused\n", "- note of the operator: keep it\n"},
+	} {
+		if n := w.prompts(append(has, "- step: plan\n")...); n != 1 {
+			t.Errorf("%d sessions were told %s", n, what)
+		}
+	}
+	w.logs(allowed, "asked allow, only you by planner: Wipe the store", "what will be done: Delete every part; to what: the store of parts", "withdrawn "+withdrawn, "try it again", "released "+first,
+		"replied "+first+" always: allowed for this one run, and wanted as a rule (Wipe the store)")
+	w.logs(refused, "replied "+second+" no: refused (Wipe the store)", "keep it")
+	w.stop()
+}

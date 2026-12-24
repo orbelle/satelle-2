@@ -47,6 +47,9 @@ type Actions struct {
 	AtOnce *int `toml:"at_once" json:",omitempty"`
 	Do     *ActionReview
 	Decide *ActionReview
+	Allow  *ActionReview `json:",omitempty"`
+
+	AllowAtOnce *int `toml:"allow_at_once" json:",omitempty"`
 }
 
 type ActionReview struct {
@@ -55,20 +58,23 @@ type ActionReview struct {
 	Refusals int
 }
 
-func (a *Actions) of(kind string) *ActionReview {
+func (a *Actions) Of(kind string) *ActionReview {
 	switch {
 	case a == nil:
 		return nil
 	case kind == CallDo:
 		return a.Do
+	case kind == CallAllow:
+		return a.Allow
 	}
 	return a.Decide
 }
 
 func (a *Actions) OrchestratorFirst() bool { return a != nil && a.First == ForOrchestrator }
 
-func (a *Actions) room(open int) bool {
-	return a == nil || a.AtOnce == nil || open < *a.AtOnce
+func (a *Actions) room(kind string, open, allows int) bool {
+	under := func(n int, most *int) bool { return most == nil || n < *most }
+	return a == nil || under(open, a.AtOnce) && (kind != CallAllow || under(allows, a.AllowAtOnce))
 }
 
 type Applies struct {

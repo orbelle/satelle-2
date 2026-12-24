@@ -106,8 +106,8 @@ func (r reach) walk(it *Item, brings bool) {
 }
 
 func (r reach) reviewers(a *Actions) {
-	for _, kind := range []string{CallDo, CallDecide} {
-		if by := a.of(kind); by != nil {
+	for _, kind := range CallKinds {
+		if by := a.Of(kind); by != nil {
 			r.names[by.Agent] = true
 		}
 	}
