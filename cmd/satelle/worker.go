@@ -86,8 +86,8 @@ func (c call) worker(here string) error {
 		}
 		return c.startWorker()
 	}
-	trust := slices.Contains(c.args, "--trust")
-	args := slices.DeleteFunc(slices.Clone(c.args), func(a string) bool { return a == "--trust" })
+	trust, tools := slices.Contains(c.args, "--trust"), slices.Contains(c.args, "--tools")
+	args := slices.DeleteFunc(slices.Clone(c.args), func(a string) bool { return a == "--trust" || a == "--tools" })
 	if len(args) != 1 {
 		return errUsage
 	}
@@ -103,7 +103,7 @@ func (c call) worker(here string) error {
 	if _, err := c.who(f, "worker"); err != nil {
 		return err
 	}
-	return f.MakeWorker(c.ctx, host.Remote{Machine: args[0], Trust: trust, Version: Version, Line: version(), Released: Build == released,
+	return f.MakeWorker(c.ctx, host.Remote{Machine: args[0], Trust: trust, Tools: tools, Version: Version, Line: version(), Released: Build == released,
 		In: os.Stdin, Out: c.out, Say: c.step})
 }
 

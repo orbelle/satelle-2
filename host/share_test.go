@@ -231,6 +231,29 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	}
 }
 
+func TestAScriptGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"../tools.toml": listOf("quill", "1.2")}, nil)
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	a.raise("sto_1")
+	const lack = "it has not got tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill"
+	a.waits("sto_1", "no machine can do it: ", "(machine 1): "+lack, "(machine 2): "+lack)
+	b.gets("quill", "1.2")
+	a.until("the story ends", func() bool { return a.ended("sto_1") })
+	for _, step := range a.did("sto_1", engine.OpStarted) {
+		if step.Worker != "host 2" {
+			t.Errorf("the script was given to %s, which has not got its tool", step.Worker)
+		}
+	}
+	b.until("the prime tells the others what it lacks and how to mend it", func() bool {
+		return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool {
+			return h.Prime && strings.Contains(strings.Join(h.TakesLess(), "\n"), lack) && len(h.Nowhere()) == 0
+		})
+	})
+}
+
 func TestAStepWhoseLeaseEndsIsGivenOutAgainAndTheLateResultIsRefused(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
@@ -1113,7 +1136,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	}
 	w.role.know([]cloud.Host{this, that})
 	w.begin("sto_1", "host 2")
-	if why, full := w.unfit(t.Context(), that, next, "child", w.held()["host 2"]); why != "it works on 1 of 1 items" || !full {
+	if why, full := w.unfit(t.Context(), that, next, "child", w.held()["host 2"]); why != "it works on 1 of 1 items" || full != crowded {
 		t.Errorf("a second item for a host whose number is 1: %q", why)
 	}
 }
@@ -1152,6 +1175,41 @@ func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 		}
 		w.count("sto_2", -c.here)
 		w.count("sto_3", -c.here)
+	}
+}
+
+func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{toolsFile: listOf("quill", "1.2")})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	const quill = "tool quill 1.2"
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	w.able.found[quill] = finding{fault: "it is gone"}
+	for _, c := range []struct {
+		name  string
+		other offer
+		off   bool
+		want  []string
+	}{
+		{"both lack the tool", offer{Items: 1, Has: has, Lacks: map[string]string{quill: "it is gone"}}, false, []string{"sto_1"}},
+		{"the other is only full", offer{Items: 1, Has: append(has, quill), Full: "pressed"}, false, nil},
+		{"the other has not looked yet", offer{Items: 1, Has: has}, false, nil},
+		{"the serve of the other is off", offer{Items: 1, Has: append(has, quill)}, true, []string{"sto_1"}},
+	} {
+		text, err := json.Marshal(c.other)
+		must(t, err)
+		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})
+		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
+		must(t, w.meets("sto_1", why, len(full) != 0))
+		var said offer
+		must(t, json.Unmarshal(w.offer(t.Context()), &said))
+		if who != "" || !slices.Equal(said.Nowhere, c.want) || strings.HasPrefix(said.Waits["sto_1"], "no machine can do it: ") != (c.want != nil) {
+			t.Errorf("%s: it goes to %q, %v are marked, and it waits for %q", c.name, who, said.Nowhere, said.Waits["sto_1"])
+		}
 	}
 }
 

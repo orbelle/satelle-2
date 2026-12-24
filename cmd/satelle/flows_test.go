@@ -30,6 +30,9 @@ func TestAStoryGoesFromStoryNewToACommitOnMain(t *testing.T) {
 	if n := strings.Count(w.read("notes"), "published "); n != 1 {
 		t.Fatalf("published %d times", n)
 	}
+	if now := w.ok("status"); strings.Contains(now, "machines lack") || strings.Contains(now, "tool ") {
+		t.Errorf("status of a factory without a list names a tool:\n%s", now)
+	}
 	shown := w.ok("story", "show", id)
 	for _, text := range []string{"Add the part one", "The child needs the part one.", "unit", "review finds nothing wrong"} {
 		if !strings.Contains(shown, text) {

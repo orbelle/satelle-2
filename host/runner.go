@@ -18,6 +18,8 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+const noProgram = 127
+
 var satelle = engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle}
 
 type runner func(context.Context, engine.Action) (engine.Report, error)
@@ -104,6 +106,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	}
 	if err != nil {
 		r = engine.Report{Verdict: engine.Cannot, Reason: err.Error(), Refused: r.Refused, Barred: r.Barred}
+	}
+	if r.Verdict == engine.Cannot && a.Kind != engine.KindCheck {
+		c.f.able.forgetTools()
 	}
 	if r.Verdict == engine.Cannot && a.Agent != "" {
 		c.f.able.forget(c.f.needOf(ctx, a.Item, a.Agent))
@@ -319,7 +324,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: s.config.environ(), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: f.environ(s.config), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -368,6 +373,9 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	}
 	defer os.RemoveAll(c.scratch)
 	code, err := c.outcome()
+	if code == noProgram {
+		f.able.forgetTools()
+	}
 	a.Command = filepath.Base(a.Command)
 	r := engine.Commands{Hide: veil}.Read(a, c.scratch, code, err)
 	if a.Raises != nil && r.Verdict == engine.Passed {

@@ -129,12 +129,13 @@ func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 func TestAMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
-	m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1)), begun{Tools: map[string]string{"quill": "its sum is another"}})
+	m := s.lone(agentWork("workflows/scripted.toml", strings.Replace(oneStep, "\"small\"", "\"scripted\"", 1), toolsFile, listOf("quill", "1.2")), begun{Tools: map[string]string{"quill": "its sum is another"}})
 	m.remote("")
 	m.serve()
 	must(t, m.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child", Workflow: "scripted"}, ann))
-	m.waits("sto_1", "it has not got tool quill: its sum is another")
-	m.lacking("tool quill: its sum is another")
+	const lack = "tool quill 1.2: quill is not on the PATH; when it was started: its sum is another; start this machine again"
+	m.waits("sto_1", "it has not got "+lack)
+	m.lacking(lack)
 	m.raise("sto_2")
 	m.until("the work of the agent ends", func() bool { return m.ended("sto_2") })
 	if len(m.did("sto_1", engine.OpStarted)) != 0 {
@@ -145,15 +146,14 @@ func TestAMissingToolKeepsAwayOnlyTheWorkThatNeedsIt(t *testing.T) {
 func TestAToolThatNoAgentUsesIsNamedAlsoWhenItIsAnAgentProgram(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)
-	m := s.lone(agentWork(), begun{Tools: map[string]string{"claude": "its sum is another", "grok": "its address is gone"}})
+	m := s.lone(agentWork(toolsFile, listOf("claude", "7.1")+listOf("grok", "7.1")), begun{Tools: map[string]string{"claude": "its sum is another", "grok": "its address is gone"}})
 	m.remote("")
 	m.serve()
-	m.lacking("tool grok: its address is gone")
+	m.lacking("its address is gone")
+	m.lacking("its sum is another")
 	m.checksEnd()
-	now, err := m.Status(t.Context())
-	must(t, err)
-	if slices.ContainsFunc(now.Lacks, func(l cloud.Lack) bool { return l.What == "tool claude" }) {
-		t.Errorf("AC4: the tool of an agent is named twice: %+v", now.Lacks)
+	if needs, err := m.toolNeeds(t.Context(), engine.Action{Command: "small"}); err != nil || !slices.Equal(needs, []string{"tool grok 7.1"}) {
+		t.Errorf("a script needs the tools %q, %v", needs, err)
 	}
 	c, err := m.agent(t.Context(), "", "coder")
 	must(t, err)

@@ -911,17 +911,23 @@ In the factory, on a machine that has joined, is signed in and serves it:
 ```sh
 satelle worker nuc            # nuc is the name that ssh knows the other machine by
 satelle worker nuc --trust    # also lets an agent program there trust the folder of the factory
+satelle worker nuc --tools    # also installs there what is missing of tools.toml
 ```
 
 - It puts this release, the factory and its repositories on that machine, signs
-  it in as a device, joins it, starts the service there and checks each agent as
-  the service runs it. Each step is shown, and a fault with what mends it.
+  it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
+  factory, starts the service there and checks each agent as the service runs it.
+  Each step is shown, and a fault with what mends it.
 - It needs ssh without a password to that machine, a git remote for the factory
   and each repository, and access to those remotes from there.
 - The sign-in is confirmed in a browser on any machine. No key, token or
   password goes over ssh.
 - An agent program that must trust a folder is told so after a `yes`, or with
   `--trust`, for the folder of the factory alone.
+- A tool that is missing there, or of another version, is installed after a `yes`,
+  or with `--tools`: from the address in the list, after its sha256, and for
+  Satelle alone. The programs that are there stay as they are. While one is
+  missing it says what the machine can do without it.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger.

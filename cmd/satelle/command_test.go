@@ -136,6 +136,9 @@ func TestDoctorNamesEachFaultWithItsRepairAndChangesNothing(t *testing.T) {
 			t.Errorf("doctor does not say that %s works: %+v", name, found)
 		}
 	}
+	if slices.ContainsFunc(found, func(f host.Finding) bool { return strings.HasPrefix(f.What, "tool") }) {
+		t.Errorf("doctor names a tool of a factory without a list: %+v", found)
+	}
 	if after := w.snapshot(); after != before {
 		t.Errorf("doctor changed the factory from\n%s\nto\n%s", before, after)
 	}

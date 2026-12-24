@@ -52,8 +52,12 @@ func (c Config) environ(keep ...string) []string {
 	})
 }
 
+func (f *Factory) environ(c Config, keep ...string) []string {
+	return append(c.environ(keep...), "PATH="+f.path())
+}
+
 func (f *Factory) around(ctx context.Context, c Config, agent Agent) ([]string, error) {
-	env := c.environ(agent.SignIn...)
+	env := f.environ(c, agent.SignIn...)
 	if !f.role.started {
 		return env, nil
 	}
@@ -95,7 +99,7 @@ func (f *Factory) read(ctx context.Context, name string, s Secret) (string, erro
 	argv := append(through, s.Command)
 	cmd := exec.CommandContext(ctx, argv[0], argv[1:]...)
 	cmd.Dir = f.Root
-	cmd.Env = append(os.Environ(), "SATELLE_SECRET="+name)
+	cmd.Env = append(os.Environ(), "PATH="+f.path(), "SATELLE_SECRET="+name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Cancel = func() error { return group{id: cmd.Process.Pid, kept: true}.signal() }
 	out, err := cmd.Output()

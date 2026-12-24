@@ -97,9 +97,11 @@ var usage = `satelle COMMAND
                                     with --work it signs machines in only to work for FACTORY
   key ls [URL]                      list your keys
   key revoke NAME [URL]             revoke a key, and end the sign-ins that were made with it
-  worker MACHINE [--trust]          make the machine with that ssh name a worker of this factory, or mend one: the
+  worker MACHINE [--trust] [--tools]
+                                    make the machine with that ssh name a worker of this factory, or mend one: the
                                     program, factory, repositories, sign-in, join and service, and a check of each
-                                    agent; --trust lets an agent program there trust the folder of the factory
+                                    tool and agent; --trust lets an agent program there trust the folder of the
+                                    factory; --tools installs there what is missing of tools.toml, for Satelle alone
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and

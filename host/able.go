@@ -34,7 +34,6 @@ const (
 )
 
 func agentOf(name string) string      { return cloud.OfAgent + name }
-func toolOf(name string) string       { return ofTool + name }
 func secretOf(name string) string     { return "secret " + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return "a git remote of repository " + name }
@@ -55,6 +54,7 @@ type able struct {
 	hub    string
 	noting sync.Mutex
 	kept   string
+	listed string
 }
 
 func (a *able) offer(load *cloud.Load) offer {
@@ -132,6 +132,24 @@ func (a *able) forget(need string) {
 	delete(a.found, need)
 }
 
+func (a *able) forgetTools() {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return strings.HasPrefix(need, ofTool) })
+}
+
+func (o offer) hasNot(needs []string) (why string, surely bool) {
+	for _, need := range needs {
+		if why := o.Lacks[need]; why != "" {
+			return fmt.Sprintf("it has not got %s: %s", need, why), true
+		}
+		if !slices.Contains(o.Has, need) {
+			return "it has not said that it has " + need, false
+		}
+	}
+	return "", false
+}
+
 func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	a.mu.Lock()
 	was, ok := a.found[need]
@@ -146,6 +164,65 @@ func (a *able) learn(need string, good, bad time.Duration, look func() error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.found[need] = now
+}
+
+type learner func(need string, good, bad time.Duration, do func() error)
+
+func (f *Factory) looks(ctx context.Context) (look learner, known map[string]bool) {
+	known = map[string]bool{}
+	return func(need string, good, bad time.Duration, do func() error) {
+		known[need] = true
+		if ctx.Err() == nil {
+			f.able.learn(need, good, bad, do)
+		}
+	}, known
+}
+
+func (a *able) keepOnly(known map[string]bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return !known[need] })
+}
+
+func (f *Factory) learnTools(ctx context.Context, source string, look learner) error {
+	if f.able.listed != source {
+		f.able.forgetTools()
+		f.able.listed = source
+	}
+	tools, err := f.toolsAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		t := tools[name]
+		look(toolOf(name, t.Version), accessGood, again, func() error {
+			_, err := f.toolFault(ctx, name, t)
+			if err == nil {
+				return nil
+			}
+			if why := f.begun.Tools[name]; why != "" {
+				err = fmt.Errorf("%w; when it was started: %s", err, why)
+			}
+			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
+		})
+	}
+	return nil
+}
+
+func (f *Factory) learnAlone(ctx context.Context) error {
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	if f.lacksAt(ctx, source) != nil {
+		return nil
+	}
+	look, known := f.looks(ctx)
+	if err := f.learnTools(ctx, source, look); err != nil {
+		return err
+	}
+	f.able.keepOnly(known)
+	return f.noteLacks()
 }
 
 func (f *Factory) learn(ctx context.Context) error {
@@ -169,13 +246,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		return err
 	}
 	f.able.under(c.Machine.Pressure)
-	known := map[string]bool{}
-	look := func(need string, good, bad time.Duration, do func() error) {
-		known[need] = true
-		if ctx.Err() == nil {
-			f.able.learn(need, good, bad, do)
-		}
-	}
+	look, known := f.looks(ctx)
 	f.able.mu.Lock()
 	f.able.items = c.Machine.Items
 	f.able.mu.Unlock()
@@ -203,16 +274,8 @@ func (f *Factory) learn(ctx context.Context) error {
 			return r.lets(ctx, remote)
 		})
 	}
-	for _, name := range slices.Sorted(maps.Keys(f.begun.Tools)) {
-		if slices.ContainsFunc(slices.Collect(maps.Values(agents)), func(a Agent) bool { return a.Program == name }) {
-			continue
-		}
-		look(toolOf(name), again, again, func() error {
-			if why := f.begun.Tools[name]; why != "" {
-				return errors.New(why)
-			}
-			return nil
-		})
+	if err := f.learnTools(ctx, source, look); err != nil {
+		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
 		if c.onlyRemotes(name) {
@@ -233,8 +296,8 @@ func (f *Factory) learn(ctx context.Context) error {
 		})
 	}
 	f.learnTrials(ctx, c, agents, look)
+	f.able.keepOnly(known)
 	f.able.mu.Lock()
-	maps.DeleteFunc(f.able.found, func(need string, _ finding) bool { return !known[need] })
 	f.able.whole = f.able.whole || ctx.Err() == nil
 	f.able.mu.Unlock()
 	return f.noteLacks()
@@ -346,7 +409,7 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" {
 		return nil
 	}
 	if f.unchecked() {
@@ -362,6 +425,9 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 				o.Waits[it.ID] = veil(why.(obstacle).why)
 				if why.(obstacle).full {
 					o.Places = append(o.Places, it.ID)
+				}
+				if strings.HasPrefix(why.(obstacle).why, nobody) {
+					o.Nowhere = append(o.Nowhere, it.ID)
 				}
 			}
 			return true

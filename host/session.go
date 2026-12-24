@@ -119,7 +119,7 @@ func (f *Factory) ask(ctx context.Context, agent Agent, s session, env []string)
 
 func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []string) (*child, error) {
 	use := adapters[agent.Program]
-	program, err := exec.LookPath(agent.Program)
+	program, err := f.finds(agent.Program)
 	if err != nil {
 		fault := fmt.Errorf("%s is not installed on this machine", agent.Program)
 		if why := f.begun.Tools[agent.Program]; why != "" {

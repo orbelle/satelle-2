@@ -1,12 +1,10 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"maps"
 	"math"
 	"slices"
 	"strings"
@@ -36,6 +34,17 @@ const onlyPrime = "only the prime does this step"
 const (
 	noLabel   = "it has not got a label of this work"
 	onlyLabel = "it takes only work that names its label"
+)
+
+const nobody = "no machine can do it: "
+
+type refusing int
+
+const (
+	perhaps refusing = iota
+	crowded
+	never
+	wanting
 )
 
 type parcel struct {
@@ -682,8 +691,9 @@ type offer struct {
 	Waits   map[string]string `json:"waits,omitempty"`
 	Load    *cloud.Load       `json:"load,omitempty"`
 
-	Places []string `json:"places,omitempty"`
-	Drains []string `json:"drains,omitempty"`
+	Places  []string `json:"places,omitempty"`
+	Drains  []string `json:"drains,omitempty"`
+	Nowhere []string `json:"nowhere,omitempty"`
 
 	Stops bool      `json:"stops,omitempty"`
 	Kept  []Unheard `json:"kept,omitempty"`
@@ -766,6 +776,15 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool
 		if !engine.Fits(a.Labels, nil, late) {
 			return "", noLabel, nil
 		}
+		tools, err := f.toolNeeds(ctx, a)
+		if err != nil {
+			return "", err.Error(), nil
+		}
+		if why, surely := f.able.offer(nil).hasNot(tools); surely {
+			return "", nobody + why, nil
+		} else if why != "" {
+			return "", why, nil
+		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil
@@ -839,6 +858,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 	}
 	var whys []string
 	most, busy, labelled := 0, f.busy(c), false
+	mayYet, lacks := false, false
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := busy[h.Worker()]
@@ -859,11 +879,12 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
-		why, crowded := f.unfit(ctx, h, a, target, held)
-		if crowded {
+		why, is := f.unfit(ctx, h, a, target, held)
+		if is == crowded {
 			full = append(full, h.Worker())
 		}
 		if why != "" {
+			mayYet, lacks = mayYet || is == perhaps || is == crowded, lacks || is == wanting
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
@@ -880,7 +901,11 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		}
 	}
 	if who == "" {
-		return "", strings.Join(whys, "; "), full
+		why := strings.Join(whys, "; ")
+		if lacks && !mayYet {
+			why = nobody + why
+		}
+		return "", why, full
 	}
 	if labelled {
 		f.labelled.Delete(pieceOf(a))
@@ -888,62 +913,63 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 	return who, "", nil
 }
 
-func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, full bool) {
+func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
 	if a.Prime && !h.This {
-		return onlyPrime, false
+		return onlyPrime, never
 	}
 	if why := f.bound(a.Item, h.Worker()); why != "" {
-		return why, false
+		return why, never
 	}
 	o, ok := f.offerOf(h)
 	var needs []string
 	if why := h.Cannot(); !h.This && why != "" {
-		return why, false
+		return why, never
 	}
 	if !h.This && !h.Serves {
-		return cmp.Or(o.Full, "its serve does not run"), false
+		if o.Full != "" {
+			return o.Full, perhaps
+		}
+		return "its serve does not run", never
 	}
 	hosts := f.role.known()
 	if why := h.Compared(hosts).Unread; why != "" {
-		return why, false
+		return why, never
 	}
 	if !h.This {
 		if f.applies(a) {
-			return "what applies commits of the factory runs on the prime", false
+			return "what applies commits of the factory runs on the prime", never
 		}
 		if a.Look != nil {
-			return "a waiting story is looked at on the prime", false
+			return "a waiting story is looked at on the prime", never
 		}
 		if !ok && h.Runs() == nil {
-			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), false
+			return "it does not say what it can do, nor which satelle it runs, and " + cloud.PrimeRuns(hosts), perhaps
 		}
 		if !ok {
-			return "it does not say what it can do", false
+			return "it does not say what it can do", perhaps
 		}
 		if o.Ends {
-			return "it starts nothing new until it has changed its program", false
+			return "it starts nothing new until it has changed its program", perhaps
 		}
 		if target == "" {
-			return "the files of an item with no repository stay on the prime", false
+			return "the files of an item with no repository stay on the prime", never
 		}
 	} else if f.role.started {
 		if f.unchecked() {
-			return "its first checks have not ended", false
+			return "its first checks have not ended", perhaps
 		}
 		if target == "" {
-			return "the files of an item with no repository would be lost with this machine", false
+			return "the files of an item with no repository would be lost with this machine", never
 		}
 	}
 	if !h.This || f.role.started {
 		needs = append(needs, remoteOf(target))
 	}
-	if a.Agent == "" || len(a.Commands) != 0 {
-		for _, need := range slices.Sorted(maps.Keys(o.Lacks)) {
-			if strings.HasPrefix(need, ofTool) {
-				needs = append(needs, need)
-			}
-		}
+	tools, err := f.toolNeeds(ctx, a)
+	if err != nil {
+		return err.Error(), perhaps
 	}
+	needs = append(needs, tools...)
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
 	}
@@ -956,33 +982,37 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	for _, name := range a.Secrets {
 		needs = append(needs, secretOf(name))
 	}
-	for _, need := range needs {
-		if why := o.Lacks[need]; why != "" {
-			return fmt.Sprintf("it has not got %s: %s", need, why), false
-		}
-		if !slices.Contains(o.Has, need) {
-			return "it has not said that it has " + need, false
-		}
+	if why, surely := o.hasNot(needs); surely {
+		return why, wanting
+	} else if why != "" {
+		return why, perhaps
 	}
 	if why := f.passedOver(a, h.Worker()); why != "" {
-		return "it is passed over for now: " + why, false
+		return "it is passed over for now: " + why, perhaps
 	}
 	if !h.This {
 		if why := f.unsent(a, target); why != "" {
-			return why, false
+			return why, perhaps
 		}
 	}
 	if a.Kind == engine.KindCheck {
-		return "", false
+		return "", perhaps
 	}
 	if h.This {
-		return f.room(ctx, a)
+		return crowdedOr(f.room(ctx, a))
 	}
-	why, full = f.crowded(ctx, a, held, "it", o.Items)
+	why, full := f.crowded(ctx, a, held, "it", o.Items)
 	if _, ok := held[a.Item]; o.Full != "" && !ok && (why == "" || full) {
-		return o.Full, true
+		return o.Full, crowded
 	}
-	return why, full
+	return crowdedOr(why, full)
+}
+
+func crowdedOr(why string, full bool) (string, refusing) {
+	if full {
+		return why, crowded
+	}
+	return why, perhaps
 }
 
 func (f *Factory) applies(a engine.Action) bool {

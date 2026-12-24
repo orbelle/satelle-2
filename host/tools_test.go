@@ -2,6 +2,7 @@ package host
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"crypto/sha256"
 	"fmt"
@@ -12,6 +13,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 func shelfOfTools(t *testing.T, files map[string]string) (address string) {
@@ -32,6 +35,35 @@ func shelfOfTools(t *testing.T, files map[string]string) (address string) {
 
 func summed(text string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(text))) }
 
+func packedTool(t *testing.T, files map[string]string) string {
+	t.Helper()
+	var packed bytes.Buffer
+	tarred := tar.NewWriter(&packed)
+	for name, text := range files {
+		mode := int64(0o755)
+		if strings.HasSuffix(name, "README") {
+			mode = 0o644
+		}
+		must(t, tarred.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(text))}))
+		_, err := tarred.Write([]byte(text))
+		must(t, err)
+	}
+	must(t, tarred.Close())
+	return packed.String()
+}
+
+func listOf(name, version string) string {
+	return fmt.Sprintf("[tools.%s]\nversion = %q\nurl = \"https://tools.example/%s\"\nsha256 = %q\n", name, version, name, summed(name))
+}
+
+func (w *trial) gets(name, version string) {
+	w.t.Helper()
+	at := filepath.Join(w.toolsDir(), "bin", name)
+	write(w.t, at+".part", "#!/bin/sh\necho "+name+" "+version+"\n")
+	must(w.t, os.Chmod(at+".part", 0o755))
+	must(w.t, os.Rename(at+".part", at))
+}
+
 func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	dir := t.TempDir()
 	ran := filepath.Join(dir, "ran")
@@ -41,7 +73,7 @@ func TestAFileWithAnotherSumIsRefusedAndNeverRun(t *testing.T) {
 	at := filepath.Join(dir, "tools")
 	err := tool.install(t.Context(), "quill", at)
 	holds(t, err, "the sha256 of "+from+"quill is "+summed(program)+", and tools.toml says "+summed("another"))
-	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) || exists(filepath.Join(at, "quill", "quill")) {
+	if exists(ran) || exists(filepath.Join(at, "bin", "quill")) || exists(filepath.Join(at, "quill", summed("another")[:12], "quill")) {
 		t.Error("AC3: a file with another sum was run, linked or kept")
 	}
 	tool.SHA256 = summed(program)
@@ -84,24 +116,13 @@ func TestAToolNeedsAVersionAnHttpsAddressAndASum(t *testing.T) {
 
 func TestAToolIsTheFileItselfOrProgramsOfAnArchive(t *testing.T) {
 	t.Setenv("TRIAL_TOKEN", "a-value-of-the-start")
-	var packed bytes.Buffer
-	tarred := tar.NewWriter(&packed)
-	for name, text := range map[string]string{
+	packed := packedTool(t, map[string]string{
 		"pen-2/bin/pen": "#!/bin/sh\ntest \"$1\" = version && echo \"pen 2.0 ${TRIAL_TOKEN-}\"\n", "pen-2/bin/nib": "#!/bin/sh\necho nib\n", "pen-2/README": "read me\n",
-	} {
-		mode := int64(0o755)
-		if strings.HasSuffix(name, "README") {
-			mode = 0o644
-		}
-		must(t, tarred.WriteHeader(&tar.Header{Name: name, Mode: mode, Size: int64(len(text))}))
-		_, err := tarred.Write([]byte(text))
-		must(t, err)
-	}
-	must(t, tarred.Close())
+	})
 	quill := "#!/bin/sh\necho quill 1.2\n"
-	from := shelfOfTools(t, map[string]string{"pen.tar": packed.String(), "quill-linux": quill})
+	from := shelfOfTools(t, map[string]string{"pen.tar": packed, "quill-linux": quill})
 	at := t.TempDir()
-	pen := Tool{Version: "2.0", URL: from + "pen.tar", SHA256: summed(packed.String()), Bin: []string{"pen-2/bin/pen", "pen-2/bin/nib"}, Check: []string{"version"}}
+	pen := Tool{Version: "2.0", URL: from + "pen.tar", SHA256: summed(packed), Bin: []string{"pen-2/bin/pen", "pen-2/bin/nib"}, Check: []string{"version"}}
 	must(t, pen.install(t.Context(), "pen", at))
 	must(t, Tool{Version: "1.2", URL: from + "quill-linux", SHA256: summed(quill)}.install(t.Context(), "quill", at))
 	for name, want := range map[string]string{"quill": "quill 1.2\n", "nib": "nib\n"} {
@@ -117,5 +138,117 @@ func TestAToolIsTheFileItselfOrProgramsOfAnArchive(t *testing.T) {
 	holds(t, pen.install(t.Context(), "pen", t.TempDir()), "holds no program pen-2/README")
 	if entries, err := os.ReadDir(filepath.Join(at, "bin")); err != nil || len(entries) != 3 {
 		t.Errorf("AC3: the PATH has %v, %v", entries, err)
+	}
+}
+
+func TestANewerVersionLeavesTheOneThatRunsInItsPlace(t *testing.T) {
+	const program = "#!/bin/sh\ntest \"$1\" != --version || { echo quill VERSION; exit; }\nat=$(dirname \"$(readlink -f \"$0\")\")\necho begun\nread go\ncat \"$at/README\"\n"
+	tool := func(version string) (Tool, string) {
+		packed := packedTool(t, map[string]string{"quill": strings.Replace(program, "VERSION", version, 1), "README": "the words of " + version + "\n"})
+		return Tool{Version: version, SHA256: summed(packed), Bin: []string{"quill"}}, packed
+	}
+	older, first := tool("1.2")
+	newer, second := tool("1.3")
+	from, at := shelfOfTools(t, map[string]string{"older": first, "newer": second}), t.TempDir()
+	older.URL, newer.URL = from+"older", from+"newer"
+	link := filepath.Join(at, "bin", "quill")
+	must(t, older.install(t.Context(), "quill", at))
+	runs := exec.CommandContext(t.Context(), link)
+	in, err := runs.StdinPipe()
+	must(t, err)
+	out, err := runs.StdoutPipe()
+	must(t, err)
+	must(t, runs.Start())
+	said := bufio.NewReader(out)
+	if line, err := said.ReadString('\n'); line != "begun\n" {
+		t.Fatalf("the older one says %q, %v", line, err)
+	}
+	must(t, newer.install(t.Context(), "quill", at))
+	must(t, in.Close())
+	if line, err := said.ReadString('\n'); line != "the words of 1.2\n" {
+		t.Errorf("the one that ran says %q, %v", line, err)
+	}
+	runs.Wait()
+	if got, err := exec.Command(link, "--version").Output(); err != nil || string(got) != "quill 1.3\n" {
+		t.Errorf("what starts now says %q, %v", got, err)
+	}
+}
+
+func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
+	t.Parallel()
+	const tells = "command -v quill > \"$at/told-WHO\" || echo nothing > \"$at/told-WHO\"\n"
+	tell := func(at, who string) string { return "at=" + at + "\n" + strings.ReplaceAll(tells, "WHO", who) }
+	runsAs(t, "tells-its-quill", "cat > /dev/null\n"+tell("$SATELLE_FACTORY/..", "agent")+`echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"told"}}'`+"\n")
+	files := agentWork(agentsFile, strings.Replace(coder, "model = \"coder\"", "model = \"tells-its-quill\"", 1),
+		configFile, "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+		"workflows/small.toml", strings.Replace(works, "pass = \"last\"", "pass = \"second\"\n[steps.second]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"", 1),
+		"scripts/small", "#!/bin/sh\n"+tell("$SATELLE_FACTORY/..", "script"), "scripts/one", "#!/bin/sh\n"+tell("..", "secret")+"echo a-value-of-one-4713\n")
+	has, other := alone(t, files), alone(t, files)
+	has.gets("quill", "1.2")
+	for m, want := range map[*member]string{has: filepath.Join(has.toolsDir(), "bin", "quill"), other: "nothing"} {
+		m.serve()
+		m.raise("sto_1")
+		m.until("the story ends", func() bool { return m.ended("sto_1") })
+		for _, who := range []string{"agent", "script", "secret"} {
+			if got := strings.TrimSpace(read(t, filepath.Dir(m.Root), "told-"+who)); got != want {
+				t.Errorf("the %s finds %s, and not %s", who, got, want)
+			}
+		}
+	}
+}
+
+func TestAMachineThatIsAloneRunsNoScriptWithoutItsTool(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2")})
+	m.serve()
+	m.raise("sto_1")
+	const lack = "tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill on the PATH of its login shell, or run satelle worker MACHINE --tools"
+	m.waits("sto_1", "no machine can do it: it has not got "+lack)
+	m.lacking(lack)
+	if n := len(m.did("sto_1", engine.OpStarted)); n != 0 {
+		t.Errorf("the script was started %d times without its tool", n)
+	}
+	m.gets("quill", "1.2")
+	m.until("the script runs with its tool", func() bool { return m.ended("sto_1") })
+	now, err := m.Status(t.Context())
+	must(t, err)
+	if len(now.Lacks) != 0 {
+		t.Errorf("status still names %+v", now.Lacks)
+	}
+}
+
+func TestTheToolsOfAnAppliedListAreLookedForAtOnce(t *testing.T) {
+	t.Parallel()
+	m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2")})
+	m.gets("quill", "1.2")
+	m.serve()
+	m.raise("sto_1")
+	m.until("the first ends with the first list", func() bool { return m.ended("sto_1") })
+	m.put(map[string]string{toolsFile: listOf("quill", "1.3")})
+	m.raise("sto_2")
+	m.waits("sto_2", "it has not got tool quill 1.3: ", "quill --version does not say 1.3: quill 1.2")
+	if n := len(m.did("sto_2", engine.OpStarted)); n != 0 {
+		t.Errorf("a script was started %d times with the tool of the list before", n)
+	}
+	m.gets("quill", "1.3")
+	m.until("the second ends with the new list", func() bool { return m.ended("sto_2") })
+}
+
+func TestAToolThatIsGoneIsLookedForAgainAfterAStepCouldNotRun(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]string{"the shell does not find it": "quill", "the script says that it cannot": "exit 75"} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2"), "scripts/small": "#!/bin/sh\nrm \"$SATELLE_FACTORY/.satelle/runtime/tools/bin/quill\"\n" + ends + "\n"})
+			m.gets("quill", "1.2")
+			m.serve()
+			m.raise("sto_1")
+			m.lacking("tool quill 1.2: quill is not on the PATH")
+			m.raise("sto_2")
+			m.waits("sto_2", "it has not got tool quill 1.2")
+			if first, second := len(m.did("sto_1", engine.OpStarted)), len(m.did("sto_2", engine.OpStarted)); first != 1 || second != 0 {
+				t.Errorf("the script that took the tool away was started %d times, and the next %d times", first, second)
+			}
+		})
 	}
 }

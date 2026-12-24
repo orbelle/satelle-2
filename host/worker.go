@@ -86,6 +86,7 @@ func (s *steps) fault(what string, err error, fix string) {
 type Remote struct {
 	Machine  string
 	Trust    bool
+	Tools    bool
 	Version  string
 	Line     string
 	Released bool
@@ -105,6 +106,7 @@ type handedTo struct {
 	Server       string
 	Repositories map[string]string
 	Trust        bool
+	Tools        bool
 }
 
 func (to Remote) unfinished() error {
@@ -155,7 +157,7 @@ func (f *Factory) MakeWorker(ctx context.Context, to Remote) error {
 
 func (f *Factory) handsTo(ctx context.Context, to Remote, s *steps) handedTo {
 	const what = "this machine"
-	h := handedTo{Machine: to.Machine, Trust: to.Trust, Repositories: map[string]string{}}
+	h := handedTo{Machine: to.Machine, Trust: to.Trust, Tools: to.Tools, Repositories: map[string]string{}}
 	if !to.Released {
 		s.fault(what, errors.New("this program is no release, and the other machine is given the same one"), "satelle update")
 	}
@@ -350,6 +352,7 @@ type newWorker struct {
 	f       *Factory
 	lacks   error
 	allows  string
+	missing []string
 }
 
 func BecomeWorker(ctx context.Context, in io.Reader, say func(Step)) error {
@@ -366,7 +369,7 @@ func BecomeWorker(ctx context.Context, in io.Reader, say func(Step)) error {
 			w.f.Close()
 		}
 	}()
-	for _, do := range []func(context.Context) error{w.environment, w.factory, w.repositories, w.signIn, w.join, w.trusts, w.service, w.agents, w.seen} {
+	for _, do := range []func(context.Context) error{w.environment, w.factory, w.repositories, w.signIn, w.join, w.tools, w.trusts, w.service, w.agents, w.seen} {
 		if err := do(ctx); err != nil {
 			break
 		}
@@ -652,6 +655,67 @@ func (w *newWorker) named(ctx context.Context) (map[string]Agent, error) {
 	return w.f.agentsAt(ctx, source)
 }
 
+func (w *newWorker) says(what, question string) (yes bool) {
+	w.asks(what, question+"? yes or no")
+	said, _ := w.in.ReadString('\n')
+	return slices.Contains([]string{"yes", "y"}, strings.ToLower(strings.TrimSpace(said)))
+}
+
+func (w *newWorker) tools(ctx context.Context) error {
+	source, err := w.f.source()
+	var tools map[string]Tool
+	if err == nil {
+		tools, err = w.f.toolsAt(ctx, source)
+	}
+	if err != nil {
+		return w.stops("tools", err, "satelle check")
+	}
+	for _, name := range slices.Sorted(maps.Keys(tools)) {
+		if !w.tool(ctx, name, tools[name]) {
+			w.missing = append(w.missing, name)
+		}
+	}
+	return nil
+}
+
+func (w *newWorker) tool(ctx context.Context, name string, t Tool) (is bool) {
+	what := toolOf(name, t.Version)
+	at, err := w.f.toolFault(ctx, name, t)
+	if err == nil {
+		w.ok(what, at)
+		return true
+	}
+	if w.Tools || w.says(what, fmt.Sprintf("%v; may Satelle install %s %s from %s on %s, for its own use", err, name, t.Version, t.URL, w.Machine)) {
+		if err = t.install(ctx, name, w.f.toolsDir()); err == nil {
+			w.did(what, "installed for the use of Satelle alone: "+filepath.Join(w.f.toolsDir(), "bin", t.program(name)))
+			return true
+		}
+	}
+	w.fault(what, err, w.again()+" --tools")
+	return false
+}
+
+func (w *newWorker) without(agents map[string]Agent) error {
+	var scripts, programs, users []string
+	for _, name := range w.missing {
+		if of := usersOf(name, agents); of != nil {
+			programs, users = append(programs, name), append(users, of...)
+		} else {
+			scripts = append(scripts, name)
+		}
+	}
+	var does []string
+	if len(scripts) != 0 {
+		does = append(does, "without "+strings.Join(scripts, ", ")+" it does no script and gets no agent that may run scripts, and it does the work of its other agents")
+	} else {
+		does = append(does, "it does the scripts")
+	}
+	if len(programs) != 0 {
+		does = append(does, "without "+strings.Join(programs, ", ")+" as the list has it, it does the work of "+strings.Join(users, ", ")+" only where the check above says that the agent works")
+	}
+	return errors.New(strings.Join(does, "; "))
+}
+
 func (w *newWorker) trusts(ctx context.Context) error {
 	agents, err := w.named(ctx)
 	if err != nil {
@@ -659,7 +723,7 @@ func (w *newWorker) trusts(ctx context.Context) error {
 	}
 	asks := map[string]*trust{}
 	for _, a := range agents {
-		if _, err := exec.LookPath(a.Program); err == nil && adapters[a.Program].trust != nil {
+		if _, err := w.f.finds(a.Program); err == nil && adapters[a.Program].trust != nil {
 			asks[a.Program] = adapters[a.Program].trust
 		}
 	}
@@ -692,9 +756,7 @@ func (w *newWorker) trusted(program string, t *trust) {
 		return
 	}
 	if !w.Trust {
-		w.asks(what, fmt.Sprintf("may %s on %s trust the folder %s, and no other? yes or no", program, w.Machine, w.root))
-		said, _ := w.in.ReadString('\n')
-		if !slices.Contains([]string{"yes", "y"}, strings.ToLower(strings.TrimSpace(said))) {
+		if !w.says(what, fmt.Sprintf("may %s on %s trust the folder %s, and no other", program, w.Machine, w.root)) {
 			w.ok(what, "it is not set; "+w.again()+" --trust sets it")
 			return
 		}
@@ -756,7 +818,7 @@ func (w *newWorker) agents(ctx context.Context) error {
 	}
 	left := slices.Sorted(maps.Keys(agents))
 	left = slices.DeleteFunc(left, func(name string) bool {
-		_, err := exec.LookPath(agents[name].Program)
+		_, err := w.f.finds(agents[name].Program)
 		if err != nil {
 			w.fault("agent "+name, fmt.Errorf("%s is missing", agents[name].Program), w.over(true, adapters[agents[name].Program].install))
 		}
@@ -830,7 +892,12 @@ func (w *newWorker) seen(ctx context.Context) error {
 	for end := time.Now().Add(toShow); ; wait(ctx, every) {
 		hosts, err := w.f.askHosts(ctx, w.Server, w.Name)
 		if i := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.This && h.Serves && len(h.Agents) == len(agents) }); i >= 0 {
-			w.ok(what, cloud.NameOf(hosts, hosts[i].ID)+" works for "+w.Name+": "+w.Server+cloud.PageOf(w.Name))
+			name, page := cloud.NameOf(hosts, hosts[i].ID), w.Server+cloud.PageOf(w.Name)
+			if len(w.missing) != 0 {
+				w.fault(what, fmt.Errorf("%s has joined %s, and lacks tools: %w: %s", name, w.Name, w.without(agents), page), w.again()+" --tools")
+				return nil
+			}
+			w.ok(what, name+" works for "+w.Name+": "+page)
 			return nil
 		}
 		if ctx.Err() != nil || time.Now().After(end) {
