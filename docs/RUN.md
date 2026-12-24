@@ -500,6 +500,10 @@ satelle schedule unhold tidy
 
 ## The pages of a factory
 
+The page Factories lists the factories by name, without regard to capital letters and with numbers
+by their value: factory-2 comes before factory-10. Whose factory it is and how it stands make no
+difference. Connected AI clients and the tool `factories` use the same order.
+
 A factory opens on Active. On a wide screen the menu stands on the left:
 
 - Active, with three numbers in the order of the page, as in 1 / 5 / 13: how many actions are open,
@@ -1708,7 +1712,7 @@ choose End. It ends at once. A client that has not asked for 30 days signs in ag
 
 | Tool | What it reads |
 |---|---|
-| `factories` | the factories that you may see |
+| `factories` | the factories that you may see, in the order of the page Factories |
 | `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory, and which messages to the orchestrator nobody has answered |
 | `stories` | its stories, by the filters of the page Stories |
 | `story` | one story with its text, gates, reasons and ledger |

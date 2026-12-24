@@ -261,3 +261,40 @@ func TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13(t *testing.T) {
 		}
 	}
 }
+
+func TestEveryListOfFactoriesIsByNameWhoeverOwnsThem(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	hub := s.StartHub().URL
+	server := s.StartServer(cloudtest.Ann, hub).URL
+	bob := personOf("bob")
+	bobs := s.StartServer(bob, hub).URL
+	b := s.SignIn(server, cloudtest.Ann)
+	atAnn, atBob := signedIn(t, server, hub, b), signedIn(t, bobs, hub, s.SignIn(bobs, bob))
+	ten := joined(t, atAnn, "factory-10", ranked)
+	for _, f := range []*factory{ten, joined(t, atAnn, "Factory-3", ranked), joined(t, atBob, "factory-2", ranked)} {
+		f.story("sto_1", "Ode to rain")
+		f.send()
+	}
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.members (factory, account, name, role) SELECT f.id, a.id, 'ann', 'admin' FROM cloud.factories f, cloud.accounts a WHERE f.name = 'factory-2' AND a.principal = 'ann'")
+	session := connected(t, s, server, b)
+	want := []string{"factory-2", "Factory-3", "factory-10"}
+	ordered := func(where, text, each string) {
+		t.Helper()
+		var got []string
+		for _, m := range regexp.MustCompile(each).FindAllStringSubmatch(text, -1) {
+			got = append(got, m[1])
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("%s lists %q, not %q:\n%s", where, got, want, text)
+		}
+	}
+	const tiles = `<li class="panel tile"><h2><a href="[^"]*">([^<]*)</a>`
+	ordered("the page Factories", b.Open(server+"/f/").Body, tiles)
+	ordered("the choice for a client", b.Open(server+"/clients").Body, `>let it change ([^<]*)</a>`)
+	told, _ := called(t, session, "factories", nil)
+	ordered("the tool of a client", told, `"factory":"([^"]*)"`)
+	ten.story("sto_2", "Ode to snow")
+	ten.send()
+	ordered("the page Factories, after one went on,", b.Open(server+"/f/").Body, tiles)
+}
