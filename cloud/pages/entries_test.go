@@ -413,7 +413,7 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	w = laid(t, func(set *engine.Set) { set.Depends = engine.Depends{} })
 	w.raise("sto_first")
 	w.raise("sto_second", "after:sto_first")
-	w.showsField("with no such tag in the factory", w.unfolded("", "sto_second"), "Tags", "workflow :essay after :sto_first")
+	w.showsField("with no such tag in the factory", w.unfolded("", "sto_second"), "Tags", "workflow :essay after : sto_first")
 	if _, there := fieldsOf(w.unfolded("", "sto_first"))["Holds back"]; there {
 		t.Error("with no such tag in the factory an entry holds others back")
 	}

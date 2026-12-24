@@ -557,7 +557,7 @@ The page also lists each schedule with its last
 run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
 it. The search looks through all views. A click on a category or a tag opens Stories
-with that filter.
+with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
 Above the list of the page Stories is one filter for All and one for each view that
 holds something. A filter shows its view alone, together with the words, categories,
@@ -586,6 +586,17 @@ its limit says until when. Status sets nothing.
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
 view, the ID, the step, who works on it at which machine, the title with why it
 waits or what runs, the category and the age. A click opens the entry in place.
+The page of a story is reached from the opened entry.
+
+A click on the ID of a story, a task, a request or an action copies it, and neither opens
+nor closes the entry. By keyboard Enter or Space does the same. This holds in the lists, in
+an opened entry and on the page of a story, also for an ID in a sentence. The ID says
+`Copied` for a moment. When the browser does not allow it, the ID is selected instead, so
+that you can copy it by hand. In a tag whose value is an ID, such as `story:sto_10b042ea`,
+the topic before the colon is the link or the filter, and the ID copies. A link to a story
+stays a link. Without scripts an ID is plain text to select. On a narrow screen the closed
+entry has no ID, and the opened part has it.
+
 The opened part holds:
 
 - the steps of the workflow, with those that are done and the present one marked

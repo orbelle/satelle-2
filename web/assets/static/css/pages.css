@@ -16,7 +16,7 @@ html { overflow-anchor: none; }
 .fresh button.paused { background: color-mix(in srgb, var(--cc-orange) 14%, transparent); color: var(--cc-orange); }
 .fresh svg { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .fresh p { flex-basis: 100%; margin: 0; text-align: right; }
-.fresh .said { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.said { top: 0; position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
 @media (min-width: 700px) { .fresh { float: right; max-width: 50%; margin-left: var(--space-4); } }
 @keyframes turning { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) { .fresh [aria-disabled] svg { animation: turning 1s linear infinite; } }
@@ -119,7 +119,8 @@ details .write { margin-top: var(--space-3); }
 .dash .chip { --kv: var(--kv-default); display: inline-block; max-width: 100%; box-sizing: border-box; padding: 0 6px; border: 0; background: color-mix(in srgb, var(--kv) 16%, transparent); color: color-mix(in srgb, var(--kv) 60%, var(--ink)); font-size: var(--text-chip); line-height: 1.6; overflow-wrap: anywhere; }
 .dash .chip b { font-weight: 600; }
 .dash .chip small { font-size: 1em; }
-.dash button.chip:hover { filter: brightness(1.12); }
+.dash .chip :is(a, button) { margin: 0; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; }
+.dash :is(button.chip, .chip button):hover { filter: brightness(1.12); }
 .dash button.chip:focus-visible { outline-offset: 1px; }
 .dash .busy { --kv: var(--accent); }
 .where { margin: 0 0 10px; font-size: var(--text-meta); }
@@ -262,9 +263,10 @@ details .write { margin-top: var(--space-3); }
 .rows .id { font-family: var(--mono); font-size: 12.5px; color: var(--muted); white-space: nowrap; }
 .rows .who { font-size: var(--text-meta); }
 .rows .updated { font-family: var(--mono); font-size: 12px; color: var(--muted); white-space: nowrap; }
-.rows .copies { padding: 1px 3px; border-radius: 4px; }
-.rows .copies:hover { background: var(--chip); color: var(--ink); }
-.rows .copies[data-copied] { color: var(--accent); }
+.copies { position: relative; margin: 0 -3px; padding: 1px 3px; border-radius: 4px; white-space: nowrap; cursor: copy; }
+.copies:hover { background: var(--chip); color: var(--ink); }
+.copies[data-copied]::after { content: "Copied"; position: absolute; z-index: 1; inset: 0 0 0 auto; display: flex; align-items: center; box-sizing: border-box; min-width: 100%; padding: 0 3px; border-radius: inherit; background: var(--chip); color: var(--ink); line-height: 1; }
+.id > .copies[data-copied]::after { inset: 0 auto 0 0; }
 .rows .turn { padding: 0; }
 .rows .quiet .turn { color: var(--muted); }
 .rows .says a, .rows .id a { color: inherit; }
@@ -312,7 +314,7 @@ article.message { margin: var(--space-3) 0 0; }
 .made button { padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); cursor: pointer; }
 .made button:hover { border-color: var(--accent); }
 .fields .lines { font-family: var(--font-body); }
-.lines span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
+.lines > span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
 @keyframes working { 50% { opacity: 0.3; } }
 @media (prefers-reduced-motion: no-preference) { .dash .busy { animation: working 1.4s ease-in-out infinite; } }
 

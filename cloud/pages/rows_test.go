@@ -572,9 +572,9 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 		}
 	}
 
-	c.Open(base + home)
-	c.Wait("document.URL.endsWith('" + home + "')")
-	c.Click("#s-sto_6 .id a")
+	c.Open(base + opens(home, "s-sto_6"))
+	c.Wait("document.querySelector('#s-sto_6 + tr.detail')")
+	c.Click("#s-sto_6 + tr.detail .open-story")
 	c.Wait("location.pathname.endsWith('/stories/sto_6')")
 
 	const styles = `(() => { const of = (e, names) => names.map(n => getComputedStyle(e).getPropertyValue(n)).join(' ');

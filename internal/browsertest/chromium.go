@@ -238,6 +238,8 @@ func (c *Chromium) Press(key string) {
 	switch key {
 	case "Enter":
 		press["windowsVirtualKeyCode"], press["text"] = 13, "\r"
+	case "Space":
+		press["windowsVirtualKeyCode"], press["key"], press["text"] = 32, " ", " "
 	case "Tab":
 		press["windowsVirtualKeyCode"] = 9
 	case "Escape":

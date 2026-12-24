@@ -525,7 +525,7 @@ func TestAStoryShowsItsGatesAndItsLedgerAC3(t *testing.T) {
 	w.shows("/f/fac_1/stories/sto_4",
 		"Ballad", "critic grumbler (bards) passed", "patron ann passed I like it", "worthy weigh (bards) passed",
 		"moved to shelf")
-	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person gate patron asks patron who :operator kind :decide story :sto_1", "Reason Needed for No Yes No")
+	w.shows("/f/fac_1/stories/sto_1", "patron patron under way", "Needs a person gate patron asks patron who :operator kind :decide story : sto_1", "Reason Needed for No Yes No")
 	w.shows("/f/fac_1/stories/sto_3", "the ink ran dry", "limbo")
 	w.shows("/f/fac_1/stories/sto_4", "Ballad step :shelf 3 of 4 next :printed")
 
@@ -697,7 +697,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 	visit(page)
 	home := visit(b.Click(page, "Scriptorium"))
 	visit(b.Click(home, "Actions 3"))
-	visit(b.Click(home, "sto_2"))
+	visit(b.Click(visit(b.Open(home.URL.String()+"?open=sto_2")), "Open the story"))
 	visit(b.Open(home.URL.String() + "stories?q=ode"))
 	var css strings.Builder
 	for sheet := range sheets {

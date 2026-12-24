@@ -61,6 +61,7 @@ type row struct {
 
 type cell struct {
 	Class   string
+	ID      string
 	Turn    string
 	Href    string
 	Text    string
