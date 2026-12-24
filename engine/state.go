@@ -63,6 +63,7 @@ const (
 	CauseRequest = "request"
 	CauseLook    = "look"
 	CauseNone    = "none"
+	CauseMessage = "message"
 )
 
 type Actor struct {
@@ -165,6 +166,7 @@ type Item struct {
 	Tagged     uint64
 	Raised     Raised
 	Origin     Origin
+	Messages   []Message
 	From       []string
 	Stories    []string
 
@@ -519,6 +521,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "member.") {
 		if err := f.member(e); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "message.") {
+		if err := f.messages(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
 	if strings.HasPrefix(e.Operation, "schedule.") {

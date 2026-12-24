@@ -64,6 +64,7 @@ func (c *checker) workflow(name string, w Workflow) {
 	if s, ok := w.Steps[w.Waits]; w.Waits != "" && (!ok || s.End || s.Park) {
 		c.faults.add("%s: waits names %q, which is not a step to work at", at, w.Waits)
 	}
+	c.message(at, name, w)
 	if len(c.faults) == 0 {
 		c.place(at, w)
 		c.look(at, name, w)
@@ -88,6 +89,25 @@ func (c *checker) place(at string, w Workflow) {
 			c.faults.add("%s: step %s can be reached from %s without going through %s, where its stories wait, and from %s too", at, step, w.Start, place, place)
 		}
 	}
+}
+
+func (c *checker) message(at, name string, w Workflow) {
+	if w.Message == "" {
+		return
+	}
+	if !w.has(w.Message) {
+		c.faults.add("%s: message names %q, which is not a step to work at", at, w.Message)
+	}
+	if c.queued(name) {
+		c.faults.add("%s: it has message, and a queue starts this workflow: only a story goes on when a message comes in", at)
+	}
+	if c.scheduled(name) {
+		c.faults.add("%s: it has message, and a schedule starts this workflow: only a story goes on when a message comes in", at)
+	}
+}
+
+func (c *checker) scheduled(name string) bool {
+	return slices.ContainsFunc(slices.Collect(maps.Values(c.set.Schedules)), func(s Schedule) bool { return s.Workflow == name })
 }
 
 func (c *checker) queued(name string) bool {
@@ -574,7 +594,7 @@ func (c *checker) requests() {
 	if c.queued(r.Workflow) {
 		c.faults.add("requests: a queue starts workflow %s, and a request is no task", r.Workflow)
 	}
-	if slices.ContainsFunc(slices.Collect(maps.Values(c.set.Schedules)), func(s Schedule) bool { return s.Workflow == r.Workflow }) {
+	if c.scheduled(r.Workflow) {
 		c.faults.add("requests: a schedule starts workflow %s, and a request is no task", r.Workflow)
 	}
 }
@@ -764,6 +784,7 @@ func (c *checker) applies(a *Applies) {
 
 func (c *checker) judge(at string, w Workflow) {
 	seen := w.reach(w.Start, "")
+	maps.Copy(seen, w.reach(w.Message, ""))
 	if w.Look != nil {
 		for _, to := range w.Look.To {
 			maps.Copy(seen, w.reach(to, ""))

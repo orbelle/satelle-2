@@ -142,6 +142,49 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	}
 }
 
+func TestNoSecretReachesAMessageInEitherDirection(t *testing.T) {
+	w := newTrial(t)
+	w.apply()
+	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "a", Repository: "child"}, ann))
+	const key = "s3cret-value-1234"
+	_, err := w.ReceiveMessage(t.Context(), "sto_1", engine.Message{From: "from " + key, To: "to " + key, Way: "way " + key, WayID: "id " + key, Text: "in " + key}, satelle)
+	must(t, err)
+	out, err := w.WriteMessage("sto_1", "out "+key, writer)
+	must(t, err)
+	late, err := w.WriteMessage("sto_1", "a value of-the-later-vault", writer)
+	must(t, err)
+	takes := func() engine.Message {
+		t.Helper()
+		taken, err := w.TakeMessage(t.Context(), "way "+key, satelle)
+		must(t, err)
+		return taken.Message
+	}
+	if m := takes(); m.ID != out || m.To != "from [hidden]" || m.Way != "way [hidden]" || m.Text != "out [hidden]" {
+		t.Errorf("this is given out: %+v", m)
+	}
+	t.Setenv("TRIAL_SECRET", "of-the-later-vault")
+	if m := takes(); m.ID != late || m.Text != "a value [hidden]" {
+		t.Errorf("a value that became a secret later is given out: %+v", m)
+	}
+	must(t, w.MessageSent(out, "sent "+key, satelle))
+	must(t, w.MessageFailed(out, "why "+key, satelle))
+	events, err := w.Log("sto_1")
+	must(t, err)
+	kept := ""
+	for _, e := range events {
+		kept += e.Evidence
+	}
+	for _, want := range []string{"from [hidden]", "to [hidden]", "way [hidden]", "id [hidden]", "in [hidden]", "out [hidden]", "sent [hidden]", "why [hidden]"} {
+		if !strings.Contains(kept, want) {
+			t.Errorf("the ledger does not hold %q: %s", want, kept)
+		}
+	}
+	if strings.Contains(kept, "s3cret") {
+		t.Errorf("the ledger holds the secret: %s", kept)
+	}
+}
+
 func TestASecretIsHiddenBeforeTheOutputOfACommandIsCut(t *testing.T) {
 	w := newTrial(t)
 	w.edit("scripts/pr", "point pr-before", "printf '%s' \"$TRIAL_PRINTED\"; exit 1")

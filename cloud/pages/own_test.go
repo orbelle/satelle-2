@@ -22,10 +22,12 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	w.apply(func(set *engine.Set) {
 		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "admin": staff.Rights()}
 		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
+		set.Requests = &engine.Requests{Workflow: "essay"}
 	})
 	cy := engine.Actor{Name: "cy", Kind: ledger.KindPerson}
 	w.must(w.book.Create("sto_90", engine.Created{Title: "A bell for the door", Text: "It **rings**.", Tags: []string{"epic:secret"}}, cy))
-	w.must(w.book.Create("sto_91", engine.Created{Title: "A mat"}, engine.Client("Claude for cy", "cy")))
+	_, _, err := w.book.Request("sto_91", engine.Created{Title: "A mat"}, engine.Client("Claude for cy", "cy"))
+	w.must(err)
 	w.must(w.book.Create("sto_92", engine.Created{Title: "Not a request of theirs"}, engine.Client("cy", "ann")))
 	told := func(id string, by engine.Actor, what cloud.Act, reason string, full bool) {
 		w.must(w.book.Note(cloud.OpRefused, "", map[string]any{"Reason": reason, "Full": full}, engine.Actor{Name: by.Name, Kind: by.Kind, Act: id}))

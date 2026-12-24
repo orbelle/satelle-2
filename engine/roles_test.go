@@ -79,6 +79,14 @@ func rostered(t *testing.T, described bool) *world {
 	said.Session = "another"
 	w.must(w.book.Finish(said, satelle))
 	w.must(w.book.StartRemote("rem_1", "far", "", w.person("ann")))
+	w.must(w.book.Create("written", Created{Workflow: "letter", Origin: Origin{Source: "mail", Name: "eve"}}, w.person("ann")))
+	for range 2 {
+		_, err = w.book.WriteMessage("written", "a word", w.person("ann"))
+		w.must(err)
+	}
+	taken, err := w.book.TakeMessage("mail", satelle)
+	w.must(err)
+	w.must(w.book.MessageSent(taken.ID, "", satelle))
 	return w
 }
 
@@ -186,6 +194,24 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		{"hold a schedule", RightChange, func(_ *world, b *Book, by Actor) error { return b.HoldSchedule("dust", "why", by) }},
 		{"say what was seen", RightChange, func(_ *world, b *Book, by Actor) error {
 			return b.Act(RightChange, "host.seen", "", struct{}{}, by)
+		}},
+		{"write a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.WriteMessage("written", "another word", by)
+			return err
+		}},
+		{"receive a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.ReceiveMessage("written", Message{From: "eve", To: "us", Way: "mail", WayID: "1", Text: "a word"}, by)
+			return err
+		}},
+		{"take a message", RightChange, func(_ *world, b *Book, by Actor) error {
+			_, err := b.TakeMessage("mail", by)
+			return err
+		}},
+		{"say that a message was delivered", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.MessageDelivered(w.item("written").Messages[0].ID, by)
+		}},
+		{"say that a message failed", RightChange, func(w *world, b *Book, by Actor) error {
+			return b.MessageFailed(w.item("written").Messages[0].ID, "no such address", by)
 		}},
 		{"answer an action", RightAnswer, func(w *world, b *Book, by Actor) error { return b.Reply(w.called("told").ID, "1", "", by) }},
 		{"take an answer back", RightAnswer, func(w *world, b *Book, by Actor) error {

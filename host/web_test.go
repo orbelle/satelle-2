@@ -742,6 +742,35 @@ func TestAHoldFromTheWebIsRecordedAsThePersonWithTheReason(t *testing.T) {
 	is("act_bare", engine.OpUnpaused, "", false)
 }
 
+func TestAMessageWrittenOnThePageIsRecordedAsThePersonOnce(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.serve()
+	must(t, d.a.Book.Create("sto_1", engine.Created{Title: "a wish", Origin: eve}, ann))
+	must(t, d.a.Book.Create("sto_2", engine.Created{Title: "our own"}, ann))
+	act := cloud.Act{ID: "act_word", What: cloud.ActMessage, About: "sto_1", Reason: "Which lamp?"}
+	d.send("bo", act)
+	e := d.settled("act_word")
+	act.By = "bo"
+	must(t, d.a.obey(t.Context(), []cloud.Act{act}))
+	it, err := d.a.item("sto_1")
+	must(t, err)
+	if len(it.Messages) != 1 {
+		t.Fatalf("%d messages were written", len(it.Messages))
+	}
+	if m := it.Messages[0]; m.ID != e.Sequence || m.From != "bo" || m.To != "eve" || m.Text != "Which lamp?" || m.State != engine.MessageWaits {
+		t.Errorf("the message is %+v", m)
+	}
+	if e.Actor != "bo" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != engine.OpMessageWritten {
+		t.Errorf("the event is %+v", e)
+	}
+	d.send("bo", cloud.Act{ID: "act_own", What: cloud.ActMessage, About: "sto_2", Reason: "Hello?"})
+	d.refused("act_own", "sto_2 names nobody outside to answer")
+	client, _ := d.client()
+	client(cloud.Act{ID: "act_client", What: cloud.ActMessage, About: "sto_1", Reason: "Hello?"})
+	d.refused("act_client", "is written by a person of the factory or the orchestrator")
+}
+
 func TestThePrimeRefusesAnActFromTheWebWithTheRightThatIsMissing(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)

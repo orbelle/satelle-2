@@ -90,13 +90,15 @@ type row struct {
 	SourceLink string          `json:",omitempty"`
 	From       []string        `json:",omitempty"`
 	Stories    []engine.Linked `json:",omitempty"`
+
+	NewMessages int `json:",omitempty"`
 }
 
 func rowOf(f *host.Factory, it engine.Item) row {
 	origin := it.Source(cloud.Means)
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
 		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial,
-		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it)}
+		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it), NewMessages: it.New()}
 	for _, carried := range it.Carries {
 		r.Carries = append(r.Carries, carried.Item)
 	}
@@ -116,6 +118,13 @@ func (r row) trial() string {
 		return ""
 	}
 	return strings.TrimSuffix(fmt.Sprintf("trial of %.12s by %s: %s", r.Trial.Commit, r.Trial.By, r.Trial.Result), ": ")
+}
+
+func (r row) news() string {
+	if r.NewMessages == 0 {
+		return ""
+	}
+	return fmt.Sprintf("new messages: %d", r.NewMessages)
 }
 
 func (c call) storyList(f *host.Factory) error {
@@ -141,7 +150,7 @@ func (c call) storyList(f *host.Factory) error {
 			continue
 		}
 		rows = append(rows, r)
-		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial()})
+		lines = append(lines, []string{r.ID, r.Workflow, r.Step, r.Repository, r.name(), r.trial(), r.news()})
 	}
 	if c.json {
 		return c.encode(rows)
@@ -156,6 +165,7 @@ type shown struct {
 	Revision string
 	Last     string
 	Results  map[string]engine.Outcome
+	Messages []engine.Message `json:",omitempty"`
 	Ledger   []entry
 }
 
@@ -181,7 +191,7 @@ func (c call) storyShow(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, it.Messages, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -207,9 +217,32 @@ func (c call) storyShow(f *host.Factory) error {
 		gates = append(gates, []string{strings.TrimSuffix(name, "#0"), string(r.Verdict), r.Reason + r.Rule})
 	}
 	c.table(gates)
+	if len(s.Messages) != 0 {
+		c.say("\nmessages")
+	}
+	for _, m := range s.Messages {
+		c.message(m)
+	}
 	c.say("\nledger")
 	c.entries(s.Ledger, machinesOf(f.Joined()))
 	return nil
+}
+
+func (c call) message(m engine.Message) {
+	line := fmt.Sprintf("  %d  %s  %s from %s to %s by %s", m.ID, clock(m.At), m.Direction, m.From, m.To, m.Way)
+	if m.State != "" {
+		line += ", " + m.State
+	}
+	if m.State == engine.MessageWaits && !m.Given.IsZero() {
+		line += ", given out " + clock(m.Given) + " on " + m.GivenOn
+	}
+	if m.Reason != "" {
+		line += ": " + m.Reason
+	}
+	c.say("%s", plain(line))
+	for text := range strings.Lines(strings.TrimSpace(m.Text)) {
+		c.say("%s", strings.TrimRight("      "+plain(text), " "))
+	}
 }
 
 func (c call) status(f *host.Factory) error {
@@ -241,6 +274,14 @@ func (c call) print(s host.Status) {
 	}
 	c.say("%s", brought(s))
 	c.views(s)
+	if len(s.Messages) != 0 {
+		c.say("\nnew messages")
+		var rows [][]string
+		for _, l := range s.Messages {
+			rows = append(rows, []string{l.Item, l.Step, plain(l.Title), plain(l.What), age(time.Since(*l.Since))})
+		}
+		c.table(rows)
+	}
 	for _, part := range equipment(s) {
 		if len(part.rows) == 0 {
 			continue
@@ -997,6 +1038,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Note, Kind, Only                                                            string
 		First                                                                       bool
 		Who, Role, Was                                                              string
+		From, Way, WayID, Text                                                      string
+		Message                                                                     uint64
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1011,6 +1054,13 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	if said.State != "" {
 		what = append(what, "on", cloud.Called(said.Host, known), said.State)
+	}
+	if said.Way != "" {
+		what = append(what, "by", plain(said.Way), "from", plain(said.From))
+		said.To, said.Reason = plain(said.To), plain(said.Text)
+	}
+	if said.Message != 0 {
+		what = append(what, fmt.Sprint(said.Message))
 	}
 	if said.To != "" {
 		what = append(what, "to", said.To)
