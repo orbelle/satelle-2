@@ -19,6 +19,8 @@ const (
 	DoRole     = "role"
 	DoOut      = "out"
 	DoWithdraw = "withdraw"
+	DoService  = "service"
+	DoRekey    = "rekey"
 
 	unrecorded = "not recorded yet"
 )
@@ -27,6 +29,8 @@ type people struct {
 	cloud.Crew
 	At   string
 	Link string
+	Key  string
+	Of   string
 	Made cloud.Invitation
 	Sure *sure
 }
@@ -101,10 +105,14 @@ func (p page) People() table {
 		if now == may {
 			now = ""
 		}
-		if who.Last.IsZero() {
+		in := who.Address
+		switch {
+		case who.Service:
+			may, now, in, last.Text = mayDo(who.Rights), "", "a service, with its key", "not kept"
+		case who.Last.IsZero():
 			last.Text = unrecorded
 		}
-		add(p.row("member-"+who.Name, who.Name), cmp.Or(who.Role, "every right"), may, who.Address, last, now, member{Person: who, Name: who.Name})
+		add(p.row("member-"+who.Name, who.Name), cmp.Or(who.Role, "every right"), may, in, last, now, member{Person: who, Name: who.Name})
 	}
 	for _, i := range c.Invitations {
 		r := p.row(fmt.Sprintf("invitation-%d", i.ID), i.Name)
@@ -155,15 +163,19 @@ func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) 
 			return h.members(w, r, c)
 		}
 	}
-	link, err := h.source.ChangeCrew(r.Context(), factory, change)
+	secret, err := h.source.ChangeCrew(r.Context(), factory, change)
 	if err != nil {
 		return err
 	}
-	if link != "" {
+	if secret != "" {
 		if c.Crew, err = h.source.Crew(r.Context(), factory); err != nil {
 			return err
 		}
-		c.Link = link
+		if change.Do == DoService || change.Do == DoRekey {
+			c.Key, c.Of = secret, change.Name
+			return h.members(w, r, c)
+		}
+		c.Link = secret
 		for _, i := range c.Invitations {
 			if i.Name == change.Name {
 				c.Made = i
@@ -188,7 +200,10 @@ func (c people) asks(change cloud.CrewChange) *sure {
 	case change.Do == DoOut && i >= 0 && c.People[i].Stays == "":
 		s.Title, s.Says = "Take "+change.Name+" out of", "Take "+change.Name+" out"
 		s.Text = "They can open nothing here any more, from their next request on. To come back they need a new invitation."
-	case change.Do == DoRole && manages && i >= 0:
+		if c.People[i].Service {
+			s.Text = "Its key ends at once, and what it posts from then on is refused. It can be added again by this name, and gets another key."
+		}
+	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:
 		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all
 	case change.Do == DoInvite && manages:
 		s.Title, s.Says, s.Text = "Invite "+change.Name+" to manage", "Invite "+change.Name+" as "+change.Role, all

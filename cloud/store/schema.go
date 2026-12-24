@@ -296,6 +296,8 @@ CREATE TABLE cloud.visits (
 	at timestamptz NOT NULL,
 	PRIMARY KEY (factory, account)
 );
+`}, {Lowest: 2, Rights: memberRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN service boolean NOT NULL DEFAULT false, ADD COLUMN key bytea UNIQUE;
 `}}
 
 type plain string

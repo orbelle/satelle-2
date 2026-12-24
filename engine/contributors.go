@@ -60,6 +60,9 @@ func (b *Book) Contributor(id, name string, out bool, by Actor) error {
 		if _, named := b.f.applied.PersonOf(name, by.Maker); !named {
 			return entry{}, refuse("%q is not one of the people of this factory", name)
 		}
+		if b.f.applied.service(name) {
+			return entry{}, refuse("%s is a service, and only a person contributes to a story", name)
+		}
 		if it.Contributes(name) {
 			return entry{}, refuse("%s contributes to %s already", name, id)
 		}

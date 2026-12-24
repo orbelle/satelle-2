@@ -11,12 +11,14 @@ import (
 	"fmt"
 	"maps"
 	"net"
+	"net/http"
 	"net/url"
 	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -46,6 +48,7 @@ const (
 	PassEndPath   = "/v1/passes/end"
 	PassTokenPath = "/v1/passes/token"
 	AddressPath   = "/v1/address"
+	RequestsPath  = "/v1/requests"
 
 	signedFor = "satelle login --key\n"
 
@@ -78,6 +81,7 @@ const (
 	ActUnhold      = "unhold"
 	ActMessage     = "message"
 	ActContributor = "contributor"
+	ActAlert       = "alert"
 	Yes            = "yes"
 	No             = "no"
 
@@ -550,6 +554,7 @@ type Act struct {
 	Answer string `json:"answer,omitempty"`
 	Reason string `json:"reason,omitempty"`
 	Story  *Story `json:"story,omitempty"`
+	Alert  *Alert `json:"alert,omitempty"`
 
 	Made   time.Time `json:"made,omitzero"`
 	Handed bool      `json:"handed,omitempty"`
@@ -560,6 +565,7 @@ type Act struct {
 	BackBy   string `json:"back_by,omitempty"`
 	Proposed string `json:"proposed,omitempty"`
 	Maker    string `json:"maker,omitempty"`
+	Service  bool   `json:"service,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
 }
@@ -603,6 +609,76 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && a.Story != nil
 	}
 	return false
+}
+
+type Alert struct {
+	Kind   string `json:"kind"`
+	Mark   string `json:"mark,omitempty"`
+	Fresh  string `json:"fresh,omitempty"`
+	Notice bool   `json:"notice,omitempty"`
+	Count  int    `json:"count,omitempty"`
+}
+
+const (
+	KindAlert    = "alert"
+	KindResolved = "resolved"
+
+	TextMost = 100 << 10
+	lineMost = 255
+	linkMost = 2048
+)
+
+type Post struct {
+	Title string `json:"title"`
+	Text  string `json:"text"`
+	Kind  string `json:"kind,omitempty"`
+	Mark  string `json:"mark,omitempty"`
+	Link  string `json:"link,omitempty"`
+}
+
+type Posted struct {
+	Request string `json:"request"`
+	Fault   string `json:"fault,omitempty"`
+	Wait    int    `json:"wait_seconds,omitempty"`
+}
+
+func oneLine(text string) bool {
+	return len(text) <= lineMost && strings.TrimSpace(text) != "" && !strings.ContainsFunc(text, func(r rune) bool {
+		return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp)
+	})
+}
+
+func (p Post) Fault() error {
+	wrong := func(format string, args ...any) error { return Refuse(http.StatusBadRequest, format, args...) }
+	switch {
+	case p.Kind != "" && p.Kind != KindAlert && p.Kind != KindResolved:
+		return wrong("kind is %s or %s", KindAlert, KindResolved)
+	case !oneLine(p.Title):
+		return wrong("title is one line of 1 to %d bytes", lineMost)
+	case strings.TrimSpace(p.Text) == "" || !sound([]string{p.Text}):
+		return wrong("text may not be blank or hold a zero byte")
+	case len(p.Text) > TextMost:
+		return Refuse(http.StatusRequestEntityTooLarge, "text is larger than %d bytes", TextMost)
+	case p.Mark != "" && !oneLine(p.Mark):
+		return wrong("mark is one line of 1 to %d bytes", lineMost)
+	case p.Mark == "" && p.Kind == KindResolved:
+		return wrong("a post of the kind %s needs the mark of the fault", KindResolved)
+	}
+	if p.Link == "" {
+		return nil
+	}
+	u, err := url.Parse(p.Link)
+	if err != nil || len(p.Link) > linkMost || u.Host == "" || u.Scheme != "http" && u.Scheme != "https" || strings.ContainsFunc(p.Link, unicode.IsSpace) {
+		return wrong("link is an address that begins with https:// or http://, of at most %d bytes", linkMost)
+	}
+	return nil
+}
+
+func (a Act) Placed() string {
+	if a.Event != 0 {
+		return a.About
+	}
+	return a.Alert.Fresh
 }
 
 type Story struct {
@@ -665,6 +741,8 @@ type Beat struct {
 
 	Clients bool `json:"clients,omitempty"`
 	Members bool `json:"members,omitempty"`
+
+	Services bool `json:"services,omitempty"`
 }
 
 type Naming struct {
@@ -706,6 +784,7 @@ type Person struct {
 	Last    time.Time
 	Stays   string
 	Roles   []string
+	Service bool
 }
 
 type Invitation struct {

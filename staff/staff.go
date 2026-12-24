@@ -26,6 +26,7 @@ const (
 	Joined    = "member.joined"
 	Changed   = "member.changed"
 	Left      = "member.left"
+	Rekeyed   = "member.rekeyed"
 )
 
 var all = []string{Ask, Follow, See, Contribute, Change, Answer, Manage}
@@ -39,8 +40,9 @@ func Gives(has []string, right string) bool {
 }
 
 type Member struct {
-	Name string
-	Role string
+	Name    string
+	Role    string
+	Service bool `json:",omitempty"`
 }
 
 type Staff struct {
@@ -51,10 +53,11 @@ type Staff struct {
 }
 
 type Membership struct {
-	Who   string
-	Role  string `json:",omitempty"`
-	Was   string `json:",omitempty"`
-	Maker string `json:",omitempty"`
+	Who     string
+	Role    string `json:",omitempty"`
+	Was     string `json:",omitempty"`
+	Maker   string `json:",omitempty"`
+	Service bool   `json:",omitempty"`
 }
 
 func (s Staff) member(name string) (Member, bool) {
@@ -123,6 +126,9 @@ func (s Staff) common(name, right string) bool {
 	}
 	people, named := s.People[name]
 	m, member := s.member(name)
+	if m.Service && right != Ask && right != Follow {
+		return false
+	}
 	return has(s.judged(name)) && (!member || !named || m.Role == "" || has(people))
 }
 
@@ -131,7 +137,7 @@ func (s Staff) keeper() string {
 		return ""
 	}
 	for _, m := range s.Members {
-		if Gives(s.Roles[s.RoleOf(m)], Manage) {
+		if !m.Service && Gives(s.Roles[s.RoleOf(m)], Manage) {
 			return m.Name
 		}
 	}

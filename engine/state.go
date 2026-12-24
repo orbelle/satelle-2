@@ -168,6 +168,7 @@ type Item struct {
 	Added      []string
 	Origin     Origin
 	Messages   []Message
+	Alerts     *Alerts
 	From       []string
 	Stories    []string
 
@@ -374,23 +375,24 @@ func (b Brought) String() string {
 }
 
 type Created struct {
-	Workflow   string    `json:",omitempty"`
-	Version    string    `json:",omitempty"`
-	Queue      string    `json:",omitempty"`
-	Category   string    `json:",omitempty"`
-	Reason     string    `json:",omitempty"`
-	Tags       []string  `json:",omitempty"`
-	Revision   Revision  `json:",omitzero"`
-	Carries    []Carried `json:",omitempty"`
-	Title      string    `json:",omitempty"`
-	Text       string    `json:",omitempty"`
-	Repository string    `json:",omitempty"`
-	Withdrawn  bool      `json:",omitempty"`
-	Schedule   string    `json:",omitempty"`
-	On         string    `json:",omitempty"`
-	Origin     Origin    `json:",omitzero"`
-	From       string    `json:",omitempty"`
-	For        string    `json:",omitempty"`
+	Workflow   string      `json:",omitempty"`
+	Version    string      `json:",omitempty"`
+	Queue      string      `json:",omitempty"`
+	Category   string      `json:",omitempty"`
+	Reason     string      `json:",omitempty"`
+	Tags       []string    `json:",omitempty"`
+	Revision   Revision    `json:",omitzero"`
+	Carries    []Carried   `json:",omitempty"`
+	Title      string      `json:",omitempty"`
+	Text       string      `json:",omitempty"`
+	Repository string      `json:",omitempty"`
+	Withdrawn  bool        `json:",omitempty"`
+	Schedule   string      `json:",omitempty"`
+	On         string      `json:",omitempty"`
+	Origin     Origin      `json:",omitzero"`
+	From       string      `json:",omitempty"`
+	For        string      `json:",omitempty"`
+	Alert      *FirstAlert `json:",omitempty"`
 }
 
 type tagged struct {
@@ -537,6 +539,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if e.Operation == OpContributorAdded || e.Operation == OpContributorRemoved {
 		if err := f.contributor(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "alert.") {
+		if err := f.alerts(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
@@ -841,6 +848,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	if v.Schedule != "" {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
 	}
+	it.alerted(v, at)
 	it.Fresh = f.fresh(it.Repository, e.Sequence, at)
 	it.enter(e.Station, e.Sequence, at)
 	f.state.Items[it.ID] = it

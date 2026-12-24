@@ -43,7 +43,9 @@ type Source interface {
 	SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error
 	TakeBackFor(ctx context.Context, factory, act string) error
 	Crew(ctx context.Context, factory string) (cloud.Crew, error)
-	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (link string, err error)
+	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
+	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
+	Posts(ctx context.Context, request string) ([]cloud.Act, error)
 }
 
 type Site struct {

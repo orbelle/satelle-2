@@ -87,8 +87,11 @@ func (s *source) Access(ctx context.Context, factory string) pages.Access {
 
 func (s *source) Crew(context.Context, string) (cloud.Crew, error) { return s.crew, nil }
 
-func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (link string, err error) {
+func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (secret string, err error) {
 	s.changed = append(s.changed, c)
+	if c.Do == pages.DoService || c.Do == pages.DoRekey {
+		return "the-key-of-" + c.Name, nil
+	}
 	if c.Do != pages.DoInvite {
 		return "", nil
 	}
@@ -192,6 +195,12 @@ func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bo
 	}
 	return nil
 }
+
+func (s *source) Post(context.Context, uint64, func([]cloud.Act, bool) (cloud.Act, error)) (string, time.Duration, error) {
+	return "", 0, errors.New("nobody posts here")
+}
+
+func (s *source) Posts(context.Context, string) ([]cloud.Act, error) { return nil, nil }
 
 func (s *source) TakeBackFor(ctx context.Context, factory, act string) error {
 	return s.TakeBack(ctx, factory, act)

@@ -19,7 +19,7 @@ func TestTheSmallerRightHoldsWhereTheSettingsAndTheMembershipDiffer(t *testing.T
 	s := crew()
 	developer := []string{staff.Ask, staff.Follow, staff.See, staff.Contribute, staff.Change}
 	s.People = map[string][]string{"ann": {"admin"}, "bo": {"developer"}, "cy": {"admin"}, "di": {"user"}, "ed": {"developer"}, "flo": {"developer", "user"}}
-	s.Members = []staff.Member{{Name: "ann"}, {"cy", "user"}, {"di", "developer"}, {"gus", "developer"}, {"flo", "user"}}
+	s.Members = []staff.Member{{Name: "ann"}, {Name: "cy", Role: "user"}, {Name: "di", Role: "developer"}, {Name: "gus", Role: "developer"}, {Name: "flo", Role: "user"}}
 	s.Out["ed"] = true
 	for name, c := range map[string]struct {
 		rights, roles []string
@@ -50,15 +50,15 @@ func TestTheLastMemberWhoManagesKeepsThatRight(t *testing.T) {
 	if !s.Managed() || !s.May("ann", staff.Manage) || s.May("ann", staff.Change) {
 		t.Errorf("the only member has the rights %v", s.Rights("ann"))
 	}
-	s.Members = append(s.Members, staff.Member{"bo", "admin"})
+	s.Members = append(s.Members, staff.Member{Name: "bo", Role: "admin"})
 	if s.May("ann", staff.Manage) || !s.May("bo", staff.Manage) {
 		t.Error("the smaller right does not hold although another member manages")
 	}
-	s.Members = []staff.Member{{"ann", "admin"}, {"cy", "admin"}}
+	s.Members = []staff.Member{{Name: "ann", Role: "admin"}, {Name: "cy", Role: "admin"}}
 	if s.May("ann", staff.Manage) || !s.May("cy", staff.Manage) {
 		t.Error("the member whom the settings do not lessen does not manage")
 	}
-	s.Members = []staff.Member{{"cy", "user"}}
+	s.Members = []staff.Member{{Name: "cy", Role: "user"}}
 	if s.Managed() {
 		t.Error("a factory without a member who may manage counts as managed")
 	}
@@ -76,5 +76,18 @@ func TestARoleWithTheSixEarlierRightsLacksNone(t *testing.T) {
 	want := []string{"people.bo says admin, and bo is a member as developer: only what both give holds, which is ask, follow, see, change"}
 	if got := s.Lessened(); !slices.Equal(got, want) {
 		t.Errorf("the notes are %q, and not %q", got, want)
+	}
+}
+
+func TestAServiceOnlyAsksAndFollowsWhateverItsRole(t *testing.T) {
+	t.Parallel()
+	s := crew()
+	s.Members = []staff.Member{{Name: "ann", Role: "admin"}, {Name: "monitor", Role: "admin", Service: true}}
+	if got := s.Rights("monitor"); !slices.Equal(got, []string{staff.Ask, staff.Follow}) {
+		t.Errorf("a service with the role admin has the rights %v", got)
+	}
+	s.Members[0].Role = "user"
+	if s.Managed() || s.May("monitor", staff.Manage) {
+		t.Error("a factory in which only a service has a role with manage counts as managed")
 	}
 }

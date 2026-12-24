@@ -166,6 +166,7 @@ type shown struct {
 	Last     string
 	Results  map[string]engine.Outcome
 	Messages []engine.Message `json:",omitempty"`
+	Alerts   *engine.Alerts   `json:",omitempty"`
 	Ledger   []entry
 }
 
@@ -191,7 +192,7 @@ func (c call) storyShow(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, it.Messages, entries(events)}
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, it.Messages, it.Alerts, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -206,8 +207,12 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
 		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")},
-			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}))
-	if s.Text != "" {
+			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}, alerted(s.Alerts)))
+	switch {
+	case it.TextFromOutside():
+		c.say("")
+		c.outside("", s.Text)
+	case s.Text != "":
 		c.say("\n%s", strings.TrimSpace(s.Text))
 	}
 	c.say("\ngates")
@@ -228,6 +233,17 @@ func (c call) storyShow(f *host.Factory) error {
 	return nil
 }
 
+func alerted(a *engine.Alerts) [][]string {
+	if a == nil {
+		return nil
+	}
+	rows := [][]string{{"alerted", fmt.Sprintf("%d, last %s: %s", a.Count, clock(a.Last.At), plain(a.Last.Title))}}
+	if !a.Resolved.IsZero() {
+		rows = append(rows, []string{"resolved", clock(a.Resolved)})
+	}
+	return append(rows, []string{"earlier", a.Earlier})
+}
+
 func (c call) message(m engine.Message) {
 	line := fmt.Sprintf("  %d  %s  %s from %s to %s by %s", m.ID, clock(m.At), m.Direction, m.From, m.To, m.Way)
 	if m.State != "" {
@@ -240,8 +256,12 @@ func (c call) message(m engine.Message) {
 		line += ": " + m.Reason
 	}
 	c.say("%s", plain(line))
-	for text := range strings.Lines(strings.TrimSpace(m.Text)) {
-		c.say("%s", strings.TrimRight("      "+plain(text), " "))
+	c.outside("      ", m.Text)
+}
+
+func (c call) outside(indent, text string) {
+	for line := range strings.Lines(strings.TrimSpace(text)) {
+		c.say("%s", strings.TrimRight(indent+plain(line), " "))
 	}
 }
 
@@ -1063,6 +1083,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Who, Role, Was                                                              string
 		From, Way, WayID, Text                                                      string
 		Message                                                                     uint64
+		Title                                                                       string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1128,6 +1149,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		if marked {
 			said.Reason += "; what will be done: " + said.Call.Act + "; to what: " + said.Call.Target
 		}
+	case engine.OpAlertAdded, engine.OpAlertResolved:
+		said.Reason = plain(said.Title)
 	case "replied":
 		what = append(what, answerOf(answers[e.Sequence]))
 		said.Reason = said.Note

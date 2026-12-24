@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func shared(source string) *Set {
@@ -267,4 +268,21 @@ func TestARefusalNamesTheRightAndWhoCanAddTheMemberToTheStory(t *testing.T) {
 	_, err := w.book.Apply(set, w.person("ann"))
 	w.must(err)
 	refused("sto_2", "bo", only+"the orchestrator can add them to sto_2")
+}
+
+func TestAServiceNeitherContributesToAStoryNorAddsAnybody(t *testing.T) {
+	t.Parallel()
+	set := shared("one")
+	set.Requests = &Requests{Workflow: "letter"}
+	w := newWorld(t, set)
+	w.must(w.book.Member(staff.Joined, staff.Membership{Who: "monitor", Role: "keeper", Service: true}, w.person("ann")))
+	w.alerts("sto_1", Alert{Title: "The disk is full", Text: "95 %", Mark: "disk"}, w.person("monitor"))
+	w.must(w.book.Create("sto_2", Created{}, w.person("ann")))
+	w.refused(w.book.Contributor("sto_2", "monitor", false, w.person("ann")), "monitor is a service, and only a person contributes to a story")
+	w.refused(w.book.Contributor("sto_1", "bo", false, w.person("monitor")), "this needs the right change")
+	err := w.book.Pause("sto_1", "", time.Time{}, "not now", w.person("bo"))
+	w.refused(err, "can add them to sto_1")
+	if strings.Contains(err.Error(), "monitor") {
+		t.Errorf("a service is named as one who can add somebody: %v", err)
+	}
 }

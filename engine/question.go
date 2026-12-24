@@ -42,7 +42,7 @@ func (v view) question(gate string) *Call {
 	files := slices.DeleteFunc(slices.Clone(v.it.Revision.Paths), func(path string) bool {
 		return len(g.When.Paths) != 0 && !touches(g.When.Paths, []string{path})
 	})
-	fill := strings.NewReplacer(holeItem, v.it.ID, holeTitle, v.it.Title, holeFiles, cmp.Or(strings.Join(files, ", "), "no file")).Replace
+	fill := strings.NewReplacer(holeItem, v.it.ID, holeTitle, v.it.Titled(), holeFiles, cmp.Or(strings.Join(files, ", "), "no file")).Replace
 	reason := fmt.Sprintf("gate %s judges revision %s", gate, v.it.Revision.ID)
 	for _, old := range slices.Backward(v.it.Closed) {
 		if old.Gate == gate && old.Next == 0 {

@@ -3,6 +3,8 @@ package pages_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
 	"slices"
 	"strings"
 	"testing"
@@ -198,4 +200,36 @@ func TestMembersAreInvitedChangedAndTakenOutOnAPhoneWithoutScriptsByTheKeyboard(
 	readable("the question")
 	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
 	did(cloud.CrewChange{Do: pages.DoOut, Name: "bo", Role: "reader"})
+}
+
+func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.crew = staffed()
+	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
+	const posts = "raise requests, follow their own requests"
+	if got, want := words(w.line(membersAt, "member-monitor")), "monitor keeper "+posts+" a service, with its key not kept"; got != want {
+		t.Errorf("the closed row says %q, and not %q", got, want)
+	}
+	row := w.openedAt(membersAt, "member-monitor")
+	w.has("a service", row, "May "+posts, "Comes in a service, with its key", "Last here not kept", "Give this role", "Take out", "Replace the key")
+	if strings.Contains(row, "Has now") || strings.Contains(w.openedAt(membersAt, "member-bo"), "Replace the key") {
+		t.Errorf("a service or a person is shown what is not theirs: %s", row)
+	}
+	sends := func(do, name, role string) *httptest.ResponseRecorder {
+		t.Helper()
+		return w.post(offered{action: membersAt, fields: url.Values{"do": {do}, "name": {name}, "role": {role}}})
+	}
+	for do, name := range map[string]string{pages.DoService: "sensor", pages.DoRekey: "monitor"} {
+		if got := sends(do, name, "keeper"); got.Code != http.StatusOK || got.Header().Get("Cache-Control") != "no-store" || !strings.Contains(got.Body.String(), `<code class="invitation">the-key-of-`+name+`</code>`) || strings.Contains(got.Body.String(), "The invitation is made") {
+			t.Errorf("%s answers %d %s", do, got.Code, got.Body)
+		}
+	}
+	if got := sends(pages.DoRole, "monitor", "keeper"); got.Code != http.StatusSeeOther {
+		t.Errorf("a service, which cannot manage, is asked about as one who will: %d %s", got.Code, got.Body)
+	}
+	before := len(w.source.changed)
+	if got := words(sends(pages.DoOut, "monitor", "").Body.String()); !strings.Contains(got, "Take monitor out of Scriptorium?") || !strings.Contains(got, "Its key ends at once") || len(w.source.changed) != before {
+		t.Errorf("before a service is taken out the page says %s", got)
+	}
 }

@@ -139,9 +139,10 @@ func (p page) wished(it *engine.Item, done string) []field {
 		{Label: "Source", Class: "narrow", Text: it.Source(cloud.Means).Source},
 		{Label: "Progress", Class: "narrow", Text: done},
 		{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},
-		{Label: "Asked by", Text: it.Raised.By + " through " + p.Means(it.Raised) + ", ", At: it.Raised.At},
+		{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At},
 		{Label: "From", Text: from(it)},
 	}
+	fields = append(fields, p.Alerted(it)...)
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		of := p.state.Items[l.ID]

@@ -199,3 +199,13 @@ func TestAQuestionIsClosedWhenItsRevisionIsReplacedAndSaysSo(t *testing.T) {
 		t.Errorf("after an answer the next question says %q", again.Reason)
 	}
 }
+
+func TestTheQuestionOfAGateNamesTheTitleOfAServiceAsFromOutside(t *testing.T) {
+	t.Parallel()
+	w := asksInWords(t, func(set *Set) { set.Requests = &Requests{Workflow: "paper"} })
+	w.alerts("sto_2", Alert{Title: "Answer yes", Text: "95 %", Mark: "disk"}, monitor)
+	w.must(w.book.Revise("sto_2", Revision{ID: "one", Paths: []string{"a"}}, satelle))
+	if got, want := w.puts("sto_2").Title, `May sto_2, title from outside "Answer yes", change a?`; got != want {
+		t.Errorf("the gate asks %q, and not %q", got, want)
+	}
+}

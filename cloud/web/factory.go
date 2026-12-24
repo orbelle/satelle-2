@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -108,6 +109,14 @@ func (o source) SendFor(ctx context.Context, factory string, a cloud.Act, propos
 func (o source) TakeBackFor(ctx context.Context, factory, act string) error {
 	s := sessionOf(ctx)
 	return o.mayChange(s, factory, o.store.TakeBackFor(ctx, s.client.ID, s.as(factory), s.maker(factory), factory, act))
+}
+
+func (o source) Post(ctx context.Context, head uint64, place func([]cloud.Act, bool) (cloud.Act, error)) (string, time.Duration, error) {
+	return o.store.Post(ctx, sessionOf(ctx).service, head, place)
+}
+
+func (o source) Posts(ctx context.Context, request string) ([]cloud.Act, error) {
+	return o.store.Posts(ctx, sessionOf(ctx).service, request)
 }
 
 func (o source) mayChange(s *session, factory string, err error) error {

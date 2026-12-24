@@ -21,7 +21,7 @@ func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
 	return o.store.Members(ctx, sessionOf(ctx).ID, factory)
 }
 
-func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (link string, err error) {
+func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error) {
 	account := sessionOf(ctx).ID
 	switch c.Do {
 	case pages.DoInvite:
@@ -30,6 +30,10 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 			return "", err
 		}
 		return o.base + invitationPath + secret, nil
+	case pages.DoService:
+		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
+	case pages.DoRekey:
+		return o.store.Rekey(ctx, account, factory, c.Name)
 	case pages.DoWithdraw:
 		return "", o.store.Withdraw(ctx, account, factory, c.Invitation)
 	case pages.DoRole:

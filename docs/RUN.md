@@ -1195,6 +1195,200 @@ same. The entries of a list of `overview` can be in several views, and the stori
 that `releases` lists in several queues; it then names the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
 often it is told how long to wait.
 
+## Connect a monitoring service
+
+A service that watches your systems can put its alerts into the inbox of a factory by
+itself. It is a member that can only post and read what became of its own posts. The
+factory must take requests, see "The inbox of a factory" in
+[The files of a factory](SUBSTRATE.md), and have a role with `ask` and `follow`.
+
+Update the server and every machine of the factory first. A prime with an older satelle
+leaves the alerts waiting on the server.
+
+Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a service",
+types its name and chooses the role. The key is shown only then. On the same page "Replace
+the key", in the opened row of the service, gives it a new one, and the old one ends at once.
+Taking the service out ends its key too, and the page asks once more before it does.
+
+Keep the key in a file that only the user of the service can read, as the line that is
+sent, and give curl the file. On the command line other users of the machine could see it:
+
+```sh
+umask 077
+printf 'Authorization: Bearer %s\n' 'THE KEY' > alert.key
+```
+
+### Post an alert
+
+```sh
+curl --silent --show-error --header @alert.key --json '{
+  "title": "The disk of shop-1 is full",
+  "text": "95 % of /var is used.",
+  "mark": "shop-1/disk",
+  "link": "https://watch.example/alerts/17"
+}' SERVER/v1/requests
+```
+
+The answer names the request:
+
+```json
+{"request":"sto_1a2b3c4d"}
+```
+
+| Field | What it is |
+|---|---|
+| `title` | One line, at most 255 bytes. |
+| `text` | Plain text in UTF-8, at most 100 KB. |
+| `kind` | `alert`, or `resolved` when the fault is over. Without it, `alert`. |
+| `mark` | What the service calls this fault, at most 255 bytes. The same fault always has the same mark. May be left out. |
+| `link` | The address of the alert at the service, with `https://` or `http://`. May be left out. |
+
+- An alert with the mark of an open request is added to it, with the time, and counted.
+  The answer names that request.
+- When the request with the mark has ended, the alert starts a new one that names the
+  earlier.
+- An alert without a mark always starts a new request.
+
+When the fault is over, post the same mark with `resolved`. That is noted at the request
+and closes nothing. For a mark without a request the answer is 404:
+
+```sh
+curl --silent --show-error --header @alert.key --json '{
+  "title": "The disk of shop-1 has room again",
+  "text": "40 % of /var is used.",
+  "kind": "resolved",
+  "mark": "shop-1/disk"
+}' SERVER/v1/requests
+```
+
+### Read what became of it
+
+```sh
+curl --silent --show-error --header @alert.key SERVER/v1/requests/sto_1a2b3c4d
+```
+
+```json
+{"request":"sto_1a2b3c4d","state":"open","step":"inbox","asked":"2026-05-04T09:00:00Z","moved":"2026-05-04T09:00:00Z","mark":"shop-1/disk","count":2,"last_alert":"2026-05-04T09:10:00Z","resolved":"2026-05-04T09:30:00Z"}
+```
+
+`state` is `waits for a machine`, `open`, `ended`, or `refused` with a `reason`. If the
+request ended just as an alert came in, the prime puts the alert into a new one. Asked for
+the ID that the post was answered with, the server then names the new one.
+
+### When a post is not taken
+
+Any other answer than 200 has the field `fault`, which says what is wrong.
+
+| Status | What to do |
+|---|---|
+| 400, 413 | The post is wrong or too large. Change it. |
+| 401 | The key is wrong, or was replaced or taken away. |
+| 403, 409 | The role lacks the right, or the factory takes no requests. Tell whoever has `manage`. |
+| 404 | No request has this mark, or the service has no such request. |
+| 429 | The service started 20 requests within an hour. Wait as many seconds as `Retry-After` says. |
+
+What a service posts above the 20 is counted in one request, which says that it posts too
+much. Its words are not kept. An alert for a request that is open is still added to it:
+
+```json
+{"request":"sto_5e6f7a8b","fault":"this service started too many requests in an hour: this post was only counted, in the request that is named here","wait_seconds":3412}
+```
+
+### A service that sends a form of its own
+
+Many services send a webhook in a form that cannot be changed. A small script then takes
+the webhook and posts it in the form above. This one takes the webhook of Prometheus
+Alertmanager, which sends several alerts at once:
+
+```python
+import http.server
+import json
+import os
+import urllib.error
+import urllib.request
+
+server = os.environ["ALERT_SERVER"]
+path = "/" + os.environ["ALERT_WORD"]
+with open(os.environ["ALERT_KEY_FILE"]) as file:
+    key = file.read().strip().removeprefix("Authorization: ")
+
+
+def one_line(text):
+    return " ".join(text.split()).encode()[:255].decode(errors="ignore")
+
+
+def post(alert):
+    notes = alert.get("annotations", {})
+    name = alert["labels"]["alertname"]
+    body = {
+        "title": one_line(notes.get("summary") or name),
+        "text": notes.get("description") or name,
+        "kind": "resolved" if alert["status"] == "resolved" else "alert",
+        "mark": alert["fingerprint"],
+        "link": alert.get("generatorURL", ""),
+    }
+    request = urllib.request.Request(
+        server + "/v1/requests",
+        data=json.dumps(body).encode(),
+        headers={"Authorization": key, "Content-Type": "application/json"},
+    )
+    try:
+        with urllib.request.urlopen(request, timeout=30) as answer:
+            return answer.status, answer.read(), None
+    except urllib.error.HTTPError as error:
+        return error.code, error.read(), error.headers.get("Retry-After")
+
+
+class Webhook(http.server.BaseHTTPRequestHandler):
+    def do_POST(self):
+        if self.path != path:
+            self.send_error(404)
+            return
+        try:
+            size = int(self.headers.get("Content-Length", 0))
+            alerts = json.loads(self.rfile.read(size))["alerts"]
+            answers = [post(alert) for alert in alerts]
+        except (ValueError, KeyError, TypeError, AttributeError):
+            self.send_error(400)
+            return
+        except OSError:
+            self.send_error(502)
+            return
+        worst = max(answers, key=lambda answer: answer[0], default=(200, b"{}", None))
+        self.send_response(worst[0])
+        self.send_header("Content-Type", "application/json")
+        if worst[2]:
+            self.send_header("Retry-After", worst[2])
+        self.end_headers()
+        self.wfile.write(worst[1])
+
+    def log_message(self, *args):
+        pass
+
+
+port = int(os.environ.get("ALERT_PORT", "8099"))
+http.server.ThreadingHTTPServer(("127.0.0.1", port), Webhook).serve_forever()
+```
+
+Save it as `alerts.py`. `ALERT_WORD` is a long secret word that ends the address, because
+such a service often cannot send a key:
+
+```sh
+export ALERT_SERVER=SERVER ALERT_KEY_FILE=alert.key
+ALERT_WORD=$(openssl rand -hex 24)
+export ALERT_WORD
+python3 alerts.py
+```
+
+- The script listens only on its own machine. Put a web server with HTTPS in front of it,
+  and give the service the address `https://YOUR-HOST/WORD`.
+- For another service change only `post`: which of its fields is the title, the text, the
+  mark, and how it says that a fault is over.
+- The mark must stay the same while the fault lasts. Take the name that the service gives
+  the fault, and not the ID or the time of one message.
+- The service is answered with the status of Satelle, so it sees that a post was not taken.
+  For several alerts at once that is the highest one.
+
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
@@ -1376,6 +1570,7 @@ these paths and no other:
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
 13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
+14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, and it is taken out.
 
 Anything smaller is a unit test, beside the code.
 

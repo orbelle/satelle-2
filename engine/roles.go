@@ -55,7 +55,7 @@ func (a Applied) within(by Actor, it *Item, right string) (string, error) {
 
 func (a Applied) own(by Actor, it *Item, right string) (string, error) {
 	role, lacks := a.role(by, RightChange)
-	if lacks != nil && it != nil && it.Contributes(by.person()) {
+	if lacks != nil && it != nil && it.Contributes(by.person()) && !a.service(by.person()) {
 		if own, err := a.role(by, right); err == nil {
 			return own, nil
 		}
