@@ -42,7 +42,7 @@ func TestMembersIsInTheMenuBelowAgentsOnlyForWhoeverManages(t *testing.T) {
 
 	w.source.rights = []string{"see", "manage"}
 	views := menu(home)
-	w.equal("the end of the menu", views[len(views)-2:], "Agents 1", "Members")
+	w.equal("the end of the menu", views[len(views)-3:], "Agents 1", "Members", "Scriptorium 8")
 	w.equal("the page is marked", markedOf(w.page(membersAt)), membersAt)
 	if !strings.Contains(w.page(home), link) {
 		t.Error("Active does not lead to Members")

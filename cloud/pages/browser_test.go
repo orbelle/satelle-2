@@ -540,7 +540,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 			c.Open(base + path)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
-		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet",
+		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet", listed + "?repository=Scriptorium", listed + "?repository=" + strings.Repeat("unbroken", 20),
 			home + "machines", opens(home+"agents", s.agent), opens(home+"members", "member-bo"), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Active"}
@@ -735,7 +735,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 					Beside: counts.length === 1 && counts[0].innerText === '3 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 7 {
+			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 8 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)
@@ -1502,5 +1502,56 @@ func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
 			press("s-sto_29", false)
 			both("from below the end of the list")
 		})
+	}
+}
+
+func TestARepositoryIsChosenAndReadByTheKeyboardWithoutScripts(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	const loft = listed + "?repository=loft"
+	for _, scheme := range []string{"light", "dark"} {
+		is := func(what, script string) {
+			t.Helper()
+			ok := false
+			if c.Run("Boolean("+script+")", &ok); !ok {
+				t.Errorf("%s, %s: it is not so that %s", scheme, what, script)
+			}
+		}
+		press := func(what, element, then string) {
+			t.Helper()
+			reached := false
+			for i := 0; i < 80 && !reached; i++ {
+				c.Press("Tab")
+				c.Run("(e => "+element+" && getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2)(document.activeElement)", &reached)
+			}
+			if !reached {
+				t.Fatalf("%s: the keyboard does not reach %s, or does not show it", scheme, what)
+			}
+			c.Press("Enter")
+			c.Wait(then)
+		}
+		readable := func(what string) {
+			t.Helper()
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s, %s: these are below 4.5:1: %q", scheme, what, bad)
+			}
+		}
+		w.chosen(c, base, home, scheme, 1440)
+		is("the menu", `(() => {
+			const box = name => [...document.querySelectorAll('.mail nav h2')].find(e => e.textContent === name).getBoundingClientRect();
+			return box('Operations').bottom < box('Repos').top && box('Repos').bottom < box('Tags').top;
+		})()`)
+		press("the entry of loft", "e.matches('.views a') && e.innerText.startsWith('loft')", "location.search === '?repository=loft' && document.querySelector('.views [aria-current]')?.innerText.startsWith('loft') && document.querySelector('h1').innerText === 'Stories of loft'")
+		w.chosen(c, base, loft, scheme, 1440)
+		readable("the repository")
+		press("a row", "e.matches('#s-sto_ode .turn')", "document.querySelector('#s-sto_ode + tr.detail') && new URLSearchParams(location.search).get('repository') === 'loft'")
+		w.chosen(c, base, loft, scheme, 360)
+		readable("the repository on a phone")
+		is("on a phone", "document.querySelector('h1').innerText === 'Stories of loft' && ['h1', '.tabs a', '#s-sto_ode'].every(e => document.querySelector(e).checkVisibility()) && document.documentElement.scrollWidth <= innerWidth")
+		press("the way back", "e.matches('.picked .chip') && e.innerText.startsWith('repository')", "location.pathname === '"+listed+"' && !new URLSearchParams(location.search).has('repository') && document.querySelector('h1').innerText === 'Stories' && document.querySelector('#s-sto_psalm')")
 	}
 }

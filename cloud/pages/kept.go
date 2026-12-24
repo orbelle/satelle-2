@@ -41,6 +41,7 @@ type kept struct {
 	placed  map[string]placed
 	menu    labels
 	open    int
+	opened  map[string]int
 	epics   []epic
 	hosts   []cloud.Host
 	gone    []string

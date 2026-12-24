@@ -184,6 +184,10 @@ func queueAt(name string) string {
 	return filterAt(cloud.ViewAt(engine.InQueue, name), queueKey(name))
 }
 
+func inRepository(name string) string {
+	return atStories + "?" + url.Values{ofRepository.name(): {name}}.Encode()
+}
+
 func (k *kept) to(path string) string { return Address(k.id) + path }
 
 func (k *kept) leads(key string) string {
@@ -266,25 +270,34 @@ func (k *kept) sort(due []engine.Action) {
 		}
 	}
 	k.next = k.coming(due)
-	k.open = 0
+	k.open, k.opened = 0, map[string]int{}
+	for _, it := range k.state.Items {
+		if !it.Ended && !it.IsTask() {
+			k.open++
+			k.opened[k.home(it.Repository)]++
+		}
+	}
+	k.menu = k.labelled("")
+	k.epics = k.counted()
+}
+
+func (k *kept) labelled(repository string) labels {
 	categories, tags, carried := map[string]int{}, map[string]int{}, map[string]int{}
 	for _, it := range k.state.Items {
-		if it.Ended {
+		if it.Ended || repository != "" && !k.belongs(it, repository) {
 			continue
 		}
 		story := 1
 		if it.IsTask() {
 			story = 0
 		}
-		k.open += story
 		categories[it.Category]++
 		for _, tag := range slices.Compact(slices.Sorted(slices.Values(k.tags(it)))) {
 			tags[tag]++
 			carried[tag] += story
 		}
 	}
-	k.menu = k.labels(categories, tags, func(tag string) bool { return carried[tag] < 2 })
-	k.epics = k.counted()
+	return k.labels(repository, categories, tags, func(tag string) bool { return carried[tag] < 2 })
 }
 
 func (k *kept) coming(due []engine.Action) folder {
@@ -437,9 +450,15 @@ func (k *kept) about(key string) []string {
 	return append(k.answer(it), it.ID)
 }
 
-func (k *kept) labels(categories, tags map[string]int, rare func(tag string) bool) (l labels) {
+func (k *kept) labels(repository string, categories, tags map[string]int, rare func(tag string) bool) (l labels) {
 	var seldom []label
-	of := func(f facet, value string, n int) label { return label{f.chip(value).label(), k.search(f, value), n} }
+	of := func(f facet, value string, n int) label {
+		href := k.search(f, value)
+		if repository != "" {
+			href += "&" + url.Values{ofRepository.name(): {repository}}.Encode()
+		}
+		return label{f.chip(value).label(), href, n}
+	}
 	for value, n := range categories {
 		if value != "" {
 			l.all = append(l.all, of(ofCategory, value, n))
@@ -624,10 +643,19 @@ func (p page) Views() []section {
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
-	return []section{{Places: work}, {Name: "Operations", Places: rest}}
+	var repositories []place
+	for _, name := range p.kept.repositories() {
+		repositories = add(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
+	}
+	return []section{{Places: work}, {Name: "Operations", Places: rest}, {Name: "Repos", Places: repositories}}
 }
 
-func (p page) Labels() labels { return p.menu }
+func (p page) Labels() labels {
+	if l, ok := p.Content.(*list); ok && l.repository() != "" {
+		return p.kept.labelled(l.repository())
+	}
+	return p.menu
+}
 
 func (p page) Seen() int { return p.machines }
 
