@@ -12,6 +12,9 @@ import (
 )
 
 func (c call) startWorker() error {
+	if port := os.Getenv(healthPort); port != "" {
+		return c.answersWhile(port)
+	}
 	host.Withhold("SATELLE_AGENT_SIGNIN_PASS")
 	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY")}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}

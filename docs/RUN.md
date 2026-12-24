@@ -1110,6 +1110,7 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. Without it, a pass is read from the standard input. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
 - A pass is one line on the standard input, so run the container with
@@ -1127,6 +1128,100 @@ docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.examp
   container did goes on elsewhere from the record, once `machine.work_grace` is
   over. An item with no repository is not worked on here, because its files would
   be lost.
+
+### Whether a worker is well
+
+With `SATELLE_HEALTH_PORT` the worker answers `GET /healthz` on that port, on
+every address of the container, from the start until it has ended. The answer is
+only the phase, such as `{"phase":"working"}`. It holds no name, address or
+secret, and nothing can be changed through the port.
+
+| Phase | Status | When |
+|---|---|---|
+| `signing in` | 200 | From the start, while it waits for a pass, and while a sign-in is tried again. |
+| `cloning` | 200 | It clones the factory. |
+| `joining` | 200 | It joins the factory. |
+| `installing` | 200 | It clones the repositories and installs the tools. |
+| `working` | 200 | It does its work, also when there is none or the server is away. |
+| `stopping` | 200 | From the signal to stop until it has ended. |
+| `signed out` | 503 | The server refuses the sign-in of the worker, which gets no more work. |
+| `standing still` | 503 | `satelle serve` has not turned for 10 minutes. |
+| `ended` | 503 | The worker ended without being told to stop. |
+
+- 503 says that only a new start can mend it. The log and `satelle status` name
+  the cause.
+- A new start signs in again with the key. When the key was revoked, the new
+  worker stays at `signing in` and its log says why, so that it is not started
+  over and over. A pass is good once, so a worker that had one cannot sign in
+  again: `satelle remote stop ID` ends that machine.
+- After it ended by itself the worker answers `ended` for one minute, or until it
+  is told to stop. Then the container ends with the exit code of the worker. A
+  service that only watches the container starts it anew then.
+- A step of the start that fails is tried again, and a step that takes long is
+  waited for: both are 200. So is a missing tool or repository, because the
+  worker does its other work. `satelle status` and the page name what is missing.
+
+### In a container service
+
+A service such as Azure Container Apps asks for a port and a path that answers.
+This is the part of such an app that a worker needs:
+
+```yaml
+properties:
+  configuration:
+    ingress:
+      external: false
+      targetPort: 8080
+    secrets:
+      - name: signin-key
+        value: THE-KEY-FOR-WORK
+      - name: git-token
+        value: THE-TOKEN-FOR-GIT
+      - name: coder-key
+        value: THE-KEY-OF-THE-AGENT
+  template:
+    terminationGracePeriodSeconds: 30
+    scale:
+      minReplicas: 1
+      maxReplicas: 1
+    containers:
+      - name: worker
+        image: registry.example/satelle-2-worker:COMMIT
+        env:
+          - name: SATELLE_SERVER
+            value: https://satelle.example
+          - name: SATELLE_FACTORY_URL
+            value: https://git.example.com/team/factory.git
+          - name: SATELLE_HEALTH_PORT
+            value: "8080"
+          - name: SATELLE_AGENT_SIGNIN_KEY
+            secretRef: signin-key
+          - name: SATELLE_GIT_TOKEN
+            secretRef: git-token
+          - name: CODER_KEY
+            secretRef: coder-key
+        probes:
+          - type: Startup
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 3
+          - type: Liveness
+            httpGet:
+              path: /healthz
+              port: 8080
+            periodSeconds: 10
+            failureThreshold: 3
+```
+
+- `CODER_KEY` stands for the variables of `agents.NAME.sign_in`.
+- The time to stop is 30 seconds, as with `--stop-timeout 30` above. The service
+  sends the signal to stop, and kills what still runs after that time.
+- Name the `Liveness` probe. A default probe that only tries the port does not
+  see the 503.
+- Keep one replica. A service that scales to none stops the worker, because
+  nobody calls it from outside.
 
 ## Remotes
 

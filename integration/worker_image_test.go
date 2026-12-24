@@ -2,6 +2,7 @@ package integration
 
 import (
 	"archive/tar"
+	"bufio"
 	"bytes"
 	"compress/gzip"
 	"crypto/rand"
@@ -23,6 +24,7 @@ import (
 	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/internal/pgtest"
@@ -136,9 +138,46 @@ func (w *world) workerImage() (image string) {
 	return image
 }
 
-func (w *world) reachable(image string, addresses ...string) (network string) {
+type gate struct {
+	mu    sync.Mutex
+	free  *sync.Cond
+	shut  bool
+	conns map[net.Conn]bool
+}
+
+func (g *gate) pass(from net.Conn, to string) {
+	g.mu.Lock()
+	for g.shut {
+		g.free.Wait()
+	}
+	g.conns[from] = true
+	g.mu.Unlock()
+	testutil.Pass(from, to)
+	g.mu.Lock()
+	delete(g.conns, from)
+	g.mu.Unlock()
+}
+
+func (g *gate) close() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.shut = true
+	for from := range g.conns {
+		from.Close()
+	}
+}
+
+func (g *gate) open() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.shut = false
+	g.free.Broadcast()
+}
+
+func (w *world) reachable(image string, addresses ...string) (relay string, gates map[string]*gate) {
 	t := w.t
 	t.Helper()
+	gates = map[string]*gate{}
 	sockets, err := os.MkdirTemp("", "relay")
 	if err != nil {
 		t.Fatal(err)
@@ -153,14 +192,17 @@ func (w *world) reachable(image string, addresses ...string) (network string) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { l.Close() })
+		g := &gate{conns: map[net.Conn]bool{}}
+		g.free = sync.NewCond(&g.mu)
+		gates[address] = g
+		t.Cleanup(func() { l.Close(); g.open() })
 		go func() {
 			for {
 				from, err := l.Accept()
 				if err != nil {
 					return
 				}
-				go testutil.Pass(from, to.Host)
+				go g.pass(from, to.Host)
 			}
 		}()
 	}
@@ -170,7 +212,41 @@ func (w *world) reachable(image string, addresses ...string) (network string) {
 	if out, err := build.CombinedOutput(); err != nil {
 		t.Fatalf("%v\n%s", err, out)
 	}
-	return "container:" + dockerRun(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", image, "/sockets")
+	return dockerRun(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", image, "/sockets"), gates
+}
+
+func listening(t *testing.T, relay string) (addresses []string) {
+	t.Helper()
+	for _, line := range strings.Split(dockerOK(t, "exec", relay, "cat", "/proc/net/tcp", "/proc/net/tcp6"), "\n") {
+		if at := strings.Fields(line); len(at) > 3 && at[3] == "0A" {
+			addresses = append(addresses, at[1])
+		}
+	}
+	slices.Sort(addresses)
+	return addresses
+}
+
+func healthOf(t *testing.T, relay string) (status int, body string) {
+	t.Helper()
+	out, err := docker(t, "exec", relay, "bash", "-c", `exec 3<> /dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\r\n\r\n' >&3 && cat <&3`)
+	if err != nil {
+		return 0, out
+	}
+	said, err := http.ReadResponse(bufio.NewReader(strings.NewReader(out)), nil)
+	if err != nil {
+		return 0, out
+	}
+	defer said.Body.Close()
+	text, _ := io.ReadAll(said.Body)
+	return said.StatusCode, strings.TrimSpace(string(text))
+}
+
+func (w *world) phase(relay string, status int, phase string) {
+	w.t.Helper()
+	w.await(fmt.Sprintf("the worker answers %d and %s", status, phase), func() bool {
+		got, said := healthOf(w.t, relay)
+		return got == status && said == `{"phase":"`+phase+`"}`
+	})
 }
 
 func gitHost(t *testing.T, repositories string) *httptest.Server {
@@ -285,13 +361,14 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	for _, s := range w.services {
 		addresses = append(addresses, s.URL)
 	}
-	network := w.reachable(image, addresses...)
-	begin := func() (id string) {
+	relay, gates := w.reachable(image, addresses...)
+	network, server, hub := "container:"+relay, gates[w.services[0].URL], gates[w.services[1].URL]
+	begin := func(more ...string) (id string) {
 		t.Helper()
-		return dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey},
-			"--network", network, "--volume", ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
+		args := append(more, "--network", network, "--volume", ca+":/ca.pem:ro", "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
 			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
+		return dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
 	}
 	client := w.client()
 	raises := func(title, category string) string {
@@ -299,6 +376,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return client.raises(map[string]any{"key": title, "title": title, "category": category, "repository": "child", "text": "a text"})
 	}
 
+	unused := listening(t, relay)
 	first := begin()
 	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
 	small := raises("a small one", "small")
@@ -311,6 +389,9 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return machine != "" && w.pageShows(held, "second")
 	})
 
+	if now := listening(t, relay); !slices.Equal(now, unused) {
+		t.Errorf("without a port for its health the worker listens: %v and before %v", now, unused)
+	}
 	lines := dockerOK(t, "exec", first, "ps", "-eo", "args")
 	if !strings.Contains(lines, "satelle serve") {
 		t.Errorf("satelle serve is not among\n%s", lines)
@@ -337,7 +418,20 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	}
 	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("machines", machine), "its serve does not run") })
 
-	second := begin()
+	for _, g := range gates {
+		g.close()
+	}
+	port := []string{"--env", "SATELLE_HEALTH_PORT=8080"}
+	second := begin(port...)
+	w.phase(relay, http.StatusOK, "signing in")
+	server.open()
+	w.phase(relay, http.StatusOK, "cloning")
+	gates[gits.URL].open()
+	w.phase(relay, http.StatusOK, "joining")
+	hub.open()
+	w.phase(relay, http.StatusOK, "installing")
+	gates[tools.URL].open()
+	w.phase(relay, http.StatusOK, "working")
 	w.await("the page shows another machine at the second step", func() bool {
 		next := w.machineWith("Works on a held one step :second")
 		return next != "" && next != machine
@@ -358,6 +452,21 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		}
 	}
 
+	server.close()
+	hub.close()
+	dockerOK(t, "kill", "--signal", "TERM", second)
+	w.phase(relay, http.StatusOK, "stopping")
+	server.open()
+	hub.open()
+	if code := dockerOK(t, "wait", second); code != "0" {
+		t.Errorf("the container that was asked for its health ended with %s", code)
+	}
+	if now := listening(t, relay); !slices.Equal(now, unused) {
+		t.Errorf("after the worker has stopped something listens: %v and before %v", now, unused)
+	}
+
+	third := begin(port...)
+	w.phase(relay, http.StatusOK, "working")
 	listed := func() bool { return regexp.MustCompile(`(?m)^worker\s.*for work only`).MatchString(m.ok("key", "ls")) }
 	if !listed() {
 		t.Error("satelle key ls does not show the key for work")
@@ -365,5 +474,14 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	m.ok("key", "revoke", "worker")
 	if listed() {
 		t.Error("satelle key ls still shows the key that was revoked")
+	}
+	w.phase(relay, http.StatusServiceUnavailable, "signed out")
+	dockerOK(t, "stop", "-t", "-1", third)
+
+	fourth := dockerRun(t, nil, append(port, "--env", "SATELLE_AGENT_SIGNIN_KEY=a-key-and-no-server", "--network", network, image)...)
+	w.phase(relay, http.StatusServiceUnavailable, "ended")
+	dockerOK(t, "stop", "-t", "-1", fourth)
+	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", fourth); code != "1" {
+		t.Errorf("the container whose worker ended by itself ended with %s", code)
 	}
 }

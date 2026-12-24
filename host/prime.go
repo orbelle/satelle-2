@@ -134,12 +134,18 @@ type shift struct {
 	next time.Time
 	stop context.CancelFunc
 	done chan error
+	out  bool
 	*change
 	answers []cloud.Answer
 }
 
 func (s *shift) run(ctx context.Context) error {
 	for {
+		if s.f.role.started {
+			if err := (pulse{Out: s.out}).keep(s.f.runtime(pulseFile)); err != nil {
+				s.tell("that this serve still turns cannot be written: " + err.Error())
+			}
+		}
 		if s.f.share.over() && ctx.Err() == nil {
 			s.halt()
 			return s.goesOn()
@@ -263,6 +269,7 @@ func (s *shift) take(ctx context.Context) error {
 		}
 	}
 	if err != nil && at.Work && client.Status(err) == http.StatusUnauthorized {
+		s.out = true
 		term, _ := f.role.may()
 		f.role.set(true, true, term, time.Time{})
 		s.halt()
@@ -279,6 +286,7 @@ func (s *shift) take(ctx context.Context) error {
 		}
 		return fmt.Errorf("the hub does not say which machine is prime: %w", err)
 	}
+	s.out = false
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
 	f.role.know(n.Hosts)
