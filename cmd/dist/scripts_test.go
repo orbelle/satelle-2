@@ -1,13 +1,14 @@
 package main
 
 import (
+	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 )
 
-var changes = []string{"release create", "release upload", "release edit", "docker push", "flyctl deploy", "machine start"}
+var changes = []string{"release create", "release upload", "release edit", "workflow run", "docker push", "flyctl deploy", "machine start"}
 
 func must(t *testing.T, ac, out string, err error, wants ...string) {
 	t.Helper()
@@ -54,7 +55,8 @@ func TestAC3PublishShowsTheReleaseAndItsTagOnlyWithEveryFile(t *testing.T) {
 		}
 	}
 	done := s.calls(changes...)
-	if !strings.Contains(done[0], "--draft") || !strings.Contains(done[len(done)-1], "release edit v2.3.4 --draft=false --latest") || len(done) != 12 {
+	if !strings.Contains(done[0], "--draft") || !strings.Contains(done[len(done)-1], "release edit v2.3.4 --draft=false --latest") ||
+		!strings.Contains(done[len(done)-2], "workflow run worker.yml") || len(done) != 13 {
 		t.Errorf("AC3: the release was made by\n%s", strings.Join(done, "\n"))
 	}
 
@@ -126,6 +128,175 @@ func TestAC4AnUploadIsTriedAgainAndPublishingAloneCanBeRunAgain(t *testing.T) {
 	must(t, "AC4 run again", out, err)
 	if done := s.calls("release upload", "release create"); len(done) != 4 || s.world.Tags[s.tag] != s.world.Commit {
 		t.Errorf("AC4: the second run did %q", done)
+	}
+}
+
+func (s *stage) worker() (sum, manifest string) {
+	s.t.Helper()
+	var record struct {
+		Images []struct{ Kind, SHA256, Digest string }
+	}
+	if err := json.Unmarshal(readBytes(s.t, filepath.Join(s.build, "release.json")), &record); err != nil {
+		s.t.Fatal(err)
+	}
+	image := record.Images[2]
+	if image.Kind != "worker" {
+		s.t.Fatalf("the last image is of %s", image.Kind)
+	}
+	return image.SHA256, image.Digest
+}
+
+func TestAReleaseWhoseImageDidNotReachTheRegistryStaysADraftAndIsFinishedByRunningPublishAgain(t *testing.T) {
+	t.Setenv("RELEASE_IMAGE_SECONDS", "0")
+	unseen := func(t *testing.T, s *stage) {
+		t.Helper()
+		if r := s.world.Releases[s.tag]; r == nil || !r.Draft || len(s.world.Tags) != 0 || len(s.calls("release edit")) != 0 {
+			t.Errorf("a release whose image is not in the registry is seen: %+v %v", r, s.world.Tags)
+		}
+	}
+	finished := func(t *testing.T, s *stage, runs int) {
+		t.Helper()
+		s.forget()
+		out, err := s.run("publish")
+		must(t, "run again", out, err, "published v2.3.4")
+		if s.world.Releases[s.tag].Draft || s.world.Tags[s.tag] != s.world.Commit {
+			t.Errorf("the release is not seen: %+v %v", s.world.Releases[s.tag], s.world.Tags)
+		}
+		if again := s.calls("release upload", "release create"); len(again) != 0 {
+			t.Errorf("a second run did again %q", again)
+		}
+		if began := s.calls("workflow run"); len(began) != runs {
+			t.Errorf("a second run started %q, not %d runs", began, runs)
+		}
+	}
+	for name, c := range map[string]struct {
+		end   string
+		wants []string
+		runs  int
+	}{
+		"no run begins":            {"never begins", []string{"waiting for the run of worker.yml failed", "none began for v2.3.4"}, 1},
+		"the run is still at work": {"success", []string{"waiting for the run of worker.yml failed", "it is in_progress", "https://github.example/pushes/1"}, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStage(t)
+			s.world.Ends = []string{c.end}
+			out, err := s.run("publish")
+			mustFail(t, name, out, err, c.wants...)
+			unseen(t, s)
+			if c.runs == 1 {
+				t.Setenv("RELEASE_IMAGE_SECONDS", "1")
+			}
+			finished(t, s, c.runs)
+		})
+	}
+	t.Setenv("RELEASE_IMAGE_SECONDS", "1")
+	t.Run("the run fails", func(t *testing.T) {
+		s := newStage(t)
+		s.world.Ends = []string{"failure"}
+		out, err := s.run("publish")
+		mustFail(t, "a failed run", out, err, "pushing ghcr.io/orbelle/satelle-2-worker:v2.3.4 failed", "the run ended as failure: https://github.example/pushes/1")
+		unseen(t, s)
+		finished(t, s, 1)
+	})
+	t.Run("another build replaces the archive", func(t *testing.T) {
+		s := newStage(t)
+		s.world.Fail["release edit"] = 3
+		out, err := s.run("publish")
+		mustFail(t, "the edit fails", out, err, "publishing v2.3.4 failed")
+		sum, _ := s.worker()
+		packed, manifest := packedImage(t, "worker built again")
+		other := strings.TrimPrefix(digest([]byte(packed)), "sha256:")
+		s.write("satelle-2-worker-"+s.world.Commit+".oci.tar", packed)
+		var record map[string]any
+		if err := json.Unmarshal(readBytes(t, filepath.Join(s.build, "release.json")), &record); err != nil {
+			t.Fatal(err)
+		}
+		image := record["images"].([]any)[2].(map[string]any)
+		image["sha256"], image["digest"] = other, manifest
+		raw, err := json.Marshal(record)
+		if err != nil {
+			t.Fatal(err)
+		}
+		s.write("release.json", string(raw))
+		s.forget()
+		out, err = s.run("publish")
+		must(t, "another build", out, err, "published v2.3.4")
+		if began := s.calls("workflow run"); len(began) != 1 || !strings.Contains(began[0], "sha256="+other) || other == sum {
+			t.Errorf("the archive that was replaced was pushed by %q", began)
+		}
+	})
+	t.Run("the image is there already", func(t *testing.T) {
+		s := newStage(t)
+		s.world.Fail["release edit"] = 3
+		out, err := s.run("publish")
+		mustFail(t, "the edit fails", out, err, "publishing v2.3.4 failed")
+		finished(t, s, 0)
+	})
+}
+
+func TestPublishSaysWhenNotEverybodyCanPullTheImage(t *testing.T) {
+	const page = "https://github.com/orgs/orbelle/packages/container/satelle-2-worker/settings"
+	s := newStage(t)
+	s.world.Private = true
+	out, err := s.run("publish")
+	must(t, "a private image", out, err, "cannot be pulled without a sign-in", "403", page, "published v2.3.4")
+	s = newStage(t)
+	out, err = s.run("publish")
+	must(t, "a public image", out, err, "published v2.3.4")
+	if strings.Contains(out, page) {
+		t.Errorf("a public image is called private:\n%s", out)
+	}
+}
+
+func TestTheWorkersImageIsPushedUnderCommitAndVersionWithTheDigestOfTheRecord(t *testing.T) {
+	s := newStage(t)
+	s.published()
+	sum, manifest := s.worker()
+	s.world.Fail["release download"], s.world.Fail["skopeo login"], s.world.Fail["skopeo copy"], s.world.Fail["skopeo inspect"] = 1, 1, 1, 1
+	for _, run := range []string{"first", "again"} {
+		out, err := s.run("push", s.tag, sum)
+		must(t, run, out, err, "is tried again: HTTP 502")
+		for _, name := range []string{s.world.Commit, s.tag} {
+			if held := s.world.Images["ghcr.io/orbelle/satelle-2-worker:"+name]; digest([]byte(held)) != manifest {
+				t.Errorf("%s: the registry holds %q under %s, not %s", run, held, name, manifest)
+			}
+		}
+		if len(s.world.Images) != 2 {
+			t.Errorf("%s: the registry holds %v", run, s.world.Images)
+		}
+		if strings.Contains(out, registryToken) || len(s.calls(registryToken)) != 0 {
+			t.Errorf("%s: the token is shown:\n%s\n%q", run, out, s.calls(registryToken))
+		}
+		s.world.Fail["skopeo copy"] = 1
+	}
+}
+
+func TestAnImageThatIsNotThatOfTheReleaseIsNotPushed(t *testing.T) {
+	for name, c := range map[string]struct {
+		change func(s *stage, sum *string)
+		want   string
+		copies int
+	}{
+		"the archive was changed": {func(s *stage, _ *string) {
+			if err := os.WriteFile(filepath.Join(s.dir, "files", "satelle-2-worker-"+s.world.Commit+".oci.tar"), []byte("changed"), 0o600); err != nil {
+				s.t.Fatal(err)
+			}
+		}, "its sha256 is " + strings.TrimPrefix(digest([]byte("changed")), "sha256:"), 0},
+		"another commit":          {func(s *stage, _ *string) { s.world.Commit = strings.Repeat("0", 40) }, "it is not the record of v2.3.4", 0},
+		"another sha256":          {func(_ *stage, sum *string) { *sum = strings.Repeat("0", 64) }, "not " + strings.Repeat("0", 64), 0},
+		"the registry changes it": {func(s *stage, _ *string) { s.world.Alters = true }, "its digest is sha256:", 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStage(t)
+			s.published()
+			sum, _ := s.worker()
+			c.change(s, &sum)
+			out, err := s.run("push", s.tag, sum)
+			mustFail(t, name, out, err, c.want)
+			if copies := s.calls("skopeo copy"); len(copies) != c.copies {
+				t.Errorf("the image was pushed by %q", copies)
+			}
+		})
 	}
 }
 

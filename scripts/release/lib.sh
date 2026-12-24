@@ -4,6 +4,7 @@ ROOT=$(CDPATH='' cd -- "$(dirname -- "$0")/../.." && pwd)
 BRANCH=${RELEASE_BRANCH:-main}
 GH_REPO=${GH_REPO:-orbelle/satelle-2}
 export GH_REPO
+WORKER_IMAGE=ghcr.io/$GH_REPO-worker
 ATTEMPTS=${RELEASE_ATTEMPTS:-4}
 WAIT=${RELEASE_WAIT:-10}
 KINDS='server hub'

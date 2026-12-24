@@ -73,9 +73,11 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
 its release on the factory's machine with `scripts/release/`: `build.sh`,
 `publish.sh` and `live.sh`
-([Publish a release](docs/RUN.md#publish-a-release)). The release's tag starts
-`.github/workflows/deploy.yml`, the one GitHub workflow, which only swaps the
-images in: the server first, which sets up its database when it starts, then the
+([Publish a release](docs/RUN.md#publish-a-release)). `publish.sh` has
+`.github/workflows/worker.yml` copy the image of the worker to
+`ghcr.io/orbelle/satelle-2-worker`. The release's tag starts
+`.github/workflows/deploy.yml`, the only other GitHub workflow, which only swaps
+the images in: the server first, which sets up its database when it starts, then the
 hub, until its app is retired. satelle-2-infra owns apps, settings, secrets and tokens. Tests run
 in the factory's stations; GitHub runs no tests.
 

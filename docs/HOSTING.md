@@ -5,8 +5,9 @@ defines its container image in `satelle-server.Dockerfile`. A second image,
 `satelle-hub.Dockerfile`, is still made for those who
 [run two services](#from-two-services-to-one). A third, `satelle-worker.Dockerfile`,
 is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
-publishes the images on the factory's machine, and its one GitHub workflow swaps
-them in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
+publishes the images on the factory's machine. One GitHub workflow copies the
+worker's to `ghcr.io/orbelle/satelle-2-worker`, and another swaps those of the
+services in by digest ([Publish a release](RUN.md#publish-a-release)). A rollout is a
 swap of the image and nothing else. satelle-2-infra owns apps, settings, secrets
 and tokens, and an app's first deploy. Tests run in the factory's stations, never
 on GitHub.
@@ -191,7 +192,8 @@ Move in this order. No machine signs in again, and no factory stops.
   released `satelle`, run as `10001:10001`. It holds no agent program, tool, factory
   or secret.
 - `scripts/release/build.sh` builds the three and saves each as the archive that
-  `release.json` names. The app on Fly is `satelle-2-server`, and `satelle-2-hub`
+  `release.json` names, with its digest. The worker's is published as
+  `ghcr.io/orbelle/satelle-2-worker`. The app on Fly is `satelle-2-server`, and `satelle-2-hub`
   until it is retired.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is
   stamped with the version and the commit it is built from

@@ -2,7 +2,9 @@
 . "$(dirname -- "$0")/lib.sh"
 start publish "$@"
 build_dir
-need gh jq sha256sum
+need curl gh jq sha256sum
+LIMIT=${RELEASE_IMAGE_SECONDS:-1800}
+POLL=${RELEASE_POLL_SECONDS:-15}
 [ -f "$DIR/$RECORD" ] || refuse "reading $RECORD" "$DIR/$RECORD is missing: run scripts/release/build.sh $COMMIT first"
 check_build
 
@@ -37,6 +39,37 @@ complete() {
 			return 1
 		}
 	done <"$SCRATCH/sums"
+}
+
+pushed() {
+	try "reading the runs of worker.yml" gh run list --workflow worker.yml --event workflow_dispatch --limit 50 --json databaseId,status,conclusion,url,displayTitle \
+		--jq "[.[] | select(.displayTitle == \"worker $TAG $sum\")] | max_by(.databaseId) // empty | \"\(.databaseId) \(.status) \(.url) \(.conclusion)\""
+	read -r id state url conclusion <"$SCRATCH/out" || true
+}
+
+push() {
+	sum=$(jq -r '.images[] | select(.kind == "worker") | .sha256' "$DIR/$RECORD")
+	pushed
+	seen=0
+	if [ -z "$id" ] || { [ "$state" = completed ] && [ "$conclusion" != success ]; }; then
+		seen=${id:-0}
+		say "pushing $WORKER_IMAGE:$TAG"
+		try "starting worker.yml" gh workflow run worker.yml --ref "$BRANCH" -f commit="$COMMIT" -f tag="$TAG" -f sha256="$sum"
+		pushed
+	fi
+	waited=0
+	while [ "${id:-0}" -le "$seen" ] || [ "$state" != completed ]; do
+		[ "$waited" -lt "$LIMIT" ] || {
+			[ "${id:-0}" -gt "$seen" ] || fail "waiting for the run of worker.yml" "none began for $TAG in $waited seconds"
+			fail "waiting for the run of worker.yml" "it is $state after $waited seconds: $url"
+		}
+		waited=$((waited + POLL))
+		sleep "$POLL"
+		pushed
+	done
+	[ "$conclusion" = success ] || fail "pushing $WORKER_IMAGE:$TAG" "the run ended as $conclusion: $url"
+	curl -q -fsS --max-time 10 "https://ghcr.io/token?service=ghcr.io&scope=repository:${WORKER_IMAGE#*/}:pull" >/dev/null 2>"$SCRATCH/err" ||
+		say "$WORKER_IMAGE cannot be pulled without a sign-in ($(reason "$SCRATCH/err")). An admin of ${GH_REPO%/*} can make it public: https://github.com/orgs/${GH_REPO%/*}/packages/container/${WORKER_IMAGE##*/}/settings"
 }
 
 NOTES="Satelle 2 ${TAG#v}, commit $COMMIT.
@@ -75,5 +108,8 @@ while read -r sum name; do
 done <"$SCRATCH/sums"
 
 try "checking the files of $TAG" complete
-[ "$draft" = false ] || try "publishing $TAG" gh release edit "$TAG" --draft=false --latest
+if [ "$draft" = true ]; then
+	push
+	try "publishing $TAG" gh release edit "$TAG" --draft=false --latest
+fi
 say "published $TAG at $COMMIT: https://github.com/$GH_REPO/releases/tag/$TAG"
