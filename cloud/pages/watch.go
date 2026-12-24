@@ -123,6 +123,14 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 	return digest(data)
 }
 
+func troubles(h cloud.Host, now time.Time) []any {
+	said := []any{h.ID, h.Prime, h.Gone, h.Serves, h.Cannot() != "", h.Remote(), h.Stopped(), len(h.Lacks()) != 0, h.Room() != nil, h.Nowhere()}
+	for _, a := range h.Agents {
+		said = append(said, a.Name, a.Program, a.Model, a.Effort, a.State, a.Until.After(now))
+	}
+	return said
+}
+
 func (h *Pages) changes(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	if !h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {

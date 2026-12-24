@@ -580,7 +580,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 							Below: groups.every((e, i) => e.querySelector('tr.row, .empty').checkVisibility() && (i === 0 || box(groups[i - 1]).bottom <= box(e).top)),
 							Age: /^Shown .+ ago/.test(bar.innerText), Asks: bar.querySelector('button').checkVisibility()};
 					})()`, &now)
-					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Stopped", "Running"}) || !now.Below || !now.Age || !now.Asks {
+					if now.Title != "Active" || !slices.Equal(now.Groups, []string{"Actions", "Running"}) || !now.Below || !now.Age || !now.Asks {
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}
@@ -724,22 +724,17 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 				t.Errorf("%s: these are below 4.5:1: %q", at, bad)
 			}
 			var menu struct {
-				Marked, Got, Want string
-				Beside            bool
-				Links             []string
+				Marked string
+				Beside bool
+				Links  []string
 			}
 			c.Run(`(() => {
-				const probe = document.createElement('div'), box = e => e.getBoundingClientRect();
-				probe.style.color = 'var(--state-held)';
-				document.body.append(probe);
-				const want = getComputedStyle(probe).color;
-				probe.remove();
-				const first = document.querySelector('.views a'), [stopped, runs] = first.querySelectorAll('.count'), gap = box(runs).left - box(stopped).right;
-				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(), Got: getComputedStyle(stopped).color, Want: want,
-					Beside: stopped.innerText === '1 stopped' && runs.innerText === '1' && Math.abs(box(stopped).top - box(runs).top) < 2 && gap > 0 && gap < 20 && box(runs).right <= box(first).right,
+				const box = e => e.getBoundingClientRect(), first = document.querySelector('.views a'), counts = first.querySelectorAll('.count');
+				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(),
+					Beside: counts.length === 1 && counts[0].innerText === '1' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || menu.Got != menu.Want || !menu.Beside || len(menu.Links) != 7 {
+			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 7 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)

@@ -264,6 +264,39 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	marked("after the prime was lost")
 }
 
+func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerson(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	w.source.beat(working(7, "attic"))
+	open, marked := w.asks("sto_1", choosing), w.asks("sto_2", errand)
+	w.must(w.book.Release(marked, itsKey, keeper))
+	coloured := func(when string, want bool) {
+		t.Helper()
+		w.counts(when, 2)
+		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">2</dd>`) != want {
+			t.Errorf("%s Actions on the tile is in amber: %t\n%s", when, !want, tile)
+		}
+		if entry := between(w.page(home), `/needs"`, "</a>"); strings.Contains(entry, "tone-waiting") != want {
+			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
+		}
+	}
+	who := func(when, want, opened string) {
+		t.Helper()
+		w.has(when, words(w.line(needs, "s-sto_1")), want)
+		if got := w.openedAt(needs, "s-sto_1"); !strings.HasPrefix(got, opened) || strings.Contains(got, "Who orchestrator") != strings.Contains(opened, "orchestrator") {
+			t.Errorf("%s it opens with %q, and not %q", when, got, opened)
+		}
+	}
+	coloured("before an answer", true)
+	who("before an answer", "decide orchestrator Which ink waits for the orchestrator", fmt.Sprintf("ID %d Who orchestrator Asked by ann ", open))
+	w.post(w.reply("sto_2", "Done"))
+	coloured("once the operator answered theirs", false)
+	w.post(w.reply("sto_1", "Choose"), "option", "3")
+	coloured("once both are answered", false)
+	who("once both are answered", "decide ann Which ink answered by ann, waits for a machine: ", fmt.Sprintf("ID %d Who ann ", open))
+}
+
 func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T) {
 	t.Parallel()
 	early := func(t *testing.T) *world { return laid(t, nil) }
