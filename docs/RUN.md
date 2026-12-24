@@ -194,7 +194,7 @@ While `satelle serve` runs, the prime looks once a minute at the branch of each 
 remote, or in the repository itself where it has none. It compares the commits there with what the stories and tasks of
 the factory landed. A commit that none of them brought is recorded once in the ledger, with its ID, author, time and
 subject. Nothing is stopped by it. `satelle status` names the newest one until a person has said something of it, and
-then the one before:
+then the one before. Such a commit lowers Compliance on the page Performance until a person explains it:
 
 ```sh
 satelle seen 412
@@ -203,7 +203,8 @@ satelle explain 412 --meant "the site was down"
 ```
 
 - `seen` says only that a person saw it. `explain` also says to which story it belongs or that it was meant, and why. It
-  can be said again, and the last word counts. Everything that was said stays in `satelle log`.
+  can be said again, and the last word counts. After `seen` alone the commit still lowers Compliance.
+  Everything that was said stays in `satelle log`.
 - Only a person of the factory does either, not an agent or a script, and with several machines on the prime.
 - What landed is what belongs to a story or task that passed to its end: all its commits when the branch holds them, a
   merge of it, or the one commit that holds its change, as when a git server squashes it. The same change pushed once more
@@ -579,6 +580,13 @@ the workflow skips by a condition, and a move by hand on a route are no breach. 
 past a step that was not done is one. The opened row says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
+
+A commit that reached the branch without a story counts in Compliance as one more that did
+not comply, and in no other figure. It counts in the period in which the ledger recorded it,
+since git keeps no time of a push: that is within a minute or so, and later when `satelle serve`
+was off or an open story may have brought it. The opened row lists each one with its subject,
+commit, author and the time of the commit, or says that there was none. `satelle explain`
+takes it out of the score, and the row then shows the reason. `satelle seen` does not.
 
 ### The inbox
 

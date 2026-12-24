@@ -35,15 +35,18 @@ type slot struct {
 }
 
 type tally struct {
-	finished, raised, landed, complied int
-	leads, restores                    []time.Duration
+	finished, raised, landed, complied, past int
+	leads, restores                          []time.Duration
 }
+
+func (t tally) judged() int { return t.finished + t.past }
 
 type record struct {
 	now, was tally
 	before   span
 	slots    []slot
 	strays   []*engine.Item
+	past     []engine.Stray
 }
 
 func newRecord(until time.Time, days int) *record {
@@ -176,6 +179,18 @@ func (k *kept) records(days int) map[string]*record {
 			}
 		}
 	}
+	for _, s := range k.state.Strays() {
+		r := all[k.home(s.Repository)]
+		if r == nil {
+			continue
+		}
+		if s.Explained == "" {
+			r.of(s.Reached).past++
+		}
+		if r.slot(s.Reached) != nil {
+			r.past = append(r.past, s)
+		}
+	}
 	k.figures[days] = all
 	return all
 }
@@ -271,8 +286,8 @@ var columns = []column{
 	{Name: "In work", How: "open stories that do not wait to start", open: func(s standing) int { return s.works }},
 	{Name: "Waiting", How: "open stories that wait to start", open: func(s standing) int { return s.waits }},
 	{Name: "Open faults", How: "open stories of a fault category", faults: true, open: func(s standing) int { return s.faults }},
-	{Name: "Compliance", How: "finished stories that passed every step and check of their workflow; stops, holds and ways back do not count against it", all: true, says: share, of: func(t tally) (float64, bool) {
-		return 100 * float64(t.complied) / float64(max(t.finished, 1)), t.finished != 0
+	{Name: "Compliance", How: "finished stories that passed every step and check of their workflow; stops, holds and ways back do not count against it, and a commit that reached the branch without a story counts as one that did not comply until a person explains it", all: true, says: share, of: func(t tally) (float64, bool) {
+		return 100 * float64(t.complied) / float64(max(t.judged(), 1)), t.judged() != 0
 	}},
 }
 
@@ -398,8 +413,12 @@ func (p page) Performance() table {
 
 func (p page) period(r *row, of *record, query url.Values) {
 	b := p.Content.(board)
+	q := maps.Clone(query)
+	q.Set("open", r.Key)
+	q.Set("strays", p.query.Get("strays"))
+	q.Set("past", p.query.Get("past"))
 	if !b.Ends {
-		r.Fields = []field{{Label: "Finished", Text: noneOf}}
+		r.Fields = []field{{Label: "Finished", Text: noneOf}, past(of, q, r.Key)}
 		return
 	}
 	top := 0
@@ -422,24 +441,47 @@ func (p page) period(r *row, of *record, query url.Values) {
 		raised = fmt.Sprint(of.now.raised)
 	}
 	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised},
-		{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.finished)}}
-	if len(of.strays) == 0 {
-		return
+		{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.judged())}}
+	if len(of.strays) != 0 {
+		r.Fields = append(r.Fields, p.strays(of, q, r.Key))
 	}
+	r.Fields = append(r.Fields, past(of, q, r.Key))
+}
+
+func (p page) strays(of *record, q url.Values, key string) field {
 	slices.SortFunc(of.strays, func(a, b *engine.Item) int {
 		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
 	})
-	q := maps.Clone(query)
-	q.Set("open", r.Key)
-	q.Set("strays", p.query.Get("strays"))
 	strays := field{Label: "Did not comply"}
 	var shown []*engine.Item
 	shown, strays.part = cut(of.strays, some, q, "strays")
-	strays.at = "#" + r.Key
+	strays.at = "#" + key
 	for _, it := range shown {
 		strays.List = append(strays.List, point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(missing(p.kept.breaches(it)), "; ")})
 	}
-	r.Fields = append(r.Fields, strays)
+	return strays
+}
+
+func past(of *record, q url.Values, key string) field {
+	f := field{Label: "Without a story"}
+	if len(of.past) == 0 {
+		f.Text = "nothing reached the branch without a story"
+		return f
+	}
+	slices.SortFunc(of.past, func(a, b engine.Stray) int {
+		return cmp.Or(b.Reached.Compare(a.Reached), cmp.Compare(b.Event, a.Event))
+	})
+	var shown []engine.Stray
+	shown, f.part = cut(of.past, some, q, "past")
+	f.at = "#" + key
+	for _, s := range shown {
+		note := fmt.Sprintf("commit %.12s by %s at %s", s.Commit, s.Author, utc(s.At))
+		if s.Explained != "" {
+			note += "; " + s.Explained
+		}
+		f.List = append(f.List, point{Text: cmp.Or(s.Subject, s.Commit), Note: note})
+	}
+	return f
 }
 
 func missing(breaches []engine.Breach) (all []string) {

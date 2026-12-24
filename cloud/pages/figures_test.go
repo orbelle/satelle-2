@@ -299,7 +299,7 @@ func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
 		w.equal("the parts", got, "2026-11-13 04:00 UTC 1 finished, 1 fault raised █", "2026-11-14 04:00 UTC 1 finished, 1 fault raised █", "2026-11-15 04:00 UTC 2 finished, 1 fault raised ██")
 		total := ""
 		c.Run("document.querySelector('"+row+" + tr.detail .fields').textContent", &total)
-		if total != "Finished4Faults raised3Complied4 of 4" {
+		if total != "Finished4Faults raised3Complied4 of 4Without a storynothing reached the branch without a story" {
 			t.Errorf("the opened row ends with %q", total)
 		}
 		c.Click(at)
@@ -398,7 +398,7 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	if row := words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1") {
+	if row := words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story") {
 		t.Errorf("where all complied the opened row says %s", row)
 	}
 
@@ -418,6 +418,115 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 	if !strings.Contains(body, `aria-current="page">28 days<`) {
 		t.Error("the rest is of another period")
 	}
+}
+
+func (w *timed) past(commit, repository string, made, day int) uint64 {
+	w.t.Helper()
+	w.at(day, 12)
+	w.must(w.book.Strayed([]engine.Past{{Repository: repository, Branch: "main", Commit: commit, Author: "Mal", At: time.Date(2026, 11, made, 9, 30, 0, 0, time.UTC), Subject: "Mend " + commit}}, machine))
+	events := w.source.events["fac_1"]
+	return events[len(events)-1].Sequence
+}
+
+func (w *timed) complies(query, repository, says string, alerts bool) {
+	w.t.Helper()
+	if made := w.figure(performance+query, repository, "Compliance"); words(made) != says || strings.Contains(made, `<span class="tone-held">`) != alerts {
+		w.t.Errorf("with %q the compliance of %s is %s, and not %q", query, repository, made, says)
+	}
+}
+
+func TestACommitWithoutAStoryLowersComplianceInThePeriodInWhichItReachedTheBranch(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, nil)
+	w.leaf("sto_before", "leaf", "loft", 9, 0, 0, 2)
+	w.leaf("sto_now", "leaf", "loft", 17, 0, 0, 2)
+	w.leaf("sto_other", "leaf", "abbey", 17, 0, 0, 2)
+	w.complies("", "loft", "100% = the same, was 100%", false)
+	w.past("made-before", "loft", 9, 18)
+	w.complies("", "loft", "50% ↓ worse, was 100%", true)
+	w.complies("", "abbey", "100% was none", false)
+	w.complies("", "Scriptorium", "none", false)
+	if made := words(w.figure(performance, "loft", "Throughput")); made != "1 = the same, was 1" {
+		t.Errorf("a commit without a story changes the throughput to %s", made)
+	}
+	w.past("of-the-factory", "", 18, 18)
+	w.complies("", "Scriptorium", "0% was none", true)
+
+	w = measuring(t, 1, nil)
+	w.leaf("sto_before", "leaf", "loft", 9, 0, 0, 2)
+	w.past("reached-before", "loft", 8, 10)
+	w.leaf("sto_now", "leaf", "loft", 18, 0, 0, 2)
+	w.complies("", "loft", "100% ↑ better, was 50%", false)
+}
+
+func TestTheOpenedRowListsWhatReachedTheBranchWithoutAStory(t *testing.T) {
+	t.Parallel()
+	const (
+		none = "Without a story nothing reached the branch without a story"
+		path = performance + "?days=28&open=repository-loft"
+	)
+	w := measuring(t, 1, nil)
+	w.leaf("sto_good", "leaf", "loft", 14, 0, 0, 1)
+	w.past("0123456789abcdef", "loft", 16, 17)
+	w.past("fedcba9876543210", "loft", 15, 18)
+	w.has("the opened row", words(w.line(path, "repository-loft")), "Complied 1 of 3 Without a story "+
+		"Mend fedcba9876543210 commit fedcba987654 by Mal at 2026-11-15 09:30 UTC Mend 0123456789abcdef commit 0123456789ab by Mal at 2026-11-16 09:30 UTC")
+	w.has("a repository with none", words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")), none)
+	w.has("a period with none", words(w.line(performance+"?days=1&open=repository-abbey", "repository-abbey")), none)
+
+	for i := range 26 {
+		w.stray(fmt.Sprintf("sto_%02d", i), "leaf", "loft", 19, engine.CausePass)
+		w.past(fmt.Sprintf("later-%02d", i), "loft", 19, 19)
+	}
+	older := func(body, label string) string {
+		t.Helper()
+		links := linksOf(between(between(body, ">"+label+"</dt>", "</dd>"), `<nav class="cut" aria-label="More">`, "</nav>"))
+		i := slices.IndexFunc(links, func(l link) bool { return l.text == "Older" })
+		if i < 0 {
+			t.Fatalf("%s leads to nothing older: %q", label, textsOf(links))
+		}
+		to, _, _ := strings.Cut(links[i].href, "#")
+		return w.page(performance + to)
+	}
+	rest := older(older(w.page(path), "Did not comply"), "Without a story")
+	w.has("the rest", words(rest), "Complied 1 of 55 Did not comply Title of sto_25 pile:",
+		"Without a story Mend later-00 commit later-00 by Mal at 2026-11-19 09:30 UTC Mend fedcba9876543210")
+	if !strings.Contains(rest, `aria-current="page">28 days<`) {
+		t.Error("the rest is of another period")
+	}
+
+	w = measuring(t, 1, func(set *engine.Set) { set.Depends = engine.Depends{} })
+	w.past("unmeasured", "loft", 16, 17)
+	w.complies("", "loft", "none", false)
+	w.has("without ends that count", words(w.line(path, "repository-loft")), "Finished none Without a story Mend unmeasured")
+}
+
+func TestAnExplainedCommitIsListedWithItsReasonAndNoLongerLowersCompliance(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, nil)
+	const path = performance + "?days=28&open=repository-"
+	w.leaf("sto_good", "leaf", "loft", 14, 0, 0, 1)
+	given, meant := w.past("given", "loft", 15, 16), w.past("meant", "loft", 15, 17)
+	only := w.past("only", "abbey", 15, 17)
+	w.complies("?days=28", "loft", "33%", true)
+	w.must(w.book.SawPast(given, patron))
+	w.complies("?days=28", "loft", "33%", true)
+	w.must(w.book.Explain(given, "sto_good", "pushed by hand", patron))
+	w.complies("?days=28", "loft", "50%", true)
+	w.must(w.book.Explain(meant, "sto_good", "a slip", patron))
+	w.must(w.book.Explain(meant, "", "the site was down", patron))
+	w.complies("?days=28", "loft", "100%", false)
+	open := words(w.line(path+"loft", "repository-loft"))
+	w.has("the opened row", open, "Complied 1 of 1 Without a story "+
+		"Mend meant commit meant by Mal at 2026-11-15 09:30 UTC; was meant: the site was down "+
+		"Mend given commit given by Mal at 2026-11-15 09:30 UTC; belongs to sto_good: pushed by hand")
+	if strings.Contains(open, "a slip") {
+		t.Errorf("the reason that was replaced is still there: %s", open)
+	}
+	w.complies("?days=28", "abbey", "0%", true)
+	w.must(w.book.Explain(only, "", "a trial of the bell", patron))
+	w.complies("?days=28", "abbey", "none", false)
+	w.has("with explained commits only", words(w.line(path+"abbey", "repository-abbey")), "Complied 0 of 0 Without a story Mend only", "was meant: a trial of the bell")
 }
 
 func TestTheMenuCountsTheRepositoriesThatPerformanceShows(t *testing.T) {
