@@ -32,12 +32,6 @@ func (w *world) agrees(what string, people ...Actor) (moves, answers, starts int
 			if may, err := Rewordable(applied, state, id, by), w.copied().Reword(id, same, by); fmt.Sprint(may) != fmt.Sprint(err) {
 				w.t.Errorf("AC3: %s: %s is offered to be changed with %v, and changing it says %v", what, id, may, err)
 			}
-			if may, err := Pausable(applied, state, id, by), w.copied().Pause(id, "", time.Time{}, "why", by); fmt.Sprint(may) != fmt.Sprint(err) {
-				w.t.Errorf("%s: %s is offered to hold %s with %v, and holding it says %v", what, by.Name, id, may, err)
-			}
-			if may, err := Unpausable(applied, state, id, by), w.copied().Unpause(id, "", by); fmt.Sprint(may) != fmt.Sprint(err) {
-				w.t.Errorf("%s: %s is offered to take the hold off %s with %v, and taking it off says %v", what, by.Name, id, may, err)
-			}
 			ways := Routes(applied, state, id, by)
 			for to := range applied.Sets[it.Version].Workflows[it.Workflow].Steps {
 				i := slices.IndexFunc(ways, func(way Way) bool { return way.To == to })

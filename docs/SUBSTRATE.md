@@ -2175,7 +2175,7 @@ declined = "dropped"
 - Nobody without `manage` then raises, words, tags, tries, moves, holds or orders a story of that workflow, or answers a
   gate or an action of one, also not somebody who contributes to it. That holds on the web, in a shell and for an AI client. What is refused says how to ask.
 - An AI client starts none by itself, also not that of a person with `manage`. A move that it proposes waits for that
-  person, who confirms it on the web.
+  person. They run `satelle move` at a terminal, as the page of the move says, or decline it on that page.
 - An order by somebody without `manage` leaves those stories at the places that they have.
 - What Satelle does itself goes on: a story that was started runs through its steps and gates as before.
 - Everybody with `ask` can ask for a change: `satelle request --process "TEXT"`, or the tool `request` of an AI client with

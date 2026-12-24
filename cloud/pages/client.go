@@ -263,6 +263,9 @@ func (s sent) told() ActAnswer {
 	case statePerson:
 		a.State = "waits for the person"
 		a.Note = "Only a person may do this. Give them the address under page: what you proposed is filled in there, and they confirm or decline it."
+		if s.What == cloud.ActMove {
+			a.Note = "Only a person may do this, and no page moves a story. Give them the address under page: it shows what you proposed, and they can decline it there. To do it, they run satelle move at a terminal."
+		}
 	default:
 		a.State = "waits for a machine"
 		a.Note = "It is sent. Ask the tool act what became of it."

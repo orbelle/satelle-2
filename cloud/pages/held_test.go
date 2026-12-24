@@ -33,7 +33,7 @@ func inboxed(t *testing.T, changes ...func(*engine.Set)) *world {
 	return w
 }
 
-func TestAC4TheViewsShowTheHeldStoriesWithTheirMoves(t *testing.T) {
+func TestAC4TheViewsShowTheHeldStories(t *testing.T) {
 	t.Parallel()
 	const needs, tray = home + "needs", home + "before/tray"
 	w := inboxed(t)
@@ -54,23 +54,20 @@ func TestAC4TheViewsShowTheHeldStoriesWithTheirMoves(t *testing.T) {
 	w.shows("/f/", "Actions 2")
 	w.shows("/f/fac_1/stories/sto_1", "Now waits for a move to idea by patron", "step :tray 1 of 5 next :idea")
 	w.same("AC4: ann", w.offersOpened(needs, "ann"))
-	for _, id := range []string{"sto_1", "sto_2"} {
-		w.same("AC4: ann", w.offers(listed+"/"+id, "ann"), "Reason Move to binned", "Reason Move to idea", "Reason Hold")
-		w.same("AC4: bo", w.offers(listed+"/"+id, "bo"), "Reason Hold")
-	}
+	w.same("AC4: bo", w.offersOpened(needs, "bo"))
 
 	w.must(w.book.Move("sto_1", "idea", "", "agreed", patron))
 	w.shows(needs, "Actions 1", "Elegy")
 	w.hides(needs, "Ode")
-	f := w.form(listed+"/sto_2", "Move to idea")
-	w.post(f, "reason", "this too")
-	a := w.source.acts[0]
+	a := cloud.Act{ID: idOf(1), By: "Claude for ann", Person: "ann", What: cloud.ActMove, About: "sto_2", To: "idea", Reason: "this too", Made: time.Now()}
+	w.book.View(func(_ engine.Applied, state engine.State) { a.For = state.Items["sto_2"].EnteredBy })
+	w.source.acts = []cloud.Act{a}
 	err := w.book.MoveSince("sto_2", a.For, a.To, "", a.Reason, patron)
 	if err == nil || !strings.Contains(err.Error(), "no place at idea: waiting to start: 1, limit: 1") {
 		t.Fatalf("AC4: %v", err)
 	}
 	w.must(w.book.Note(cloud.OpRefused, "sto_2", map[string]string{"Reason": err.Error()}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
-	w.shows(needs+"?open=sto_2", "ann asked: move to idea was refused : no place at idea: waiting to start: 1, limit: 1", "Elegy")
+	w.shows(needs+"?open=sto_2", "Claude for ann asked: move to idea was refused : no place at idea: waiting to start: 1, limit: 1", "Elegy")
 }
 
 func TestAC4AnAIClientReadsTheHeldStories(t *testing.T) {

@@ -75,22 +75,6 @@ func Rewordable(applied Applied, state State, id string, by Actor) error {
 	return cmp.Or(v.rewordable(), applied.MayLead(by, v.it))
 }
 
-func Pausable(applied Applied, state State, id string, by Actor) error {
-	v, err := deciding(applied, state, time.Time{}).open(id)
-	if err != nil {
-		return err
-	}
-	return cmp.Or(v.pausable(by), applied.MayLead(by, v.it))
-}
-
-func Unpausable(applied Applied, state State, id string, by Actor) error {
-	v, err := deciding(applied, state, time.Time{}).open(id)
-	if err != nil {
-		return err
-	}
-	return cmp.Or(v.unpausable(by), applied.MayLead(by, v.it))
-}
-
 func Asks(applied Applied, it *Item, by Actor) (open []Attempt) {
 	if applied.MayLead(by, it) != nil {
 		return nil

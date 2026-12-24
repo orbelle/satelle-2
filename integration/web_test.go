@@ -1,6 +1,7 @@
 package integration
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -38,14 +39,39 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		})
 		w.carriedOut(w.browser.Submit(page, action[1], values))
 	}
-	presses("stories/"+id, "Hold", url.Values{"reason": {"the stamps are gone"}})
+	field := regexp.MustCompile(`(?s)<form class="reply message" method="post" action="([^"]+)">`)
+	var opened *browsertest.Page
+	var tell []string
+	w.await("the page offers a message to the orchestrator", func() bool {
+		opened = w.browser.Open(w.server + "/f/trial/stories/" + id)
+		tell = field.FindStringSubmatch(opened.Body)
+		return tell != nil
+	})
+	sent := w.browser.Submit(opened, tell[1], url.Values{"reason": {"Hold it, the stamps are gone"}})
+	if stands := shown(w.browser.Follow(sent).Body); !strings.Contains(stands, "Hold it, the stamps are gone waits for the orchestrator") {
+		t.Errorf("after it was sent the message does not stand on the page:\n%s", stands)
+	}
+	w.await("the letter is under Actions with its message", func() bool {
+		return strings.Contains(shown(w.open("/f/trial/needs")), "a message waits for the orchestrator")
+	})
+	var asked struct{ Wishes []struct{ ID uint64 } }
+	m.reads(&asked, "status")
+	if len(asked.Wishes) != 1 {
+		t.Fatalf("satelle status lists the messages %+v", asked.Wishes)
+	}
+	message := fmt.Sprint(asked.Wishes[0].ID)
+	m.ok("hold", id, "--for", message, "the stamps are gone")
+	m.ok("message", "answer", message, "It is on hold until there are stamps")
+	w.await("the page shows the answer below the message", func() bool {
+		return regexp.MustCompile(`Hold it, the stamps are gone \S+ answered, \S+ \S+ UTC It is on hold until there are stamps`).MatchString(shown(w.open("/f/trial/stories/" + id)))
+	})
 	if page := w.open("/f/trial/stories/" + id); !strings.Contains(page, "on hold until it is taken off: the stamps are gone") {
 		t.Errorf("the page does not say what ends the hold:\n%s", page)
 	}
 	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</button>") {
 		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
-	presses("hold?open="+id, "Take off hold", nil)
+	m.ok("unhold", id)
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
@@ -77,11 +103,16 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Error("the page does not show the release as ended")
 	}
 	log := m.log()
-	for did, reason := range map[string]string{"paused": "the stamps are gone", "unpaused": ""} {
+	raised := slices.IndexFunc(log, func(e entry) bool { return e.Item == id && e.Did == "created" })
+	if raised < 0 {
+		t.Fatalf("satelle log does not say who raised the letter: %+v", log)
+	}
+	terminal := log[raised].Actor
+	for _, want := range []struct{ actor, did, reason string }{{"ann", "message.told", ""}, {terminal, "paused", "the stamps are gone"}, {terminal, "message.answered", ""}, {terminal, "unpaused", ""}} {
 		if !slices.ContainsFunc(log, func(e entry) bool {
-			return e.Actor == "ann" && e.Item == id && e.Did == did && e.Evidence.Reason == reason
+			return e.Actor == want.actor && e.Item == id && e.Did == want.did && e.Evidence.Reason == want.reason
 		}) {
-			t.Errorf("satelle log does not say that ann %s the letter with the reason %q: %+v", did, reason, log)
+			t.Errorf("satelle log does not say that %s did %s to the letter with the reason %q: %+v", want.actor, want.did, want.reason, log)
 		}
 	}
 	if !slices.ContainsFunc(log, func(e entry) bool {
@@ -119,16 +150,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink A letter .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
 	}
-	hold := func(button string, values url.Values) {
-		t.Helper()
-		story := w.browser.Open(w.server + "/f/trial/stories/" + id)
-		found := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>` + button + `</button>`).FindStringSubmatch(story.Body)
-		if found == nil {
-			t.Fatalf("the page of the story has no button %s:\n%s", button, shown(story.Body))
-		}
-		w.carriedOut(w.browser.Submit(story, found[1], values))
-	}
-	hold("Hold", url.Values{"reason": {"let me think"}})
+	m.ok("hold", id, "let me think")
 	answer := w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}})
 	w.carriedOut(answer)
 	now := w.browser.Open(w.server + "/f/trial/now")
@@ -151,7 +173,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	w.await("the page of the answer says that it was taken back", func() bool {
 		return strings.Contains(shown(w.browser.Open(answer.URL.String()).Body), "was taken back")
 	})
-	hold("Take off hold", nil)
+	m.ok("unhold", id)
 	w.await("the page asks for the decision again", func() bool {
 		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)

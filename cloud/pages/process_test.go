@@ -77,9 +77,14 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 
 	w.source.person = "ann"
 	w.shows(wanted, append(list, "Take it up", "Decline")...)
-	if got := w.offers(home+"stories/sto_80", "ann"); !slices.Contains(got, "Reason Move to ruled") {
-		t.Errorf("ann is offered %q", got)
+	for person, may := range map[string]bool{"ann": true, "bo": false} {
+		w.source.person = person
+		s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_80", 1, 1, 1))
+		if got := slices.ContainsFunc(s.Moves, func(m pages.MoveAnswer) bool { return m.To == "ruled" }); got != may {
+			t.Errorf("%s may move a story of the process: %t, and the moves are %+v", person, got, s.Moves)
+		}
 	}
+	w.source.person = "ann"
 	action := takeForm(w.page(wanted))
 	fields := url.Values{"what": {cloud.ActTake}, "about": {cloud.AboutProcess}}
 	if got := w.post(offered{action, fields, ""}); got.Code != http.StatusBadRequest || len(w.source.acts) != 0 {

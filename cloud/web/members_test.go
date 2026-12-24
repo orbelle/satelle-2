@@ -251,9 +251,9 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			t.Errorf("%s invites, and is answered %d:\n%s", role, got.Status, got.Body)
 		}
 		settings := b.Open(c.server + "/settings")
-		move := url.Values{"form": {settings.Field("form")}, "what": {"move"}, "about": {"sto_1"}, "for": {"3"}, "to": {"binned"}}
-		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("1", 32), move); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change")) == has(role, "change") {
-			t.Errorf("%s moves a story, and is answered %d", role, got.Status)
+		start := url.Values{"form": {settings.Field("form")}, "what": {"start"}, "about": {"monday"}}
+		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("1", 32), start); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change")) == has(role, "change") {
+			t.Errorf("%s starts a queue, and is answered %d", role, got.Status)
 		}
 		raise := url.Values{"form": {settings.Field("form")}, "what": {"raise"}, "about": {"sto_1"}, "for": {"3"}, "to": {"sto_2"}}
 		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("2", 32), raise); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change") || got.Status == http.StatusNotFound) == has(role, "change") {

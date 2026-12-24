@@ -397,7 +397,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 				c.Open(base + opens(atNow, "sto_1"))
 				c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete'", opens(atNow, "sto_1")))
 				var seen struct{ Fits, Marked, Form bool }
-				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply')),
+				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply:not(.message)')),
 					Marked: Boolean(document.querySelector('.opened') && document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine'))})`, &seen)
 				if !seen.Fits || seen.Marked == prime || seen.Form {
 					t.Errorf("%s with scripts %t the page is %+v", at, scripts, seen)

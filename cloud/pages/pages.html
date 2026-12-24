@@ -54,7 +54,7 @@
 {{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}</div></td></tr>
+{{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}{{with .Messages}}{{template "messages" .}}{{end}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
@@ -226,12 +226,21 @@
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}
 
 {{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{if eq .To "hold"}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
-{{end}}{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
-{{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}">{{.}}</option>{{end}}</select></label>
-{{end}}<label class="why">Reason <input name="reason" autocomplete="off"></label>
-{{else if or (eq .What "hold") (eq .What "unhold")}}
-<label class="why">Reason <input name="reason" autocomplete="off"{{if eq .What "hold"}} required{{end}}></label>
-{{end}}{{if or (eq .What "remote") (eq .What "schedule") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{end}}{{if or (eq .What "remote") (eq .What "schedule")}}<button type="submit">{{.Says}}</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{end}}{{end}}
+
+{{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
+<p class="text">{{.Text}}</p>
+{{if .Open}}<p class="quiet">{{if .Back}}is being taken back{{else}}waits for the orchestrator{{end}}{{if .Beyond}}. No machine of the factory answers now{{end}}</p>
+{{else if .Refused}}<p><span class="tone-held">was refused</span>: {{.Refused}}</p>
+{{else}}<div class="answer"><p class="meta">{{.By}} {{if .Affects}}declined it{{else}}answered{{end}}, {{template "time" .Answered}}</p>
+<p class="text">{{.Answer}}</p>
+{{with .Affects}}<p>What else would be affected: {{.}}</p>
+{{end}}</div>
+{{end}}</article>
+{{end}}{{with .Form}}<form class="reply message" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+<label>Message the orchestrator about this story <textarea name="reason" rows="2" required></textarea></label>
+<p><button type="submit">Send</button></p></form>
 {{end}}{{end}}
 
 {{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}
@@ -286,7 +295,7 @@
 
 {{define "state"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">waits for a person</span>, since {{template "time" .Made}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
 
-{{define "became"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits for a machine to take it{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>{{if or (eq .What "reply") (eq .What "answer")}} and does not count{{end}}: {{.Why}}{{else if eq .State "person"}}<span class="tone-waiting">needs you to confirm it</span>{{with .Why}}: {{.}}{{end}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
+{{define "became"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits for a machine to take it{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>{{if or (eq .What "reply") (eq .What "answer")}} and does not count{{end}}: {{.Why}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
 
 {{define "back"}}{{with .Takes}} <form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Take back</button></form>{{end}}{{end}}
 
@@ -295,10 +304,8 @@
 {{define "sent"}}{{range .}}<div class="meta asked"><span>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</span>{{template "back" .}}</div>
 {{end}}{{end}}
 
-{{define "confirm"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if .For}}<input type="hidden" name="for" value="{{.For}}">
-{{$at := .At}}{{if .Ways}}<label>Go on at <select name="at">{{range .Ways}}<option value="{{.}}"{{if eq . $at}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-{{else if .At}}<input type="hidden" name="at" value="{{.At}}">
-{{end}}{{if .Answer}}<label>Answer <select name="answer"><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select></label>
+{{define "confirm"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">
+{{if .Answer}}<label>Answer <select name="answer"><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select></label>
 {{end}}<label>Reason <textarea name="reason" rows="4">
 {{.Reason}}</textarea></label>
 {{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back">Decline</button></p></form>{{end}}
@@ -311,7 +318,12 @@
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request") (eq .What "take")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{template "back" .}}</section>
-{{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
+{{if and (eq .What "move") (eq .State "person")}}<section class="panel"><h2>Only a person may do this</h2>
+<p>No page moves a story. Whoever may do it runs <code>satelle move {{.About}} {{.To}}{{with .At}} --at {{.}}{{end}}</code> at a terminal.</p>
+{{with .Reason}}<p>Reason: {{.}}</p>
+{{end}}{{range $page.Rejects .}}<form method="post" action="{{.Action}}/back"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Decline</button></form>
+{{end}}</section>
+{{end}}{{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
 {{end}}{{with $page.Again .}}<section class="panel"><h2>What was asked</h2>{{template "write" .}}</section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
@@ -419,8 +431,8 @@
 {{template "list" $calls}}</section>
 {{end}}{{range .Person}}{{if not (and .Aside $calls.Rows)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
 {{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
-{{end}}{{$moves := $page.Moves .Item.ID}}{{$holds := $page.Holds .Item.ID}}{{if or $moves $holds}}<section class="panel"><h2>{{if $moves}}You may move it{{else}}Hold{{end}}</h2>
-{{template "forms" $moves}}{{template "forms" $holds}}</section>
+{{end}}{{with $page.Messages .Item true}}<section class="panel" id="messages"><h2>Messages to the orchestrator</h2>
+{{template "messages" .}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
 <dt>ID</dt><dd>{{.Item.ID}}</dd>
 <dt>Tags</dt><dd>{{range $page.Labelled .Item .Item.Tags}}{{template "chip" .}} {{end}}</dd>

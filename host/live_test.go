@@ -474,6 +474,34 @@ func TestTheLiveViewListsWhatComesNextWithWhatItWaitsForAndSinceWhen(t *testing.
 	says("without a prime", map[string]string{"sto_told": nobody, "sto_gate": nobody, "sto_step": nobody, task: nobody})
 }
 
+func TestTheLiveViewHasAStoryWithAnUnansweredMessageUnderMessagesAndNotUnderNext(t *testing.T) {
+	t.Parallel()
+	w := newLined(t)
+	w.brings("sto_told", "work")
+	w.brings("sto_other", "work")
+	v := w.liveView()
+	next := func(when string, want ...string) Live {
+		t.Helper()
+		l := w.lives(v)
+		var ids []string
+		for _, e := range l.Next.Entries {
+			ids = append(ids, e.ID)
+		}
+		if !slices.Equal(ids, want) {
+			t.Errorf("%s next are %q, and not %q", when, ids, want)
+		}
+		return l
+	}
+	next("before the message", "sto_told", "sto_other")
+	n, err := w.Tell("sto_told", "Hold it", writer)
+	must(t, err)
+	if l := next("while it waits", "sto_other"); l.Wishes == nil || len(l.Wishes.Entries) != 1 || l.Wishes.Entries[0].ID != "sto_told" {
+		t.Errorf("while it waits the messages are %+v", l.Wishes)
+	}
+	must(t, w.AnswerWish(n, "Go on", writer))
+	next("after the answer", "sto_told", "sto_other")
+}
+
 func TestTheLiveViewPutsWhatIsStoppedUnderActionsAndATrialUnderWaiting(t *testing.T) {
 	t.Parallel()
 	w := newLined(t)

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -85,35 +84,42 @@ func TestAFormThatIsSentLeadsToActiveWhichSaysWhatWasSentAndForWhat(t *testing.T
 	w := filled(t)
 	w.source.beat(working(4, "nuc"))
 	w.create("sto_7", engine.Created{Title: "Haiku"})
-	w.must(w.book.Pause("sto_7", "", time.Time{}, "no paper", keeper))
-	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1))
-	w.source.acts = []cloud.Act{{ID: idOf(1), By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActMove, About: "sto_2", To: "binned", For: s.Moves[0].For, Made: time.Now()}}
+	w.toPatron("sto_7")
+	asked := uint64(len(w.source.events["fac_1"]))
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActAnswer, About: "sto_7", Answer: cloud.No, For: asked, Made: time.Now()}}
 	r := w.reader()
 	cases := []struct {
 		path, button string
 		values       url.Values
 		subject      string
 		says         string
+		line         bool
 	}{
-		{listed + "/sto_3", "Move to inking", nil, "Lost limerick (sto_3)", "move to inking"},
-		{filter("start/idea") + "&open=sto_5", "Hold", url.Values{"reason": {"no ink"}}, "Untouched haiku (sto_5)", "hold"},
-		{filter("hold") + "&open=sto_7", "Take off hold", nil, "Haiku (sto_7)", "take off hold"},
-		{filter("queues/monday") + "&open=queue-monday", "Start monday", nil, "queue monday", "start monday"},
-		{home + "acts/" + idOf(1), "Confirm", nil, "Sonnet of dust (sto_2)", "move to binned"},
+		{filter("queues/monday") + "&open=queue-monday", "Start monday", nil, "queue monday", "start monday", true},
+		{home + "acts/" + idOf(1), "Confirm", url.Values{"answer": {"no"}}, "Haiku (sto_7)", "answer no", false},
 	}
 	var all []string
 	for _, c := range cases {
-		all = append([]string{"Sent for " + c.subject + ": " + c.says + " waits for a machine to take it , since"}, all...)
+		if c.line {
+			all = append([]string{"Sent for " + c.subject + ": " + c.says + " waits for a machine to take it , since"}, all...)
+		}
 		now := r.Follow(r.sends(c.path, c.button, c.values))
 		r.lines(c.button, now, all...)
 		if line := aLine.FindString(now.Body); strings.Contains(strings.ToLower(line), "confirm") || strings.Contains(line, `name="answer"`) {
 			t.Errorf("%s: the line asks for more: %s", c.button, line)
 		}
-		page := r.Click(now, c.says)
-		if page.URL.Path != home+"acts/"+w.last().ID || !strings.Contains(page.Body, "Take back") {
+		page := r.Open(r.base + home + "acts/" + w.last().ID)
+		if c.line {
+			page = r.Click(now, c.says)
+		}
+		if page.URL.Path != home+"acts/"+w.last().ID || !strings.Contains(page.Body, "Take back") || !strings.Contains(words(page.Body), c.says) {
 			t.Errorf("%s: the line leads to %s:\n%s", c.button, page.URL, words(page.Body))
 		}
 	}
+}
+
+func offersMore(detail string) bool {
+	return aReply.MatchString(detail) || len(forms(detail)) != 0
 }
 
 func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testing.T) {
@@ -135,7 +141,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	offers := func(when, key string, want bool) (closed, detail string) {
 		t.Helper()
 		closed, detail = row(key)
-		if got := strings.Contains(detail, `name="what"`); got != want {
+		if got := offersMore(detail); got != want {
 			t.Errorf("%s Active offers a form for %s: %t", when, key, got)
 		}
 		return closed, detail
@@ -164,7 +170,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		t.Errorf("the row that nobody answered is %q", closed)
 	}
 	others := rowsOf(w.get(opens(atNow, "s-sto_6"), "Person", "bo").Body.String())["s-sto_6"]
-	if !strings.Contains(others, "ann asked") || strings.Contains(others, `name="what"`) || !strings.Contains(words(others), "answered by ann, waits for a machine: answer action") {
+	if !strings.Contains(others, "ann asked") || offersMore(others) || !strings.Contains(words(others), "answered by ann, waits for a machine: answer action") {
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
@@ -173,17 +179,10 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	}
 }
 
-func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.T) {
+func TestARefreshOfActiveSaysThatAnActWasRefused(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.apply(func(set *engine.Set) {
-		set.People = map[string][]string{"ann": {"patron"}}
-		essay := set.Workflows["essay"]
-		essay.Routes = append(essay.Routes, engine.Route{From: []string{"idea"}, To: "limbo", Gates: [][]string{{"patron"}}})
-		set.Workflows["essay"] = essay
-	})
 	w.asks("sto_1", choosing)
-	w.create("sto_2", engine.Created{Title: "Ode"})
 	d := w.desk(needs + "?open=sto_1")
 	line := func(when string, a cloud.Act, says string) {
 		t.Helper()
@@ -202,11 +201,7 @@ func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.
 		d.Run("window.stayed = true", nil)
 		d.requests()
 		a := w.last()
-		if a.What == cloud.ActMove {
-			line("once it was sent", a, "waits for a machine to take it")
-		} else {
-			d.is("once it was answered", fmt.Sprintf("!document.getElementById(%q)", a.ID))
-		}
+		d.is("once it was answered", fmt.Sprintf("!document.getElementById(%q)", a.ID))
 		return a
 	}
 	refreshes := func(do func()) {
@@ -221,39 +216,27 @@ func TestARefreshOfActiveSaysThatAnActWasRefusedOrNeedsAConfirmation(t *testing.
 	refused := sends(".reply button")
 	refreshes(func() { w.refuse(refused, "the shop is closed") })
 	line("after the refusal", refused, "was refused and does not count: the shop is closed")
-
-	d.open(listed + "/sto_2")
-	d.Run("[...document.querySelectorAll('form.filters')].find(f => f.elements.to?.value === 'limbo').id = 'moves'", nil)
-	move := sends("#moves button")
-	refreshes(func() {
-		w.must(w.book.MoveSince("sto_2", move.For, move.To, move.At, "", as(move)))
-		w.start("sto_2")
-	})
-	line("after the machine asked", move, "needs you to confirm it: gate patron asks patron")
-	d.open(atNow + "?open=sto_2")
-	line("on the opened entry", move, "needs you to confirm it")
-	answer := sends(".opened form button[value=yes]")
-	if answer.What != cloud.ActAnswer || answer.About != "sto_2" {
-		t.Errorf("the entry sends %+v", answer)
-	}
-	d.is("once it was confirmed", fmt.Sprintf("!document.getElementById(%q)", move.ID))
 }
 
 func TestTheLineOfAnActIsForItsSenderAndGoesOnceTheActWasTaken(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
-	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
-		w.create(id, engine.Created{Title: "Title of " + id})
-	}
-	r := w.reader()
-	holds := func(id string) *browsertest.Page {
+	queued := func() *reader {
 		t.Helper()
-		return r.sends(listed+"/"+id, "Hold", url.Values{"reason": {"no ink"}})
+		w := newWorld(t)
+		w.create("sto_1", engine.Created{Title: "Ode"})
+		w.finish(w.toPatron("sto_1"), engine.Passed, "I like it", patron)
+		w.start("sto_1")
+		return w.reader()
 	}
-	taken := func(id string) {
+	starts := func(r *reader) *browsertest.Page {
 		t.Helper()
-		w.must(w.book.Pause(id, "", time.Time{}, "no ink", as(w.last())))
+		return r.sends(filter("queues/monday")+"&open=queue-monday", "Start monday", nil)
 	}
+	taken := func(r *reader) {
+		t.Helper()
+		r.w.must(r.w.book.Do(r.w.offer(), as(r.w.last()), ""))
+	}
+	r := queued()
 	cookie := func() string {
 		t.Helper()
 		c := r.Cookie(r.base+home, "satelle-sent")
@@ -262,29 +245,31 @@ func TestTheLineOfAnActIsForItsSenderAndGoesOnceTheActWasTaken(t *testing.T) {
 		}
 		return c.Name + "=" + c.Value
 	}
-	const waits = "hold waits for a machine to take it"
-	r.lines("once it was sent", r.Follow(holds("sto_1")), waits)
+	const waits = "start monday waits for a machine to take it"
+	r.lines("once it was sent", r.Follow(starts(r)), waits)
 	r.lines("loaded again", r.Open(r.base+atNow), waits)
 	r.lines("opened from the menu", r.Open(r.base+home), waits)
-	if got := linesOf(w.get(atNow, "Person", "bo", "Cookie", cookie()).Body.String()); len(got) != 0 {
+	if got := linesOf(r.w.get(atNow, "Person", "bo", "Cookie", cookie()).Body.String()); len(got) != 0 {
 		t.Errorf("another person at the same browser is shown %q", got)
 	}
-	taken("sto_1")
-	fresh := w.get(atNow, "Satelle-Refresh", "1", "Cookie", cookie())
-	if got := linesOf(fresh.Body.String()); len(got) != 1 || !strings.Contains(got[0], "hold was carried out") || fresh.Header().Get("Set-Cookie") != "" {
+	taken(r)
+	fresh := r.w.get(atNow, "Satelle-Refresh", "1", "Cookie", cookie())
+	if got := linesOf(fresh.Body.String()); len(got) != 1 || !strings.Contains(got[0], "start monday was carried out") || fresh.Header().Get("Set-Cookie") != "" {
 		t.Errorf("a refresh after it was taken shows %q, and sets %q", got, fresh.Header().Get("Set-Cookie"))
 	}
 	r.lines("opened after it was taken", r.Open(r.base+atNow))
 
-	sent := holds("sto_2")
-	taken("sto_2")
-	r.lines("taken before Active was shown", r.Follow(sent), "hold was carried out")
+	r = queued()
+	sent := starts(r)
+	taken(r)
+	r.lines("taken before Active was shown", r.Follow(sent), "start monday was carried out")
 	r.lines("loaded after that", r.Open(r.base+atNow))
 
-	sent = holds("sto_3")
-	refused := w.last()
-	w.refuse(refused, "it has ended")
-	const why = "hold was refused : it has ended"
+	r = queued()
+	sent = starts(r)
+	refused := r.w.last()
+	r.w.refuse(refused, "it holds nothing")
+	const why = "start monday was refused : it holds nothing"
 	r.lines("refused", r.Follow(sent), why)
 	r.lines("refused, and loaded again", r.Open(r.base+atNow), why)
 	r.Open(r.base + home + "acts/" + refused.ID)
@@ -295,6 +280,7 @@ func TestGoingBackOrReloadingActiveSendsNoActAgain(t *testing.T) {
 	w := newWorld(t)
 	for i := range 25 {
 		w.create(fmt.Sprintf("sto_%02d", i), engine.Created{Title: "Ode"})
+		w.toPatron(fmt.Sprintf("sto_%02d", i))
 	}
 	var posts atomic.Int64
 	served := w.handler
@@ -304,22 +290,22 @@ func TestGoingBackOrReloadingActiveSendsNoActAgain(t *testing.T) {
 		}
 		served.ServeHTTP(rw, r)
 	})
-	c, _ := w.chromium(filter("start/idea") + "&open=sto_24")
+	c, _ := w.chromium(filter("needs") + "&open=sto_24")
 	c.Look(1200, 400, "light", "reduce")
-	c.Wait("document.querySelector('.opened input[name=reason]')")
-	c.Run("document.querySelector('.opened input[name=reason]').value = 'no ink'", nil)
+	c.Wait("document.querySelector('.opened .action textarea')")
+	c.Run("document.querySelector('.opened .action textarea').value = 'no ink'", nil)
 	far := false
-	c.Run("document.querySelector('.opened form button').scrollIntoView({behavior: 'instant'}); scrollY > 400", &far)
+	c.Run("document.querySelector('.opened .action form button').scrollIntoView({behavior: 'instant'}); scrollY > 400", &far)
 	if !far {
 		t.Fatal("the form is not far down the page")
 	}
-	const shown = "location.pathname === '" + atNow + "' && document.querySelector('[id^=act_]')"
-	c.Click(".opened form button")
+	const shown = "location.pathname === '" + atNow + "' && document.readyState === 'complete' && document.querySelector('h1')?.textContent === 'Active'"
+	c.Click(".opened .action form button")
 	c.Wait(shown + " && scrollY === 0")
 	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
 	c.Wait("!window.before && " + shown)
 	c.Run("setTimeout(() => history.back())", nil)
-	c.Wait("location.pathname === '" + listed + "' && new URLSearchParams(location.search).get('show') === 'start/idea'")
+	c.Wait("location.pathname === '" + listed + "' && new URLSearchParams(location.search).get('show') === 'needs'")
 	c.Run("setTimeout(() => history.forward())", nil)
 	c.Wait(shown)
 	if n := posts.Load(); n != 1 || len(w.source.acts) != 1 || w.last().About != "sto_24" {

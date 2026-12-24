@@ -306,11 +306,17 @@ func nextOf(applied engine.Applied, state engine.State, due []engine.Action, vie
 	next := engine.View{Kind: engine.InNext, Label: "Next"}
 	prime, led := cloud.PrimeOf(hosts)
 	waits := prime.Waits()
+	told := map[string]bool{}
+	for _, w := range engine.UnansweredWishes(state) {
+		told[w.Item] = true
+	}
 	var idle []string
 	for _, v := range views {
 		if engine.MayCome(v.Kind) {
 			for _, e := range v.Entries {
-				idle = append(idle, e.ID)
+				if !told[e.ID] {
+					idle = append(idle, e.ID)
+				}
 			}
 		}
 	}
