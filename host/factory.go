@@ -59,6 +59,7 @@ type Machine struct {
 	PrimeGrace *engine.Duration `toml:"prime_grace"`
 	WorkGrace  *engine.Duration `toml:"work_grace"`
 	QuietAfter *engine.Duration `toml:"quiet_after"`
+	RoomAfter  *engine.Duration `toml:"room_after"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -152,6 +153,7 @@ type Factory struct {
 	stops    atomic.Bool
 	share    share
 	able     able
+	crowd    crowd
 	supplied supplied
 	program  program
 	gauge    gauge
@@ -340,6 +342,9 @@ func configIn(dir string) (Config, error) {
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)
+	}
+	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
+		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Now says so", configFile)
 	}
 	if p := c.Parallel; p != nil {
 		if fault := assume(p); fault != "" {

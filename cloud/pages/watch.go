@@ -105,8 +105,12 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 		if h.Prime {
 			said = append(said, h.Waits())
 		}
+		if all || less {
+			number, most, limit, ok := h.Takes()
+			said = append(said, number, most, limit, ok)
+		}
 		if less {
-			said = append(said, h.Stopped(), h.TakesLess())
+			said = append(said, h.Stopped(), h.Room())
 		}
 		if all {
 			said = append(said, h.TakesLess())

@@ -671,14 +671,16 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items  int               `json:"items"`
-	Cannot string            `json:"cannot,omitempty"`
-	Full   string            `json:"full,omitempty"`
-	Ends   bool              `json:"ends,omitempty"`
-	Has    []string          `json:"has,omitempty"`
-	Lacks  map[string]string `json:"lacks,omitempty"`
-	Waits  map[string]string `json:"waits,omitempty"`
-	Load   *cloud.Load       `json:"load,omitempty"`
+	Items   int               `json:"items"`
+	Cannot  string            `json:"cannot,omitempty"`
+	Full    string            `json:"full,omitempty"`
+	Pressed string            `json:"pressed,omitempty"`
+	Room    *cloud.Room       `json:"room,omitempty"`
+	Ends    bool              `json:"ends,omitempty"`
+	Has     []string          `json:"has,omitempty"`
+	Lacks   map[string]string `json:"lacks,omitempty"`
+	Waits   map[string]string `json:"waits,omitempty"`
+	Load    *cloud.Load       `json:"load,omitempty"`
 
 	Places []string `json:"places,omitempty"`
 	Drains []string `json:"drains,omitempty"`
@@ -752,7 +754,11 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 			return "", why, full
 		}
 	}
-	late := f.late(a)
+	return f.seat(ctx, c, a, f.late(a))
+}
+
+func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
+	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil

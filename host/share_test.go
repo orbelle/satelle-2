@@ -1206,8 +1206,8 @@ func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing
 	}
 	pressed := learnt(90)
 	free := learnt(1)
-	if !strings.Contains(pressed.Full, "under pressure") || free.Full != "" {
-		t.Fatalf("%q and %q", pressed.Full, free.Full)
+	if !strings.Contains(pressed.Full, "under pressure") || pressed.Pressed != "cpu" || free.Full != "" || free.Pressed != "" {
+		t.Fatalf("%q by %q, and %q by %q", pressed.Full, pressed.Pressed, free.Full, free.Pressed)
 	}
 	must(t, w.setJoined(func(*joined) *joined { return &joined{} }))
 	kept := filepath.Join(w.Root, ".git")

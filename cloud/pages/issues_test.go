@@ -2,6 +2,7 @@ package pages_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"regexp"
 	"slices"
 	"strings"
@@ -55,10 +56,6 @@ func TestNowSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 			"lacks something nuc Has not got tool quill, other machines have it it is not installed —", "lacks something nuc Has not got tool quill, no other machine has it it is not installed —", "held"},
 		{"without two secrets", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"secret ONE":"it is gone","secret TWO":"it is old"}`) },
 			"lacks something nuc Has not got secret ONE, secret TWO, other machines have them it is gone —", "lacks something nuc Has not got secret ONE, secret TWO, no other machine has them it is gone —", "held"},
-		{"loaded", "busy", func(h *cloud.Host) { h.Offer = offers("2.3.32", "0123abcd", 5, 12, "") },
-			"too busy nuc Takes 5 of 12 places cpu use is 93.5% and the most is 80% —", "too busy nuc Takes 5 of 12 places cpu use is 93.5% and the most is 80% —", "waiting"},
-		{"full", "busy", func(h *cloud.Host) { h.Offer = offer(`,"full":"the disk has no room"`) },
-			"too busy nuc Takes nothing new for now the disk has no room —", "too busy nuc Takes nothing new for now the disk has no room —", "waiting"},
 	} {
 		nuc := working(5, "nuc")
 		c.change(&nuc)
@@ -224,19 +221,81 @@ func TestAMachineThatWasSwitchedOffOrTakenOutIsNoIssue(t *testing.T) {
 	check("a remote that is being stopped", []cloud.Host{working(4, "home"), nuc})
 }
 
+func roomIn(offer json.RawMessage, room string) json.RawMessage {
+	return json.RawMessage(strings.TrimSuffix(string(offer), "}") + `,"room":` + room + `}`)
+}
+
+func TestAMachineThatTakesFewerItemsThanItsMostIsNoIssue(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	less, nothing := working(4, "home"), working(5, "nuc")
+	less.Offer = offers("2.3.32", "0123abcd", 5, 12, "")
+	nothing.Offer = offers("2.3.32", "0123abcd", 12, 12, `,"full":"this machine is under pressure","pressed":"io"`)
+	w.source.hosts = []cloud.Host{less, nothing}
+	body := w.page(home)
+	w.equal("machines that are well used", issuesOf(body))
+	if strings.Contains(body, "<h2>Issues") {
+		t.Errorf("Now has a group Issues: %s", body)
+	}
+}
+
+func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	since := time.Now().Add(-25*time.Minute - 10*time.Second).UTC().Truncate(time.Second)
+	at := since.Format("2 Jan 15:04") + " UTC"
+	room := func(items int, full string) string {
+		return fmt.Sprintf(`{"items":%d,"since":%q,"full":%s}`, items, since.Format(time.RFC3339), full)
+	}
+	loaded := func(by string) json.RawMessage {
+		return json.RawMessage(fmt.Sprintf(`{"items":8,"load":{"number":8,"most":12,"why":"it is hot","by":%q}}`, by))
+	}
+	first, second := working(4, "home"), working(5, "nuc")
+	first.Offer, second.Offer = roomIn(loaded("io pressure"), room(3, "[4,5]")), loaded("cpu use")
+	w.source.hosts = []cloud.Host{first, second}
+	w.equal("one row for the factory", issuesOf(w.page(home)), "issue-room")
+	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" Full: home by its disk, nuc by its processors 25m 10s")
+	w.has("the open row", w.opened("issue-room"), "Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
+	row := w.line(opens(home, "issue-room"), "issue-room")
+	if strings.Contains(row, "<form") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
+		t.Errorf("the open row asks for something, or does not lead to the machines: %s", row)
+	}
+
+	third := working(7, "attic")
+	third.Offer = offers("2.3.32", "0123abcd", 12, 12, `,"full":"under pressure","pressed":"memory"`)
+	old := working(9, "shed")
+	old.Offer = json.RawMessage(`{"items":8,"load":{"number":8,"most":12,"why":"it is hot"}}`)
+	first.Offer = roomIn(offers("2.3.32", "0123abcd", 12, 12, ""), room(1, "[4,7,9]"))
+	w.source.hosts = []cloud.Host{first, second, third, old}
+	w.has("the row of one item", words(w.line(home, "issue-room")), "1 item waits for a place, since "+at, "Full: home with all its 12 places, attic by its memory, shed by its load")
+
+	for when, change := range map[string]func(h *cloud.Host){
+		"a machine that is not prime": func(h *cloud.Host) { h.Prime = false },
+		"a prime that is gone":        func(h *cloud.Host) { h.Gone = true },
+		"a prime that does not serve": func(h *cloud.Host) { h.Serves = false },
+	} {
+		h := first
+		change(&h)
+		w.source.hosts = []cloud.Host{h, second}
+		if slices.Contains(issuesOf(w.page(home)), "issue-room") {
+			t.Errorf("%s says that the factory is short of room", when)
+		}
+	}
+}
+
 func TestAnIssueLeavesNowOnceTheTroubleIsOver(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	loaded := working(4, "nuc")
-	loaded.Offer = offers("2.3.32", "0123abcd", 5, 12, "")
+	loaded.Offer = roomIn(loaded.Offer, `{"items":1,"since":"2026-12-24T11:02:00Z","full":[4]}`)
 	w.source.beat(loaded)
 	d := w.desk(home)
-	d.is("while the machine is busy", "document.querySelector('#issue-busy-4') && document.querySelector('.group h2').textContent.startsWith('Issues')")
+	d.is("while an item waits for a place", "document.querySelector('#issue-room') && document.querySelector('.group h2').textContent.startsWith('Issues')")
 	d.change(func() { w.source.beat(working(4, "nuc")) })
 	if got := d.tick(10 * time.Second); got != "changes page" {
-		t.Errorf("once the machine is calm the page asks for %q", got)
+		t.Errorf("once no item waits the page asks for %q", got)
 	}
-	d.is("once the machine is calm", "!document.querySelector('#issue-busy-4') && !document.querySelector('#main').innerText.includes('Issues')")
+	d.is("once no item waits", "!document.querySelector('#issue-room') && !document.querySelector('#main').innerText.includes('Issues')")
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("with nothing new the page asks for %q", got)
 	}

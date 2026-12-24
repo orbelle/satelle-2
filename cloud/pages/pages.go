@@ -363,7 +363,8 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	case template == "act" && p.Asked().State == stateRefused:
 		left = without(ids, p.Asked().ID)
 	}
-	all, less := template == "machines" && p.opensMachine(), template == "now"
+	all := template == "machines" && p.opensMachine()
+	less := template == "now" || template == "machines" && !all
 	switch p.Mark, p.Ask = mark(all, less), p.Base+"changes"; {
 	case all:
 		p.Ask += "?all=1"

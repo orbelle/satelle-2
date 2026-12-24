@@ -250,6 +250,20 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%[1]s,%[1]s'", seen.Format("2006-01-02T15:04:05Z")))
 	d.is("AC3: nothing was replaced or said", "touched.size === 0 && said.length === 0")
 
+	d.open(home + "machines")
+	d.change(func() {
+		hosts := slices.Clone(w.source.hosts)
+		hosts[1].Offer = offers("2.3.32", "0123abcd", 1, 2, "")
+		w.source.beat(hosts...)
+	})
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Errorf("once a machine takes less the closed page Machines asks for %q", got)
+	}
+	d.is("the closed row says what the machine takes", "document.querySelector('#machine-7 .quiet').textContent === 'takes 1 of 2, limited by processors'")
+	if got := d.tick(10 * time.Second); got != "changes" {
+		t.Errorf("once the page Machines is new it asks for %q", got)
+	}
+
 	d.open(filter("start/idea"))
 	d.Run(watched, nil)
 	d.change(func() {

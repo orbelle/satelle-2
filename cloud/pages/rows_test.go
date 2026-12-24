@@ -82,7 +82,7 @@ func (w *world) has(what, text string, want ...string) {
 }
 
 func offers(version, commit string, number, most int, more string) json.RawMessage {
-	return json.RawMessage(fmt.Sprintf(`{"items":%d,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":%d,"most":%d,"why":"cpu use is 93.5%% and the most is 80%%"},"runs":{"version":%q,"commit":%q,"build":"release"}%s}`,
+	return json.RawMessage(fmt.Sprintf(`{"items":%d,"load":{"measures":[{"name":"cpu use","value":93.5},{"name":"io pressure","fault":"no such file"}],"number":%d,"most":%d,"why":"cpu use is 93.5%% and the most is 80%%","by":"cpu use"},"runs":{"version":%q,"commit":%q,"build":"release"}%s}`,
 		number, number, most, version, commit, more))
 }
 
@@ -200,20 +200,23 @@ func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
 func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, `,"full":"this machine is under pressure","lacks":{"secret ONE":"it is gone"}`)
+	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, `,"full":"this machine is under pressure","pressed":"io","lacks":{"secret ONE":"it is gone"}`)
 	w.source.hosts[1].HandedBack = true
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "shed", Signed: cloud.ByDevice}, cloud.Host{ID: 11, Machine: "cellar", Gone: true, Serves: true, Seen: beaten},
 		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: json.RawMessage(`{"items":3}`)})
 	for key, want := range map[string]string{
-		"machine-4": "nuc 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "shed — worker — —", "machine-12": "loft — worker — —",
+		"machine-4": "nuc takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic takes 2 of 2 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "shed — worker — —", "machine-12": "loft — worker — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 		}
 	}
+	if row := w.line(home+"machines", "machine-4"); !strings.Contains(row, `<span class="quiet">takes 0 of 6, limited by disk</span>`) {
+		t.Errorf("what limits a machine is not in a neutral colour: %s", row)
+	}
 	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
 	open := w.line(home+"machines?open=machine-4", "machine-4")
-	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic idea",
+	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <small>idea</small>`)
 	attic := w.opened("machine-7")
@@ -234,7 +237,7 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Load cpu use 93.5%"},
+		{true, false, throttled, "attic takes 2 of 6, limited by processors 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Load cpu use 93.5%"},
 		{false, false, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
 		{true, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},
 		{false, true, throttled, "attic 2.3.32 worker — 3h 4m", "Load not reported"},

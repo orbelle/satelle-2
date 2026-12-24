@@ -42,6 +42,7 @@ func (p page) Issues() table {
 	for _, a := range crew {
 		found = append(found, p.ofAgent(a, crew, works)...)
 	}
+	found = append(found, p.shortOfRoom(all)...)
 	slices.SortStableFunc(found, func(a, b issue) int {
 		held := func(i issue) int {
 			if i.tone == toneBad {
@@ -122,12 +123,53 @@ func (p page) ofMachine(m machine, works []machine) (found []issue) {
 		}
 		add("lacks", "lacks something", tone, "Has not got "+strings.Join(names, ", ")+", "+follows, lacks[0].Why)
 	}
-	if full, l := m.Full(), m.Load(); full != "" {
-		add("busy", "too busy", toneSome, "Takes nothing new for now", full)
-	} else if l != nil && l.Number < l.Most {
-		add("busy", "too busy", toneSome, fmt.Sprintf("Takes %d of %d places", l.Number, l.Most), l.Why)
-	}
 	return found
+}
+
+func (p page) shortOfRoom(all []machine) (found []issue) {
+	prime, ok := cloud.PrimeOf(p.Hosts)
+	room := prime.Room()
+	if !ok || room == nil {
+		return nil
+	}
+	i := issue{key: "issue-room", name: "room", badge: "short of room", tone: toneSome, when: p.age(room.Since),
+		leads: point{Href: p.Base + atMachines, Text: "Open the machines"}}
+	wait := "1 item waits for a place, since "
+	if room.Items != 1 {
+		wait = fmt.Sprintf("%d items wait for a place, the first since ", room.Items)
+	}
+	i.follows = wait + room.Since.UTC().Format("2 Jan 15:04") + " UTC"
+	var by []string
+	full := field{Label: "Full"}
+	for _, m := range all {
+		if m.ID == 0 || !slices.Contains(room.Full, m.ID) {
+			continue
+		}
+		i.on = append(i.on, m.ID)
+		by = append(by, m.Short+" "+m.fullBy())
+		full.List = append(full.List, point{Text: m.Called + " " + m.fullBy()})
+	}
+	if len(by) != 0 {
+		i.reason = "Full: " + strings.Join(by, ", ")
+		i.fields = append(i.fields, full)
+	}
+	i.fields = append(i.fields,
+		field{Label: "What goes on", Text: "Work goes on, and each place that becomes free goes to the next item in line. A machine that takes less for its load takes more again by itself once the load falls. Nothing has to be done."},
+		field{Label: "What would help", Text: "Another machine or a remote would let more run at once."})
+	return []issue{i}
+}
+
+func (m machine) fullBy() string {
+	_, most, limit, ok := m.Takes()
+	switch {
+	case !ok:
+		return "with all its places"
+	case limit != "":
+		return "by its " + limit
+	case most == 1:
+		return "with its one place"
+	}
+	return fmt.Sprintf("with all its %d places", most)
 }
 
 func (p page) ofAgent(a agent, crew []agent, works []machine) (found []issue) {

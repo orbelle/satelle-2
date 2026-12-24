@@ -162,8 +162,11 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			if err := f.learn(tidying); err != nil && tidying.Err() == nil {
 				tell("what this machine can do is not known: " + err.Error())
 			}
+		} else if c, err := f.Config(tidying); err == nil {
+			f.able.under(c.Machine.Pressure)
 		}
 	})
+	often(looking, func() { f.noteRoom(tidying, time.Now()) })
 	often(every, func() {
 		if f.role.many() {
 			f.shareWork(tidying, tell, beside.Go)
@@ -240,6 +243,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		Take: func(a engine.Action) (string, []string) {
 			who, why, full := f.assign(ctx, a)
 			f.seeks(ctx, a, who, why)
+			f.waitsForPlace(ctx, a, who, full, time.Now())
 			if err := f.meets(a.Item, why, len(full) != 0); err != nil {
 				tell(err.Error())
 			}
@@ -260,6 +264,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			who, err := f.author(ctx, a)
 			if err != nil {
 				f.remotes.sought.Delete(pieceOf(a))
+				f.crowd.leaves(pieceOf(a))
 			}
 			var waits engine.Waits
 			if errors.As(err, &waits) || err != nil && a.Kind == engine.KindAgent && f.keeps(a.Item) {
@@ -336,7 +341,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		}
 	}
 	if !full {
-		why = c.Machine.Pressure.over()
+		why, _ = c.Machine.Pressure.over()
 	}
 	return why, why != ""
 }
