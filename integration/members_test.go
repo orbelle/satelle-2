@@ -31,7 +31,11 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	var link string
 	const members = "/f/trial/members"
 	w.await("ann invites cy", func() bool {
-		page := w.browser.Open(w.server + members)
+		active := w.browser.Open(w.server + "/f/trial/")
+		if !strings.Contains(active.Body, `href="`+members+`"`) {
+			return false
+		}
+		page := w.browser.Click(active, "Members")
 		if !strings.Contains(page.Body, "Invite a person") {
 			return false
 		}
@@ -42,11 +46,26 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 		}
 		return true
 	})
+	row := func(name string) string {
+		t.Helper()
+		found := regexp.MustCompile(`(?s)<tr class="row"[^>]*>(?:[^\n]*)>` + name + `</button>.*?</tr>`).FindString(w.open(members))
+		if found == "" {
+			t.Fatalf("Members has no row of %s", name)
+		}
+		return found
+	}
+	if invited := row("cy"); !strings.Contains(invited, "invited") || !strings.Contains(invited, "raise requests, follow their own requests") {
+		t.Errorf("the invitation of cy is shown as %s", invited)
+	}
 	cys := *w
 	cys.browser = browsertest.New(t, nil)
 	invited := cloudtest.SignIn(cys.browser, w.issuer, w.server, cloudtest.Person{Subject: "sub-cy", Email: "cy@example.com"}, strings.TrimPrefix(link, w.server))
 	if page := cys.browser.Follow(cys.browser.Submit(invited, link, nil)); page.Status != http.StatusOK || page.URL.Path != "/f/trial/" {
 		t.Fatalf("cy does not join: %d at %s\n%s", page.Status, page.URL, page.Body)
+	}
+
+	if joined := row("cy"); strings.Contains(joined, "invited") || !strings.Contains(joined, "cy@example.com") || !strings.Contains(joined, "<time data-ago") {
+		t.Errorf("cy, who joined and opened the factory, is shown as %s", joined)
 	}
 
 	client := cys.client()
@@ -67,7 +86,11 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	w.await("satelle check says that cy has less than the settings say", func() bool {
 		return strings.Contains(m.ok("check"), "people.cy says admin, and cy is a member as user")
 	})
-	if done := w.browser.Submit(w.browser.Open(w.server+members), members, url.Values{"do": {"out"}, "name": {"cy"}}); done.Status != http.StatusSeeOther {
+	sure := w.browser.Submit(w.browser.Open(w.server+members+"?open=member-cy"), members, url.Values{"do": {"out"}, "name": {"cy"}})
+	if !strings.Contains(sure.Body, "Take cy out of trial?") {
+		t.Fatalf("nobody is asked once more: %d\n%s", sure.Status, sure.Body)
+	}
+	if done := w.browser.Submit(sure, members, url.Values{"do": {"out"}}); done.Status != http.StatusSeeOther {
 		t.Fatalf("cy is not taken out: %d\n%s", done.Status, done.Body)
 	}
 	if page := cys.browser.Open(w.server + "/f/trial/"); page.Status == http.StatusOK {

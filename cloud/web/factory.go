@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"strconv"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -133,6 +134,10 @@ func (w *web) newPages() *pages.Pages {
 
 func (w *web) factory(out http.ResponseWriter, r *http.Request, s session) error {
 	w.strict(out)
+	name, at, in := strings.Cut(strings.TrimPrefix(r.URL.Path, pages.Root), "/")
+	if in && at != "changes" && r.Header.Get(pages.Refreshes) == "" {
+		w.visit(r.Context(), service.KindPage, &s, name)
+	}
 	asked := r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s))
 	w.pages.ServeHTTP(out, asked)
 	r.Pattern = asked.Pattern

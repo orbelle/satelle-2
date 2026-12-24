@@ -160,6 +160,13 @@ details .write { margin-top: var(--space-3); }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
+.people th:nth-child(1) { width: 18%; }
+.people th:nth-child(2) { width: 14%; }
+.people th:nth-child(4) { width: 24%; }
+.people th:nth-child(5) { width: 9.5rem; }
+.people .row td { vertical-align: top; }
+.people .row :is(.may, .in) { font-size: var(--text-meta); }
+.people .row .may { white-space: normal; }
 .standing.seen .says > div { flex-wrap: wrap; gap: 0 var(--space-1); }
 .standing .until { font-size: var(--text-meta); }
 .standing.seen th:nth-child(1) { width: 26.5%; }
@@ -264,6 +271,12 @@ details .write { margin-top: var(--space-3); }
 .reply > label { display: flex; flex-direction: column; color: var(--muted); }
 .reply textarea { box-sizing: border-box; width: 100%; min-width: 0; margin: 0; padding: var(--space-2) 0.6rem; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); font: inherit; font-size: 1rem; resize: vertical; }
 .rows .opened .reply p { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-2); margin: 0; }
+.invite { max-width: 60ch; }
+.invite legend { padding: 0; color: var(--muted); }
+.invite input { box-sizing: border-box; width: 100%; margin: 0; }
+.made code { overflow-wrap: anywhere; }
+.made button { padding: var(--space-1) var(--space-3); border: 1px solid var(--line); border-radius: 6px; background: none; color: var(--ink); cursor: pointer; }
+.made button:hover { border-color: var(--accent); }
 .fields .lines, .fields .own { font-family: var(--font-body); }
 .fields dd.own { margin-bottom: var(--space-3); }
 .lines span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 3; overflow: hidden; }
@@ -293,6 +306,9 @@ details .write { margin-top: var(--space-3); }
   .epics > tbody > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .epics > tbody > .row > .share { grid-area: 1 / 2; }
   .epics > tbody > .row > :is(.progress, .numbers) { grid-column: 1 / -1; }
+  .people .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
+  .people .row .updated { grid-area: 1 / 2; }
+  .people .row :is(.role, .may, .in) { grid-column: 1 / -1; }
   .seen .row, .crew .row { display: flex; flex-wrap: wrap; }
   .seen .row td, .crew .row td { box-sizing: border-box; max-width: 33%; }
   .seen .row .says, .crew .row .says { flex: 1 0 70%; max-width: 70%; }
@@ -306,8 +322,8 @@ details .write { margin-top: var(--space-3); }
   .standing.seen .says > div { flex-wrap: nowrap; gap: var(--space-2); }
   .standing.seen .row .says { flex-basis: 76%; max-width: 76%; }
   .standing.seen .row .updated { flex-basis: 24%; max-width: 24%; }
-  .standing.seen .says > div[data-label]::before { content: attr(data-label) ":"; margin-right: calc(-1 * var(--space-2)); color: var(--muted); font-size: 11px; }
-  .standing.seen .says > div[data-label] > .dot { order: -1; }
+  :is(.standing.seen, .people) .says > div[data-label]::before { content: attr(data-label) ":"; margin-right: calc(-1 * var(--space-2)); color: var(--muted); font-size: 11px; }
+  :is(.standing.seen, .people) .says > div[data-label] > .dot { order: -1; }
   .standing .until:empty { display: none; }
   .standing.crew .row .says { flex: 1 0 50%; max-width: 50%; }
   .standing.crew .row .state { flex: 0 0 50%; max-width: 50%; }

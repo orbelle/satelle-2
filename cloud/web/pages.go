@@ -27,9 +27,7 @@ type view struct {
 	Keys      []cloud.Key
 	Clients   []store.Client
 	Asking    asking
-	Crew      store.Crew
-	Link      string
-	Invited   store.Invitation
+	Invited   cloud.Invitation
 
 	Layout assets.Layout
 }
@@ -116,28 +114,7 @@ var templates = assets.Page("page", `{{template "top" .}}
 <button type="submit" name="decision" value="deny">Deny</button></form>
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
-{{else if eq .Page "members"}}<h1>Members of {{.Factory}}</h1>
-{{if .Link}}<section class="panel"><h2>The invitation is made</h2>
-<p>Give this link to whoever you invited. It is shown only now, works once and for 7 days, and only for a sign-in with that address.</p>
-<p><code class="invitation">{{.Link}}</code></p></section>
-{{end}}<section class="panel"><table class="grid-table stack">
-<thead><tr><th scope="col">Name</th><th scope="col">Role</th>{{if .Manages}}<th scope="col">Address</th><th scope="col">Change</th>{{end}}</tr></thead>
-<tbody>{{range .Crew.People}}{{$member := .}}<tr><td>{{.Name}}</td><td data-label="Role">{{or .Role "every right"}}</td>{{if $.Manages}}<td data-label="Address">{{.Address}}</td><td>{{if $.Crew.Roles}}<form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="name" value="{{.Name}}">
-<select name="role" aria-label="Role of {{.Name}}">{{range $.Crew.Roles}}<option{{if eq . $member.Role}} selected{{end}}>{{.}}</option>{{end}}</select>
-<button type="submit" name="do" value="role">Give this role</button> <button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button></form>{{end}}</td>{{end}}</tr>
-{{end}}</tbody></table></section>
-{{if .Manages}}{{with .Crew.Invitations}}<section class="panel"><h2>Open invitations</h2><table class="grid-table stack">
-<thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Address</th><th scope="col">Good until</th><th scope="col">Take back</th></tr></thead>
-<tbody>{{range .}}<tr><td>{{.Name}}</td><td data-label="Role">{{.Role}}</td><td data-label="Address">{{.Address}}</td><td data-label="Good until">{{$.Time .Expires}}</td><td><form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="invitation" value="{{.ID}}"><button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button></form></td></tr>
-{{end}}</tbody></table></section>
-{{end}}{{if .Crew.Roles}}<section class="panel"><h2>Invite a person</h2>
-<form class="filters" method="post" action="{{.MembersPage}}"><input type="hidden" name="form" value="{{.Form}}">
-<label>Address <input name="address" type="email" autocomplete="off" required></label>
-<label>Name that the others see <input name="name" autocomplete="off" required></label>
-<label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
-<button type="submit" name="do" value="invite">Invite</button></form></section>
-{{else}}<p>The settings of this factory describe no role, so nobody can be invited. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and apply it.</p>
-{{end}}{{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
+{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>
 {{end}}{{template "bottom" .}}`)

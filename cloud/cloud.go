@@ -692,6 +692,41 @@ type Health struct {
 	Schema   int    `json:"schema"`
 }
 
+type Person struct {
+	Name    string
+	Role    string
+	Rights  []string
+	Address string
+	Last    time.Time
+	Stays   string
+	Roles   []string
+}
+
+type Invitation struct {
+	ID      int64
+	Factory string
+	Name    string
+	Role    string
+	By      string
+	Address string
+	Expires time.Time
+}
+
+type Crew struct {
+	People      []Person
+	Invitations []Invitation
+	Roles       []string
+	Rights      map[string][]string
+}
+
+type CrewChange struct {
+	Do         string
+	Name       string
+	Role       string
+	Address    string
+	Invitation int64
+}
+
 type Fault struct {
 	Status int    `json:"-"`
 	Text   string `json:"fault"`

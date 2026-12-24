@@ -163,63 +163,68 @@ func (f *factory) described(ctx context.Context, fresh []ledger.Event) error {
 	return nil
 }
 
-type Person struct {
-	Name    string
-	Role    string
-	Rights  []string
-	Address string
-}
-
-type Invitation struct {
-	ID      int64
-	Factory string
-	Name    string
-	Role    string
-	By      string
-	Address string
-	Expires time.Time
-}
-
-type Crew struct {
-	Access
-	People      []Person
-	Invitations []Invitation
-	Roles       []string
-}
-
-func (s *Server) Members(ctx context.Context, account int64, factory string) (c Crew, err error) {
-	if c.Access, err = s.access(ctx, s.pool, account, factory); err != nil {
+func (s *Server) Members(ctx context.Context, account int64, factory string) (c cloud.Crew, err error) {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
 		return c, err
 	}
-	if !c.May(staff.See) && !c.May(staff.Manage) {
+	if !a.May(staff.Manage) {
 		return c, cloud.ErrNotFound
 	}
-	c.Roles = c.crew.Described()
-	addresses := map[string]string{}
-	if c.May(staff.Manage) {
-		rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), a.email FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
-			WHERE m.ended IS NULL AND (m.factory = $1 OR a.id = $2)`, c.id, c.Maker)
-		if err != nil {
-			return c, err
-		}
-		var name, address string
-		if _, err := pgx.ForEachRow(rows, []any{&name, &address}, func() error {
-			addresses[name] = address
-			return nil
-		}); err != nil {
-			return c, err
-		}
-		if rows, err = s.pool.Query(ctx, "SELECT id, '', name, role, by, address, expires FROM cloud.invitations i WHERE factory = $1 AND "+openInvite+" ORDER BY made, id", c.id); err != nil {
-			return c, err
-		}
-		if c.Invitations, err = pgx.CollectRows(rows, pgx.RowToStructByPos[Invitation]); err != nil {
-			return c, err
-		}
+	c.Roles, c.Rights = a.crew.Described(), map[string][]string{}
+	for _, role := range c.Roles {
+		c.Rights[role] = slices.DeleteFunc(staff.Rights(), func(right string) bool { return !staff.Gives(a.crew.Roles[role], right) })
 	}
-	for _, m := range c.Access.Members {
-		c.People = append(c.People, Person{m.Name, c.crew.RoleOf(m), c.crew.Rights(m.Name), addresses[m.Name]})
+	rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), a.email, v.at FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
+		LEFT JOIN cloud.visits v ON v.account = a.id AND v.factory = $1 WHERE m.ended IS NULL AND (m.factory = $1 OR a.id = $2)`, a.id, a.Maker)
+	if err != nil {
+		return c, err
+	}
+	known := map[string]cloud.Person{}
+	var name, address string
+	var last *time.Time
+	if _, err := pgx.ForEachRow(rows, []any{&name, &address, &last}, func() error {
+		p := cloud.Person{Address: address}
+		if last != nil {
+			p.Last = *last
+		}
+		known[name] = p
+		return nil
+	}); err != nil {
+		return c, err
+	}
+	if rows, err = s.pool.Query(ctx, "SELECT id, '', name, role, by, address, expires FROM cloud.invitations i WHERE factory = $1 AND "+openInvite+" ORDER BY made, id", a.id); err != nil {
+		return c, err
+	}
+	if c.Invitations, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.Invitation]); err != nil {
+		return c, err
+	}
+	for i, m := range a.Members {
+		p := known[m.Name]
+		p.Name, p.Role, p.Rights = m.Name, a.crew.RoleOf(m), a.crew.Rights(m.Name)
+		if err := a.without(m.Name, a.left(i)); err != nil {
+			p.Stays = err.Error()
+		}
+		p.Roles = slices.DeleteFunc(slices.Clone(c.Roles), func(role string) bool { return a.without(m.Name, a.given(i, role)) != nil })
+		c.People = append(c.People, p)
 	}
 	return c, nil
+}
+
+func (s *Server) Visit(ctx context.Context, account int64, a Access) error {
+	_, err := s.pool.Exec(ctx, `INSERT INTO cloud.visits AS v (factory, account, at) VALUES ($1, $2, clock_timestamp())
+		ON CONFLICT (factory, account) DO UPDATE SET at = excluded.at WHERE v.at < excluded.at - interval '1 minute'`, a.id, account)
+	return err
+}
+
+func (a Access) left(i int) []staff.Member {
+	return slices.Delete(slices.Clone(a.Members), i, i+1)
+}
+
+func (a Access) given(i int, role string) []staff.Member {
+	after := slices.Clone(a.Members)
+	after[i].Role = role
+	return after
 }
 
 func (s *Server) managing(ctx context.Context, account int64, factory string, do func(tx pgx.Tx, by Access) error) error {
@@ -360,7 +365,7 @@ func (s *Server) Withdraw(ctx context.Context, account int64, factory string, in
 
 const invited = "i.hash = $1 AND " + openInvite + " AND lower(btrim(i.address)) = (SELECT lower(btrim(email)) FROM cloud.accounts WHERE id = $2)"
 
-func (s *Server) Invitation(ctx context.Context, account int64, secret string) (i Invitation, err error) {
+func (s *Server) Invitation(ctx context.Context, account int64, secret string) (i cloud.Invitation, err error) {
 	err = s.pool.QueryRow(ctx, "SELECT f.name, i.name, i.role, i.by, i.expires FROM cloud.invitations i JOIN cloud.factories f ON f.id = i.factory WHERE "+invited,
 		hash(secret), account).Scan(&i.Factory, &i.Name, &i.Role, &i.By, &i.Expires)
 	return i, missing(err)
@@ -433,9 +438,7 @@ func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role
 		if by.Members[i].Role == role {
 			return nil
 		}
-		after := slices.Clone(by.Members)
-		after[i].Role = role
-		if err := by.without(name, after); err != nil {
+		if err := by.without(name, by.given(i, role)); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "UPDATE cloud.members SET role = $3 WHERE factory = $1 AND name = $2", by.id, name, role); err != nil {
@@ -447,10 +450,11 @@ func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role
 
 func (s *Server) TakeOut(ctx context.Context, account int64, factory, name string) error {
 	return s.changing(ctx, account, factory, name, func(tx pgx.Tx, by Access, i int) error {
-		if err := by.without(name, slices.Delete(slices.Clone(by.Members), i, i+1)); err != nil {
+		if err := by.without(name, by.left(i)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp() WHERE factory = $1 AND name = $2 RETURNING account)
+		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp() WHERE factory = $1 AND name = $2 RETURNING account),
+			unseen AS (DELETE FROM cloud.visits WHERE factory = $1 AND account IN (SELECT account FROM gone))
 			DELETE FROM cloud.client_factories WHERE factory = $1 AND client IN (SELECT c.id FROM cloud.clients c JOIN gone ON gone.account = c.account)`, by.id, name); err != nil {
 			return err
 		}

@@ -108,13 +108,13 @@ func (h *Pages) either(all, own http.HandlerFunc) http.HandlerFunc {
 	}
 }
 
-func (h *Pages) own(template string, fill func(o *owned, r *http.Request, k *kept, name string) (title string, err error)) http.HandlerFunc {
+func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request, k *kept, name string) (title string, err error)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		var body []byte
-		_, err := h.read(r.Context(), r.PathValue("factory"), engine.RightFollow, func(f Factory, k *kept) (Answer, error) {
+		_, err := h.read(r.Context(), r.PathValue("factory"), right, func(f Factory, k *kept) (Answer, error) {
 			l := h.layout(r, "")
 			l.Factory.Href, l.Factory.Label = Address(f.ID), f.Name
-			o := &owned{page: page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), applied: k.applied, state: k.state, settled: k.acts}}
+			o := &owned{page: page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), applied: k.applied, state: k.state, settled: k.acts, access: h.source.Access(r.Context(), f.ID)}}
 			title, err := fill(o, r, k, h.who(r.Context(), f.ID))
 			if err != nil {
 				return Answer{}, err

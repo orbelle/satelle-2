@@ -577,13 +577,18 @@ done < "$at/each"
 ## Invite people to a factory
 
 The factory describes its roles first, see "What a role may do" and "Members" in
-[The files of a factory](SUBSTRATE.md). Then whoever has the right `manage` opens
-`SERVER/f/NAME/members`, types the address, the name that the others see and the role, and
-presses Invite. The link is shown only then. Satelle sends nothing: give the link to the
-person yourself. It works once, for 7 days, and only for a sign-in with that address.
+[The files of a factory](SUBSTRATE.md). Then whoever has the right `manage` opens Members,
+below Agents in the menu of the factory and beside Status on a narrow screen. Its address is
+`SERVER/f/NAME/members`. They type the address and the name that the others see, choose the
+role, and press Invite. The link is shown only then. Satelle sends nothing: give the link to
+the person yourself. It works once, for 7 days, and only for a sign-in with that address.
 
-The same page takes an invitation back, gives a member another role, and takes one out.
-That holds for their next request. A machine that they signed in no longer reaches the
+The page lists the members and the open invitations, with what each role may do, how each
+comes in and when they were last here: when they last opened a page of this factory, sent a
+form there or had their AI client call a tool for it. An open tab that refreshes itself and
+the work of a machine do not count. A row opens to take an invitation back, give a member
+another role, or take one out. Before somebody is taken out, or is given or invited to a role
+with `manage`, the page asks once more. A change holds for their next request. A machine that they signed in no longer reaches the
 factory once they lack one of the six rights.
 
 The prime writes each change into the ledger. A prime with an older satelle leaves the

@@ -1,0 +1,213 @@
+package pages
+
+import (
+	"cmp"
+	"errors"
+	"fmt"
+	"net/http"
+	"slices"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	DoInvite   = "invite"
+	DoRole     = "role"
+	DoOut      = "out"
+	DoWithdraw = "withdraw"
+
+	unrecorded = "not recorded yet"
+)
+
+type people struct {
+	cloud.Crew
+	At   string
+	Link string
+	Made cloud.Invitation
+	Sure *sure
+}
+
+func (c people) here() string { return c.At }
+
+type sure struct {
+	cloud.CrewChange
+	Title string
+	Text  string
+	Says  string
+}
+
+type member struct {
+	Person     cloud.Person
+	Invitation int64
+	Name       string
+	At         string
+	Token      string
+}
+
+func mayDo(rights []string) string {
+	var all []string
+	for _, of := range []struct{ right, within, says string }{
+		{engine.RightAsk, engine.RightChange, "raise requests"},
+		{engine.RightFollow, engine.RightSee, "follow their own requests"},
+		{engine.RightSee, "", "see everything of the factory"},
+		{engine.RightChange, "", "change stories and run the work"},
+		{engine.RightAnswer, "", "answer what needs a person"},
+		{engine.RightManage, "", "manage the settings and the members"},
+	} {
+		if slices.Contains(rights, of.right) && !slices.Contains(rights, of.within) {
+			all = append(all, of.says)
+		}
+	}
+	return cmp.Or(strings.Join(all, ", "), "nothing")
+}
+
+func (c people) May(role string) string { return mayDo(c.Rights[role]) }
+
+func (p page) Sees() bool { return p.access.May(engine.RightSee) }
+
+func (p page) Manages() bool { return p.access.May(engine.RightManage) }
+
+func (p page) People() table {
+	c := p.Content.(people)
+	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
+	t.Class = "people"
+	add := func(r row, role, may, in string, last cell, now string, m member) {
+		last.Class = "updated"
+		r.Cells = append(r.Cells, cell{Class: "role", Text: role, Label: "role"}, cell{Class: "may", Text: may}, cell{Class: "in", Text: in}, last)
+		if r.Open {
+			r.Fields = []field{{Label: "May", Text: may}}
+			if now != "" {
+				r.Fields = append(r.Fields, field{Label: "Has now", Text: now})
+			}
+			if m.Invitation != 0 {
+				in = m.Person.Address + ", " + in
+			}
+			r.Fields = append(r.Fields, field{Label: "Comes in", Text: in}, field{Label: "Last here", Text: last.Text, At: last.Ago})
+			m.At, m.Token = c.At, p.Account.Form
+			r.Member = &m
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	for _, who := range c.People {
+		may, now, last := c.May(who.Role), mayDo(who.Rights), p.age(who.Last)
+		if who.Role == "" {
+			may = now
+		}
+		if now == may {
+			now = ""
+		}
+		if who.Last.IsZero() {
+			last.Text = unrecorded
+		}
+		add(p.row("member-"+who.Name, who.Name), cmp.Or(who.Role, "every right"), may, who.Address, last, now, member{Person: who, Name: who.Name})
+	}
+	for _, i := range c.Invitations {
+		r := p.row(fmt.Sprintf("invitation-%d", i.ID), i.Name)
+		r.Cells[0].Tone, r.Cells[0].Text, r.Cells[0].Badge, r.Cells[0].Label = toneSome, "invited", &chip{Class: toneSome, Text: "invited"}, "state"
+		add(r, i.Role, c.May(i.Role), "by link, until "+utc(i.Expires), cell{Text: "not yet"}, "", member{Person: cloud.Person{Address: i.Address}, Invitation: i.ID, Name: i.Name})
+	}
+	return t
+}
+
+func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people) error) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-store")
+		factory := r.PathValue("factory")
+		err := cloud.ErrNotFound
+		if h.source.Access(r.Context(), factory).May(engine.RightManage) {
+			c := people{At: Address(factory) + atMembers}
+			if c.Crew, err = h.source.Crew(r.Context(), factory); err == nil {
+				err = do(w, r, c)
+			}
+		}
+		if errors.Is(err, cloud.ErrNotFound) {
+			err = ErrNotFound
+		}
+		if err != nil {
+			h.site.Fault(w, r, err)
+		}
+	}
+}
+
+func (h *Pages) members(w http.ResponseWriter, r *http.Request, c people) error {
+	if h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {
+		h.page("members", func(*kept, *http.Request) (string, any, bool) { return "Members", c, true })(w, r)
+		return nil
+	}
+	h.own("members", engine.RightManage, func(o *owned, r *http.Request, _ *kept, _ string) (string, error) {
+		o.Content, o.query, o.now = c, r.URL.Query(), time.Now()
+		return "Members", nil
+	})(w, r)
+	return nil
+}
+
+func (h *Pages) changeMembers(w http.ResponseWriter, r *http.Request, c people) error {
+	factory := r.PathValue("factory")
+	id, _ := strconv.ParseInt(r.PostFormValue("invitation"), 10, 64)
+	change := cloud.CrewChange{Do: r.PostFormValue("do"), Name: strings.TrimSpace(r.PostFormValue("name")), Role: r.PostFormValue("role"), Address: strings.TrimSpace(r.PostFormValue("address")), Invitation: id}
+	if r.PostFormValue("sure") != "yes" {
+		if c.Sure = c.asks(change); c.Sure != nil {
+			return h.members(w, r, c)
+		}
+	}
+	link, err := h.source.ChangeCrew(r.Context(), factory, change)
+	if err != nil {
+		return err
+	}
+	if link != "" {
+		if c.Crew, err = h.source.Crew(r.Context(), factory); err != nil {
+			return err
+		}
+		c.Link = link
+		for _, i := range c.Invitations {
+			if i.Name == change.Name {
+				c.Made = i
+			}
+		}
+		return h.members(w, r, c)
+	}
+	to := c.At
+	if change.Name == h.source.Access(r.Context(), factory).Name {
+		to = Root
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+	return nil
+}
+
+func (c people) asks(change cloud.CrewChange) *sure {
+	s := &sure{CrewChange: change}
+	i := slices.IndexFunc(c.People, func(p cloud.Person) bool { return p.Name == change.Name })
+	manages := slices.Contains(c.Rights[change.Role], engine.RightManage)
+	const all = "They could then invite people, change the role of everybody and take everybody out, you too."
+	switch {
+	case change.Do == DoOut && i >= 0 && c.People[i].Stays == "":
+		s.Title, s.Says = "Take "+change.Name+" out of", "Take "+change.Name+" out"
+		s.Text = "They can open nothing here any more, from their next request on. To come back they need a new invitation."
+	case change.Do == DoRole && manages && i >= 0:
+		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all
+	case change.Do == DoInvite && manages:
+		s.Title, s.Says, s.Text = "Invite "+change.Name+" to manage", "Invite "+change.Name+" as "+change.Role, all
+	default:
+		return nil
+	}
+	return s
+}
+
+func (h *Pages) front(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		factory := r.PathValue("factory")
+		if h.source.Access(r.Context(), factory).onlyManages() {
+			http.Redirect(w, r, Address(factory)+atMembers, http.StatusFound)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func (a Access) onlyManages() bool {
+	return a.May(engine.RightManage) && !a.May(engine.RightSee) && !a.May(engine.RightFollow)
+}

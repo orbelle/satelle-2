@@ -17,6 +17,7 @@ import (
 const (
 	atMachines    = "machines"
 	atAgents      = "agents"
+	atMembers     = "members"
 	atStatus      = "status"
 	atStories     = "stories"
 	atEpics       = "epics"
@@ -462,6 +463,13 @@ func (p page) Views() [][]place {
 	add := func(all []place, label, at, number string) []place {
 		return append(all, place{Label: label, Href: p.Base + at, Number: number, Active: p.Base+at == here})
 	}
+	if !p.Sees() {
+		var own []place
+		if p.access.May(engine.RightFollow) {
+			own = add(own, "Your requests", "", "")
+		}
+		return [][]place{add(own, "Members", atMembers, "")}
+	}
 	work := add(nil, "Active", "", "")
 	for _, f := range p.views {
 		switch f.kind {
@@ -492,6 +500,9 @@ func (p page) Views() [][]place {
 	}
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
+	}
+	if p.Manages() {
+		rest = add(rest, "Members", atMembers, "")
 	}
 	return [][]place{work, rest}
 }

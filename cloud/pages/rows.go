@@ -53,6 +53,7 @@ type row struct {
 	Action *action
 	Sent   []sent
 	Do     []form
+	Member *member
 }
 
 type cell struct {

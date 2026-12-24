@@ -85,7 +85,10 @@ func (h *Pages) tile(ctx context.Context, f Factory) tile {
 	t := tile{Name: f.Name, Href: Address(f.ID)}
 	if access := h.source.Access(ctx, f.ID); !access.May(engine.RightSee) {
 		t.Bare = true
-		if !access.May(engine.RightFollow) {
+		switch {
+		case access.onlyManages():
+			t.Href += atMembers
+		case !access.May(engine.RightFollow):
 			t.Href = ""
 		}
 		return t
