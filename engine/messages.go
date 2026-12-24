@@ -9,13 +9,14 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
 	OpMessageReceived  = "message.received"
-	OpMessageWritten   = "message.written"
+	OpMessageWritten   = staff.MessageWritten
 	OpMessageGiven     = "message.given"
-	OpMessageSent      = "message.sent"
+	OpMessageSent      = staff.MessageSent
 	OpMessageDelivered = "message.delivered"
 	OpMessageFailed    = "message.failed"
 

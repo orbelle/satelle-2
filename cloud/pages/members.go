@@ -21,6 +21,7 @@ const (
 	DoWithdraw = "withdraw"
 	DoService  = "service"
 	DoRekey    = "rekey"
+	DoRegister = "register"
 
 	unrecorded = "not recorded yet"
 	unposted   = "not posted yet"
@@ -34,9 +35,13 @@ type people struct {
 	Of   string
 	Made cloud.Invitation
 	Sure *sure
+
+	Sender string
 }
 
 func (c people) here() string { return c.At }
+
+func (c people) MailPage() string { return strings.TrimSuffix(c.At, atMembers) + "mail" }
 
 type sure struct {
 	cloud.CrewChange
@@ -124,6 +129,9 @@ func (p page) People() table {
 		}
 		if who.Service {
 			may, now, in = mayDo(who.Rights), "", "with a key"
+			if who.Address != "" {
+				in = "by mail from " + who.Address
+			}
 			if who.Last.IsZero() {
 				last.Text = unposted
 			}
@@ -145,7 +153,13 @@ func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people
 		err := cloud.ErrNotFound
 		if h.source.Access(r.Context(), factory).May(engine.RightManage) {
 			c := people{At: Address(factory) + atMembers}
-			if c.Crew, err = h.source.Crew(r.Context(), factory); err == nil {
+			c.Crew, err = h.source.Crew(r.Context(), factory)
+			if id, bad := strconv.ParseInt(r.URL.Query().Get("mail"), 10, 64); err == nil && bad == nil {
+				if c.Sender, err = h.source.HeldSender(r.Context(), factory, id); errors.Is(err, cloud.ErrNotFound) {
+					err = nil
+				}
+			}
+			if err == nil {
 				err = do(w, r, c)
 			}
 		}
@@ -218,8 +232,11 @@ func (c people) asks(change cloud.CrewChange) *sure {
 		s.Text = "They can open nothing here any more, from their next request on. To come back they need a new invitation."
 		if c.People[i].Service {
 			s.Text = "Its key ends at once, and what it posts from then on is refused. It can be added again by this name, and gets another key."
+			if c.People[i].Address != "" {
+				s.Text = "Mail from its address is held from then on. It can be registered again by this name."
+			}
 		}
-	case change.Do == DoRekey && i >= 0 && c.People[i].Service:
+	case change.Do == DoRekey && i >= 0 && c.People[i].Service && c.People[i].Address == "":
 		s.Title, s.Says = "Replace the key of "+change.Name+" in", "Replace the key of "+change.Name
 		s.Text = "The key that it has now ends at once, and what it posts with that key is refused. The new key is shown once, for you to give to the service."
 	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:

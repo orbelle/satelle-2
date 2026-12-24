@@ -61,7 +61,7 @@ func (f *Factory) hold(ctx context.Context, commit string) error {
 	if err == nil {
 		fetching, cancel := context.WithTimeout(ctx, bringing)
 		defer cancel()
-		_, err = f.tree().git(fetching, "fetch", "--quiet", "--prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", "--refmap=", remote, branches)
+		_, err = f.tree().git(fetching, "fetch", "--quiet", "--keep", "--prune", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--no-auto-gc", "--refmap=", remote, branches)
 		if f.tree().commit(ctx, commit) != "" {
 			f.keepCommit(ctx, commit)
 			return nil

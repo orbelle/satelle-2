@@ -22,6 +22,8 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/post"
+	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
@@ -150,6 +152,7 @@ type Stage struct {
 	Report *service.Report
 	Kept   int64
 	Issuer *oidctest.Issuer
+	Mail   *posttest.Resend
 	t      testing.TB
 }
 
@@ -189,10 +192,19 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	must(s.t, err)
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
+	running, stop := context.WithCancel(context.Background())
+	var works sync.WaitGroup
+	if s.Mail != nil {
+		c.Mail, err = post.New(post.Settings{Key: s.Mail.Key, Secret: s.Mail.Secret, Domain: s.Mail.Domain, Origin: s.Mail.URL}, held, at.Log)
+		must(s.t, err)
+		works.Go(func() { c.Mail.Run(running) })
+	}
 	server.Config.Handler = at.Report.Watch(web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts)))
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()
+		stop()
+		works.Wait()
 		hosts.Close()
 		held.Close()
 	})

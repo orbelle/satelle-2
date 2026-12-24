@@ -4,14 +4,17 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/post"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/cloud/web"
@@ -27,6 +30,10 @@ const (
 	hubLogin    = "SATELLE_SERVER_HUB_LOGIN"
 	hubPassword = "SATELLE_SERVER_HUB_PASSWORD"
 	keptSetting = "SATELLE_SERVER_KEPT_MB"
+	mailKey     = "SATELLE_SERVER_RESEND_KEY"
+	mailSecret  = "SATELLE_SERVER_RESEND_WEBHOOK_SECRET"
+	mailDomain  = "SATELLE_SERVER_MAIL_DOMAIN"
+	mailOrigin  = "SATELLE_SERVER_RESEND_URL"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -53,12 +60,40 @@ Both or neither of these:
   SATELLE_SERVER_HUB_LOGIN           a database login of its own for the hub, which the server makes when it starts
   SATELLE_SERVER_HUB_PASSWORD        its password
 
-This one has a default:
+The server takes mail for the factories with all of these, and has no mail without one of them:
 
-  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first`
+  SATELLE_SERVER_RESEND_KEY             a key of Resend with full access, because one that only sends cannot read mail
+  SATELLE_SERVER_RESEND_WEBHOOK_SECRET  the signing secret of the webhook at Resend that posts to /hooks/resend
+  SATELLE_SERVER_MAIL_DOMAIN            the domain of the addresses of the factories
+
+These have a default:
+
+  SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first
+  SATELLE_SERVER_RESEND_URL          the address of the API of Resend, https://api.resend.com when it is not set`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
+}
+
+func mailSettings(s *service.Service) (m post.Settings, on bool, err error) {
+	var missing []string
+	for name, into := range map[string]*string{mailKey: &m.Key, mailSecret: &m.Secret, mailDomain: &m.Domain} {
+		if *into = strings.TrimSpace(os.Getenv(name)); *into == "" {
+			missing = append(missing, name)
+		}
+	}
+	if len(missing) != 0 {
+		if len(missing) != 3 {
+			slices.Sort(missing)
+			s.Log.Printf("the server has no mail: not set is %s", strings.Join(missing, ", "))
+		}
+		return m, false, nil
+	}
+	m.Origin = post.Origin
+	if os.Getenv(mailOrigin) != "" {
+		m.Origin, err = service.Origin(mailOrigin)
+	}
+	return m, true, err
 }
 
 func open(ctx context.Context, s *service.Service) (service.Work, error) {
@@ -110,6 +145,10 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		}
 		c.Kept = most << 20
 	}
+	mail, hasMail, err := mailSettings(s)
+	if err != nil {
+		return none, err
+	}
 	setup.Owner = store.Owner{Namespace: c.Namespace, Email: c.Email, Principal: c.Principal}
 	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -117,13 +156,26 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
+	if hasMail {
+		if c.Mail, err = post.New(mail, held, s.Log); err != nil {
+			held.Close()
+			return none, fmt.Errorf("the settings of the mail: %w", err)
+		}
+	}
 	hosts, err := store.OpenHub(ctx, setup.Address, s.Report)
 	if err != nil {
 		held.Close()
 		return none, fmt.Errorf("SATELLE_SERVER_DATABASE_URL: %w", err)
 	}
 	provider := &oidc.RP{Issuer: issuer, ClientID: client, ClientSecret: secret, Log: s.Log}
+	running, stop := context.WithCancel(ctx)
+	var works sync.WaitGroup
+	if c.Mail != nil {
+		works.Go(func() { c.Mail.Run(running) })
+	}
 	return service.Work{Handler: web.New(c, provider, s, held, machine.New(s, hosts)), Known: hosts.Known, Close: func() {
+		stop()
+		works.Wait()
 		hosts.Close()
 		held.Close()
 	}}, nil

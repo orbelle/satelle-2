@@ -48,6 +48,9 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.What == cloud.ActMember {
 		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker, Service: a.Service}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
+	if op, ok := mailNotes[a.To]; ok && a.What == cloud.ActMail {
+		return f.Book.Note(op, "", struct{}{}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
 	var by engine.Actor
 	var named bool
 	person := cmp.Or(a.Person, a.By)
@@ -55,6 +58,9 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.Person != "" {
 		by = engine.Client(a.By, person)
 		by.Maker = a.Maker
+	}
+	if a.What == cloud.ActMail && a.To == cloud.MailAnswers {
+		by, named = satelle, true
 	}
 	by.Place, by.Act = cloud.Web, a.ID
 	op, err := cloud.OpTakenBack, error(engine.Refusal(cmp.Or(a.BackBy, a.By)+" took it back"))
@@ -154,6 +160,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActTell:
 		_, err := f.Tell(a.About, a.Reason, by)
 		return err
+	case cloud.ActMail:
+		return f.takeMail(ctx, a, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }
@@ -162,7 +170,7 @@ func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
 	if a.Story == nil {
 		return engine.Refusal("this act holds no request")
 	}
-	id, before, err := f.request(Story(*a.Story), a.Code, by)
+	id, before, err := f.request(Story(*a.Story), a.Code, by, f.Book.Request)
 	if err != nil || before == 0 {
 		return err
 	}

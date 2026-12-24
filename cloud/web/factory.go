@@ -28,6 +28,7 @@ type source struct {
 	store  *store.Server
 	base   string
 	report *service.Report
+	mail   bool
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
@@ -127,7 +128,7 @@ func (o source) mayChange(s *session, factory string, err error) error {
 }
 
 func (w *web) newPages() *pages.Pages {
-	return pages.New(source{w.reader, w.store, w.Base, w.Report}, pages.Site{
+	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil}, pages.Site{
 		Base:   w.Base,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context()), r.URL.Path) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {

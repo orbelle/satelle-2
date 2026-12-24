@@ -249,9 +249,10 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	w.source.crew = staffed()
 	posted := time.Now().Add(-2*time.Hour - 10*time.Second)
 	service := cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Last: posted, Roles: []string{"keeper", "reader"}, Service: true}
-	silent := service
+	silent, letters := service, service
 	silent.Name, silent.Last = "silent", time.Time{}
-	w.source.crew.People = append(w.source.crew.People, service, silent)
+	letters.Name, letters.Address = "letters", "letters@example.com"
+	w.source.crew.People = append(w.source.crew.People, service, silent, letters)
 	const posts = "raise requests, follow their own requests"
 	for name, last := range map[string]string{"monitor": "posted 2h 0m", "silent": "not posted yet"} {
 		if got, want := words(w.line(membersAt, "member-"+name)), name+" keeper "+posts+" with a key kind :service "+last; got != want {
@@ -264,6 +265,13 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	person := words(w.line(opens(membersAt, "member-bo"), "member-bo"))
 	if strings.Contains(row, "Has now") || strings.Contains(row, "Last here") || strings.Contains(person, "Replace the key") || strings.Contains(person, "kind :service") {
 		t.Errorf("a service or a person is shown what is not theirs: %s, %s", row, person)
+	}
+	byMail := w.openedAt(membersAt, "member-letters")
+	if w.has("a service with an address", byMail, "Kind kind :service", "Comes in by mail from letters@example.com", "Last posted "+posted.UTC().Format("2006-01-02 15:04"), "Take out"); strings.Contains(byMail, "Replace the key") {
+		t.Errorf("a service without a key is offered another one: %s", byMail)
+	}
+	if strings.Contains(w.get(membersAt).Body.String(), "Register a service") {
+		t.Error("a server without mail offers to register a service by its address")
 	}
 	sends := func(do, name, role, sure string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -284,5 +292,8 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	before := len(w.source.changed)
 	if got := words(sends(pages.DoOut, "monitor", "", "").Body.String()); !strings.Contains(got, "Take monitor out of Scriptorium?") || !strings.Contains(got, "Its key ends at once") || len(w.source.changed) != before {
 		t.Errorf("before a service is taken out the page says %s", got)
+	}
+	if got := words(sends(pages.DoOut, "letters", "", "").Body.String()); !strings.Contains(got, "Mail from its address is held") || strings.Contains(got, "Its key") {
+		t.Errorf("before a service with an address is taken out the page says %s", got)
 	}
 }

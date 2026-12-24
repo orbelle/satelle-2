@@ -46,8 +46,16 @@ func (b *Book) requested(c Created) (id string, sequence uint64, err error) {
 }
 
 func (b *Book) Request(id string, c Created, by Actor) (raised string, sequence uint64, err error) {
+	return b.request(RightAsk, id, c, by)
+}
+
+func (b *Book) LetIn(id string, c Created, by Actor) (raised string, sequence uint64, err error) {
+	return b.request(RightManage, id, c, by)
+}
+
+func (b *Book) request(right, id string, c Created, by Actor) (raised string, sequence uint64, err error) {
 	raised = id
-	err = b.record(by, RightAsk, func() (entry, error) {
+	err = b.record(by, right, func() (entry, error) {
 		first, at, err := b.requested(c)
 		if err != nil {
 			return entry{}, err

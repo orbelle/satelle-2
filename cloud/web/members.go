@@ -18,7 +18,13 @@ var errInvitation = cloud.Refuse(http.StatusNotFound, "This invitation is not go
 func (view) InvitationPage(secret string) string { return invitationPath + url.PathEscape(secret) }
 
 func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
-	return o.store.Members(ctx, sessionOf(ctx).ID, factory)
+	c, err := o.store.Members(ctx, sessionOf(ctx).ID, factory)
+	c.Mail = o.mail
+	return c, err
+}
+
+func (o source) HeldSender(ctx context.Context, factory string, mail int64) (string, error) {
+	return o.store.HeldSender(ctx, sessionOf(ctx).ID, factory, mail)
 }
 
 func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error) {
@@ -32,6 +38,8 @@ func (o source) ChangeCrew(ctx context.Context, factory string, c cloud.CrewChan
 		return o.base + invitationPath + secret, nil
 	case pages.DoService:
 		return o.store.AddService(ctx, account, factory, c.Name, c.Role)
+	case pages.DoRegister:
+		return "", o.store.Register(ctx, account, factory, c.Address, c.Name, c.Role)
 	case pages.DoRekey:
 		return o.store.Rekey(ctx, account, factory, c.Name)
 	case pages.DoWithdraw:

@@ -123,6 +123,8 @@ func TestAC2TheHubsLoginHasOnlyTheRightsTheHubNeeds(t *testing.T) {
 		"INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES (1, 'x', 1, 'ann', 'x', '{}')",
 		"UPDATE cloud.acts SET principal = 'x'",
 		"DELETE FROM cloud.acts",
+		"SELECT * FROM cloud.addresses",
+		"DELETE FROM cloud.mails",
 		"DELETE FROM cloud.primes",
 		"DELETE FROM cloud.hosts",
 		"UPDATE cloud.version SET version = 9",

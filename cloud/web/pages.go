@@ -28,6 +28,8 @@ type view struct {
 	Clients   []store.Client
 	Asking    asking
 	Invited   cloud.Invitation
+	Mailbox   store.Mailbox
+	Writes    string
 
 	Layout assets.Layout
 }
@@ -114,6 +116,24 @@ var templates = assets.Page("page", `{{template "top" .}}
 <button type="submit" name="decision" value="deny">Deny</button></form>
 {{end}}{{else if eq .Page "decided"}}<h1>{{with .Key}}The key {{.Name}} {{if $.Approved}}is made{{else}}was refused{{end}}{{else}}{{if .Approved}}{{.Machine}} is signed in{{else}}{{.Machine}} was refused{{end}}{{end}}</h1>
 <p>You can close this page.</p>
+{{else if eq .Page "mail"}}<h1>Mail to {{.Factory}}</h1>
+<p><a href="{{.MembersPage}}">Members of {{.Factory}}</a></p>
+<section class="panel"><h2>Address</h2>
+{{if .Mailbox.On}}<p>Whoever is a member with the right <code>ask</code> writes to <code>{{.Writes}}</code>, and the mail becomes a request.</p>
+{{else if .Mailbox.Name}}<p>The address <code>{{.Writes}}</code> is switched off, and mail to it is declined.</p>
+{{else}}<p>{{.Factory}} has no address, and takes no mail.</p>
+{{end}}<form method="post" action="{{.MailPage}}"><input type="hidden" name="form" value="{{.Form}}">{{if .Mailbox.On}}<button type="submit" name="do" value="off">Switch off</button>{{else}}<button type="submit" name="do" value="on">Switch on</button>{{end}}</form></section>
+<section class="panel"><h2>Held <span class="count">{{.Mailbox.Waits}}</span></h2>
+{{if .Mailbox.Held}}<p>No agent sees these mails. What nobody deals with is dropped after 14 days.{{if gt .Mailbox.Waits (len .Mailbox.Held)}} The newest {{len .Mailbox.Held}} are shown.{{end}}</p>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Why it is held</th><th scope="col">Decide</th></tr></thead>
+<tbody>{{range .Mailbox.Held}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why it is held">{{.Why}}</td><td><form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="in">Let in</button> <button type="submit" name="do" value="drop">Drop</button></form> <a href="{{$.InviteFrom .ID}}">Invite</a></td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No mail is held.</p>{{end}}</section>
+<section class="panel"><h2>Taken</h2>
+{{if .Mailbox.Taken}}<table class="grid-table stack">
+<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Request</th></tr></thead>
+<tbody>{{range .Mailbox.Taken}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Request">{{if .Item}}<a href="{{$.StoryPage .Item}}">{{.Item}}</a>{{else}}waits for a machine to take it{{end}}</td></tr>
+{{end}}</tbody></table>{{else}}<p class="empty">No mail was taken.</p>{{end}}</section>
 {{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>

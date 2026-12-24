@@ -106,6 +106,43 @@ A new post needs no change of code, and is shown from the next release on.
 `SATELLE_SERVER_SITE_URL` is no longer read. A server that still has it starts, and
 it can be removed.
 
+## Mail to the factories
+
+A factory can have an address, and a mail to it becomes a request
+([Ask by mail](RUN.md#ask-by-mail)). [Resend](https://resend.com) receives the mail, and the
+server takes it over. The server sends no mail. It has mail only with all three of these
+settings. Without any it says nothing about mail, and with some of them its log names those that
+are missing. In both cases there is no page for the mail, and the address of the webhook answers
+as one that does not exist.
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_RESEND_KEY` | A key of Resend with full access. One that may only send cannot read mail. |
+| `SATELLE_SERVER_RESEND_WEBHOOK_SECRET` | The signing secret of the webhook. It begins with `whsec_`. |
+| `SATELLE_SERVER_MAIL_DOMAIN` | The domain of the addresses, such as `mail.example.com`. |
+| `SATELLE_SERVER_RESEND_URL` | Another address of the API of Resend, for a trial. Leave it out otherwise. |
+
+The key reads all mail of its account at Resend, so keep it as you keep the login of the
+database. Mail to other domains of the account is not fetched, stored or named in the log.
+
+1. At Resend add the domain, switch receiving on for it, and set the MX record that Resend shows.
+   Take a domain or subdomain that receives no other mail.
+2. Add a webhook for the event `email.received` to `SATELLE_SERVER_BASE_URL` + `/hooks/resend`,
+   and copy its signing secret.
+3. Give the server the settings and deploy it.
+4. Update every machine of a factory, and `satelle-hub` where it still runs, before somebody
+   switches on the address of that factory. An older prime is not given the mail, which waits on
+   the server until the machine is updated.
+
+- A webhook without a valid signature, or older than five minutes, is answered `401`. While
+  Resend or the database does not answer, the server answers `503`, and Resend tries again.
+- At its start and once an hour the server also asks Resend for what came since it last did so,
+  and takes over what it missed. When that fails it tries again after 5 minutes. A mail is taken
+  once, however often it comes and however many copies of the server run.
+- What this cannot bring back: a mail that was deleted at Resend, and one that names the address
+  under none of To, Cc and Bcc, such as a forwarded one, because the list of Resend does not say
+  for whom it was received. The webhook does say it.
+
 ## From two services to one
 
 Before, a second service, `satelle-hub`, answered the machines, at an address of its
@@ -179,7 +216,7 @@ Move in this order. No machine signs in again, and no factory stops.
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
-  | `service` | `/healthz`, and an address that does not exist |
+  | `service` | `/healthz`, `/hooks/resend`, and an address that does not exist |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that
