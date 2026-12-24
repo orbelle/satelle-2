@@ -31,7 +31,15 @@ func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	if it == nil || it.Ended {
 		return Aside{}, false
 	}
-	step := deciding(applied, state, time.Time{}).view(it).step
+	aside, is := deciding(applied, state, time.Time{}).view(it).aside()
+	if it.Trial != nil && aside.For == ForPerson {
+		aside.For = ForOrchestrator
+	}
+	return aside, is
+}
+
+func (v view) aside() (Aside, bool) {
+	it, step := v.it, v.step
 	switch {
 	case it.Paused != nil:
 		return Aside{ForHold, it.Paused.At, true}, true
@@ -64,6 +72,7 @@ func Holding(applied Applied, state State, now time.Time) (all []Held) {
 		}
 		h := Held{ID: id, Title: v.it.Title, Step: v.it.Step, Raised: v.it.Raised, Said: v.said(), Declined: v.it.Declined}
 		h.Awaits, h.Asks = v.awaits()
+		h.Asks = h.Asks && v.it.Trial == nil
 		for _, r := range v.routes() {
 			if to := v.leads(r); !slices.Contains(h.To, to) {
 				h.To = append(h.To, to)

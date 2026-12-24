@@ -386,6 +386,11 @@ A trial is not looked at again while it waits, and what it finished does not cou
 it is at work it takes a place like any other story. It does not count as waiting or as held back, never stands before
 another story in the line for room, and is not urgent.
 
+A trial belongs to the open story whose revision is its commit when it is raised. When that story ends or gets another
+commit, the trial is over and ends by itself with the result `cannot`, without a route or step for it. While it is still
+wanted and cannot go on, the orchestrator sees that with the story, and the operator is asked nothing. A parked step
+`for = "person"` is for the orchestrator too when a trial is at it.
+
 ## machines.toml
 
 The machines of the factory with their settings, a table for each. The file may be left out.
@@ -1845,7 +1850,9 @@ allow_at_once = 1
 
 - `allow_at_once` is a limit for the kind `allow` alone. Such an action counts in it and in `at_once`, and either can be
   left out. One that waits for it holds up no `do` or `decide`.
-- Actions of all kinds and of every item count together, also those of a trial and of an item on hold. One that is
+- Actions of all kinds and of every item count together, also those of an item on hold, but not those of a trial. An
+  action of a trial never goes to the operator: the orchestrator withdraws it, or answers it where `first` is set and it
+  did not add the action itself. `satelle action pass` is refused for it, also for the question of a gate. One that is
   still reviewed, that its review left to the orchestrator, or that waits for the orchestrator first, does not count.
   The question of a gate never counts and never waits for room.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,

@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -203,5 +204,48 @@ func TestATrialDoesNotChangeTheHealthOfAnAppliedAgent(t *testing.T) {
 	commit := w.trialOf(same)
 	if _, ok := w.able.found[agentAt("coder", commit)]; !ok || w.able.found[commitOf(commit)].fault != "" {
 		t.Errorf("%+v", w.able.found)
+	}
+}
+
+func TestTheBranchesOfATrialThatIsOverLeaveTheGitRemote(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.allows("first", "")
+	bares := map[string]string{w.Root: "", w.child: ""}
+	for from := range bares {
+		bare := filepath.Join(t.TempDir(), "bare.git")
+		git(t, from, "clone", "--quiet", "--bare", from, bare)
+		git(t, from, "remote", "add", "origin", bare)
+		bares[from] = bare
+	}
+	commit := w.beside(func() {})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "The change", Repository: "factory"}, ann))
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: commit}, satelle))
+	id := w.tried(commit)
+	p, err := w.made(t.Context(), id)
+	must(t, err)
+	work := w.commit(p, "work")
+	must(t, w.Book.Revise(id, w.revision(id), satelle))
+	fails := func(s string) { t.Error(s) }
+	w.shareWork(t.Context(), fails, func(do func()) { do() })
+	w.exchange(t.Context(), fails)
+	branches := map[string]string{w.Root: shared(id, commit), w.child: shared(id, work)}
+	there := func(want bool) {
+		t.Helper()
+		for from, ref := range branches {
+			if got := strings.Contains(git(t, bares[from], "for-each-ref", "--format=%(refname)"), ref); got != want {
+				t.Fatalf("%s is at the remote of %s: %t", ref, from, got)
+			}
+		}
+	}
+	there(true)
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: "another"}, satelle))
+	w.carry(id, engine.KindEnd)
+	w.swept = time.Time{}
+	w.exchange(t.Context(), fails)
+	there(false)
+	w.tidy(t.Context(), fails)
+	if exists(p.dir) {
+		t.Error("the worktree stays")
 	}
 }

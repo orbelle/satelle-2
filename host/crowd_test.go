@@ -167,10 +167,10 @@ func TestThePrimeTellsTheOtherMachinesThatWorkWaitsForAPlaceUntilItHasOne(t *tes
 		t.Errorf("with nothing that waits the room is %+v", room)
 	}
 	a.raise("sto_3")
-	b.until("the other machine hears that work waits", func() bool { return told() != nil })
-	if room := told(); room != nil && (room.Items != 1 || !slices.Equal(room.Full, []int64{1, 2})) {
-		t.Errorf("the room is %+v", room)
-	}
+	b.until("the other machine hears that work waits and that both are full", func() bool {
+		room := told()
+		return room != nil && room.Items == 1 && slices.Equal(room.Full, []int64{1, 2})
+	})
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
 	b.until("the other machine hears that no work waits", func() bool { return told() == nil })
 	a.until("the third is at work", func() bool { return exists(filepath.Join(fl.stage, "sto_3")) })

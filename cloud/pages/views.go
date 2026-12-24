@@ -238,8 +238,15 @@ func (k *kept) sort(due []engine.Action) {
 		k.views = append(k.views, f)
 	}
 	k.shift()
-	stopped, actions := *k.view(engine.InStopped), k.view(engine.InActions)
-	actions.entries = append(actions.entries, stopped.entries...)
+	stopped, actions, waiting := *k.view(engine.InStopped), k.view(engine.InActions), k.view(engine.InWaiting)
+	for _, e := range stopped.entries {
+		into := actions
+		if e.it != nil && e.it.Trial != nil {
+			into = waiting
+		}
+		e.view = into.Label
+		into.entries = append(into.entries, e)
+	}
 	k.views = slices.DeleteFunc(k.views, func(f folder) bool { return f.kind == engine.InStopped })
 	for _, f := range k.views {
 		for _, e := range f.entries {

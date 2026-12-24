@@ -559,18 +559,23 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		switch {
 		case err != nil:
 			return entry{}, err
+		case question != nil && op == OpReleased && it.Trial != nil:
+			return entry{}, it.asksNobody()
 		case question != nil:
 			return it.passesOn(op, question, reason)
 		}
 		it, _, err = b.asking(action)
 		switch blank := strings.TrimSpace(reason) == ""; {
-		case err == nil && it.Call.Unmarked():
+		case err == nil && op == OpReleased && it.Trial != nil:
+			return entry{}, it.asksNobody()
+		case err == nil && it.Call.Unmarked() && it.Trial == nil:
 			return it.settles(op, strings.TrimSpace(reason))
 		case blank:
 			return entry{}, refuse("an action is passed or withdrawn with a reason")
 		case err != nil:
 			return entry{}, err
 		case op == OpWithdrawn && it.Call.Kind == CallAllow && it.Call.For != ForPerson:
+		case op == OpWithdrawn && it.Trial != nil && it.Call.For != ForReview:
 		case op == OpWithdrawn && it.Call.Mark != "" && by.Kind != ledger.KindPerson:
 			return entry{}, it.Call.onlyOperator()
 		case it.Call.For != ForOrchestrator:
@@ -580,6 +585,10 @@ func (b *Book) rule(op string, action uint64, reason string, by Actor) error {
 		}
 		return entry{op, it.ID, it.Step, ruling{ID: action, Reason: reason}}, nil
 	})
+}
+
+func (it *Item) asksNobody() error {
+	return refuse("%s is a trial, and nothing of it is asked of the operator", it.ID)
 }
 
 func (it *Item) settles(op, only string) (entry, error) {
@@ -661,7 +670,9 @@ func (it *Item) hands(to string, at time.Time) *OpenCall {
 
 func (it *Item) lineUp(seq uint64, at time.Time) *OpenCall {
 	open := it.hands(ForOrchestrator, at)
-	open.Waits = seq
+	if it.Trial == nil {
+		open.Waits = seq
+	}
 	return open
 }
 
@@ -681,7 +692,7 @@ func (f *folder) opens(at time.Time) {
 		var next *Item
 		open, allows := 0, 0
 		for _, it := range f.called {
-			if it.Call.For == ForPerson && !it.Call.Unmarked() {
+			if it.Trial == nil && it.Call.For == ForPerson && !it.Call.Unmarked() {
 				open++
 				if it.Call.Kind == CallAllow {
 					allows++

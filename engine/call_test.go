@@ -896,3 +896,50 @@ func TestAnActThatWasRefusedIsNotAskedForAgain(t *testing.T) {
 		w.replies("sto_2", "once", "")
 	}
 }
+
+func TestAnActionOfATrialNeitherReachesTheOperatorNorTakesTheRoomOfAnother(t *testing.T) {
+	t.Parallel()
+	const nobody = "try_1 is a trial, and nothing of it is asked of the operator"
+	try := func(set, tried *Set) *world {
+		w := newWorld(t, allows(set, "aaa", "approval"))
+		tried.Source = "bbb"
+		w.try("try_1", tried, Created{})
+		w.reports["coder"] = []Report{{Call: toDo()}}
+		w.settle()
+		w.create("sto_1", Created{})
+		w.asks("sto_1", toDo())
+		return w
+	}
+	w := try(allowing(startingAt(t, "code"), 1), startingAt(t, "code"))
+	w.isFor("try_1", ForOrchestrator)
+	w.isFor("sto_1", ForPerson)
+	if open := w.called("sto_1"); open.For != ForPerson {
+		t.Fatalf("the action of the story %s", open.awaits())
+	}
+	action := w.called("try_1").ID
+	w.refused(w.book.Reply(action, "done", "", owner), "is not for this now")
+	w.refused(w.book.Release(action, "the account", orchestrator), nobody)
+	w.refused(w.book.Withdraw(action, "", orchestrator), "with a reason")
+	w.must(w.book.Withdraw(action, "do it yourself", orchestrator))
+	if r := w.item("try_1").Refused; r == nil || r.Note != "do it yourself" || len(w.due(KindAgent, "try_1")) != 1 {
+		t.Errorf("the step is told %+v, and %v is due", r, w.kinds("try_1"))
+	}
+
+	w = try(firstly(startingAt(t, "code")), firstly(startingAt(t, "code")))
+	action = w.called("try_1").ID
+	w.refused(w.book.Release(action, "the account", orchestrator), nobody)
+	w.must(w.book.Reply(action, "done", "I know", orchestrator))
+	if r := w.item("try_1").Replied; r == nil || !r.Orchestrator {
+		t.Errorf("the step is given %+v", r)
+	}
+	_, err := w.book.Ask("try_1", *toDo(), orchestrator)
+	w.must(err)
+	w.must(w.book.Withdraw(w.called("try_1").ID, "it is settled", orchestrator))
+
+	w = newWorld(t, allows(firstly(smallFlow(t, "", tryOut+waysOut)), "aaa", "ends"))
+	w.trialOf("try_1", "bbb", tryOut+waysOut)
+	w.stays("try_1")
+	w.must(w.book.Move("try_1", "sold", "", "enough", owner))
+	w.settle()
+	w.refused(w.book.Release(w.question("try_1").ID, "yes it is right", orchestrator), nobody)
+}

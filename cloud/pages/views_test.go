@@ -968,3 +968,35 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 	w.shows(home, "on hold by ann since", ": the broom is away")
 	w.same("a schedule on hold", w.offers(home, "ann"), "Reason Hold schedule audit", "Start schedule dust on nuc", "Start schedule dust on box", "Unhold schedule dust")
 }
+
+func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
+	t.Parallel()
+	var tried *engine.Set
+	w := laid(t, func(set *engine.Set) {
+		set.Trial = &engine.Trials{Ends: []string{"inking"}}
+		of := *set
+		of.Source = "rev-sto_1"
+		tried = &of
+	})
+	w.create("sto_1", engine.Created{Title: "Ode to rain"})
+	for _, id := range []string{"try_asks", "try_gate"} {
+		w.must(w.book.Try(id, engine.Created{Title: "Sonnet of dust", Revision: engine.Revision{ID: "rev-" + id}}, tried, patron))
+		w.work(id)
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+	}
+	action, err := w.book.Ask("try_asks", engine.Call{Kind: engine.CallDo, Title: "Buy ink", Reason: "it is out", Steps: []string{"Go"}}, keeper)
+	w.must(err)
+	w.toPatron("try_gate")
+	w.equal("the menu", textsOf(viewsOf(w.page(home)))[1:2], "Actions 0")
+	w.hides(home+"needs", "try_asks", "try_gate", "Sonnet of dust")
+	if tile := words(w.tiles()["Scriptorium"]); !strings.Contains(tile, "Actions 0") {
+		t.Errorf("the tile counts a trial under Actions: %s", tile)
+	}
+	for _, id := range []string{"try_asks", "try_gate"} {
+		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "orchestrator Sonnet of dust")
+	}
+	reasons := []string{fmt.Sprintf("its trial try_asks at idea cannot go on: waits for the orchestrator, action %d: Buy ink", action), "its trial try_gate at inking cannot go on: gate patron asks patron"}
+	w.shows(listed+"?open=sto_1", reasons...)
+	w.shows(listed+"/sto_1", reasons...)
+	w.equal("the search", ids(w.page(listed+"?q=sonnet")), "try_asks", "try_gate")
+}

@@ -22,6 +22,7 @@ const (
 	FoundNothing = "nothing"
 	CauseNothing = "nothing"
 	CauseAway    = "away"
+	CauseOver    = "over"
 )
 
 const timeOfDay = "15:04"

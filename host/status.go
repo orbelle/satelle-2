@@ -233,7 +233,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	}
 	titles := map[string]string{}
 	asides, listed := map[string]engine.Aside{}, map[string]bool{}
-	lost := map[string]engine.Item{}
+	lost, trials := map[string]engine.Item{}, map[string]Line{}
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
 	limited := map[piece]bool{}
@@ -246,6 +246,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
+			if it.Trial != nil {
+				trials[id] = Line{}
+				if story := engine.UnderTrial(applied, state, id); story != nil {
+					trials[id] = Line{Item: story.ID, Step: story.Step}
+				}
+			}
 			if n := it.New(); n != 0 {
 				last := it.Messages[len(it.Messages)-1]
 				s.Messages = append(s.Messages, Line{Item: id, Step: it.Step, What: fmt.Sprintf("%d new, the last from %s by %s", n, last.From, last.Way), Since: &last.At})
@@ -266,7 +272,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				if a.Unmarked && c.Review.Verdict != "" {
 					a.Review = fmt.Sprintf("%s: %s", c.Review.Verdict, c.Review.Reason)
 				}
-				if c.For == engine.ForPerson {
+				if c.For == engine.ForPerson && it.Trial == nil {
 					s.Actions = append(s.Actions, a)
 				} else {
 					line := Line{Item: id, Step: it.Step, Since: &a.Since, Action: &a,
@@ -274,7 +280,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 					if c.Review.Verdict == "" {
 						line.What = fmt.Sprintf("action %d waits for the orchestrator", c.ID)
 					}
-					if c.Waits != 0 {
+					switch {
+					case it.Trial != nil && c.For == engine.ForPerson && !c.Own:
+						line.Do = fmt.Sprintf("reply %d %s NOTE", c.ID, strings.Join(c.Answers(), "|"))
+					case it.Trial != nil:
+						line.Do = fmt.Sprintf("action withdraw %d REASON", c.ID)
+					case c.Waits != 0:
 						line.What, line.Do = fmt.Sprintf("action %d waits: %s", c.ID, c.NoRoom()), fmt.Sprintf("action withdraw %d REASON", c.ID)
 					}
 					s.Orchestrator = append(s.Orchestrator, line)
@@ -309,7 +320,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
 		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
-		for _, e := range engine.Failures(applied, state, gone) {
+		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
 	})
@@ -322,7 +333,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		rests := a.Kind == engine.KindWait && asides[a.Item].OnHold
 		if a.Item != "" && lacks == nil && !rests {
 			if _, err := f.place(ctx, a.Item); err != nil {
-				s.Person = append(s.Person, Line{Item: a.Item, Step: a.Step, What: err.Error()})
+				s.fault(Line{Item: a.Item, Step: a.Step, What: err.Error()}, trials)
 				continue
 			}
 		}
@@ -377,7 +388,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.due(a, asides[a.Item], room)
 	}
-	if err := f.ofMissing(&s, alone, lost); err != nil {
+	if err := f.ofMissing(&s, alone, lost, trials); err != nil {
 		return Status{}, err
 	}
 	if err := f.ofOutage(&s, titles); err != nil {
@@ -454,22 +465,35 @@ func (f *Factory) machines(c Config, joined *Joined) (hosts []cloud.Host, here s
 	return hosts, cloud.Shorts(hosts)[0]
 }
 
-func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Item) error {
+func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Item, trials map[string]Line) error {
 	if len(ids) == 0 {
 		return nil
 	}
 	hosts, err := f.whoSaved(ids)
 	for _, id := range ids {
 		it := items[id]
-		s.Person = append(s.Person, Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, cloud.Called(hosts[id], f.role.known()))})
+		s.fault(Line{Item: id, Step: it.Step, Since: &it.Since,
+			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, cloud.Called(hosts[id], f.role.known()))}, trials)
 	}
 	s.needs(ids, items)
 	return err
 }
 
+func (s *Status) fault(l Line, trials map[string]Line) {
+	story, tried := trials[l.Item]
+	if !tried {
+		s.Person = append(s.Person, l)
+		return
+	}
+	s.Orchestrator = append(s.Orchestrator, l)
+	if story.Item != "" {
+		story.What, story.Since = engine.CannotGoOn(l.Item, l.Step, l.What), l.Since
+		s.Orchestrator = append(s.Orchestrator, story)
+	}
+}
+
 func (s *Status) needs(ids []string, items map[string]engine.Item) {
-	var moved []engine.Entry
+	moved := map[string][]engine.Entry{}
 	for i := range s.Views {
 		v := &s.Views[i]
 		if v.Kind == engine.InActions {
@@ -480,14 +504,16 @@ func (s *Status) needs(ids []string, items map[string]engine.Item) {
 				return false
 			}
 			e.Runs, e.Since = nil, items[e.ID].Since
-			moved = append(moved, e)
+			to := engine.InActions
+			if items[e.ID].Trial != nil {
+				to = engine.InStopped
+			}
+			moved[to] = append(moved[to], e)
 			return v.Kind != engine.InRunning
 		})
 	}
 	for i := range s.Views {
-		if s.Views[i].Kind == engine.InActions {
-			s.Views[i].Entries = append(s.Views[i].Entries, moved...)
-		}
+		s.Views[i].Entries = append(s.Views[i].Entries, moved[s.Views[i].Kind]...)
 	}
 }
 
@@ -633,7 +659,7 @@ func (f *Factory) lapsed(id string) (why string, err error) {
 }
 
 func (s *Status) open(it *engine.Item, open engine.Attempt) {
-	if c := open.Call; c != nil {
+	if c := open.Call; c != nil && it.Trial == nil {
 		s.Actions = append(s.Actions, Action{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
 		return
 	}
@@ -645,6 +671,10 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 			answer = it.Step
 		}
 		line.Do = fmt.Sprintf("answer %s %s yes|no REASON", it.ID, answer)
+		if it.Trial != nil {
+			s.Orchestrator = append(s.Orchestrator, line)
+			return
+		}
 		s.Person = append(s.Person, line)
 		return
 	}

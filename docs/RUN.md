@@ -190,7 +190,20 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   another commit is applied. `--adopt` is refused.
 - `Trial.Result` is empty while the trial runs. Then it is `passed` when the
   trial came to its end, `failed` when a failure ended it, and `cannot` when it
-  was cancelled or could not be done. `Trial.Reason` says why.
+  was cancelled, could not be done, or was over. `Trial.Reason` says why.
+- `Trial.Story` is the story under trial: the open story whose revision was COMMIT
+  when the trial was raised. It is left out when there was none.
+- A trial is over when its story ends or gets another commit. It then ends by
+  itself, wherever it is, and needs no route of its workflow for that. What runs
+  for it is stopped, its result is `cannot`, and the log has the cause `over` with
+  the reason. A trial that was over before this release ends when `satelle serve`
+  starts. A trial without a story under trial does not end this way.
+- A trial never asks the operator. One that cannot go on is listed for the
+  orchestrator: in `satelle status` under Stopped, on the pages under Waiting and
+  not under Actions, and in both under On hold when it is on hold. Its story says
+  so too, with the reason, in `satelle status` and on the pages.
+- Update every machine and the server together to the first release that ends
+  trials this way. An earlier one reads such an end as `passed`.
 - Only a person, or an agent session that orchestrates, raises a trial. The
   agent of a step, a gate and a script are refused, and the ledger keeps the
   attempt.
@@ -968,8 +981,8 @@ it. A change is on it within three seconds.
   minute, an agent does not work, a machine lacks something, a machine runs
   another version.
 - Actions, Stopped and Running have a line for each entry: ID, step, who works on it
-  and where, title, and for how long. The pages list Stopped under Actions. Running
-  starts with what began last. When there is no room for all, the oldest are left
+  and where, title, and for how long. The pages list Stopped under Actions, but for
+  a trial, which they list under Waiting. Running starts with what began last. When there is no room for all, the oldest are left
   out and a line says how many.
 - Where actions are for the orchestrator first, the title of an entry that waits for the
   answer to an action begins with the kind. It is `do, only you: TITLE`, with `only you`

@@ -110,7 +110,7 @@ func TestAnAnswerThatIsTakenBackLeavesTheItemAsItWasForEveryKindOfItem(t *testin
 		"a task of a queue":   {inRelease, toDecide(), [2]string{"none", "1"}, false},
 		"a run of a schedule": {inRun, toDo(), [2]string{"done", "cannot"}, false},
 		"a trial": {func(t *testing.T) (*world, string) {
-			w := newWorld(t, allows(manned(startingAt(t, "code")), "aaa", "approval"))
+			w := newWorld(t, allows(firstly(startingAt(t, "code")), "aaa", "approval"))
 			tried := manned(startingAt(t, "code"))
 			tried.Source = "bbb"
 			w.try("sto_1", tried, Created{})
