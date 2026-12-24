@@ -289,6 +289,8 @@ INSERT INTO cloud.described (factory, sequence, roles, people)
 		SELECT DISTINCT ON (factory) factory, sequence, (event::json->>'Evidence')::json->'Set' AS set FROM cloud.events
 		WHERE event LIKE '%"Operation":"` + staff.Applied + `"%' ORDER BY factory, sequence DESC) applied;
 ALTER TABLE cloud.credentials ADD COLUMN makes boolean NOT NULL DEFAULT true;
+`}, {Lowest: 2, Rights: memberRights, Tables: `
+ALTER TABLE cloud.members ADD COLUMN service boolean NOT NULL DEFAULT false, ADD COLUMN key bytea UNIQUE;
 `}}
 
 type plain string

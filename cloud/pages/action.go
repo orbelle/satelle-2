@@ -171,6 +171,10 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 			}
 			return fmt.Sprintf("asked action %d: %s", e.Sequence, asked.Call.Title), asked.Reason
 		}
+	case engine.OpAlertAdded, engine.OpAlertResolved:
+		var words engine.Words
+		json.Unmarshal([]byte(e.Evidence), &words)
+		return e.Operation, words.Title
 	case engine.OpReplied:
 		a := answeredBy(e)
 		return "answered " + says(a.ID, a.Answer), a.Note

@@ -29,6 +29,8 @@ type view struct {
 	Asking    asking
 	Crew      store.Crew
 	Link      string
+	Service   string
+	Secret    string
 	Invited   store.Invitation
 
 	Layout assets.Layout
@@ -120,11 +122,14 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{if .Link}}<section class="panel"><h2>The invitation is made</h2>
 <p>Give this link to whoever you invited. It is shown only now, works once and for 7 days, and only for a sign-in with that address.</p>
 <p><code class="invitation">{{.Link}}</code></p></section>
+{{end}}{{if .Secret}}<section class="panel"><h2>The key of {{.Service}}</h2>
+<p>Give this key to the service. It is shown only now. A key that the service had before is not good any more.</p>
+<p><code class="invitation">{{.Secret}}</code></p></section>
 {{end}}<section class="panel"><table class="grid-table stack">
 <thead><tr><th scope="col">Name</th><th scope="col">Role</th>{{if .Manages}}<th scope="col">Address</th><th scope="col">Change</th>{{end}}</tr></thead>
-<tbody>{{range .Crew.People}}{{$member := .}}<tr><td>{{.Name}}</td><td data-label="Role">{{or .Role "every right"}}</td>{{if $.Manages}}<td data-label="Address">{{.Address}}</td><td>{{if $.Crew.Roles}}<form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="name" value="{{.Name}}">
+<tbody>{{range .Crew.People}}{{$member := .}}<tr><td>{{.Name}}</td><td data-label="Role">{{or .Role "every right"}}</td>{{if $.Manages}}<td data-label="Address">{{if .Service}}a service{{else}}{{.Address}}{{end}}</td><td>{{if $.Crew.Roles}}<form method="post" action="{{$.MembersPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="name" value="{{.Name}}">
 <select name="role" aria-label="Role of {{.Name}}">{{range $.Crew.Roles}}<option{{if eq . $member.Role}} selected{{end}}>{{.}}</option>{{end}}</select>
-<button type="submit" name="do" value="role">Give this role</button> <button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button></form>{{end}}</td>{{end}}</tr>
+<button type="submit" name="do" value="role">Give this role</button> <button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{if .Service}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}</form>{{end}}</td>{{end}}</tr>
 {{end}}</tbody></table></section>
 {{if .Manages}}{{with .Crew.Invitations}}<section class="panel"><h2>Open invitations</h2><table class="grid-table stack">
 <thead><tr><th scope="col">Name</th><th scope="col">Role</th><th scope="col">Address</th><th scope="col">Good until</th><th scope="col">Take back</th></tr></thead>
@@ -136,7 +141,13 @@ var templates = assets.Page("page", `{{template "top" .}}
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 <label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="invite">Invite</button></form></section>
-{{else}}<p>The settings of this factory describe no role, so nobody can be invited. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and apply it.</p>
+<section class="panel"><h2>Add a service</h2>
+<p>A service, such as one that watches your machines, posts alerts with a key. It reads only what became of its own requests.</p>
+<form class="filters" method="post" action="{{.MembersPage}}"><input type="hidden" name="form" value="{{.Form}}">
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<label>Role <select name="role">{{range .Crew.Roles}}<option>{{.}}</option>{{end}}</select></label>
+<button type="submit" name="do" value="service">Add the service</button></form></section>
+{{else}}<p>The settings of this factory describe no role, so no member can be added. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and apply it.</p>
 {{end}}{{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>

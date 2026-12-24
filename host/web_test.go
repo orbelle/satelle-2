@@ -846,3 +846,48 @@ cy = ["user"]
 		t.Errorf("a developer moves it: %s %s", e.Operation, e.Evidence)
 	}
 }
+
+func TestThePrimeRecordsAnAlertOnceAsItsService(t *testing.T) {
+	const secret = "s3cret-value-1234"
+	w := newLetters(t)
+	w.edit("satelle.toml", people, "[roles]\nreader = []\neditor = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\n"+people)
+	git(t, w.Root, "commit", "--quiet", "-am", "Describe the roles")
+	w.apply()
+	alert := func(id, fresh string) cloud.Act {
+		return cloud.Act{ID: id, By: "monitor", What: cloud.ActAlert, About: "sto_1", Alert: &cloud.Alert{Kind: cloud.KindAlert, Mark: "disk " + secret, Fresh: fresh, Count: 1},
+			Story: &cloud.Story{Title: "Full " + secret, Text: "with " + secret, Link: "https://watch.example/" + secret}}
+	}
+	sends := func(acts ...cloud.Act) ledger.Event {
+		t.Helper()
+		must(t, w.obey(t.Context(), acts))
+		events, err := w.store.Read(0)
+		must(t, err)
+		return events[len(events)-1]
+	}
+	t.Setenv("TRIAL_TOKEN", secret)
+	sends(cloud.Act{ID: "act_joins", By: "ann", What: cloud.ActMember, About: "monitor", To: staff.Joined, At: "editor", Maker: "ann", Service: true})
+	w.Book.View(func(applied engine.Applied, _ engine.State) {
+		monitor, _ := applied.Person("monitor")
+		if !slices.Contains(applied.Members, staff.Member{Name: "monitor", Role: "editor", Service: true}) || applied.May(monitor, engine.RightChange) == nil || applied.May(monitor, engine.RightAsk) != nil {
+			t.Errorf("the members are %+v", applied.Members)
+		}
+	})
+	if e := sends(alert("act_early", "sto_1")); e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "names no workflow for requests") {
+		t.Errorf("a factory that takes no requests writes %+v", e)
+	}
+	w.edit("workflows/rules.toml", "[workflows]", "[requests]\nworkflow = \"letters\"\n[workflows]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Take requests")
+	w.apply()
+	one, two := alert("act_one", "sto_1"), alert("act_two", "sto_2")
+	if e := sends(one, one, two, two); e.Session != "act_two" || e.Operation != engine.OpAlertAdded || e.Subject != "sto_1" || e.Actor != "monitor" || e.Host != cloud.Web {
+		t.Errorf("the last event is %+v", e)
+	}
+	if it, err := w.item("sto_1"); err != nil || it.Alerts.Count != 2 || it.Origin.Source != "monitor" {
+		t.Errorf("the request is %+v %v", it, err)
+	}
+	events, err := w.store.Read(0)
+	must(t, err)
+	if slices.ContainsFunc(events, func(e ledger.Event) bool { return strings.Contains(e.Evidence, secret) }) {
+		t.Error("the ledger holds the secret")
+	}
+}

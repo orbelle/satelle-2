@@ -136,6 +136,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.PassesPath, w.askPass)
 	machine("POST "+cloud.PassEndPath, w.endPass)
 	machine("POST "+cloud.PassTokenPath, w.redeemPass)
+	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
+	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	client("GET "+resourcePath, w.resource)
 	client("GET "+resourcePath+mcpPath, w.resource)
 	client("GET "+issuerPath, w.issuer)
@@ -187,8 +189,9 @@ func local(to string) string {
 
 type session struct {
 	store.Account
-	secret string
-	client store.Client
+	secret  string
+	client  store.Client
+	service store.Service
 }
 
 func (s session) as(factory string) store.Account {

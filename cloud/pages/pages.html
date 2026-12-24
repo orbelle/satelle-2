@@ -305,9 +305,10 @@
 {{end}}{{with .Item.Run}}<dt>Schedule</dt><dd>{{.Schedule}}{{with .Machine}} on {{$page.On .}}{{end}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}</dd>
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
+{{end}}{{range $page.Alerted .Item}}<dt>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{.Text}}{{if not .At.IsZero}}{{template "time" .At}}{{end}}{{range .List}}<a href="{{.Href}}">{{.Text}}</a>{{end}}</dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
-{{with .Item.Text}}<section class="panel"><h2>Text</h2><div class="md">{{$page.Markdown .}}</div></section>
+{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
 {{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
 {{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
 <dt>When</dt><dd>{{template "time" .At}}</dd>

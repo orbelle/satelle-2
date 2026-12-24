@@ -36,10 +36,10 @@ func (f *folder) member(e ledger.Event) error {
 		case staff.Joined, staff.Changed:
 			delete(a.Out, v.Who)
 			if i < 0 {
-				a.Members = append(a.Members, staff.Member{Name: v.Who, Role: v.Role})
+				a.Members = append(a.Members, staff.Member{Name: v.Who, Role: v.Role, Service: v.Service})
 			} else {
 				a.Members = slices.Clone(a.Members)
-				a.Members[i].Role = v.Role
+				a.Members[i].Role, a.Members[i].Service = v.Role, v.Service
 			}
 		case staff.Left:
 			a.Out[v.Who] = true

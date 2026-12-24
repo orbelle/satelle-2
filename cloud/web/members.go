@@ -1,10 +1,12 @@
 package web
 
 import (
+	"context"
 	"errors"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -35,16 +37,17 @@ func noFactory(err error) error {
 }
 
 func (w *web) members(out http.ResponseWriter, r *http.Request, s session) error {
-	return w.showMembers(out, r, s, "")
+	return w.showMembers(out, r, s, view{})
 }
 
-func (w *web) showMembers(out http.ResponseWriter, r *http.Request, s session, link string) error {
+func (w *web) showMembers(out http.ResponseWriter, r *http.Request, s session, v view) error {
 	factory := r.PathValue("factory")
 	crew, err := w.store.Members(r.Context(), s.ID, factory)
 	if err != nil {
 		return noFactory(err)
 	}
-	return w.show(out, http.StatusOK, view{Page: "members", Session: &s, Factory: factory, Crew: crew, Link: link})
+	v.Page, v.Session, v.Factory, v.Crew = "members", &s, factory, crew
+	return w.show(out, http.StatusOK, v)
 }
 
 func (w *web) changeMembers(out http.ResponseWriter, r *http.Request, s session) error {
@@ -59,7 +62,19 @@ func (w *web) changeMembers(out http.ResponseWriter, r *http.Request, s session)
 		if err != nil {
 			return noFactory(err)
 		}
-		return w.showMembers(out, r, s, w.Base+invitationPath+secret)
+		return w.showMembers(out, r, s, view{Link: w.Base + invitationPath + secret})
+	case "service", "rekey":
+		makes := w.store.Rekey
+		if r.PostFormValue("do") == "service" {
+			makes = func(ctx context.Context, account int64, factory, name string) (string, error) {
+				return w.store.AddService(ctx, account, factory, name, role)
+			}
+		}
+		key, err := makes(r.Context(), s.ID, factory, name)
+		if err != nil {
+			return noFactory(err)
+		}
+		return w.showMembers(out, r, s, view{Secret: key, Service: strings.TrimSpace(name)})
 	case "withdraw":
 		id, _ := strconv.ParseInt(r.PostFormValue("invitation"), 10, 64)
 		err = w.store.Withdraw(r.Context(), s.ID, factory, id)

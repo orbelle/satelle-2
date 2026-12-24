@@ -157,6 +157,7 @@ type RowAnswer struct {
 	TagsTotal  int       `json:"tags_total,omitempty"`
 	Carries    int       `json:"carries,omitempty"`
 	Now        string    `json:"now,omitempty"`
+	Outside    []string  `json:"words_from_outside,omitempty"`
 	More       more      `json:"more,omitempty"`
 }
 
@@ -517,6 +518,9 @@ func (k *kept) nowOf(id string) string {
 func (k *kept) rowOf(it *engine.Item) RowAnswer {
 	a := RowAnswer{Story: it.ID, Ended: it.Ended, Moved: it.Entered.UTC(), Carries: len(it.Carries), TagsTotal: len(it.Tags)}
 	a.Title = a.More.cut(it.Title, sizeTitle, "title")
+	if it.TitleFromOutside() {
+		a.Outside = append(a.Outside, "title")
+	}
 	for i, into := range []*string{&a.Step, &a.Category, &a.Workflow, &a.Assignee, &a.Repository} {
 		*into = a.More.cut(strings.Join(facets[i].of(it, k.hosts), "\n"), sizeName, facets[i].name())
 	}
@@ -603,6 +607,9 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		}
 		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Item.Task}
 		a.Text = a.More.cut(t.Item.Text, sizeText, "text")
+		if t.Item.TextFromOutside() {
+			a.Outside = append(a.Outside, "text")
+		}
 		a.Last = a.More.cut(t.Last, sizeReason, "last")
 		a.Gates = pick(t.Gates, perDetail, gates, func(g gate) GateAnswer {
 			of := "gate " + g.Name

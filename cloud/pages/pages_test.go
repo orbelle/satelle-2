@@ -180,6 +180,12 @@ func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bo
 	return nil
 }
 
+func (s *source) Post(context.Context, uint64, func([]cloud.Act, bool) (cloud.Act, error)) (string, time.Duration, error) {
+	return "", 0, errors.New("nobody posts here")
+}
+
+func (s *source) Posts(context.Context, string) ([]cloud.Act, error) { return nil, nil }
+
 func (s *source) TakeBackFor(ctx context.Context, factory, act string) error {
 	return s.TakeBack(ctx, factory, act)
 }

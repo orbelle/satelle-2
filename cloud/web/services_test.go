@@ -1,0 +1,365 @@
+package web_test
+
+import (
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+func (c *club) keyOn(page *browsertest.Page) string {
+	c.t.Helper()
+	key := regexp.MustCompile(`<code class="invitation">([\w-]{43})</code>`).FindStringSubmatch(page.Body)
+	if page.Status != http.StatusOK || key == nil || page.Header.Get("Cache-Control") != "no-store" {
+		c.t.Fatalf("no key is shown: %d %v\n%s", page.Status, page.Header, page.Body)
+	}
+	return key[1]
+}
+
+func (c *club) service(name, role string) (key string) {
+	c.t.Helper()
+	return c.keyOn(c.asks(c.ann, "north", url.Values{"do": {"service"}, "name": {name}, "role": {role}}))
+}
+
+type receipt struct {
+	pages.Became
+	Fault  string
+	Wait   int `json:"wait_seconds"`
+	status int
+	header http.Header
+}
+
+func (c *club) calls(method, path, key, body string) (s receipt) {
+	c.t.Helper()
+	r, err := http.NewRequestWithContext(c.t.Context(), method, c.server+path, strings.NewReader(body))
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if key != "" {
+		r.Header.Set("Authorization", "Bearer "+key)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	text, err := io.ReadAll(resp.Body)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	if err := json.Unmarshal(text, &s); err != nil {
+		c.t.Fatalf("%s %s is answered %d %s", method, path, resp.StatusCode, text)
+	}
+	s.status, s.header = resp.StatusCode, resp.Header
+	return s
+}
+
+func (c *club) posts(key string, p cloud.Post) receipt {
+	c.t.Helper()
+	return c.calls(http.MethodPost, cloud.RequestsPath, key, encoded(c.t, p))
+}
+
+func (c *club) posted(key string, p cloud.Post) (request string) {
+	c.t.Helper()
+	s := c.posts(key, p)
+	if s.status != http.StatusOK || s.Request == "" {
+		c.t.Fatalf("%+v is answered %d %+v", p, s.status, s)
+	}
+	return s.Request
+}
+
+func (c *club) reads(key, request string) receipt {
+	c.t.Helper()
+	return c.calls(http.MethodGet, cloud.RequestsPath+"/"+request, key, "")
+}
+
+func (c *club) carriesOut() {
+	c.t.Helper()
+	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
+	if err == nil {
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true})
+	}
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	for _, a := range n.Acts {
+		by := engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}
+		var err error
+		switch a.What {
+		case cloud.ActMember:
+			err = c.north.book.Member(a.To, staff.Membership{Who: a.About, Role: a.At, Maker: a.Maker, Service: a.Service}, by)
+		case cloud.ActAlert:
+			err = c.north.book.Alert(a.Alert.Fresh, engine.Alert{Title: a.Story.Title, Text: a.Story.Text, Link: a.Story.Link, Mark: a.Alert.Mark,
+				Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
+		}
+		if errors.As(err, new(engine.Refusal)) {
+			err = c.north.book.Note(cloud.OpRefused, "", map[string]string{"Reason": err.Error()}, by)
+		}
+		if err != nil {
+			c.t.Fatal(err)
+		}
+	}
+	c.north.send()
+}
+
+var full = cloud.Post{Title: "The disk is full", Text: "95 %", Mark: "disk", Link: "https://watch.example/1"}
+
+func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	seer := c.member("bo", "seer")
+	if page := c.asks(seer, "north", url.Values{"do": {"service"}, "name": {"theirs"}, "role": {"user"}}); page.Status != http.StatusNotFound {
+		t.Errorf("who does not manage adds a service: %d", page.Status)
+	}
+	first := c.service("monitor", "user")
+	c.posted(first, full)
+	if page := c.ann.Open(c.server + "/f/north/members"); strings.Contains(page.Body, first) || !strings.Contains(page.Body, "a service") {
+		t.Errorf("the page that is opened again shows\n%s", page.Body)
+	}
+	conn, err := pgx.Connect(t.Context(), c.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	var tables, held int
+	if err := conn.QueryRow(t.Context(), `SELECT count(*), count(*) FILTER (WHERE query_to_xml(format('SELECT * FROM cloud.%I', tablename), true, true, '')::text LIKE '%' || $1 || '%')
+		FROM pg_tables WHERE schemaname = 'cloud'`, first).Scan(&tables, &held); err != nil {
+		t.Fatal(err)
+	}
+	if tables == 0 || held != 0 {
+		t.Errorf("%d of %d tables hold the key", held, tables)
+	}
+	for path, method := range map[string]string{"/mcp": http.MethodPost, cloud.KeysPath: http.MethodGet, cloud.EventsPath + "?factory=north": http.MethodGet} {
+		r, _ := http.NewRequestWithContext(t.Context(), method, c.server+path, nil)
+		r.Header.Set("Authorization", "Bearer "+first)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			t.Errorf("%s takes the key of a service: %d", path, resp.StatusCode)
+		}
+	}
+	stranger := browsertest.New(t, nil)
+	stranger.SetCookie(c.server, &http.Cookie{Name: "satelle-session", Value: first})
+	if page := stranger.Open(c.server + "/f/north/"); page.Status == http.StatusOK {
+		t.Errorf("the key opens a page:\n%s", page.Body)
+	}
+	ended := func(when, key string) {
+		t.Helper()
+		if s := c.posts(key, full); s.status != http.StatusUnauthorized {
+			t.Errorf("%s the key is answered %d %+v", when, s.status, s)
+		}
+	}
+	second := c.keyOn(c.asks(c.ann, "north", url.Values{"do": {"rekey"}, "name": {"monitor"}}))
+	ended("after it was replaced", first)
+	c.posted(second, full)
+	c.gives(url.Values{"do": {"out"}, "name": {"monitor"}})
+	ended("after the service was taken out", second)
+	third := c.service("monitor", "user")
+	ended("after the service was added again", second)
+	c.posted(third, full)
+	ended("with none at all", "")
+}
+
+func TestAPostIsAnsweredWithItsRequestOrWithWhatIsWrong(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key := c.service("monitor", "user")
+	if id := c.posted(key, full); !regexp.MustCompile(`^sto_[0-9a-f]{8}$`).MatchString(id) {
+		t.Errorf("the answer names the request %q", id)
+	}
+	with := func(change func(*cloud.Post)) string {
+		p := full
+		change(&p)
+		return encoded(t, p)
+	}
+	for name, one := range map[string]struct {
+		body   string
+		status int
+		says   string
+	}{
+		"no JSON":                {"disk full", http.StatusBadRequest, "JSON"},
+		"a field that is wrong":  {`{"title":"a","message":"b"}`, http.StatusBadRequest, `"message"`},
+		"another encoding":       {"{\"title\":\"a\",\"text\":\"\xe9\"}", http.StatusBadRequest, "UTF-8"},
+		"no title":               {with(func(p *cloud.Post) { p.Title = " " }), http.StatusBadRequest, "title"},
+		"a title of two lines":   {with(func(p *cloud.Post) { p.Title = "a\nb" }), http.StatusBadRequest, "title"},
+		"a long title":           {with(func(p *cloud.Post) { p.Title = strings.Repeat("a", 256) }), http.StatusBadRequest, "title"},
+		"no text":                {with(func(p *cloud.Post) { p.Text = "" }), http.StatusBadRequest, "text"},
+		"a zero byte":            {with(func(p *cloud.Post) { p.Text = "a\x00" }), http.StatusBadRequest, "zero byte"},
+		"another kind":           {with(func(p *cloud.Post) { p.Kind = "warning" }), http.StatusBadRequest, "kind"},
+		"a long mark":            {with(func(p *cloud.Post) { p.Mark = strings.Repeat("a", 256) }), http.StatusBadRequest, "mark"},
+		"another link":           {with(func(p *cloud.Post) { p.Link = "javascript:alert(1)" }), http.StatusBadRequest, "link"},
+		"resolved with no mark":  {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "" }), http.StatusBadRequest, "mark"},
+		"resolved of no request": {with(func(p *cloud.Post) { p.Kind, p.Mark = cloud.KindResolved, "other" }), http.StatusNotFound, "no request has this mark"},
+		"the longest text":       {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10) }), http.StatusOK, ""},
+		"one byte more":          {with(func(p *cloud.Post) { p.Text = strings.Repeat("a", 100<<10+1) }), http.StatusRequestEntityTooLarge, "102400 bytes"},
+		"a huge body":            {strings.Repeat(" ", 1<<20+1), http.StatusRequestEntityTooLarge, "larger"},
+	} {
+		if s := c.calls(http.MethodPost, cloud.RequestsPath, key, one.body); s.status != one.status || !strings.Contains(s.Fault, one.says) {
+			t.Errorf("%s is answered %d %q", name, s.status, s.Fault)
+		}
+	}
+	add := func(role string) string {
+		return c.asks(c.ann, "north", url.Values{"do": {"service"}, "name": {"other"}, "role": {role}}).Body
+	}
+	if page := add("seer"); !strings.Contains(page, "does not give the right ask") {
+		t.Errorf("a service is added with a role that does not let it post:\n%s", page)
+	}
+	set := *c.north.set()
+	set.Roles = map[string][]string{"patron": {}, "user": {"follow"}, "admin": staff.Rights()}
+	set.Requests = nil
+	c.north.applies(&set)
+	if s := c.posts(key, full); s.status != http.StatusForbidden || !strings.Contains(s.Fault, "ask") {
+		t.Errorf("a service whose role lost the right is answered %d %q", s.status, s.Fault)
+	}
+	set.Roles["user"] = []string{"ask", "follow"}
+	c.north.applies(&set)
+	if s := c.posts(key, full); s.status != http.StatusConflict || !strings.Contains(s.Fault, "names no workflow for requests") {
+		t.Errorf("a factory that takes no requests answers %d %q", s.status, s.Fault)
+	}
+}
+
+func (f *factory) set() (set *engine.Set) {
+	f.book.View(func(applied engine.Applied, _ engine.State) { set = applied.Sets[applied.Current] })
+	return set
+}
+
+func (f *factory) applies(set *engine.Set) {
+	f.t.Helper()
+	next := *set
+	if _, err := f.book.Apply(&next, patron); err != nil {
+		f.t.Fatal(err)
+	}
+	f.send()
+}
+
+func TestARepeatedAlertIsAnsweredWithItsOpenRequestWhileNoMachineIsPrime(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key := c.service("monitor", "user")
+	var all sync.WaitGroup
+	var ids [4]string
+	for i := range ids {
+		all.Go(func() {
+			if s := c.posts(key, full); s.status == http.StatusOK {
+				ids[i] = s.Request
+			}
+		})
+	}
+	all.Wait()
+	if ids[0] == "" || len(slices.Compact(ids[:])) != 1 {
+		t.Fatalf("one fault is answered with the requests %q", ids)
+	}
+	fine := full
+	fine.Kind = cloud.KindResolved
+	if got := c.posted(key, fine); got != ids[0] {
+		t.Errorf("it is noted as resolved in %s, and not in %s", got, ids[0])
+	}
+	if s := c.reads(key, ids[0]); s.status != http.StatusOK || s.State != "waits for a machine" || s.Mark != "disk" {
+		t.Errorf("before a machine took it the service reads %d %+v", s.status, s)
+	}
+	c.carriesOut()
+	if s := c.reads(key, ids[0]); s.State != "open" || s.Request != ids[0] || s.Count != 4 || s.Step != "idea" || s.Resolved.IsZero() || s.Last.IsZero() {
+		t.Errorf("after a machine took it the service reads %+v", s)
+	}
+}
+
+func TestAServiceReadsOnlyWhatBecameOfItsOwnRequests(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key, other := c.service("monitor", "admin"), c.service("sensor", "user")
+	own, theirs, waits := c.posted(key, full), c.posted(other, full), ""
+	c.carriesOut()
+	waits = c.posted(other, cloud.Post{Title: "Another", Text: "a"})
+	none := c.reads(key, "sto_none")
+	for name, id := range map[string]string{"of another service": theirs, "of another service that waits": waits, "of a person": "sto_1"} {
+		if s := c.reads(key, id); s.status != http.StatusNotFound || s.Fault != none.Fault || none.status != s.status || s.Request != "" {
+			t.Errorf("a request %s is answered %d %+v", name, s.status, s)
+		}
+	}
+	if s := c.reads(key, own); s.status != http.StatusOK || s.State != "open" || s.Step != "idea" || s.Count != 1 {
+		t.Errorf("the own request is answered %d %+v", s.status, s)
+	}
+	again := c.posted(key, full)
+	if err := c.north.book.Move(own, "binned", "", "no fault", patron); err != nil {
+		t.Fatal(err)
+	}
+	c.north.send()
+	if s := c.reads(key, own); again != own || s.State != "ended" || !s.Ended || s.Step != "binned" {
+		t.Errorf("the closed request is answered %+v", s)
+	}
+	predicted := c.posted(key, full)
+	c.carriesOut()
+	if s := c.reads(key, own); s.Request != predicted || s.State != "open" || s.Earlier != own || s.Count != 2 {
+		t.Errorf("an alert that came as its request closed is in %s, and is answered %+v", predicted, s)
+	}
+	unmarked := c.posted(key, cloud.Post{Title: "No mark", Text: "a"})
+	set := *c.north.set()
+	set.Requests = nil
+	c.north.applies(&set)
+	c.carriesOut()
+	if s := c.reads(key, unmarked); s.State != "refused" || !strings.Contains(s.Reason, "names no workflow for requests") {
+		t.Errorf("the refused request is answered %+v", s)
+	}
+}
+
+func TestWhatAServicePostsAboveTheLimitIsCountedInOneRequestAndItIsToldToWait(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key := c.service("monitor", "user")
+	fault := func(n int) cloud.Post {
+		return cloud.Post{Title: fmt.Sprintf("Fault %d", n), Text: "a", Mark: fmt.Sprint(n)}
+	}
+	first := c.posted(key, fault(1))
+	for n := 2; n <= 20; n++ {
+		c.posted(key, fault(n))
+	}
+	above := func(n int) string {
+		t.Helper()
+		s := c.posts(key, fault(n))
+		if s.status != http.StatusTooManyRequests || s.Request == "" || s.Wait < 3000 || s.Wait > 3600 || s.header.Get("Retry-After") != fmt.Sprint(s.Wait) {
+			t.Errorf("post %d is answered %d %+v", n, s.status, s)
+		}
+		return s.Request
+	}
+	notice := above(21)
+	if again := above(22); again != notice {
+		t.Errorf("the posts above the limit are counted in %s and %s", notice, again)
+	}
+	if got := c.posted(key, fault(1)); got != first {
+		t.Errorf("a repeat of an open request is in %s, and not in %s", got, first)
+	}
+	c.posted(c.service("sensor", "user"), fault(1))
+	c.carriesOut()
+	if again := above(23); again != notice {
+		t.Errorf("after a machine took them the next is counted in %s, and not in %s", again, notice)
+	}
+	c.carriesOut()
+	if s := c.reads(key, notice); s.State != "open" || s.Count != 3 {
+		t.Errorf("the notice is %+v", s)
+	}
+	if page := c.ann.Open(c.server + "/f/north/inbox"); !strings.Contains(page.Body, "monitor posts too much") || strings.Contains(page.Body, "Fault 21") {
+		t.Errorf("the inbox shows\n%s", page.Body)
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.acts SET made = made - interval '1 hour'")
+	c.posted(key, fault(24))
+}

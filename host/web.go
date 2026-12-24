@@ -46,7 +46,7 @@ func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
 
 func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.What == cloud.ActMember {
-		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+		return f.Book.Member(a.To, staff.Membership{Who: veil(a.About), Role: a.At, Was: a.Reason, Maker: a.Maker, Service: a.Service}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
 	var by engine.Actor
 	var named bool
@@ -137,6 +137,8 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.word(ctx, a, by)
 	case cloud.ActRequest:
 		return f.takeRequest(a, by)
+	case cloud.ActAlert:
+		return f.takeAlert(a, by)
 	case cloud.ActMessage:
 		_, err := f.WriteMessage(a.About, a.Reason, by)
 		return err
@@ -154,6 +156,15 @@ func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
 	}
 	s := Story(*a.Story).veiled()
 	return f.Book.Act(engine.RightAsk, OpAskedAgain, id, askedAgain{s.Source, s.Link}, by)
+}
+
+func (f *Factory) takeAlert(a cloud.Act, by engine.Actor) error {
+	if a.Story == nil || a.Alert == nil {
+		return engine.Refusal("this act holds no alert")
+	}
+	s := Story(*a.Story).veiled()
+	return f.Book.Alert(a.Alert.Fresh, engine.Alert{Title: s.Title, Text: s.Text, Link: s.Link, Mark: veil(a.Alert.Mark),
+		Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
 }
 
 func (f *Factory) word(ctx context.Context, a cloud.Act, by engine.Actor) error {

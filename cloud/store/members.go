@@ -51,6 +51,7 @@ type row struct {
 	Name    string
 	Role    string
 	Out     bool
+	Service bool
 }
 
 type reach struct {
@@ -65,7 +66,7 @@ type reach struct {
 
 func reaching(account, maker string) string {
 	return `(SELECT coalesce(json_agg(json_build_object('ID', f.id, 'Factory', f.name, 'Account', f.account, 'Maker', ` + maker + `, 'Roles', d.roles, 'People', d.people,
-		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL) ORDER BY m.joined, m.name)
+		'Members', (SELECT json_agg(json_build_object('Account', m.account, 'Name', m.name, 'Role', m.role, 'Out', m.ended IS NOT NULL, 'Service', m.service) ORDER BY m.joined, m.name)
 			FROM cloud.members m WHERE m.factory = f.id)) ORDER BY f.account <> ` + account + `, f.id), '[]')
 		FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id
 		WHERE f.account = ` + account + ` OR EXISTS (SELECT FROM cloud.members m WHERE m.factory = f.id AND m.account = ` + account + ` AND m.ended IS NULL))`
@@ -85,7 +86,7 @@ func (r reach) access(account int64) (a Access, ok bool) {
 			a.Out[m.Name] = true
 			continue
 		}
-		a.Members = append(a.Members, staff.Member{Name: m.Name, Role: m.Role})
+		a.Members = append(a.Members, staff.Member{Name: m.Name, Role: m.Role, Service: m.Service})
 		if m.Account == account {
 			a.Name, ok = m.Name, true
 		}
@@ -168,6 +169,7 @@ type Person struct {
 	Role    string
 	Rights  []string
 	Address string
+	Service bool
 }
 
 type Invitation struct {
@@ -198,7 +200,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	addresses := map[string]string{}
 	if c.May(staff.Manage) {
 		rows, err := s.pool.Query(ctx, `SELECT coalesce(m.name, a.principal), a.email FROM cloud.accounts a LEFT JOIN cloud.members m ON m.account = a.id AND m.factory = $1
-			WHERE m.ended IS NULL AND (m.factory = $1 OR a.id = $2)`, c.id, c.Maker)
+			WHERE m.ended IS NULL AND m.service IS NOT TRUE AND (m.factory = $1 OR a.id = $2)`, c.id, c.Maker)
 		if err != nil {
 			return c, err
 		}
@@ -217,7 +219,7 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 		}
 	}
 	for _, m := range c.Access.Members {
-		c.People = append(c.People, Person{m.Name, c.crew.RoleOf(m), c.crew.Rights(m.Name), addresses[m.Name]})
+		c.People = append(c.People, Person{m.Name, c.crew.RoleOf(m), c.crew.Rights(m.Name), addresses[m.Name], m.Service})
 	}
 	return c, nil
 }
@@ -248,15 +250,15 @@ func (a Access) maker() string {
 	return ""
 }
 
-func (a Access) records(ctx context.Context, tx pgx.Tx, account int64, by, op, who, role, was string) error {
+func (a Access) records(ctx context.Context, tx pgx.Tx, account int64, by, op string, who staff.Member, was string) error {
 	var id [16]byte
 	rand.Read(id[:])
-	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActMember, About: who, To: op, At: role, Reason: was, Maker: a.maker()}
+	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActMember, About: who.Name, To: op, At: who.Role, Reason: was, Maker: a.maker(), Service: who.Service}
 	text, err := json.Marshal(act)
 	if err != nil {
 		return err
 	}
-	_, err = tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6)", a.id, act.ID, account, by, who, string(text))
+	_, err = tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6)", a.id, act.ID, account, by, who.Name, string(text))
 	return err
 }
 
@@ -268,7 +270,7 @@ func (a Access) takes(role string) error {
 	all := a.crew.Described()
 	switch {
 	case len(all) == 0:
-		return refused("The settings of this factory describe no role, so nobody can be invited. Describe the roles under roles in satelle.toml, and apply it.")
+		return refused("The settings of this factory describe no role, so no member can be added. Describe the roles under roles in satelle.toml, and apply it.")
 	case !slices.Contains(all, role):
 		return refused("The settings of this factory describe no role %q. The roles are %s.", role, strings.Join(all, ", "))
 	}
@@ -280,7 +282,7 @@ func (a Access) names(name string) error {
 	case name == "" || len(name) > 255 || strings.Contains(name, "@") || strings.ContainsFunc(name, func(r rune) bool { return !unicode.IsPrint(r) || unicode.IsSpace(r) }):
 		return refused("A name is one word that can be shown, without a space or an @. The others of the factory see it.")
 	case name == staff.Orchestrator || slices.Contains(a.crew.Described(), name):
-		return refused("%s is the name of a role, and a person has another name.", name)
+		return refused("%s is the name of a role, and a member has another name.", name)
 	}
 	return nil
 }
@@ -340,7 +342,7 @@ func (s *Server) Invite(ctx context.Context, account int64, factory, address, na
 			by.id, hash(secret), address, name, role, by.Name, InvitationLife); err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Invited, name, role, "")
+		return by.records(ctx, tx, account, by.Name, staff.Invited, staff.Member{Name: name, Role: role}, "")
 	})
 }
 
@@ -354,7 +356,7 @@ func (s *Server) Withdraw(ctx context.Context, account int64, factory string, in
 		if err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Withdrawn, name, role, "")
+		return by.records(ctx, tx, account, by.Name, staff.Withdrawn, staff.Member{Name: name, Role: role}, "")
 	})
 }
 
@@ -397,7 +399,7 @@ func (s *Server) Accept(ctx context.Context, account int64, secret string) (fact
 		if err != nil {
 			return missing(err)
 		}
-		return of.records(ctx, tx, account, name, staff.Joined, name, role, "")
+		return of.records(ctx, tx, account, name, staff.Joined, staff.Member{Name: name, Role: role}, "")
 	})
 }
 
@@ -429,6 +431,11 @@ func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role
 		if err := by.takes(role); err != nil {
 			return err
 		}
+		if by.Members[i].Service {
+			if err := by.posts(role); err != nil {
+				return err
+			}
+		}
 		was := by.crew.RoleOf(by.Members[i])
 		if by.Members[i].Role == role {
 			return nil
@@ -441,7 +448,7 @@ func (s *Server) SetRole(ctx context.Context, account int64, factory, name, role
 		if _, err := tx.Exec(ctx, "UPDATE cloud.members SET role = $3 WHERE factory = $1 AND name = $2", by.id, name, role); err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Changed, name, role, was)
+		return by.records(ctx, tx, account, by.Name, staff.Changed, after[i], was)
 	})
 }
 
@@ -450,10 +457,10 @@ func (s *Server) TakeOut(ctx context.Context, account int64, factory, name strin
 		if err := by.without(name, slices.Delete(slices.Clone(by.Members), i, i+1)); err != nil {
 			return err
 		}
-		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp() WHERE factory = $1 AND name = $2 RETURNING account)
+		if _, err := tx.Exec(ctx, `WITH gone AS (UPDATE cloud.members SET ended = clock_timestamp(), key = NULL WHERE factory = $1 AND name = $2 RETURNING account)
 			DELETE FROM cloud.client_factories WHERE factory = $1 AND client IN (SELECT c.id FROM cloud.clients c JOIN gone ON gone.account = c.account)`, by.id, name); err != nil {
 			return err
 		}
-		return by.records(ctx, tx, account, by.Name, staff.Left, name, "", by.crew.RoleOf(by.Members[i]))
+		return by.records(ctx, tx, account, by.Name, staff.Left, staff.Member{Name: name, Service: by.Members[i].Service}, by.crew.RoleOf(by.Members[i]))
 	})
 }

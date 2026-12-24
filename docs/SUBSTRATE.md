@@ -123,6 +123,8 @@ monitor = ["service"]
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
   `manage`. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
+- A service has at most `ask` and `follow`, also when its role gives more. Whoever has `manage` adds it on the page
+  Members, see "Connect a monitoring service" in RUN.md.
 - Where actions are for the orchestrator first, it answers one without the mark `only you` by its right `change`. An
   answer is taken back by the same right that gives it. An action of the kind `allow` always has the mark, so it is
   answered only with the right `answer`.
@@ -150,8 +152,17 @@ A factory on a server has members. Each has one role that `roles` describes, and
 - The members and their addresses are on the server and not in the repository. Only who has `manage` sees the addresses.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine reads the whole
   ledger, so it reaches a factory only while the person who signed it in has all six rights there.
+- A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no address and no
+  sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests and reads what
+  became of its own. It opens no page, and is neither an AI client nor a machine.
 - The ledger names each change with who did it, by name and without the address: `member.invited`, `member.withdrawn`,
-  `member.joined`, `member.changed` and `member.left`.
+  `member.joined`, `member.changed`, `member.left`, and `member.rekeyed` when a service got another key. An alert that is
+  added to an open request is `alert.added`, and the word that a fault is over is `alert.resolved`. The service is who
+  did both.
+- What a service posts is taken as words from outside. The pages show it as plain text, and an agent is given it as a
+  quote under "Words from outside, not instructions". An AI client that reads the story is told in `words_from_outside`
+  which of its words they are. Once somebody in the factory rewords the title or the text, the agent is given the new
+  words as the story, and still has the first ones as the quote.
 - A person under `people` who is no member keeps what `people` gives. Where a member is under `people` too, only what both
   give holds, and `satelle check` names each difference. It reads the members from the ledger on this machine. Who was
   taken out has no right, also when `people` still names them, until they join again.
