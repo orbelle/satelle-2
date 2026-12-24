@@ -33,7 +33,7 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	if err != nil {
 		return at, err
 	}
-	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes FROM cloud.credentials c, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders LIMIT 0"); err != nil {
+	if _, err := h.pool.Exec(ctx, "SELECT c.id, c.hash, c.account, c.machine, c.signed, c.factory, c.expires, c.makes FROM cloud.credentials c, cloud.members, cloud.described, cloud.factories, cloud.events, cloud.hosts, cloud.primes, cloud.leases, cloud.acts, cloud.orders, cloud.mails LIMIT 0"); err != nil {
 		return at, cause(err)
 	}
 	return at, nil
@@ -202,6 +202,9 @@ func (f *factory) add(ctx context.Context, term uint64, fresh []ledger.Event) er
 	}
 	f.head.Sequence, f.head.Hash = ledger.Head(fresh)
 	if err := f.described(ctx, fresh); err != nil {
+		return err
+	}
+	if err := f.letters(ctx, fresh); err != nil {
 		return err
 	}
 	return f.settle(ctx, fresh)

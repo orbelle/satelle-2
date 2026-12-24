@@ -55,6 +55,7 @@ type owned struct {
 	page
 	Requests []request
 	Request  request
+	Spoken   []spoken
 	Act      sent
 	item     *engine.Item
 	mine     string
@@ -148,7 +149,7 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 		return "", err
 	}
 	o.item, o.mine = k.state.Items[id], name
-	o.Request = k.requestOf(o.item)
+	o.Request, o.Spoken = k.requestOf(o.item), ownExchange(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
 		o.Layout.Again = again
 	}

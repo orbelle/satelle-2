@@ -35,6 +35,8 @@ var passRights = append([]string{"credentials.expires SELECT"}, orderRights...)
 
 var memberRights = append([]string{"credentials.makes SELECT", "described INSERT", "described SELECT", "described UPDATE", "members SELECT"}, passRights...)
 
+var mailRights = append([]string{"letters INSERT", "mails SELECT", "mails UPDATE"}, memberRights...)
+
 var Schema = Versions{{Lowest: 1, Rights: firstRights, Tables: `
 CREATE TABLE cloud.accounts (
 	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -298,6 +300,47 @@ CREATE TABLE cloud.visits (
 );
 `}, {Lowest: 2, Rights: memberRights, Tables: `
 ALTER TABLE cloud.members ADD COLUMN service boolean NOT NULL DEFAULT false, ADD COLUMN key bytea UNIQUE;
+`}, {Lowest: 2, Rights: mailRights, Tables: `
+CREATE TABLE cloud.addresses (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	name text NOT NULL UNIQUE,
+	since timestamptz NOT NULL DEFAULT clock_timestamp(),
+	ended timestamptz
+);
+CREATE TABLE cloud.mails (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	mail text NOT NULL,
+	message_id text NOT NULL,
+	sender text NOT NULL,
+	proven boolean NOT NULL,
+	subject text NOT NULL,
+	text text NOT NULL,
+	at timestamptz NOT NULL,
+	state text NOT NULL CHECK (state IN ('sent', 'taken', 'held', 'dropped')),
+	held timestamptz,
+	why text NOT NULL DEFAULT '',
+	by text NOT NULL DEFAULT '',
+	act text NOT NULL DEFAULT '',
+	first text NOT NULL DEFAULT '',
+	item text NOT NULL DEFAULT '',
+	UNIQUE (factory, mail)
+);
+CREATE INDEX ON cloud.mails (factory, state, at);
+CREATE INDEX ON cloud.mails (factory, message_id);
+CREATE INDEX ON cloud.mails (factory, act) WHERE state = 'sent';
+CREATE INDEX ON cloud.mails (held) WHERE state = 'held';
+CREATE TABLE cloud.letters (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	message_id text NOT NULL,
+	item text NOT NULL,
+	reader text NOT NULL,
+	PRIMARY KEY (factory, message_id)
+);
+CREATE TABLE cloud.post (
+	one boolean PRIMARY KEY DEFAULT true CHECK (one),
+	mark timestamptz NOT NULL
+);
 `}}
 
 type plain string

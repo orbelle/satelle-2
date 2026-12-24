@@ -21,6 +21,7 @@ const (
 	DoWithdraw = "withdraw"
 	DoService  = "service"
 	DoRekey    = "rekey"
+	DoRegister = "register"
 
 	unrecorded = "not recorded yet"
 )
@@ -33,9 +34,13 @@ type people struct {
 	Of   string
 	Made cloud.Invitation
 	Sure *sure
+
+	Sender string
 }
 
 func (c people) here() string { return c.At }
+
+func (c people) MailPage() string { return strings.TrimSuffix(c.At, atMembers) + "mail" }
 
 type sure struct {
 	cloud.CrewChange
@@ -108,7 +113,10 @@ func (p page) People() table {
 		in := who.Address
 		switch {
 		case who.Service:
-			may, now, in, last.Text = mayDo(who.Rights), "", "a service, with its key", "not kept"
+			may, now, last.Text = mayDo(who.Rights), "", "not kept"
+			if in = "a service, with its key"; who.Address != "" {
+				in = "a service, by mail from " + who.Address
+			}
 		case who.Last.IsZero():
 			last.Text = unrecorded
 		}
@@ -129,7 +137,13 @@ func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people
 		err := cloud.ErrNotFound
 		if h.source.Access(r.Context(), factory).May(engine.RightManage) {
 			c := people{At: Address(factory) + atMembers}
-			if c.Crew, err = h.source.Crew(r.Context(), factory); err == nil {
+			c.Crew, err = h.source.Crew(r.Context(), factory)
+			if id, bad := strconv.ParseInt(r.URL.Query().Get("mail"), 10, 64); err == nil && bad == nil {
+				if c.Sender, err = h.source.HeldSender(r.Context(), factory, id); errors.Is(err, cloud.ErrNotFound) {
+					err = nil
+				}
+			}
+			if err == nil {
 				err = do(w, r, c)
 			}
 		}
@@ -202,6 +216,9 @@ func (c people) asks(change cloud.CrewChange) *sure {
 		s.Text = "They can open nothing here any more, from their next request on. To come back they need a new invitation."
 		if c.People[i].Service {
 			s.Text = "Its key ends at once, and what it posts from then on is refused. It can be added again by this name, and gets another key."
+			if c.People[i].Address != "" {
+				s.Text = "Mail from its address is held from then on. It can be registered again by this name."
+			}
 		}
 	case change.Do == DoRole && manages && i >= 0 && !c.People[i].Service:
 		s.Title, s.Says, s.Text = "Let "+change.Name+" manage", "Give "+change.Name+" the role "+change.Role, all

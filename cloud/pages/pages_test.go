@@ -85,6 +85,10 @@ func (s *source) Access(ctx context.Context, factory string) pages.Access {
 	return pages.Access{Rights: applied.StaffOf(set).Rights(s.of(ctx))}
 }
 
+func (s *source) HeldSender(context.Context, string, int64) (string, error) {
+	return "", cloud.ErrNotFound
+}
+
 func (s *source) Crew(context.Context, string) (cloud.Crew, error) { return s.crew, nil }
 
 func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (secret string, err error) {

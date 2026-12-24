@@ -206,7 +206,8 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	t.Parallel()
 	w := newWorld(t)
 	w.source.crew = staffed()
-	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
+	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "keeper", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true},
+		cloud.Person{Name: "letters", Role: "keeper", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true, Address: "letters@example.com"})
 	const posts = "raise requests, follow their own requests"
 	if got, want := words(w.line(membersAt, "member-monitor")), "monitor keeper "+posts+" a service, with its key not kept"; got != want {
 		t.Errorf("the closed row says %q, and not %q", got, want)
@@ -215,6 +216,13 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	w.has("a service", row, "May "+posts, "Comes in a service, with its key", "Last here not kept", "Give this role", "Take out", "Replace the key")
 	if strings.Contains(row, "Has now") || strings.Contains(w.openedAt(membersAt, "member-bo"), "Replace the key") {
 		t.Errorf("a service or a person is shown what is not theirs: %s", row)
+	}
+	byMail := w.openedAt(membersAt, "member-letters")
+	if w.has("a service with an address", byMail, "Comes in a service, by mail from letters@example.com", "Last here not kept", "Take out"); strings.Contains(byMail, "Replace the key") {
+		t.Errorf("a service without a key is offered another one: %s", byMail)
+	}
+	if strings.Contains(w.get(membersAt).Body.String(), "Register a service") {
+		t.Error("a server without mail offers to register a service by its address")
 	}
 	sends := func(do, name, role string) *httptest.ResponseRecorder {
 		t.Helper()
@@ -231,5 +239,8 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	before := len(w.source.changed)
 	if got := words(sends(pages.DoOut, "monitor", "").Body.String()); !strings.Contains(got, "Take monitor out of Scriptorium?") || !strings.Contains(got, "Its key ends at once") || len(w.source.changed) != before {
 		t.Errorf("before a service is taken out the page says %s", got)
+	}
+	if got := words(sends(pages.DoOut, "letters", "").Body.String()); !strings.Contains(got, "Mail from its address is held") || strings.Contains(got, "Its key") {
+		t.Errorf("before a service with an address is taken out the page says %s", got)
 	}
 }

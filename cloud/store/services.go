@@ -78,9 +78,9 @@ func (s *Server) Rekey(ctx context.Context, account int64, factory, name string)
 	key := Secret()
 	return key, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
 		var role string
-		err := tx.QueryRow(ctx, "UPDATE cloud.members SET key = $3 WHERE factory = $1 AND name = $2 AND service AND ended IS NULL RETURNING role", by.id, name, hash(key)).Scan(&role)
+		err := tx.QueryRow(ctx, "UPDATE cloud.members SET key = $3 WHERE factory = $1 AND name = $2 AND key IS NOT NULL AND ended IS NULL RETURNING role", by.id, name, hash(key)).Scan(&role)
 		if errors.Is(err, pgx.ErrNoRows) {
-			return refused("There is no service %s.", name)
+			return refused("There is no service %s with a key.", name)
 		}
 		if err != nil {
 			return err

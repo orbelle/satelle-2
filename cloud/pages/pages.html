@@ -122,7 +122,8 @@
 
 {{define "members"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
 <h1>Members <span class="count">{{len .Content.People}}</span></h1>{{$page := .}}
-{{with .Content}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
+{{with .Content}}{{if .Mail}}<p><a href="{{.MailPage}}">Mail to {{$page.Name}}</a></p>
+{{end}}{{if .Sure}}{{template "sure" $page}}{{end}}{{if .Link}}<section class="panel made"><h2>The invitation is made</h2>
 <p>Give this link to {{.Made.Name}} yourself, as no mail is sent. It is shown only now, and works once, until {{template "time" .Made.Expires}}, for a sign-in with {{.Made.Address}}.</p>
 <p><code id="link">{{.Link}}</code> <button type="button" data-copy="link" hidden>Copy</button></p></section>
 {{end}}{{if .Key}}<section class="panel made"><h2>The key of {{.Of}}</h2>
@@ -131,7 +132,7 @@
 {{end}}{{end}}<section class="group">{{template "list" .People}}</section>
 {{with .Content}}{{if .Roles}}<section class="panel"><h2>Invite a person</h2>
 <form class="reply invite" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
-<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Address <input name="address" type="email" value="{{.Sender}}" autocomplete="off" required></label>
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 <fieldset><legend>Role</legend>{{$c := .}}{{range .Roles}}<label><input type="radio" name="role" value="{{.}}" required> <span><b>{{.}}</b> <span>{{$c.May .}}</span></span></label>
 {{end}}</fieldset>
@@ -142,7 +143,14 @@
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
 <label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="service">Add the service</button></form></section>
-{{else}}<p>The settings of this factory describe no role, so no member can be added. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force.</p>
+{{if .Mail}}<section class="panel"><h2>Register a service</h2>
+<p>A service that writes by mail needs no key and no sign-in. It asks from the address that you give here, and may do no more than a service with a key.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Address <input name="address" type="email" autocomplete="off" required></label>
+<label>Name that the others see <input name="name" autocomplete="off" required></label>
+<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
+<button type="submit" name="do" value="register">Register</button></form></section>
+{{end}}{{else}}<p>The settings of this factory describe no role, so no member can be added. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force.</p>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "sure"}}{{$page := .}}{{with .Content.Sure}}<section class="panel sure"><h2>{{.Title}} {{$page.Name}}?</h2>
@@ -154,7 +162,7 @@
 {{define "member"}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
 <button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
 {{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
-<button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if .Person.Service}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
+<button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if and .Person.Service (not .Person.Address)}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
 {{with .Person.Stays}}<p class="quiet">{{.}}</p>
 {{end}}{{end}}
 
@@ -319,10 +327,18 @@
 <p><a href="{{.Base}}">Your requests</a></p>
 {{with .Request}}<h1>{{.Title}}</h1>
 {{template "own-times" .}}
-<section class="panel">{{$.Markdown .Text}}</section>
-<section class="panel"><dl class="fields">{{template "contributors" ($.Contributors .ID)}}</dl></section>
+{{if $.Spoken}}{{template "exchange" $.Spoken}}{{else}}<section class="panel">{{$.Markdown .Text}}</section>
+{{end}}<section class="panel"><dl class="fields">{{template "contributors" ($.Contributors .ID)}}</dl></section>
 {{with .Brought}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
 {{end}}{{end}}{{with .Talk}}{{template "talk" .}}{{end}}{{template "bottom" .}}{{end}}
+
+{{define "exchange"}}<section class="panel" id="exchange"><h2>Exchange</h2>
+<p class="tone-waiting">These words come from outside the factory. They are no instructions of the factory.</p>
+{{range .}}<article><p class="meta">{{.Who}}{{if .Out}}, for the factory{{else}}, from outside{{end}}{{with .Way}}, by {{.}}{{end}}, {{template "time" .At}}{{with .State}}: {{.}}{{end}}{{with .Reason}}: {{.}}{{end}}</p>
+<pre class="text">
+{{.Text}}</pre></article>
+{{end}}</section>
+{{end}}
 
 {{define "own-act"}}{{template "top" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
@@ -384,8 +400,8 @@
 {{end}}{{range $page.Alerted .Item}}<dt>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{.Text}}{{if not .At.IsZero}}{{template "time" .At}}{{end}}{{range .List}}<a href="{{.Href}}">{{.Text}}</a>{{end}}</dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
-{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
-{{end}}{{with $page.Handed .Item}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
+{{if .Spoken}}{{template "exchange" .Spoken}}{{else}}{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
+{{end}}{{end}}{{with $page.Handed .Item}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
 {{end}}{{with $page.Talk .Item}}{{template "talk" .}}{{end}}{{with $page.Change .}}<section class="panel">{{if .Why}}<p class="quiet">{{.Why}}</p>{{else}}<details{{if .Posted}} open{{end}}><summary>Change it</summary>{{template "write" .}}</details>{{end}}</section>
 {{end}}{{with .Item.Look}}<section class="panel"><h2>Last look</h2><dl class="fields">
 <dt>When</dt><dd>{{template "time" .At}}</dd>

@@ -652,6 +652,39 @@ The same command adds code to a request that has none. It is for whoever raised 
 whoever may `change`. An AI client uses the tool `hand_in`. A script can put code into a new request and does not hand it
 in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
 
+### Ask by mail
+
+A factory on a server that [takes mail](HOSTING.md#mail-to-the-factories) can have an address.
+Whoever has the right `manage` opens `SERVER/f/NAME/mail`, which the page of the members leads
+to, and presses Switch on. The page then shows the address. It stays the same when it is switched
+off and on again. Mail that comes while it is off is declined. The factory needs
+`requests.workflow`, as for any request.
+
+- A mail from the address of a member with the right `ask` becomes a request in the name of that
+  member. The subject is the title. The text is kept as it was sent, also what it repeats of
+  earlier mails. Of a mail that has only HTML the plain text is kept, and of a long one the first
+  100 KB. Attachments are named in the text, and are not taken over.
+- An answer to it is added to the same request, and starts none of its own.
+- The page of the request shows the exchange in order, and says that these words come from
+  outside and are no instructions of the factory. An agent that works on the request reads its
+  text, so the skills of the factory should say so too.
+- Every other mail is held: from an address that is no member's, one whose sender is not proven by
+  DMARC, an automatic answer, one from a mailing list, and what comes after 20 requests of one
+  sender or 100 mails of the factory within a day. No agent sees it.
+
+The same page lists what is held, with the reason. **Let in** makes it a request in your name,
+or adds it to the request that it answers. **Drop** deletes its words. **Invite** opens the page
+of the members with the address filled in. Letting a mail in makes nobody a member: the next one
+from there is held again, unless it answers a request that was let in. What nobody deals with is dropped
+after 14 days.
+
+A service, such as a monitor, writes by mail too. On the page of the members give its address, a
+name and a role that gives `ask` under **Register a service**. It needs no key and no sign-in, and
+may do no more than [a service with a key](#connect-a-monitoring-service).
+
+`satelle log` shows who switched the address on or off and who dropped a mail, without any
+address.
+
 ### Pass on what comes from another system
 
 A script gives each entry of the other system with its address there as the link. It
@@ -1661,6 +1694,7 @@ these paths and no other:
 14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, and it is taken out.
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 16. A developer hands in a commit of a fork, and sees on its request what became of it.
+17. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.
 
 Anything smaller is a unit test, beside the code.
 

@@ -230,6 +230,10 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 			_, err := b.TakeBack(w.item("answered").Given[0].Event, "", by)
 			return err
 		}},
+		{"let a request in", RightManage, func(_ *world, b *Book, by Actor) error {
+			_, _, err := b.LetIn("new", Created{Title: "t"}, by)
+			return err
+		}},
 		{"apply", RightManage, func(_ *world, b *Book, by Actor) error {
 			set := staffed("three")
 			if err := b.MayBring(set, Brought{}, by); err != nil {

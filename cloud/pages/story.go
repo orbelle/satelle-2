@@ -56,6 +56,7 @@ type told struct {
 	Carries []engine.Carried
 	Carried part
 	Asked   []*engine.Item
+	Spoken  []spoken
 	typed   *draft
 	answer  []string
 }
@@ -81,7 +82,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it), Spoken: exchangeOf(it)}
 	for _, id := range it.From {
 		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
