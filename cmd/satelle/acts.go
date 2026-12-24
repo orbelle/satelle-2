@@ -94,6 +94,9 @@ func (c call) check(dir string) error {
 		return errUsage
 	}
 	notes, err := host.Check(dir)
+	for _, note := range host.DeadHooks(dir, c.knows) {
+		notes = append(notes, plain(note))
+	}
 	for _, note := range notes {
 		c.say("note: %s", note)
 	}

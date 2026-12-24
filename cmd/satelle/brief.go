@@ -1,0 +1,187 @@
+package main
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/host"
+)
+
+const (
+	installBrief = "install brief"
+	briefLimit   = 8000
+	briefRow     = 300
+)
+
+const howToAsk = `
+A question to the operator is put with: satelle ask ITEM FILE
+It then stands under Actions, in satelle status and on the page of the factory, and its answer is kept with it. A question that is only in the chat of a session does not stand there.
+ITEM is an open story, task or request that has no open action. satelle story new FILE raises a story.
+FILE is a TOML file with one of three kinds:
+- kind = "do", for something that the operator does: title, reason, steps, a list. The answers: %s.
+- kind = "decide", for a choice: title, reason, and two or more tables [[options]], each with title and follows, and exactly one with recommended = true. The answers: the number of an option, %s.
+- kind = "allow", for one act that needs a yes: title, reason, act, target, refused, which says what happens without it. The answers: %s.
+`
+
+func briefUsage() (text string) {
+	for _, program := range host.Briefed() {
+		text += fmt.Sprintf("  %-34s%s\n", program+" "+installBrief, "have each session of "+program+" in this repository get the brief, in its settings here, and") +
+			fmt.Sprintf("%36s%s\n", "", "replace hooks of satelle that call a command which this program does not have")
+	}
+	return text
+}
+
+func (c call) brief(here string) error {
+	if len(c.args) != 0 {
+		return errUsage
+	}
+	root, err := host.Find(here)
+	if errors.As(err, new(host.NotInFactory)) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	f, err := host.Open(root)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	by, err := f.Caller(c.ctx, "brief")
+	if by.Inside != "" {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := mayRead(f, ""); err != nil {
+		return err
+	}
+	s, err := f.Status(c.ctx)
+	if err != nil {
+		return err
+	}
+	words, err := f.SessionWords(c.ctx)
+	if err != nil {
+		return err
+	}
+	_, err = fmt.Fprint(c.out, briefOf(s, root, words))
+	return err
+}
+
+type briefed struct {
+	title string
+	rows  []string
+	shown int
+}
+
+func (l briefed) head() string { return fmt.Sprintf("\n%s: %d\n", l.title, len(l.rows)) }
+
+func (l briefed) rest() string {
+	if l.shown == len(l.rows) {
+		return ""
+	}
+	return fmt.Sprintf("and %d more: satelle status\n", len(l.rows)-l.shown)
+}
+
+func briefOf(s host.Status, root, words string) string {
+	answers := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
+	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + fmt.Sprintf(howToAsk, answers(engine.CallDo), answers(engine.CallDecide), answers(engine.CallAllow))
+	if words = strings.TrimSpace(words); words != "" {
+		text += "\n" + words + "\n"
+	}
+	var waits, wishes, messages []string
+	for _, v := range s.Views {
+		for _, e := range v.Entries {
+			if e.Asks == engine.Orchestrator {
+				waits = append(waits, briefLine("- %s: %s", strings.Join(strings.Fields(e.ID+" "+e.Queue+" "+e.Step), " "), strings.Join(slices.DeleteFunc([]string{e.Title, awaited(s, e)}, func(t string) bool { return t == "" }), ": ")))
+			}
+		}
+	}
+	for _, w := range s.Wishes {
+		wishes = append(wishes, briefLine("- %d about %s from %s: %s", w.ID, w.Item, engine.As(w.From, w.Role), w.Text))
+	}
+	for _, l := range s.Messages {
+		messages = append(messages, briefLine("- %s: %s: %s", l.Item, l.Title, l.What))
+	}
+	lists := slices.DeleteFunc([]briefed{
+		{title: "Waits for the orchestrator", rows: waits},
+		{title: "Messages to the orchestrator without an answer, which satelle message answer NUMBER answers", rows: wishes},
+		{title: "Items with messages from outside without an answer, which satelle message write ITEM answers", rows: messages},
+	}, func(l briefed) bool { return len(l.rows) == 0 })
+	room := briefLimit - utf8.RuneCountInString(text)
+	for _, l := range lists {
+		room -= utf8.RuneCountInString(l.head() + l.rest())
+	}
+	for added := true; added; {
+		added = false
+		for i := range lists {
+			l := &lists[i]
+			if l.shown == len(l.rows) || utf8.RuneCountInString(l.rows[l.shown]) > room {
+				continue
+			}
+			room -= utf8.RuneCountInString(l.rows[l.shown])
+			l.shown++
+			added = true
+		}
+	}
+	for _, l := range lists {
+		text += l.head() + strings.Join(l.rows[:l.shown], "") + l.rest()
+	}
+	return text
+}
+
+func briefLine(format string, args ...any) string {
+	line := []rune(plain(fmt.Sprintf(format, args...)))
+	if len(line) >= briefRow {
+		line = append(line[:briefRow-2], '…')
+	}
+	return string(line) + "\n"
+}
+
+func awaited(s host.Status, e engine.Entry) string {
+	for _, a := range s.Actions {
+		if a.Item == e.ID && a.Unmarked {
+			return fmt.Sprintf("action %d, %s: %s", a.ID, a.Kind, a.Title)
+		}
+	}
+	for _, h := range s.Held {
+		if h.ID == e.ID {
+			return h.Awaits
+		}
+	}
+	if e.What != "" {
+		return e.What
+	}
+	for _, l := range s.Orchestrator {
+		if l.Item == e.ID {
+			return l.What
+		}
+	}
+	return ""
+}
+
+func (c call) installBrief(here string) error {
+	if len(c.args) != 1 {
+		return errUsage
+	}
+	program := c.args[0]
+	b, err := host.InstallBrief(here, program, c.knows)
+	if err != nil {
+		return err
+	}
+	if !b.Changed {
+		c.say("nothing to change: %s has the hook that gives a session the brief", b.Path)
+		return nil
+	}
+	for _, h := range b.Taken {
+		c.say("took away the hook of %s that calls %s", h.Event, plain(h.Calls))
+	}
+	c.say("wrote %s: a session of %s here gets the brief when it starts, and again once its context was compacted", b.Path, program)
+	c.say("commit that file, so that every checkout of the repository has it")
+	return nil
+}

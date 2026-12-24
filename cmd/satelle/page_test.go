@@ -31,13 +31,13 @@ var (
 )
 
 func commandNames() []string {
-	names := slices.Concat(slices.Collect(maps.Keys(anywhere)), slices.Collect(maps.Keys(outside)))
-	for name := range commands {
-		if name != installAutomode {
+	ofPrograms := map[string][]string{installAutomode: host.Automodes(), installBrief: host.Briefed()}
+	var names []string
+	for _, name := range slices.Concat(slices.Collect(maps.Keys(anywhere)), slices.Collect(maps.Keys(outside)), slices.Collect(maps.Keys(commands))) {
+		if ofPrograms[name] == nil {
 			names = append(names, name)
-			continue
 		}
-		for _, program := range host.Automodes() {
+		for _, program := range ofPrograms[name] {
 			names = append(names, program+" "+name)
 		}
 	}

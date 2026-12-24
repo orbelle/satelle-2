@@ -104,6 +104,12 @@ if test -n "$writes"; then
 	outside) mkdir -p locked; echo x > locked/file ;;
 	silent) silent ;;
 	stop) stop ;;
+	brief)
+		{
+			"$SATELLE" brief && echo "ended with $?"
+			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
+		} > "$STAGE/briefed.part" 2>&1
+		mv "$STAGE/briefed.part" "$STAGE/briefed" ;;
 	meddle)
 		{
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -406,6 +407,10 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 				agent(at, by.Agent)
 			}
 		}
+	}
+	skill(configFile+": session", c.Session.Skill)
+	if words, _ := skillText(dir, c.Session.Skill); utf8.RuneCountInString(words) > sessionWords {
+		faults = append(faults, fmt.Sprintf("%s: session names skill %q, which has %d characters, and %d are the most", configFile, c.Session.Skill, utf8.RuneCountInString(words), sessionWords))
 	}
 	if r := set.Requests; r != nil && r.Talk != nil {
 		at := set.From["table requests"] + ": requests.talk"
