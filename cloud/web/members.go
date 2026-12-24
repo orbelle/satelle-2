@@ -20,6 +20,7 @@ func (view) InvitationPage(secret string) string { return invitationPath + url.P
 func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
 	c, err := o.store.Members(ctx, sessionOf(ctx).ID, factory)
 	c.Mail = o.mail
+	c.Slack = o.slack != nil
 	return c, err
 }
 

@@ -8,7 +8,6 @@ import (
 	"slices"
 	"strconv"
 	"strings"
-	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -147,21 +146,27 @@ func (p page) People() table {
 }
 
 func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people) error) http.HandlerFunc {
+	return h.manages(func(w http.ResponseWriter, r *http.Request) (err error) {
+		factory := r.PathValue("factory")
+		c := people{At: Address(factory) + atMembers}
+		if c.Crew, err = h.source.Crew(r.Context(), factory); err != nil {
+			return err
+		}
+		if id, bad := strconv.ParseInt(r.URL.Query().Get("mail"), 10, 64); bad == nil {
+			if c.Sender, err = h.source.HeldSender(r.Context(), factory, id); err != nil && !errors.Is(err, cloud.ErrNotFound) {
+				return err
+			}
+		}
+		return do(w, r, c)
+	})
+}
+
+func (h *Pages) manages(do func(w http.ResponseWriter, r *http.Request) error) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
-		factory := r.PathValue("factory")
 		err := cloud.ErrNotFound
-		if h.source.Access(r.Context(), factory).May(engine.RightManage) {
-			c := people{At: Address(factory) + atMembers}
-			c.Crew, err = h.source.Crew(r.Context(), factory)
-			if id, bad := strconv.ParseInt(r.URL.Query().Get("mail"), 10, 64); err == nil && bad == nil {
-				if c.Sender, err = h.source.HeldSender(r.Context(), factory, id); errors.Is(err, cloud.ErrNotFound) {
-					err = nil
-				}
-			}
-			if err == nil {
-				err = do(w, r, c)
-			}
+		if h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightManage) {
+			err = do(w, r)
 		}
 		if errors.Is(err, cloud.ErrNotFound) {
 			err = ErrNotFound
@@ -173,14 +178,7 @@ func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people
 }
 
 func (h *Pages) members(w http.ResponseWriter, r *http.Request, c people) error {
-	if h.source.Access(r.Context(), r.PathValue("factory")).May(engine.RightSee) {
-		h.page("members", func(*kept, *http.Request) (string, any, bool) { return "Members", c, true })(w, r)
-		return nil
-	}
-	h.own("members", engine.RightManage, func(o *owned, r *http.Request, _ *kept, _ string) (string, error) {
-		o.Content, o.query, o.now = c, r.URL.Query(), time.Now()
-		return "Members", nil
-	})(w, r)
+	h.shows(w, r, "members", "Members", c)
 	return nil
 }
 

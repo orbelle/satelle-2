@@ -51,6 +51,9 @@ const (
 	RequestsPath  = "/v1/requests"
 	HookPath      = "/hooks/resend"
 
+	SlackEventsPath    = "/slack/events"
+	SlackConnectedPath = "/slack/connected"
+
 	signedFor = "satelle login --key\n"
 
 	LeaseLife = 20 * time.Second
@@ -63,9 +66,14 @@ const (
 )
 
 const (
-	Web         = "web"
-	OpRefused   = "web.refused"
-	OpTakenBack = "web.taken-back"
+	Web          = "web"
+	OpRefused    = "web.refused"
+	OpTakenBack  = "web.taken-back"
+	OpSlack      = "web.slack"
+	OpAskedAgain = "host.asked-again"
+
+	Slack  = "slack"
+	NoRoom = "no new request is taken now"
 
 	ActMove        = "move"
 	ActAnswer      = "answer"
@@ -89,6 +97,9 @@ const (
 	ActRaise       = "raise"
 	ActHandIn      = "hand-in"
 	ActMail        = "mail"
+	ActHeard       = "heard"
+	ActCarried     = "carried"
+	ActSlack       = "slack"
 	Yes            = "yes"
 	No             = "no"
 
@@ -786,6 +797,7 @@ type Beat struct {
 	Mail    bool `json:"mail,omitempty"`
 
 	Services bool `json:"services,omitempty"`
+	Slack    bool `json:"slack,omitempty"`
 }
 
 type Naming struct {
@@ -846,6 +858,7 @@ type Crew struct {
 	Roles       []string
 	Rights      map[string][]string
 	Mail        bool
+	Slack       bool
 }
 
 type CrewChange struct {
@@ -855,6 +868,20 @@ type CrewChange struct {
 	Address    string
 	Invitation int64
 }
+
+type SlackLink struct {
+	Workspace string
+	Channels  []SlackChannel
+	Connect   string
+	Fault     string
+	Since     time.Time
+	Stopped   bool
+	Waits     int
+}
+
+type SlackChannel struct{ ID, Name string }
+
+type SlackChange struct{ Do, Channel string }
 
 type Fault struct {
 	Status int    `json:"-"`

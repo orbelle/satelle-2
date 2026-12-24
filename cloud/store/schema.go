@@ -341,6 +341,71 @@ CREATE TABLE cloud.post (
 	one boolean PRIMARY KEY DEFAULT true CHECK (one),
 	mark timestamptz NOT NULL
 );
+`}, {Lowest: 2, Rights: mailRights, Tables: `
+CREATE TABLE cloud.slack (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	team text NOT NULL,
+	name text NOT NULL,
+	bot text NOT NULL,
+	key bytea NOT NULL,
+	read bigint NOT NULL,
+	holder text NOT NULL DEFAULT '',
+	until timestamptz NOT NULL DEFAULT 'epoch',
+	next timestamptz NOT NULL DEFAULT 'epoch',
+	tries integer NOT NULL DEFAULT 0,
+	fault text NOT NULL DEFAULT '',
+	since timestamptz,
+	stopped boolean NOT NULL DEFAULT false
+);
+CREATE TABLE cloud.slack_channels (
+	team text NOT NULL,
+	channel text NOT NULL,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	name text NOT NULL,
+	PRIMARY KEY (team, channel)
+);
+CREATE INDEX ON cloud.slack_channels (factory);
+CREATE TABLE cloud.slack_threads (
+	team text NOT NULL,
+	channel text NOT NULL,
+	thread text NOT NULL,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	act text NOT NULL,
+	raiser text NOT NULL,
+	request text NOT NULL DEFAULT '',
+	PRIMARY KEY (team, channel, thread)
+);
+CREATE INDEX ON cloud.slack_threads (factory, act);
+CREATE INDEX ON cloud.slack_threads (factory, request);
+CREATE TABLE cloud.slack_words (
+	team text NOT NULL,
+	channel text NOT NULL,
+	ts text NOT NULL,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	thread text NOT NULL,
+	person text NOT NULL,
+	text text NOT NULL,
+	acts text[] NOT NULL DEFAULT '{}',
+	done timestamptz,
+	PRIMARY KEY (team, channel, ts)
+);
+CREATE INDEX ON cloud.slack_words (factory);
+CREATE TABLE cloud.slack_posts (
+	id bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	channel text NOT NULL,
+	thread text NOT NULL,
+	text text NOT NULL,
+	request text NOT NULL DEFAULT '',
+	message bigint NOT NULL DEFAULT 0,
+	tried timestamptz
+);
+CREATE INDEX ON cloud.slack_posts (factory, id);
+CREATE TABLE cloud.slack_strangers (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	person text NOT NULL,
+	PRIMARY KEY (factory, person)
+);
 `}}
 
 type plain string

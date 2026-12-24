@@ -21,6 +21,7 @@ const (
 	KindMCP     = "mcp"
 	KindPublic  = "public"
 	KindService = "service"
+	KindSlack   = "slack"
 )
 
 var bounds = []float64{0.01, 0.05, 0.25, 1, 5, 30}

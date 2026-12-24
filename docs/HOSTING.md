@@ -216,6 +216,7 @@ Move in this order. No machine signs in again, and no factory stops.
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
+  | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
   | `service` | `/healthz`, `/hooks/resend`, and an address that does not exist |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
@@ -241,3 +242,59 @@ The server needs a confidential client at an OpenID Connect provider: scopes
    ID**. Leave **Public** off and **Require PKCE** on.
 4. Copy the `issuer` in `<issuer>/.well-known/openid-configuration` exactly, as
    `SATELLE_SERVER_OIDC_ISSUER`.
+
+## Slack
+
+Members of a factory can [ask it in Slack](RUN.md#ask-a-factory-in-slack). The server needs an
+app of its own at Slack for that, one for all its factories. Without one it works as before and
+shows nothing of Slack.
+
+At <https://api.slack.com/apps>:
+
+1. Create an app from scratch, in a workspace that you administer.
+2. Under **OAuth & Permissions** add the redirect address `SATELLE_SERVER_BASE_URL`
+   + `/slack/connected`, and these **Bot Token Scopes**. Add no **User Token Scopes**, and leave
+   token rotation off: the server does not renew a key.
+
+   | Scope | Why |
+   |---|---|
+   | `channels:history` | Slack sends the messages of a public channel only with it. It is also how the server looks whether an answer is there before it posts it again. |
+   | `groups:history` | The same for a private channel. |
+   | `chat:write` | Post the answers into the thread. |
+   | `users:read` | Read who wrote a message: whether they are a person of this workspace, and whether their address is confirmed. |
+   | `users:read.email` | Read that address, by which the member is found. |
+   | `channels:read` | Check that the app is in the channel that somebody names, and read its name. |
+   | `groups:read` | The same for a private channel. |
+
+3. Copy from **Basic Information** into the secrets of the server, all three or none:
+
+   | Setting | What it is |
+   |---|---|
+   | `SATELLE_SERVER_SLACK_CLIENT_ID` | the **Client ID** |
+   | `SATELLE_SERVER_SLACK_CLIENT_SECRET` | the **Client Secret** |
+   | `SATELLE_SERVER_SLACK_SIGNING_SECRET` | the **Signing Secret** |
+
+4. Deploy the server. Slack asks the next address at once, so the server must answer there first.
+5. Under **Event Subscriptions** switch the events on, with the request address
+   `SATELLE_SERVER_BASE_URL` + `/slack/events`, and subscribe to the **bot events**
+   `message.channels` and `message.groups`. No other event is needed.
+6. When a factory is to use another workspace than the one where the app was made, switch on
+   public distribution under **Manage Distribution**.
+
+Then whoever has the right `manage` connects the workspace on the page of the factory.
+
+- A proxy must pass `/slack/` on, with the body and the headers `X-Slack-Signature` and
+  `X-Slack-Request-Timestamp` unchanged. What Slack has not signed, or signed more than 5
+  minutes ago, is answered `401`. The clock of the server must be right for that.
+- The server keeps what came in the database and answers Slack at once. Slack sends a message
+  again a few times when the server does not answer, and it is taken once. What is written while
+  the server is away for longer than that is lost: the person writes it again.
+- The key of each workspace is in the database, encrypted with a key made from the client secret.
+  No page, log or ledger holds it. After a new client secret each factory
+  connects its workspace again, and the page says so.
+- The messages that name the app, and those in the threads of requests, are kept until they are
+  worked off, and what was taken is then in the request. Of the message itself the number and who
+  wrote it stay for 7 days, so that none is taken twice. Other messages of the channel are not
+  kept.
+- `SATELLE_SERVER_SLACK_URL` is the address of Slack. Without it that is `https://slack.com`, which
+  is right for every workspace.
