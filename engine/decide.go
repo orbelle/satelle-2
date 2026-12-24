@@ -83,6 +83,7 @@ type Action struct {
 	Backlog     *Backlog   `json:",omitempty"`
 	Schedule    string     `json:",omitempty"`
 	Words       []string   `json:",omitempty"`
+	Criteria    []string   `json:",omitempty"`
 	Raises      *Raises    `json:",omitempty"`
 	Passes      []string   `json:",omitempty"`
 	After       string     `json:",omitempty"`
@@ -432,7 +433,7 @@ func (v view) goes(to, cause, reason, rule string, evidence []string) []Action {
 
 func (v view) do() Action {
 	s := v.step
-	a := v.ask("", 0, Gate{Command: s.Command, Person: s.Person, Secrets: s.Secrets})
+	a := v.ask("", 0, Gate{Command: s.Command, Person: s.Person, Secrets: s.Secrets, Criteria: s.Criteria})
 	if s.Agent != "" {
 		a.Kind = KindAgent
 	}
@@ -619,6 +620,9 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Command = g.Command
 	}
 	a.Attempt = v.it.Tries[key(name, part)] + 1
+	if g.Criteria {
+		a.Criteria = v.set.Criteria.names(v.it.Text)
+	}
 	a.Left = v.it.Unpushed[workAt(a.Step, name)]
 	a.Carries = v.it.Carries
 	if a.Sees == nil {

@@ -170,6 +170,12 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"done\"", `message names "done", which is not a step to work at`},
 		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"blocked\"", `message names "blocked", which is not a step to work at`},
 		{"release.toml", `name = "release"`, "name = \"release\"\nmessage = \"integration\"", "it has message, and a queue starts this workflow"},
+		{"factory.toml", "[depends]", "[criteria]\n\n[depends]", `criteria: match is "", and it needs exactly one group`},
+		{"factory.toml", "[depends]", "[criteria]\nmatch = \"AC(\"\n\n[depends]", `criteria: match is "AC(", which is not a regular expression`},
+		{"factory.toml", "[depends]", "[criteria]\nmatch = \"(AC)([0-9])\"\n\n[depends]", `criteria: match is "(AC)([0-9])", and it needs exactly one group`},
+		{"factory.toml", `command = "vet"`, "command = \"vet\"\ncriteria = true", "gate vet: it has criteria, and only a cold reader judges them"},
+		{"factory.toml", `review = "code-review"`, "review = \"code-review\"\ncriteria = true\nroom = \"1h\"", "gate review: it has criteria and room"},
+		{"delivery.toml", `command = "pr"`, "command = \"pr\"\ncriteria = true", "step pr: it has criteria, and only an agent judges them"},
 	} {
 		_, err := Check(loaded(t, edited(t, c.file, c.old, c.new)))
 		if err == nil || !strings.Contains(err.Error(), c.want) {

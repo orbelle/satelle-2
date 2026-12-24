@@ -43,14 +43,15 @@ func (t told) Stands(i int) bool { return i == len(t.Way)-1 }
 func (t told) about() []string { return append(t.answer, t.Item.ID) }
 
 type told struct {
-	Item   *engine.Item
-	Mark   string
-	Way    []visit
-	Last   string
-	Now    []line
-	Person []line
-	Gates  []gate
-	Ledger []entry
+	Item     *engine.Item
+	Mark     string
+	Way      []visit
+	Last     string
+	Now      []line
+	Person   []line
+	Gates    []gate
+	Criteria []engine.Judged
+	Ledger   []entry
 	part
 	Carries []engine.Carried
 	Carried part
@@ -80,7 +81,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	if it == nil {
 		return "", nil, false
 	}
-	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, typed: typed(r), answer: k.answer(it)}
+	t := told{Item: it, Mark: k.mark(it), Way: k.ways[it.ID], Last: it.Last.Reason, Criteria: k.applied.Criteria(*it), typed: typed(r), answer: k.answer(it)}
 	for _, id := range it.From {
 		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)

@@ -117,6 +117,9 @@ func (c counted) Run(ctx context.Context, a engine.Action) engine.Report {
 	if r.Call != nil {
 		r.Call = r.Call.Changed(veil)
 	}
+	for i, c := range r.Criteria {
+		r.Criteria[i].Name, r.Criteria[i].Shown = veil(c.Name), veil(c.Shown)
+	}
 	for i := range r.Back {
 		r.Back[i].Reason = veil(r.Back[i].Reason)
 	}
@@ -470,6 +473,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	made.writes = a.Writes
 	made.actions = a.Kind == engine.KindAgent
 	made.raises = a.Raises
+	made.criteria = a.Criteria
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		made.proposes = applied.Sets[applied.Current].Actions.OrchestratorFirst()
 	})
@@ -619,7 +623,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 	var env []string
 	c := handOf(ctx).at()
 	if c != nil {
-		agent, made.id = c.agent, c.session
+		agent, made.id, made.criteria = c.agent, c.session, a.Criteria
 	} else {
 		s, of, asked, err := f.session(ctx, a)
 		if err != nil {
@@ -641,7 +645,7 @@ func (f *Factory) cold(ctx context.Context, a engine.Action) (engine.Report, err
 
 func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, error) {
 	var agent Agent
-	made := session{actions: true, raises: a.Raises}
+	made := session{actions: true, raises: a.Raises, criteria: a.Criteria}
 	var env []string
 	var s setting
 	var err error

@@ -164,6 +164,7 @@ type shown struct {
 	Text     string
 	Revision string
 	Last     string
+	Criteria []engine.Judged `json:",omitempty"`
 	Results  map[string]engine.Outcome
 	Messages []engine.Message `json:",omitempty"`
 	Alerts   *engine.Alerts   `json:",omitempty"`
@@ -192,7 +193,9 @@ func (c call) storyShow(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, it.Results, it.Messages, it.Alerts, entries(events)}
+	var criteria []engine.Judged
+	f.Book.View(func(applied engine.Applied, _ engine.State) { criteria = applied.Criteria(it) })
+	s := shown{rowOf(f, it), it.Text, it.Revision.ID, it.Last.Reason, criteria, it.Results, it.Messages, it.Alerts, entries(events)}
 	if c.json {
 		return c.encode(s)
 	}
@@ -214,6 +217,18 @@ func (c call) storyShow(f *host.Factory) error {
 		c.outside("", s.Text)
 	case s.Text != "":
 		c.say("\n%s", strings.TrimSpace(s.Text))
+	}
+	if len(s.Criteria) != 0 {
+		c.say("\ncriteria")
+		var criteria [][]string
+		for _, j := range s.Criteria {
+			at := ""
+			if !j.At.IsZero() {
+				at = clock(j.At)
+			}
+			criteria = append(criteria, []string{plain(j.Name), j.Says(), plain(j.Shown), j.By(), at})
+		}
+		c.table(criteria)
 	}
 	c.say("\ngates")
 	var gates [][]string

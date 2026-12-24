@@ -194,6 +194,10 @@ func TestAC1ALookThatCannotWorkIsRefused(t *testing.T) {
 	if _, err := Check(two); err == nil || !strings.Contains(err.Error(), "a cold reader with one agent") {
 		t.Error(err)
 	}
+	judged := loaded(t, lookedAt(t, "factory.toml", `review = "still-wanted"`, "review = \"still-wanted\"\ncriteria = true"))
+	if _, err := Check(judged); err == nil || !strings.Contains(err.Error(), "gate still-wanted has criteria, and a waiting story is not judged by them") {
+		t.Error(err)
+	}
 	for want, from := range map[string]string{"nothing leaves an end": `, "cancelled"]`, "look: a queue starts this workflow": `]`} {
 		queued := loaded(t, lookedAt(t, "factory.toml", `workflow = "release"`, `workflow = "quick"`, "delivery.toml", `, "cancelled"]`, from))
 		queued.Queues["release"] = Queue{Workflow: "delivery", Start: "auto"}

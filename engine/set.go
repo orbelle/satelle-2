@@ -36,6 +36,7 @@ type Set struct {
 	Schedules    map[string]Schedule  `json:",omitempty"`
 	Principles   map[string]Principle `json:",omitempty"`
 	Requests     *Requests            `json:",omitempty"`
+	Criteria     *Criteria            `json:",omitempty"`
 	From         map[string]string    `json:"-"`
 }
 
@@ -138,6 +139,7 @@ type Step struct {
 	Carried    string
 	Raises     *Raises  `json:",omitempty"`
 	Stories    *Awaited `json:",omitempty"`
+	Criteria   bool     `json:",omitempty"`
 }
 
 type Raises struct {
@@ -184,6 +186,7 @@ type Gate struct {
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
 	Room        Duration `json:",omitempty"`
+	Criteria    bool     `json:",omitempty"`
 	AgentWait   Duration `toml:"agent_wait" json:",omitempty"`
 	When        When
 }

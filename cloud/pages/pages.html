@@ -367,7 +367,13 @@
 <tbody>
 {{range $i, $visit := .Way}}<tr{{if $content.Stands $i}} aria-current="step"{{end}}><td>{{.Step}}{{if .Skipped}} <small>left out</small>{{end}}</td><td data-label="When">{{template "time" .At}}</td></tr>
 {{end}}</tbody></table></section>
-<section class="panel"><h2>Gates</h2>
+{{if .Criteria}}<section class="panel"><h2>Criteria</h2>
+<table class="grid-table stack">
+<thead><tr><th scope="col">Criterion</th><th scope="col">Verdict</th><th scope="col">Shown by</th><th scope="col">Judged at</th><th scope="col">When</th></tr></thead>
+<tbody>
+{{range .Criteria}}<tr><td>{{.Name}}</td><td data-label="Verdict">{{.Says}}</td><td class="text" data-label="Shown by">{{.Shown}}</td><td data-label="Judged at">{{.By}}</td><td data-label="When">{{template "time" .At}}</td></tr>
+{{end}}</tbody></table></section>
+{{end}}<section class="panel"><h2>Gates</h2>
 {{if .Gates}}<table class="grid-table stack">
 <thead><tr><th scope="col">Gate</th><th scope="col">Judged by</th><th scope="col">Verdict</th><th scope="col">Reason</th><th scope="col">When</th></tr></thead>
 <tbody>

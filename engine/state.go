@@ -193,6 +193,7 @@ type Item struct {
 	Failures map[string]int
 	Open     map[string]Attempt
 	Results  map[string]Outcome
+	Criteria map[string]Judged
 	Work     *Outcome
 	Queued   *Outcome
 	Request  *Action
@@ -424,7 +425,11 @@ type Report struct {
 	Call    *Call    `json:",omitempty"`
 	Wording *Wording `json:",omitempty"`
 	Stories *Given   `json:",omitempty"`
-	Barred  bool     `json:"-"`
+
+	Criteria []Criterion `json:",omitempty"`
+	Asked    bool        `json:",omitempty"`
+
+	Barred bool `json:"-"`
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
@@ -441,6 +446,7 @@ type Result struct {
 	Revision string
 	After    *Revision `json:",omitempty"`
 	First    bool      `json:",omitempty"`
+	Worded   uint64    `json:",omitempty"`
 	Report
 }
 
@@ -1097,6 +1103,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		return
 	}
 	delete(it.Open, k)
+	it.rules(v, at)
 	if flow := f.applied.set(it.Version).Workflows[it.Workflow]; open.Look != nil || flow.looksBy(v.Gate) {
 		if open.Look == nil {
 			open.seq = seq

@@ -719,6 +719,9 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 	} else if by.Kind != ledger.KindSatelle {
 		return entry{}, nil, refuse("%s cannot report the result of %s, which Satelle runs", by.Name, what)
 	}
+	if err := r.ruled(open.Criteria, it.Worded, what); err != nil {
+		return entry{}, nil, err
+	}
 	if g := v.set.Gates[r.Gate]; open.Kind == KindCold && r.Verdict != Cannot {
 		switch {
 		case r.Session == "":
