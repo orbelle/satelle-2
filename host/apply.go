@@ -325,6 +325,9 @@ func unfilled(set *engine.Set, c Config) []string {
 			at := in + ", step " + name
 			person(at, w.Steps[name].Person)
 			secret(at, w.Steps[name].Secrets)
+			if w.Steps[name].Park && w.Steps[name].For == "" {
+				notes = append(notes, fmt.Sprintf("%s is parked and has no for: a story there is listed under Actions as waiting for a person. for can be %s, %s or %s", at, engine.ForPerson, engine.ForOrchestrator, engine.ForHold))
+			}
 		}
 		for i, r := range w.Routes {
 			person(fmt.Sprintf("%s, route %d", in, i+1), r.By...)

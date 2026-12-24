@@ -122,6 +122,8 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	holds(t, err, `script "pr", which is not executable`)
 }
 
+const withoutFor = " is parked and has no for: a story there is listed under Actions as waiting for a person. for can be person, orchestrator or hold"
+
 func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
@@ -132,7 +134,12 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	w.edit("workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nsecrets = [\"TOKEN\"]")
 	const editor, owner = "gate editor: it asks editor and has no question, yes and no: satelle status shows the text of the change instead",
 		"gate owner: it asks owner and has no question, yes and no: satelle status shows the text of the change instead"
-	if notes, err := Check(w.Root); err != nil || !slices.Equal(notes, []string{editor, owner}) {
+	if notes, err := Check(w.Root); err != nil || !slices.Equal(notes, []string{
+		editor, owner,
+		"delivery.toml: workflow delivery, step blocked" + withoutFor,
+		"release.toml: workflow release, step blocked" + withoutFor,
+		"substrate.toml: workflow substrate, step blocked" + withoutFor,
+	}) {
 		t.Fatalf("all is filled in, and check says %v %v", notes, err)
 	}
 	w.edit("satelle.toml", `secrets = ["TOKEN"]`, "")
@@ -143,8 +150,11 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	must(t, err)
 	want := []string{
 		editor, owner,
+		"delivery.toml: workflow delivery, step blocked" + withoutFor,
 		"delivery.toml: workflow delivery, step pr uses secret TOKEN, and no repository in satelle.toml may use it",
+		"release.toml: workflow release, step blocked" + withoutFor,
 		"release.toml: workflow release, step find-cause is for ann, and people in satelle.toml names nobody who is that",
+		"substrate.toml: workflow substrate, step blocked" + withoutFor,
 		"substrate.toml: workflow substrate, route 3 is for owner or lawyer, and people in satelle.toml names nobody who is that",
 		"factory.toml: gate editor is for editor, and people in satelle.toml names nobody who is that",
 		"factory.toml: gate owner is for owner, and people in satelle.toml names nobody who is that",
@@ -153,6 +163,42 @@ func TestCheckNamesARoleNobodyHasAndASecretNoRepositoryMayUse(t *testing.T) {
 	}
 	if !slices.Equal(notes, want) {
 		t.Errorf("check says\n%s", strings.Join(notes, "\n"))
+	}
+}
+
+func TestCheckNamesEachParkedStepThatDoesNotSayForWhomItsStoriesWait(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	named := func(notes []string) (found []string) {
+		for _, note := range notes {
+			if strings.Contains(note, "is parked and has no for") {
+				found = append(found, note)
+			}
+		}
+		return found
+	}
+	want := []string{
+		"delivery.toml: workflow delivery, step blocked" + withoutFor,
+		"release.toml: workflow release, step blocked" + withoutFor,
+		"substrate.toml: workflow substrate, step blocked" + withoutFor,
+	}
+	notes, err := Check(w.Root)
+	must(t, err)
+	if got := named(notes); !slices.Equal(got, want) {
+		t.Errorf("check says\n%s", strings.Join(got, "\n"))
+	}
+	applied, err := w.Apply(t.Context(), Caller{Actor: ann}, Exception{})
+	must(t, err)
+	if got := named(applied.Notes); !slices.Equal(got, want) {
+		t.Errorf("the apply says\n%s", strings.Join(got, "\n"))
+	}
+	for flow, whom := range map[string]string{"delivery": engine.ForPerson, "release": engine.ForOrchestrator, "substrate": engine.ForHold} {
+		w.edit("workflows/"+flow+".toml", "park = true", "park = true\nfor = \""+whom+"\"")
+	}
+	notes, err = Check(w.Root)
+	must(t, err)
+	if got := named(notes); len(got) != 0 {
+		t.Errorf("each parked step says for whom, and check says\n%s", strings.Join(got, "\n"))
 	}
 }
 
