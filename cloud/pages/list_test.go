@@ -663,3 +663,46 @@ func TestTheSearchFindsALabelAsItIsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestTheBacklogListsWhatWaitsToStartAndIsNeitherNextNorARequest(t *testing.T) {
+	t.Parallel()
+	lists := func(what string, w *world, want ...string) {
+		t.Helper()
+		body, whole := w.page(filter("start")), w.page(listed)
+		got := ids(body)
+		slices.Sort(got)
+		w.equal(what, got, want...)
+		size := fmt.Sprintf("Backlog %d", len(want))
+		w.equal(what+": the filter", []string{filterOf(body)}, size)
+		w.equal(what+": All keeps its number", textsOf(filtersOf(body)[:1]), textsOf(filtersOf(whole)[:1])...)
+		if len(want) != 0 {
+			w.equal(what+": the heading", headsOf(body), size)
+		}
+		_, next, _ := strings.Cut(w.page(home), `id="list-coming"`)
+		for _, id := range ids(next) {
+			if slices.Contains(got, id) {
+				t.Errorf("%s: %s is in Next too", what, id)
+			}
+		}
+		for _, l := range filtersOf(body) {
+			if to, err := url.Parse(l.href); err != nil || strings.HasPrefix(to.Query().Get("show"), "start/") {
+				t.Errorf("%s: the filter %q stands beside the whole backlog", what, l.text)
+			}
+		}
+	}
+	lists("a factory with an inbox", wished(t), "sto_map", "sto_open", "sto_song")
+	two := newWorld(t)
+	two.apply(func(set *engine.Set) {
+		set.Rules.Rule = []engine.Rule{{Category: "ditty", Workflow: "ditty"}}
+		set.Workflows["ditty"] = engine.Workflow{Name: "ditty", Start: "aside", Steps: map[string]engine.Step{"aside": {Command: "hum", Pass: "kept"}, "kept": {End: true}}}
+	})
+	two.create("sto_1", engine.Created{Category: "ditty"})
+	two.create("sto_2", engine.Created{})
+	lists("two steps at which stories start", two, "sto_1", "sto_2")
+	task := filled(t)
+	task.must(task.book.Do(task.offer(), patron, ""))
+	if _, next, _ := strings.Cut(task.page(home), `id="list-coming"`); !slices.Contains(ids(next), "tsk_1") {
+		t.Fatal("the task at its first step is not in Next")
+	}
+	lists("a task at its first step", task, "sto_5")
+}

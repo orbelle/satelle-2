@@ -29,7 +29,7 @@
 {{if .Content}}<ul class="tiles">
 {{range .Content}}<li class="panel tile"><h2>{{if .Href}}<a href="{{.Href}}">{{.Name}}</a>{{else}}{{.Name}}{{end}}</h2>
 {{if .Bare}}{{else if .Fault}}<p class="tone-held">its ledger cannot be read now</p>{{else}}<p class="stand"><span><span class="dot {{if .Serving}}tone-running{{else}}tone-parked{{end}}" aria-hidden="true"></span> {{if .Serving}}active{{else}}no machine{{end}}</span>{{if not .Last.IsZero}} <span class="quiet">last event {{template "ago" .Last}}</span>{{end}}</p>
-<dl>{{range .Counts}}<div><dt>{{.Label}}</dt> <dd{{with .Tone}} class="{{.}}"{{end}}>{{.Size}}</dd></div>
+<dl>{{range .Rows}}<div><dt>{{if .Href}}<a href="{{.Href}}">{{.Label}}</a>{{else}}{{.Label}}{{end}}</dt> <dd{{with .Tone}} class="{{.}}"{{end}}>{{if .Lacks}}<span role="img" aria-label="no inbox">{{.None}}</span>{{else}}{{.Size}}{{end}}</dd></div>
 {{end}}</dl>
 <p class="day"><span data-ends="{{.Ends}}">{{.Ended}}</span> {{.Word}}, {{.Machines}}</p>{{end}}</li>
 {{end}}</ul>{{else}}<p>No factory has joined yet. In a factory, run <code>satelle join</code>.</p>{{end}}
