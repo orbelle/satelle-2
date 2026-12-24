@@ -67,6 +67,7 @@ type able struct {
 	noting sync.Mutex
 	kept   string
 	listed string
+	stuck  map[string]stuck
 }
 
 func (a *able) offer(load *cloud.Load) offer {
@@ -85,6 +86,9 @@ func (a *able) offer(load *cloud.Load) offer {
 		if a.found[need].reads {
 			o.Has = append(o.Has, ofReading+need)
 		}
+	}
+	for need, s := range a.stuck {
+		o.Lacks[need] = s.why
 	}
 	return o
 }
@@ -240,6 +244,13 @@ func (f *Factory) learnAlone(ctx context.Context) error {
 	if err := f.learnTools(ctx, source, look); err != nil {
 		return err
 	}
+	c, err := f.configAt(ctx, source)
+	if err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		look(repositoryOf(name), again, again, func() error { return c.Repositories[name].there(ctx) })
+	}
 	f.able.keepOnly(known)
 	return f.noteLacks()
 }
@@ -364,7 +375,8 @@ func (r Repository) there(ctx context.Context) error {
 	if r.tree().commit(ctx, "refs/heads/"+r.preferred()) == "" {
 		return fmt.Errorf("it has no branch %s", r.preferred())
 	}
-	return nil
+	_, err := r.tree().git(ctx, "worktree", "list", "--porcelain")
+	return err
 }
 
 func (f *Factory) tries(ctx context.Context, a Agent, dir string, c Config) engine.Report {

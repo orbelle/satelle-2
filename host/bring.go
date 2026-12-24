@@ -46,7 +46,13 @@ func (p place) publish(ctx context.Context, commit string) error {
 }
 
 func (f *Factory) brings(ctx context.Context, p place, commit string) error {
-	err := p.publish(ctx, commit)
+	err := f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+		err := p.publish(ctx, commit)
+		if err != nil && f.able.reads(remoteOf(p.name)) {
+			return errors.New(err.Error())
+		}
+		return err
+	}})
 	if err == nil || !f.able.reads(remoteOf(p.name)) {
 		return err
 	}
@@ -78,6 +84,22 @@ func (r Repository) fetch(ctx context.Context, id, commit string) error {
 	return err
 }
 
+func (f *Factory) fetched(ctx context.Context, p place, id, commit string) error {
+	err := p.repository.fetch(ctx, id, commit)
+	f.notes(ctx, commitsOf(id, p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+		now := commit
+		if id == p.id {
+			it, err := f.item(id)
+			if err != nil {
+				return err
+			}
+			now = it.Revision.ID
+		}
+		return p.repository.fetch(ctx, id, now)
+	}}, err)
+	return err
+}
+
 func (f *Factory) publish(ctx context.Context, id string) {
 	p, err := f.place(ctx, id)
 	if err != nil || !p.hasCommits() {
@@ -89,11 +111,11 @@ func (f *Factory) publish(ctx context.Context, id string) {
 }
 
 func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
-	if err := p.repository.fetch(ctx, a.Item, a.Revision.ID); err != nil {
+	if err := f.fetched(ctx, p, a.Item, a.Revision.ID); err != nil {
 		return err
 	}
 	for _, c := range a.Carries {
-		if err := p.repository.fetch(ctx, c.Item, c.Revision.ID); err != nil {
+		if err := f.fetched(ctx, p, c.Item, c.Revision.ID); err != nil {
 			return err
 		}
 	}
@@ -130,7 +152,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 		return a, ctx.Err()
 	}
 	if alone == nil {
-		if err := p.repository.fetch(ctx, p.id, a.Revision.ID); err != nil {
+		if err := f.fetched(ctx, p, p.id, a.Revision.ID); err != nil {
 			return a, fmt.Errorf("the work of %s goes on from %s, which this machine does not hold: %w", p.id, a.Revision.ID, err)
 		}
 	}
@@ -140,6 +162,7 @@ func (f *Factory) newest(ctx context.Context, a engine.Action) (engine.Action, e
 	fresh := "refs/satelle/new/" + p.id
 	if alone == nil {
 		err = p.repository.latest(ctx, remote, fresh)
+		f.notesNewest(ctx, p.id, p.name, p.repository, err)
 	}
 	defer f.steady(p.id)()
 	if alone != nil {
@@ -197,7 +220,7 @@ func (r Repository) latest(ctx context.Context, remote, to string) error {
 	_, err := r.tree().git(asked, "fetch", "--quiet", "--no-tags", "--no-write-fetch-head", "--no-recurse-submodules", "--refmap=", remote,
 		"+refs/heads/"+r.Branch+":"+to)
 	if err != nil && ctx.Err() == nil && asked.Err() != nil {
-		return fmt.Errorf("there was no answer within %s", trying)
+		return gitFault(fmt.Sprintf("there was no answer within %s", trying))
 	}
 	return err
 }
@@ -578,7 +601,10 @@ func (f *Factory) shareRound(ctx context.Context, round []saved, tell func(strin
 	remote, err := r.remote(ctx)
 	var there map[string]string
 	if err == nil {
-		there, err = r.tree().allShared(ctx, remote)
+		err = f.minds(ctx, "the shared branches of "+repositoryOf(round[0].name), stuck{name: round[0].name, repository: r, try: func(ctx context.Context) (err error) {
+			there, err = r.tree().allShared(ctx, remote)
+			return err
+		}})
 	}
 	for _, s := range round {
 		if err != nil {

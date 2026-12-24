@@ -115,6 +115,12 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		f.role.know(j.Hosts)
 	}
 	f.hires()
+	cleared := func() {
+		if err := f.clears(ctx); err != nil && ctx.Err() == nil {
+			tell(err.Error())
+		}
+	}
+	cleared()
 	f.takeOver(ctx, before, mine, unread, tell)
 	if c, err := f.Config(ctx); err == nil {
 		if err := f.settle(c); err != nil {
@@ -169,6 +175,12 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 		if err := look(tidying); err != nil && tidying.Err() == nil {
 			tell("what this machine can do is not known: " + err.Error())
+		}
+	})
+	often(again, cleared)
+	often(again, func() {
+		if err := f.tryAgain(tidying); err != nil && tidying.Err() == nil {
+			tell("what git could not do is not tried again: " + err.Error())
 		}
 	})
 	often(looking, func() { f.converse(tidying, tell, beside.Go) })
