@@ -13,6 +13,7 @@ import (
 	"math"
 	"net/http"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -335,6 +336,14 @@ func (t *toolbox) fill() {
 	t.acts()
 }
 
+func codeOf(repository, branch, commit, fork string) *cloud.Code {
+	c := cloud.Code{Repository: strings.TrimSpace(repository), Branch: strings.TrimSpace(branch), Commit: strings.TrimSpace(commit), Fork: strings.TrimSpace(fork)}
+	if c == (cloud.Code{}) {
+		return nil
+	}
+	return &c
+}
+
 func (t *toolbox) acts() {
 	type oneFactory struct{ inFactory }
 	add(t, "form", "The form of a story", "Gives the repositories, categories and tags that a story of a factory takes, the first gates it meets, and one story that passed them where the person may see it. Read it before you raise a story.",
@@ -369,17 +378,35 @@ func (t *toolbox) acts() {
 	type request struct {
 		inFactory
 		keyed
-		Text   string `json:"text" jsonschema:"the words of the person, unchanged and all of them"`
-		Title  string `json:"title,omitempty" jsonschema:"a title that the person gave. Without it the first line of the text is the title"`
-		Source string `json:"source,omitempty" jsonschema:"where the request came from, in a word or a few, such as the name of the system"`
-		Link   string `json:"link,omitempty" jsonschema:"the address of the request there. The same source and link are raised once"`
+		Text       string `json:"text" jsonschema:"the words of the person, unchanged and all of them"`
+		Title      string `json:"title,omitempty" jsonschema:"a title that the person gave. Without it the first line of the text is the title"`
+		Source     string `json:"source,omitempty" jsonschema:"where the request came from, in a word or a few, such as the name of the system"`
+		Link       string `json:"link,omitempty" jsonschema:"the address of the request there. The same source and link are raised once"`
+		Repository string `json:"repository,omitempty" jsonschema:"only with code that the person wrote: the repository of the factory that it is for. Give branch and commit with it"`
+		Branch     string `json:"branch,omitempty" jsonschema:"the branch that holds the commit"`
+		Commit     string `json:"commit,omitempty" jsonschema:"the whole ID of the commit. What is pushed to the branch later is not taken"`
+		Fork       string `json:"fork,omitempty" jsonschema:"the address of the fork that holds the branch, or left out when the repository itself holds it"`
 	}
 	change(t, "request", "Make a request in plain words", "Puts a request of the person into a factory in their own words. It needs no repository, no category and no criteria. "+
 		"Pass the words of the person on unchanged: do not shorten, translate, correct or add to them. "+
 		"The tool act then gives the ID of the story and the address of its page. When the same source and link were given before, that is the first story, and no second one is raised.",
 		func(ctx context.Context, in request) (pages.Answer, error) {
-			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest,
+			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest, Code: codeOf(in.Repository, in.Branch, in.Commit, in.Fork),
 				Story: &cloud.Story{Title: in.Title, Text: in.Text, Source: in.Source, Link: in.Link}})
+		})
+
+	type handIn struct {
+		inStory
+		keyed
+		Repository string `json:"repository" jsonschema:"the repository of the factory that the code is for"`
+		Branch     string `json:"branch" jsonschema:"the branch that holds the commit"`
+		Commit     string `json:"commit" jsonschema:"the whole ID of the commit"`
+		Fork       string `json:"fork,omitempty" jsonschema:"the address of the fork that holds the branch, or left out when the repository itself holds it"`
+	}
+	change(t, "hand_in", "Hand in code for a request", "Hands in a commit that the person wrote, as the draft that the story of their request starts from: the first one, or a later one in its place. "+
+		"It is refused once the story has passed the step that writes code. The tool story says what became of it.",
+		func(ctx context.Context, in handIn) (pages.Answer, error) {
+			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActHandIn, About: in.Story, Code: codeOf(in.Repository, in.Branch, in.Commit, in.Fork)})
 		})
 
 	type reword struct {

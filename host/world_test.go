@@ -227,6 +227,7 @@ func (w *trial) does(id string, do runner) (given engine.Action) {
 		}
 		r := a.Answer(report.Verdict, report.Reason)
 		r.Branch, r.Session, r.Family = report.Branch, report.Session, report.Family
+		r.Stories, r.Draft = report.Stories, report.Draft
 		if a.Gate == "" {
 			now, err := w.after(w.t.Context(), a, report)
 			must(w.t, err)

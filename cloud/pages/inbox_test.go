@@ -112,6 +112,49 @@ func (w *world) unfoldedAt(path, id string) string {
 	return detail
 }
 
+func drafting(set *engine.Set) {
+	wishing(set)
+	set.Requests = &engine.Requests{Workflow: "plea", Branches: map[string][]string{"abbey": {"https://forge.example/*/abbey.git"}}}
+	inking := set.Workflows["essay"].Steps["inking"]
+	inking.Writes = []string{"**"}
+	set.Workflows["essay"].Steps["inking"] = inking
+}
+
+func (w *world) handsIn(id string, by engine.Actor) {
+	w.t.Helper()
+	_, _, err := w.book.Request(id, engine.Created{Title: "A bell", Text: "It rings.", Revision: engine.Revision{ID: "rev-" + id},
+		Code: &engine.Code{Repository: "abbey", Branch: "bell", Commit: strings.Repeat("1", 40), Fork: "https://forge.example/cy/abbey.git"}}, by)
+	w.must(err)
+}
+
+func (w *world) drafts(id, story string) {
+	w.t.Helper()
+	var seq uint64
+	w.book.View(func(_ engine.Applied, state engine.State) { seq = state.Items[id].Code.Seq })
+	w.must(w.book.Received(id, seq, engine.Reading{Author: "Cy Bell", Files: []string{"bell.go", "rope.go", ".satelle/scripts/ring"}, Substrate: []string{".satelle/scripts/ring"}}, machine))
+	w.sows(id, nil, seed(story, "The bell", "abbey"))
+	w.toInking(story)
+	r := w.start(story).Answer(engine.Passed, "rope.go: the rope was too short")
+	r.Session, r.Family = "ses-ink", "bards"
+	r.Draft = &engine.Drafted{Seq: seq, Onto: "rev-onto", Commit: "rev-made", Kept: []string{"bell.go"}, Changed: []string{"rope.go"}, Left: []string{".satelle/scripts/ring"}}
+	w.must(w.book.Finish(r, machine))
+	w.finish(w.start(story), engine.Passed, "it rings well", machine)
+}
+
+func (w *world) saysWhatBecame(what, detail string) {
+	w.t.Helper()
+	w.showsField(what, detail, "Commit", "commit "+strings.Repeat("1", 40)+" of branch bell of repository abbey, from the fork https://forge.example/cy/abbey.git")
+	w.showsField(what, detail, "Author", "Cy Bell")
+	w.showsField(what, detail, "Files", "bell.go rope.go .satelle/scripts/ring")
+	w.showsField(what, detail, "Not taken, as they belong to the factory itself", ".satelle/scripts/ring")
+	w.showsField(what, detail, "Kept", "bell.go")
+	w.showsField(what, detail, "Changed", "rope.go")
+	w.showsField(what, detail, "Why", "inking passed: rope.go: the rope was too short")
+	if got := words(fieldsOf(detail)["Checks and reviews"]); !strings.Contains(got, "critic passed it rings well") {
+		w.t.Errorf("%s: the reviews are %q", what, got)
+	}
+}
+
 func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 	t.Parallel()
 	w := wished(t)
@@ -132,6 +175,16 @@ func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 	}
 	w.showsField("an origin with a link", w.unfoldedAt(asked, "ask_4"), "From", "slack https://chat.example/4")
 	w.showsField("a request with no text", w.unfoldedAt(asked, "ask_3"), "Request", "One more verse")
+
+	w.apply(drafting)
+	w.handsIn("ask_5", patron)
+	w.showsField("before its code is read", w.unfoldedAt(asked, "ask_5"), "State", "it is not read yet")
+	w.drafts("ask_5", "sto_bell")
+	w.saysWhatBecame("the opened request", w.unfoldedAt(asked, "ask_5"))
+	for _, id := range []string{"ask_5", "sto_bell"} {
+		_, section, _ := strings.Cut(w.page(home+"stories/"+id), "<h2>Commit handed in</h2>")
+		w.saysWhatBecame("the page of "+id, section)
+	}
 }
 
 func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {

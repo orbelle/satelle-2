@@ -10,7 +10,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -33,7 +32,11 @@ type request struct {
 	Asked time.Time
 	Moved time.Time
 	Ended bool
+
+	code *handed
 }
+
+func (r request) Brought() []field { return r.code.fields() }
 
 type OwnAnswer struct {
 	Story string    `json:"story"`
@@ -44,6 +47,8 @@ type OwnAnswer struct {
 	Ended bool      `json:"ended,omitempty"`
 	Text  string    `json:"text,omitempty"`
 	More  more      `json:"more,omitempty"`
+
+	Code *CodeAnswer `json:"handed_in,omitempty"`
 }
 
 type owned struct {
@@ -53,18 +58,14 @@ type owned struct {
 	Act      sent
 }
 
-func (k *kept) raisedBy(it *engine.Item, name string) bool {
-	return it != nil && !it.IsTask() && it.Trial == nil && name != "" && (it.Raised.For == name || it.Raised.Kind == ledger.KindPerson && it.Raised.By == name)
-}
-
-func requestOf(it *engine.Item) request {
-	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended}
+func (k *kept) requestOf(it *engine.Item) request {
+	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, k.handed(it)}
 }
 
 func (k *kept) requests(name string) (own []request) {
 	for _, id := range slices.Backward(k.state.Order) {
-		if it := k.state.Items[id]; k.raisedBy(it, name) {
-			own = append(own, requestOf(it))
+		if it := k.state.Items[id]; engine.RaisedBy(it, name) {
+			own = append(own, k.requestOf(it))
 		}
 	}
 	return own
@@ -83,7 +84,7 @@ func (s sent) plain(k *kept, name string) sent {
 	if s.State == stateRefused && read(k.acts[s.ID]).Full {
 		s.Why = noRoom
 	}
-	if !k.raisedBy(k.state.Items[s.Item], name) {
+	if !engine.RaisedBy(k.state.Items[s.Item], name) {
 		s.Item = ""
 	}
 	switch {
@@ -138,10 +139,10 @@ func ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
 
 func ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
 	it := k.state.Items[r.PathValue("item")]
-	if !k.raisedBy(it, name) {
+	if !engine.RaisedBy(it, name) {
 		return "", ErrNotFound
 	}
-	o.Request = requestOf(it)
+	o.Request = k.requestOf(it)
 	return o.Request.Title, nil
 }
 
@@ -184,6 +185,20 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			return lacks(engine.RightAsk)
 		}
 		return nil
+	case cloud.ActHandIn:
+		if access.May(engine.RightChange) {
+			return nil
+		}
+		if !access.May(engine.RightAsk) {
+			return lacks(engine.RightAsk)
+		}
+		_, err := h.read(ctx, factory, engine.RightAsk, func(f Factory, k *kept) (Answer, error) {
+			if !engine.RaisedBy(k.state.Items[a.About], h.who(ctx, f.ID)) {
+				return Answer{}, lacks(engine.RightChange)
+			}
+			return Answer{}, nil
+		})
+		return err
 	case cloud.ActReply, cloud.ActTakeBack:
 		if access.May(engine.RightAnswer) {
 			return nil
@@ -217,6 +232,7 @@ func (r request) answer(whole bool) OwnAnswer {
 	a.Title = a.More.cut(r.Title, sizeTitle, "title")
 	if whole {
 		a.Text = a.More.cut(r.Text, sizeText, "text")
+		a.Code = r.code.answer()
 	}
 	return a
 }
@@ -238,10 +254,10 @@ func (h *Pages) ownStories(ctx context.Context, factory string, by Filter, page 
 func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r request) (Answer, error)) (Answer, error) {
 	return h.read(ctx, factory, engine.RightFollow, func(f Factory, k *kept) (Answer, error) {
 		it := k.state.Items[id]
-		if !k.raisedBy(it, h.who(ctx, f.ID)) {
+		if !engine.RaisedBy(it, h.who(ctx, f.ID)) {
 			return Answer{}, noStory
 		}
-		return do(requestOf(it))
+		return do(k.requestOf(it))
 	})
 }
 

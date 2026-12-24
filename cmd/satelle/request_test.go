@@ -58,6 +58,47 @@ func TestARequestInPlainWordsPrintsItsIDAndItsPage(t *testing.T) {
 	}
 }
 
+func TestARequestHoldsTheCodeThatTheOptionsName(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/factory.toml", "[depends]", "[requests]\nworkflow = \"article\"\n\n[requests.branches]\nchild = [\"https://forge.example/*/child.git\"]\n\n[depends]")
+	one, two := strings.Repeat("1", 40), strings.Repeat("2", 40)
+	holds := func(id, commit, fork string) {
+		t.Helper()
+		var s shown
+		w.json(&s, "story", "show", id)
+		if s.Code == nil || s.Code.Repository != "child" || s.Code.Branch != "lamp" || s.Code.Commit != commit || s.Code.Fork != fork {
+			t.Errorf("%s holds %+v", id, s.Code)
+		}
+		if out := w.ok("story", "show", id); !strings.Contains(out, "commit "+commit+" of branch lamp of repository child") || !strings.Contains(out, "it is not read yet") {
+			t.Errorf("story show does not say what was handed in:\n%s", out)
+		}
+	}
+	lines, _ := w.requested("the lamp flickers", "--repository", "child", "--branch", "lamp", "--commit", one, "--fork", "https://forge.example/ann/child.git")
+	holds(lines[0], one, "https://forge.example/ann/child.git")
+	w.ok("hand-in", lines[0], "--repository", "child", "--branch", "lamp", "--commit", two)
+	holds(lines[0], two, "")
+
+	for _, c := range []struct {
+		want string
+		args []string
+	}{
+		{"satelle COMMAND", []string{"request", "--repository", "child", "--branch", "lamp", "the lamp flickers"}},
+		{"satelle COMMAND", []string{"hand-in", lines[0], "--repository", "child", "--commit", two, "--fork", "https://forge.example/ann/child.git"}},
+		{"does not name its address", []string{"hand-in", lines[0], "--repository", "child", "--branch", "lamp", "--commit", one, "--fork", "https://elsewhere.example/ann/child.git"}},
+	} {
+		if out, err := w.run(c.args...); err == nil || !strings.Contains(out, c.want) {
+			t.Errorf("%q ends with %v and says %q", c.args, err, out)
+		}
+	}
+	if log := w.ok("log"); !strings.Contains(log, "handed in commit "+two+" of branch lamp") {
+		t.Errorf("satelle log does not say what was handed in:\n%s", log)
+	}
+	if n := len(w.items()); n != 1 {
+		t.Errorf("there are %d stories", n)
+	}
+	holds(lines[0], two, "")
+}
+
 func TestARequestIsRefusedWhereTheFactoryTakesNone(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

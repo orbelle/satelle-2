@@ -202,6 +202,20 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 			t.Errorf("a request with %q: %v, want %q", c.new, err, c.want)
 		}
 	}
+	for _, c := range []struct{ file, old, new, want string }{
+		{"factory.toml", "child = [", "moon = [", `requests.branches: repository is "moon", which is not one of this factory`},
+		{"factory.toml", "https://forge", "https://ann:word@forge", "requests.branches: child holds the address"},
+		{"factory.toml", "https://forge.example/*/child.git", "", "requests.branches: child holds the address \"\""},
+		{"delivery.toml", `gates = ["story-shape"]`, `fail = "code"`, "a story of workflow delivery can reach step code, where an agent writes, before a gate or a person has judged it"},
+		{"delivery.toml", `start = "backlog"`, "start = \"backlog\"\nmessage = \"code\"", "a story of workflow delivery can reach step code"},
+	} {
+		if _, err := Check(takesCode(t, c.file, c.old, c.new)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("a factory that takes branches, with %q: %v, want %q", c.new, err, c.want)
+		}
+	}
+	if notes, err := Check(takesCode(t)); err != nil || len(notes) != 0 {
+		t.Errorf("a factory that takes branches: notes %v, err %v", notes, err)
+	}
 }
 
 func TestCheckTakesAnInboxThatRaisesStories(t *testing.T) {

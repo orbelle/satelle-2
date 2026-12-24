@@ -166,6 +166,8 @@ type Factory struct {
 	got      sync.Map
 	absent   sync.Map
 	paused   sync.Map
+	unread   sync.Map
+	dropped  sync.Map
 	swept    time.Time
 	lent     *lent
 	remoteID string

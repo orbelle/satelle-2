@@ -110,8 +110,10 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		want cloud.Act
 	}{
 		{"raise", words, cloud.Act{What: cloud.ActNew, Story: &wording}},
-		{"request", map[string]any{"text": " \r\nAn ode,\r\nplease. \n", "title": "Rain", "source": "mail", "link": "https://mail.example/1"},
-			cloud.Act{What: cloud.ActRequest, Story: &cloud.Story{Title: "Rain", Text: " \r\nAn ode,\r\nplease. \n", Source: "mail", Link: "https://mail.example/1"}}},
+		{"request", map[string]any{"text": " \r\nAn ode,\r\nplease. \n", "title": "Rain", "source": "mail", "link": "https://mail.example/1", "repository": "attic", "branch": "rain", "commit": strings.Repeat("b", 40)},
+			cloud.Act{What: cloud.ActRequest, Story: &cloud.Story{Title: "Rain", Text: " \r\nAn ode,\r\nplease. \n", Source: "mail", Link: "https://mail.example/1"}, Code: &cloud.Code{Repository: "attic", Branch: "rain", Commit: strings.Repeat("b", 40)}}},
+		{"hand_in", map[string]any{"story": "sto_1", "repository": "attic", "branch": "rain", "commit": strings.Repeat("a", 40), "fork": "https://forge.example/ann/attic.git"},
+			cloud.Act{What: cloud.ActHandIn, About: "sto_1", Code: &cloud.Code{Repository: "attic", Branch: "rain", Commit: strings.Repeat("a", 40), Fork: "https://forge.example/ann/attic.git"}}},
 		{"change", maps.Collect(both(words, map[string]any{"story": "sto_1", "for": 2})), cloud.Act{What: cloud.ActChange, About: "sto_1", For: 2, Story: &wording}},
 		{"move", map[string]any{"story": "sto_1", "for": 2, "to": "inking", "at": "idea", "reason": "go on"}, cloud.Act{What: cloud.ActMove, About: "sto_1", For: 2, To: "inking", At: "idea", Reason: "go on"}},
 		{"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "no", "reason": "too wet"}, cloud.Act{What: cloud.ActAnswer, About: "sto_1", For: 2, Answer: cloud.No, Reason: "too wet"}},
@@ -140,15 +142,17 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		tool string
 		args map[string]any
 	}{
-		"no key":             {"start", map[string]any{"key": "", "queue": "monday"}},
-		"a long key":         {"start", map[string]any{"key": strings.Repeat("k", 201), "queue": "monday"}},
-		"no queue":           {"start", map[string]any{"queue": ""}},
-		"another answer":     {"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "maybe"}},
-		"an answer to none":  {"answer", map[string]any{"story": "sto_1", "for": 0, "answer": "yes"}},
-		"a move to nowhere":  {"move", map[string]any{"story": "sto_1", "for": 2, "to": ""}},
-		"a blank request":    {"request", map[string]any{"text": " \n"}},
-		"a zero byte":        {"raise", map[string]any{"title": "a\x00b"}},
-		"a change with less": {"change", map[string]any{"story": "sto_1", "for": 2, "title": "Ode"}},
+		"no key":              {"start", map[string]any{"key": "", "queue": "monday"}},
+		"a long key":          {"start", map[string]any{"key": strings.Repeat("k", 201), "queue": "monday"}},
+		"no queue":            {"start", map[string]any{"queue": ""}},
+		"another answer":      {"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "maybe"}},
+		"an answer to none":   {"answer", map[string]any{"story": "sto_1", "for": 0, "answer": "yes"}},
+		"a move to nowhere":   {"move", map[string]any{"story": "sto_1", "for": 2, "to": ""}},
+		"a blank request":     {"request", map[string]any{"text": " \n"}},
+		"code with no commit": {"request", map[string]any{"text": "An ode", "repository": "attic", "branch": "rain"}},
+		"code of a stranger":  {"hand_in", map[string]any{"story": "sto_1", "repository": "attic", "branch": "rain", "commit": strings.Repeat("a", 40), "fork": "https://elsewhere.example/ann/attic.git"}},
+		"a zero byte":         {"raise", map[string]any{"title": "a\x00b"}},
+		"a change with less":  {"change", map[string]any{"story": "sto_1", "for": 2, "title": "Ode"}},
 	} {
 		args := map[string]any{"factory": "north", "key": "wrong " + name}
 		maps.Copy(args, wrong.args)

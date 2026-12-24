@@ -78,6 +78,10 @@ func (s sent) Says() string {
 		return strings.TrimSpace("new request " + s.Name())
 	case cloud.ActChange:
 		return "change of the story"
+	case cloud.ActHandIn:
+		if s.Code != nil {
+			return "hand in " + engine.Code(*s.Code).String()
+		}
 	case cloud.ActRemote:
 		return remoteAct(s.Act)
 	case cloud.ActSchedule:

@@ -97,6 +97,9 @@ func (f *Factory) bring(ctx context.Context, p place, a engine.Action) error {
 			return err
 		}
 	}
+	if err := f.bringDraft(ctx, a.Item); err != nil {
+		return err
+	}
 	p, err := f.made(ctx, a.Item)
 	if err != nil {
 		return err

@@ -153,5 +153,5 @@ func (p page) wished(it *engine.Item, done string) []field {
 	if len(stories.List) != 0 {
 		fields = append(fields, stories)
 	}
-	return fields
+	return append(fields, p.Handed(it)...)
 }

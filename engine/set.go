@@ -41,6 +41,7 @@ type Set struct {
 
 type Requests struct {
 	Workflow string
+	Branches map[string][]string `json:",omitempty"`
 }
 
 type Principle struct {

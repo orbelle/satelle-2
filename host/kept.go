@@ -120,11 +120,11 @@ func (f *Factory) KeepStory(ctx context.Context, file string, by engine.Actor) (
 	return id, err
 }
 
-func (f *Factory) KeepRequest(ctx context.Context, s Story, by engine.Actor) (id string, waits bool, err error) {
+func (f *Factory) KeepRequest(ctx context.Context, s Story, code *cloud.Code, by engine.Actor) (id string, waits bool, err error) {
 	if _, err := f.Config(ctx); err != nil {
 		return "", false, err
 	}
-	story, err := s.request()
+	story, err := s.request(code)
 	if err != nil {
 		return "", false, err
 	}
@@ -145,6 +145,9 @@ func (f *Factory) keepRequest(story engine.Created, by engine.Actor, mark string
 		return "", false, err
 	}
 	if i := slices.IndexFunc(list, func(k keptStory) bool { return k.Act == cloud.ActRequest && k.Story.Origin.Same(story.Origin) }); i >= 0 {
+		if first := list[i]; story.Code != nil && (first.Story.Code == nil || *first.Story.Code != *story.Code) {
+			return "", false, engine.Refusal(fmt.Sprintf("%s was raised from this before and waits for the server: hand the commit in for it when the server answers, with satelle hand-in %s", first.ID, first.ID))
+		}
 		return list[i].ID, true, nil
 	}
 	if id, err = f.NewID("sto"); err != nil {
@@ -176,7 +179,7 @@ func (f *Factory) keepWords(id string, story engine.Created, by engine.Actor, ma
 	if i >= 0 {
 		before = list[i]
 	}
-	story.Origin = before.Story.Origin.With(story.Origin)
+	story.Origin, story.Code = before.Story.Origin.With(story.Origin), before.Story.Code
 	k := keptStory{Act: before.Act, ID: id, Story: story, By: by, Mark: before.Mark, Replaced: before.Replaced}
 	it, unknown := f.item(id)
 	also := mark
@@ -199,7 +202,7 @@ func (f *Factory) keepOrder(ctx context.Context, o cloud.Order) (id string, wait
 	}
 	var story engine.Created
 	if o.What == cloud.ActRequest {
-		story, err = Story(*o.Story).request()
+		story, err = Story(*o.Story).request(o.Code)
 	} else {
 		story, err = Story(*o.Story).judged(c)
 	}

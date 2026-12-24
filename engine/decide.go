@@ -219,6 +219,8 @@ func (v view) next() []Action {
 		return v.request()
 	case v.step.Park:
 		return v.wait("set aside from %s: %s", it.Prior, it.Last.Reason)
+	case it.Code != nil && !it.Code.Read && it.Step == v.flow.Start:
+		return v.wait("waits until %s is read", it.Code.Code)
 	}
 	if next := v.look(); next != nil {
 		return next

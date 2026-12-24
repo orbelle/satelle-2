@@ -166,6 +166,9 @@ type Item struct {
 	Tagged     uint64
 	Raised     Raised
 	Origin     Origin
+	Code       *Handed
+	Draft      *Draft
+	Coded      bool
 	Messages   []Message
 	From       []string
 	Stories    []string
@@ -388,6 +391,7 @@ type Created struct {
 	Origin     Origin    `json:",omitzero"`
 	From       string    `json:",omitempty"`
 	For        string    `json:",omitempty"`
+	Code       *Code     `json:",omitempty"`
 }
 
 type tagged struct {
@@ -419,6 +423,7 @@ type Report struct {
 	Call    *Call    `json:",omitempty"`
 	Wording *Wording `json:",omitempty"`
 	Stories *Given   `json:",omitempty"`
+	Draft   *Drafted `json:",omitempty"`
 	Barred  bool     `json:"-"`
 
 	Now  *Revision `json:"-"`
@@ -619,7 +624,7 @@ func (f *folder) fold(e ledger.Event) error {
 				return
 			}
 			if v.Repository != it.Repository {
-				it.Revision, it.Branch = Revision{}, nil
+				it.Revision, it.Branch, it.Draft = Revision{}, nil, nil
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
@@ -633,6 +638,10 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Tags = append(slices.DeleteFunc(slices.Clone(it.Tags), func(tag string) bool { return slices.Contains(v.Removed, tag) }), v.Added...)
 			it.Tagged = e.Sequence
 		})
+	case OpHanded:
+		return with(e, func(v handedIn) { it.handed(v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence) })
+	case OpReceived:
+		return with(e, func(v received) { f.received(it, e.Sequence, at, v) })
 	case OpRevised:
 		return with(e, func(v Revision) { it.revise(v, e.Sequence, at) })
 	case OpFinished:
@@ -824,6 +833,9 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 		Revision: v.Revision, Queue: v.Queue, Carries: v.Carries, Title: v.Title, Text: v.Text, Repository: v.Repository, Worded: e.Sequence,
 		Raised: Raised{By: e.Actor, Kind: e.ActorKind, Host: e.Host, At: at, Item: v.From, For: v.For}, Origin: v.Origin,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}}
+	if v.Code != nil {
+		it.handed(*v.Code, cmp.Or(v.For, e.Actor), at, e.Sequence)
+	}
 	if v.Schedule != "" {
 		it.Run = f.runs(v.Schedule, v.On, it.ID, e.Sequence, at)
 	}
@@ -833,6 +845,7 @@ func (f *folder) created(e ledger.Event, at time.Time, v Created) {
 	f.state.Order = append(f.state.Order, it.ID)
 	if from := f.state.Items[v.From]; from != nil {
 		it.joins(from)
+		f.drafts(it, from)
 	}
 	var homes, branches []string
 	homeless := false
@@ -1095,6 +1108,7 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 		it.revise(*v.After, seq, at)
 		it.Authors = nil
 	}
+	it.takes(v, at)
 	it.Work = &Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq}
 	if v.Verdict == Passed && slices.Contains(open.Words, v.Answer) {
 		it.Work.Answer = v.Answer
@@ -1159,6 +1173,7 @@ func (f *folder) limited(it *Item, seq uint64, at time.Time, v Result) {
 	if v.After == nil {
 		return
 	}
+	it.takes(v, at)
 	same := v.After.ID == it.Revision.ID
 	if same || v.After.bare() {
 		it.Authors = slices.DeleteFunc(it.Authors, func(a Author) bool { return a.Session == open.Session })
@@ -1236,6 +1251,7 @@ func (f *folder) moved(it *Item, at time.Time, v Action) {
 		it.Failures[v.Step]++
 	case CausePass:
 		delete(it.Failures, v.Step)
+		it.Coded = it.Coded || was.codes()
 	}
 	if was.Park && len(v.Evidence) == 0 {
 		v.Evidence = it.Last.Evidence

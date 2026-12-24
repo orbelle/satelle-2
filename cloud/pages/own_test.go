@@ -147,6 +147,48 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	}
 }
 
+func TestWhoeverHandedInCodeReadsWhatBecameOfItAndNothingElse(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		drafting(set)
+		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "admin": staff.Rights()}
+		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
+	})
+	w.handsIn("sto_90", engine.Actor{Name: "cy", Kind: ledger.KindPerson})
+	w.handsIn("sto_91", patron)
+	w.drafts("sto_90", "sto_bell")
+	w.source.staffed, w.source.person = true, "cy"
+	page := w.page("/f/fac_1/stories/sto_90")
+	_, section, _ := strings.Cut(page, "<h2>Commit handed in</h2>")
+	w.saysWhatBecame("their own request", section)
+	a, err := w.answers().Story(t.Context(), "fac_1", "sto_90", 1, 1, 1)
+	w.must(err)
+	data, err := json.Marshal(a)
+	w.must(err)
+	for _, want := range []string{`"kept":["bell.go"]`, `"changed":["rope.go"]`, `"not_taken":[".satelle/scripts/ring"]`, "the rope was too short", "it rings well"} {
+		if !strings.Contains(string(data), want) {
+			t.Errorf("the answer to a client lacks %q: %s", want, data)
+		}
+	}
+	for _, hidden := range []string{"sto_bell", "scribe", "grumbler", "desk", "sto_91"} {
+		if strings.Contains(page, hidden) || strings.Contains(string(data), hidden) {
+			t.Errorf("whoever only follows is shown %q:\n%s\n%s", hidden, words(page), data)
+		}
+	}
+
+	code := &cloud.Code{Repository: "abbey", Branch: "bell", Commit: strings.Repeat("2", 40)}
+	w.source.rights = []string{engine.RightAsk, engine.RightFollow}
+	if _, err := w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(1), What: cloud.ActHandIn, About: "sto_91", Code: code}); err == nil || !strings.Contains(err.Error(), "the right change") {
+		t.Errorf("whoever hands in code for the request of somebody else is answered %v", err)
+	}
+	_, err = w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(2), What: cloud.ActHandIn, About: "sto_90", Code: code})
+	w.must(err)
+	if len(w.source.acts) != 1 || w.source.acts[0].About != "sto_90" {
+		t.Errorf("the acts are %+v", w.source.acts)
+	}
+}
+
 func TestWhoTakesBackAnAnswerIsJudgedByTheirRights(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

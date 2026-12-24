@@ -597,6 +597,7 @@ func (c *checker) requests() {
 	if c.scheduled(r.Workflow) {
 		c.faults.add("requests: a schedule starts workflow %s, and a request is no task", r.Workflow)
 	}
+	c.handedIn(r)
 }
 
 func (c *checker) rules() {
