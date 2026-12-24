@@ -117,7 +117,7 @@ func (p page) table(name, empty string, heads ...string) table {
 }
 
 func (p page) row(key, name string) row {
-	return row{Key: key, Value: key, Open: p.query.Get("open") == key, Cells: []cell{{Class: "says", Turn: name}}}
+	return row{Key: key, Value: key, Open: slices.Contains(p.query["open"], key), Cells: []cell{{Class: "says", Turn: name}}}
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }

@@ -41,6 +41,14 @@ func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
 
 func (t told) Stands(i int) bool { return i == len(t.Way)-1 }
 
+func (p page) Back(it *engine.Item) string {
+	at := p.kept.leads(it.ID)
+	if at == "" {
+		at = atStories + "?" + url.Values{"ended": {"1"}, "open": {it.ID}}.Encode()
+	}
+	return p.Base + at + "#s-" + url.PathEscape(it.ID)
+}
+
 func (t told) about() []string { return append(t.answer, t.Item.ID) }
 
 type told struct {

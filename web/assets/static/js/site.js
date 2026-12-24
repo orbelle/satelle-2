@@ -1,6 +1,7 @@
 // The only script: it applies the saved colour theme before first paint,
 // then shows the theme toggle and the copy buttons, counts ages on, opens
-// a row of a list where it is clicked and refreshes the pages of the factories.
+// a row of a list where it is without moving it, leads back to the place in a
+// list and refreshes the pages of the factories.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -144,7 +145,8 @@
       case 'A':
         return name + node.getAttribute('href');
       case 'BUTTON':
-        return name + node.name + '|' + node.value;
+        // The button of a row has another name once the row is open.
+        return name + (node.classList.contains('turn') ? '' : node.name) + '|' + node.value;
       case 'INPUT':
         return name + node.type + '|' + node.name;
     }
@@ -241,12 +243,26 @@
   // Where the page scrolled to by itself, which is no sign of a person.
   var kept;
 
-  // Changes the page, and leaves what is read where it is.
-  function still(change) {
-    if (!scrollY) {
+  // Scrolls there, and makes a page that is too short for it just long enough.
+  function reach(height) {
+    var main = document.getElementById('main');
+    main.style.minHeight = '';
+    var lacks = height + innerHeight - root.scrollHeight;
+    if (lacks > 0) {
+      main.style.minHeight = parseFloat(getComputedStyle(main).height) + lacks + 'px';
+    }
+    scrollTo({ top: height, behavior: 'instant' });
+    kept = scrollY;
+  }
+
+  // Changes the page, and leaves what is read where it is: the line, if one is given.
+  function still(change, line) {
+    if (!scrollY && !line) {
       change();
+      document.getElementById('main').style.minHeight = '';
       return;
     }
+    var place = line && line.getBoundingClientRect().top;
     var seen = [];
     document.querySelectorAll('main h1, main h2, main h3, main p, main li, main dt, main tr, main form').forEach(function (e) {
       var at = e.getBoundingClientRect();
@@ -255,14 +271,88 @@
       }
     });
     change();
+    if (line && line.isConnected) {
+      reach(scrollY + line.getBoundingClientRect().top - place);
+      return;
+    }
     // Most of what was in view stays; one row alone may have gone elsewhere.
     var moved = seen.filter(function (e) { return e[0].getClientRects().length; })
       .map(function (e) { return e[0].getBoundingClientRect().top - e[1]; })
       .sort(function (a, b) { return a - b; });
     if (moved.length) {
-      scrollBy({ top: moved[Math.floor(moved.length / 2)], behavior: 'instant' });
+      reach(scrollY + moved[Math.floor(moved.length / 2)]);
     }
     kept = scrollY;
+  }
+
+  // The place in the last list of this tab, which its story leads back to.
+  function lastPlace() {
+    try {
+      return JSON.parse(sessionStorage.getItem('satelle-place'));
+    } catch (e) {
+      return null;
+    }
+  }
+
+  function save(place) {
+    try {
+      sessionStorage.setItem('satelle-place', JSON.stringify(place));
+    } catch (e) {
+      /* the way back leads to the list, and not to the place in it */
+    }
+  }
+
+  function here() {
+    var at = new URL(document.URL);
+    return at.pathname + at.search;
+  }
+
+  function leave() {
+    var rows = Array.from(document.querySelectorAll('tr.row[id]'));
+    if (!rows.length || document.querySelector('.back')) {
+      return;
+    }
+    function top(row) { return row.getBoundingClientRect().top; }
+    var row = rows.find(function (e) { return top(e) >= 0; }) || rows[rows.length - 1];
+    save({ at: here(), row: row.id, top: top(row) });
+  }
+
+  function come(event) {
+    if (event.persisted) {
+      return;
+    }
+    var place = lastPlace();
+    var way = performance.getEntriesByType('navigation')[0];
+    var again = place && place.back || way && /^(reload|back_forward)$/.test(way.type);
+    if (place && place.back) {
+      delete place.back;
+      save(place);
+    }
+    var row = again && place && place.at === here() && document.getElementById(place.row);
+    if (row) {
+      reach(scrollY + row.getBoundingClientRect().top - place.top);
+      return;
+    }
+    var at = new URL(document.URL);
+    var open = at.searchParams.getAll('open').pop();
+    var turn = Array.from(document.querySelectorAll('.turn[name=shut]')).find(function (e) { return e.value === open; });
+    row = !at.hash && turn && turn.closest('tr');
+    if (row && row.getBoundingClientRect().bottom > innerHeight * 2 / 3) {
+      row.scrollIntoView({ behavior: 'instant' });
+      kept = scrollY;
+    }
+  }
+
+  function goBack(event) {
+    var arrow = event.target.closest('a.back');
+    var place = lastPlace();
+    if (!arrow || !place || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
+      place.at.indexOf(new URL('.', arrow.href).pathname) !== 0) {
+      return;
+    }
+    place.back = true;
+    save(place);
+    arrow.href = place.at;
   }
 
   function refresh(bar) {
@@ -282,6 +372,7 @@
     var checked = began;
     var wait = beat;
     var busy = false;
+    var asking = 0;
     var held = null;
     var used = began;
     var resting = false;
@@ -354,7 +445,12 @@
       }
     }
 
+    // An answer that something newer was asked after never comes.
     function get(address) {
+      var mine = asking;
+      function newest(then) {
+        return function (value) { return mine === asking ? then(value) : new Promise(function () {}); };
+      }
       var stop = new AbortController();
       var late = setTimeout(function () { stop.abort(); }, patience);
       return fetch(address, { headers: { 'Satelle-Refresh': '1' }, redirect: 'manual', signal: stop.signal }).then(function (answer) {
@@ -365,7 +461,8 @@
           throw new Error('fault');
         }
         return answer.text();
-      }).finally(function () { clearTimeout(late); });
+      }).finally(function () { clearTimeout(late); })
+        .then(newest(function (text) { return text; }), newest(function (error) { throw error; }));
     }
 
     function selected() {
@@ -373,9 +470,9 @@
       return Boolean(String(s)) && s.containsNode(main, true);
     }
 
-    // Shows a page that was fetched, once no text is selected.
-    function put() {
-      if (!held || selected()) {
+    // Shows a page that was fetched, once no text is selected or a line was pressed.
+    function put(line) {
+      if (!held || !line && selected()) {
         return false;
       }
       var now = held;
@@ -386,6 +483,13 @@
         for (var e = document.activeElement; e && e !== document.body; e = e.parentElement) {
           ring.push(e);
         }
+        // What was typed in a row goes with it once the person closes it.
+        main.querySelectorAll('.turn[name=open]').forEach(function (turn) {
+          var detail = turn.closest('tr').nextElementSibling;
+          if (detail) {
+            detail.remove();
+          }
+        });
         changed = children(main, now.getElementById('main'));
         changed = children(document.querySelector('.site-header nav'), now.querySelector('.site-header nav')) || changed;
         var focus = ring.find(function (e) { return e.isConnected && e.tabIndex >= 0; }) || ring.length && main;
@@ -394,7 +498,7 @@
         }
         copies();
         shown();
-      });
+      }, line);
       document.title = now.title;
       bar.setAttribute('data-ask', now.getElementById('refresh').getAttribute('data-ask'));
       var token = now.querySelector('#account input[name=form]');
@@ -418,6 +522,7 @@
     function begin() {
       clearTimeout(timer);
       busy = true;
+      asking++;
       began = Date.now();
       button.setAttribute('aria-disabled', 'true');
       told.textContent = '';
@@ -485,6 +590,7 @@
       }
       begin();
       var pressed = began;
+      var mine = asking;
       get(link.href).then(function (page) {
         mark = take(page);
         put();
@@ -493,12 +599,56 @@
       }).catch(function (error) {
         return bad(error) || fault.textContent;
       }).then(function (word) {
-        setTimeout(function () { end(word); }, Math.max(0, pressed + 1000 - Date.now()));
+        setTimeout(function () {
+          if (mine === asking) {
+            end(word);
+          }
+        }, Math.max(0, pressed + 1000 - Date.now()));
+      });
+    }
+
+    // Opens or closes a row in the page that is shown, and leaves its line where it is.
+    function turn(event) {
+      var by = event.submitter;
+      if (!by || !by.classList.contains('turn')) {
+        return;
+      }
+      event.preventDefault();
+      var line = by.closest('tr');
+      var asked = new URLSearchParams();
+      Array.from(by.form.elements).forEach(function (field) {
+        if (field.tagName === 'INPUT' && field.name) {
+          asked.append(field.name, field.defaultValue);
+        }
+      });
+      document.querySelectorAll('.turn[name=shut]').forEach(function (other) {
+        if (!line.parentNode.contains(other)) {
+          asked.append('open', other.value);
+        }
+      });
+      asked.append(by.name, by.value);
+      var address = new URL(by.form.action);
+      address.search = asked;
+      address.hash = by.getAttribute('formaction');
+      history.replaceState(history.state, '', address);
+      by.setAttribute('aria-expanded', by.name === 'open');
+      by.name = by.name === 'open' ? 'shut' : 'open';
+      begin();
+      get(link.href).then(function (page) {
+        mark = take(page);
+        put(line);
+        good();
+        end('');
+      }).catch(function (error) {
+        // The row opens with the next page that comes.
+        mark = '';
+        end(bad(error));
       });
     }
 
     button.hidden = false;
     link.hidden = true;
+    document.addEventListener('submit', turn);
     button.addEventListener('click', press);
     ['mousedown', 'click', 'keydown', 'keyup', 'wheel', 'touchstart', 'touchmove'].forEach(function (sign) {
       document.addEventListener(sign, use, { capture: true, passive: true });
@@ -539,6 +689,9 @@
 
   document.addEventListener('DOMContentLoaded', function () {
     document.addEventListener('click', unfold);
+    document.addEventListener('click', goBack);
+    addEventListener('pagehide', leave);
+    addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
     if (bar) {
       refresh(bar);
