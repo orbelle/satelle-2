@@ -245,7 +245,7 @@ func TestAMachineThatTakesFewerItemsThanItsMostIsNoIssue(t *testing.T) {
 func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	since := time.Now().Add(-25*time.Minute - 10*time.Second).UTC().Truncate(time.Second)
+	since := time.Now().Add(-2*time.Hour - 25*time.Minute - 10*time.Second).UTC().Truncate(time.Second)
 	at := since.Format("2 Jan 15:04") + " UTC"
 	room := func(items int, full string) string {
 		return fmt.Sprintf(`{"items":%d,"since":%q,"full":%s}`, items, since.Format(time.RFC3339), full)
@@ -257,7 +257,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	first.Offer, second.Offer = roomIn(loaded("io pressure"), room(3, "[4,5]")), loaded("cpu use")
 	w.source.hosts = []cloud.Host{first, second}
 	w.equal("one row for the factory", issuesOf(w.page(home)), "issue-room")
-	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" Full: home by its disk, nuc by its processors 25m 10s")
+	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" Full: home by its disk, nuc by its processors 2h 25m")
 	w.has("the open row", w.opened("issue-room"), "Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
 	row := w.line(opens(home, "issue-room"), "issue-room")
 	if strings.Contains(row, "<form") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {

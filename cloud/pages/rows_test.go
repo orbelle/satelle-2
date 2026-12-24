@@ -206,12 +206,13 @@ func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
 func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
+	w.source.hosts[0].Seen = time.Now().Add(-2*time.Hour - 10*time.Minute - 10*time.Second)
 	w.source.hosts[0].Offer = offers("2.3.32", "0123abcd", 3, 6, `,"full":"this machine is under pressure","pressed":"io","lacks":{"secret ONE":"it is gone"}`)
 	w.source.hosts[1].HandedBack = true
 	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "shed", Signed: cloud.ByDevice}, cloud.Host{ID: 11, Machine: "cellar", Gone: true, Serves: true, Seen: beaten},
 		cloud.Host{ID: 12, Machine: "loft", Serves: true, Offer: json.RawMessage(`{"items":3}`)})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something nuc takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2m 10s", "machine-7": "attic takes 2 of 2 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — worker — —", "machine-12": "loft — worker — —",
+		"machine-4": "lacks something nuc takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic takes 2 of 2 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — worker — —", "machine-12": "loft — worker — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
