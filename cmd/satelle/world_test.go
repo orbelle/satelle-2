@@ -319,9 +319,11 @@ func (w *world) moves(id string) (steps []string) {
 	return steps
 }
 
-func (w *world) onMain(path string) string {
+func (w *world) onMain(path string) string { return w.onMainOf(w.child, path) }
+
+func (w *world) onMainOf(dir, path string) string {
 	w.t.Helper()
-	cmd := exec.Command("git", "-C", w.child, "show", "main:"+path)
+	cmd := exec.Command("git", "-C", dir, "show", "main:"+path)
 	cmd.Env = w.env
 	out, err := cmd.Output()
 	if err != nil {
