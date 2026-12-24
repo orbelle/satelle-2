@@ -735,8 +735,8 @@ func acting(body string) (all []string) {
 	main := between(body, "<main", "</main>")
 	finds := map[string]bool{}
 	for _, form := range aFinder.FindAllString(main, -1) {
-		if strings.Contains(form, `method="get"`) {
-			finds[between(form, `id="`, `"`)] = true
+		if id := between(form, ` id="`, `"`); id != "" && strings.Contains(form, `method="get"`) {
+			finds[id] = true
 		}
 	}
 	for _, line := range aListed.FindAllString(main, -1) {
