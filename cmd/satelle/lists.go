@@ -87,6 +87,7 @@ type row struct {
 	Trial      *engine.Trial `json:",omitempty"`
 	Source     string
 	SourceName string          `json:",omitempty"`
+	SourceLink string          `json:",omitempty"`
 	From       []string        `json:",omitempty"`
 	Stories    []engine.Linked `json:",omitempty"`
 }
@@ -95,7 +96,7 @@ func rowOf(f *host.Factory, it engine.Item) row {
 	origin := host.OriginOf(&it)
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
 		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial,
-		Source: origin.Source, SourceName: origin.Name, From: it.From, Stories: f.StoriesOf(it)}
+		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it)}
 	for _, carried := range it.Carries {
 		r.Carries = append(r.Carries, carried.Item)
 	}
@@ -195,7 +196,7 @@ func (c call) storyShow(f *host.Factory) error {
 	}
 	c.table(slices.Concat([][]string{{"workflow", s.Workflow}, {"step", s.Step}, {"last move", s.Last}, {"category", s.Category}, {"tags", strings.Join(s.Tags, ", ")}},
 		repository, [][]string{{"factory commit", s.Commit}, {"trial", s.trial()}, {"revision", s.Revision}, {"carries", strings.Join(s.Carries, " ")},
-			{"source", strings.TrimSpace(s.Source + " " + s.SourceName)}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}))
+			{"source", strings.Join(strings.Fields(s.Source+" "+s.SourceName+" "+s.SourceLink), " ")}, {"from", strings.Join(s.From, " ")}, {"stories", strings.Join(stories, ", ")}}))
 	if s.Text != "" {
 		c.say("\n%s", strings.TrimSpace(s.Text))
 	}

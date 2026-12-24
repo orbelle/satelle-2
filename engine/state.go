@@ -258,6 +258,20 @@ type Raised struct {
 type Origin struct {
 	Source string `json:",omitempty"`
 	Name   string `json:",omitempty"`
+	Link   string `json:",omitempty"`
+}
+
+func (o Origin) With(later Origin) Origin {
+	if later.Source != "" || later.Name != "" {
+		o.Source, o.Name = later.Source, later.Name
+	}
+	o.Link = cmp.Or(later.Link, o.Link)
+	return o
+}
+
+func (o Origin) Same(other Origin) bool {
+	link := strings.TrimSpace(o.Link)
+	return link != "" && link == strings.TrimSpace(other.Link) && strings.TrimSpace(o.Source) == strings.TrimSpace(other.Source)
 }
 
 type Author struct {
@@ -573,9 +587,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
 			it.Leads = ""
-			if v.Origin != (Origin{}) {
-				it.Origin = v.Origin
-			}
+			it.Origin = it.Origin.With(v.Origin)
 			if v.Withdrawn {
 				it.Request = nil
 			}

@@ -195,6 +195,7 @@ var callsOf = map[string]map[string]any{
 
 var changesOf = map[string]map[string]any{
 	"raise":     {"title": "Ode"},
+	"request":   {"text": "An ode, please."},
 	"change":    {"story": "sto_1", "for": 3, "title": "Ode", "text": "", "category": "", "tags": []string{}, "repository": ""},
 	"move":      {"story": "sto_1", "for": 3, "to": "binned"},
 	"answer":    {"story": "sto_1", "for": 3, "answer": "yes"},

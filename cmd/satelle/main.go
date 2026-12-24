@@ -37,6 +37,10 @@ var usage = `satelle COMMAND
   story tag ID... [--add TAG]... [--remove TAG]...
                                     give tags to stories and take tags away, open or ended, and nothing else of them
                                     changes; a tag that the applied files act on is refused
+  request [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
+                                    ask for something in plain words, given as one argument or on standard input; it
+                                    prints the ID and the address of the page. Without --title the first line is the
+                                    title; SOURCE and LINK say where it came from, and the same two are raised once
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
@@ -307,6 +311,7 @@ var commands = map[string]command{
 	"story new":       {1, 3, call.storyNew},
 	"story revise":    {2, 2, call.storyRevise},
 	"story tag":       {3, -1, call.storyTag},
+	"request":         {0, 7, call.request},
 	"story ls":        {0, 2, call.storyList},
 	"story show":      {1, 1, call.storyShow},
 	"move":            {2, -1, call.move},

@@ -176,7 +176,7 @@
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
 {{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
-{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if eq .What "new"}}
+{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{if and (eq .State "waits") (not .Back) $page.Account}}<form method="post" action="{{.Href}}/back"><input type="hidden" name="form" value="{{$page.Account.Form}}"><button type="submit">Take it back</button></form>{{end}}</section>
 {{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>

@@ -7,8 +7,10 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -21,6 +23,7 @@ type Story struct {
 	Repository string
 	Source     string
 	SourceName string `toml:"source_name" json:"source_name"`
+	Link       string
 }
 
 func (f *Factory) wording(ctx context.Context, file string) (c Config, s Story, err error) {
@@ -50,12 +53,21 @@ func (s Story) judged(c Config) (engine.Created, error) {
 func (s Story) created() engine.Created {
 	v := s.veiled()
 	return engine.Created{Title: v.Title, Text: v.Text, Category: v.Category, Tags: v.Tags, Repository: v.Repository,
-		Origin: engine.Origin{Source: v.Source, Name: v.SourceName}}
+		Origin: engine.Origin{Source: v.Source, Name: v.SourceName, Link: v.Link}}
 }
 
 func (s Story) veiled() Story {
 	return Story{Title: veil(s.Title), Text: veil(s.Text), Category: veil(s.Category), Tags: veiledTags(s.Tags), Repository: s.Repository,
-		Source: veil(s.Source), SourceName: veil(s.SourceName)}
+		Source: veil(s.Source), SourceName: veil(s.SourceName), Link: veil(s.Link)}
+}
+
+func (s Story) request() (engine.Created, error) {
+	if !cloud.Story(s).Asks() {
+		return engine.Created{}, engine.Refusal("a request needs a text in UTF-8 that is not blank and holds no zero byte")
+	}
+	v := s.veiled()
+	return engine.Created{Title: cloud.Story(v).Named(), Text: v.Text,
+		Origin: engine.Origin{Source: strings.TrimSpace(v.Source), Name: strings.TrimSpace(v.SourceName), Link: strings.TrimSpace(v.Link)}}, nil
 }
 
 func veiledTags(tags []string) (veiled []string) {
@@ -75,6 +87,26 @@ func (f *Factory) NewStory(ctx context.Context, file string, by engine.Actor) (s
 		return "", err
 	}
 	return id, f.Book.Create(id, story, by)
+}
+
+func (f *Factory) Request(ctx context.Context, s Story, by engine.Actor) (string, error) {
+	if _, err := f.Config(ctx); err != nil {
+		return "", err
+	}
+	id, _, err := f.request(s, by)
+	return id, err
+}
+
+func (f *Factory) request(s Story, by engine.Actor) (id string, sequence uint64, err error) {
+	story, err := s.request()
+	if err != nil {
+		return "", 0, err
+	}
+	fresh, err := f.NewID("sto")
+	if err != nil {
+		return "", 0, err
+	}
+	return f.Book.Request(fresh, story, by)
 }
 
 func (f *Factory) ReviseStory(ctx context.Context, id, file string, by engine.Actor) error {
@@ -248,7 +280,7 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)
 	case c.OfTrial && act == "apply":
 		return fmt.Errorf("%s is refused: this is a script of a trial, and a trial puts nothing in force", act)
-	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "story revise":
+	case c.Inside == ofScript && act != "apply" && act != "story new" && act != "request" && act != "story revise":
 		return fmt.Errorf("%s is refused: this is a script that Satelle runs, and only a person does it", act)
 	case c.Kind == ledger.KindAgent && act == "seen":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says that they saw it", act, c.Name)

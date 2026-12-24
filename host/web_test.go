@@ -407,6 +407,28 @@ func TestAStoryFromTheWebIsJudgedAsStoryNewDoes(t *testing.T) {
 	}
 }
 
+func TestARequestOfAClientAskedAgainLeadsToTheFirst(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit("workflows/rules.toml", "[workflows]", "[requests]\nworkflow = \"letters\"\n[workflows]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Take requests")
+	w.apply()
+	ask := func(id, text string) cloud.Act {
+		return cloud.Act{ID: id, By: "Claude for ann", Person: "ann", What: cloud.ActRequest, Story: &cloud.Story{Text: text, Source: "mail", Link: "https://mail.example/1"}}
+	}
+	one, two := ask("act_one", " \r\nA letter to bo\r\nabout rain "), ask("act_two", "Something else")
+	must(t, w.obey(t.Context(), []cloud.Act{one, one, two, two}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	first, last := events[len(events)-2], events[len(events)-1]
+	if created(events) != 1 || first.Session != "act_one" || first.Actor != "Claude for ann" || last.Session != "act_two" || last.Operation == cloud.OpRefused || last.Subject != first.Subject {
+		t.Fatalf("%d stories were made, and the acts are settled by %+v and %+v", created(events), first, last)
+	}
+	if it, err := w.item(first.Subject); err != nil || it.Title != "A letter to bo" || it.Text != one.Story.Text || it.Workflow != "letters" {
+		t.Errorf("the request is %+v %v", it, err)
+	}
+}
+
 func TestAStoryAboveTheLimitOfTheBacklogIsRefusedWithTheReason(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)

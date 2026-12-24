@@ -34,6 +34,7 @@ type ActAnswer struct {
 	State    string    `json:"state"`
 	Reason   string    `json:"reason,omitempty"`
 	Story    string    `json:"story,omitempty"`
+	Page     string    `json:"story_page,omitempty"`
 	Note     string    `json:"note,omitempty"`
 }
 
@@ -158,7 +159,7 @@ func fitting(all []string, size int) (shown []string, left int) {
 
 func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, error) {
 	a.Reason = strings.TrimSpace(a.Reason)
-	if a.Story != nil {
+	if a.Story != nil && a.What != cloud.ActRequest {
 		story := tidy(*a.Story)
 		a.Story = &story
 	}
@@ -166,6 +167,9 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 		return Answer{}, errAct
 	}
 	return h.read(ctx, factory, func(f Factory, k *kept) (Answer, error) {
+		if a.What == cloud.ActRequest && !k.applied.TakesRequests() {
+			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
+		}
 		if err := h.source.SendFor(ctx, f.ID, a, k.alone(a, h.actors(ctx, k))); err != nil {
 			return Answer{}, err
 		}
@@ -208,7 +212,11 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 		return Answer{}, err
 	}
 	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts}
-	return Answer{"acts/" + url.PathEscape(id), p.sent(acts[0]).told()}, nil
+	a := p.sent(acts[0]).told()
+	if a.Story != "" {
+		a.Page = h.site.Base + p.Story(a.Story)
+	}
+	return Answer{"acts/" + url.PathEscape(id), a}, nil
 }
 
 func (s sent) told() ActAnswer {

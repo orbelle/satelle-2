@@ -34,7 +34,12 @@ type Set struct {
 	Remotes      map[string]Remote    `json:",omitempty"`
 	Schedules    map[string]Schedule  `json:",omitempty"`
 	Principles   map[string]Principle `json:",omitempty"`
+	Requests     *Requests            `json:",omitempty"`
 	From         map[string]string    `json:"-"`
+}
+
+type Requests struct {
+	Workflow string
 }
 
 type Principle struct {

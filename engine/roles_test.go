@@ -24,6 +24,7 @@ func staffed(source string) *Set {
 		Actions:   &Actions{Do: &ActionReview{Agent: "reviewer", Skill: "judge", Refusals: 1}},
 		Remotes:   far().Remotes,
 		Roles:     map[string][]string{"keeper": rights, "owner": {}, "user": {RightAsk, RightFollow}},
+		Requests:  &Requests{Workflow: "letter"},
 		People:    map[string][]string{"ann": {"keeper"}, "cy": {"user"}, "both": {"owner", "only-change", "keeper"}},
 	}
 	for _, right := range rights {
@@ -129,6 +130,10 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		do          func(w *world, b *Book, by Actor) error
 	}{
 		{"raise", RightAsk, func(_ *world, b *Book, by Actor) error { return b.Create("new", Created{}, by) }},
+		{"request", RightAsk, func(_ *world, b *Book, by Actor) error {
+			_, _, err := b.Request("new", Created{Title: "t"}, by)
+			return err
+		}},
 		{"try", RightChange, func(_ *world, b *Book, by Actor) error { return b.Try("new", Created{}, staffed("three"), by) }},
 		{"reword", RightChange, func(_ *world, b *Book, by Actor) error { return b.Reword("plain", Created{Title: "t"}, by) }},
 		{"reword since", RightChange, func(w *world, b *Book, by Actor) error {

@@ -13,6 +13,10 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
+const OpAskedAgain = "host.asked-again"
+
+type askedAgain struct{ Source, Link string }
+
 type notDone struct {
 	What   string
 	About  string
@@ -61,6 +65,9 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	title := ""
 	if a.Story != nil {
 		title = veil(a.Story.Title)
+		if a.What == cloud.ActRequest {
+			title = cloud.Story(Story(*a.Story).veiled()).Named()
+		}
 	}
 	return f.Book.Note(op, about, notDone{a.What, veil(a.About), veil(a.To), veil(a.At), veil(a.Answer), veil(a.Reason), title, veil(refused.Error())}, by)
 }
@@ -103,8 +110,22 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.actOnSchedule(a, by)
 	case cloud.ActNew, cloud.ActChange:
 		return f.word(ctx, a, by)
+	case cloud.ActRequest:
+		return f.takeRequest(a, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
+}
+
+func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
+	if a.Story == nil {
+		return engine.Refusal("this act holds no request")
+	}
+	id, before, err := f.request(Story(*a.Story), by)
+	if err != nil || before == 0 {
+		return err
+	}
+	s := Story(*a.Story).veiled()
+	return f.Book.Act(engine.RightAsk, OpAskedAgain, id, askedAgain{s.Source, s.Link}, by)
 }
 
 func (f *Factory) word(ctx context.Context, a cloud.Act, by engine.Actor) error {

@@ -40,6 +40,7 @@ func Check(s *Set) (notes []string, err error) {
 	}
 	c.rules()
 	c.roles()
+	c.requests()
 	if len(c.faults) != 0 {
 		return c.notes, errors.New(strings.Join(c.faults, "\n"))
 	}
@@ -559,6 +560,22 @@ func (c *checker) reaches(at string, labels []string, wait Duration) {
 	}
 	if len(labels) != 0 && wait == 0 {
 		c.faults.add("%s: it has labels and no label_wait, and each machine without a label has a task of its own", at)
+	}
+}
+
+func (c *checker) requests() {
+	r := c.set.Requests
+	if r == nil {
+		return
+	}
+	if _, ok := c.set.Workflows[r.Workflow]; !ok {
+		c.faults.add("requests: workflow %q does not exist", r.Workflow)
+	}
+	if c.queued(r.Workflow) {
+		c.faults.add("requests: a queue starts workflow %s, and a request is no task", r.Workflow)
+	}
+	if slices.ContainsFunc(slices.Collect(maps.Values(c.set.Schedules)), func(s Schedule) bool { return s.Workflow == r.Workflow }) {
+		c.faults.add("requests: a schedule starts workflow %s, and a request is no task", r.Workflow)
 	}
 }
 

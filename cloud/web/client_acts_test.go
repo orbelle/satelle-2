@@ -110,6 +110,8 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		want cloud.Act
 	}{
 		{"raise", words, cloud.Act{What: cloud.ActNew, Story: &wording}},
+		{"request", map[string]any{"text": " \r\nAn ode,\r\nplease. \n", "title": "Rain", "source": "mail", "link": "https://mail.example/1"},
+			cloud.Act{What: cloud.ActRequest, Story: &cloud.Story{Title: "Rain", Text: " \r\nAn ode,\r\nplease. \n", Source: "mail", Link: "https://mail.example/1"}}},
 		{"change", maps.Collect(both(words, map[string]any{"story": "sto_1", "for": 2})), cloud.Act{What: cloud.ActChange, About: "sto_1", For: 2, Story: &wording}},
 		{"move", map[string]any{"story": "sto_1", "for": 2, "to": "inking", "at": "idea", "reason": "go on"}, cloud.Act{What: cloud.ActMove, About: "sto_1", For: 2, To: "inking", At: "idea", Reason: "go on"}},
 		{"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "no", "reason": "too wet"}, cloud.Act{What: cloud.ActAnswer, About: "sto_1", For: 2, Answer: cloud.No, Reason: "too wet"}},
@@ -144,6 +146,7 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		"another answer":     {"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "maybe"}},
 		"an answer to none":  {"answer", map[string]any{"story": "sto_1", "for": 0, "answer": "yes"}},
 		"a move to nowhere":  {"move", map[string]any{"story": "sto_1", "for": 2, "to": ""}},
+		"a blank request":    {"request", map[string]any{"text": " \n"}},
 		"a zero byte":        {"raise", map[string]any{"title": "a\x00b"}},
 		"a change with less": {"change", map[string]any{"story": "sto_1", "for": 2, "title": "Ode"}},
 	} {
