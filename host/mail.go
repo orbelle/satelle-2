@@ -18,7 +18,7 @@ func (f *Factory) takeMail(ctx context.Context, a cloud.Act, by engine.Actor) er
 	case cloud.MailAsks:
 		return f.takeRequest(a, by)
 	case cloud.MailLetIn:
-		_, _, err := f.request(Story(*a.Story), nil, by, f.Book.LetIn)
+		_, _, err := f.request(Story(*a.Story), nil, false, by, f.Book.LetIn)
 		return err
 	case cloud.MailAnswers:
 		item := a.About

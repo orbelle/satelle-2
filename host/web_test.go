@@ -952,3 +952,97 @@ func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testin
 	d.send("bo", cloud.Act{ID: "act_none", What: cloud.ActTell, About: "sto_none", Reason: "Cancel it"})
 	d.refused("act_none", "there is no item sto_none")
 }
+
+func newGoverned(t *testing.T) *trial {
+	t.Helper()
+	w := newSmall(t)
+	at := filepath.Join(w.Root, folder, "workflows")
+	write(t, filepath.Join(at, "custom.toml"), "name = \"custom\"\nstart = \"said\"\n[steps.said]\n[steps.ruled]\ncommand = \"small\"\npass = \"kept\"\n[steps.kept]\nend = true\n[[route]]\nfrom = [\"said\"]\nto = \"ruled\"\n")
+	write(t, filepath.Join(at, "wish.toml"), "name = \"wish\"\nstart = \"heard\"\n[steps.heard]\ncommand = \"small\"\npass = \"granted\"\n[steps.granted]\nend = true\n[steps.denied]\nend = true\n")
+	write(t, filepath.Join(at, "rules.toml"), "[workflows]\ndefault = \"small\"\n[[workflows.rule]]\ncategory = \"rules\"\nworkflow = \"custom\"\n[requests]\nworkflow = \"wish\"\ntaken = \"granted\"\ndeclined = \"denied\"\n")
+	w.config(`[roles]
+owner = ["ask", "follow", "see", "change", "answer", "manage"]
+developer = ["ask", "follow", "see", "change", "answer"]
+[people]
+ann = ["owner"]
+bo = ["developer"]
+[apply]
+workflow = "custom"
+by = ["owner"]
+manage = true
+`)
+	_, err := w.Apply(t.Context(), Caller{Actor: ann}, asFirst)
+	must(t, err)
+	return w
+}
+
+func TestThePrimeCarriesOutATakeAndRefusesALeadWithoutManage(t *testing.T) {
+	t.Parallel()
+	w := newGoverned(t)
+	must(t, w.Book.Create("sto_rule", engine.Created{Title: "a rule", Category: "rules"}, ann))
+	it, err := w.item("sto_rule")
+	must(t, err)
+	made := func(a cloud.Act) (e ledger.Event, reason string) {
+		t.Helper()
+		before, err := w.Log("")
+		must(t, err)
+		must(t, w.obey(t.Context(), []cloud.Act{a}))
+		events, err := w.Log("")
+		must(t, err)
+		e = events[len(events)-1]
+		if len(events) != len(before)+1 || e.Session != a.ID {
+			t.Fatalf("%s makes %d events, the last of them %+v", a.ID, len(events)-len(before), e)
+		}
+		var said struct{ Reason string }
+		must(t, json.Unmarshal([]byte(e.Evidence), &said))
+		return e, said.Reason
+	}
+	wish := func(id, text string) string {
+		t.Helper()
+		e, reason := made(cloud.Act{ID: id, By: "Claude for bo", Person: "bo", What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: text}})
+		if it, err := w.item(e.Subject); err != nil || !it.Process || it.Raised.For != "bo" {
+			t.Fatalf("the request is %+v %v %s", it, err, reason)
+		}
+		return e.Subject
+	}
+	one, two, three := wish("act_one", "one gate less"), wish("act_two", "a softer pen"), wish("act_three", "no more ink")
+
+	words := &cloud.Story{Title: "another rule", Category: "rules"}
+	const lead = "are for those with the right manage"
+	for _, c := range []struct {
+		act  cloud.Act
+		want string
+	}{
+		{cloud.Act{ID: "act_move", By: "bo", What: cloud.ActMove, About: "sto_rule", To: "ruled", For: it.EnteredBy}, lead},
+		{cloud.Act{ID: "act_new", By: "bo", What: cloud.ActNew, Story: words}, lead},
+		{cloud.Act{ID: "act_change", By: "bo", What: cloud.ActChange, About: "sto_rule", For: it.Said(), Story: words}, lead},
+		{cloud.Act{ID: "act_client", By: "Claude for ann", Person: "ann", What: cloud.ActNew, Story: words}, lead},
+		{cloud.Act{ID: "act_take", By: "bo", What: cloud.ActTake, About: cloud.AboutProcess, Items: []string{one}, Reason: "mine"}, "the right manage"},
+		{cloud.Act{ID: "act_decline", By: "bo", What: cloud.ActDecline, About: one, Reason: "no"}, "the right manage"},
+		{cloud.Act{ID: "act_client_take", By: "Claude for ann", Person: "ann", What: cloud.ActTake, About: cloud.AboutProcess, Items: []string{one}}, "the right manage"},
+	} {
+		if e, reason := made(c.act); e.Operation != cloud.OpRefused || !strings.Contains(reason, c.want) {
+			t.Errorf("%s: %s %s", c.act.ID, e.Operation, e.Evidence)
+		}
+	}
+
+	e, _ := made(cloud.Act{ID: "act_both", By: "ann", What: cloud.ActTake, About: cloud.AboutProcess, Items: []string{one, two}, Story: &cloud.Story{Title: "a lighter desk"}, Reason: "good ideas"})
+	story, err := w.item(e.Subject)
+	must(t, err)
+	if story.Workflow != "custom" || story.Title != "a lighter desk" || !slices.Equal(story.From, []string{one, two}) || !strings.Contains(story.Text, one+", asked by bo") {
+		t.Errorf("the story is %+v", story)
+	}
+	if e, _ := made(cloud.Act{ID: "act_no", By: "ann", What: cloud.ActDecline, About: three, Reason: "we need it"}); e.Subject != three || e.Operation != engine.OpMoved {
+		t.Errorf("a decline is %+v", e)
+	}
+	for id, step := range map[string]string{one: "granted", two: "granted", three: "denied"} {
+		if it, err := w.item(id); err != nil || it.Step != step || !it.Ended {
+			t.Errorf("%s is %+v %v", id, it, err)
+		}
+	}
+	log, err := w.Log(one)
+	must(t, err)
+	if last := log[len(log)-1]; last.Subject != story.ID || !strings.Contains(last.Evidence, "good ideas") || strings.Contains(last.Evidence, two) {
+		t.Errorf("the history of %s ends with %+v", one, last)
+	}
+}

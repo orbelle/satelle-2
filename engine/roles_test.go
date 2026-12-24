@@ -347,9 +347,10 @@ func TestAnActionForTheOrchestratorFirstNeedsTheRightAnswerOnlyOnceItIsMarked(t 
 		return action
 	}
 	takes := func(id string, by Actor) error {
-		given := w.item(id).Given
+		it := w.item(id)
+		given := it.Given
 		applied, _ := w.fold()
-		may := applied.MayTakeBack(by, given[len(given)-1])
+		may := applied.MayTakeBack(by, &it, given[len(given)-1])
 		_, err := w.book.TakeBack(given[len(given)-1].Event, "", by)
 		if (may == nil) != (err == nil) {
 			t.Errorf("%s may take back the answer of %s: %v, and is told %v", by.Name, id, may, err)
@@ -358,8 +359,9 @@ func TestAnActionForTheOrchestratorFirstNeedsTheRightAnswerOnlyOnceItIsMarked(t 
 	}
 	may := func(id string, by Actor, want bool) {
 		t.Helper()
+		it := w.item(id)
 		applied, _ := w.fold()
-		if err := applied.MayReply(by, w.called(id)); (err == nil) != want {
+		if err := applied.MayReply(by, &it, w.called(id)); (err == nil) != want {
 			t.Errorf("%s may answer the action of %s: %v", by.Name, id, err)
 		}
 	}

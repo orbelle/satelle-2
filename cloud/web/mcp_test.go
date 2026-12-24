@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"net/url"
 	"os"
+	"reflect"
 	"regexp"
 	"slices"
 	"strconv"
@@ -935,7 +936,7 @@ func TestAnAIClientReadsAndStartsASchedule(t *testing.T) {
 			t.Fatalf("after %s %d acts are stored", call.want.To, len(rows))
 		}
 		call.want.ID, call.want.What, call.want.About = said["act"].(string), cloud.ActSchedule, "dust"
-		if act := rows[i].Act; act != call.want {
+		if act := rows[i].Act; !reflect.DeepEqual(act, call.want) {
 			t.Errorf("%s stores %+v", call.want.To, act)
 		}
 	}

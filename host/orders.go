@@ -56,18 +56,18 @@ func (f *Factory) afterSupply(ctx context.Context, read func() error) error {
 	return read()
 }
 
-func (f *Factory) RequestFromScript(ctx context.Context, item string, s Story, code *cloud.Code) (id string, err error) {
-	return f.requestFromScript(ctx, item, s, code, outlast)
+func (f *Factory) RequestFromScript(ctx context.Context, item string, s Story, code *cloud.Code, process bool) (id string, err error) {
+	return f.requestFromScript(ctx, item, s, code, process, outlast)
 }
 
-func (f *Factory) requestFromScript(ctx context.Context, item string, s Story, code *cloud.Code, limit time.Duration) (id string, err error) {
+func (f *Factory) requestFromScript(ctx context.Context, item string, s Story, code *cloud.Code, process bool, limit time.Duration) (id string, err error) {
 	if err := f.afterSupply(ctx, func() error { _, err := f.Config(ctx); return err }); err != nil {
 		return "", err
 	}
-	if _, err := s.request(code); err != nil {
+	if _, err := s.request(code, process); err != nil {
 		return "", err
 	}
-	return f.passOn(ctx, item, "request", cloud.Order{What: cloud.ActRequest, Code: code}, s, limit)
+	return f.passOn(ctx, item, "request", cloud.Order{What: cloud.ActRequest, Code: code, Process: process}, s, limit)
 }
 
 func (f *Factory) passOn(ctx context.Context, item, act string, o cloud.Order, s Story, limit time.Duration) (id string, err error) {
@@ -154,7 +154,7 @@ func (f *Factory) doOnce(ctx context.Context, o cloud.Order) (id string, sequenc
 	by := satelle
 	by.Act = o.ID
 	if o.What == cloud.ActRequest {
-		id, before, err := f.request(Story(*o.Story), o.Code, by, f.Book.Request)
+		id, before, err := f.request(Story(*o.Story), o.Code, o.Process, by, f.Book.Request)
 		if err != nil && !errors.Is(err, engine.ErrDone) || before != 0 {
 			return id, before, err
 		}

@@ -391,12 +391,13 @@ func (t *toolbox) acts() {
 		Branch     string `json:"branch,omitempty" jsonschema:"the branch that holds the commit"`
 		Commit     string `json:"commit,omitempty" jsonschema:"the whole ID of the commit. What is pushed to the branch later is not taken"`
 		Fork       string `json:"fork,omitempty" jsonschema:"the address of the fork that holds the branch, or left out when the repository itself holds it"`
+		Process    bool   `json:"process,omitempty" jsonschema:"true when it asks to change the process of the factory: its workflows, gates, agents or rules. It then starts nothing, and waits until somebody with the right manage takes it up or declines it"`
 	}
 	change(t, "request", "Make a request in plain words", "Puts a request of the person into a factory in their own words. It needs no repository, no category and no criteria. "+
 		"Pass the words of the person on unchanged: do not shorten, translate, correct or add to them. "+
 		"The tool act then gives the ID of the story and the address of its page. When the same source and link were given before, that is the first story, and no second one is raised.",
 		func(ctx context.Context, in request) (pages.Answer, error) {
-			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest, Code: codeOf(in.Repository, in.Branch, in.Commit, in.Fork),
+			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest, Process: in.Process, Code: codeOf(in.Repository, in.Branch, in.Commit, in.Fork),
 				Story: &cloud.Story{Title: in.Title, Text: in.Text, Source: in.Source, Link: in.Link}})
 		})
 

@@ -378,7 +378,7 @@ func (s *session) observe(ctx context.Context) error {
 	}
 	for _, id := range s.live(func(it *Item) bool {
 		_, working := it.Open[""]
-		return !working && !it.Ended
+		return !working && !it.Ended && !it.Process
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)

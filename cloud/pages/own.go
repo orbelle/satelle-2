@@ -33,7 +33,9 @@ type request struct {
 	Moved time.Time
 	Ended bool
 
-	code *handed
+	code    *handed
+	Process bool
+	Became  string
 }
 
 func (r request) Brought() []field { return r.code.fields() }
@@ -48,7 +50,9 @@ type OwnAnswer struct {
 	Text  string    `json:"text,omitempty"`
 	More  more      `json:"more,omitempty"`
 
-	Code *CodeAnswer `json:"handed_in,omitempty"`
+	Code    *CodeAnswer `json:"handed_in,omitempty"`
+	Process bool        `json:"process,omitempty"`
+	Became  string      `json:"became,omitempty"`
 }
 
 type owned struct {
@@ -62,7 +66,7 @@ type owned struct {
 }
 
 func (k *kept) requestOf(it *engine.Item) request {
-	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, k.handed(it)}
+	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, k.handed(it), it.Process, engine.Became(k.state, it)}
 }
 
 func (k *kept) requests(name string) (own []request) {
@@ -232,14 +236,18 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 			if it == nil || it.Call == nil || it.Call.ID != a.For {
 				return Answer{}, nil
 			}
-			if k.applied.MayReply(h.actors(ctx, k).person, it.Call) != nil {
+			if k.applied.MayReply(h.actors(ctx, k).person, it, it.Call) != nil {
 				return Answer{}, lacks(engine.RightAnswer)
 			}
 			return Answer{}, nil
 		})
 		return err
 	}
-	if access.May(engine.RightChange) {
+	right := engine.RightChange
+	if a.What == cloud.ActTake || a.What == cloud.ActDecline {
+		right = engine.RightManage
+	}
+	if access.May(right) {
 		return nil
 	}
 	may := engine.Applied.MayWork
@@ -248,7 +256,7 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 	case cloud.ActContributor:
 		may = engine.Applied.MayAdd
 	default:
-		return lacks(engine.RightChange)
+		return lacks(right)
 	}
 	if !access.May(engine.RightFollow) {
 		return lacks(engine.RightChange)
@@ -267,8 +275,9 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 }
 
 func (r request) answer(whole bool) OwnAnswer {
-	a := OwnAnswer{Story: r.ID, Step: r.Step, Asked: r.Asked.UTC(), Moved: r.Moved.UTC(), Ended: r.Ended}
+	a := OwnAnswer{Story: r.ID, Step: r.Step, Asked: r.Asked.UTC(), Moved: r.Moved.UTC(), Ended: r.Ended, Process: r.Process}
 	a.Title = a.More.cut(r.Title, sizeTitle, "title")
+	a.Became = a.More.cut(r.Became, sizeReason, "became")
 	if whole {
 		a.Text = a.More.cut(r.Text, sizeText, "text")
 		a.Code = r.code.answer()
@@ -302,7 +311,7 @@ func (h *Pages) ownRequest(ctx context.Context, factory, id string, do func(r re
 
 func (h *Pages) ownText(ctx context.Context, factory, id, of string, from int) (Answer, error) {
 	return h.ownRequest(ctx, factory, id, func(r request) (Answer, error) {
-		texts := map[string]string{"text": r.Text, "title": r.Title}
+		texts := map[string]string{"text": r.Text, "title": r.Title, "became": r.Became}
 		whole, ok := texts[of]
 		if !ok {
 			return Answer{}, noText

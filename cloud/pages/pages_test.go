@@ -763,7 +763,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "figures.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "own.go", "talk.go", "handin.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "figures.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "own.go", "talk.go", "handin.go", "process.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)

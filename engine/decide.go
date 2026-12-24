@@ -217,6 +217,8 @@ func (v view) next() []Action {
 		return nil
 	case v.unwanted() != "":
 		return v.end(CauseOver, v.unwanted())
+	case it.Process:
+		return v.wait("%s", forManage)
 	case it.Paused != nil:
 		return v.paused()
 	case it.Call != nil:
@@ -372,7 +374,7 @@ func outwaited(agent string, limit Duration) string {
 }
 
 func (v view) timed() bool {
-	if v.it.Ended || v.it.Paused != nil {
+	if v.it.Ended || v.it.Process || v.it.Paused != nil {
 		return false
 	}
 	if v.it.Call != nil {

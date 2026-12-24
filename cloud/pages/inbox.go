@@ -143,6 +143,9 @@ func (p page) wished(it *engine.Item, done string) []field {
 		{Label: "From", Text: from(it)},
 	}
 	fields = append(fields, p.Alerted(it)...)
+	if it.Process {
+		fields = append(fields, field{Label: "The process", Text: engine.Became(p.state, it)})
+	}
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		of := p.state.Items[l.ID]

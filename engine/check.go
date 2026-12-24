@@ -644,6 +644,22 @@ func (c *checker) requests() {
 		c.faults.add("requests: talk needs turns, the words that one talk takes in a day, and talks, the talks that one person has in a day, each at least 1")
 	}
 	c.handedIn(r)
+	if r.Taken == "" && r.Declined == "" {
+		return
+	}
+	switch a := c.set.Applies; {
+	case r.Taken == "" || r.Declined == "":
+		c.faults.add("requests: taken and declined go together")
+	case r.Taken == r.Declined:
+		c.faults.add("requests: taken and declined both name step %s, and whoever asked could not tell them apart", r.Taken)
+	case a == nil || !a.Manage:
+		c.faults.add("requests: taken and declined are for requests about the process, which need manage = true beside the workflow that applies")
+	}
+	for _, name := range []string{r.Taken, r.Declined} {
+		if name != "" && !c.set.Workflows[r.Workflow].Steps[name].End {
+			c.faults.add("requests: %q is not an end of workflow %s", name, r.Workflow)
+		}
+	}
 }
 
 func (c *checker) criteria() {
@@ -887,6 +903,21 @@ func (c *checker) applies(a *Applies) {
 	}
 	if len(a.By) == 0 {
 		c.faults.add("nobody is named who applies a commit of the factory in person")
+	}
+	if !a.Manage {
+		if a.Orchestrator {
+			c.faults.add("the workflow that applies: orchestrator only says something beside manage = true")
+		}
+		return
+	}
+	if len(c.set.Roles) == 0 {
+		c.faults.add("the workflow that applies: manage needs roles that are described, because everybody has every right without them")
+	}
+	switch r := c.set.Requests; {
+	case r == nil || r.Taken == "" || r.Declined == "":
+		c.faults.add("the workflow that applies: with manage nobody else could ask for a change, unless requests has workflow, taken and declined")
+	case r.Workflow == a.Workflow:
+		c.faults.add("the workflow that applies: with manage, requests may not come to workflow %s too, because a request would start a change", a.Workflow)
 	}
 }
 

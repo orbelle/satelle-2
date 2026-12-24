@@ -120,11 +120,11 @@ func (f *Factory) KeepStory(ctx context.Context, file string, by engine.Actor) (
 	return id, err
 }
 
-func (f *Factory) KeepRequest(ctx context.Context, s Story, code *cloud.Code, by engine.Actor) (id string, waits bool, err error) {
+func (f *Factory) KeepRequest(ctx context.Context, s Story, code *cloud.Code, process bool, by engine.Actor) (id string, waits bool, err error) {
 	if _, err := f.Config(ctx); err != nil {
 		return "", false, err
 	}
-	story, err := s.request(code)
+	story, err := s.request(code, process)
 	if err != nil {
 		return "", false, err
 	}
@@ -202,7 +202,7 @@ func (f *Factory) keepOrder(ctx context.Context, o cloud.Order) (id string, wait
 	}
 	var story engine.Created
 	if o.What == cloud.ActRequest {
-		story, err = Story(*o.Story).request(o.Code)
+		story, err = Story(*o.Story).request(o.Code, o.Process)
 	} else {
 		story, err = Story(*o.Story).judged(c)
 	}

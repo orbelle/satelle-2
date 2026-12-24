@@ -99,6 +99,8 @@ func Talkable(applied Applied, state State, id string, by Actor) error {
 		return refuse("only a person talks with the agent of a request, and %s is none", by.Name)
 	case applied.Service(by.Name):
 		return refuse("only a person talks with the agent of a request, and %s is a service", by.Name)
+	case it.Process:
+		return refuse("%s is a request about the process, which starts nothing by itself", id)
 	case it.Ended:
 		return refuse("%s ended at %s", id, it.Step)
 	case !it.RaisedBy(by.Name) && applied.May(by, RightChange) != nil:
@@ -251,7 +253,7 @@ func (b *Book) RaiseDraft(id, draft string, worded uint64, by Actor) error {
 			return entry{}, err
 		}
 		d.From = id
-		return b.raise(d.ID, d.Created, by.For, 0)
+		return b.raise(d.ID, d.Created, by, by.For, 0)
 	})
 }
 

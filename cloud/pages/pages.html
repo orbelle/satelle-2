@@ -82,6 +82,26 @@
 {{template "cut" .}}{{end}}
 {{template "close" .}}{{end}}
 
+{{define "process"}}{{template "open" .}}{{template "find" .}}
+<h1>Requests about the process <span class="count">{{len .Content.Open}}</span></h1>{{$page := .}}{{$takes := .Takes}}
+<p class="meta">Each waits for somebody with the right manage, and starts nothing by itself.</p>
+{{template "sent" (.Sent "process")}}{{range .Content.Open}}<section class="panel"><h2><a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a></h2>
+<p class="meta">{{.ID}}, asked by {{.Asker}} at {{template "time" .Raised.At}}</p>
+<p>{{$page.Short .Text}}</p>
+{{if $takes}}<p><label><input type="checkbox" name="item" value="{{.ID}}" form="take"> Take it up</label></p>
+{{end}}{{template "sent" ($page.Sent .ID)}}{{range $page.Declines .ID}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+<label class="why">Reason <input name="reason" autocomplete="off" required></label>
+<button type="submit">Decline</button></form>
+{{end}}</section>
+{{else}}<p class="empty">No request about the process is open.</p>
+{{end}}{{if .Content.Open}}{{range $takes}}<section class="panel"><h2>Take up those that are ticked, as one story</h2>
+<form class="write" id="take" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+<label>Title, or that of the first <input name="title" autocomplete="off"></label>
+<label>Your own words, above those of each request <textarea name="text" rows="4" maxlength="100000"></textarea></label>
+<label>Reason, which whoever asked reads <input name="reason" autocomplete="off"></label>
+<p><button type="submit">Take up</button></p></form></section>
+{{end}}{{end}}{{template "close" .}}{{end}}
+
 {{define "turn"}}{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}{{end}}
 
 {{define "view"}}{{template "open" .}}{{template "find" .}}
@@ -237,6 +257,7 @@
 {{end}}{{with .Advises}}<p class="text">{{.}}</p>
 {{end}}{{with .Only}}<p class="text">Only the operator has for it: {{.}}</p>
 {{end}}{{if .Shared}}<p>The orchestrator can deal with this too. The first answer counts.</p>
+{{end}}{{if .Passes}}<p>The orchestrator can only pass this on. Somebody with the right manage answers it.</p>
 {{end}}{{if .Form}}<form class="reply" method="post" action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
 {{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
 {{end}}</fieldset>
@@ -285,7 +306,7 @@
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
 {{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
-{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request")}}
+{{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request") (eq .What "take")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{template "back" .}}</section>
 {{range $page.Confirms .}}<section class="panel"><h2>Only a person may do this</h2>{{template "confirm" .}}</section>
@@ -327,7 +348,8 @@
 <h1>Your requests</h1>
 {{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
 {{end}}{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
-{{template "own-times" .}}</section>
+{{template "own-times" .}}{{with .Became}}
+<p>About the process: {{.}}</p>{{end}}</section>
 {{else}}<p>You have raised no request here. An AI client that you connect can raise one for you.</p>
 {{end}}{{template "bottom" .}}{{end}}
 
@@ -336,7 +358,8 @@
 {{define "own-story"}}{{template "top" .}}
 <p><a href="{{.Base}}">Your requests</a></p>
 {{with .Request}}<h1>{{.Title}}</h1>
-{{template "own-times" .}}
+{{template "own-times" .}}{{with .Became}}
+<p>About the process: {{.}}</p>{{end}}
 {{if $.Spoken}}{{template "exchange" $.Spoken}}{{else}}<section class="panel">{{$.Markdown .Text}}</section>
 {{end}}<section class="panel"><dl class="fields">{{template "contributors" ($.Contributors .ID)}}</dl></section>
 {{with .Brought}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
@@ -400,6 +423,7 @@
 <dt>ID</dt><dd>{{.Item.ID}}</dd>
 <dt>Tags</dt><dd>{{range $page.Labelled .Item .Item.Tags}}{{template "chip" .}} {{end}}</dd>
 {{if .Asked}}<dt>Request</dt><dd>{{range $i, $from := .Asked}}{{if $i}}<br>{{end}}<a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a>{{end}}</dd>
+{{end}}{{with $page.Became .Item}}<dt>About the process</dt><dd>{{.}}</dd>
 {{end}}{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
 {{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
 {{end}}{{template "contributors" ($page.Contributors .Item.ID)}}{{if .Judged}}<dt>Compliance</dt><dd>{{range $i, $lack := .Lacks}}{{if $i}}<br>{{end}}{{$lack}}{{else}}complied: it passed every step and check of its workflow{{end}}</dd>

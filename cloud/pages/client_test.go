@@ -128,6 +128,11 @@ func TestAClientIsToldThatAFactoryTakesNoRequests(t *testing.T) {
 	if err == nil || !strings.Contains(err.Error(), "this factory names no workflow for requests") || len(w.source.acts) != 0 {
 		t.Errorf("the client is told %v, and %d acts are sent", err, len(w.source.acts))
 	}
+	w.apply(func(set *engine.Set) { set.Requests = &engine.Requests{Workflow: "essay"} })
+	_, err = w.answers().Ask(t.Context(), "fac_1", cloud.Act{ID: idOf(1), What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: "One gate less, please."}})
+	if err == nil || !strings.Contains(err.Error(), "does not keep requests about the process apart") || len(w.source.acts) != 0 {
+		t.Errorf("of a request about the process the client is told %v, and %d acts are sent", err, len(w.source.acts))
+	}
 }
 
 func TestAC4WhatIsForAPersonAloneIsWhatTheWorkflowSays(t *testing.T) {

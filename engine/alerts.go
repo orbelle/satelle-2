@@ -120,7 +120,7 @@ func (b *Book) Alert(fresh string, a Alert, by Actor) error {
 			first.Earlier = closed.ID
 		}
 		return b.raise(fresh, Created{Workflow: b.f.applied.set(b.f.applied.Current).Requests.Workflow, Title: a.Title, Text: a.Text,
-			Origin: Origin{Source: by.Name, Link: a.Link}, Alert: first}, "", 0)
+			Origin: Origin{Source: by.Name, Link: a.Link}, Alert: first}, by, "", 0)
 	})
 }
 

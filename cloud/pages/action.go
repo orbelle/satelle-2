@@ -17,6 +17,8 @@ import (
 
 const operator = "operator"
 
+var orchestrator = engine.Actor{Name: engine.Orchestrator, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+
 type action struct {
 	*engine.OpenCall
 	Tags    []chip
@@ -24,6 +26,7 @@ type action struct {
 	Advises string
 	Only    string
 	Shared  bool
+	Passes  bool
 	Leads   []point
 	Choices []choice
 	Buttons []button
@@ -147,7 +150,10 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	if answered {
 		who = ""
 	}
-	a.Shared = who == engine.ForOrchestrator
+	if who == engine.ForOrchestrator {
+		a.Shared = p.applied.MayLead(orchestrator, it) == nil
+		a.Passes = !a.Shared && it.Trial == nil
+	}
 	on, reviewed := p.kept.released(it, call.ID)
 	if advice := call.Advice; advice != nil {
 		by := advice.By
@@ -165,7 +171,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	if answered {
 		return a
 	}
-	what, may := cloud.ActReply, p.named && p.applied.MayReply(p.who, call) == nil
+	what, may := cloud.ActReply, p.named && p.applied.MayReply(p.who, it, call) == nil
 	if judged {
 		what, may = cloud.ActAnswer, p.judging(it, call.ID)
 	}
@@ -178,7 +184,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 
 func (p page) judging(it *engine.Item, question uint64) bool {
 	return it != nil && p.works(it) && !p.replied(it, question) &&
-		slices.ContainsFunc(engine.Asks(it, p.who), func(open engine.Attempt) bool { return open.Event() == question })
+		slices.ContainsFunc(engine.Asks(p.applied, it, p.who), func(open engine.Attempt) bool { return open.Event() == question })
 }
 
 func (p page) about(it *engine.Item) chip {
@@ -342,6 +348,10 @@ func (k *kept) history(e ledger.Event) (did, reason string) {
 		return fmt.Sprintf("action %d, %s: %s", action, asked.Call.Title, engine.Replied{Call: *asked.Call, Answer: answer}.Says())
 	}
 	switch e.Operation {
+	case engine.OpCreated:
+		if takes := engine.TakenBy(e); takes != nil {
+			return "created " + e.Subject + ", which takes up " + strings.Join(takes.Requests, ", "), takes.Reason
+		}
 	case engine.OpAsked:
 		var asked engine.Result
 		if json.Unmarshal([]byte(e.Evidence), &asked) == nil && asked.Call != nil {
