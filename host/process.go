@@ -117,6 +117,7 @@ type Caller struct {
 	Item    string
 	OfTrial bool
 	Proven  bool
+	Trials  bool
 }
 
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
@@ -139,9 +140,9 @@ func (f *Factory) caller() (Caller, error) {
 	case err != nil:
 		return Caller{}, fmt.Errorf("who asks for this cannot be told: %w", err)
 	case inside == ofScript || inside == ofGate:
-		return Caller{satelle, inside, item, f.trialOf(item) != "", proven}, nil
+		return Caller{satelle, inside, item, f.trialOf(item) != "", proven, inside == ofScript && proven && f.mayTry(item)}, nil
 	case inside != "":
-		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven}, nil
+		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven, false}, nil
 	}
 	if program := agentAround(); program != "" {
 		return Caller{Actor: engine.Actor{Name: program, Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}}, nil

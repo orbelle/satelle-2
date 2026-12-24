@@ -129,6 +129,7 @@ type Step struct {
 	Principles []string `json:",omitempty"`
 	Command    string
 	Prime      bool     `json:",omitempty"`
+	Trials     int      `json:",omitempty"`
 	Labels     []string `json:",omitempty"`
 	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
 	Person     string

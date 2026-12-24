@@ -87,6 +87,9 @@ func (c call) messageReceive(f *host.Factory) (err error) {
 	if err != nil {
 		return err
 	}
+	if err := f.MayTouch(by, c.args[0]); err != nil {
+		return err
+	}
 	message, err := f.ReceiveMessage(c.ctx, c.args[0], m, by.Actor)
 	if err != nil {
 		return err

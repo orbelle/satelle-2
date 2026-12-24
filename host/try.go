@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"reflect"
@@ -14,7 +15,7 @@ import (
 
 var fullID = regexp.MustCompile(`^[0-9a-f]{40}([0-9a-f]{24})?$`)
 
-func (f *Factory) NewTrial(ctx context.Context, file, name string, by engine.Actor) (string, []string, error) {
+func (f *Factory) NewTrial(ctx context.Context, file, name string, by Caller) (string, []string, error) {
 	story, err := f.readStory(ctx, file)
 	if err != nil {
 		return "", nil, err
@@ -50,7 +51,37 @@ func (f *Factory) NewTrial(ctx context.Context, file, name string, by engine.Act
 	if err != nil {
 		return "", notes, err
 	}
-	return id, notes, f.Book.Try(id, story, set, by)
+	if by.IsScript() {
+		return id, notes, f.toScript(ctx, by, "trial", f.Book.TryFor(by.Item, id, story, set, by.Actor))
+	}
+	return id, notes, f.Book.Try(id, story, set, by.Actor)
+}
+
+func (f *Factory) LetTrialIn(ctx context.Context, by Caller, id, to, reason string) error {
+	return f.toScript(ctx, by, "move", f.Book.Admit(by.Item, id, to, veil(reason), by.Actor))
+}
+
+func (f *Factory) toScript(ctx context.Context, by Caller, act string, err error) error {
+	var refused engine.Refusal
+	if !errors.As(err, &refused) {
+		return err
+	}
+	return f.Refused(ctx, by, act, err)
+}
+
+func (f *Factory) mayTry(item string) (may bool) {
+	f.Book.View(func(applied engine.Applied, state engine.State) { may = engine.MayTry(applied, state, item) == nil })
+	return may
+}
+
+func (f *Factory) MayTouch(by Caller, id string) error {
+	if !by.IsScript() || by.Proven && by.Item == id {
+		return nil
+	}
+	if it, err := f.item(id); err != nil || it.Trial == nil || it.Trial.Step == "" {
+		return nil
+	}
+	return engine.Refusal(fmt.Sprintf("%s is a trial that a script raised, and no script of another item changes it", id))
 }
 
 func (f *Factory) Named(ctx context.Context, name string) string {

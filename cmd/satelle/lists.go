@@ -120,8 +120,14 @@ func (r row) trial() string {
 	if r.Trial == nil {
 		return ""
 	}
-	return strings.TrimSuffix(fmt.Sprintf("trial of %.12s by %s: %s", r.Trial.Commit, r.Trial.By, r.Trial.Result), ": ")
+	by := r.Trial.By
+	if r.Trial.Step != "" {
+		by += " " + raisedFor(r.Trial.Story, r.Trial.Step)
+	}
+	return strings.TrimSuffix(fmt.Sprintf("trial of %.12s by %s: %s", r.Trial.Commit, by, r.Trial.Result), ": ")
 }
+
+func raisedFor(item, step string) string { return "for " + item + " at " + step }
 
 func (r row) aboutProcess() [][]string {
 	if !r.Process {
@@ -1202,6 +1208,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Repository, Branch, Fork, Author, Unread, Late                              string
 		Affects                                                                     string
 		Takes                                                                       *engine.Takes
+		Raiser                                                                      struct{ Item, Step string }
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1232,6 +1239,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	if e.Did == "tried" {
 		what = append(what, "commit", said.Set.Source)
+		if r := said.Raiser; r.Item != "" {
+			what = append(what, raisedFor(r.Item, r.Step))
+		}
 	}
 	if said.Who != "" {
 		what = append(what, said.Who)

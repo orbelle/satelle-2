@@ -35,7 +35,7 @@ func (w *trial) try(commit string) (string, error) {
 	w.t.Helper()
 	file := filepath.Join(w.t.TempDir(), "story.toml")
 	write(w.t, file, "title = \"Try\"\ntext = \"a text\"\nrepository = \"child\"\n")
-	id, _, err := w.NewTrial(w.t.Context(), file, commit, ann)
+	id, _, err := w.NewTrial(w.t.Context(), file, commit, Caller{Actor: ann})
 	return id, err
 }
 
@@ -248,4 +248,35 @@ func TestTheBranchesOfATrialThatIsOverLeaveTheGitRemote(t *testing.T) {
 	if exists(p.dir) {
 		t.Error("the worktree stays")
 	}
+}
+
+func TestAScriptDoesNotRewordOrWriteToATrialThatAScriptRaised(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.edit("workflows/small.toml", `command = "small"`, "command = \"small\"\nprime = true\ntrials = 1")
+	w.allows("first", "")
+	commit := w.beside(func() {})
+	w.story("sto_1", "factory")
+	w.story("sto_2", "child")
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: commit}, satelle))
+	due, err := w.Book.Due()
+	must(t, err)
+	must(t, w.Book.Do(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == "sto_1" })], satelle, "here"))
+	script := func(item string) Caller { return Caller{Actor: satelle, Inside: ofScript, Item: item, Proven: true} }
+	file := filepath.Join(t.TempDir(), "story.toml")
+	write(t, file, "title = \"Try\"\nrepository = \"child\"\n")
+	id, _, err := w.NewTrial(t.Context(), file, commit, script("sto_1"))
+	must(t, err)
+	const refused = "no script of another item changes it"
+	claims := script(id)
+	claims.Proven = false
+	for who, by := range map[string]Caller{"the one that raised it": script("sto_1"), "one of another item": script("sto_2"), "one that only claims it": claims} {
+		if err := w.MayTouch(by, id); err == nil || !strings.Contains(err.Error(), refused) {
+			t.Errorf("a script, %s: %v", who, err)
+		}
+	}
+	must(t, w.MayTouch(script(id), id))
+	must(t, w.MayTouch(Caller{Actor: ann}, id))
+	must(t, w.MayTouch(script("sto_2"), "sto_1"))
+	must(t, w.MayTouch(script("sto_2"), w.tried(commit)))
 }

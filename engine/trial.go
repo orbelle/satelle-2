@@ -21,6 +21,7 @@ type Commit struct {
 type Trial struct {
 	Commit  string
 	Story   string `json:",omitempty"`
+	Step    string `json:",omitempty"`
 	By      string
 	Ends    []string
 	Secrets []string `json:",omitempty"`
@@ -34,7 +35,10 @@ type triedEvent struct {
 	Head    Commit   `json:",omitzero"`
 	Ends    []string `json:",omitempty"`
 	Secrets []string `json:",omitempty"`
+	Raiser  raiser   `json:",omitzero"`
 }
+
+type raiser struct{ Item, Step string }
 
 func (it *Item) ends(v Verdict, reason string) {
 	it.Trial.Result, it.Trial.Reason = v, reason
@@ -121,7 +125,100 @@ func StuckTrials(applied Applied, state State, now time.Time) (all []Entry) {
 	return all
 }
 
+func MayTry(applied Applied, state State, item string) error {
+	_, err := deciding(applied, state, time.Time{}).raiser(item)
+	return err
+}
+
+func (d decider) raiser(item string) (view, error) {
+	v, err := d.open(item)
+	switch {
+	case err != nil:
+		return v, err
+	case v.it.Trial != nil:
+		return v, refuse("%s is a trial, and a trial raises none", item)
+	case v.step.Trials == 0:
+		return v, refuse("step %s of workflow %s has no trials, so its script raises none", v.it.Step, v.it.Workflow)
+	case v.it.Open[""].Kind != KindCommand:
+		return v, refuse("the command of step %s of %s is not under way, and only that raises a trial", v.it.Step, item)
+	}
+	return v, nil
+}
+
+func (v view) mayRaise(commit string) error {
+	it := v.it
+	if it.Revision.ID == "" || it.Revision.bare() {
+		return refuse("%s has no commit of its own to try", it.ID)
+	}
+	if commit != it.Revision.ID {
+		return refuse("commit %.12s is not the one of %s, which is at %.12s, and its script raises trials of no other", commit, it.ID, it.Revision.ID)
+	}
+	raised := 0
+	for _, other := range v.state.Items {
+		if t := other.Trial; t != nil && t.Step != "" && t.Commit == commit {
+			raised++
+		}
+	}
+	if raised >= v.step.Trials {
+		return refuse("scripts have raised %d trials of commit %.12s, and step %s allows %d", raised, commit, it.Step, v.step.Trials)
+	}
+	return nil
+}
+
+func (b *Book) Admit(item, id, to, reason string, by Actor) error {
+	return b.leaving(id, by, func(v view) (entry, error) {
+		if _, err := v.raiser(item); err != nil {
+			return entry{}, err
+		}
+		if t := v.it.Trial; t == nil || t.Step == "" || t.Story != item {
+			return entry{}, refuse("%s is no trial that a script of %s raised, and it moves nothing else", id, item)
+		}
+		if why := v.unwanted(); why != "" {
+			return entry{}, refuse("%s", why)
+		}
+		if to != v.flow.Place() || !v.flow.Before(v.it.Step) {
+			return entry{}, refuse("%s is at %s, and a script only lets a trial in to %s, from a step before it", id, v.it.Step, v.flow.Place())
+		}
+		if !v.reviewed() {
+			return entry{}, refuse("%s is not let in: what step %s asks for has not passed", id, v.it.Step)
+		}
+		if err := v.applied.MayLead(by, v.it); err != nil {
+			return entry{}, err
+		}
+		return v.admit(v.take(to, "", reason, by))
+	})
+}
+
+func (v view) reviewed() bool {
+	it, groups := v.it, append([][]string{v.step.Needs}, v.step.Gates...)
+	if !v.step.works() && len(slices.Concat(groups...)) == 0 || len(it.Open) != 0 || it.Stay != "" {
+		return false
+	}
+	if v.step.works() && (it.Work == nil || it.Work.Verdict != Passed) {
+		return false
+	}
+	verdict, _, _ := v.judge(groups, it.EnteredBy, false)
+	return verdict == Passed
+}
+
 func (b *Book) Try(id string, c Created, set *Set, by Actor) error {
+	return b.try(id, c, set, by, func() (raiser, error) { return raiser{}, nil })
+}
+
+func (b *Book) TryFor(item, id string, c Created, set *Set, by Actor) error {
+	return b.try(id, c, set, by, func() (raiser, error) {
+		v, err := deciding(b.f.applied, b.f.state, b.now()).raiser(item)
+		if err == nil {
+			err = v.mayRaise(set.Source)
+		}
+		if err != nil {
+			return raiser{}, err
+		}
+		return raiser{item, v.it.Step}, nil
+	})
+}
+
+func (b *Book) try(id string, c Created, set *Set, by Actor, raises func() (raiser, error)) error {
 	if _, err := Check(set); err != nil {
 		return err
 	}
@@ -129,6 +226,10 @@ func (b *Book) Try(id string, c Created, set *Set, by Actor) error {
 		allowed := b.f.applied.set(b.f.applied.Current).Trial
 		if allowed == nil {
 			return entry{}, refuse("a trial is refused: what is applied does not say at which step one ends and which secrets it may use")
+		}
+		from, err := raises()
+		if err != nil {
+			return entry{}, err
 		}
 		c.Workflow, c.Version = cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), set.Version()
 		flow, ok := set.Workflows[c.Workflow]
@@ -141,7 +242,7 @@ func (b *Book) Try(id string, c Created, set *Set, by Actor) error {
 		if id == "" || b.f.state.Items[id] != nil {
 			return entry{}, refuse("a new item needs an ID of its own, and %q is not one", id)
 		}
-		return entry{OpTried, id, flow.Start, triedEvent{c, set, set.Commit, allowed.Ends, allowed.Secrets}}, nil
+		return entry{OpTried, id, flow.Start, triedEvent{c, set, set.Commit, allowed.Ends, allowed.Secrets, from}}, nil
 	})
 }
 

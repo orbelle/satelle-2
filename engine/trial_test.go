@@ -155,6 +155,15 @@ func TestAC6ATrialEndsAtTheAppliedStepAndEntersNoQueue(t *testing.T) {
 	}
 }
 
+func atTrials(t *testing.T, end string) *world {
+	t.Helper()
+	w := newWorld(t, allows(startingAt(t, "pr", "delivery.toml", "[steps.pr]", "[steps.pr]\nprime = true\ntrials = 1"), "aaa", end))
+	w.create("sto_own", Created{})
+	w.must(w.book.Revise("sto_own", Revision{ID: "bbb"}, satelle))
+	w.does(KindCommand, "sto_own")
+	return w
+}
+
 func TestAC6ACommitThatPassesTheEndOrUsesAnotherSecretIsRefused(t *testing.T) {
 	t.Parallel()
 	secret := "secrets = [\"OTHER\"]"
@@ -170,12 +179,21 @@ func TestAC6ACommitThatPassesTheEndOrUsesAnotherSecretIsRefused(t *testing.T) {
 		"step unit-tests: it uses secret OTHER":                     {"approval", []string{"factory.toml", `command = "test"`, "command = \"test\"\n" + secret}},
 		"step backlog: it uses secret OTHER, which a trial may not": {"approval", []string{"factory.toml", "[gates.scope]", "[gates.way]\ncommand = \"vet\"\n" + secret + "\n[gates.scope]", "delivery.toml", "from = [\"*\"]\nto = \"blocked\"", "from = [\"*\"]\nto = \"blocked\"\ngates = [\"way\"]"}},
 	} {
-		w := newWorld(t, allows(loaded(t, factoryDir), "aaa", c.end))
-		w.refused(w.book.Try("sto_1", Created{}, onTrial(t, "bbb", c.changes...), owner), want)
+		w := atTrials(t, c.end)
+		tried := onTrial(t, "bbb", c.changes...)
+		w.refused(w.book.Try("sto_1", Created{}, tried, owner), want)
+		w.refused(w.book.TryFor("sto_own", "sto_1", Created{}, tried, satelle), want)
 	}
 	w := newWorld(t, allows(loaded(t, factoryDir), "aaa", "approval"))
 	w.refused(w.book.Try("sto_1", Created{Workflow: "article"}, onTrial(t, "bbb", "article.toml", `pass = "done"`, ""), owner), "workflow article reaches no step where a trial ends")
 	w.must(w.book.Try("sto_1", Created{}, onTrial(t, "bbb", "delivery.toml", `command = "pr"`, "command = \"pr\"\nsecrets = [\"GIVEN\"]"), owner))
+	w = atTrials(t, "approval")
+	wider := onTrial(t, "bbb")
+	wider.Trial = &Trials{Ends: []string{"approved"}, Secrets: []string{"OTHER"}}
+	w.must(w.book.TryFor("sto_own", "sto_1", Created{}, wider, satelle))
+	if got := w.item("sto_1").Trial; !slices.Equal(got.Ends, []string{"approval"}) || !slices.Equal(got.Secrets, []string{"GIVEN"}) {
+		t.Errorf("a commit that a script tries says itself how far it goes: %+v", got)
+	}
 }
 
 func TestAC7TheLedgerHoldsCommitWhoAndResult(t *testing.T) {
@@ -414,4 +432,126 @@ func TestATrialThatWasOverBeforeTheStartEndsAtTheStart(t *testing.T) {
 			t.Fatalf("it ended %d times\n%s", n, w.history("try_1"))
 		}
 	}
+}
+
+const (
+	raisesTrials = "start = \"work\"\n[steps.work]\ncommand = \"vet\"\nprime = true\ntrials = 2\npass = \"ends\"\nfail = \"after\"\n[steps.after]\ncommand = \"vet\"\npass = \"ends\"\n" +
+		"[steps.ends]\ncommand = \"vet\"\npass = \"done\"\n"
+	letsIn = "start = \"door\"\nwaits = \"yard\"\n[steps.door]\ngates = [\"shape\"]\n[steps.yard]\npass = \"ends\"\n[steps.ends]\ncommand = \"vet\"\npass = \"done\"\n[steps.gone]\nend = true\n" +
+		"[gates.shape]\ncommand = \"story-shape\"\n[gates.way]\ncommand = \"validate\"\n" +
+		"[[route]]\nfrom = [\"*\"]\nto = \"gone\"\n[[route]]\nfrom = [\"door\"]\nto = \"yard\"\nby = [\"satelle\"]\ngates = [\"way\"]\n"
+)
+
+func raisingWorld(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t, allows(manned(smallFlow(t, "", raisesTrials)), "aaa", "ends"))
+	w.atWork("sto_1", "sto_1")
+	return w
+}
+
+func (w *world) atWork(id, change string) (commit string) {
+	w.t.Helper()
+	w.create(id, Created{})
+	w.write(id, "story.txt", change)
+	w.read(id)
+	w.does(KindCommand, id)
+	return w.item(id).Revision.ID
+}
+
+func (w *world) raisesFor(item, id, commit, steps string) error {
+	w.t.Helper()
+	w.write(id, "story.txt", id)
+	return w.book.TryFor(item, id, Created{Title: "Trial " + id}, manned(smallFlow(w.t, commit, steps)), satelle)
+}
+
+func TestAScriptRaisesATrialOnlyOfTheCommitOfItsItemWhileItsStepAllowsIt(t *testing.T) {
+	t.Parallel()
+	w := raisingWorld(t)
+	commit := w.item("sto_1").Revision.ID
+	w.refused(w.raisesFor("sto_1", "try_1", "another", letsIn), "raises trials of no other")
+	w.create("sto_none", Created{})
+	w.does(KindCommand, "sto_none")
+	w.refused(w.raisesFor("sto_none", "try_1", "", letsIn), "no commit of its own")
+	w.create("sto_bare", Created{})
+	w.must(w.book.Revise("sto_bare", Revision{ID: "base", Base: "base"}, satelle))
+	w.refused(w.raisesFor("sto_bare", "try_1", "base", letsIn), "is not under way")
+	w.does(KindCommand, "sto_bare")
+	w.refused(w.raisesFor("sto_bare", "try_1", "base", letsIn), "no commit of its own")
+
+	w.try("try_own", allows(manned(smallFlow(t, "", raisesTrials)), commit, "ends"), Created{})
+	w.must(w.book.Revise("try_own", Revision{ID: commit}, satelle))
+	w.does(KindCommand, "try_own")
+	w.refused(w.raisesFor("try_own", "try_1", commit, letsIn), "a trial raises none")
+
+	w.applies(allows(manned(smallFlow(t, "", strings.Replace(raisesTrials, "trials = 2\n", "", 1))), "ccc", "ends"))
+	w.must(w.raisesFor("sto_1", "try_1", commit, letsIn))
+	if got := w.item("try_1").Trial; got.Story != "sto_1" || got.Step != "work" || got.Commit != commit || got.By != satelle.Name {
+		t.Errorf("the ledger says of the trial %+v", got)
+	}
+	w.must(w.book.Finish(w.item("sto_1").Open[""].Answer(Failed, "no"), satelle))
+	w.does(KindMove, "sto_1")
+	w.does(KindCommand, "sto_1")
+	w.refused(w.raisesFor("sto_1", "try_2", commit, letsIn), "step after of workflow small has no trials")
+}
+
+func TestScriptsRaiseNoMoreTrialsOfOneCommitThanTheirStepAllows(t *testing.T) {
+	t.Parallel()
+	w := raisingWorld(t)
+	commit := w.item("sto_1").Revision.ID
+	w.trialOf("try_person", commit, letsIn)
+	w.must(w.raisesFor("sto_1", "try_1", commit, letsIn))
+	w.must(w.book.Move("try_1", "gone", "", "not wanted", owner))
+	if !w.item("try_1").Ended {
+		t.Fatal("the first trial has not ended")
+	}
+	w.must(w.raisesFor("sto_1", "try_2", commit, letsIn))
+	w.refused(w.raisesFor("sto_1", "try_3", commit, letsIn), "step work allows 2")
+	if same := w.atWork("sto_same", "sto_1"); same != commit {
+		t.Fatalf("the second item is at %s", same)
+	}
+	w.refused(w.raisesFor("sto_same", "try_3", commit, letsIn), "step work allows 2")
+	w.must(w.raisesFor("sto_new", "try_3", w.atWork("sto_new", "a new commit"), letsIn))
+}
+
+func TestAScriptLetsATrialInOnlyWhenItsReviewHasPassed(t *testing.T) {
+	t.Parallel()
+	w := raisingWorld(t)
+	commit := w.item("sto_1").Revision.ID
+	other := w.atWork("sto_2", "another change")
+	admit := func(id, to string) error { return w.book.Admit("sto_1", id, to, "reviewed", satelle) }
+	reviewed := func(id string, v Verdict) {
+		t.Helper()
+		w.read(id)
+		w.must(w.book.Finish(w.startsGate(id, "shape").Answer(v, ""), satelle))
+	}
+	w.must(w.raisesFor("sto_1", "try_1", commit, letsIn))
+	w.refused(admit("try_1", "yard"), "has not passed")
+	w.read("try_1")
+	gate := w.startsGate("try_1", "shape")
+	w.refused(admit("try_1", "yard"), "has not passed")
+	w.must(w.book.Finish(gate.Answer(Passed, ""), satelle))
+	w.refused(admit("try_1", "gone"), "only lets a trial in to yard")
+	w.refused(w.book.Admit("sto_2", "try_1", "yard", "", satelle), "no trial that a script of sto_2 raised")
+	w.must(admit("try_1", "yard"))
+	if it := w.item("try_1"); it.Request == nil || it.Step != "door" {
+		t.Fatalf("the gates of the route are not judged\n%s", w.history("try_1"))
+	}
+	w.must(w.book.Finish(w.startsGate("try_1", "way").Answer(Passed, ""), satelle))
+	w.does(KindMove, "try_1")
+	w.at("try_1", "yard")
+	w.refused(admit("try_1", "yard"), "from a step before it")
+
+	w.must(w.raisesFor("sto_1", "try_failed", commit, letsIn))
+	reviewed("try_failed", Failed)
+	w.refused(admit("try_failed", "yard"), "has not passed")
+	w.trialOf("try_person", commit, letsIn)
+	reviewed("try_person", Passed)
+	w.refused(admit("try_person", "yard"), "no trial that a script of sto_1 raised")
+	w.refused(admit("sto_2", "yard"), "no trial that a script of sto_1 raised")
+
+	w.must(w.raisesFor("sto_2", "try_plain", other, strings.Replace(letsIn, "gates = [\"shape\"]\n", "", 1)))
+	w.refused(w.book.Admit("sto_2", "try_plain", "yard", "", satelle), "has not passed")
+	w.must(w.raisesFor("sto_2", "try_owner", other, strings.Replace(letsIn, `by = ["satelle"]`, `by = ["owner", "orchestrator"]`, 1)))
+	reviewed("try_owner", Passed)
+	w.refused(w.book.Admit("sto_2", "try_owner", "yard", "", satelle), "is for owner or orchestrator")
 }
