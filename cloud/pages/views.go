@@ -380,6 +380,9 @@ func (p page) Views() [][]place {
 		if len(f.entries) != 0 || f.kind == engine.InRunning {
 			work = add(work, f.Label, f.at, f.Size())
 		}
+		if f.kind == engine.InActions && p.kept.inbox() != nil {
+			work = add(work, "Inbox", atInbox, fmt.Sprint(p.kept.unread()))
+		}
 	}
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))

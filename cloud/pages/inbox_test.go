@@ -1,0 +1,297 @@
+package pages_test
+
+import (
+	"cmp"
+	"fmt"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+)
+
+const asked = home + "inbox"
+
+func wishing(set *engine.Set) {
+	essay := set.Workflows["essay"]
+	essay.Routes = append(essay.Routes, engine.Route{From: []string{"*"}, To: "printed", By: []string{"patron"}})
+	set.Workflows["essay"] = essay
+	set.Workflows["plea"] = engine.Workflow{Name: "plea", Start: "heard", Steps: map[string]engine.Step{
+		"heard":   {Command: "sift", Raises: &engine.Raises{Workflows: []string{"essay"}, Most: 3}, Pass: "sown"},
+		"sown":    {Stories: &engine.Awaited{Done: []string{"printed"}, Cancelled: "spurned"}, Pass: "reaped"},
+		"reaped":  {End: true},
+		"spurned": {End: true},
+	}, Routes: []engine.Route{{From: []string{"*"}, To: "spurned", By: []string{"patron"}}}}
+	set.Rules.Rule = []engine.Rule{{Category: "plea", Workflow: "plea"}}
+	set.Repositories = []string{"abbey", "mill"}
+	set.Inbox = &engine.Inbox{Workflow: "plea", Status: []engine.InboxStatus{
+		{Name: "unheard", Steps: []string{"heard"}, New: true},
+		{Name: "growing", Steps: []string{"sown"}},
+		{Name: "gone", Steps: []string{"reaped", "spurned"}},
+	}}
+}
+
+func (w *world) pleads(id, title, text string, from engine.Origin) {
+	w.t.Helper()
+	w.create(id, engine.Created{Title: title, Text: text, Category: "plea", Origin: from})
+}
+
+func (w *world) sows(id string, joined []string, stories ...engine.NewStory) {
+	w.t.Helper()
+	r := w.start(id).Answer(engine.Passed, "")
+	r.Stories = &engine.Given{New: stories, Open: joined}
+	w.must(w.book.Finish(r, machine))
+	w.start(id)
+}
+
+func seed(id, title, repository string) engine.NewStory {
+	return engine.NewStory{ID: id, Created: engine.Created{Title: title, Repository: repository, Revision: engine.Revision{ID: "rev-" + id}}}
+}
+
+func wished(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.apply(wishing)
+	w.pleads("ask_1", "Two wishes", "A song for the feast\nA <b>map</b> of the mill", engine.Origin{Source: "slack", Name: "#shop"})
+	w.pleads("ask_2", "A wish refused", "", engine.Origin{Source: "azure"})
+	w.pleads("ask_3", "One more verse", "", engine.Origin{})
+	w.pleads("ask_4", "A shorter psalm", "", engine.Origin{Source: "slack", Link: "https://chat.example/4"})
+	w.create("sto_open", engine.Created{Title: "An old song"})
+	w.sows("ask_1", []string{"sto_open"}, seed("sto_song", "The song", "abbey"), seed("sto_map", "The map", "mill"))
+	w.must(w.book.Move("ask_2", "spurned", "", "no", patron))
+	return w
+}
+
+func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	w.must(w.book.Move("sto_song", "printed", "", "sung", patron))
+	w.must(w.book.Move("sto_map", "binned", "", "lost", patron))
+	body := w.page(asked)
+	w.equal("the statuses", headsOf(body), "unheard 2", "growing 1")
+	w.equal("the requests", entriesOf(body), "ask_4", "ask_3", "ask_1")
+	for id, want := range map[string]string{
+		"ask_1": "ask_1 growing slack Two wishes 1 of 3 done 20",
+		"ask_3": "ask_3 unheard the terminal One more verse — 20",
+	} {
+		if got := words(w.rowOf(body, id)); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " UTC") {
+			t.Errorf("%s stands as %q, and not as %q with its age", id, got, want)
+		}
+	}
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		plea := set.Workflows["plea"]
+		plea.Steps["sifted"] = plea.Steps["heard"]
+		delete(plea.Steps, "heard")
+		plea.Start = "sifted"
+		set.Workflows["plea"] = plea
+		set.Inbox.Status[0].Steps = []string{"sifted"}
+	})
+	w.equal("with a step that is no longer there", headsOf(w.page(asked)), "growing 1", "heard 2")
+	for i := range 101 {
+		w.pleads(fmt.Sprintf("ask_m%03d", i), "", "", engine.Origin{})
+	}
+	w.equal("the first page", headsOf(w.page(asked)), "unheard 101")
+	w.equal("the second page", headsOf(w.page(asked+"?page=2")), "unheard 101", "growing 1", "heard 2")
+	if body := w.page(opens(asked, "ask_1")); !slices.Contains(entriesOf(body), "ask_1") || !strings.Contains(body, `class="detail"`) {
+		t.Error("a request of the second page does not open by its address")
+	}
+}
+
+func (w *world) unfoldedAt(path, id string) string {
+	w.t.Helper()
+	_, detail, ok := strings.Cut(rowsOf(w.page(opens(path, id)))["s-"+id], `<tr class="detail">`)
+	if !ok {
+		w.t.Fatalf("%s does not open", id)
+	}
+	return detail
+}
+
+func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	detail := w.unfoldedAt(asked, "ask_1")
+	if !strings.Contains(detail, "A song for the feast\nA &lt;b&gt;map&lt;/b&gt; of the mill") {
+		t.Errorf("the words are not as they were written: %s", detail)
+	}
+	if by := words(fieldsOf(detail)["Asked by"]); !strings.HasPrefix(by, "ann through the terminal, 20") || !strings.HasSuffix(by, " UTC") {
+		t.Errorf("it was asked by %q", by)
+	}
+	w.showsField("its origin", detail, "From", "slack #shop")
+	w.showsField("its stories", detail, "Stories", "An old song idea The song idea, abbey The map idea, mill")
+	stories := linksOf(fieldsOf(detail)["Stories"])
+	w.equal("they lead to their pages", hrefs(stories), listed+"/sto_open", listed+"/sto_song", listed+"/sto_map")
+	w.shows(stories[2].href, "The map", "Repository mill")
+	if !strings.Contains(detail, `href="`+listed+`/ask_1">Open the request</a>`) {
+		t.Error("the request does not lead to its page")
+	}
+	w.showsField("an origin with a link", w.unfoldedAt(asked, "ask_4"), "From", "slack https://chat.example/4")
+	w.showsField("a request with no text", w.unfoldedAt(asked, "ask_3"), "Request", "One more verse")
+}
+
+func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	b, page := w.browse(asked)
+	if ids := entriesOf(page.Body); slices.Contains(ids, "ask_2") {
+		t.Errorf("a closed request is among %v", ids)
+	}
+	turn := func(says string) {
+		t.Helper()
+		i := slices.IndexFunc(linksIn(page.Body), func(l link) bool { return l.text == says })
+		if i < 0 {
+			t.Fatalf("there is no switch %q:\n%s", says, words(page.Body))
+		}
+		page = b.Open(page.URL.Scheme + "://" + page.URL.Host + asked + linksIn(page.Body)[i].href)
+	}
+	turn("not ended (1 ended) × remove")
+	w.equal("with those that ended", headsOf(page.Body), "unheard 2", "growing 1", "gone 1")
+	page = turned(t, b, page, "ask_2")
+	if !strings.Contains(rowsOf(page.Body)["s-ask_2"], `class="detail"`) || page.URL.Query().Get("ended") == "" {
+		t.Errorf("%s does not open the closed request with the switch on", page.URL)
+	}
+	turn("with those that ended × remove")
+	w.equal("with the switch off", headsOf(page.Body), "unheard 2", "growing 1")
+	w.must(w.book.Move("ask_1", "spurned", "", "no", patron))
+	w.must(w.book.Move("ask_3", "spurned", "", "no", patron))
+	w.must(w.book.Move("ask_4", "spurned", "", "no", patron))
+	w.shows(asked, "not ended (4 ended)", "No request is open.")
+}
+
+func turned(t *testing.T, b *browsertest.Browser, page *browsertest.Page, id string) *browsertest.Page {
+	t.Helper()
+	button := regexp.MustCompile(`<button class="turn" name="([^"]*)" value="` + id + `" formaction="([^"]*)" form="list-inbox"`).FindStringSubmatch(page.Body)
+	if button == nil {
+		t.Fatalf("%s has no button that opens %s", page.URL, id)
+	}
+	q := url.Values{button[1]: {id}}
+	for _, kept := range regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`).FindAllStringSubmatch(between(page.Body, `<form id="list-inbox" method="get">`, "</form>"), -1) {
+		q.Add(kept[1], kept[2])
+	}
+	return b.Open(page.URL.Scheme + "://" + page.URL.Host + page.URL.Path + "?" + q.Encode() + button[2])
+}
+
+func linksIn(body string) []link {
+	return linksOf(strings.NewReplacer(`<a class="chip" `, "<a ", `<a class="chip standard" `, "<a ").Replace(body))
+}
+
+func TestAStoryNamesTheRequestItCameFrom(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	w.create("sto_alone", engine.Created{Title: "Alone"})
+	for id, want := range map[string][]string{"sto_song": {listed + "/ask_1"}, "sto_open": {listed + "/ask_1"}, "sto_alone": nil} {
+		about := fieldsOf(w.page(listed + "/" + id))["Request"]
+		w.equal("the request of "+id, hrefs(linksOf(about)), want...)
+		if want != nil && words(about) != "Two wishes" {
+			t.Errorf("%s names its request as %q", id, words(about))
+		}
+	}
+}
+
+func TestTheSearchFindsARequestByItsWordsAndItsSource(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	w.create("sto_else", engine.Created{Title: "Alone", Origin: engine.Origin{Source: "azure", Name: "#shop"}})
+	for query, want := range map[string][]string{
+		"q=feast":             {"ask_1"},
+		"q=slack":             {"ask_1", "ask_4"},
+		"q=source%3Aslack":    {"ask_1", "ask_4"},
+		"q=%23shop":           {"ask_1"},
+		"q=azure":             nil,
+		"q=azure&ended=1":     {"ask_2"},
+		"q=psalm+slack":       {"ask_4"},
+		"q=source%3Aterminal": nil,
+	} {
+		got := entriesOf(w.page(listed + "?" + query))
+		slices.Sort(got)
+		w.equal(query, got, want...)
+	}
+}
+
+func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	at := func(path, title, active string) {
+		t.Helper()
+		body := w.page(path)
+		if h := words(between(body, "<h1>", "</h1>")); h != title {
+			t.Errorf("%s opens on %q, and not on %q", path, h, title)
+		}
+		if on := words(between(body, `aria-current="page">`, "</a>")); on != active {
+			t.Errorf("%s has %q marked, and not %q", path, on, active)
+		}
+	}
+	at(home, "Now", "Now")
+	at(asked, "Inbox", "Inbox 2")
+	w.equal("with no action", textsOf(viewsOf(w.page(home))[:2]), "Now", "Inbox 2")
+	w.sows("ask_3", nil, seed("sto_verse", "The verse", ""))
+	at(asked, "Inbox", "Inbox 1")
+	w.create("sto_judged", engine.Created{Title: "Judged"})
+	w.toPatron("sto_judged")
+	views := viewsOf(w.page(home))
+	w.equal("with an action", textsOf(views[:3]), "Now", "Actions 1", "Inbox 1")
+	w.equal("they lead to their pages", hrefs(views[:3]), home, home+"needs", asked)
+	w.apply(func(set *engine.Set) {
+		wishing(set)
+		set.Inbox = nil
+	})
+	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:2]), "Now", "Actions 1")
+	if code := w.get(asked).Code; code != 404 {
+		t.Errorf("without an inbox its address answers %d", code)
+	}
+}
+
+func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T) {
+	w := wished(t)
+	long := strings.Repeat("a wish that goes on ", 20)
+	w.pleads("ask_long", long, long+"\n"+strings.Repeat("x", 300), engine.Origin{Source: "a source with a very long name of its own", Name: strings.Repeat("y", 200)})
+	w.sows("ask_long", nil, seed("sto_long", long, "abbey"))
+	b, page := w.browse(asked)
+	page = turned(t, b, page, "ask_1")
+	if !strings.Contains(page.Body, `class="detail"`) {
+		t.Fatal("without scripts a request does not open")
+	}
+	page = b.Click(page, "The song")
+	if page.URL.Path != listed+"/sto_song" {
+		t.Errorf("a story of the request leads to %s", page.URL)
+	}
+	if page = b.Click(page, "Two wishes"); page.URL.Path != listed+"/ask_1" {
+		t.Errorf("the request of the story leads to %s", page.URL)
+	}
+
+	c, _ := w.chromium(asked)
+	base := originOf(c)
+	dir, err := filepath.Abs(cmp.Or(os.Getenv("SATELLE_TEST_SHOTS"), t.TempDir()))
+	w.must(err)
+	w.must(os.MkdirAll(dir, 0o755))
+	for _, width := range []int{390, 1440} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, opens(asked, "ask_long"), scheme, width)
+			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
+			var seen struct {
+				Sideways bool
+				Narrow   []string
+			}
+			c.Run(`(() => ({Sideways: document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.table-scroll')].some(e => e.scrollWidth > e.clientWidth),
+				Narrow: [...document.querySelectorAll('.opened dt')].filter(e => ['ID', 'Source', 'Progress'].includes(e.textContent) && e.getClientRects().length).map(e => e.textContent)}))()`, &seen)
+			if seen.Sideways {
+				t.Errorf("%s the inbox scrolls sideways", at)
+			}
+			want := []string{"ID", "Source", "Progress"}
+			if width == 1440 {
+				want = nil
+			}
+			w.equal(at+" the opened row repeats", seen.Narrow, want...)
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+			}
+			c.Shoot(filepath.Join(dir, fmt.Sprintf("inbox-%d-%s.png", width, scheme)))
+		}
+	}
+}

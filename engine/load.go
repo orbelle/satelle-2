@@ -36,6 +36,7 @@ type file struct {
 	Groups     []Group
 	Waiting    *Waiting
 	Requests   *Requests
+	Inbox      *Inbox
 }
 
 type UnknownKey string
@@ -123,6 +124,10 @@ func (s *Set) add(name string) error {
 	if f.Requests != nil {
 		once("table requests")
 		s.Requests = f.Requests
+	}
+	if f.Inbox != nil {
+		once("table inbox")
+		s.Inbox = f.Inbox
 	}
 	s.Groups = append(s.Groups, f.Groups...)
 	return twice

@@ -71,6 +71,18 @@
 {{template "list" ($page.Entries .)}}</section>
 {{end}}{{template "close" .}}{{end}}
 
+{{define "inbox"}}{{template "open" .}}{{template "find" .}}
+<h1>Inbox</h1>{{$page := .}}
+{{with .Content}}<div class="list"><form id="list-inbox" method="get">{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}</form>
+<div class="picked">{{template "turn" .}}</div>
+{{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
+{{template "rows" ($page.Requests .)}}</section>
+{{else}}<p class="empty">No request is open.</p>{{end}}</div>
+{{template "cut" .}}{{end}}
+{{template "close" .}}{{end}}
+
+{{define "turn"}}{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}{{end}}
+
 {{define "view"}}{{template "open" .}}{{template "find" .}}
 {{$page := .}}{{with .Content}}<h1>{{.Label}} <span class="count">{{.Size}}</span></h1>
 {{with .Queue}}<section class="panel"><p>{{.What}}</p>
@@ -199,7 +211,7 @@
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">{{.Count}} / {{.All}}</span></div>
 {{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
-<div class="picked">{{if .Ended}}<a class="chip" href="{{.Turn}}">with those that ended <span aria-hidden="true">×</span><i> remove</i></a>{{else}}<a class="chip standard" href="{{.Turn}}">not ended <small>({{.Hidden}} ended)</small> <span aria-hidden="true">×</span><i> remove</i></a>{{end}}
+<div class="picked">{{template "turn" .}}
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
@@ -221,7 +233,8 @@
 <dt>ID</dt><dd>{{.Item.ID}}</dd>
 <dt>Workflow</dt><dd>{{.Item.Workflow}}</dd>
 <dt>Step</dt><dd>{{.Item.Step}}</dd>
-{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
+{{if .Asked}}<dt>Request</dt><dd>{{range $i, $from := .Asked}}{{if $i}}<br>{{end}}<a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a>{{end}}</dd>
+{{end}}{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
 {{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
 {{end}}{{if .Item.Tags}}<dt>Tags</dt><dd>{{range .Item.Tags}}<a class="term" href="{{$page.TagAt .}}">{{.}}</a> {{end}}</dd>

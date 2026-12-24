@@ -239,11 +239,11 @@ func (l *list) changed(change func(url.Values)) string {
 	return "?" + q.Encode()
 }
 
-func (l *list) fits(it *engine.Item, hosts []cloud.Host) bool {
+func (l *list) fits(k *kept, it *engine.Item) bool {
 	if l.Words == "" && len(l.Picked) == 0 {
 		return true
 	}
-	all := chips(it, hosts)
+	all := chips(it, k.hosts)
 	for _, p := range l.Picked {
 		if !slices.Contains(all, p.chip) {
 			return false
@@ -252,6 +252,9 @@ func (l *list) fits(it *engine.Item, hosts []cloud.Host) bool {
 	text := it.ID + "\n" + it.Title + "\n" + it.Text
 	for _, c := range all {
 		text += "\n" + c.Key + ":" + c.Text
+	}
+	if k.request(it) {
+		text += "\nsource:" + from(it)
 	}
 	text = strings.ToLower(text)
 	return !slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
@@ -294,7 +297,7 @@ func stories(k *kept, r *http.Request) (string, any, bool) {
 	var groups []found
 	add := func(g found, entries []placed) {
 		for _, e := range entries {
-			if e.it != nil && (l.Show == viewAll || l.Show == kindOf(e.it)) && l.fits(e.it, k.hosts) {
+			if e.it != nil && (l.Show == viewAll || l.Show == kindOf(e.it)) && l.fits(k, e.it) {
 				all = append(all, hit{e, len(groups)})
 				g.Count++
 			}

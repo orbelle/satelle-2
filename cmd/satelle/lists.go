@@ -93,7 +93,7 @@ type row struct {
 }
 
 func rowOf(f *host.Factory, it engine.Item) row {
-	origin := host.OriginOf(&it)
+	origin := it.Source(cloud.Means)
 	r := row{ID: it.ID, Title: it.Title, Workflow: it.Workflow, Step: it.Step, Ended: it.Ended, Category: it.Category, Tags: it.Tags,
 		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Commit: f.CommitOf(it), Trial: it.Trial,
 		Source: origin.Source, SourceName: origin.Name, SourceLink: origin.Link, From: it.From, Stories: f.StoriesOf(it)}

@@ -76,20 +76,6 @@ func (f *Factory) answeredStories(stories, joins json.RawMessage) (*engine.Given
 	return f.raising(all, open)
 }
 
-func OriginOf(it *engine.Item) engine.Origin { return raisedBy(it).With(it.Origin) }
-
-func raisedBy(it *engine.Item) engine.Origin {
-	switch {
-	case it.Queue != "":
-		return engine.Origin{Source: "a queue", Name: it.Queue}
-	case it.Run != nil:
-		return engine.Origin{Source: "a schedule", Name: it.Run.Schedule}
-	case it.Raised.Item != "":
-		return engine.Origin{Source: "a step", Name: it.Raised.Item}
-	}
-	return engine.Origin{Source: cloud.Means(it.Raised.Kind, it.Raised.Host), Name: it.Raised.By}
-}
-
 func (f *Factory) StoriesOf(it engine.Item) (all []engine.Linked) {
 	f.Book.View(func(_ engine.Applied, state engine.State) { all = state.Linked(it.Stories) })
 	return all
@@ -99,7 +85,7 @@ func linked(views []engine.View, state engine.State) {
 	for _, v := range views {
 		for i, e := range v.Entries {
 			if it := state.Items[e.ID]; it != nil {
-				v.Entries[i].Origin, v.Entries[i].From, v.Entries[i].Stories = OriginOf(it), it.From, state.Linked(it.Stories)
+				v.Entries[i].Origin, v.Entries[i].From, v.Entries[i].Stories = it.Source(cloud.Means), it.From, state.Linked(it.Stories)
 			}
 		}
 	}

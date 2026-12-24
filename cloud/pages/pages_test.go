@@ -682,7 +682,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -693,7 +693,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		}
 		for _, m := range regexp.MustCompile("\"([^\"\n]*)\"").FindAllStringSubmatch(string(data), -1) {
 			if !strings.Contains(m[1], "/") {
-				held.WriteString(strings.Replace(m[1], "done in 24 hours", "", 1) + "\n")
+				held.WriteString(strings.NewReplacer("done in 24 hours", "", "of %d done", "").Replace(m[1]) + "\n")
 			}
 		}
 	}
