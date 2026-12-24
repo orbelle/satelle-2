@@ -273,6 +273,8 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 		}
 	}
 	said("before the first measurement", "load: not measured yet")
+	s.Machine = &cloud.Load{Number: 2, Most: 4, Why: "it began with the 2 places that it had when it stopped"}
+	said("where it began", "load: takes 2 of 4 items at once: it began with the 2 places that it had when it stopped", "not measured yet")
 	s.Machine = &cloud.Load{Number: 3, Most: 4, Why: "cpu use is 93% and the most is 80%", Measures: []cloud.Measure{{Name: "cpu use", Value: 93}, {Name: "io pressure", Fault: "gone"}}}
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }

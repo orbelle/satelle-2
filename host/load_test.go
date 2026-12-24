@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -236,14 +237,16 @@ func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 
 func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 	const (
-		judged   = "machine.load"
-		assumed  = "parallel"
-		pressure = "machine.pressure"
+		judged    = "machine.load"
+		assumed   = "parallel"
+		pressure  = "machine.pressure"
+		unlimited = "no limit"
 	)
 	limits := map[string]string{
-		judged:   "[machine]\nitems = 3\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n",
-		assumed:  "[parallel]\nlimit = 3\n",
-		pressure: "[machine]\nitems = 3\n[machine.pressure]\ncpu = 30\n",
+		unlimited: "[machine]\nitems = 3\n",
+		judged:    "[machine]\nitems = 3\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n",
+		assumed:   "[parallel]\nlimit = 3\n",
+		pressure:  "[machine]\nitems = 3\n[machine.pressure]\ncpu = 30\n",
 	}
 	for name, c := range map[string]struct {
 		machines string
@@ -252,7 +255,7 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 	}{
 		"dynamic is false":          {"[machines.\"this.lan\"]\ndynamic = false\n", []string{judged, assumed, pressure}, true},
 		"dynamic is true":           {"[machines.\"this.lan\"]\ndynamic = true\n", []string{judged}, false},
-		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, pressure}, false},
+		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, pressure, unlimited}, false},
 		"only another one is named": {"[machines.other]\ndynamic = false\n", []string{judged}, false},
 	} {
 		for _, of := range c.with {
@@ -267,20 +270,25 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 				w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
 				write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
 				start := time.Now()
+				items, refused := 3, of == pressure && !c.all
+				if (of == judged || of == assumed) && !c.all {
+					items = 1
+				}
+				config, err := w.Config(t.Context())
+				must(t, err)
+				w.left(1, start.Add(-5*time.Minute))
+				w.recall(false, start)
+				if got := w.number(config); got != items {
+					t.Errorf("it begins with %d items, and not %d", got, items)
+				}
 				for i := range 12 {
 					stat(t, 100*i, 0)
 					must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
 				}
 				must(t, w.learn(t.Context()))
-				config, err := w.Config(t.Context())
-				must(t, err)
 				var o offer
 				must(t, json.Unmarshal(w.offer(t.Context()), &o))
 				why, full := w.room(t.Context(), engine.Action{Item: "sto_1"})
-				items, refused := 3, of == pressure && !c.all
-				if of != pressure && !c.all {
-					items = 1
-				}
 				if got := w.number(config); got != items || o.Items != items {
 					t.Errorf("it takes %d items and offers %d, and not %d", got, o.Items, items)
 				}
@@ -295,5 +303,146 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+func (w *trial) left(number int, at time.Time) {
+	w.t.Helper()
+	text, err := json.Marshal(cloud.Load{At: at, Number: number, Most: 9, Why: "it is hot", By: cpuUse})
+	must(w.t, err)
+	write(w.t, w.runtime(loadFile), string(text))
+}
+
+func (w *trial) kept() (l cloud.Load) {
+	w.t.Helper()
+	must(w.t, json.Unmarshal([]byte(read(w.t, w.runtime(), loadFile)), &l))
+	return l
+}
+
+func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
+	const (
+		judged  = "items = 4\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n"
+		assumed = "items = 4\n[parallel]\nlimit = 4\n"
+	)
+	for name, c := range map[string]struct {
+		config string
+		places int
+		ago    time.Duration
+		broken bool
+		items  int
+		want   int
+		why    string
+		by     string
+	}{
+		"it stopped 59 minutes ago":          {judged, 3, 59 * time.Minute, false, 1, 3, "it began with the 3 places that it had when it stopped", cpuUse},
+		"it may have fewer now":              {judged, 9, 5 * time.Minute, false, 0, 4, "it began with the 4 places that it had when it stopped", ""},
+		"it stopped 61 minutes ago":          {judged, 3, 61 * time.Minute, false, 2, 2, "it began with the 2 items that it still had", ""},
+		"it never ran and has nothing":       {judged, 0, 0, false, 0, 1, "it began with one place, and had no item", ""},
+		"what it left cannot be read":        {judged, 0, 0, true, 2, 2, "it began with the 2 items that it still had", ""},
+		"it has more items than it may take": {judged, 3, 2 * time.Hour, false, 5, 4, "it began with the 5 items that it still had", ""},
+		"the limits are those of parallel":   {assumed, 2, time.Minute, false, 0, 2, "it began with the 2 places that it had when it stopped", cpuUse},
+		"those of parallel, and it was away": {assumed, 2, 2 * time.Hour, false, 1, 1, "it began with the 1 item that it still had", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newSmall(t)
+			proc(t)
+			w.parallel("items = 2\n", c.config)
+			for i := range c.items {
+				id := fmt.Sprintf("sto_%d", i+1)
+				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+				w.begin(id, worker)
+			}
+			now := time.Now()
+			if c.places != 0 {
+				w.left(c.places, now.Add(-c.ago))
+			}
+			if c.broken {
+				write(t, w.runtime(loadFile), "{\"number\": 4")
+			}
+			w.recall(false, now)
+			must(t, w.learn(t.Context()))
+			config, err := w.Config(t.Context())
+			must(t, err)
+			var o offer
+			must(t, json.Unmarshal(w.offer(t.Context()), &o))
+			if got := w.number(config); got != c.want || o.Items != c.want {
+				t.Errorf("it begins with %d places and offers %d, and not %d", got, o.Items, c.want)
+			}
+			if l := w.kept(); l.Number != c.want || l.Most != 4 || l.Why != c.why || l.By != c.by || !l.At.Equal(now) {
+				t.Errorf("status is left %+v", l)
+			}
+		})
+	}
+}
+
+func TestTheNumberMovesByOneFromWhereItBegan(t *testing.T) {
+	const began = "it began with the 2 places that it had when it stopped"
+	begins := func(t *testing.T) (w *trial, reads func(busy, want int, says bool)) {
+		w = newSmall(t)
+		proc(t)
+		w.parallel("items = 2\n", "items = 4\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n")
+		now, all, used := time.Now(), 0, 0
+		w.left(2, now.Add(-time.Minute))
+		w.recall(false, now)
+		stat(t, 0, 0)
+		must(t, w.measure(t.Context(), now))
+		return w, func(busy, want int, says bool) {
+			t.Helper()
+			now, all, used = now.Add(measuring), all+100, used+busy
+			stat(t, used, all-used)
+			must(t, w.measure(t.Context(), now))
+			if l := w.kept(); l.Number != want || strings.Contains(l.Why, began) != says {
+				t.Fatalf("at %d%% the number is %d and not %d: %s", busy, l.Number, want, l.Why)
+			}
+		}
+	}
+	t.Run("it rises", func(t *testing.T) {
+		w, reads := begins(t)
+		if l := w.kept(); l.Number != 2 || l.Why != began {
+			t.Fatalf("before two readings: %+v", l)
+		}
+		for range 3 {
+			reads(50, 2, true)
+		}
+		for range 4 {
+			reads(50, 3, false)
+		}
+		reads(50, 4, false)
+	})
+	t.Run("it falls", func(t *testing.T) {
+		_, reads := begins(t)
+		reads(90, 2, true)
+		reads(90, 2, true)
+		reads(90, 1, false)
+		reads(50, 1, false)
+	})
+	t.Run("the machine may take fewer", func(t *testing.T) {
+		w, reads := begins(t)
+		reads(50, 2, true)
+		w.parallel("items = 4\n", "items = 1\n")
+		reads(50, 1, false)
+	})
+}
+
+func TestAMachineThatWasAwayCountsOnlyTheItemsThatTheOthersLeftIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.items = 3
+	fl := s.fleet(2, "[machine.load]\ncpu = 100\ndown = \"1h\"\nup = \"1h\"\n",
+		map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": perHost, "look": "true\n"})
+	fl.ready()
+	b := fl.hosts[1]
+	b.stop()
+	for _, id := range []string{"sto_1", "sto_2"} {
+		b.raise(id)
+		b.begin(id, "host 2")
+	}
+	b.left(3, time.Now().Add(-2*time.Hour))
+	b.serve()
+	b.until("it holds the common ledger and counts again", func() bool {
+		return slices.Equal(b.events0(), fl.hosts[0].events0()) && b.kept().Why == "it began with one place, and had no item"
+	})
+	if n := b.kept().Number; n != 1 {
+		t.Errorf("it begins with %d places", n)
 	}
 }

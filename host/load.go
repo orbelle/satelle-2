@@ -17,9 +17,10 @@ import (
 )
 
 const (
-	measuring = 15 * time.Second
-	longest   = 8
-	loadFile  = "load.json"
+	measuring  = 15 * time.Second
+	longest    = 8
+	remembered = time.Hour
+	loadFile   = "load.json"
 
 	cpuUse     = "cpu use"
 	freeMemory = "free memory"
@@ -106,12 +107,14 @@ func (l Limits) past(m cloud.Measure) string {
 }
 
 type governor struct {
-	number int
-	wait   int
-	rose   bool
-	calm   time.Time
-	past   map[string]time.Time
-	by     string
+	number  int
+	wait    int
+	rose    bool
+	calm    time.Time
+	past    map[string]time.Time
+	by      string
+	began   string
+	counted bool
 }
 
 func (g *governor) change(by int) {
@@ -119,6 +122,7 @@ func (g *governor) change(by int) {
 	g.rose = by > 0
 	g.calm = time.Time{}
 	clear(g.past)
+	g.began, g.counted = "", false
 }
 
 func (g *governor) next(now time.Time, limits *Limits, most int, measures []cloud.Measure) cloud.Load {
@@ -131,7 +135,9 @@ func (g *governor) next(now time.Time, limits *Limits, most int, measures []clou
 	if g.number == 0 {
 		*g = governor{number: most, wait: 1, past: map[string]time.Time{}}
 	}
-	g.number = min(g.number, most)
+	if g.number > most {
+		g.number, g.began, g.counted = most, "", false
+	}
 	worst, by, since := "", "", now
 	for _, m := range measures {
 		why := limits.past(m)
@@ -153,6 +159,9 @@ func (g *governor) next(now time.Time, limits *Limits, most int, measures []clou
 	}
 	if g.number == most {
 		g.by = ""
+	}
+	if g.began != "" {
+		l.Why += "; " + g.began
 	}
 	l.Number, l.By = g.number, g.by
 	return l
@@ -202,6 +211,13 @@ type gauge struct {
 	busy, all float64
 	governor  governor
 	last      *cloud.Load
+	start     *beginning
+}
+
+type beginning struct {
+	at   time.Time
+	left cloud.Load
+	mine bool
 }
 
 func measured(name string, value float64, err error) cloud.Measure {
@@ -280,16 +296,124 @@ func unused() (float64, error) {
 	return 100 * available / found["MemTotal"], nil
 }
 
+func (f *Factory) recall(mine bool, now time.Time) {
+	s := &beginning{at: now, mine: mine}
+	if data, err := os.ReadFile(f.runtime(loadFile)); err != nil || json.Unmarshal(data, &s.left) != nil {
+		s.left = cloud.Load{}
+	}
+	g := &f.gauge
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.at, g.busy, g.all, g.governor, g.last, g.start = time.Time{}, 0, 0, governor{}, nil, s
+}
+
+func (f *Factory) settle(c Config) error {
+	g := &f.gauge
+	g.mu.Lock()
+	settled := g.start == nil
+	g.mu.Unlock()
+	if settled {
+		return nil
+	}
+	had := len(f.has(c)[f.me()])
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	s := g.start
+	if s == nil {
+		return nil
+	}
+	g.start = nil
+	if c.Machine.Load == nil {
+		if !s.mine {
+			os.Remove(f.runtime(loadFile))
+		}
+		return nil
+	}
+	most := c.Machine.Items
+	now := governor{wait: 1, past: map[string]time.Time{}}
+	if s.left.Number > 0 && s.at.Sub(s.left.At) < remembered {
+		now.number = min(s.left.Number, most)
+		now.began = fmt.Sprintf("it began with the %s that it had when it stopped", several(now.number, "place"))
+		if now.number < most {
+			now.by = s.left.By
+		}
+	} else {
+		now.count(had, most)
+		now.counted = true
+	}
+	g.governor = now
+	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: most, Why: now.began, By: now.by})
+}
+
+func (f *Factory) recount(ctx context.Context) error {
+	c, err := f.Config(ctx)
+	if err != nil {
+		return nil
+	}
+	if err := f.settle(c); err != nil {
+		return err
+	}
+	g := &f.gauge
+	g.mu.Lock()
+	counted := g.governor.counted
+	g.mu.Unlock()
+	if !counted {
+		return nil
+	}
+	has := len(f.has(c)[f.me()])
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if !g.governor.counted {
+		return nil
+	}
+	g.governor.count(has, c.Machine.Items)
+	g.governor.counted = false
+	l := *g.last
+	l.Number, l.Most, l.Why = g.governor.number, c.Machine.Items, g.governor.began
+	return f.keepLoad(l)
+}
+
+func (g *governor) count(items, most int) {
+	g.number = min(max(items, 1), most)
+	g.began = "it began with one place, and had no item"
+	if items > 0 {
+		g.began = fmt.Sprintf("it began with the %s that it still had", several(items, "item"))
+	}
+}
+
+func several(n int, what string) string {
+	if n != 1 {
+		what += "s"
+	}
+	return fmt.Sprintf("%d %s", n, what)
+}
+
+func (f *Factory) keepLoad(l cloud.Load) error {
+	f.gauge.last = &l
+	text, err := json.Marshal(l)
+	if err != nil {
+		return err
+	}
+	part := f.runtime("load.part")
+	if err := writeFile(part, string(text)); err != nil {
+		return err
+	}
+	return os.Rename(part, f.runtime(loadFile))
+}
+
 func (f *Factory) measure(ctx context.Context, now time.Time) error {
+	c, err := f.Config(ctx)
+	if err != nil {
+		return err
+	}
+	if err := f.settle(c); err != nil {
+		return err
+	}
 	g := &f.gauge
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.at.IsZero() && now.Sub(g.at) < measuring {
 		return nil
-	}
-	c, err := f.Config(ctx)
-	if err != nil {
-		return err
 	}
 	first := g.at.IsZero()
 	g.at = now
@@ -301,16 +425,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	if c.Machine.steady {
 		l.Why = machinesFile + " has dynamic = false for this machine"
 	}
-	g.last = &l
-	text, err := json.Marshal(l)
-	if err != nil {
-		return err
-	}
-	part := f.runtime("load.part")
-	if err := writeFile(part, string(text)); err != nil {
-		return err
-	}
-	return os.Rename(part, f.runtime(loadFile))
+	return f.keepLoad(l)
 }
 
 func (f *Factory) loaded() *cloud.Load {
@@ -329,6 +444,7 @@ func (f *Factory) loaded() *cloud.Load {
 }
 
 func (f *Factory) number(c Config) int {
+	f.settle(c)
 	if l := f.loaded(); c.Machine.Load != nil && l != nil {
 		return min(l.Number, c.Machine.Items)
 	}

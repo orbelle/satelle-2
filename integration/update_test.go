@@ -9,7 +9,7 @@ import (
 func TestAMachineTakesANewReleaseWhileAnAgentWorks(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	prime, _ := w.shared(w.older, "items = 1\nfollow_prime = true")
+	prime, _ := w.shared(w.older, "items = 1\nfollow_prime = true\nload = { cpu = 100, down = \"1m\", up = \"1h\" }")
 	runs := func(r release) func() bool {
 		return func() bool {
 			var versions []string
@@ -28,6 +28,9 @@ func TestAMachineTakesANewReleaseWhileAnAgentWorks(t *testing.T) {
 	w.await("both machines run the newer release", runs(w.newer))
 	if n := prime.status().workers(); n != 2 {
 		t.Errorf("after the update %d machines work", n)
+	}
+	if said := prime.ok("status"); !strings.Contains(said, "takes 1 of 1 items at once") || !strings.Contains(said, "it began with the 1 place that it had when it stopped") {
+		t.Errorf("status does not say where the number began:\n%s", said)
 	}
 	goOn()
 	w.await("the stories end", func() bool { return prime.ended(ids...) })

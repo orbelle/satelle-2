@@ -276,6 +276,9 @@ func (f *Factory) learn(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
+	if err := f.settle(c); err != nil {
+		return err
+	}
 	f.able.under(c.Machine.Pressure)
 	look, known := f.looks(ctx)
 	self := f.self()

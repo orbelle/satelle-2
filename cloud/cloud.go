@@ -462,6 +462,9 @@ func (l Load) Takes() string {
 }
 
 func (l Load) Measured() string {
+	if len(l.Measures) == 0 {
+		return "not measured yet"
+	}
 	var said []string
 	for _, m := range l.Measures {
 		if m.Fault != "" {
