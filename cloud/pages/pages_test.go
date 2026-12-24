@@ -57,6 +57,7 @@ type source struct {
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
 	slack     *cloud.SlackLink
+	cleared   map[string][]cloud.Clear
 }
 
 type personKey struct{}
@@ -152,13 +153,64 @@ func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	return s.hosts, nil
 }
 
-func (s *source) Look(_ context.Context, factory string) func(context.Context) (pages.Seen, error) {
+func (s *source) Look(ctx context.Context, factory string) func(context.Context) (pages.Seen, error) {
 	return func(context.Context) (pages.Seen, error) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.looked++
 		return pages.Seen{Head: uint64(len(s.events[factory])), Hosts: s.seen}, s.unseen
 	}
+}
+
+func (s *source) Cleared(ctx context.Context, _ string) []cloud.Clear {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.cleared[s.of(ctx)])
+}
+
+func (s *source) Clear(ctx context.Context, _ string, c cloud.Clear) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.cleared == nil {
+		s.cleared = map[string][]cloud.Clear{}
+	}
+	who := s.of(ctx)
+	c.Made = time.Now()
+	s.cleared[who] = append(slices.DeleteFunc(s.cleared[who], func(o cloud.Clear) bool { return o.Key == c.Key }), c)
+	return nil
+}
+
+func (s *source) Clearers(ctx context.Context, each func(ctx context.Context, factory string)) error {
+	s.mu.Lock()
+	var all []string
+	for who, held := range s.cleared {
+		if len(held) != 0 {
+			all = append(all, who)
+		}
+	}
+	s.mu.Unlock()
+	for _, who := range all {
+		each(context.WithValue(ctx, personKey{}, who), "fac_1")
+	}
+	return nil
+}
+
+func (s *source) Settle(ctx context.Context, _ string, ended, lowered []cloud.Clear) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	who := s.of(ctx)
+	same := func(c cloud.Clear) func(cloud.Clear) bool {
+		return func(o cloud.Clear) bool { return o.Key == c.Key && o.Made.Equal(c.Made) }
+	}
+	for _, c := range ended {
+		s.cleared[who] = slices.DeleteFunc(s.cleared[who], same(c))
+	}
+	for _, c := range lowered {
+		if i := slices.IndexFunc(s.cleared[who], same(c)); i >= 0 {
+			s.cleared[who][i].Level = c.Level
+		}
+	}
+	return nil
 }
 
 func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {

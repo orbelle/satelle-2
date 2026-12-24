@@ -214,7 +214,9 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		c.Slack = slack.Start(s.Slack.App(), held, at, c.Base, slackPause)
 		s.Carriers = append(s.Carriers, c.Slack)
 	}
-	server.Config.Handler = at.Report.Watch(web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts)))
+	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts))
+	works.Go(func() { site.Run(running) })
+	server.Config.Handler = at.Report.Watch(site)
 	server.Start()
 	s.t.Cleanup(func() {
 		server.Close()

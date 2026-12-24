@@ -191,7 +191,9 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if app != nil {
 		c.Slack = slack.Start(app, held, s, c.Base, slack.Pause)
 	}
-	return service.Work{Handler: web.New(c, provider, s, held, machine.New(s, hosts)), Known: hosts.Known, Close: func() {
+	site := web.New(c, provider, s, held, machine.New(s, hosts))
+	works.Go(func() { site.Run(running) })
+	return service.Work{Handler: site, Known: hosts.Known, Close: func() {
 		if c.Slack != nil {
 			c.Slack.Close()
 		}

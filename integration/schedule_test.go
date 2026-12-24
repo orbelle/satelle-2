@@ -103,22 +103,38 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		})
 	}
 	w.await("both machines say who holds it and why", func() bool { return held(killed) && held(next) })
-	w.await("nothing of it goes on, and both machines serve", func() bool {
-		goes := slices.ContainsFunc(killed.schedules(), func(s planned) bool { return s.Name == "dust" && s.Running != nil })
+	ready := func(m *machine) bool {
+		goes := slices.ContainsFunc(m.schedules(), func(s planned) bool { return s.Name == "dust" && s.Running != nil })
 		serving := 0
-		for _, h := range killed.status().Joined.Hosts {
+		for _, h := range m.status().Joined.Hosts {
 			if h.This || h.Serves {
 				serving++
 			}
 		}
 		return !goes && serving == 2
-	})
-	by := strings.Fields(killed.ok("schedule", "start", "dust"))
-	if len(by) != 2 {
-		t.Fatalf("two machines serve, and the start answers %v", by)
 	}
-	w.await("what was started by hand ends", func() bool { return killed.ended(by...) })
-	before := len(killed.log().slots("dust"))
+	w.await("nothing of it goes on, and both machines serve", func() bool { return ready(killed) })
+	leads, by := killed, []string(nil)
+	w.await("what was started by hand ends, also when the prime changed before it was sent", func() bool {
+		if next.status().prime() {
+			leads = next
+		}
+		if made := leads.log().slots("dust"); by != nil && !slices.ContainsFunc(by, func(id string) bool { return made[id].IsZero() }) {
+			return leads.ended(by...)
+		}
+		if !ready(leads) {
+			return false
+		}
+		said, err := leads.satelle("schedule", "start", "dust")
+		if err != nil {
+			return false
+		}
+		if by = strings.Fields(said); len(by) != 2 {
+			t.Fatalf("two machines serve, and the start answers %v", by)
+		}
+		return false
+	})
+	before := len(leads.log().slots("dust"))
 	one, two := killed.issue(), next.issue()
 	w.await("while both machines work Active says that of neither", func() bool {
 		body := w.open("/f/trial/")
@@ -135,6 +151,15 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		row, _, _ = strings.Cut(row, "</tr>")
 		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
 	})
+	page = w.browser.Open(w.server + "/f/trial/")
+	_, row, _ := strings.Cut(page.Body, one)
+	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(row)
+	if clears == nil {
+		t.Fatalf("Active offers no clear of the issue:\n%s", page.Body)
+	}
+	if left := w.browser.Follow(w.browser.Submit(page, clears[1], nil)); strings.Contains(left.Body, one) || !strings.Contains(left.Body, "Show 1 cleared") {
+		t.Errorf("once its issue was cleared Active is\n%s", left.Body)
+	}
 	taken := len(next.log().slots("audit"))
 	testutil.AwaitFor(t, 10*time.Minute, "the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 }, w.said, w.runs...)
 	log := next.log()

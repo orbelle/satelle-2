@@ -30,6 +30,7 @@ type Seen struct {
 	Head      uint64
 	Hosts     []cloud.Host
 	Factories []Factory
+	Cleared   []cloud.Clear
 }
 
 type watched struct{ account, factory string }
@@ -47,7 +48,9 @@ type watches struct {
 }
 
 func (h *Pages) seen(ctx context.Context, factory string) (Seen, error) {
-	return h.look(ctx, factory, h.source.Look(ctx, factory))
+	seen, err := h.look(ctx, factory, h.source.Look(ctx, factory))
+	seen.Cleared = h.source.Cleared(ctx, factory)
+	return seen, err
 }
 
 func (h *Pages) look(ctx context.Context, factory string, look func(context.Context) (Seen, error)) (Seen, error) {
@@ -150,12 +153,15 @@ func mark(seen Seen, all, less bool, lates []int64, now time.Time) string {
 			}
 		}
 	}
+	if less {
+		said = append(said, seen.Cleared)
+	}
 	said = append(said, overdue(lates, now)...)
 	data, _ := json.Marshal(said)
 	return digest(data)
 }
 
-func troubles(h cloud.Host, now time.Time) []any {
+func troublesOf(h cloud.Host, now time.Time) []any {
 	said := []any{h.ID, h.Prime, h.Gone, h.Serves, h.Cannot() != "", h.Remote(), h.Stopped(), len(h.Lacks()) != 0, h.Room() != nil, h.Nowhere()}
 	for _, a := range h.Agents {
 		said = append(said, a.Name, a.Program, a.Model, a.Effort, a.State, a.Until.After(now))

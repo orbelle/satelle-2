@@ -12,6 +12,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const changes = "/f/fac_1/changes"
@@ -101,6 +102,13 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 		t.Error("work that waits for a place changes the mark of a page that does not show it, or not that of Active")
 	}
 
+	w.source.cleared = map[string][]cloud.Clear{"ann": {{Key: "issue-room", Level: 1, Made: now}}}
+	w.source.beat(nuc, attic)
+	if w.mark("") != narrow || w.mark("?less=1") == troubles {
+		t.Error("a cleared issue changes the mark of a page that does not show it, or not that of Active")
+	}
+	w.source.cleared = nil
+
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
 	prime.Prime = true
@@ -153,7 +161,11 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		for path, shown := range map[string]string{home: `id="issue-queue-monday"`, "/f/": `<dt>Issues</dt> <dd class="tone-waiting">1</dd>`} {
-			w := slowed(t, nil)
+			w := slowed(t, func(set *engine.Set) {
+				monday := set.Queues["monday"]
+				monday.Min = 5
+				set.Queues["monday"] = monday
+			})
 			w.raise("sto_1")
 			w.queued("sto_1")
 			var ask, mark string

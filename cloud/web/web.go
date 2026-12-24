@@ -2,6 +2,7 @@ package web
 
 import (
 	"cmp"
+	"context"
 	"crypto/rand"
 	"crypto/sha256"
 	"crypto/subtle"
@@ -70,7 +71,14 @@ type web struct {
 	made     map[string]leaf
 }
 
-func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) http.Handler {
+type Site struct {
+	http.Handler
+	web *web
+}
+
+func (s Site) Run(ctx context.Context) { s.web.pages.Run(ctx, s.web.Log) }
+
+func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
 	c.Hub = cmp.Or(c.Hub, c.Base)
 	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns()}
 	w.pages = w.newPages()
@@ -155,7 +163,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	client("POST "+registerPath, w.register)
 	client("POST "+tokenPath, w.token)
 	client(mcpPath, w.mcp())
-	return mux
+	return Site{mux, w}
 }
 
 func (w *web) secure() bool { return strings.HasPrefix(w.Base, "https:") }

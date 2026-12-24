@@ -1,6 +1,8 @@
 package web_test
 
 import (
+	"context"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -8,9 +10,11 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
@@ -251,6 +255,12 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			t.Errorf("%s invites, and is answered %d:\n%s", role, got.Status, got.Body)
 		}
 		settings := b.Open(c.server + "/settings")
+		clears := func(factory string) *browsertest.Page {
+			return b.Post(settings, "/f/"+factory+"/issues/issue-room/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
+		}
+		if got, none := clears("north"), clears("nowhere"); has(role, "see") && got.Status != http.StatusSeeOther || !has(role, "see") && (got.Status != http.StatusNotFound || got.Body != none.Body) {
+			t.Errorf("%s clears an issue, and is answered %d:\n%s", role, got.Status, got.Body)
+		}
 		start := url.Values{"form": {settings.Field("form")}, "what": {"start"}, "about": {"monday"}}
 		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("1", 32), start); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change")) == has(role, "change") {
 			t.Errorf("%s starts a queue, and is answered %d", role, got.Status)
@@ -414,6 +424,67 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	}
 	if done := c.asks(c.ann, "north", url.Values{"do": {"withdraw"}, "invitation": {id[1]}}); done.Status != http.StatusSeeOther || strings.Contains(rows(), ">dee<") {
 		t.Errorf("the invitation is not taken back at once: %d", done.Status)
+	}
+}
+
+func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	bo := c.member("bo", "seer")
+	phone := c.SignIn(c.server, cloudtest.Ann)
+	naming, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	other := signedIn(t, c.server, c.hub, c.ann)
+	if _, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1,"lacks":{"tool quill":"it is not installed"}}`)}); err != nil {
+		t.Fatal(err)
+	}
+	const home = "/f/north/"
+	row := regexp.MustCompile(`(?s)<tr class="row" id="issue-lacks-\d+">.*?</tr>`)
+	shows := func(b *browsertest.Browser) string { return row.FindString(b.Open(c.server + home).Body) }
+	asked := func() string {
+		page := phone.Open(c.server + home + "changes?less=1")
+		if page.Status != http.StatusOK {
+			t.Fatalf("an asking is answered %d", page.Status)
+		}
+		return regexp.MustCompile(`"mark":"[^"]+"`).FindString(page.Body)
+	}
+	stored := func() (n int) {
+		t.Helper()
+		conn, err := pgx.Connect(t.Context(), c.Owner)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(context.Background())
+		if err := conn.QueryRow(t.Context(), "SELECT (SELECT count(*) FROM cloud.events) + (SELECT count(*) FROM cloud.acts)").Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	page := c.ann.Open(c.server + home)
+	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(row.FindString(page.Body))
+	if action == nil || shows(bo) == "" || shows(phone) == "" {
+		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
+	}
+	mark, before := asked(), stored()
+	left := c.ann.Follow(c.ann.Submit(page, action[1], nil))
+	if left.Status != http.StatusOK || left.URL.Path != home+"now" || row.MatchString(left.Body) {
+		t.Errorf("the answer to the clear is %s with %d, and holds %q", left.URL, left.Status, row.FindString(left.Body))
+	}
+	if got := shows(phone); got != "" {
+		t.Errorf("on another device it is there still: %s", got)
+	}
+	if shows(bo) == "" {
+		t.Error("it is gone for another member")
+	}
+	if after := stored(); after != before {
+		t.Errorf("a clear made %d events and acts", after-before)
+	}
+	for deadline := time.Now().Add(time.Minute); asked() == mark; time.Sleep(100 * time.Millisecond) {
+		if time.Now().After(deadline) {
+			t.Fatal("an open page on another device is not told to fetch itself")
+		}
 	}
 }
 

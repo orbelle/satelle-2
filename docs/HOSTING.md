@@ -49,6 +49,11 @@ on GitHub.
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
   5 seconds at the list and at each factory on it. A factory whose ledger could
   not be read is tried again about once a minute.
+- While a member has cleared an issue of a factory, each copy also looks there every 5 seconds,
+  whether or not a page is open, so that the issue comes back when its trouble does. It works the
+  issues out when something changed, and once a minute, and keeps that factory in memory for it. With nothing
+  cleared it asks the database one question every 5 seconds. The metrics count this as the route
+  `settle`, and the looks as `look`. What was cleared is in the table `cloud.cleared`.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
@@ -227,7 +232,7 @@ Move in this order. No machine signs in again, and no factory stops.
 
   | Kind | What it counts |
   |---|---|
-  | `page` | the pages of people, their sign-in, and the route `look` |
+  | `page` | the pages of people, their sign-in, and the routes `look` and `settle` |
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |

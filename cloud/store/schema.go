@@ -441,6 +441,15 @@ CREATE TABLE cloud.slack_strangers (
 	person text NOT NULL,
 	PRIMARY KEY (factory, person)
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.cleared (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	key text NOT NULL,
+	level smallint NOT NULL,
+	made timestamptz NOT NULL DEFAULT clock_timestamp(),
+	PRIMARY KEY (factory, account, key)
+);
 `}}
 
 type plain string

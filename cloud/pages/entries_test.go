@@ -97,7 +97,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
 	})()`
-	const entry, trouble = "mark id stage who says category updated", "mark stage who says updated"
+	const entry, trouble = "mark id stage who says category updated", "mark stage who says updated clears"
 	calm := w.source.hosts
 	troubled := calm[0]
 	scribe := troubled.Agents[0]
@@ -142,7 +142,9 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				lines := lines
 				if strings.HasPrefix(r.ID, "issue-") {
 					if seen, lines = append(seen, r.ID), trouble; width < 820 {
-						lines = "mark stage who updated|says"
+						if lines = "mark stage who updated|says"; r.ID != "issue-lacks-4" {
+							lines += " clears"
+						}
 					}
 				}
 				if path == home+"status" && strings.HasPrefix(r.ID, "agent-") {
