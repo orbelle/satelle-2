@@ -6,7 +6,7 @@
 
 {{define "open"}}{{template "top" .}}<div class="mail">
 <nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
-{{range .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Number}} <span class="count">{{.}}</span>{{end}}</a></li>
+{{range $place := .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
 {{end}}</ul>{{end}}{{end}}</nav>
 <div class="entries">{{template "fresh" .}}{{end}}
 
@@ -38,7 +38,7 @@
 
 {{define "bar"}}<svg class="bar" role="group" aria-label="Progress">{{range .}}<g class="part-{{.Part}}" tabindex="0" role="img" aria-label="{{template "part" .Part}}: {{.Count}}"><title>{{template "part" .Part}}: {{.Count}}</title><rect x="{{.At}}" y="14" width="{{.Width}}" height="12"/><text y="38" aria-hidden="true">{{template "part" .Part}}: {{.Count}}</text></g>{{end}}</svg>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if .Only}} <span class="badge tone-waiting only">only you</span>{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}{{range $j, $part := $name}}{{if $j}}@{{end}}{{template "chip" $part}}{{end}}{{end}}{{end}}
 
@@ -50,7 +50,7 @@
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
 <thead><tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr></thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{end}}</td>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}</div></td></tr>
@@ -225,8 +225,10 @@
 {{define "story"}}{{template "open" .}}{{template "find" .}}
 {{$page := .}}{{$content := .Content}}{{with .Content}}<h1>{{or .Item.Title .Item.ID}}</h1>
 <ol class="steps" aria-label="{{.Item.Workflow}}">{{$at := .Item.Step}}{{range .Steps}}<li{{if eq . $at}} aria-current="step"{{end}}>{{.}}</li>{{end}}</ol>
-{{range .Person}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
-{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
+{{$calls := $page.Calls .Item}}{{if $calls.Rows}}<section class="group"><h2>Action</h2>
+{{template "list" $calls}}</section>
+{{end}}{{range .Person}}{{if not (and .Aside $calls.Rows)}}<section class="panel"><h2>Needs a person</h2>{{template "ask" .}}{{template "forms" ($page.Answers .)}}</section>
+{{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
 {{end}}{{$moves := $page.Moves .Item.ID}}{{$holds := $page.Holds .Item.ID}}{{if or $moves $holds}}<section class="panel"><h2>{{if $moves}}You may move it{{else}}Hold{{end}}</h2>
 {{template "forms" $moves}}{{template "forms" $holds}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">

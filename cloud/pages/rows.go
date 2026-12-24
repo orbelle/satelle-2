@@ -59,8 +59,10 @@ type cell struct {
 	Text    string
 	Tone    string
 	Carries int
+	Waits   string
 	Says    string
 	Badge   *chip
+	Only    bool
 	Chips   []chip
 	Names   [][]chip
 	Lights  []lit

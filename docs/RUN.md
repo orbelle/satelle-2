@@ -400,7 +400,8 @@ An item with an action that is with the operator has a row of its action in Acti
 instead: the ID of the action, `do` or `decide`, who asked and at which machine, the
 title with the option that is recommended or the reason, and how long it has been
 with the operator. The opened part holds what the action says, its form, and a link
-to the story that waits. See "Actions for the operator".
+to the story that waits. The same row stands on the page of the story, and is
+answered there too. See "Actions for the operator".
 
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on a machine, an agent, a category or a tag opens
@@ -622,7 +623,9 @@ A person deals with it so:
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
-- The page of the factory lists both kinds under Actions and does not show the mark.
+- The page of the factory lists both kinds under Actions, the marked ones first, with `only you` right after the kind.
+  Such a row opens with what only the operator has for it. The others say `waits for the orchestrator`. The number beside
+  Actions in the menu is coloured while a marked one is open.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key.

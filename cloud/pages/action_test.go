@@ -72,7 +72,12 @@ var (
 
 func (w *world) reply(id, button string) offered {
 	w.t.Helper()
-	form := aReply.FindStringSubmatch(w.detail(id))
+	return w.replyAt(needs, id, button)
+}
+
+func (w *world) replyAt(path, id, button string) offered {
+	w.t.Helper()
+	form := aReply.FindStringSubmatch(w.line(opens(path, id), "s-"+id))
 	if form == nil {
 		w.t.Fatalf("%s has no form for its action", id)
 	}
@@ -401,6 +406,69 @@ func TestWhatAnAgentWroteInAnActionStaysTextAndLeadsOnlyToHttps(t *testing.T) {
 	for _, of := range []string{"T ", "R ", "S ", "C ", "V ", "O ", "F "} {
 		if !strings.Contains(html.UnescapeString(row), of+markup) {
 			t.Errorf("%s is not shown as it was written", of)
+		}
+	}
+}
+
+const itsKey = "the key of <b>the mill</b>, which only the miller hands out"
+
+func (w *world) looksFirst() {
+	w.t.Helper()
+	w.apply(func(set *engine.Set) {
+		set.Actions = &engine.Actions{First: engine.ForOrchestrator}
+		set.People = map[string][]string{"ann": {"patron"}}
+	})
+}
+
+func TestAnActionThatOnlyTheOperatorCanAnswerSaysSoRightAfterItsKind(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	marked, open := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	w.must(w.book.Release(marked, itsKey, keeper))
+	for id, want := range map[string]string{
+		"sto_1": fmt.Sprintf("%d do only you ann Fetch the paper The mill gives it only to a person.", marked),
+		"sto_2": fmt.Sprintf("%d decide ann Which ink waits for the orchestrator recommended: Blue", open),
+	} {
+		story := listed + "/" + id
+		for _, path := range []string{home, needs, story} {
+			if got := words(w.line(path, "s-"+id)); !strings.HasPrefix(got, want+" ") {
+				t.Errorf("%s of %s is %q, and does not begin with %q", id, path, got, want)
+			}
+		}
+		if n := len(rowsOf(w.page(story))); n != 1 {
+			t.Errorf("the page of %s has %d rows", id, n)
+		}
+		w.hides(story, "Needs a person", "waits for the operator")
+	}
+}
+
+func TestAnOpenedActionBeginsWithWhatOnlyTheOperatorHasForIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.looksFirst()
+	marked, open := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	w.must(w.book.Release(marked, itsKey, keeper))
+	for _, s := range []struct {
+		path, id, button, answer string
+		action                   uint64
+		begins                   string
+	}{
+		{listed + "/sto_1", "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
+		{needs, "sto_1", "Done", "done", marked, "Only you have " + itsKey + " ID "},
+		{listed + "/sto_2", "sto_2", "Choose", "2", open, "ID "},
+		{needs, "sto_2", "Choose", "2", open, "ID "},
+	} {
+		w.source.acts = nil
+		if got := w.openedAt(s.path, "s-"+s.id); !strings.HasPrefix(got, s.begins) {
+			t.Errorf("%s opened at %s does not begin with %q: %s", s.id, s.path, s.begins, got)
+		}
+		sent := w.post(w.replyAt(s.path, s.id, s.button))
+		if sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+			t.Fatalf("%s at %s is answered with %d, and sent %+v", s.id, s.path, sent.Code, w.source.acts)
+		}
+		if a := w.source.acts[0]; a.What != cloud.ActReply || a.About != s.id || a.For != s.action || a.Answer != s.answer {
+			t.Errorf("%s at %s sent %+v", s.id, s.path, a)
 		}
 	}
 }
