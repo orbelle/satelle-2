@@ -166,7 +166,7 @@ func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	act := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActMove, About: "sto_3", To: "inking", For: 1, Made: time.Now()}
 	w.source.acts = []cloud.Act{act}
 	d := w.desk(home)
-	for _, path := range []string{"/f/", home, home + "needs", filter("start/idea"), home + "machines", home + "agents", listed, untouched, "/f/fac_1/acts/" + act.ID} {
+	for _, path := range []string{"/f/", home, home + "needs", filter("start/idea"), home + "machines", home + "agents", home + "status", listed, untouched, "/f/fac_1/acts/" + act.ID} {
 		for _, width := range []int{1600, 390} {
 			d.Look(width, 1000, "light", "no-preference")
 			d.open(path)
@@ -282,6 +282,50 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("AC3: once the page is new it asks for %q", got)
 	}
+}
+
+func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
+	critic := cloud.Agent{Name: "critic", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}
+	first, second, third := working(4, "home"), working(5, "nuc"), working(7, "attic")
+	beat := func() {
+		first.Agents = []cloud.Agent{critic, scribe}
+		w.source.beat(first, second, third)
+	}
+	beat()
+	d := w.desk(home + "status")
+	places := []string{"#main h1", "#refresh span"}
+	follows := func(when string, change func(), so string) {
+		t.Helper()
+		d.move(places[0])
+		slices.Reverse(places)
+		d.change(func() { change(); beat() })
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: the page asks for %q", when, got)
+		}
+		d.is(when, so)
+		if got := d.tick(10 * time.Second); got != "changes" {
+			t.Errorf("%s: once the page is new it asks for %q", when, got)
+		}
+	}
+	const top = "[...document.querySelectorAll('tr.row')].map(e => e.id).join(' ')"
+	says := func(key, text string) string {
+		return fmt.Sprintf("document.querySelector('#%s').innerText.toLowerCase().includes(%q)", key, text)
+	}
+	d.is("at first", top+" === 'machine-4 machine-5 machine-7 agent-critic agent-scribe'")
+	d.change(func() { second.Seen = time.Now().Add(-time.Second); beat() })
+	if got := d.tick(10 * time.Second); got != "changes" {
+		t.Errorf("after a beat the page asks for %q", got)
+	}
+	follows("once a machine takes less", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, "") }, says("machine-5", "takes 5 of 12"))
+	follows("once a machine is gone", func() { third.Gone = true }, top+".startsWith('machine-7 machine-4 machine-5 ') && "+says("machine-7", "no answer"))
+	follows("once an agent is at its limit", func() { scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour) },
+		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until "))
+	d.open(opens(home+"status", "machine-4"))
+	follows("with one machine open, once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
+		says("machine-5", "switched off")+" && document.querySelector('#machine-4 + tr.detail')")
 }
 
 func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {

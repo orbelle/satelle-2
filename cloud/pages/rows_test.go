@@ -113,6 +113,7 @@ var everyList = map[string][]string{
 	filter("start/idea"):    {"s-sto_5"},
 	home + "machines":       {"machine-4"},
 	home + "agents":         {"agent-scribe"},
+	home + "status":         {"machine-4", "agent-scribe"},
 	listed + "?q=ode":       {"s-sto_1"},
 	filter("queues/monday"): {"queue-monday", "s-sto_4"},
 }
@@ -606,7 +607,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 					const bad = Object.entries({normal: 'running', busy: 'waiting', over: 'held', dim: 'parked'}).filter(([level, token]) => { probe.style.color = 'var(--state-' + token + ')';
 						return [...document.querySelectorAll('.seg-' + level)].some(e => getComputedStyle(e).color !== getComputedStyle(probe).color); }).join(' ');
 					probe.remove(); const meter = document.querySelector('.meter'); if (!meter) return bad; const s = getComputedStyle(meter); return bad + s.letterSpacing + (s.fontFamily.includes('mono') ? '' : ' not mono'); })()`, &lights)
-				if want := map[bool]string{true: "1px"}[strings.Contains(key, "machines")]; lights != want {
+				if want := map[bool]string{true: "1px"}[strings.Contains(key, "machines") || strings.Contains(key, "status")]; lights != want {
 					t.Errorf("AC6: %s the lights are %q", at, lights)
 				}
 				if dir != "" {

@@ -154,6 +154,7 @@ func New(source Source, site Site, most int64) *Pages {
 	}
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", stories))
@@ -379,8 +380,9 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	case template == "act" && slices.Contains([]string{stateRefused, stateStands}, p.Asked().State):
 		left = without(ids, p.Asked().ID)
 	}
-	all := template == "machines" && p.opensMachine()
-	less := template == "now" || template == "machines" && !all
+	plants := template == "machines" || template == "status"
+	all := plants && p.opensMachine()
+	less := template == "now" || plants && !all
 	switch p.Mark, p.Ask = mark(all, less), p.Base+"changes"; {
 	case all:
 		p.Ask += "?all=1"

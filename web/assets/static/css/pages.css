@@ -20,6 +20,7 @@ html { overflow-anchor: none; }
 @media (min-width: 700px) { .fresh { float: right; max-width: 50%; margin-left: var(--space-4); } }
 @keyframes turning { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) { .fresh [aria-disabled] svg { animation: turning 1s linear infinite; } }
+.to-status { display: none; }
 .quiet { color: var(--muted); }
 .plain { list-style: none; margin: 0; padding: 0; }
 .plain li { padding: var(--space-1) 0; }
@@ -160,6 +161,14 @@ details .write { margin-top: var(--space-3); }
 .seen .places { font-size: var(--text-meta); }
 .seen .meter { font-size: 12px; }
 .crew th:nth-child(1), .crew th:nth-child(3) { width: 24%; }
+.standing.seen .says > div { flex-wrap: wrap; gap: 0 var(--space-1); }
+.standing .until { font-size: var(--text-meta); }
+.standing.seen th:nth-child(1) { width: 26.5%; }
+.standing.crew th:nth-child(1) { width: 20%; }
+.standing.crew th:nth-child(4) { width: auto; }
+.standing .turn { max-width: none; }
+.standing.crew th:nth-child(2) { width: 7.6rem; }
+.standing.crew th:nth-child(3) { width: 8.9rem; }
 .issues :is(th, thead td) { box-sizing: border-box; }
 .issues thead td { width: clamp(20px, 3cqi, 30px); }
 .issues th:nth-child(2) { width: calc(7.8rem + 1.8cqi); }
@@ -301,6 +310,16 @@ details .write { margin-top: var(--space-3); }
   .seen .row .version { max-width: 24%; }
   .seen .row .role { max-width: 24%; }
   .seen .row .places { max-width: 52%; }
+  .standing.seen .says > div { flex-wrap: nowrap; gap: var(--space-2); }
+  .standing .until:empty { display: none; }
+  .standing.crew .row .says { flex: 1 0 55%; max-width: 55%; }
+  .standing.crew .row .state { flex: 0 0 45%; max-width: 45%; }
+  .standing.crew .row .until { flex: none; max-width: none; }
+  .standing.crew .row .until:not(:empty) ~ td { flex: 1 1 0; min-width: 0; }
+  .heading { display: flex; align-items: center; gap: var(--space-4); margin-bottom: var(--space-3); }
+  .heading h1 { margin: 0; }
+  .to-status { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; padding: 0 var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); }
+  .to-status:hover { border-color: var(--muted); filter: none; }
   .rows .opened { width: auto; padding: 10px 12px 14px; }
   .rows .fields { grid-template-columns: minmax(0, 1fr); gap: 0; }
   .rows .fields dt { white-space: normal; }

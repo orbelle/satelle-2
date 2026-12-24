@@ -392,7 +392,11 @@ stories, and the tag on the page of a story leads there. See "Epics" in
 
 On a screen narrower than 820 pixels the page of a factory shows only Active, without
 the menu, the search and the labels. Every other address still opens there, and has
-a link to Active.
+a link to Active. Beside its heading Active has one entry there, Status, at
+`/f/FACTORY/status`: the machines and then the agents of the factory, with the rows of
+the pages Machines and Agents. A machine that is not seen or that is in trouble, and an
+agent that cannot work, stands first with the mark that Issues gives it, and an agent at
+its limit says until when. Status sets nothing.
 
 Each entry is one line, and two on a narrow screen: a dot in the colour of its
 view, the ID, the step, who works on it at which machine, the title with why it

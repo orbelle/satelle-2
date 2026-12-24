@@ -420,7 +420,7 @@ func TestActiveShowsActionsStoppedAndRunning(t *testing.T) {
 	}
 	w.equal("the groups of Active", heads, "Actions 2", "Stopped 1", "Running 1")
 	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", "sto_stopped", "sto_runs")
-	w.shows(home, "Active Actions 2 ID Step Who Title Category Age")
+	w.shows(home, "Active Status Actions 2 ID Step Who Title Category Age")
 }
 
 func headsOf(body string) (heads []string) {
