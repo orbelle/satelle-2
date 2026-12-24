@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -123,12 +124,13 @@ func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
 	w := newWorld(t)
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
-	m.makeFactory("trial", nil)
+	own := strings.Replace(settings("trial", "items = 1"), "[repositories.trial]\npath = \".\"", fmt.Sprintf("[repositories.desk]\npath = %q", filepath.Join(m.home, "trial")), 1)
+	m.makeFactory("trial", map[string]string{"satelle.toml": own})
 	m.works()
 	goOn := w.pauses("first")
 
 	client := w.client()
-	asked := map[string]any{"key": "one", "title": "A story of a client", "text": "Do it\nmake one made | changed", "repository": "trial"}
+	asked := map[string]any{"key": "one", "title": "A story of a client", "text": "Do it\nmake one made | changed", "repository": "desk"}
 	refusal, fault := client.calls("raise", asked)
 	page := changePage.FindString(refusal)
 	if !fault || page == "" {
@@ -141,6 +143,16 @@ func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
 	}
 	w.await("an agent works on it", func() bool { return m.status().workers() == 1 })
 	w.await("the client reads that it is worked on", at("first"))
+	page = w.open("/f/trial/stories?repository=desk")
+	if _, repos, _ := strings.Cut(page, "<h2>Repos</h2>"); !strings.HasPrefix(shown(repos), "trial 1 ") || strings.Contains(shown(page), "desk") {
+		t.Errorf("the menu does not list the repository of the factory once, as trial:\n%s", shown(page))
+	}
+	if text := shown(page); !strings.Contains(text, "Stories of trial") || !strings.Contains(text, "A story of a client") {
+		t.Errorf("the address with the name of satelle.toml does not lead to the stories of trial:\n%s", text)
+	}
+	if rows := regexp.MustCompile(`id="repository-([^"]*)"`).FindAllStringSubmatch(w.open("/f/trial/performance"), -1); len(rows) != 1 || rows[0][1] != "trial" {
+		t.Errorf("Performance has the rows %q", rows)
+	}
 	goOn()
 	w.await("the client reads that it is done", at("last"))
 	if !slices.ContainsFunc(m.log(), func(e entry) bool {

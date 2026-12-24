@@ -665,6 +665,33 @@ func TestApplyRecordsTheNamesOfTheRepositories(t *testing.T) {
 	})
 }
 
+func TestApplyRecordsWhichRepositoryIsTheFactoryItself(t *testing.T) {
+	t.Parallel()
+	for name, c := range map[string]struct {
+		path func(w *trial) string
+		want []string
+	}{
+		"a dot":              {func(*trial) string { return "." }, []string{"factory"}},
+		"the whole path":     {func(w *trial) string { return w.Root }, []string{"factory"}},
+		"a link to it":       {func(w *trial) string { return filepath.Join(filepath.Dir(w.Root), "link") }, []string{"factory"}},
+		"another repository": {func(*trial) string { return "../child" }, nil},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := newTrial(t)
+			must(t, os.Symlink(w.Root, filepath.Join(filepath.Dir(w.Root), "link")))
+			w.edit(configFile, `path = "."`, fmt.Sprintf("path = %q", c.path(w)))
+			git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Path")
+			w.apply()
+			w.Book.View(func(applied engine.Applied, _ engine.State) {
+				if got := applied.Sets[applied.Current].Own; !slices.Equal(got, c.want) {
+					t.Errorf("the ledger names %q as the factory itself, and not %q", got, c.want)
+				}
+			})
+		})
+	}
+}
+
 func TestTheGraceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": time.Minute, "prime_grace = \"5m\"\n": 5 * time.Minute, "prime_grace = \"0s\"\n": 0} {

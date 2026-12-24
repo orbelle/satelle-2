@@ -175,8 +175,8 @@ func TestOpenStoriesAreWaitingOnlyInTheViewsWhereStoriesWaitToStart(t *testing.T
 	w.create("sto_other", engine.Created{Category: "note", Repository: "abbey"})
 	w.equal("the views", textsOf(filtersOf(w.page(listed))[1:]), "Actions 2", "Running 1", "porch 1", "On hold 1", "idea 1", "pile 2", "rolling 1", "monday 1", "Waiting 1")
 	figures := &timed{world: w}
-	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-loft")
-	for repository, want := range map[string][2]string{"abbey": {"7", "2"}, "loft": {"0", "1"}} {
+	w.equal("the rows", entriesOf(w.page(performance)), "repository-loft", "repository-Scriptorium")
+	for repository, want := range map[string][2]string{"Scriptorium": {"7", "2"}, "loft": {"0", "1"}} {
 		if works, waits := figures.figure(performance, repository, "In work"), figures.figure(performance, repository, "Waiting"); works != want[0] || waits != want[1] {
 			t.Errorf("%s has %s in work and %s waiting, and not %s and %s", repository, works, waits, want[0], want[1])
 		}
@@ -749,6 +749,22 @@ func TestTheMenuCountsTheRepositoriesThatPerformanceShows(t *testing.T) {
 	w.sets(func(set *engine.Set) { set.Repositories = append(set.Repositories, "barn") })
 	counts(w.world, 4)
 	counts(newWorld(t), 1)
+}
+
+func TestTheFactorysOwnRepositoryHasOneNameInTheMenuTheFilterAndPerformance(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, func(set *engine.Set) { set.Own = []string{"abbey"} })
+	w.leaf("sto_abbey", "leaf", "abbey", 14, 0, 1, 3)
+	w.leaf("sto_named", "leaf", "Scriptorium", 15, 0, 1, 3)
+	w.leaf("sto_loft", "leaf", "loft", 16, 0, 1, 3)
+	w.at(16, 4).create("sto_open", engine.Created{Category: "leaf", Repository: "abbey"})
+	body := w.page(performance)
+	w.equal("the menu", textsOf(repositoriesOf(body)), "loft 0", "Scriptorium 1")
+	w.equal("the rows of Performance", entriesOf(body), "repository-loft", "repository-Scriptorium")
+	w.has("the number beside Performance", strings.Join(textsOf(viewsOf(body)), "\n"), "Performance 2")
+	w.has("the stories that ended", words(w.figure(performance, "Scriptorium", "Throughput")), "2 ↑ better, was 0")
+	hrefOf(t, w.page(listed+"?repository=abbey"), "repository:Scriptorium")
+	w.has("the opened row of a story", strings.ReplaceAll(w.openedAt(listed, "s-sto_open"), " :", ":"), "repository:Scriptorium")
 }
 
 func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testing.T) {

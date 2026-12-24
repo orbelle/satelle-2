@@ -109,6 +109,9 @@ func (p page) label(it *engine.Item, f facet, value string) chip {
 }
 
 func (p page) chip(f facet, value string) chip {
+	if f.name() == ofRepository.name() {
+		value = p.kept.home(value)
+	}
 	c := f.chip(value)
 	if c.Name == ofTag.name() && p.state.Items[c.Text] != nil {
 		c.ID = c.Text
@@ -118,7 +121,7 @@ func (p page) chip(f facet, value string) chip {
 
 func (p page) linked(it *engine.Item, f facet, value string) chip {
 	c := p.chip(f, value)
-	if c.Href = p.search(f, value); it.Ended {
+	if c.Href = p.search(f, c.Value); it.Ended {
 		c.Href += "&ended=1"
 	}
 	return c
@@ -285,7 +288,7 @@ func shorten(s string, size int) (string, bool) {
 	return s, false
 }
 
-func (l *list) read(q url.Values, views []folder) {
+func (l *list) read(k *kept, q url.Values, views []folder) {
 	l.query = url.Values{}
 	show := q.Get("show")
 	if show == engine.InStopped {
@@ -307,6 +310,9 @@ func (l *list) read(q url.Values, views []folder) {
 	for _, f := range facets {
 		name := f.name()
 		for _, value := range q[name] {
+			if value != "" && name == ofRepository.name() {
+				value = k.home(value)
+			}
 			if value == "" || len(l.Picked) == most || slices.Contains(l.query[name], value) {
 				continue
 			}
@@ -364,6 +370,9 @@ func (l *list) fits(k *kept, e placed) bool {
 				text += "\n" + c.label()
 			}
 		}
+		if it.Repository != "" {
+			text += "\n" + ofRepository.chip(k.home(it.Repository)).label()
+		}
 		if in := k.applied.Inbox(); in.Holds(it) {
 			text += "\nsource:" + from(it)
 			whole = append(whole, "status:"+in.Standing(it).Name)
@@ -407,7 +416,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
 	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
 	views, backlog := slices.Clone(k.views), k.backlog()
-	l.read(q, append(views, backlog))
+	l.read(k, q, append(views, backlog))
 	if name := l.repository(); name != "" {
 		l.at = k.to(inRepository(name))
 	}

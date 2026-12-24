@@ -127,33 +127,39 @@ func (k *kept) belongs(it *engine.Item, repository string) bool {
 	if len(homes) == 0 {
 		homes = []string{""}
 	}
-	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == repository })
+	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == k.home(repository) })
 }
 
 func (k *kept) rules() *engine.Set {
 	return cmp.Or(k.applied.Sets[k.applied.Current], &engine.Set{})
 }
 
-func (k *kept) own() string {
-	if a := k.rules().Applies; a != nil && a.Repository != "" {
-		return a.Repository
-	}
-	return k.name
-}
-
-func (k *kept) home(repository string) string { return cmp.Or(repository, k.own()) }
-
-func (k *kept) homes() []string {
-	names := slices.Clone(k.rules().Repositories)
-	if own := k.own(); !slices.Contains(names, own) {
-		names = append(names, own)
+func (k *kept) ours() []string {
+	names := k.rules().Own
+	if a := k.rules().Applies; a != nil && a.Repository != "" && !slices.Contains(names, a.Repository) {
+		return append(slices.Clone(names), a.Repository)
 	}
 	return names
 }
 
-func (k *kept) repositories() []string {
+func (k *kept) own() string {
+	ours := k.ours()
+	if len(ours) != 0 && !slices.Contains(ours, k.name) && slices.Contains(k.rules().Repositories, k.name) {
+		return ours[0]
+	}
+	return k.name
+}
+
+func (k *kept) home(repository string) string {
+	if repository == "" || slices.Contains(k.ours(), repository) {
+		return k.own()
+	}
+	return repository
+}
+
+func (k *kept) homes() []string {
 	own := k.own()
-	return append(slices.DeleteFunc(k.homes(), func(name string) bool { return name == own }), own)
+	return append(slices.DeleteFunc(slices.Clone(k.rules().Repositories), func(name string) bool { return k.home(name) == own }), own)
 }
 
 func (k *kept) finished(it *engine.Item) bool {

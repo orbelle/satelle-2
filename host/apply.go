@@ -218,7 +218,28 @@ func (f *Factory) load(ctx context.Context, commit string) (*engine.Set, []strin
 		set.Source = commit
 		set.Commit = f.about(ctx, commit)
 	}
+	if err != nil {
+		return set, notes, err
+	}
+	set.Own, err = f.itself(ctx, commit)
 	return set, notes, err
+}
+
+func (f *Factory) itself(ctx context.Context, commit string) (names []string, err error) {
+	c, err := f.configAt(ctx, commit)
+	if err != nil {
+		return nil, err
+	}
+	root, err := os.Stat(f.Root)
+	if err != nil {
+		return nil, err
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
+		if at, err := os.Stat(c.Repositories[name].Path); err == nil && os.SameFile(root, at) {
+			names = append(names, name)
+		}
+	}
+	return names, nil
 }
 
 func (f *Factory) about(ctx context.Context, commit string) (c engine.Commit) {
