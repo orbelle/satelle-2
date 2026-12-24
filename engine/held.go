@@ -28,7 +28,7 @@ type Aside struct {
 
 func SetAside(applied Applied, state State, id string) (Aside, bool) {
 	it := state.Items[id]
-	if it == nil || it.Ended {
+	if it == nil || it.Ended || it.Process {
 		return Aside{}, false
 	}
 	step := deciding(applied, state, time.Time{}).view(it).step
@@ -59,7 +59,7 @@ func Holding(applied Applied, state State, now time.Time) (all []Held) {
 	d := deciding(applied, state, now)
 	for _, id := range state.Order {
 		v := d.view(state.Items[id])
-		if !v.held() || v.it.Paused != nil || v.step.For != "" || v.it.Call != nil && v.it.Call.For == ForOrchestrator {
+		if !v.held() || v.it.Process || v.it.Paused != nil || v.step.For != "" || v.it.Call != nil && v.it.Call.For == ForOrchestrator {
 			continue
 		}
 		h := Held{ID: id, Title: v.it.Title, Step: v.it.Step, Raised: v.it.Raised, Said: v.said(), Declined: v.it.Declined}
@@ -91,6 +91,8 @@ func (v view) awaits() (what string, asks bool) {
 	switch reason := v.depends(); {
 	case v.step.End || v.it.Ended:
 		return "", false
+	case v.it.Process:
+		return forManage, false
 	case v.it.Paused != nil:
 		return "is " + v.onHold(), false
 	case v.it.Call != nil:

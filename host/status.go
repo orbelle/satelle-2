@@ -762,5 +762,20 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 	if id == "" || err != nil {
 		return events, err
 	}
-	return slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Subject != id }), nil
+	var of []ledger.Event
+	for _, e := range events {
+		if e.Subject == id {
+			of = append(of, e)
+			continue
+		}
+		if takes := engine.TakenBy(e); takes != nil && slices.Contains(takes.Requests, id) {
+			alone, err := json.Marshal(engine.Created{Reason: takes.Reason, Takes: &engine.Takes{Requests: []string{id}, Reason: takes.Reason}})
+			if err != nil {
+				return nil, err
+			}
+			e.Evidence = string(alone)
+			of = append(of, e)
+		}
+	}
+	return of, nil
 }

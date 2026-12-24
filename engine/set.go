@@ -41,6 +41,8 @@ type Set struct {
 
 type Requests struct {
 	Workflow string
+	Taken    string `json:",omitempty"`
+	Declined string `json:",omitempty"`
 }
 
 type Principle struct {
@@ -84,10 +86,12 @@ func (a *Actions) room(kind string, open, allows int) bool {
 }
 
 type Applies struct {
-	Workflow   string
-	By         []string
-	Repository string `toml:"-"`
-	Branch     string `toml:"-"`
+	Workflow     string
+	By           []string
+	Manage       bool   `json:",omitempty"`
+	Orchestrator bool   `json:",omitempty"`
+	Repository   string `toml:"-"`
+	Branch       string `toml:"-"`
 }
 
 type Workflow struct {
@@ -332,6 +336,16 @@ func (s *Set) rule(category string, tags []string, repository string) *Rule {
 		}
 	}
 	return nil
+}
+
+func (s *Set) bringsTo(workflow, repository string) (category string, tags []string) {
+	for _, r := range s.Rules.Rule {
+		tags := slices.DeleteFunc([]string{r.Tag}, func(tag string) bool { return tag == "" })
+		if r.Workflow == workflow && s.Choose(r.Category, tags, repository) == workflow {
+			return r.Category, tags
+		}
+	}
+	return "", nil
 }
 
 func (s *Set) actsOn(tag string) string {

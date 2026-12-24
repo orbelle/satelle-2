@@ -255,6 +255,9 @@ func (k *kept) follow(grow func(int64)) error {
 			k.log[e.Subject] = append(k.log[e.Subject], e)
 			k.judged(e)
 		}
+		for _, id := range taken(e) {
+			k.log[id] = append(k.log[id], e)
+		}
 	}
 	return nil
 }
@@ -267,6 +270,11 @@ func (k *kept) take(e ledger.Event) error {
 			k.box(it.ID, it.Step).gates = k.book.Standing(it.ID)
 		}
 	}
+	for _, id := range taken(e) {
+		if it := k.state.Items[id]; it != nil {
+			k.box(id, it.Step).gates = k.book.Standing(id)
+		}
+	}
 	if err := k.book.Follow(); err != nil {
 		return err
 	}
@@ -275,6 +283,16 @@ func (k *kept) take(e ledger.Event) error {
 	if it := k.state.Items[e.Subject]; it != nil {
 		k.ran(was, it)
 		k.trace(e, was, it)
+	}
+	for _, id := range taken(e) {
+		k.box(id, k.state.Items[id].Step)
+	}
+	return nil
+}
+
+func taken(e ledger.Event) []string {
+	if takes := engine.TakenBy(e); takes != nil {
+		return takes.Requests
 	}
 	return nil
 }

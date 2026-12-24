@@ -175,6 +175,9 @@ type StoryAnswer struct {
 	Asks      []AskAnswer  `json:"asks,omitempty"`
 	ChangeFor uint64       `json:"change_for,omitempty"`
 	NoChange  string       `json:"no_change,omitempty"`
+
+	Process bool   `json:"process,omitempty"`
+	Became  string `json:"became,omitempty"`
 }
 
 type GateAnswer struct {
@@ -604,6 +607,8 @@ func (h *Pages) Story(ctx context.Context, factory, id string, gates, events, ca
 		a := StoryAnswer{RowAnswer: k.rowOf(t.Item), Revision: t.Item.Revision.ID, Task: t.Item.Task}
 		a.Text = a.More.cut(t.Item.Text, sizeText, "text")
 		a.Last = a.More.cut(t.Last, sizeReason, "last")
+		a.Process = t.Item.Process
+		a.Became = a.More.cut(engine.Became(k.state, t.Item), sizeReason, "became")
 		a.Gates = pick(t.Gates, perDetail, gates, func(g gate) GateAnswer {
 			of := "gate " + g.Name
 			a := GateAnswer{Verdict: g.Verdict, At: g.At.UTC()}
@@ -881,6 +886,8 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 		return page, strings.Join(it.Tags, "\n"), nil
 	case "last":
 		return page, t.Last, nil
+	case "became":
+		return page, engine.Became(k.state, it), nil
 	case "above":
 		if t.Item.Above != nil {
 			return page, t.Item.Above.Reason, nil

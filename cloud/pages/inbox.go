@@ -142,6 +142,9 @@ func (p page) wished(it *engine.Item, done string) []field {
 		{Label: "Asked by", Text: it.Raised.By + " through " + p.Means(it.Raised) + ", ", At: it.Raised.At},
 		{Label: "From", Text: from(it)},
 	}
+	if it.Process {
+		fields = append(fields, field{Label: "The process", Text: engine.Became(p.state, it)})
+	}
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		note := l.Step

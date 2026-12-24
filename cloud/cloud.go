@@ -63,22 +63,25 @@ const (
 	OpRefused   = "web.refused"
 	OpTakenBack = "web.taken-back"
 
-	ActMove     = "move"
-	ActAnswer   = "answer"
-	ActReply    = "reply"
-	ActTakeBack = "take-back"
-	ActStart    = "start"
-	ActNew      = "new"
-	ActRequest  = "request"
-	ActChange   = "change"
-	ActRemote   = "remote"
-	ActSchedule = "schedule"
-	ActMember   = "member"
-	ActHold     = "hold"
-	ActUnhold   = "unhold"
-	ActMessage  = "message"
-	Yes         = "yes"
-	No          = "no"
+	ActMove      = "move"
+	ActAnswer    = "answer"
+	ActReply     = "reply"
+	ActTakeBack  = "take-back"
+	ActStart     = "start"
+	ActNew       = "new"
+	ActRequest   = "request"
+	ActChange    = "change"
+	ActRemote    = "remote"
+	ActSchedule  = "schedule"
+	ActMember    = "member"
+	ActHold      = "hold"
+	ActUnhold    = "unhold"
+	ActMessage   = "message"
+	ActTake      = "take"
+	ActDecline   = "decline"
+	AboutProcess = "process"
+	Yes          = "yes"
+	No           = "no"
 
 	RemoteStart = "start"
 	RemoteStop  = "stop"
@@ -558,12 +561,16 @@ type Act struct {
 	Maker    string `json:"maker,omitempty"`
 
 	BackAt time.Time `json:"back_at,omitzero"`
+
+	Process bool     `json:"process,omitempty"`
+	Items   []string `json:"items,omitempty"`
 }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
 func (a Act) Whole() bool {
 	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
+	texts = append(texts, a.Items...)
 	if s := a.Story; s != nil {
 		texts = append(texts, s.texts()...)
 	}
@@ -595,6 +602,10 @@ func (a Act) Whole() bool {
 		return a.About == "" && a.For == 0 && a.Story != nil && a.Story.Asks()
 	case ActChange:
 		return a.About != "" && a.For != 0 && a.Story != nil
+	case ActTake:
+		return a.About == AboutProcess && len(a.Items) != 0 && !slices.Contains(a.Items, "")
+	case ActDecline:
+		return a.About != "" && strings.TrimSpace(a.Reason) != ""
 	}
 	return false
 }
@@ -633,6 +644,8 @@ type Order struct {
 	What  string `json:"what"`
 	About string `json:"about,omitempty"`
 	Story *Story `json:"story,omitempty"`
+
+	Process bool `json:"process,omitempty"`
 }
 
 type Answer struct {

@@ -97,7 +97,7 @@ func (k *kept) alone(a cloud.Act, by actors) bool {
 		case cloud.ActMove:
 			return it != nil && it.EnteredBy == a.For && slices.ContainsFunc(engine.Routes(k.applied, k.state, it.ID, who), func(w engine.Way) bool { return w.To == a.To })
 		case cloud.ActAnswer:
-			return it != nil && slices.ContainsFunc(engine.Asks(it, who), func(open engine.Attempt) bool { return open.Event() == a.For })
+			return it != nil && slices.ContainsFunc(engine.Asks(k.applied, it, who), func(open engine.Attempt) bool { return open.Event() == a.For })
 		case cloud.ActStart:
 			return slices.ContainsFunc(slices.Concat(k.status.Person, k.status.Early), func(l line) bool {
 				return l.Item == "" && l.Queue == a.About && engine.MayStart(k.applied, l.due, who)
@@ -128,12 +128,12 @@ func (k *kept) may(a *StoryAnswer, it *engine.Item, by actors) {
 		return
 	}
 	size = sizeAsks
-	for _, open := range engine.Asks(it, by.person) {
+	for _, open := range engine.Asks(k.applied, it, by.person) {
 		if size -= width(open.Gate) + width(open.Person); size >= 0 {
-			a.Asks = append(a.Asks, AskAnswer{open.Gate, open.Person, open.Event(), len(engine.Asks(it, by.client)) == 0})
+			a.Asks = append(a.Asks, AskAnswer{open.Gate, open.Person, open.Event(), len(engine.Asks(k.applied, it, by.client)) == 0})
 		}
 	}
-	if err := engine.Rewordable(k.applied, k.state, it.ID); err != nil {
+	if err := engine.Rewordable(k.applied, k.state, it.ID, by.person); err != nil {
 		a.NoChange = fit(err.Error(), sizeReason)
 		return
 	}
@@ -175,6 +175,9 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 	return h.read(ctx, factory, anyRight, func(f Factory, k *kept) (Answer, error) {
 		if a.What == cloud.ActRequest && !k.applied.TakesRequests() {
 			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
+		}
+		if a.Process && !k.applied.TakesProcess() {
+			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoProcess)
 		}
 		if err := h.source.SendFor(ctx, f.ID, a, k.alone(a, h.actors(ctx, k))); err != nil {
 			return Answer{}, err

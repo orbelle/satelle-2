@@ -141,6 +141,8 @@ func (v viewing) place(it *Item) (kind, name string) {
 	aside, set := v.asides[it.ID]
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
+	case it.Process:
+		return InWaiting, ""
 	case is(worked):
 		return InRunning, ""
 	case is(person), v.held[it.ID], set && listed(aside.For) == InActions:

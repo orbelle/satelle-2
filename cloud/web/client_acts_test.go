@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type caller struct {
@@ -102,6 +103,7 @@ func (c *caller) moves() (to map[string]any) {
 func TestAC1EachToolSendsItsAct(t *testing.T) {
 	t.Parallel()
 	c := newCaller(t)
+	c.keepsRequestsAboutTheProcess()
 	wording := cloud.Story{Title: "Ode", Text: "It pours.", Category: "verse", Tags: []string{"long"}, Repository: "attic"}
 	words := map[string]any{"title": " Ode ", "text": "It pours.", "category": "verse", "tags": []string{"long", ""}, "repository": "attic"}
 	calls := []struct {
@@ -112,6 +114,8 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		{"raise", words, cloud.Act{What: cloud.ActNew, Story: &wording}},
 		{"request", map[string]any{"text": " \r\nAn ode,\r\nplease. \n", "title": "Rain", "source": "mail", "link": "https://mail.example/1"},
 			cloud.Act{What: cloud.ActRequest, Story: &cloud.Story{Title: "Rain", Text: " \r\nAn ode,\r\nplease. \n", Source: "mail", Link: "https://mail.example/1"}}},
+		{"request", map[string]any{"text": "One gate less, please.", "process": true},
+			cloud.Act{What: cloud.ActRequest, Process: true, Story: &cloud.Story{Text: "One gate less, please."}}},
 		{"change", maps.Collect(both(words, map[string]any{"story": "sto_1", "for": 2})), cloud.Act{What: cloud.ActChange, About: "sto_1", For: 2, Story: &wording}},
 		{"move", map[string]any{"story": "sto_1", "for": 2, "to": "inking", "at": "idea", "reason": "go on"}, cloud.Act{What: cloud.ActMove, About: "sto_1", For: 2, To: "inking", At: "idea", Reason: "go on"}},
 		{"answer", map[string]any{"story": "sto_1", "for": 2, "answer": "no", "reason": "too wet"}, cloud.Act{What: cloud.ActAnswer, About: "sto_1", For: 2, Answer: cloud.No, Reason: "too wet"}},
@@ -119,7 +123,7 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 	}
 	var ids []string
 	for i, call := range calls {
-		call.args["factory"], call.args["key"] = "north", call.tool
+		call.args["factory"], call.args["key"] = "north", fmt.Sprint(call.tool, i)
 		page, data := c.does(call.tool, call.args)
 		id, _ := data["act"].(string)
 		ids = append(ids, id)
@@ -175,6 +179,24 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 	if _, data := c.does("take_back", map[string]any{"factory": "north", "act": ids[0]}); data["state"] != "taken back" {
 		t.Errorf("AC1: an act that was taken back is %v", data)
 	}
+}
+
+func (c *caller) keepsRequestsAboutTheProcess() {
+	c.t.Helper()
+	set, err := engine.Load("../pages/testdata/factory")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	set.Workflows["custom"] = engine.Workflow{Name: "custom", Start: "ruled", Steps: map[string]engine.Step{"ruled": {Command: "rule", Pass: "kept"}, "kept": {End: true}}}
+	set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "custom", Workflow: "custom"})
+	set.Requests = &engine.Requests{Workflow: "essay", Taken: "printed", Declined: "binned"}
+	set.Applies = &engine.Applies{Workflow: "custom", By: []string{"patron"}, Manage: true, Repository: "attic", Branch: "main"}
+	set.Roles = map[string][]string{"patron": staff.Rights()}
+	set.People = map[string][]string{"ann": {"patron"}}
+	if _, err := c.factory.book.Apply(set, patron); err != nil {
+		c.t.Fatal(err)
+	}
+	c.factory.send()
 }
 
 func both(a, b map[string]any) func(func(string, any) bool) {

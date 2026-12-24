@@ -369,16 +369,17 @@ func (t *toolbox) acts() {
 	type request struct {
 		inFactory
 		keyed
-		Text   string `json:"text" jsonschema:"the words of the person, unchanged and all of them"`
-		Title  string `json:"title,omitempty" jsonschema:"a title that the person gave. Without it the first line of the text is the title"`
-		Source string `json:"source,omitempty" jsonschema:"where the request came from, in a word or a few, such as the name of the system"`
-		Link   string `json:"link,omitempty" jsonschema:"the address of the request there. The same source and link are raised once"`
+		Text    string `json:"text" jsonschema:"the words of the person, unchanged and all of them"`
+		Title   string `json:"title,omitempty" jsonschema:"a title that the person gave. Without it the first line of the text is the title"`
+		Source  string `json:"source,omitempty" jsonschema:"where the request came from, in a word or a few, such as the name of the system"`
+		Link    string `json:"link,omitempty" jsonschema:"the address of the request there. The same source and link are raised once"`
+		Process bool   `json:"process,omitempty" jsonschema:"true when it asks to change the process of the factory: its workflows, gates, agents or rules. It then starts nothing, and waits until somebody with the right manage takes it up or declines it"`
 	}
 	change(t, "request", "Make a request in plain words", "Puts a request of the person into a factory in their own words. It needs no repository, no category and no criteria. "+
 		"Pass the words of the person on unchanged: do not shorten, translate, correct or add to them. "+
 		"The tool act then gives the ID of the story and the address of its page. When the same source and link were given before, that is the first story, and no second one is raised.",
 		func(ctx context.Context, in request) (pages.Answer, error) {
-			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest,
+			return t.ask(ctx, in.Factory, in.keyed, cloud.Act{What: cloud.ActRequest, Process: in.Process,
 				Story: &cloud.Story{Title: in.Title, Text: in.Text, Source: in.Source, Link: in.Link}})
 		})
 

@@ -37,10 +37,17 @@ var usage = `satelle COMMAND
   story tag ID... [--add TAG]... [--remove TAG]...
                                     give tags to stories and take tags away, open or ended, and nothing else of them
                                     changes; a tag that the applied files act on is refused
-  request [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
+  request [--process] [--title TITLE] [--source SOURCE] [--link LINK] [TEXT]
                                     ask for something in plain words, given as one argument or on standard input; it
                                     prints the ID and the address of the page. Without --title the first line is the
-                                    title; SOURCE and LINK say where it came from, and the same two are raised once
+                                    title; SOURCE and LINK say where it came from, and the same two are raised once;
+                                    --process marks it as one about the process: it starts nothing, and waits for
+                                    somebody with the right manage
+  process ls                        list the open requests about the process that you may see
+  process take ID... [--title TITLE] [--text TEXT] [--reason REASON]
+                                    with the right manage: raise one story of the workflow that applies the factory
+                                    folder from those requests, which end; whoever asked reads REASON
+  process decline ID REASON         with the right manage: end such a request, with a reason that whoever asked reads
   story ls [--commit COMMIT]        list the stories and tasks; --commit lists the trials of that commit and
                                     their results
   story show ID                     show one of them
@@ -145,7 +152,7 @@ var usage = `satelle COMMAND
   version [--takes]                 the version and the commit of this program; --takes says which work of a
                                     running serve it can take over
 
-story ls, story show, status, log and doctor take --json.
+story ls, story show, process ls, status, log and doctor take --json.
 `
 
 var (
@@ -221,7 +228,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		}
 		name, args = installAutomode, []string{name}
 	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message") && len(args) != 0 {
+	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message" || name == "process") && len(args) != 0 {
 		name += " " + args[0]
 		args = args[1:]
 	}
@@ -229,7 +236,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		c.args = args
 		return do(c)
 	}
-	if slices.Contains([]string{"story ls", "story show", "status", "log", "doctor"}, name) {
+	if slices.Contains([]string{"story ls", "story show", "process ls", "status", "log", "doctor"}, name) {
 		c.json = slices.Contains(args, "--json")
 		args = slices.DeleteFunc(args, func(a string) bool { return a == "--json" })
 	}
@@ -329,7 +336,10 @@ var commands = map[string]command{
 	"story new":       {1, 3, call.storyNew},
 	"story revise":    {2, 2, call.storyRevise},
 	"story tag":       {3, -1, call.storyTag},
-	"request":         {0, 7, call.request},
+	"request":         {0, 8, call.request},
+	"process ls":      {0, 0, call.processList},
+	"process take":    {1, -1, call.processTake},
+	"process decline": {2, -1, call.processDecline},
 	"story ls":        {0, 2, call.storyList},
 	"story show":      {1, 1, call.storyShow},
 	"move":            {2, -1, call.move},
