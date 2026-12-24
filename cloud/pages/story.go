@@ -79,7 +79,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	}
 	t := told{Item: it, Mark: k.mark(it), Steps: steps(k.workflow(it), it.Step), Last: it.Last.Reason, typed: typed(r)}
 	for _, id := range it.From {
-		if from := k.state.Items[id]; from != nil && k.request(from) {
+		if from := k.state.Items[id]; from != nil && k.applied.Inbox().Holds(from) {
 			t.Asked = append(t.Asked, from)
 		}
 	}

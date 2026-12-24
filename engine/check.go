@@ -660,6 +660,10 @@ func (c *checker) rules() {
 	}
 }
 
+func oneLine(text string) bool {
+	return strings.TrimSpace(text) != "" && !strings.ContainsAny(text, "\r\n")
+}
+
 func (c *checker) epics(e *Epics) {
 	if e.Tag == "" || strings.ContainsFunc(e.Tag, func(r rune) bool { return r == ':' || unicode.IsSpace(r) }) {
 		c.faults.add("epics: tag is %q, and it needs a word without a colon or white space", e.Tag)
@@ -670,13 +674,16 @@ func (c *checker) epics(e *Epics) {
 		if slices.Contains(strings.Split(name, "/"), "") {
 			c.faults.add("epics: titles names %q, which has an empty part", name)
 		}
-		if title := e.Titles[name]; strings.TrimSpace(title) == "" || strings.ContainsAny(title, "\r\n") {
+		if !oneLine(e.Titles[name]) {
 			c.faults.add("epics: the title of %q is not one line of text", name)
 		}
 	}
 }
 
 func (c *checker) inbox(in *Inbox) {
+	if in.Name != "" && !oneLine(in.Name) {
+		c.faults.add("inbox: the name is not one line of text")
+	}
 	w, ok := c.set.Workflows[in.Workflow]
 	if !ok {
 		c.faults.add("inbox: workflow %q does not exist", in.Workflow)

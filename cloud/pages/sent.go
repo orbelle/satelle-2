@@ -12,7 +12,7 @@ import (
 
 const (
 	atNow      = "now"
-	atInbox    = "inbox"
+	atInbox    = engine.InInbox
 	sentCookie = "satelle-sent"
 	sentMost   = 10
 	unseen     = "~"

@@ -648,17 +648,20 @@ Set `requests` only when every machine and the server run a release that knows i
 ### The inbox of a factory
 
 The table `inbox` names the workflow that holds the requests of the factory. With it the pages of the factory
-have the view Inbox, which shows every request by its status. Without it there is no such view.
+have a view of them, which shows every request by its status, and the last line of the terminal screen begins with the
+number of new ones. Without it there is no such view and no such number.
 
 | Key | What it says |
 |---|---|
+| `inbox.name` | The name of the view on the pages and on the terminal screen, on one line. Without it that is Inbox. |
 | `inbox.workflow` | The workflow that holds the requests. Each of its items that is no task is one. |
 | `inbox.status.name` | The name of a status. Each has a `[[inbox.status]]` of its own, and the page shows them in the order in which they are written. |
 | `inbox.status.steps` | The steps of that workflow that count as this status. |
-| `inbox.status.new` | With `true`, the requests of this status are the new ones, and the menu of the page shows how many there are. Exactly one status has it. |
+| `inbox.status.new` | With `true`, the requests of this status are the new ones, and the menu of the page and the last line of the terminal screen show how many there are. Exactly one status has it. |
 
 ```toml
 [inbox]
+name = "Wishes"
 workflow = "request"
 
 [[inbox.status]]
@@ -676,9 +679,10 @@ steps = ["closed", "dropped"]
 ```
 
 `satelle check` refuses a workflow or a step that is not there, a step in two statuses or twice in one, a step of the
-workflow that is in no status, a status without a name or steps, a name that is given twice, and any number of statuses
-with `new = true` other than one. Where the factory also has `requests.workflow`, both name the same workflow, and
-`satelle check` refuses two that differ: a request would not be in the inbox.
+workflow that is in no status, a status without a name or steps, a name that is given twice, any number of statuses
+with `new = true` other than one, and an `inbox.name` that is blank or has more than one line. Where the factory also
+has `requests.workflow`, both name the same workflow, and `satelle check` refuses two that differ: a request would not
+be in the inbox.
 
 Two things follow from the workflow and have no key here:
 
@@ -690,7 +694,7 @@ Two things follow from the workflow and have no key here:
 A request that goes by an older version, at a step that no status names any more, stands last, under the name of its step.
 
 A program from before this table cannot read the file: set it only when every machine and the server run a release that
-knows it.
+knows it. The same holds for the key `inbox.name`, which came later than the table.
 
 ### Epics
 

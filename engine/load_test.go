@@ -202,6 +202,7 @@ func TestCheckTakesAnInboxThatRaisesStories(t *testing.T) {
 }
 
 const boxed = `[inbox]
+name = "Wishes"
 workflow = "request"
 
 [[inbox.status]]
@@ -225,7 +226,7 @@ func TestCheckRefusesAnInboxThatDoesNotFitItsWorkflow(t *testing.T) {
 	if notes, err := Check(set); err != nil || len(notes) != 0 {
 		t.Errorf("a sound inbox: notes %v, err %v", notes, err)
 	}
-	want := &Inbox{Workflow: "request", Status: []InboxStatus{{"fresh", []string{"sort"}, true}, {"handled", []string{"processed", "refused"}, false}, {"over", []string{"closed", "dropped"}, false}}}
+	want := &Inbox{Name: "Wishes", Workflow: "request", Status: []InboxStatus{{"fresh", []string{"sort"}, true}, {"handled", []string{"processed", "refused"}, false}, {"over", []string{"closed", "dropped"}, false}}}
 	if !reflect.DeepEqual(set.Inbox, want) {
 		t.Errorf("it is read as %+v", set.Inbox)
 	}
@@ -242,6 +243,8 @@ func TestCheckRefusesAnInboxThatDoesNotFitItsWorkflow(t *testing.T) {
 		{`name = "over"`, `name = "fresh"`, `inbox: status "fresh" is given twice`},
 		{`name = "over"`, ``, `inbox: status "" needs both a name and steps`},
 		{`steps = ["closed", "dropped"]`, "steps = [\"closed\", \"dropped\"]\n\n[[inbox.status]]\nname = \"none\"", `inbox: status "none" needs both a name and steps`},
+		{`name = "Wishes"`, `name = " "`, "inbox: the name is not one line of text"},
+		{`name = "Wishes"`, `name = "Wishes\nand more"`, "inbox: the name is not one line of text"},
 		{"new = true", "", "inbox: 0 statuses have new = true, and exactly one does"},
 		{`name = "over"`, "name = \"over\"\nnew = true", "inbox: 2 statuses have new = true, and exactly one does"},
 		{"[inbox]", "[requests]\nworkflow = \"chore\"\n\n[inbox]", "inbox: workflow is request, and requests come to workflow chore"},
