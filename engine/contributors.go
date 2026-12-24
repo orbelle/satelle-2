@@ -71,7 +71,7 @@ func (b *Book) Contributor(id, name string, out bool, by Actor) error {
 }
 
 func (f *folder) contributor(e ledger.Event) error {
-	it := f.state.Items[e.Subject]
+	it := f.item(e.Subject)
 	if it == nil {
 		return refuse("there is no item %s", e.Subject)
 	}

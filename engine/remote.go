@@ -408,7 +408,7 @@ func (f *folder) offInFile(set *Set, by string, at time.Time) {
 }
 
 func (f *folder) holders(id string) map[string]int {
-	it := f.state.Items[id]
+	it := f.item(id)
 	if it == nil || len(f.hands) == 0 {
 		return nil
 	}

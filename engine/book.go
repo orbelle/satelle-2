@@ -44,6 +44,9 @@ type Book struct {
 	now   func() time.Time
 	host  string
 	f     *folder
+	shelf Shelf
+	later []ledger.Event
+	short *folder
 }
 
 func Open(store Store, host string, now func() time.Time) (*Book, error) {
@@ -52,12 +55,19 @@ func Open(store Store, host string, now func() time.Time) (*Book, error) {
 }
 
 func (b *Book) sync() error {
+	if err := b.load(); err != nil {
+		return err
+	}
 	events, err := b.store.Read(b.f.head.Sequence)
 	if err != nil {
 		return err
 	}
 	for _, e := range events {
-		if err := b.f.follow(e); err != nil {
+		err := b.f.follow(e)
+		if err != nil && b.shelf != nil {
+			return b.anew()
+		}
+		if err != nil {
 			return err
 		}
 	}
@@ -79,8 +89,7 @@ func (b *Book) Head() (sequence uint64, hash string) {
 func (b *Book) Restart() error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	b.f = newFolder()
-	return b.sync()
+	return b.anew()
 }
 
 func (b *Book) Note(op, item string, payload any, by Actor) error {
@@ -221,6 +230,7 @@ func (b *Book) Due() ([]Action, error) {
 func (b *Book) View(see func(Applied, State)) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	b.load()
 	see(b.f.applied, b.f.state)
 }
 

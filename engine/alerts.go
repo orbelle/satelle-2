@@ -131,7 +131,7 @@ func (it *Item) alerted(v Created, at time.Time) {
 }
 
 func (f *folder) alerts(e ledger.Event) error {
-	it := f.state.Items[e.Subject]
+	it := f.item(e.Subject)
 	if it == nil || it.Alerts == nil {
 		return errors.New("there is no such request of a service")
 	}

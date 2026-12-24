@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/host"
@@ -315,7 +316,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == "doctor" {
 		return c.doctor(root)
 	}
-	f, err := host.Open(root)
+	open := host.Open
+	if slices.Contains(onlyRead, name) {
+		open = func(root string) (*host.Factory, error) { return host.Read(root, form()) }
+	}
+	f, err := open(root)
 	if err != nil {
 		return err
 	}
@@ -333,6 +338,18 @@ func here() (string, error) {
 
 func version() string {
 	return cloud.Program{Version: Version, Commit: Commit, Build: Build}.String()
+}
+
+func form() string {
+	program, err := os.Executable()
+	if err != nil || Build == released {
+		return version()
+	}
+	info, err := os.Stat(program)
+	if err != nil {
+		return version()
+	}
+	return fmt.Sprintf("%s, %d bytes of %s", version(), info.Size(), info.ModTime().UTC().Format(time.RFC3339Nano))
 }
 
 func (c call) help() error {
@@ -375,6 +392,8 @@ var outside = map[string]func(call, string) error{
 	"service drop":    call.serviceDrop,
 	"service run":     call.serviceRun,
 }
+
+var onlyRead = []string{"story ls", "story show", "status", "log"}
 
 type command struct {
 	least, most int

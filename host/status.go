@@ -524,29 +524,18 @@ func (s *Status) needs(ids []string, items map[string]engine.Item) {
 }
 
 func (f *Factory) whoSaved(ids []string) (map[string]string, error) {
-	events, err := f.store.Read(0)
-	if err != nil {
-		return nil, err
-	}
-	hosts, revisions, workers := map[string]string{}, map[string]string{}, map[string]string{}
-	_, _, err = engine.Replay(events, func(e ledger.Event, state engine.State) error {
-		for _, id := range ids {
-			it := state.Items[id]
-			if it == nil {
-				continue
-			}
-			if it.Revision.ID != revisions[id] {
-				revisions[id], hosts[id] = it.Revision.ID, e.Host
-				_, numbered := cloud.Recorded(workers[id])
-				if numbered && (engine.EndsWork(e) || e.Operation == engine.OpLimited) {
-					hosts[id] = workers[id]
-				}
-			}
-			workers[id] = it.Open[""].Worker
+	hosts := map[string]string{}
+	for _, id := range ids {
+		it, err := f.item(id)
+		if err != nil {
+			return nil, err
 		}
-		return nil
-	})
-	return hosts, err
+		hosts[id] = it.Saved.Host
+		if _, numbered := cloud.Recorded(it.Saved.Worker); numbered {
+			hosts[id] = it.Saved.Worker
+		}
+	}
+	return hosts, nil
 }
 
 func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
@@ -824,15 +813,21 @@ func (f *Factory) Items() []engine.Item {
 }
 
 func (f *Factory) Log(id string) ([]ledger.Event, error) {
-	events, err := f.store.Read(0)
-	if id == "" || err != nil {
-		return events, err
+	if id == "" {
+		return f.store.Read(0)
 	}
-	var of []ledger.Event
-	for _, e := range events {
-		if e.Subject == id {
-			of = append(of, e)
-			continue
+	of, err := f.store.about(id)
+	if err != nil {
+		return nil, err
+	}
+	born, _, err := f.Book.Born(id)
+	if err != nil {
+		return nil, err
+	}
+	for _, story := range born.Stories {
+		e, err := f.store.born(story)
+		if err != nil {
+			return nil, err
 		}
 		if takes := engine.TakenBy(e); takes != nil && slices.Contains(takes.Requests, id) {
 			alone, err := json.Marshal(engine.Created{Reason: takes.Reason, Takes: &engine.Takes{Requests: []string{id}, Reason: takes.Reason}})
@@ -843,5 +838,6 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 			of = append(of, e)
 		}
 	}
+	slices.SortFunc(of, func(a, b ledger.Event) int { return cmp.Compare(a.Sequence, b.Sequence) })
 	return of, nil
 }

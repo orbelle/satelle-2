@@ -230,7 +230,7 @@ func (f *folder) mayTake(it *Item, from *Item, repository string) bool {
 func (f *folder) taker(from *Item, repository string) (to *Item, late string) {
 	var over *Item
 	for _, id := range from.Stories {
-		it := f.state.Items[id]
+		it := f.item(id)
 		if !f.mayTake(it, from, repository) {
 			continue
 		}
@@ -261,7 +261,7 @@ func (f *folder) drafts(it, from *Item) {
 		return
 	}
 	for _, id := range from.Stories {
-		if other := f.state.Items[id]; other != nil && other.Draft != nil && (!other.Ended || other.Coded) {
+		if other := f.item(id); other != nil && other.Draft != nil && (!other.Ended || other.Coded) {
 			return
 		}
 	}

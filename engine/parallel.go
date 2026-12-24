@@ -225,7 +225,7 @@ func (f *folder) left(e ledger.Event) error {
 		return err
 	}
 	f.elapses(at)
-	if it := f.state.Items[e.Subject]; it != nil {
+	if it := f.item(e.Subject); it != nil {
 		f.places(it, e.Operation)
 	}
 	return nil

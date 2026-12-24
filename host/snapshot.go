@@ -1,0 +1,301 @@
+package host
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"os"
+	"syscall"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/whole"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	stateFile  = "state.db"
+	stateAfter = 256
+)
+
+const stateTables = `
+CREATE TABLE IF NOT EXISTS head (form TEXT NOT NULL, sequence INTEGER NOT NULL, hash TEXT NOT NULL, rest BLOB NOT NULL, aside BLOB NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS items (place INTEGER PRIMARY KEY, id TEXT NOT NULL UNIQUE, small INTEGER NOT NULL, row BLOB NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS bodies (id TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
+CREATE TABLE IF NOT EXISTS sets (version TEXT PRIMARY KEY, whole BLOB NOT NULL) STRICT;
+`
+
+const noTables = `
+DROP TABLE IF EXISTS head;
+DROP TABLE IF EXISTS items;
+DROP TABLE IF EXISTS bodies;
+DROP TABLE IF EXISTS sets;
+`
+
+var errOnlyReads = errors.New("this command only reads, and records nothing")
+
+type noWrites struct{ *Store }
+
+func (noWrites) Append([]ledger.Event) error { return errOnlyReads }
+
+type stateHead struct {
+	form     string
+	sequence uint64
+	hash     string
+}
+
+type stateShelf struct {
+	stateHead
+	store *Store
+	tx    *sql.Tx
+}
+
+type snapshot struct {
+	form  string
+	found stateHead
+	shelf *stateShelf
+}
+
+type keptAside struct {
+	Last   uint64
+	List   []*pended
+	Missed []missed
+	Gone   map[string]bool
+}
+
+func Read(root, form string) (*Factory, error) {
+	return open(root, func(f *Factory, host string) (err error) {
+		f.reads = &snapshot{form: form}
+		if s, err := openShelf(f.runtime(stateFile)); err == nil {
+			f.reads.found = s.stateHead
+			if s.form == form && f.store.holds(s.sequence, s.hash) && f.asidesFrom(s) == nil {
+				f.reads.shelf = s
+				f.Book, err = engine.Restore(noWrites{f.store}, s, host, time.Now)
+				return err
+			}
+			s.close()
+		}
+		f.Book, err = engine.Open(noWrites{f.store}, host, time.Now)
+		return err
+	})
+}
+
+func (s *Store) holds(sequence uint64, hash string) bool {
+	if sequence == 0 {
+		return false
+	}
+	e, err := s.one(sequence - 1)
+	return err == nil && e.Sequence == sequence && e.Hash == hash
+}
+
+func openShelf(path string) (*stateShelf, error) {
+	store, err := openStore(path, "rw")
+	if err != nil {
+		return nil, err
+	}
+	s := &stateShelf{store: store}
+	if s.tx, err = store.db.BeginTx(context.Background(), &sql.TxOptions{ReadOnly: true}); err == nil {
+		s.stateHead, err = headOf(s.tx)
+	}
+	if err != nil {
+		s.close()
+		return nil, err
+	}
+	return s, nil
+}
+
+func headOf(tx *sql.Tx) (h stateHead, err error) {
+	err = tx.QueryRow("SELECT form, sequence, hash FROM head").Scan(&h.form, &h.sequence, &h.hash)
+	return h, err
+}
+
+func (s *stateShelf) close() {
+	if s.tx != nil {
+		s.tx.Rollback()
+	}
+	s.store.Close()
+}
+
+func (s *stateShelf) one(text string, args ...any) (data []byte, err error) {
+	err = s.tx.QueryRow(text, args...).Scan(&data)
+	return data, err
+}
+
+func (s *stateShelf) Head() (uint64, string) { return s.sequence, s.hash }
+
+func (s *stateShelf) Rest() ([]byte, error) { return s.one("SELECT rest FROM head") }
+
+func (s *stateShelf) Item(id string) ([]byte, error) {
+	return s.one("SELECT whole FROM bodies WHERE id = ?", id)
+}
+
+func (s *stateShelf) Set(version string) ([]byte, error) {
+	return s.one("SELECT whole FROM sets WHERE version = ?", version)
+}
+
+func (s *stateShelf) Row(id string) ([]byte, bool, error) {
+	data, err := s.one("SELECT row FROM items WHERE id = ?", id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, false, nil
+	}
+	return data, err == nil, err
+}
+
+func (s *stateShelf) Rows() ([]engine.ShelfRow, error) {
+	rows, err := s.tx.Query("SELECT id, small, CASE WHEN small THEN row ELSE (SELECT whole FROM bodies WHERE bodies.id = items.id) END FROM items ORDER BY place")
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var all []engine.ShelfRow
+	for rows.Next() {
+		var row engine.ShelfRow
+		if err := rows.Scan(&row.ID, &row.Small, &row.Data); err != nil {
+			return nil, err
+		}
+		all = append(all, row)
+	}
+	return all, rows.Err()
+}
+
+func (f *Factory) asidesFrom(s *stateShelf) error {
+	data, err := s.one("SELECT aside FROM head")
+	if err != nil {
+		return err
+	}
+	var kept keptAside
+	if err := whole.Read(data, &kept); err != nil {
+		return err
+	}
+	p := &f.pending
+	p.read, p.last, p.list, p.missed, p.gone = true, kept.Last, kept.List, kept.Missed, kept.Gone
+	return nil
+}
+
+func (f *Factory) keepState() error {
+	r := f.reads
+	if r == nil || r.shelf != nil && !f.Book.Anew() && f.Book.Later() < stateAfter {
+		return nil
+	}
+	if err := f.Book.Follow(); err != nil {
+		return err
+	}
+	kept, err := f.Book.Keep()
+	if err != nil {
+		return err
+	}
+	anew := f.Book.Anew()
+	aside, err := f.asidesAt(kept.Sequence)
+	if err != nil || !f.store.holds(kept.Sequence, kept.Hash) {
+		return err
+	}
+	if r.shelf != nil {
+		r.shelf.close()
+		r.shelf = nil
+	}
+	lock, err := os.OpenFile(f.runtime("state.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	path := f.runtime(stateFile)
+	failed := r.write(path, anew, kept, aside)
+	if failed == nil {
+		return nil
+	}
+	if s, err := openShelf(path); err == nil {
+		now := s.stateHead
+		s.close()
+		if now != r.found {
+			return nil
+		}
+	}
+	for _, end := range []string{"", "-wal", "-shm"} {
+		if err := os.Remove(path + end); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+	}
+	if !anew {
+		return failed
+	}
+	r.found = stateHead{}
+	return r.write(path, true, kept, aside)
+}
+
+func (f *Factory) asidesAt(sequence uint64) ([]byte, error) {
+	if _, err := f.pended(); err != nil {
+		return nil, err
+	}
+	p := &f.pending
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.last > sequence {
+		return nil, engine.ErrMoved
+	}
+	return whole.Write(keptAside{p.last, p.list, p.missed, p.gone})
+}
+
+func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte) error {
+	file, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	file.Close()
+	store, err := openStore(path, "rw")
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	tx, err := store.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.Exec(stateTables); err != nil {
+		return err
+	}
+	switch now, err := headOf(tx); {
+	case err != nil && !errors.Is(err, sql.ErrNoRows):
+		return err
+	case now != r.found:
+		return nil
+	}
+	if anew {
+		if _, err := tx.Exec(noTables + stateTables); err != nil {
+			return err
+		}
+	}
+	put := func(text string, args ...any) {
+		if err == nil {
+			_, err = tx.Exec(text, args...)
+		}
+	}
+	put("DELETE FROM head")
+	put("INSERT INTO head VALUES (?, ?, ?, ?, ?)", r.form, int64(kept.Sequence), kept.Hash, kept.Rest, aside)
+	for _, it := range kept.Items {
+		put("INSERT OR REPLACE INTO items VALUES (?, ?, ?, ?)", it.Place, it.ID, it.Small, it.Row)
+		put("INSERT OR REPLACE INTO bodies VALUES (?, ?)", it.ID, it.Whole)
+	}
+	for version, set := range kept.Sets {
+		put("INSERT OR REPLACE INTO sets VALUES (?, ?)", version, set)
+	}
+	if err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (f *Factory) Item(id string) (engine.Item, error) { return f.item(id) }
+
+func (f *Factory) Close() error {
+	if f.reads != nil {
+		f.keepState()
+		if s := f.reads.shelf; s != nil {
+			s.close()
+		}
+	}
+	return f.store.Close()
+}

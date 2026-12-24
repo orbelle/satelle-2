@@ -85,13 +85,9 @@ func (f *Factory) signsInAsApplied(ctx context.Context, agents map[string]Agent)
 	return nil
 }
 
-func (f *Factory) trialOf(item string) (commit string) {
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		if it := state.Items[item]; it != nil && it.Trial != nil {
-			commit = it.Trial.Commit
-		}
-	})
-	return commit
+func (f *Factory) trialOf(item string) string {
+	born, _, _ := f.Book.Born(item)
+	return born.Trial
 }
 
 func (f *Factory) sourceOf(item string) (string, error) {

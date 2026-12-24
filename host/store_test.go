@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
+	"slices"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -78,4 +79,49 @@ func TestTheLedgerIsOnlyAddedToAndHoldsNothingButEvents(t *testing.T) {
 	if tables != "events" {
 		t.Fatal(fmt.Sprintf("the ledger file holds the tables %s", tables))
 	}
+}
+
+func TestTheEventsOfOneStoryAreFoundInALedgerThatAnEarlierProgramBegan(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "ledger.db")
+	write(t, path, "")
+	earlier, err := openStore(path, "rw")
+	must(t, err)
+	defer earlier.Close()
+	_, err = earlier.db.Exec("CREATE TABLE events (sequence INTEGER PRIMARY KEY, event TEXT NOT NULL) STRICT; " +
+		"CREATE TRIGGER events_kept BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;")
+	must(t, err)
+	var all []ledger.Event
+	adds := func(s *Store, subjects ...string) {
+		t.Helper()
+		n := len(all)
+		for _, of := range subjects {
+			all = ledger.Append(all, ledger.Event{Operation: "x", Subject: of, Actor: "a", ActorKind: ledger.KindSatelle})
+		}
+		must(t, s.Append(all[n:]))
+	}
+	adds(earlier, "sto_1", "sto_2", "", "sto_1")
+	now, err := OpenStore(path)
+	must(t, err)
+	defer now.Close()
+	finds := func(when string) {
+		t.Helper()
+		for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto"} {
+			want := slices.DeleteFunc(slices.Clone(all), func(e ledger.Event) bool { return e.Subject != id })
+			got, err := now.about(id)
+			must(t, err)
+			first, err := now.born(id)
+			must(t, err)
+			if !slices.Equal(got, want) || len(want) != 0 && first != want[0] || len(want) == 0 && first != (ledger.Event{}) {
+				t.Errorf("%s the events of %s are %+v, the first %+v, and not %+v", when, id, got, first, want)
+			}
+		}
+	}
+	finds("at first")
+	adds(earlier, "sto_3", "sto_1")
+	finds("after the earlier program wrote")
+	common := all[:3]
+	taken := ledger.Append(slices.Clone(common), ledger.Event{Operation: "y", Subject: "sto_2", Actor: "b", ActorKind: ledger.KindSatelle})
+	must(t, now.TakeOver(uint64(len(all)), uint64(len(common)), taken[len(common):]))
+	all = taken
+	finds("after another machine took over")
 }

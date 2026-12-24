@@ -165,6 +165,7 @@ type Factory struct {
 	exports string
 	Book    *engine.Book
 	store   *Store
+	reads   *snapshot
 	making  sync.Mutex
 	seen    sync.Map
 	targets sync.Map
@@ -258,10 +259,17 @@ func Look(root, exports string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store)
+	return f.opened(store, readsAll)
 }
 
-func Open(root string) (*Factory, error) {
+func readsAll(f *Factory, host string) (err error) {
+	f.Book, err = engine.Open(f.store, host, time.Now)
+	return err
+}
+
+func Open(root string) (*Factory, error) { return open(root, readsAll) }
+
+func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
 	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
@@ -270,15 +278,15 @@ func Open(root string) (*Factory, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.opened(store)
+	return f.opened(store, read)
 }
 
-func (f *Factory) opened(store *Store) (_ *Factory, err error) {
+func (f *Factory) opened(store *Store, read func(f *Factory, host string) error) (_ *Factory, err error) {
 	f.store = store
 	f.tell = func(string) {}
 	f.remoteID = os.Getenv("SATELLE_REMOTE")
 	host, _ := os.Hostname()
-	if f.Book, err = engine.Open(f.store, host, time.Now); err != nil {
+	if err = read(f, host); err != nil {
 		f.store.Close()
 		return nil, err
 	}
@@ -289,8 +297,6 @@ func (f *Factory) opened(store *Store) (_ *Factory, err error) {
 	return f, nil
 }
 
-func (f *Factory) Close() error { return f.store.Close() }
-
 func (f *Factory) runtime(parts ...string) string {
 	return filepath.Join(append([]string{cmp.Or(f.scratch, filepath.Join(f.Root, folder, "runtime"))}, parts...)...)
 }
@@ -298,16 +304,14 @@ func (f *Factory) runtime(parts ...string) string {
 func (f *Factory) tree() tree { return tree{dir: f.Root} }
 
 func (f *Factory) source() (string, error) {
-	var source string
-	f.Book.View(func(applied engine.Applied, _ engine.State) {
-		if set := applied.Sets[applied.Current]; set != nil {
-			source = set.Source
-		}
-	})
-	if source == "" {
-		return "", errNothingApplied
+	applied, err := f.Book.Applied()
+	if err != nil {
+		return "", err
 	}
-	return source, nil
+	if set := applied.Sets[applied.Current]; set != nil && set.Source != "" {
+		return set.Source, nil
+	}
+	return "", errNothingApplied
 }
 
 func (f *Factory) substrate(ctx context.Context, commit string) (string, error) {
@@ -576,16 +580,11 @@ func Username() (string, error) {
 }
 
 func (f *Factory) item(id string) (engine.Item, error) {
-	var it engine.Item
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		if found := state.Items[id]; found != nil {
-			it = *found
-		}
-	})
-	if it.ID == "" {
-		return it, fmt.Errorf("there is no item %s", id)
+	it, found, err := f.Book.Item(id)
+	if err == nil && !found {
+		err = fmt.Errorf("there is no item %s", id)
 	}
-	return it, nil
+	return it, err
 }
 
 func writeFile(path, text string) error { return os.WriteFile(path, []byte(text), 0o600) }

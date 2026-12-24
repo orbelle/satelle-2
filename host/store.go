@@ -20,6 +20,7 @@ const schema = `
 CREATE TABLE IF NOT EXISTS events (sequence INTEGER PRIMARY KEY, event TEXT NOT NULL) STRICT;
 CREATE TRIGGER IF NOT EXISTS events_kept BEFORE DELETE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
 CREATE TRIGGER IF NOT EXISTS events_fixed BEFORE UPDATE ON events BEGIN SELECT RAISE(ABORT, 'the ledger is append only'); END;
+CREATE INDEX IF NOT EXISTS events_subject ON events(json_extract(event, '$.Subject'));
 `
 
 const patience = 30 * time.Second
@@ -81,8 +82,18 @@ func (s *Store) newest(n int) ([]ledger.Event, error) {
 	return s.query("SELECT event FROM events ORDER BY sequence DESC LIMIT ?", n)
 }
 
-func (s *Store) one(after uint64) (e ledger.Event, err error) {
-	events, err := s.query("SELECT event FROM events WHERE sequence > ? ORDER BY sequence LIMIT 1", int64(after))
+func (s *Store) one(after uint64) (ledger.Event, error) {
+	return s.single("SELECT event FROM events WHERE sequence > ? ORDER BY sequence LIMIT 1", int64(after))
+}
+
+const ofSubject = "SELECT event FROM events WHERE json_extract(event, '$.Subject') = ? ORDER BY sequence"
+
+func (s *Store) about(id string) ([]ledger.Event, error) { return s.query(ofSubject, id) }
+
+func (s *Store) born(id string) (ledger.Event, error) { return s.single(ofSubject+" LIMIT 1", id) }
+
+func (s *Store) single(text string, args ...any) (e ledger.Event, err error) {
+	events, err := s.query(text, args...)
 	if len(events) != 0 {
 		e = events[0]
 	}

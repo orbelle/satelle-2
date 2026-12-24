@@ -149,6 +149,9 @@ func (c call) storyList(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
+	if err := f.Book.Follow(); err != nil {
+		return err
+	}
 	rows := []row{}
 	var lines [][]string
 	for _, it := range f.Items() {
@@ -196,12 +199,10 @@ func (c call) storyShow(f *host.Factory) error {
 	if err := mayRead(f, c.args[0]); err != nil {
 		return err
 	}
-	items := f.Items()
-	i := slices.IndexFunc(items, func(it engine.Item) bool { return it.ID == c.args[0] })
-	if i < 0 {
-		return fmt.Errorf("there is no item %s", c.args[0])
+	it, err := f.Item(c.args[0])
+	if err != nil {
+		return err
 	}
-	it := items[i]
 	events, err := f.Log(it.ID)
 	if err != nil {
 		return err
