@@ -1,7 +1,9 @@
 package engine
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -243,5 +245,173 @@ func TestAC6ATrialThatEndedBeforeStoriesWaitIsNotHeld(t *testing.T) {
 	}
 	if got := Awaits(applied, state, w.now(), "sto_1"); got != "sto_1 is at inbox" {
 		t.Error(got)
+	}
+}
+
+const (
+	tryOut = "start = \"door\"\nwaits = \"yard\"\n[steps.door]\n[steps.yard]\npass = \"work\"\n[steps.work]\ncommand = \"vet\"\npass = \"ends\"\n[steps.ends]\ncommand = \"vet\"\npass = \"done\"\n" +
+		"[[route]]\nfrom = [\"door\"]\nto = \"yard\"\n"
+	waysOut = "[steps.aside]\npark = true\n[steps.gone]\nend = true\n[steps.sold]\nend = true\n[gates.boss]\nperson = \"owner\"\nquestion = \"May {item} go?\"\nyes = \"It goes.\"\nno = \"It stays.\"\n" +
+		"[[route]]\nfrom = [\"work\"]\nto = \"aside\"\n[[route]]\nfrom = [\"*\"]\nto = \"gone\"\n[[route]]\nfrom = [\"work\"]\nto = \"sold\"\ngates = [\"boss\"]\n"
+)
+
+func tryingOut(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t, allows(manned(smallFlow(t, "", tryOut+waysOut)), "aaa", "ends"))
+	w.create("sto_1", Created{Title: "The change"})
+	w.read("sto_1")
+	return w
+}
+
+func (w *world) trialOf(id, commit, steps string) {
+	w.t.Helper()
+	w.try(id, manned(smallFlow(w.t, commit, steps)), Created{Title: "Trial " + id})
+}
+
+func (w *world) stays(id string) {
+	w.t.Helper()
+	w.must(w.book.Move(id, "yard", "", "agreed", owner))
+	w.exits("vet", 1)
+	w.settle()
+	if w.item(id).Stay == "" {
+		w.t.Fatalf("%s does not stay\n%s", id, w.history(id))
+	}
+}
+
+func TestATrialEndsAsOverWhenItsCommitIsReplacedOrItsStoryEnds(t *testing.T) {
+	t.Parallel()
+	for rest, c := range map[string]struct {
+		steps string
+		then  func(*world)
+	}{
+		"stayed with no way out": {tryOut, func(w *world) { w.stays("try_1") }},
+		"parked": {tryOut + waysOut, func(w *world) {
+			w.stays("try_1")
+			w.must(w.book.Move("try_1", "aside", "", "stop", owner))
+		}},
+		"on hold": {tryOut + waysOut, func(w *world) {
+			w.stays("try_1")
+			w.pause("try_1")
+		}},
+		"an open action": {tryOut + waysOut, func(w *world) {
+			w.stays("try_1")
+			w.asks("try_1", toDo())
+		}},
+		"a move that is judged": {tryOut + waysOut, func(w *world) {
+			w.stays("try_1")
+			w.must(w.book.Move("try_1", "sold", "", "enough", owner))
+			w.settle()
+		}},
+		"before its approval": {tryOut + waysOut, func(w *world) { w.settle() }},
+	} {
+		for _, ended := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, story ended %t", rest, ended), func(t *testing.T) {
+				t.Parallel()
+				w := tryingOut(t)
+				commit := w.item("sto_1").Revision.ID
+				w.trialOf("try_1", commit, c.steps)
+				w.trialOf("try_none", "nobody", tryOut)
+				c.then(w)
+				w.settle()
+				if it := w.item("try_1"); it.Ended || it.Trial.Story != "sto_1" {
+					t.Fatalf("while its story is at the commit it is %+v\n%s", it.Trial, w.history("try_1"))
+				}
+				want := "the trial is over: sto_1 ended at gone"
+				if ended {
+					w.must(w.book.Move("sto_1", "gone", "", "not wanted", owner))
+				} else {
+					w.write("sto_1", "story.txt", "another change\n")
+					w.read("sto_1")
+					now := w.item("sto_1").Revision.ID
+					want = fmt.Sprintf("the trial is over: commit %s of sto_1 was replaced by %s", commit, now)
+					w.trialOf("try_new", now, tryOut)
+				}
+				w.settle()
+				it := w.item("try_1")
+				if !it.Ended || it.Trial.Result != Cannot || it.Trial.Reason != want || it.Call != nil || it.Paused != nil || it.Request != nil || len(it.Open) != 0 {
+					t.Fatalf("it is %+v, and its trial %+v\n%s", it, it.Trial, w.history("try_1"))
+				}
+				if by, a := w.last("try_1", OpEnded); by != satelle.Name || a.Cause != CauseOver {
+					t.Errorf("%s ended it with %+v", by, a)
+				}
+				if kinds := w.kinds("try_1"); len(kinds) != 0 {
+					t.Errorf("after the end %v is due", kinds)
+				}
+				if w.item("try_none").Ended || !ended && w.item("try_new").Ended {
+					t.Error("a trial that is not over ended too")
+				}
+			})
+		}
+	}
+}
+
+func TestTheWorkOfATrialThatIsOverIsStopped(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allows(startingAt(t, "code"), "aaa", "approval"))
+	w.create("sto_1", Created{})
+	w.read("sto_1")
+	w.pause("sto_1")
+	tried := startingAt(t, "code")
+	tried.Source = w.item("sto_1").Revision.ID
+	w.try("try_1", tried, Created{})
+	started, stopped := make(chan struct{}, 1), make(chan struct{}, 1)
+	w.loop.Runners[KindAgent] = fake(func(ctx context.Context, a Action) Report {
+		started <- struct{}{}
+		<-ctx.Done()
+		stopped <- struct{}{}
+		return Report{Verdict: Passed, Session: "late", Family: "first"}
+	})
+	ctx, cancel := context.WithTimeout(t.Context(), time.Minute)
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- w.loop.Run(ctx) }()
+	wait := func(what string, came <-chan struct{}) {
+		t.Helper()
+		select {
+		case <-came:
+		case err := <-done:
+			t.Fatalf("the loop ended before %s: %v", what, err)
+		}
+	}
+	wait("the agent began", started)
+	w.write("sto_1", "story.txt", "another change\n")
+	wait("the agent was stopped", stopped)
+	late := func() bool {
+		w.mu.Lock()
+		defer w.mu.Unlock()
+		return slices.ContainsFunc(w.told, func(s string) bool { return strings.Contains(s, "came too late to count") })
+	}
+	for !late() {
+		if ctx.Err() != nil {
+			t.Fatal("the late result is not refused")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	<-done
+	if it := w.item("try_1"); !it.Ended || it.Trial.Result != Cannot || it.Work != nil || strings.Contains(w.history("try_1"), OpFinished) {
+		t.Errorf("the late result counts: %+v\n%s", it.Trial, w.history("try_1"))
+	}
+}
+
+func TestATrialThatWasOverBeforeTheStartEndsAtTheStart(t *testing.T) {
+	t.Parallel()
+	w := tryingOut(t)
+	w.trialOf("try_1", w.item("sto_1").Revision.ID, tryOut)
+	w.pause("try_1")
+	w.write("sto_1", "story.txt", "another change\n")
+	w.read("sto_1")
+	if strings.Contains(w.of("try_1")[0].Evidence, "sto_1") {
+		t.Fatal("the ledger names the story of the trial")
+	}
+	if w.item("try_1").Ended {
+		t.Fatal("it ended before the start")
+	}
+	for range 2 {
+		w.open("host-1")
+		w.settle()
+		if n := strings.Count(w.history("try_1"), OpEnded); n != 1 || !w.item("try_1").Ended {
+			t.Fatalf("it ended %d times\n%s", n, w.history("try_1"))
+		}
 	}
 }

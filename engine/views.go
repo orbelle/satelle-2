@@ -146,10 +146,13 @@ func (v viewing) place(it *Item) (kind, name string) {
 	}
 	queue = cmp.Or(queue, v.queued[it.ID])
 	aside, set := v.asides[it.ID]
+	_, _, stuck := deciding(v.applied, v.state, time.Time{}).view(it).stuck()
 	is := func(of func(Attempt) bool) bool { return slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), of) }
 	switch {
 	case is(worked):
 		return InRunning, ""
+	case stuck && it.Paused == nil:
+		return InStopped, ""
 	case is(person), v.held[it.ID], set && listed(aside.For) == InActions:
 		return InActions, ""
 	case set && listed(aside.For) == InStopped:

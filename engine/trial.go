@@ -2,6 +2,8 @@ package engine
 
 import (
 	"cmp"
+	"fmt"
+	"maps"
 	"slices"
 	"time"
 )
@@ -18,6 +20,7 @@ type Commit struct {
 
 type Trial struct {
 	Commit  string
+	Story   string `json:",omitempty"`
 	By      string
 	Ends    []string
 	Secrets []string `json:",omitempty"`
@@ -35,6 +38,87 @@ type triedEvent struct {
 
 func (it *Item) ends(v Verdict, reason string) {
 	it.Trial.Result, it.Trial.Reason = v, reason
+}
+
+func (s State) under(commit string) string {
+	for _, id := range slices.Backward(s.Order) {
+		if it := s.Items[id]; !it.Ended && !it.IsTask() && it.Trial == nil && it.Revision.ID == commit && !it.Revision.bare() {
+			return id
+		}
+	}
+	return ""
+}
+
+func (v view) unwanted() string {
+	if v.it.Trial == nil {
+		return ""
+	}
+	story, commit := v.state.Items[v.it.Trial.Story], v.it.Trial.Commit
+	switch {
+	case story == nil:
+		return ""
+	case story.Ended:
+		return fmt.Sprintf("the trial is over: %s ended at %s", story.ID, story.Step)
+	case story.Revision.ID != "" && story.Revision.ID != commit:
+		return fmt.Sprintf("the trial is over: commit %.12s of %s was replaced by %.12s", commit, story.ID, story.Revision.ID)
+	}
+	return ""
+}
+
+func (v view) stuck() (reason string, since time.Time, is bool) {
+	it := v.it
+	if it.Trial == nil || it.Ended {
+		return "", time.Time{}, false
+	}
+	awaits, asks := v.awaits()
+	aside, set := SetAside(v.applied, v.state, it.ID)
+	if since = aside.Since; since.IsZero() {
+		since = it.Entered
+	}
+	switch {
+	case it.Paused != nil:
+		return v.onHold(), since, true
+	case it.Call != nil:
+		return awaits, since, set
+	}
+	for _, key := range slices.Sorted(maps.Keys(it.Open)) {
+		if open := it.Open[key]; person(open) {
+			return WorkOf(open.Gate) + " asks " + open.Person, open.Started, true
+		}
+	}
+	switch {
+	case it.Request != nil:
+		return "", time.Time{}, false
+	case it.Stay != "":
+		return it.Stay, since, true
+	case set:
+		return cmp.Or(it.Last.Reason, awaits), since, true
+	}
+	return awaits, since, asks
+}
+
+func UnderTrial(applied Applied, state State, id string) *Item {
+	it := state.Items[id]
+	if it == nil || it.Trial == nil || deciding(applied, state, time.Time{}).view(it).unwanted() != "" {
+		return nil
+	}
+	return state.Items[it.Trial.Story]
+}
+
+func CannotGoOn(trial, step, reason string) string {
+	return fmt.Sprintf("its trial %s at %s cannot go on: %s", trial, step, reason)
+}
+
+func StuckTrials(applied Applied, state State, now time.Time) (all []Entry) {
+	d := deciding(applied, state, now)
+	for _, id := range state.Order {
+		v := d.view(state.Items[id])
+		reason, since, is := v.stuck()
+		if story := UnderTrial(applied, state, id); is && story != nil {
+			all = append(all, Entry{ID: story.ID, Title: story.Title, Step: story.Step, What: CannotGoOn(id, v.it.Step, reason), Since: since})
+		}
+	}
+	return all
 }
 
 func (b *Book) Try(id string, c Created, set *Set, by Actor) error {

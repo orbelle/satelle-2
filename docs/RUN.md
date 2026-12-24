@@ -146,7 +146,19 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
   another commit is applied. `--adopt` is refused.
 - `Trial.Result` is empty while the trial runs. Then it is `passed` when the
   trial came to its end, `failed` when a failure ended it, and `cannot` when it
-  was cancelled or could not be done. `Trial.Reason` says why.
+  was cancelled, could not be done, or was over. `Trial.Reason` says why.
+- `Trial.Story` is the story under trial: the open story whose revision was COMMIT
+  when the trial was raised. It is left out when there was none.
+- A trial is over when its story ends or gets another commit. It then ends by
+  itself, wherever it is, and needs no route of its workflow for that. What runs
+  for it is stopped, its result is `cannot`, and the log has the cause `over` with
+  the reason. A trial that was over before this release ends when `satelle serve`
+  starts. A trial without a story under trial does not end this way.
+- A trial never asks the operator. One that cannot go on is listed under Stopped,
+  or under On hold, for the orchestrator. Its story says so too, with the reason,
+  in `satelle status` and on the pages.
+- Update every machine and the server together to the first release that ends
+  trials this way. An earlier one reads such an end as `passed`.
 - Only a person, or an agent session that orchestrates, raises a trial. The
   agent of a step, a gate and a script are refused, and the ledger keeps the
   attempt.

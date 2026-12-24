@@ -191,7 +191,7 @@ func (k *kept) waiting() (given map[uint64]cloud.Act, again map[string]*engine.O
 		}
 		if a.What == cloud.ActTakeBack {
 			g, found := givenAt(it, cmp.Or(a.For, k.acts[a.To].Sequence))
-			if found && g.Over == "" && !it.Ended && it.Paused == nil && g.Asked().For == engine.ForPerson {
+			if found && it.Trial == nil && g.Over == "" && !it.Ended && it.Paused == nil && g.Asked().For == engine.ForPerson {
 				again[it.ID] = g.Asked()
 			}
 			continue
@@ -537,7 +537,7 @@ func (k *kept) summary(due []engine.Action) status {
 			s.Waits = append(s.Waits, l)
 		}
 	}
-	for _, e := range engine.Failures(k.applied, k.state, k.gone) {
+	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.gone), engine.StuckTrials(k.applied, k.state, time.Now())) {
 		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
@@ -559,6 +559,10 @@ func (s *status) open(it *engine.Item, open engine.Attempt) (shown bool) {
 			l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
 		}
 		l.Ask = open.Event()
+		if it.Trial != nil {
+			s.Orchestrator = append(s.Orchestrator, l)
+			return true
+		}
 		s.Person = append(s.Person, l)
 	case open.Worker == "":
 		l.What, l.Outside = l.What+" waits for an answer from outside", true

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const placesFlow = `name = "small"
@@ -458,5 +459,62 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 		if len(person) != 1 || len(waits) != 0 || !strings.Contains(person[0].What, "commit "+commit+",") || !strings.Contains(person[0].What, ": "+c.machine+" did the work") || !person[0].Since.Equal(it.Since) {
 			t.Errorf("%s needs a person for %+v, and waits for %+v", c.id, person, waits)
 		}
+	}
+}
+
+func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.allows("first", "")
+	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []")
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Name the people")
+	w.apply()
+	commit := w.beside(func() {})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "The change", Repository: "child"}, ann))
+	must(t, w.Book.Revise("sto_1", engine.Revision{ID: commit}, satelle))
+	must(t, w.Book.Pause("sto_1", "", time.Time{}, "its trials come first", engine.Actor{Name: ann.Name, Kind: ann.Kind, Roles: []string{engine.Orchestrator}}))
+	stayed, asks, missing := w.tried(commit), w.tried(commit), w.tried(commit)
+	due, err := w.Book.Due()
+	must(t, err)
+	a := due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == stayed })]
+	must(t, w.Book.Do(a, satelle, worker))
+	must(t, w.Book.Finish(a.Answer(engine.Failed, "the script is not there"), satelle))
+	w.carry(stayed, engine.KindStay)
+	action, err := w.Book.Ask(asks, engine.Call{Kind: engine.CallDo, Title: "Approve it", Reason: "r", Steps: []string{"a"}}, engine.Actor{Name: "conductor", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	past, err := engine.Open(w.store, "nuc", func() time.Time { return time.Now().Add(-time.Hour) })
+	must(t, err)
+	must(t, past.Revise(missing, engine.Revision{ID: "made"}, satelle))
+	must(t, w.Book.Follow())
+	said, err := json.Marshal(offer{Items: 1, Missing: []string{missing}})
+	must(t, err)
+	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
+	must(t, err)
+	write(t, w.runtime("joined.json"), `{"Server":"http://status.invalid","Name":"trial","Sent":1,"Hosts":`+string(hosts)+`}`)
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if len(s.Person) != 0 || len(s.Actions) != 0 {
+		t.Errorf("a person is asked %+v and %+v", s.Person, s.Actions)
+	}
+	for id, reason := range map[string]string{stayed: "the script is not there", asks: "waits for the orchestrator, action " + fmt.Sprint(action), missing: "waits for commit made, which is not at the git remote"} {
+		if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool {
+			return l.Item == "sto_1" && l.Title == "The change" && strings.HasPrefix(l.What, "its trial "+id+" at first cannot go on: ") && strings.Contains(l.What, reason)
+		}) {
+			t.Errorf("no line of the story says of %s that %s: %+v", id, reason, s.Orchestrator)
+		}
+		var listed []string
+		for _, v := range s.Views {
+			for _, e := range v.Entries {
+				if e.ID == id {
+					listed = append(listed, v.Kind)
+				}
+			}
+		}
+		if !slices.Equal(listed, []string{engine.InStopped}) {
+			t.Errorf("%s is listed in %v", id, listed)
+		}
+	}
+	if !slices.ContainsFunc(s.Orchestrator, func(l Line) bool { return l.Item == asks && l.Do == fmt.Sprintf("action withdraw %d REASON", action) }) {
+		t.Errorf("nothing says how the action is ended: %+v", s.Orchestrator)
 	}
 }

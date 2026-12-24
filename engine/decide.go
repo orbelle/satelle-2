@@ -213,6 +213,8 @@ func (v view) next() []Action {
 	switch {
 	case v.step.End || it.Ended:
 		return nil
+	case v.unwanted() != "":
+		return v.end(CauseOver, v.unwanted())
 	case it.Paused != nil:
 		return v.paused()
 	case it.Call != nil:

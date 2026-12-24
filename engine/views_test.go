@@ -3,6 +3,7 @@ package engine
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 )
@@ -142,6 +143,64 @@ func TestActionsThatOnlyTheOperatorCanAnswerComeFirst(t *testing.T) {
 	for _, v := range Views(applied, state, due, w.now(), nil) {
 		if v.Kind == InActions && (len(v.Entries) != 2 || v.Entries[0].ID != "sto_2" || v.Entries[0].Call == nil || v.Entries[0].Call.Kind != CallAllow) {
 			t.Errorf("a permission is not first, or without its action: %+v", v.Entries)
+		}
+	}
+}
+
+func TestAStuckTrialIsForTheOrchestratorAndNamedWithItsStory(t *testing.T) {
+	t.Parallel()
+	w := tryingOut(t)
+	commit := w.item("sto_1").Revision.ID
+	want := map[string]struct{ kind, reason string }{
+		"try_stayed":   {InStopped, "at work cannot go on: "},
+		"try_parked":   {InStopped, "at aside cannot go on: stop"},
+		"try_approval": {InStopped, "at door cannot go on: waits for a move to yard"},
+		"try_person":   {InStopped, "at work cannot go on: gate boss asks owner"},
+		"try_action":   {InStopped, "at work cannot go on: waits for the orchestrator, action "},
+		"try_hold":     {InHold, "at work cannot go on: on hold until it is taken off: not now"},
+	}
+	for id := range want {
+		w.trialOf(id, commit, tryOut+waysOut)
+		if id != "try_approval" {
+			w.stays(id)
+		}
+	}
+	w.must(w.book.Move("try_parked", "aside", "", "stop", owner))
+	w.must(w.book.Move("try_person", "sold", "", "enough", owner))
+	w.asks("try_action", toDo())
+	w.pause("try_hold")
+	w.settle()
+	w.trialOf("try_runs", commit, tryOut+waysOut)
+	w.must(w.book.Move("try_runs", "yard", "", "agreed", owner))
+	w.does(KindMove, "try_runs")
+	w.does(KindCommand, "try_runs")
+
+	applied, state := w.fold()
+	due, err := w.book.Due()
+	w.must(err)
+	got := map[string][]string{}
+	for _, v := range Views(applied, state, due, w.now(), nil) {
+		for _, e := range v.Entries {
+			got[e.ID] = append(got[e.ID], v.Kind)
+		}
+	}
+	stuck := StuckTrials(applied, state, w.now())
+	for id, c := range want {
+		if !slices.Equal(got[id], []string{c.kind}) {
+			t.Errorf("%s is in %v and not in %s", id, got[id], c.kind)
+		}
+		if !slices.ContainsFunc(stuck, func(e Entry) bool {
+			return e.ID == "sto_1" && e.Title == "The change" && e.Step == "door" && strings.HasPrefix(e.What, "its trial "+id+" "+c.reason) && !e.Since.IsZero()
+		}) {
+			t.Errorf("no entry says of %s that it is %s: %+v", id, c.reason, stuck)
+		}
+	}
+	if len(stuck) != len(want) || !slices.Equal(got["try_runs"], []string{InRunning}) {
+		t.Errorf("a trial that runs is in %v, and stuck are %+v", got["try_runs"], stuck)
+	}
+	for _, h := range Holding(applied, state, w.now()) {
+		if h.Asks != (h.ID == "sto_1") {
+			t.Errorf("%s asks a person: %t", h.ID, h.Asks)
 		}
 	}
 }

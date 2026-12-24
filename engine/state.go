@@ -593,8 +593,10 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpTried:
 		return with(e, func(v triedEvent) {
 			f.applied.add(v.Version, v.Set, v.Head)
+			commit := f.applied.set(v.Version).Source
+			story := f.state.under(commit)
 			f.created(e, at, v.Created)
-			f.state.Items[e.Subject].Trial = &Trial{Commit: f.applied.set(v.Version).Source, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
+			f.state.Items[e.Subject].Trial = &Trial{Commit: commit, Story: story, By: e.Actor, Ends: v.Ends, Secrets: v.Secrets}
 		})
 	}
 	it := f.state.Items[e.Subject]
@@ -785,6 +787,11 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 		case OpEnded:
 			switch {
+			case it.Trial != nil && v.Cause == CauseOver:
+				f.leave(it, at)
+				it.Paused = nil
+				it.enter(it.Step, v.seq, at)
+				it.ends(Cannot, v.Reason)
 			case it.Trial != nil:
 				it.ends(Passed, v.Reason)
 			case it.Run != nil:
