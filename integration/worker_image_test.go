@@ -373,22 +373,26 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	}
 	workKey := strings.TrimSpace(string(raw))
 
-	ca := filepath.Join(t.TempDir(), "ca.pem")
-	if err := os.WriteFile(ca, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw}), 0o644); err != nil {
-		t.Fatal(err)
-	}
+	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw})
 	addresses := []string{gits.URL, tools.URL}
 	for _, s := range w.services {
 		addresses = append(addresses, s.URL)
 	}
 	relay, gates := w.reachable(image, addresses...)
 	network, server, hub := "container:"+relay, gates[w.services[0].URL], gates[w.services[1].URL]
-	begin := func(more ...string) (id string) {
+	beginSignedOut := func(more ...string) (id string) {
 		t.Helper()
+		server.close()
 		args := append(more, "--network", network, "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
 			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
 			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
-		return dockerRun(t, []string{pgtest.CopyEnv + "=" + ca + ":/ca.pem", "SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
+		id = dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
+		write := dockerCommand("exec", "--interactive", "--user", "0", id, "sh", "-c", "cat > /ca.pem")
+		write.Stdin = bytes.NewReader(ca)
+		if out, err := write.CombinedOutput(); err != nil {
+			t.Fatalf("the certificate cannot be written: %v\n%s", err, out)
+		}
+		return id
 	}
 	client := w.client()
 	raises := func(title, category string) string {
@@ -411,7 +415,8 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	lacks(relay, "claude", "grok", "quill", "docker")
 
 	unused := listening(t, relay)
-	first := begin()
+	first := beginSignedOut()
+	server.open()
 	lacks(first, "docker")
 	dockerOK(t, "exec", first, "test", "!", "-e", "/var/run/docker.sock")
 	if mounts := dockerOK(t, "inspect", "--format", "{{json .Mounts}}", first); mounts != "[]" && os.Getenv(testutil.CoverEnv) == "" {
@@ -473,7 +478,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		g.close()
 	}
 	port := []string{"--env", "SATELLE_HEALTH_PORT=8080"}
-	second := begin(port...)
+	second := beginSignedOut(port...)
 	w.phase(relay, http.StatusOK, "signing in")
 	server.open()
 	w.phase(relay, http.StatusOK, "cloning")
@@ -516,7 +521,8 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		t.Errorf("after the worker has stopped something listens: %v and before %v", now, unused)
 	}
 
-	third := begin(port...)
+	third := beginSignedOut(port...)
+	server.open()
 	w.phase(relay, http.StatusOK, "working")
 	listed := func() bool { return regexp.MustCompile(`(?m)^worker\s.*for work only`).MatchString(m.ok("key", "ls")) }
 	if !listed() {

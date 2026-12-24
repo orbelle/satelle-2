@@ -14,8 +14,6 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-const CopyEnv = "SATELLE_TEST_COPY"
-
 const guard = `
 trap '' HUP INT TERM PIPE
 name=$1
@@ -24,10 +22,7 @@ hold() {
 	cat
 	docker rm -f -v "$name" >/dev/null
 }
-filled() {
-	[ -z "${SATELLE_TEST_COPY-}" ] || docker cp --quiet "${SATELLE_TEST_COPY%:*}" "$name:${SATELLE_TEST_COPY##*:}" </dev/null >/dev/null
-}
-if docker create -i --name "$name" "$@" </dev/null && filled && docker start "$name" </dev/null >/dev/null && echo started; then
+if docker create -i --name "$name" "$@" </dev/null && docker start "$name" </dev/null >/dev/null && echo started; then
 	exec >/dev/null 2>&1
 	hold | docker attach "$name"
 else
