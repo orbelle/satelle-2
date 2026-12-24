@@ -396,7 +396,7 @@
 {{define "ago"}}<time data-ago datetime="{{.UTC.Format "2006-01-02T15:04:05Z"}}">{{.UTC.Format "2006-01-02 15:04"}} UTC</time>{{end}}
 
 {{define "stories"}}{{template "open" .}}
-<h1>Stories</h1>
+<h1>{{.Content.Heading}}</h1>
 {{$page := .}}{{with .Content}}<form class="list" id="finds" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or step:value"><span class="count">{{.Count}} / {{.All}}</span></div>

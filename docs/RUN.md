@@ -515,6 +515,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 - under the heading Operations: Epics, in a factory that names them, Performance, with
   the number of its repositories, Machines and Agents once one is known, and Members
   for those who may manage the factory
+- under the heading Repos: each repository that the applied substrate names, in its order, and
+  the one of the factory itself last. The number is that of its open stories, without tasks, and
+  one with none has a 0. A story without a repository belongs to the one of the factory
 - the categories and the tags of what is open. The first ten of each are shown, and the
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
@@ -567,6 +570,13 @@ no view, unless a message about them waits: they are listed under All, when they
 switched on. The filter of a queue also shows the queue with the form that starts it. The addresses that the views had
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
 
+An entry under Repos opens the page Stories with that repository alone, and the heading names it,
+as in Stories of NAME. The filters, the search, the categories and the tags then work within it, and
+their numbers are its own. A task is listed with each repository whose stories it carries. The
+repository is in the address, as in `/f/FACTORY/stories?repository=NAME`, so it can be kept and sent.
+Stories in the menu leads back to all stories, and the × of the label `repository` takes away the
+repository alone. All this works without scripts.
+
 Epics is there when the table `epics` of the substrate names the tag of the
 epics. Each epic is one row with a bar of its stories: done, waits for a
 release, in work and not started. The menu counts the epics that have an open
@@ -576,7 +586,8 @@ stories, and the tag on the page of a story leads there. See "Epics" in
 
 On a screen narrower than 820 pixels the page of a factory shows only Active, without
 the menu, the search and the labels. Every other address still opens there, and has
-a link to Active. Beside its heading Active has one entry there, Status, at
+a link to Active. That includes the address of a repository, to which the label `repository` in an
+opened row leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, whose it is, how many items it takes and the rest of its line on
 the page Machines, and here a click opens it. A machine that is not seen or that is in trouble, and an

@@ -663,3 +663,59 @@ func TestTheSearchFindsALabelAsItIsWritten(t *testing.T) {
 		}
 	}
 }
+
+func TestARepositoryOpensItsOwnStoriesAlone(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	want := map[string][]string{
+		"loft":        {"sto_held", "sto_loft", "sto_ode", "tsk_1"},
+		"abbey":       {"sto_abbey", "sto_psalm", "tsk_1"},
+		"quiet":       nil,
+		"Scriptorium": {"sto_named", "sto_plain"},
+	}
+	entries := repositoriesOf(w.page(home))
+	if len(entries) != len(want) {
+		t.Fatalf("the menu has the repositories %q", textsOf(entries))
+	}
+	for _, l := range entries {
+		name, number, _ := strings.Cut(l.text, " ")
+		body := w.page(l.href)
+		w.equal("the rows of "+name, slices.Sorted(slices.Values(entriesOf(body))), want[name]...)
+		w.equal("the heading and the mark of "+name, append(markedOf(body), words(between(body, "<h1>", "</h1>"))), l.href, "Stories of "+name)
+		w.equal("the stories of "+name, textsOf(filtersOf(w.page(l.href + "&kind=story")))[:1], "All "+number)
+	}
+	w.work("tsk_1")
+	w.start("tsk_1")
+	for _, l := range entries {
+		name, _, _ := strings.Cut(l.text, " ")
+		if listed := slices.Contains(entriesOf(w.page(l.href+"&ended=1")), "tsk_1"); listed != slices.Contains(want[name], "tsk_1") {
+			t.Errorf("the run that ended is listed with %s: %t", name, listed)
+		}
+	}
+}
+
+func TestTheFiltersAndTheirNumbersStayWithinARepository(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	const loft = listed + "?repository=loft"
+	body := w.page(loft)
+	filters, labels := filtersOf(body), linksOf(labelsOf(body, "Tags"))
+	w.equal("the filters", slices.DeleteFunc(textsOf(filters), func(text string) bool { return strings.HasSuffix(text, " 0") }), "All 4", "Actions 1", "On hold 1", "rolling 1", "monday 1")
+	w.equal("the labels", textsOf(labels), "category:verse 2", "tag:long 2", "category:prose 1", "mood:wet 1")
+	for _, l := range append(filters, labels...) {
+		page := w.page(reach(l))
+		if found := len(grouped(page)); !strings.HasSuffix(l.text, fmt.Sprintf(" %d", found)) {
+			t.Errorf("%s opens %d rows", l.text, found)
+		}
+		w.equal("what is marked and named after "+l.text, append(markedOf(page), words(between(page, "<h1>", "</h1>"))), loft, "Stories of loft")
+	}
+	for query, count := range map[string]string{"": "4 / 5", "&q=title": "3 / 5", "&q=psalm": "0 / 5", "&ended=1": "5 / 5"} {
+		if got := counted(w.page(loft + query)); got != count {
+			t.Errorf("%q shows the count %q, and not %q", query, got, count)
+		}
+	}
+	all := w.page(viewsOf(body)[2].href)
+	w.equal("Stories leads back to all", append(textsOf(filtersOf(all))[:1], words(between(all, "<h1>", "</h1>"))), "All 8", "Stories")
+	verse := w.page(loft + "&category=verse")
+	w.equal("without the repository the category stays", ids(w.page(listed+hrefOf(t, verse, "repository:loft"))), ids(w.page(listed+"?category=verse"))...)
+}

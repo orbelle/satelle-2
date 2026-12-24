@@ -286,3 +286,26 @@ func TestWhoeverMayAskSendsAMessageToTheOrchestratorFromThePage(t *testing.T) {
 		t.Errorf("whoever sees the factory is answered %d and led to %s, and %d acts are stored", code, led, stored)
 	}
 }
+
+func TestWhoeverOnlyFollowsSeesNoRepositoryInTheMenuOrOnThePageStories(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	w.source.crew = staffed()
+	w.shows(home, "Repos loft 3")
+	w.source.staffed, w.source.person = true, "cy"
+	hides := func(path string) {
+		t.Helper()
+		w.hides(path, "Repos", "loft", "abbey", "quiet")
+	}
+	w.source.rights = []string{"follow"}
+	hides(home)
+	nothing := w.get("/f/fac_9/").Body.String()
+	for _, name := range []string{"loft", "quiet", "none"} {
+		if got := w.get(listed + "?repository=" + name); got.Code != http.StatusNotFound || got.Body.String() != nothing {
+			t.Errorf("the repository %s answers %d: %s", name, got.Code, got.Body)
+		}
+	}
+	w.source.rights = []string{"follow", "manage"}
+	hides(membersAt)
+	w.equal("the menu of whoever follows and manages", textsOf(viewsOf(w.page(membersAt))), "Your requests", "Members")
+}

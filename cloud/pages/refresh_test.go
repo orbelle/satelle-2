@@ -869,3 +869,28 @@ func TestARowPressedWhileTheServerIsSilentOpensOnceItAnswers(t *testing.T) {
 	d.Wait(quiet + " && " + stands("s-sto_12", true) + " && " + stands("s-sto_14", true))
 	d.is("the row that was open stays so", stands("s-sto_10", true))
 }
+
+func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	d := w.desk(listed + "?repository=loft")
+	const stays = "new URL(document.URL).searchParams.get('repository') === 'loft' && document.querySelector('h1').textContent === 'Stories of loft' && document.querySelector('.views [aria-current]').innerText.startsWith('loft')"
+	d.is("at first", stays)
+	d.Click("#s-sto_ode td:last-child")
+	d.Wait(quiet + " && " + stands("s-sto_ode", true))
+	d.is("with an open row", stays)
+	d.requests()
+	d.change(func() {
+		w.create("sto_new", engine.Created{Title: "A new one", Repository: "loft"})
+		w.create("sto_other", engine.Created{Title: "Another", Repository: "abbey"})
+	})
+	if got := d.tick(10 * time.Second); got != "changes page" {
+		t.Errorf("after ten seconds the page asks for %q", got)
+	}
+	d.is("after the refresh", stays+" && "+stands("s-sto_ode", true))
+	d.is("after the refresh", "document.querySelector('#s-sto_new') && !document.querySelector('#s-sto_other')")
+	d.is("after the refresh", "document.querySelector('.views [aria-current] .count').textContent === '4'")
+	d.Click("#s-sto_ode td:last-child")
+	d.Wait(quiet + " && " + stands("s-sto_ode", false))
+	d.is("with the row closed", stays)
+}

@@ -167,14 +167,15 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	w := layout(t)
 	body := w.page(home)
 	lists := strings.Split(between(body, `<nav class="views"`, "</nav>"), "<ul>")
-	if len(lists) != 3 {
-		t.Fatalf("the menu has not two lists: %q", lists)
+	if len(lists) != 4 {
+		t.Fatalf("the menu has not three lists: %q", lists)
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="open actions: 3, running: 1, next: 2">`)
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
+	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Stories 0", "Performance 1", "Members")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Stories 0", "Performance 1", "Members", "Scriptorium 0")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -468,7 +469,13 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 		for _, l := range viewsOf(w.page(home)) {
 			body := w.page(l.href)
 			name, _, _ := strings.Cut(l.text, " ")
-			if title := words(between(body, "<h1>", "</h1>")); strings.Split(title, " ")[0] != name {
+			title := words(between(body, "<h1>", "</h1>"))
+			if strings.Contains(l.href, "repository=") {
+				name = "Stories of " + name
+			} else {
+				title, _, _ = strings.Cut(title, " ")
+			}
+			if title != name {
 				t.Errorf("AC5: %s opens %q, and not %q", l.href, title, name)
 			}
 			w.equal("AC5: the menu marks at "+l.href, markedOf(body), l.href)
@@ -1147,4 +1154,56 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 	w.shows(listed+"?open=sto_1", reasons...)
 	w.shows(listed+"/sto_1", reasons...)
 	w.equal("the search", ids(w.page(listed+"?q=sonnet")), "try_asks", "try_gate")
+}
+
+func housed(t *testing.T) *world {
+	t.Helper()
+	w := laid(t, func(set *engine.Set) { set.Repositories = []string{"Scriptorium", "loft", "abbey", "quiet"} })
+	for _, s := range []struct {
+		id, repository, category string
+		tags                     []string
+	}{
+		{"sto_ode", "loft", "verse", []string{"long"}},
+		{"sto_held", "loft", "verse", []string{"long", "mood:wet"}},
+		{"sto_ended", "loft", "verse", []string{"long"}},
+		{"sto_loft", "loft", "prose", nil},
+		{"sto_psalm", "abbey", "verse", []string{"long", "holy"}},
+		{"sto_abbey", "abbey", "prose", nil},
+		{"sto_plain", "", "verse", []string{"long"}},
+		{"sto_named", "Scriptorium", "prose", nil},
+	} {
+		w.create(s.id, engine.Created{Title: "Title of " + s.id, Repository: s.repository, Category: s.category, Tags: s.tags})
+		w.work(s.id)
+	}
+	w.must(w.book.Pause("sto_held", "", time.Time{}, "no paper", keeper))
+	w.must(w.book.Move("sto_ended", "binned", "", "no", patron))
+	for _, id := range []string{"sto_loft", "sto_abbey"} {
+		w.must(w.book.Move(id, "idea", "", "agreed", patron))
+	}
+	w.queued("sto_loft", "sto_abbey")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	return w
+}
+
+func repositoriesOf(body string) []link {
+	return linksOf(between(between(body, `<nav class="views"`, "</nav>"), "<h2>Repos</h2>", "</ul>"))
+}
+
+func TestTheMenuListsEachRepositoryWithItsOpenStories(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	body := w.page(home)
+	var heads []string
+	for _, m := range regexp.MustCompile(`<h2>([^<]*)</h2>`).FindAllStringSubmatch(between(body, `<nav class="views"`, "</nav>"), -1) {
+		heads = append(heads, m[1])
+	}
+	w.equal("the headings of the menu", heads, "Operations", "Repos")
+	w.equal("the repositories", textsOf(repositoriesOf(body)), "loft 3", "abbey 2", "quiet 0", "Scriptorium 2")
+	w.apply(func(set *engine.Set) {
+		set.Repositories = []string{"loft", "abbey", "quiet"}
+		set.Applies = &engine.Applies{Workflow: "note", By: []string{"patron"}, Repository: "abbey"}
+		set.Rules.Rule = []engine.Rule{{Category: "note", Workflow: "note"}}
+		set.Workflows["note"] = engine.Workflow{Name: "note", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "kept"}, "kept": {End: true}}}
+	})
+	w.equal("the repositories of a factory that lives in abbey", textsOf(repositoriesOf(w.page(home))), "loft 3", "quiet 0", "abbey 3")
 }

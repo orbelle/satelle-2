@@ -225,6 +225,24 @@ type list struct {
 
 func (l *list) here() string { return l.at }
 
+func (l *list) repository() string {
+	if names := l.query[ofRepository.name()]; len(names) == 1 {
+		return names[0]
+	}
+	return ""
+}
+
+func (l *list) Heading() string {
+	if name := l.repository(); name != "" {
+		return "Stories of " + name
+	}
+	return "Stories"
+}
+
+func (l *list) covers(k *kept, e placed) bool {
+	return !slices.ContainsFunc(l.query[ofRepository.name()], func(name string) bool { return e.it == nil || !k.belongs(e.it, name) })
+}
+
 func (l *list) about() []string { return l.names }
 
 func (l *list) tab(label, show string) tab {
@@ -354,7 +372,7 @@ func (l *list) fits(k *kept, e placed) bool {
 		}
 	}
 	for _, p := range l.Picked {
-		if !slices.Contains(all, p.chip) {
+		if p.Name != ofRepository.name() && !slices.Contains(all, p.chip) {
 			return false
 		}
 	}
@@ -380,6 +398,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
 	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
 	l.read(q, k.views)
+	if name := l.repository(); name != "" {
+		l.at = k.to(inRepository(name))
+	}
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}
 	failed := map[string]bool{}
@@ -393,6 +414,9 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 					continue
 				}
 				failed[e.it.ID] = true
+			}
+			if !l.covers(k, e) {
+				continue
 			}
 			listed := every.Active || g.Active
 			if listed {
@@ -421,10 +445,13 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if !it.Ended || it.Run.Nothing() || failed[id] {
 			continue
 		}
+		e := placed{it: it, view: ended.Label}
+		if !l.covers(k, e) {
+			continue
+		}
 		if every.Active {
 			l.All++
 		}
-		e := placed{it: it, view: ended.Label}
 		if !l.fits(k, e) {
 			continue
 		}
@@ -460,7 +487,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		g := &l.Groups[len(l.Groups)-1]
 		g.holds = append(g.holds, h.placed)
 	}
-	return "Stories", l, true
+	return l.Heading(), l, true
 }
 
 type hit struct {

@@ -269,7 +269,7 @@
     var seen = [];
     document.querySelectorAll('main h1, main h2, main h3, main p, main li, main dt, main tr, main form').forEach(function (e) {
       var at = e.getBoundingClientRect();
-      if (at.height && at.top >= 0 && at.top < innerHeight) {
+      if (at.height && at.top >= 0 && at.top < innerHeight && !e.closest('nav')) {
         seen.push([e, at.top]);
       }
     });

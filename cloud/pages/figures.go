@@ -104,16 +104,30 @@ func (k *kept) ran(was engine.Item, it *engine.Item) {
 	if it.Queue == "" || it.Trial != nil || !it.Ended || was.Ended {
 		return
 	}
-	homes := []string{it.Repository}
-	if it.Repository == "" {
-		homes = nil
-		for _, c := range was.Carries {
-			if story := k.state.Items[c.Item]; story != nil && !slices.Contains(homes, story.Repository) {
-				homes = append(homes, story.Repository)
-			}
+	k.runs[it.ID] = k.homesOf(it.Repository, was.Carries)
+}
+
+func (k *kept) homesOf(repository string, carries []engine.Carried) (homes []string) {
+	if repository != "" {
+		return []string{repository}
+	}
+	for _, c := range carries {
+		if story := k.state.Items[c.Item]; story != nil && !slices.Contains(homes, story.Repository) {
+			homes = append(homes, story.Repository)
 		}
 	}
-	k.runs[it.ID] = homes
+	return homes
+}
+
+func (k *kept) belongs(it *engine.Item, repository string) bool {
+	homes := k.runs[it.ID]
+	if len(homes) == 0 {
+		homes = k.homesOf(it.Repository, it.Carries)
+	}
+	if len(homes) == 0 {
+		homes = []string{""}
+	}
+	return slices.ContainsFunc(homes, func(name string) bool { return k.home(name) == repository })
 }
 
 func (k *kept) rules() *engine.Set {
@@ -135,6 +149,11 @@ func (k *kept) homes() []string {
 		names = append(names, own)
 	}
 	return names
+}
+
+func (k *kept) repositories() []string {
+	own := k.own()
+	return append(slices.DeleteFunc(k.homes(), func(name string) bool { return name == own }), own)
 }
 
 func (k *kept) finished(it *engine.Item) bool {
