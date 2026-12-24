@@ -20,7 +20,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		"workflows/asked.toml": "name = \"asked\"\nstart = \"draft\"\n[steps.draft]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"neat\", \"liked\"]\npass = \"bag\"\n" +
 			"[steps.bag]\nqueue = \"post\"\npass = \"sent\"\n[steps.sent]\nend = true\n[queues.post]\nworkflow = \"round\"\nstart = \"person\"\nmin = 1\n",
 		"workflows/round.toml": "name = \"round\"\nstart = \"walk\"\n[steps.walk]\ncommand = \"look\"\npass = \"home\"\n[steps.home]\nend = true\ncarried = \"pass\"\n",
-		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]", 1),
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[depends]\ntag = \"after\"\nmet_by = [\"sent\", \"home\"]\n[workflows]\nfaults = [\"bug\"]\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]", 1),
 	})
 	m.works()
 	w.await("this machine is prime, although nobody asked for it", func() bool { return m.status().prime() })
@@ -50,7 +50,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
 	list := w.browser.Open(w.server + "/f/")
-	if said := shown(list.Body); !strings.Contains(said, "1 ended in 24 hours, 1 machine") {
+	if said := shown(list.Body); !strings.Contains(said, "1 done in 24 hours, 1 machine") {
 		t.Errorf("the tile of the factory says:\n%s", said)
 	}
 	if page := w.browser.Click(list, "trial"); page.URL.Path != "/f/trial/" || page.Status != http.StatusOK {
@@ -78,6 +78,11 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		return e.Actor == "ann" && e.Item == id && e.Did == "finished" && e.Evidence.Gate == "liked"
 	}) || !slices.ContainsFunc(log, func(e entry) bool { return e.Actor == "ann" && e.Item == all[at].ID && e.Did == "created" }) {
 		t.Errorf("satelle log does not say what ann answered and started: %+v", log)
+	}
+
+	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance")
+	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 `).MatchString(said) {
+		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
 	}
 }
 

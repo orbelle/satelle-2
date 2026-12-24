@@ -76,6 +76,13 @@ func TestLoadReadsEveryPartOfTheFourWorkflows(t *testing.T) {
 	if set.Choose("bug", nil, "") != "delivery" || set.Choose("substrate", nil, "") != "substrate" {
 		t.Fatal("the rules do not choose the workflow")
 	}
+	if set.Rules.Faults != nil {
+		t.Fatalf("faults without the key: %q", set.Rules.Faults)
+	}
+	named := loaded(t, edited(t, "factory.toml", `default = "delivery"`, "default = \"delivery\"\nfaults = [\"bug\", \"outage\"]"))
+	if _, err := Check(named); err != nil || !reflect.DeepEqual(named.Rules.Faults, []string{"bug", "outage"}) {
+		t.Fatalf("faults: %q, %v", named.Rules.Faults, err)
+	}
 	if set.Depends.Tag != "after" || !reflect.DeepEqual(set.Depends.MetBy, []string{"done"}) {
 		t.Fatalf("depends: %+v", set.Depends)
 	}
@@ -141,6 +148,10 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { \"platform//vault\" = \"The vault\" }\n\n[depends]", `"platform//vault", which has an empty part`},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ntitles = { web = \" \" }\n\n[depends]", `the title of "web" is not one line`},
 		{"factory.toml", `default = "delivery"`, `default = "none"`, `names workflow "none"`},
+		{"factory.toml", `default = "delivery"`, `faults = []`, "faults names no category"},
+		{"factory.toml", `default = "delivery"`, `faults = [""]`, `faults names "", and a category is one word`},
+		{"factory.toml", `default = "delivery"`, `faults = ["a bug"]`, `faults names "a bug", and a category is one word`},
+		{"factory.toml", `default = "delivery"`, `faults = ["bug", "bug"]`, `faults names "bug" twice`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
 		{"factory.toml", `steps = ["code"`, "at_once = -1\nsteps = [\"code\"", "at_once is -1, which is below 0"},
 		{"factory.toml", "start = \"auto\"\n", "", `start is "", not auto, orchestrator or person`},

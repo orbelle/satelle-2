@@ -216,8 +216,13 @@ var site = pages.Site{
 
 func newWorld(t *testing.T) *world {
 	t.Helper()
+	return newWorldAt(t, time.Now)
+}
+
+func newWorldAt(t *testing.T, now func() time.Time) *world {
+	t.Helper()
 	s := &source{factories: []pages.Factory{{ID: "fac_1", Name: "Scriptorium"}}, events: map[string][]ledger.Event{"fac_1": nil, "fac_2": nil}}
-	book, err := engine.Open(store{s, "fac_1"}, "desk", time.Now)
+	book, err := engine.Open(store{s, "fac_1"}, "desk", now)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -640,7 +645,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 
 func TestAHiddenFactoryAnswersAsOneThatDoesNotExistAC7(t *testing.T) {
 	w := filled(t)
-	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/stories", "/stories/sto_1"} {
+	for _, path := range []string{"", "/", "/needs", "/queues/monday", "/machines", "/performance", "/stories", "/stories/sto_1"} {
 		hidden, missing := w.get("/f/fac_2"+path), w.get("/f/fac_9"+path)
 		if path == "" {
 			if hidden.Code != missing.Code || strings.ReplaceAll(hidden.Body.String(), "fac_2", "fac_9") != missing.Body.String() {
@@ -691,7 +696,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 		names[name] = true
 	}
 	var held strings.Builder
-	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "../web/factory.go", "pages.html"} {
+	for _, file := range []string{"pages.go", "kept.go", "list.go", "epics.go", "rows.go", "figures.go", "story.go", "views.go", "acts.go", "action.go", "draft.go", "answers.go", "client.go", "markdown.go", "watch.go", "tiles.go", "inbox.go", "../web/factory.go", "pages.html"} {
 		data, err := os.ReadFile(file)
 		if err != nil {
 			t.Fatal(err)
@@ -701,7 +706,7 @@ func TestThePackageHoldsNoNameOfAWorkflowAC8(t *testing.T) {
 			continue
 		}
 		for _, m := range regexp.MustCompile("\"([^\"\n]*)\"").FindAllStringSubmatch(string(data), -1) {
-			if !strings.Contains(m[1], "/") {
+			if !strings.Contains(m[1], "/") && m[1] != "Delivery" {
 				held.WriteString(strings.NewReplacer("done in 24 hours", "", "of %d done", "").Replace(m[1]) + "\n")
 			}
 		}

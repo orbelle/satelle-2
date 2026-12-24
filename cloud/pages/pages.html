@@ -49,10 +49,10 @@
 {{define "fields"}}<dl class="fields">{{range .}}<dt{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .More}} <a href="{{.}}">More</a>{{end}}{{with .Copy}}<button type="button" class="copies" id="i-{{.}}" data-copy="i-{{.}}" title="Copy">{{.}}</button>{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}</dl>{{end}}
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">
-<thead><tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr></thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{end}}</td>
+<thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
+{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
-{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{with .Steps}}{{template "boxes" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Action}}{{template "action" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
@@ -123,6 +123,24 @@
 <h1>Epics <span class="count">{{.Aims}}</span></h1>
 <ul class="legend" aria-label="The parts of a bar">{{range .Legend}}<li class="part-{{.}}"><span>{{template "part" .}}</span></li>{{end}}</ul>
 {{template "list" .Epics}}
+{{template "close" .}}{{end}}
+
+{{define "explained"}}<tr><td></td>{{range .Over}}<th scope="colgroup" colspan="{{.Wide}}">{{.Name}}</th>{{end}}</tr>
+<tr><th scope="col">Repository</th>{{range .Tells}}<th scope="col">{{.Name}} <small>{{.How}}</small></th>{{end}}</tr>{{end}}
+
+{{define "was"}}<small>{{with .Sign}}<span{{with $.Tone}} class="{{.}}"{{end}} aria-hidden="true">{{.}}</span><i> {{$.Word}},</i> {{end}}was {{.Text}}</small>{{end}}
+
+{{define "slots"}}<ol class="slots">{{range .}}<li>{{template "time" .From}} <span>{{.Says}}</span> <span class="meter" aria-hidden="true"><span class="seg-normal">{{.Bar}}</span></span></li>
+{{end}}</ol>{{end}}
+
+{{define "performance"}}{{template "open" .}}{{template "find" .}}
+<h1>Performance</h1>
+{{with .Content}}<p class="meta">This page is experimental. {{if .Until.IsZero}}The ledger holds nothing yet.{{else}}The period ends with the newest event of the ledger, at {{template "time" .Until}}.{{end}}</p>
+<div class="picked"><nav class="tabs" aria-label="Period">{{range .Periods}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}</a>{{end}}</nav></div>
+{{if not .Ends}}<p class="tone-waiting">The figures of a period need the key <code>depends.met_by</code>, which names the steps at which a story is finished.</p>
+{{else if .Short}}<p class="meta">The ledger does not reach back over the period before this one, so nothing is compared.</p>
+{{end}}{{if not .Faults}}<p class="tone-waiting">Change failure, time to restore and open faults need the key <code>workflows.faults</code>, which names the categories that are faults.</p>
+{{end}}{{end}}{{template "list" .Performance}}
 {{template "close" .}}{{end}}
 
 {{define "ask"}}<p>{{with .Step}}<span class="term">{{.}}</span> {{end}}{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>

@@ -208,6 +208,40 @@ func TestAStoryBroughtBackFromItsEndTakesTheVersionInForce(t *testing.T) {
 	w.begins("sto_1", "first aaa", "first bbb")
 }
 
+func TestTheFirstWorkOnAStoryIsKeptUntilItIsReopened(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, smallFlow(t, "aaa", "start = \"inbox\"\nwaits = \"backlog\"\n[steps.inbox]\nagent = \"coder\"\nskill = \"sort\"\n[steps.backlog]\nneeds = [\"legal\"]\npass = \"first\"\n"+
+		"[steps.first]\ncommand = \"vet\"\npass = \"second\"\n[steps.second]\nneeds = [\"legal\"]\ncommand = \"test\"\npass = \"done\"\n"+
+		"[[route]]\nfrom = [\"inbox\"]\nto = \"backlog\"\n[[route]]\nfrom = [\"done\"]\nto = \"first\"\n"))
+	first := func(when string, want time.Time) {
+		t.Helper()
+		if got := w.item("sto_1").First; !got.Equal(want) {
+			t.Fatalf("%s the first work was at %s and not at %s\n%s", when, got, want, w.history("sto_1"))
+		}
+	}
+	w.create("sto_1", Created{})
+	w.settle()
+	w.pass(time.Hour)
+	w.must(w.book.Move("sto_1", "backlog", "", "agreed", owner))
+	w.settle()
+	first("before the work", time.Time{})
+	w.pass(time.Hour)
+	began := w.now()
+	w.answer("sto_1", "yes")
+	w.settle()
+	first("after a step", began)
+	w.pass(time.Hour)
+	w.answer("sto_1", "yes")
+	w.until("sto_1", "done")
+	first("at the end", began)
+	w.pass(time.Hour)
+	w.must(w.book.Move("sto_1", "first", "", "once more", owner))
+	first("once it is open again", time.Time{})
+	again := w.now()
+	w.settle()
+	first("with new work", again)
+}
+
 func waitsBy(t *testing.T, source, tag string, metBy ...string) *Set {
 	t.Helper()
 	set := smallFlow(t, source, "start = \"first\"\n[steps.first]\ncommand = \"vet\"\npass = \"second\"\n"+

@@ -32,6 +32,8 @@ type table struct {
 	Form  string
 	Class string
 	Heads []string
+	Over  []over
+	Tells []column
 	Rows  []row
 	Empty string
 	query url.Values
@@ -44,6 +46,7 @@ type row struct {
 	Cells  []cell
 	Open   bool
 	Steps  []reached
+	Slots  []slot
 	Fields []field
 	Within *table
 	Leads  point
@@ -70,6 +73,8 @@ type cell struct {
 	Ago     time.Time
 	Age     string
 	Seen    int64
+	Label   string
+	Was     *before
 }
 
 type field struct {
@@ -102,7 +107,7 @@ func (t table) Keeps() (kept []chip) {
 
 func (p page) table(name, empty string, heads ...string) table {
 	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
-	for _, name := range []string{"actions", "stopped", "running", "page", "above", "ended"} {
+	for _, name := range []string{"actions", "stopped", "running", "page", "above", "ended", "days"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
 		}

@@ -15,11 +15,12 @@ import (
 )
 
 const (
-	atMachines = "machines"
-	atAgents   = "agents"
-	atStories  = "stories"
-	atEpics    = "epics"
-	atActions  = engine.InActions
+	atMachines    = "machines"
+	atAgents      = "agents"
+	atStories     = "stories"
+	atEpics       = "epics"
+	atPerformance = "performance"
+	atActions     = engine.InActions
 
 	shown = 10
 )
@@ -400,7 +401,7 @@ func (p page) Views() [][]place {
 	if p.kept.aim() != nil {
 		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
-	return [][]place{work, rest}
+	return [][]place{work, add(rest, "Performance", atPerformance, "")}
 }
 
 func (p page) Labels() []labels { return p.groups }

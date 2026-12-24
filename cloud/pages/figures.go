@@ -1,0 +1,402 @@
+package pages
+
+import (
+	"cmp"
+	"fmt"
+	"net/http"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	usual  = 7
+	noneOf = "none"
+)
+
+var periods = []int{1, usual, 28}
+
+type span struct{ From, To time.Time }
+
+func (s span) holds(at time.Time) bool { return at.After(s.From) && !at.After(s.To) }
+
+type slot struct {
+	span
+	Bar      string
+	Says     string
+	finished int
+	raised   int
+}
+
+type tally struct {
+	finished, raised, landed int
+	leads, restores          []time.Duration
+}
+
+type record struct {
+	now, was tally
+	before   span
+	slots    []slot
+}
+
+func newRecord(until time.Time, days int) *record {
+	long, n := time.Duration(days)*day, days
+	if days == 1 {
+		n = 24
+	}
+	from, each := until.Add(-long), long/time.Duration(n)
+	r := &record{before: span{from.Add(-long), from}}
+	for i := range n {
+		at := from.Add(time.Duration(i) * each)
+		r.slots = append(r.slots, slot{span: span{at, at.Add(each)}})
+	}
+	return r
+}
+
+func (r *record) of(at time.Time) *tally {
+	switch {
+	case r.slot(at) != nil:
+		return &r.now
+	case r.before.holds(at):
+		return &r.was
+	}
+	return &tally{}
+}
+
+func (r *record) slot(at time.Time) *slot {
+	if i := slices.IndexFunc(r.slots, func(s slot) bool { return s.holds(at) }); i >= 0 {
+		return &r.slots[i]
+	}
+	return nil
+}
+
+func (k *kept) dates(e ledger.Event) {
+	at := moment(e)
+	if k.since.IsZero() {
+		k.since = at
+	}
+	if at.After(k.until) {
+		k.until = at
+	}
+	clear(k.figures)
+}
+
+func (k *kept) ran(was engine.Item, it *engine.Item) {
+	if it.Queue == "" || it.Trial != nil || !it.Ended || was.Ended {
+		return
+	}
+	homes := []string{it.Repository}
+	if it.Repository == "" {
+		homes = nil
+		for _, c := range was.Carries {
+			if story := k.state.Items[c.Item]; story != nil && !slices.Contains(homes, story.Repository) {
+				homes = append(homes, story.Repository)
+			}
+		}
+	}
+	k.runs[it.ID] = homes
+}
+
+func (k *kept) rules() *engine.Set {
+	return cmp.Or(k.applied.Sets[k.applied.Current], &engine.Set{})
+}
+
+func (k *kept) own() string {
+	if a := k.rules().Applies; a != nil && a.Repository != "" {
+		return a.Repository
+	}
+	return k.name
+}
+
+func (k *kept) home(repository string) string { return cmp.Or(repository, k.own()) }
+
+func (k *kept) homes() []string {
+	names := slices.Clone(k.rules().Repositories)
+	if own := k.own(); !slices.Contains(names, own) {
+		names = append(names, own)
+	}
+	return names
+}
+
+func (k *kept) finished(it *engine.Item) bool {
+	return it.Ended && slices.Contains(k.rules().Depends.MetBy, it.Step)
+}
+
+func (k *kept) fault(it *engine.Item) bool {
+	return slices.Contains(k.rules().Rules.Faults, it.Category)
+}
+
+func aStory(it *engine.Item) bool { return it != nil && !it.IsTask() && it.Trial == nil }
+
+func (k *kept) records(days int) map[string]*record {
+	if made := k.figures[days]; made != nil {
+		return made
+	}
+	all := map[string]*record{}
+	for _, name := range k.homes() {
+		all[name] = newRecord(k.until, days)
+	}
+	queued, landed := map[string]bool{}, map[string][]time.Time{}
+	for id, repositories := range k.runs {
+		homes := map[string]bool{}
+		for _, repository := range repositories {
+			homes[k.home(repository)] = true
+		}
+		for home := range homes {
+			queued[home] = true
+			if it := k.state.Items[id]; k.finished(it) {
+				landed[home] = append(landed[home], it.Entered)
+			}
+		}
+	}
+	for _, it := range k.state.Items {
+		if aStory(it) && k.finished(it) {
+			for _, step := range k.workflow(it).Steps {
+				queued[k.home(it.Repository)] = queued[k.home(it.Repository)] || step.Queue != ""
+			}
+		}
+	}
+	for _, it := range k.state.Items {
+		home := k.home(it.Repository)
+		if r := all[home]; r != nil && aStory(it) {
+			k.count(r, it, queued[home])
+		}
+	}
+	for home, times := range landed {
+		if r := all[home]; r != nil {
+			for _, at := range times {
+				r.of(at).landed++
+			}
+		}
+	}
+	k.figures[days] = all
+	return all
+}
+
+func (k *kept) count(r *record, it *engine.Item, queued bool) {
+	fault := k.fault(it)
+	if fault && (!it.Ended || k.finished(it)) {
+		r.of(it.Raised.At).raised++
+		if s := r.slot(it.Raised.At); s != nil {
+			s.raised++
+		}
+	}
+	if !k.finished(it) {
+		return
+	}
+	t := r.of(it.Entered)
+	t.finished++
+	if s := r.slot(it.Entered); s != nil {
+		s.finished++
+	}
+	if !queued {
+		t.landed++
+	}
+	if !it.First.IsZero() {
+		t.leads = append(t.leads, it.Entered.Sub(it.First))
+	}
+	if fault {
+		t.restores = append(t.restores, it.Entered.Sub(it.Raised.At))
+	}
+}
+
+func middle(all []time.Duration) (float64, bool) {
+	n := len(all)
+	if n == 0 {
+		return 0, false
+	}
+	slices.Sort(all)
+	return float64(all[(n-1)/2]+all[n/2]) / 2, true
+}
+
+func long(v float64) string {
+	switch d := time.Duration(v); {
+	case d < time.Minute:
+		return fmt.Sprintf("%.0fs", d.Seconds())
+	case d < time.Hour:
+		return fmt.Sprintf("%.0fm", d.Minutes())
+	case d < 2*day:
+		return fmt.Sprintf("%.1fh", d.Hours())
+	}
+	return fmt.Sprintf("%.1fd", v/float64(day))
+}
+
+func whole(v float64) string { return fmt.Sprintf("%.0f", v) }
+
+func percent(v float64) string { return whole(v) + "%" }
+
+type over struct {
+	Name string
+	Wide int
+}
+
+type column struct {
+	Name   string
+	How    string
+	less   bool
+	faults bool
+	says   func(float64) string
+	of     func(tally) (float64, bool)
+	open   func(standing) int
+}
+
+type standing struct{ works, waits, faults int }
+
+var columns = []column{
+	{Name: "Lead time", How: "middle time from first work to finished", less: true, says: long, of: func(t tally) (float64, bool) { return middle(t.leads) }},
+	{Name: "Deploys", How: "finished runs of a queue; with no queue, finished stories", says: whole, of: func(t tally) (float64, bool) { return float64(t.landed), true }},
+	{Name: "Change failure", How: "faults raised for each hundred finished stories", less: true, faults: true, says: percent, of: func(t tally) (float64, bool) {
+		return 100 * float64(t.raised) / float64(max(t.finished, 1)), t.finished != 0
+	}},
+	{Name: "Time to restore", How: "middle time from raising a fault to finished", less: true, faults: true, says: long, of: func(t tally) (float64, bool) { return middle(t.restores) }},
+	{Name: "Throughput", How: "finished stories", says: whole, of: func(t tally) (float64, bool) { return float64(t.finished), true }},
+	{Name: "In work", How: "open stories that do not wait to start", open: func(s standing) int { return s.works }},
+	{Name: "Waiting", How: "open stories that wait to start", open: func(s standing) int { return s.waits }},
+	{Name: "Open faults", How: "open stories of a fault category", faults: true, open: func(s standing) int { return s.faults }},
+}
+
+type before struct{ Sign, Tone, Word, Text string }
+
+func (c column) figure(t tally) (string, float64, bool) {
+	v, ok := c.of(t)
+	if !ok {
+		return noneOf, 0, false
+	}
+	return c.says(v), v, true
+}
+
+func (c column) compared(r *record) *before {
+	now, v, ok := c.figure(r.now)
+	was, old, had := c.figure(r.was)
+	b := &before{Text: was}
+	switch better := (v < old) == c.less; {
+	case !ok && !had:
+		return nil
+	case !ok || !had:
+		return b
+	case now == was:
+		b.Sign, b.Word = "=", "the same"
+		return b
+	case better:
+		b.Tone, b.Word = toneGood, "better"
+	default:
+		b.Tone, b.Word = toneBad, "worse"
+	}
+	b.Sign = "↑"
+	if v < old {
+		b.Sign = "↓"
+	}
+	return b
+}
+
+func (k *kept) standings() map[string]standing {
+	all := map[string]standing{}
+	for _, e := range k.placed {
+		if !aStory(e.it) {
+			continue
+		}
+		s := all[k.home(e.it.Repository)]
+		if e.kind == engine.InStart {
+			s.waits++
+		} else {
+			s.works++
+		}
+		if k.fault(e.it) {
+			s.faults++
+		}
+		all[k.home(e.it.Repository)] = s
+	}
+	return all
+}
+
+type board struct {
+	at      string
+	days    int
+	Until   time.Time
+	Periods []place
+	Ends    bool
+	Faults  bool
+	Short   bool
+}
+
+func (b board) here() string { return b.at }
+
+func performance(k *kept, r *http.Request) (string, any, bool) {
+	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0}
+	for _, days := range periods {
+		if r.URL.Query().Get("days") == fmt.Sprint(days) {
+			b.days = days
+		}
+	}
+	for _, days := range periods {
+		b.Periods = append(b.Periods, place{Label: many(days, "day"), Href: fmt.Sprintf("%s?days=%d", b.at, days), Active: days == b.days})
+	}
+	b.Short = k.since.After(k.until.Add(-2 * time.Duration(b.days) * day))
+	return "Performance", b, true
+}
+
+func many(n int, name string) string {
+	if n == 1 {
+		return "1 " + name
+	}
+	return fmt.Sprintf("%d %ss", n, name)
+}
+
+func (p page) Performance() table {
+	b := p.Content.(board)
+	t := p.table(atPerformance, "")
+	t.Name, t.Class = "Performance", "figures"
+	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}}, columns, make([]string, len(columns)+1)
+	records, standings := p.kept.records(b.days), p.kept.standings()
+	for _, name := range p.kept.homes() {
+		r, of := p.row("repository-"+name, name), records[name]
+		for _, c := range columns {
+			made := cell{Class: "figure", Label: c.Name, Text: noneOf}
+			switch {
+			case c.faults && !b.Faults:
+			case c.open != nil:
+				made.Text = fmt.Sprint(c.open(standings[name]))
+			case b.Ends:
+				if made.Text, _, _ = c.figure(of.now); !b.Short {
+					made.Was = c.compared(of)
+				}
+			}
+			r.Cells = append(r.Cells, made)
+		}
+		if r.Open {
+			b.unfold(&r, of)
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
+func (b board) unfold(r *row, of *record) {
+	if !b.Ends {
+		r.Fields = []field{{Label: "Finished", Text: noneOf}}
+		return
+	}
+	top := 0
+	for _, s := range of.slots {
+		top = max(top, s.finished)
+	}
+	for _, s := range of.slots {
+		blocks := s.finished
+		if top > lights {
+			blocks = (s.finished*lights + top - 1) / top
+		}
+		s.Bar, s.Says = strings.Repeat(light, blocks), fmt.Sprintf("%d finished", s.finished)
+		if b.Faults {
+			s.Says += ", " + many(s.raised, "fault") + " raised"
+		}
+		r.Slots = append(r.Slots, s)
+	}
+	raised := noneOf
+	if b.Faults {
+		raised = fmt.Sprint(of.now.raised)
+	}
+	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised}}
+}

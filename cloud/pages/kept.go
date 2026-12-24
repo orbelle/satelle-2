@@ -20,6 +20,7 @@ import (
 type kept struct {
 	mu      sync.Mutex
 	id      string
+	name    string
 	head    uint64
 	told    uint64
 	last    time.Time
@@ -49,6 +50,10 @@ type kept struct {
 	used    uint64
 	users   int
 	size    int64
+	since   time.Time
+	until   time.Time
+	runs    map[string][]string
+	figures map[int]map[string]*record
 }
 
 type judge struct {
@@ -71,8 +76,8 @@ type box struct {
 	gates   []engine.Standing
 }
 
-func newKept(id string) *kept {
-	k := &kept{id: id, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, trails: map[string][]*box{}}
+func newKept(id, name string) *kept {
+	k := &kept{id: id, name: name, runs: map[string][]string{}, figures: map[int]map[string]*record{}, log: map[string][]ledger.Event{}, judges: map[string]map[string]judge{}, acts: map[string]ledger.Event{}, trails: map[string][]*box{}}
 	k.book, _ = engine.Open(k, "", time.Now)
 	return k
 }
@@ -167,7 +172,9 @@ func (k *kept) take(e ledger.Event) error {
 		return err
 	}
 	k.book.View(func(applied engine.Applied, state engine.State) { k.applied, k.state = applied, state })
+	k.dates(e)
 	if it := k.state.Items[e.Subject]; it != nil {
+		k.ran(was, it)
 		k.trace(e, was, it)
 	}
 	return nil

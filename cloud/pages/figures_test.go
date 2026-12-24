@@ -1,0 +1,349 @@
+package pages_test
+
+import (
+	"fmt"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const performance = home + "performance"
+
+type timed struct {
+	*world
+	clock time.Time
+}
+
+func (w *timed) at(day, hour int) *timed {
+	w.clock = time.Date(2026, 11, day, hour, 0, 0, 0, time.UTC)
+	return w
+}
+
+func measuring(t *testing.T, first int, change func(set *engine.Set)) *timed {
+	t.Helper()
+	w := &timed{}
+	w.at(first, 0)
+	w.world = newWorldAt(t, func() time.Time { return w.clock })
+	w.sets(change)
+	return w
+}
+
+func (w *timed) sets(change func(set *engine.Set)) {
+	w.t.Helper()
+	w.apply(func(set *engine.Set) {
+		set.Repositories = []string{"abbey", "loft"}
+		set.Depends = engine.Depends{Tag: "after", MetBy: []string{"printed", "pressed"}}
+		set.Workflows["leaf"] = engine.Workflow{Name: "leaf", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "printed"}, "printed": {End: true}, "binned": {End: true}},
+			Routes: []engine.Route{{From: []string{"*"}, To: "binned", By: []string{"patron"}}}}
+		set.Rules.Rule = []engine.Rule{{Category: "leaf", Workflow: "leaf"}, {Category: "leak", Workflow: "leaf"}}
+		if change != nil {
+			change(set)
+		}
+	})
+}
+
+func leaks(set *engine.Set) { set.Rules.Faults = []string{"leak"} }
+
+func (w *timed) leaf(id, category, repository string, day, raised, begun, ended int) {
+	w.t.Helper()
+	w.at(day, raised).create(id, engine.Created{Title: "Title of " + id, Category: category, Repository: repository})
+	a := w.at(day, begun).start(id)
+	w.at(day, ended).finish(a, engine.Passed, "", machine)
+	w.start(id)
+}
+
+func (w *timed) dropped(id, category, repository string, day int) {
+	w.t.Helper()
+	w.at(day, 0).create(id, engine.Created{Category: category, Repository: repository})
+	w.must(w.book.Move(id, "binned", "", "no", patron))
+}
+
+var aFigure = regexp.MustCompile(`(?s)<td class="figure" data-label="([^"]+)">(.*?)</td>`)
+
+func (w *timed) figure(path, repository, name string) string {
+	w.t.Helper()
+	for _, m := range aFigure.FindAllStringSubmatch(w.line(path, "repository-"+repository), -1) {
+		if m[1] == name {
+			return m[2]
+		}
+	}
+	w.t.Fatalf("%s has no figure %s for %s", path, name, repository)
+	return ""
+}
+
+var figureNames = []string{"Lead time", "Deploys", "Change failure", "Time to restore", "Throughput", "In work", "Waiting", "Open faults"}
+
+func (w *timed) figures(path, repository string, want ...string) {
+	w.t.Helper()
+	var got []string
+	for _, name := range figureNames {
+		text, _, _ := strings.Cut(w.figure(path, repository, name), "<small>")
+		got = append(got, words(text))
+	}
+	w.equal(path+" of "+repository, got, want...)
+}
+
+func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, func(set *engine.Set) {
+		set.Repositories = []string{"abbey", "barn", "loft", "quiet"}
+		set.Trial = &engine.Trials{Ends: []string{"inking"}}
+	})
+	w.leaf("sto_two", "leaf", "loft", 14, 0, 1, 3)
+	w.leaf("sto_four", "leaf", "loft", 15, 0, 0, 4)
+	w.dropped("sto_dropped", "leaf", "loft", 15)
+	tried, err := engine.Load("testdata/factory")
+	w.must(err)
+	tried.Trial = &engine.Trials{Ends: []string{"inking"}}
+	w.must(w.book.Try("sto_tried", engine.Created{Repository: "loft", Revision: engine.Revision{ID: "rev"}}, tried, patron))
+	w.toInking("sto_tried")
+	w.must(w.book.Try("tsk_tried", engine.Created{Repository: "loft", Queue: "monday", Revision: engine.Revision{ID: "rev"}}, tried, patron))
+	w.finish(w.toPatron("tsk_tried"), engine.Passed, "", patron)
+	w.start("tsk_tried")
+
+	w.at(16, 0)
+	carried := []string{"sto_abbey", "sto_quiet", "sto_unnamed", "sto_named"}
+	for i, repository := range []string{"abbey", "quiet", "", "Scriptorium"} {
+		w.create(carried[i], engine.Created{Repository: repository})
+	}
+	w.at(16, 2)
+	asked := map[string]engine.Action{}
+	for _, id := range carried {
+		asked[id] = w.toPatron(id)
+	}
+	w.at(16, 8)
+	for _, id := range carried {
+		w.finish(asked[id], engine.Passed, "", patron)
+		w.start(id)
+	}
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.work("tsk_1")
+	w.start("tsk_1")
+	for _, id := range carried {
+		w.start(id)
+	}
+
+	w.at(17, 0).create("sto_barn", engine.Created{Category: "leaf", Repository: "barn"})
+	barn := w.start("sto_barn")
+	w.at(19, 12).finish(barn, engine.Passed, "", machine)
+	w.start("sto_barn")
+	w.at(20, 12).create("sto_waits", engine.Created{Category: "leaf", Repository: "loft"})
+
+	w.shows(performance, "This page is experimental.", "2026-11-20 12:00 UTC", "Delivery Flow")
+	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-barn", "repository-loft", "repository-quiet", "repository-Scriptorium")
+	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none")
+	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none")
+	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none")
+	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none")
+	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none")
+	w.leaf("sto_one", "leaf", "loft", 20, 13, 13, 14)
+	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none")
+	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none")
+}
+
+func TestOpenStoriesAreWaitingOnlyInTheViewsWhereStoriesWaitToStart(t *testing.T) {
+	t.Parallel()
+	w := laid(t, func(set *engine.Set) {
+		set.Repositories = []string{"abbey", "loft"}
+		set.Applies = &engine.Applies{Workflow: "note", By: []string{"patron"}, Repository: "abbey"}
+		set.Rules.Rule = []engine.Rule{{Category: "note", Workflow: "note"}}
+		set.Workflows["note"] = engine.Workflow{Name: "note", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "kept"}, "kept": {End: true}}}
+	})
+	w.create("sto_before", engine.Created{})
+	for _, id := range []string{"sto_start", "sto_runs", "sto_asks", "sto_stopped", "sto_hold", "sto_queue", "sto_waits"} {
+		w.raise(id)
+	}
+	w.toInking("sto_runs")
+	w.start("sto_runs")
+	w.toPatron("sto_asks")
+	w.must(w.book.Move("sto_stopped", "attic", "", "no ink", patron))
+	w.must(w.book.Pause("sto_hold", "", time.Time{}, "no paper", keeper))
+	w.finish(w.toPatron("sto_queue"), engine.Passed, "", patron)
+	w.start("sto_queue")
+	w.must(w.book.Do(w.offer(), patron, ""))
+	w.must(w.book.Move("sto_waits", "cellar", "", "later", patron))
+	w.create("sto_note", engine.Created{Category: "note", Repository: "loft"})
+	w.create("sto_other", engine.Created{Category: "note", Repository: "abbey"})
+	w.equal("the views", textsOf(viewsOf(w.page(home))), "Now", "Actions 1", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1", "pile 2", "rolling 1", "monday 1", "Waiting 1", "Performance")
+	figures := &timed{world: w}
+	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-loft")
+	for repository, want := range map[string][2]string{"abbey": {"7", "2"}, "loft": {"0", "1"}} {
+		if works, waits := figures.figure(performance, repository, "In work"), figures.figure(performance, repository, "Waiting"); works != want[0] || waits != want[1] {
+			t.Errorf("%s has %s in work and %s waiting, and not %s and %s", repository, works, waits, want[0], want[1])
+		}
+	}
+}
+
+func faulty(t *testing.T, change func(set *engine.Set)) *timed {
+	t.Helper()
+	w := measuring(t, 1, change)
+	w.leaf("sto_1", "leaf", "loft", 14, 0, 1, 3)
+	w.leaf("sto_2", "leak", "loft", 14, 4, 5, 7)
+	w.leaf("sto_3", "leak", "loft", 15, 0, 1, 5)
+	w.dropped("sto_4", "leak", "loft", 15)
+	w.leaf("sto_5", "leaf", "loft", 16, 0, 1, 3)
+	w.at(16, 4).create("sto_6", engine.Created{Category: "leak", Repository: "loft"})
+	return w
+}
+
+func TestFaultsAreCountedByTheCategoriesThatTheFactoryNames(t *testing.T) {
+	t.Parallel()
+	const needs = "need the key workflows.faults"
+	w := faulty(t, leaks)
+	w.figures(performance, "loft", "2.0h", "4", "75%", "4.0h", "4", "0", "1", "1")
+	w.figures(performance, "abbey", "none", "0", "none", "none", "0", "0", "0", "0")
+	w.hides(performance, needs)
+	w.sets(nil)
+	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none")
+	w.shows(performance, needs)
+	w.has("an opened row", words(w.line(performance+"?open=repository-loft", "repository-loft")), "Finished 4 Faults raised none")
+}
+
+func TestAFigureSaysWhetherItIsBetterThanThePeriodBefore(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, nil)
+	w.leaf("sto_l1", "leaf", "loft", 7, 0, 0, 2)
+	w.leaf("sto_a1", "leaf", "abbey", 8, 0, 0, 5)
+	w.leaf("sto_a2", "leaf", "abbey", 9, 0, 0, 5)
+	w.leaf("sto_o1", "leaf", "", 9, 6, 6, 9)
+	w.leaf("sto_o2", "leaf", "", 14, 0, 0, 3)
+	w.leaf("sto_a3", "leaf", "abbey", 15, 0, 0, 1)
+	w.leaf("sto_l2", "leaf", "loft", 16, 0, 0, 4)
+	w.leaf("sto_l3", "leaf", "loft", 17, 0, 0, 4)
+	const good, bad = `<span class="tone-running" aria-hidden="true">`, `<span class="tone-held" aria-hidden="true">`
+	for _, c := range []struct{ repository, name, tone, says string }{
+		{"loft", "Lead time", bad, "4.0h ↑ worse, was 2.0h"},
+		{"loft", "Throughput", good, "2 ↑ better, was 1"},
+		{"loft", "Deploys", good, "2 ↑ better, was 1"},
+		{"abbey", "Lead time", good, "1.0h ↓ better, was 5.0h"},
+		{"abbey", "Throughput", bad, "1 ↓ worse, was 2"},
+		{"Scriptorium", "Lead time", `<span aria-hidden="true">`, "3.0h = the same, was 3.0h"},
+		{"Scriptorium", "Throughput", `<span aria-hidden="true">`, "1 = the same, was 1"},
+	} {
+		if made := w.figure(performance, c.repository, c.name); words(made) != c.says || !strings.Contains(made, c.tone) {
+			t.Errorf("%s of %s is %s, and not %q with %s", c.name, c.repository, made, c.says, c.tone)
+		}
+	}
+	_, page := w.browse(performance)
+	for query, label := range map[string]string{"": "7 days", "?days=1": "1 day", "?days=7": "7 days", "?days=28": "28 days", "?days=5": "7 days"} {
+		tabs := between(w.page(performance+query), `<nav class="tabs"`, "</nav>")
+		w.equal("the periods", textsOf(linksOf(tabs)), "1 day", "7 days", "28 days")
+		if here := regexp.MustCompile(`aria-current="page">([^<]*)<`).FindAllStringSubmatch(tabs, -1); len(here) != 1 || here[0][1] != label {
+			t.Errorf("with %q the page marks %v, and not %s", query, here, label)
+		}
+	}
+	for _, l := range linksOf(between(page.Body, `<nav class="tabs"`, "</nav>")) {
+		if body := w.page(l.href); !strings.Contains(body, `aria-current="page">`+l.text+"<") {
+			t.Errorf("%s does not open %s", l.href, l.text)
+		}
+	}
+	w.figures(performance+"?days=28", "loft", "4.0h", "3", "none", "none", "3", "0", "0", "none")
+	w.hides(performance+"?days=28", " was ")
+	w.shows(performance+"?days=28", "The ledger does not reach back")
+	w.hides(performance, "The ledger does not reach back")
+}
+
+func TestWithoutEndsThatCountThePageNamesTheKeyItNeeds(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, func(set *engine.Set) { set.Depends = engine.Depends{} })
+	w.leaf("sto_1", "leaf", "loft", 16, 0, 1, 3)
+	w.at(16, 4).create("sto_2", engine.Created{Category: "leaf", Repository: "loft"})
+	w.shows(performance, "need the key depends.met_by")
+	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none")
+	open := w.line(performance+"?open=repository-loft", "repository-loft")
+	if !strings.Contains(open, `class="detail"`) || strings.Contains(open, "raised") || strings.Contains(open, "█") {
+		t.Errorf("the opened row says %s", words(open))
+	}
+	if body := newWorld(t).page(performance); !strings.Contains(body, `id="repository-Scriptorium"`) {
+		t.Errorf("a factory with no repository has no row:\n%s", body)
+	}
+}
+
+func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
+	w := faulty(t, leaks)
+	for query, parts := range map[string]int{"?days=1": 24, "?days=7": 7, "?days=28": 28} {
+		open := w.line(performance+query+"&open=repository-loft", "repository-loft")
+		if n := strings.Count(open, `<span class="meter"`); n != parts {
+			t.Errorf("%s has %d parts, and not %d", query, n, parts)
+		}
+	}
+	const (
+		row  = "#repository-loft"
+		says = "[...document.querySelectorAll('" + row + " + tr.detail .slots li')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(s => !s.includes(' 0 finished, 0 faults'))"
+		open = "document.URL.includes('open=repository-loft') && document.URL.includes('days=28') && document.querySelectorAll('" + row + " + tr.detail .slots li').length === 28"
+		shut = "document.URL.includes('shut=repository-loft') && document.URL.includes('days=28') && !document.querySelector('tr.detail')"
+	)
+	c, _ := w.chromium(performance + "?days=28")
+	base := originOf(c)
+	for _, scripts := range []bool{false, true} {
+		c.Scripts(scripts)
+		c.Open(base + performance + "?days=28")
+		c.Wait("document.readyState === 'complete' && document.URL.endsWith('days=28') && document.querySelector('" + row + "')")
+		at := row + " .turn"
+		if scripts {
+			at = row + " td:last-child"
+		}
+		c.Click(at)
+		c.Wait(open)
+		var got []string
+		c.Run(says, &got)
+		w.equal("the parts", got, "2026-11-13 04:00 UTC 1 finished, 1 fault raised █", "2026-11-14 04:00 UTC 1 finished, 1 fault raised █", "2026-11-15 04:00 UTC 2 finished, 1 fault raised ██")
+		total := ""
+		c.Run("document.querySelector('"+row+" + tr.detail .fields').textContent", &total)
+		if total != "Finished4Faults raised3" {
+			t.Errorf("the opened row ends with %q", total)
+		}
+		c.Click(at)
+		c.Wait(shut)
+	}
+}
+
+func TestTheFiguresFitANarrowScreenAndSayHowTheyAreMade(t *testing.T) {
+	c, _ := faulty(t, leaks).chromium(performance + "?open=repository-loft")
+	hide(c)
+	for _, width := range []int{400, 820, 1100, 1440} {
+		for _, scheme := range []string{"light", "dark"} {
+			c.Look(width, 900, scheme, "reduce")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
+			var got struct {
+				Sideways bool
+				Hows     []string
+				Hidden   []string
+				Cut      []string
+			}
+			c.Run(`(() => {
+				const hows = [...document.querySelectorAll('.figures th small')], shown = e => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && r.left >= 0 && r.right <= innerWidth; };
+				const cut = e => {
+					const walk = document.createTreeWalker(e, NodeFilter.SHOW_TEXT), right = e.getBoundingClientRect().right;
+					while (e.getClientRects().length && walk.nextNode()) {
+						const text = document.createRange();
+						text.selectNodeContents(walk.currentNode);
+						if (!walk.currentNode.parentElement.closest('i') && text.getBoundingClientRect().right > right + 1) return true;
+					}
+					return false;
+				};
+				return {Sideways: document.documentElement.scrollWidth > innerWidth, Hows: hows.map(e => e.textContent), Hidden: hows.filter(e => !shown(e)).map(e => e.textContent),
+					Cut: [...document.querySelectorAll('.figures th, .figures .figure')].filter(cut).map(e => e.textContent)};
+			})()`, &got)
+			if got.Sideways || len(got.Hidden) != 0 || len(got.Cut) != 0 {
+				t.Errorf("%s the page scrolls sideways: %t, hides %q and cuts %q", at, got.Sideways, got.Hidden, got.Cut)
+			}
+			if len(got.Hows) != len(figureNames) || strings.Contains(strings.Join(got.Hows, "|")+"|", "||") {
+				t.Errorf("%s the headings say %q", at, got.Hows)
+			}
+			if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+				c.Shoot(filepath.Join(dir, fmt.Sprintf("performance-%d-%s.png", width, scheme)))
+			}
+			var bad []string
+			if c.Run(unreadable, &bad); len(bad) != 0 {
+				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+			}
+		}
+	}
+}

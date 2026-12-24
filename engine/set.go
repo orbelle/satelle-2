@@ -205,7 +205,8 @@ type Schedule struct {
 
 type Rules struct {
 	Default string
-	Urgent  int `json:",omitempty"`
+	Urgent  int      `json:",omitempty"`
+	Faults  []string `json:",omitempty"`
 	Rule    []Rule
 }
 

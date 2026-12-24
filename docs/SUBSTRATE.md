@@ -621,6 +621,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 |---|---|
 | `workflows.default` | The workflow of a story that no rule fits. |
 | `workflows.urgent` | How many urgent stories count as urgent at once. It is needed, and at least 1, when a workflow or a rule is marked `urgent`. |
+| `workflows.faults` | The categories whose stories are faults, as in `faults = ["bug"]`. The page Performance makes change failure, time to restore and open faults of them, and says none for all three without the key. An empty list, a name written twice, and a name that is empty or holds white space are refused. Set it only when every machine and the server run a release that knows it: an older one cannot read it. |
 | `workflows.rule.category` | A `[[workflows.rule]]` fits a story that has all it names. The first that fits is taken. This is the category. |
 | `workflows.rule.tag` | The tag. |
 | `workflows.rule.repository` | The repository. |
@@ -628,7 +629,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
 | `requests.workflow` | The workflow of what `satelle request` and the tool `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
 | `depends.tag` | With `after`, a story tagged `after:ID` waits for that story at the first step of its workflow, or at the one that `waits` names. |
-| `depends.met_by` | The ends that end the wait. |
+| `depends.met_by` | The ends that end the wait. The page Performance counts a story, and the run of a queue, as finished when it ended at one of them. |
 | `depends.passes` | How often other work may start before an item that waited longer, because it holds more back, at least 1. After that the item goes first. Without it the order does not look at what an item holds back. |
 | `epics.tag` | With `epic`, a story tagged `epic:NAME` belongs to the epic NAME. A word without a colon or white space, and not the one of `depends`. It is needed in the table. See "Epics". |
 | `epics.titles.NAME` | The title of the epic NAME, on one line. Without it the epic is shown by its name. |

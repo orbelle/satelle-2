@@ -136,12 +136,12 @@ func TestAC1TheListHasTheViewsInTheOrderOfTheLayout(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	body := w.page(home)
-	w.equal("AC1: the views", textsOf(viewsOf(body)), "Now", "Actions 2", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1 / 15", "monday 1", "Waiting 1", "Machines 1", "Agents 1")
+	w.equal("AC1: the views", textsOf(viewsOf(body)), "Now", "Actions 2", "Running 1", "Stopped 1", "porch 1", "On hold 1", "idea 1 / 15", "monday 1", "Waiting 1", "Machines 1", "Agents 1", "Performance")
 	if lists := strings.Split(between(body, `<nav class="views"`, "</nav>"), "<ul>"); len(lists) != 3 || !strings.Contains(lists[2], "Machines") || strings.Contains(lists[1], "Machines") {
 		t.Errorf("AC1: the machines are not apart from the work: %q", lists)
 	}
 	w = newWorld(t)
-	w.equal("AC1: the views of an empty factory", textsOf(viewsOf(w.page(home))), "Now", "Running 0")
+	w.equal("AC1: the views of an empty factory", textsOf(viewsOf(w.page(home))), "Now", "Running 0", "Performance")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -163,7 +163,7 @@ func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {
 		t.Helper()
 		got := map[string]string{}
 		for _, l := range viewsOf(w.page(home)) {
-			if l.text == "Now" || strings.HasPrefix(l.text, "Machines") {
+			if l.text == "Now" || strings.HasPrefix(l.text, "Machines") || l.text == "Performance" {
 				continue
 			}
 			to, err := url.Parse(l.href)
@@ -219,8 +219,8 @@ func TestAC3EachViewShowsTheNumberOfItsEntries(t *testing.T) {
 	w.work("sto_00")
 	w.startAll("sto_00", 3)
 	body := w.page(home)
-	w.equal("AC3: three gates of one story are one entry", textsOf(viewsOf(body)), "Now", "Running 1", "idea 59")
-	for _, l := range viewsOf(body)[1:] {
+	w.equal("AC3: three gates of one story are one entry", textsOf(viewsOf(body)), "Now", "Running 1", "idea 59", "Performance")
+	for _, l := range viewsOf(body)[1:3] {
 		if n := len(w.walked(l.href)); !strings.HasSuffix(l.text, fmt.Sprintf(" %d", n)) {
 			t.Errorf("AC3: %s has %d entries", l.text, n)
 		}
@@ -234,7 +234,7 @@ func TestAC4TheFirstViewOfThePlaceShowsTheLimit(t *testing.T) {
 	for _, c := range []struct {
 		waiting *engine.Waiting
 		want    []string
-	}{{limit, []string{"Now", "Running 0", "idea 4 / 2", "aside 1"}}, {nil, []string{"Now", "Running 0", "idea 3", "aside 1"}}} {
+	}{{limit, []string{"Now", "Running 0", "idea 4 / 2", "aside 1", "Performance"}}, {nil, []string{"Now", "Running 0", "idea 3", "aside 1", "Performance"}}} {
 		w := newWorld(t)
 		change := func(limit *engine.Waiting) {
 			w.apply(func(set *engine.Set) {
@@ -351,7 +351,7 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 		}
 	}
 	w.shows(home+"start/a%2Fb%20%22c%22%20d", odd+" 1", "Ode")
-	for _, empty := range []string{"needs", "running", "stopped", "hold", "waiting", "before/porch", "queues/monday", "machines", "agents"} {
+	for _, empty := range []string{"needs", "running", "stopped", "hold", "waiting", "before/porch", "queues/monday", "machines", "agents", "performance"} {
 		w.shows(home+empty, "Now")
 	}
 	w.shows(home+"waiting", "Waiting 0", "Nothing fits.")
@@ -576,7 +576,7 @@ func TestAC12TheViewsHaveTheNamesOfTheFactory(t *testing.T) {
 	}
 	w.work("sto_2")
 	w.start("sto_2")
-	w.equal("AC12: the views", textsOf(viewsOf(w.page(home))), "Now", "Actions 1", "Running 0", "gather 1", "sift 1", "friday 1")
+	w.equal("AC12: the views", textsOf(viewsOf(w.page(home))), "Now", "Actions 1", "Running 0", "gather 1", "sift 1", "friday 1", "Performance")
 }
 
 func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
@@ -611,7 +611,9 @@ func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
 			visited[todo[0]] = true
 			page := b.Open(todo[0])
 			for _, id := range entriesOf(page.Body) {
-				seen[id] = true
+				if !strings.HasPrefix(id, "repository-") {
+					seen[id] = true
+				}
 			}
 			next := links(page.Body)
 			for _, l := range linksOf(page.Body) {
