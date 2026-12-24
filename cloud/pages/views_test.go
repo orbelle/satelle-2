@@ -172,7 +172,7 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	w.shows(home, "No machine has been seen yet.")
 }
 
-func TestTheMenuSaysHowManyRunHowManyIssuesAndHowManyStoriesAreOpen(t *testing.T) {
+func TestTheMenuSaysHowManyRunAndHowManyStoriesAreOpenAndNoOtherNumberBesideActive(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.create("sto_ended", engine.Created{Title: "Ended"})
@@ -183,32 +183,18 @@ func TestTheMenuSaysHowManyRunHowManyIssuesAndHowManyStoriesAreOpen(t *testing.T
 	w.must(w.book.Do(w.offer(), patron, ""))
 	body := w.page(home)
 	menu, groups := textsOf(viewsOf(body)), headsOf(body)
-	w.equal("the first entry with a stopped story and no issue", menu[:1], "Active 1")
+	w.equal("the first entry with a stopped story", menu[:1], "Active 1")
 	w.equal("the groups", groups, "Actions 2", "Running 1")
 	only := w.page(listed + "?kind=story")
 	if every := w.page(listed); filterOf(every) == filterOf(only) {
 		t.Fatalf("no task is open: %s", filterOf(every))
 	}
 	w.equal("the entry of all stories", menu[2:3], strings.Replace(filterOf(only), "All", "Stories", 1))
-	nuc, attic := working(5, "nuc"), working(7, "attic")
+	nuc := working(5, "nuc")
 	nuc.Serves = false
-	for _, c := range []struct {
-		hosts        []cloud.Host
-		says, issues string
-	}{
-		{[]cloud.Host{working(4, "home"), nuc, attic}, "1 issue", "Issues 1"},
-		{[]cloud.Host{nuc, {ID: 7, Machine: "attic"}}, "2 issues", "Issues 2"},
-	} {
-		w.source.hosts = c.hosts
-		w.equal("the group with the same number", headsOf(w.page(home))[:1], c.issues)
-		for _, path := range []string{home, listed} {
-			body := w.page(path)
-			w.equal("the first entry on "+path, textsOf(viewsOf(body))[:1], "Active "+c.says+" 1")
-			if !strings.Contains(between(body, `<nav class="views"`, "</nav>"), `<span class="count tone-waiting">`+c.says+`</span>`) {
-				t.Errorf("%s: %s has not its colour", path, c.says)
-			}
-		}
-	}
+	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
+	w.equal("the group of a machine in trouble", headsOf(w.page(home))[:1], "Issues 1")
+	w.equal("the first entry with a machine in trouble", textsOf(viewsOf(w.page(home)))[:1], "Active 1")
 }
 
 func TestAC2EachOpenItemIsInOneViewByTheFirstRule(t *testing.T) {

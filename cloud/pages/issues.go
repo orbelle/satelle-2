@@ -67,7 +67,7 @@ func (p page) Issues() table {
 	t := p.table("issues", "")
 	t.Class, t.Heads = "issues", issueHeads
 	shorts := cloud.Shorts(p.Hosts)
-	for _, i := range p.issues {
+	for _, i := range p.found() {
 		r := p.row(i.key, i.follows)
 		r.Cells[0].Says, _ = shorten(opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}

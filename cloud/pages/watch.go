@@ -98,13 +98,16 @@ func (all *watches) look(key watched, w *watch, look func(context.Context) (Seen
 func mark(seen Seen, all, less bool, now time.Time) string {
 	said := []any{seen.Head}
 	for _, h := range seen.Hosts {
-		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents, troubles(h, now))
+		said = append(said, h.ID, h.Machine, h.Signed, h.Principal, h.Prime, h.HandedBack, h.Gone, h.Serves, h.Cannot(), h.Remote(), h.Given(), h.Runs(), h.Places(), h.Lacks(), h.Agents)
+		for _, a := range h.Agents {
+			said = append(said, a.Until.After(now))
+		}
 		if h.Prime {
 			said = append(said, h.Waits())
 		}
 		if all || less {
 			number, most, limit, ok := h.Takes()
-			said = append(said, number, most, limit, ok)
+			said = append(said, number, most, limit, ok, h.Stopped())
 		}
 		if less {
 			said = append(said, h.Room())

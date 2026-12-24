@@ -592,8 +592,6 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 
 func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	w := filled(t)
-	nuc := working(5, "nuc")
-	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
 	first := w.get(listed + "?category=verse")
 	tag := first.Header().Get("ETag")
 	if again := w.get(listed+"?category=verse", "If-None-Match", tag); again.Code != http.StatusNotModified || again.Header().Get("ETag") != tag {
@@ -601,11 +599,6 @@ func TestWhatWasShownIsAnsweredAnewWhenItChangesAC6(t *testing.T) {
 	}
 	if other := w.get(listed+"?category=prose", "If-None-Match", tag); other.Code != http.StatusOK {
 		t.Errorf("AC6: another list answers %d", other.Code)
-	}
-	nuc.Serves = false
-	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
-	if troubled := w.get(listed+"?category=verse", "If-None-Match", tag); troubled.Code != http.StatusOK || !strings.HasPrefix(textsOf(viewsOf(troubled.Body.String()))[0], "Active 1 issue ") {
-		t.Errorf("with a new issue the same list answers %d", troubled.Code)
 	}
 	w.must(w.book.Describe("sto_1", "prose", nil, patron))
 	if changed := w.get(listed+"?category=verse", "If-None-Match", tag); changed.Code != http.StatusOK || slices.Contains(ids(changed.Body.String()), "sto_1") {

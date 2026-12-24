@@ -343,8 +343,7 @@ satelle schedule unhold tidy
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with how many items run, and before that how many issues are open, in amber,
-  when there are any
+- Active, with how many items run
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
@@ -490,10 +489,9 @@ reason, and links to the machine or the agent.
 
 A row in the colour of a fault stops work: no other machine or agent can do it. A
 row in the colour of waiting only slows it. The row goes at the next refresh once
-the trouble is over. The menu shows the number of issues in amber beside Active, and the
-tile of the factory shows it as Issues. Actions is in amber on the tile only while one
-waits for a person. An issue asks for no answer, and is not counted
-among what needs a person. A machine whose serve was stopped in order, or that was signed
+the trouble is over. The tile of the factory shows the number of issues in amber.
+Actions is in amber on the tile only while one waits for a person. An issue asks for no
+answer, and is not counted among what needs a person. A machine whose serve was stopped in order, or that was signed
 out, is no issue. Neither is one that takes fewer items than its most.
 
 One row, "short of room", is for the whole factory. It is there when an item that is

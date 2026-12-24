@@ -488,7 +488,6 @@ type place struct {
 	Href   string
 	Number string
 	Tone   string
-	Issues string
 	Active bool
 }
 
@@ -513,13 +512,6 @@ func (p page) Views() []section {
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
 	work := add(nil, "Active", "", "")
-	switch n := len(p.issues); n {
-	case 0:
-	case 1:
-		work[0].Issues = "1 issue"
-	default:
-		work[0].Issues = fmt.Sprintf("%d issues", n)
-	}
 	for _, f := range p.views {
 		switch f.kind {
 		case engine.InRunning:

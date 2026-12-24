@@ -149,11 +149,11 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 	} {
 		got := countsOf(c.w.tiles()["Scriptorium"])
 		c.w.equal(what, got, c.want...)
-		issues := "0"
-		if m := regexp.MustCompile(`(\d+) issue`).FindStringSubmatch(textsOf(viewsOf(c.w.page(home)))[0]); m != nil {
-			issues = m[1]
+		issues := "Issues 0"
+		if first := headsOf(c.w.page(home))[0]; strings.HasPrefix(first, "Issues ") {
+			issues = first
 		}
-		c.w.equal(what+": the page of the factory", got[:3], words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), "Issues "+issues, filterOf(c.w.page(filter("running"))))
+		c.w.equal(what+": the page of the factory", got[:3], words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), issues, filterOf(c.w.page(filter("running"))))
 		if len(got) == 4 && strings.HasPrefix(got[3], "idea ") {
 			c.w.equal(what+": the view of its start", got[3:], filterOf(c.w.page(filter("start/idea"))))
 		}

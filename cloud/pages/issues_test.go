@@ -72,7 +72,7 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 		if heads := headsOf(body); !slices.Equal(heads, []string{"Issues 1", "Actions 3", "Running 1"}) {
 			t.Errorf("%s: the groups of Active are %q", c.when, heads)
 		}
-		w.equal(c.when+", the views", menu(body), append([]string{"Active 1 issue 1"}, before[1:]...)...)
+		w.equal(c.when+", the views", menu(body), before...)
 		w.source.hosts = []cloud.Host{nuc}
 		w.issue(c.when+" alone", key, c.tone, c.alone)
 	}
@@ -88,7 +88,7 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	w = newWorld(t)
 	w.source.hosts = []cloud.Host{lacks}
 	w.shows("/f/", "Actions 0 Issues 1 Running 0")
-	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Active 1 issue 0", "Actions 0", "Stories 0", "Performance 1", "Machines 1", "Members")
+	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Active 0", "Actions 0", "Stories 0", "Performance 1", "Machines 1", "Members")
 	if row := w.line(opens(home, "issue-lacks-5"), "issue-lacks-5"); !strings.Contains(row, `class="detail"`) || strings.Contains(row, "<form") || w.source.about != 0 {
 		t.Errorf("an open issue asks for an answer, or for %d acts: %s", w.source.about, row)
 	}
