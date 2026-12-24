@@ -3,6 +3,7 @@
 A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
+    .satelle/machines.toml     the machines: what each is called, and whether its load is judged
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that every machine needs
     .satelle/workflows/*.toml  the workflows, gates, principles, queues and rules, in as many files as wanted
@@ -80,7 +81,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `remotes.NAME.labels` | The labels that each machine started from it carries. Such a machine is given only work that names one of them. May be left out. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `apply.workflow` | The workflow whose stories apply the substrate. Without the table `apply`, `satelle apply` is run by hand or by any step. See "Only a story applies the substrate". |
 | `apply.by` | The people and roles that may apply without a story, in person, in the two cases named there. |
-| `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. It holds for a factory without `machines.toml`: see "machines.toml". See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `permits.NAME` | One plain sentence on what the agents may do or read outside of the factory's repositories. It counts only once a person has said yes to it at a terminal: see "Permit what the auto mode refuses" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 
 ### What a role may do
@@ -193,7 +194,8 @@ A factory on a server has members. Each has one role that `roles` describes, and
 What runs is shown as WHO@MACHINE, as in `coder@home`. WHO is the name of the agent, or of the gate or the command when
 no agent does it. MACHINE is the short name of the machine:
 
-- the one that `machines` gives it. Each machine says its own with its next sign of life; until then it has none.
+- the one that `machines.toml` gives it, or the table `machines` of `satelle.toml` in a factory without that file. Each
+  machine says its own with its next sign of life; until then it has none.
 - without one, its full name without the parts between hyphens at the start that all machines of the factory share:
   `omarchy-ann-home` and `omarchy-ann-agents` are `home` and `agents`. A factory with one machine shows its last part.
 - when two machines would have the same short name, both are shown with their full names.
@@ -299,6 +301,8 @@ counts as past it. When the number falls soon after it rose, the wait for the ne
 holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
 always run. `satelle status` and the page of the factory show the measures, the number and why.
 
+A machine that has `dynamic = false` in `machines.toml` takes `machine.items`, whatever its load is: see "machines.toml".
+
 A machine that takes fewer items than its most is no issue. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
 
@@ -379,6 +383,32 @@ signs in with. `ends` and `secrets` are fixed when the trial is raised: a later 
 A trial is not looked at again while it waits, and what it finished does not count in the history of `parallel`. While
 it is at work it takes a place like any other story. It does not count as waiting or as held back, never stands before
 another story in the line for room, and is not urgent.
+
+## machines.toml
+
+The machines of the factory with their settings, a table for each. The file may be left out.
+
+| Key | What it says |
+|---|---|
+| `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine has none. See "What a machine is called". |
+| `machines.NAME.dynamic` | Whether the load of the machine decides how many items it takes. Without it that is `true`. With `false` the machine always takes up to `machine.items`: neither `machine.load`, `machine.pressure` nor the limits that the table `parallel` brings count for it. `parallel.limit` and the history still do. |
+
+```toml
+[machines.omarchy-ann-home]
+alias = "home"
+
+[machines."nuc.lan"]
+alias = "nuc"
+dynamic = false
+```
+
+- NAME is the full name of the machine, in quotes when it holds a dot.
+- A machine that the file does not name has no alias, and its load is judged.
+- A change of `dynamic` counts for what the machine offers to the others from its next measurement, at most 15 seconds later.
+- The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
+  two: keep the file, and take the table out.
+- A program from before this file does not see it, and says nothing about it: it judges the load of its machine and gives it
+  no alias. So update every machine first, and add the file after that.
 
 ## agents.toml
 

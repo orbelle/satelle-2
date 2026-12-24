@@ -298,6 +298,9 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 		return nil
 	}
 	l := g.governor.next(now, c.Machine.Load, c.Machine.Items, measures)
+	if c.Machine.steady {
+		l.Why = machinesFile + " has dynamic = false for this machine"
+	}
 	g.last = &l
 	text, err := json.Marshal(l)
 	if err != nil {
