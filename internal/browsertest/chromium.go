@@ -219,6 +219,13 @@ func (c *Chromium) Click(selector string) {
 	}
 }
 
+func (c *Chromium) Tap(selector string) {
+	c.t.Helper()
+	at := c.middle(selector)
+	c.call("Input.dispatchTouchEvent", map[string]any{"type": "touchStart", "touchPoints": []map[string]float64{{"x": at.X, "y": at.Y}}}, nil)
+	c.call("Input.dispatchTouchEvent", map[string]any{"type": "touchEnd", "touchPoints": []any{}}, nil)
+}
+
 func (c *Chromium) Hover(selector string) {
 	c.t.Helper()
 	at := c.middle(selector)

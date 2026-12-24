@@ -455,7 +455,12 @@ type place struct {
 	Active  bool
 }
 
-func (p page) Views() [][]place {
+type section struct {
+	Name   string
+	Places []place
+}
+
+func (p page) Views() []section {
 	here := ""
 	if c, ok := p.Content.(interface{ here() string }); ok {
 		here = c.here()
@@ -468,7 +473,7 @@ func (p page) Views() [][]place {
 		if p.access.May(engine.RightFollow) {
 			own = add(own, "Your requests", "", "")
 		}
-		return [][]place{add(own, "Members", atMembers, "")}
+		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
 	work := add(nil, "Active", "", "")
 	for _, f := range p.views {
@@ -494,7 +499,7 @@ func (p page) Views() [][]place {
 	if p.kept.aim() != nil {
 		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
-	rest = add(rest, "Performance", atPerformance, "")
+	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
 	}
@@ -504,7 +509,7 @@ func (p page) Views() [][]place {
 	if p.Manages() {
 		rest = add(rest, "Members", atMembers, "")
 	}
-	return [][]place{work, rest}
+	return []section{{Places: work}, {Name: "Operations", Places: rest}}
 }
 
 func (p page) Labels() labels { return p.menu }

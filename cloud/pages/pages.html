@@ -5,9 +5,10 @@
 <span class="said" role="status"></span><p class="tone-held" hidden></p></div>{{end}}
 
 {{define "open"}}{{template "top" .}}<div class="mail">
-<nav class="views" aria-label="Views">{{range .Views}}{{if .}}<ul>
-{{range $place := .}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Stopped}} <span class="count tone-held">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
-{{end}}</ul>{{end}}{{end}}</nav>
+<nav class="views" aria-label="Views">{{range .Views}}{{with .Name}}<h2>{{.}}</h2>
+{{end}}<ul>
+{{range $place := .Places}}<li><a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}}{{with .Stopped}} <span class="count tone-held">{{.}}</span>{{end}}{{with .Number}} <span class="count{{with $place.Tone}} {{.}}{{end}}">{{.}}</span>{{end}}</a></li>
+{{end}}</ul>{{end}}</nav>
 <div class="entries">{{if .Ask}}{{template "fresh" .}}{{end}}{{end}}
 
 {{define "find"}}<form class="list find" method="get" action="{{.Base}}stories"><button class="skip">Search</button><div class="search"><input type="search" name="q" aria-label="Search all views" placeholder="Search all views"></div></form>{{end}}
@@ -163,7 +164,7 @@
 {{template "close" .}}{{end}}
 
 {{define "explained"}}<tr><td></td>{{range .Over}}<th scope="colgroup" colspan="{{.Wide}}">{{.Name}}</th>{{end}}</tr>
-<tr><th scope="col">Repository</th>{{range .Tells}}<th scope="col">{{.Name}} <small>{{.How}}</small></th>{{end}}</tr>{{end}}
+<tr><th scope="col">Repository</th>{{range $i, $column := .Tells}}<th scope="col">{{.Name}}<span class="hint">&nbsp;<button type="button" class="how" popovertarget="how-{{$i}}" aria-label="About {{.Name}}" aria-describedby="how-{{$i}}">i</button><span class="tells" id="how-{{$i}}" popover>{{.How}}</span></span></th>{{end}}</tr>{{end}}
 
 {{define "was"}}<small>{{with .Sign}}<span{{with $.Tone}} class="{{.}}"{{end}} aria-hidden="true">{{.}}</span><i> {{$.Word}},</i> {{end}}was {{.Text}}</small>{{end}}
 

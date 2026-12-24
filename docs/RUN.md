@@ -348,8 +348,9 @@ A factory opens on Active. On a wide screen the menu stands on the left:
 - Actions, with how many there are
 - Inbox, with the number of new requests, in a factory that has one. See "The inbox"
 - Stories, with how many are open. Tasks are not counted
-- below a line: Epics, in a factory that names them, Performance, and Machines and Agents
-  once one is known
+- under the heading Operations: Epics, in a factory that names them, Performance, with
+  the number of its repositories, Machines and Agents once one is known, and Members
+  for those who may manage the factory
 - the categories and the tags of what is open. The first ten of each are shown, and the
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
@@ -446,11 +447,13 @@ filter `machine` of the tool `stories` does for an AI client.
 Performance is experimental. It has a row for each repository of
 the factory and one for the factory itself: lead time, deploys, change failure
 and time to restore, then throughput, stories in work, stories that wait to
-start and open faults. Each heading says how its figure is made. The period is 7
-days, or 1 or 28 by a link, and ends with the newest event of the ledger. An
-arrow says whether a figure is better, in green, or worse, in red, than in the
-period before. There is none when the ledger does not reach back that far. A
-click on a repository shows each part of the period.
+start and open faults. The icon beside each heading says how its figure is made,
+to a pointer, the keyboard and a touch. On a narrow screen the table scrolls
+sideways in its frame. The period is 7 days, or 1 or 28 by a link, and ends with
+the newest event of the ledger. An arrow says whether a figure is better, in
+green, or worse, in red, than in the period before. There is none when the
+ledger does not reach back that far. A click on a repository shows each part of
+the period.
 
 A story or a run of a queue counts when it ended at a step of `depends.met_by`,
 and a story is a fault when its category is in `workflows.faults`. Without these
