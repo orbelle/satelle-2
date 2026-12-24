@@ -338,7 +338,7 @@ var commands = map[string]command{
 	"action pass":     {2, -1, call.actionPass},
 	"action withdraw": {2, -1, call.actionWithdraw},
 	"message write":   {1, 2, call.messageWrite},
-	"message receive": {7, 9, call.messageReceive},
+	"message receive": {7, 10, call.messageReceive},
 	"message take":    {1, 1, call.messageTake},
 	"message sent":    {1, 3, call.messageSent},
 	"start":           {1, 1, call.start},

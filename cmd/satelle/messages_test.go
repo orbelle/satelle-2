@@ -19,9 +19,9 @@ func TestAPersonAnswersARequestAndReadsWhatWasSaid(t *testing.T) {
 	id := w.story("A lamp", "The lamp flickers.", `category = "wish"`)
 	w.refused("names nobody outside to answer", "message", "write", id, "Which lamp?")
 
-	receive := func(way, text string) string {
+	receive := func(way string, rest ...string) string {
 		t.Helper()
-		return w.ok("message", "receive", id, "--way", "mail", "--id", way, "--from", "eve@shop.example", text)
+		return w.ok(append([]string{"message", "receive", id, "--way", "mail", "--id", way, "--from", "eve@shop.example"}, rest...)...)
 	}
 	first := receive("m-1", "The one\nin the hall\x1b[2J")
 	if again := receive("m-1", "The one"); again != first {
@@ -47,7 +47,7 @@ func TestAPersonAnswersARequestAndReadsWhatWasSaid(t *testing.T) {
 		t.Errorf("a third message is given out: %s", out)
 	}
 	w.ok("move", id, "granted")
-	last := receive("m-3", "Thank you")
+	last := receive("m-3", "--to", "house@shop.example", "Thank you")
 
 	inOrder := func(what, text string, parts ...string) {
 		t.Helper()
@@ -65,7 +65,7 @@ func TestAPersonAnswersARequestAndReadsWhatWasSaid(t *testing.T) {
 	messages, _, _ = strings.Cut(messages, "\nledger\n")
 	inOrder("story show", messages, first+" ", "in from eve@shop.example to trial by mail", "The one", "in the hall",
 		answer+" ", "to eve@shop.example by mail, delivered", "Is it old?",
-		lost+" ", "failed: no such address", "Are you there?", last+" ", "Thank you")
+		lost+" ", "failed: no such address", "Are you there?", last+" ", "in from eve@shop.example to house@shop.example by mail", "Thank you")
 	log := w.ok("log", id)
 	inOrder("log", log, "message.received by mail from eve@shop.example to trial", "The one", "message.written by mail from ", "to eve@shop.example", "Is it old?",
 		"message.written", "Are you there?", "message.given "+answer, "message.sent "+answer, "message.delivered "+answer,
