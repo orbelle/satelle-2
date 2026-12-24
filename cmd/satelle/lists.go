@@ -659,11 +659,21 @@ func textOf(a host.Action) []detail {
 		under = append(under, fmt.Sprintf("%d. %s", i+1, step))
 	}
 	under = append(under, a.Links...)
+	if a.Act != "" {
+		under = append(under, "what will be done: "+a.Act, "to what: "+a.Target)
+	}
 	if a.Command != "" {
-		under = append(append(under, "to copy:"), strings.Split(strings.Trim(a.Command, "\n"), "\n")...)
+		label := "to copy:"
+		if a.Kind == engine.CallAllow {
+			label = "with the command:"
+		}
+		under = append(append(under, label), strings.Split(strings.Trim(a.Command, "\n"), "\n")...)
 	}
 	if a.Value != "" {
 		under = append(under, "give back in the note: "+a.Value)
+	}
+	if a.Refused != "" {
+		under = append(under, "if it is refused: "+a.Refused)
 	}
 	for i, o := range a.Options {
 		line := fmt.Sprintf("%d: %s: %s", i+1, o.Title, o.Follows)
@@ -1013,10 +1023,17 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	marked := false
 	switch e.Did {
 	case "asked":
-		what = append(what, kindOf(said.Call.Kind, "", said.First), "by", said.Call.By+":", said.Call.Title)
+		mark := ""
+		if marked = said.Call.Kind == engine.CallAllow; marked {
+			mark = said.Call.Act
+		}
+		what = append(what, kindOf(said.Call.Kind, mark, said.First), "by", said.Call.By+":", said.Call.Title)
 		said.Reason = said.Call.Reason
 		if said.Call.Only != "" {
 			said.Reason += "; " + proposed(said.Call.Only)
+		}
+		if marked {
+			said.Reason += "; what will be done: " + said.Call.Act + "; to what: " + said.Call.Target
 		}
 	case "replied":
 		what = append(what, answerOf(answers[e.Sequence]))

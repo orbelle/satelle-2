@@ -401,6 +401,7 @@ func TestAnActionOnTheScreenBeginsWithItsKindAndSaysWhenItIsOnlyForYou(t *testin
 		marked.Mark = "the account at the bank"
 		calls["sto_"+kind], calls["un_"+kind] = &marked, &open
 	}
+	calls["sto_allow"] = &engine.OpenCall{Call: engine.Call{Kind: "allow"}, For: engine.ForPerson, Mark: "the permission"}
 	for _, width := range []int{80, 200} {
 		s := trialLive()
 		s.live.Views[0].Entries = nil
@@ -410,7 +411,7 @@ func TestAnActionOnTheScreenBeginsWithItsKindAndSaysWhenItIsOnlyForYou(t *testin
 		}
 		rows := frame(s, noon, width, 24)
 		_, text := shownAt(t, s, width, 24)
-		for id, want := range map[string]string{"sto_do ": "  do, " + magenta + "only you" + usual + ": S", "sto_decide ": "  decide, " + magenta + "only you" + usual + ": S",
+		for id, want := range map[string]string{"sto_do ": "  do, " + magenta + "only you" + usual + ": S", "sto_decide ": "  decide, " + magenta + "only you" + usual + ": S", "sto_allow ": "  allow, " + magenta + "only you" + usual + ": S",
 			"un_do ": "  do, waits for the orchestrator: S", "un_decide ": "  decide, waits for the orchestrator: ", "sto_plain ": "  Say only you"} {
 			i := slices.IndexFunc(unlinked(rows), func(row string) bool { return strings.Contains(row, id) })
 			marks := strings.Count(want, magenta)

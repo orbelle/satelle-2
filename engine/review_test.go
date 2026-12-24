@@ -159,6 +159,18 @@ func TestARefusedActionSendsItsStepBackUntilTheNumberIsReached(t *testing.T) {
 	if n := w.times("coder"); n != 0 {
 		t.Errorf("the step ran %d times for an action that it did not ask for", n)
 	}
+
+	set := firstly(judging(startingAt(t, "code"), 9))
+	set.Actions.Allow = &ActionReview{Agent: "checker", Skill: "judge-allow", Refusals: 2}
+	w = newWorld(t, set)
+	w.create("sto_1", Created{})
+	w.reports["coder"] = []Report{{Call: toAllow()}, {Call: toAllow()}}
+	w.judges("judge-allow", Failed, Failed)
+	w.settle()
+	w.isFor("sto_1", ForOrchestrator)
+	if ran, read := w.times("coder"), w.times("judge-allow"); ran != 2 || read != 2 {
+		t.Errorf("the step asked %d times for a permission, and it was reviewed %d times", ran, read)
+	}
 }
 
 func TestAReviewThatCannotBeDoneNowWaitsOrGoesToTheOrchestrator(t *testing.T) {
@@ -254,6 +266,11 @@ func TestTheAgentThatReviewsActionsIsNeededWhileAStepCanAsk(t *testing.T) {
 			t.Errorf("at %s the agent is needed: %v", step, got)
 		}
 	}
+	set.Actions = &Actions{Allow: &ActionReview{Agent: "warden", Skill: "judge-allow", Refusals: 1}}
+	if got := strings.Fields(needed(set, Item{Workflow: "delivery", Step: "code"}, false, "release")); !slices.Contains(got, "warden") {
+		t.Errorf("the agent that reviews an allow is not among %q", got)
+	}
+	set = judging(set, 1)
 	open := Item{Workflow: "delivery", Step: "blocked", Call: &OpenCall{For: ForReview}}
 	if got := needed(set, open, false); got != "checker" {
 		t.Errorf("a parked item whose action is reviewed needs %q", got)

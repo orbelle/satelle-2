@@ -601,6 +601,7 @@ func (f *folder) fold(e ledger.Event) error {
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
 			it.Prior, it.Last, it.Past, it.Failures, it.Above = "", Action{}, false, map[string]int{}, nil
+			it.dropsPermission()
 			it.settlesAnswer(it.ID+" was sent to "+e.Station, at)
 			it.enter(e.Station, e.Sequence, at)
 		})
@@ -688,6 +689,9 @@ func (f *folder) fold(e ledger.Event) error {
 			it.bound = it.bound || flow.begins(it, v)
 			if v.Works() {
 				it.settlesAnswer(WorkOf(v.Gate)+" began", at)
+			}
+			if v.Gate == "" {
+				it.usesPermission()
 			}
 			it.Tries[k] = v.Attempt
 			it.Open[k] = Attempt{Action: v, Started: at, place: it.Place}

@@ -118,9 +118,10 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	if !strings.Contains(kept, "it is [hidden]") || !strings.Contains(kept, "the key [hidden]") {
 		t.Errorf("the note or the line is not in the ledger: %s", kept)
 	}
-	agent := engine.Report{Call: &engine.Call{Title: "s3cret-value-1234", Only: "s3cret-value-1234", Options: []engine.Option{{Title: "s3cret-value-1234", Follows: "s3cret-value-1234"}}}}
+	agent := engine.Report{Call: &engine.Call{Title: "s3cret-value-1234", Only: "s3cret-value-1234", Options: []engine.Option{{Title: "s3cret-value-1234", Follows: "s3cret-value-1234"}},
+		Act: "s3cret-value-1234", Target: "s3cret-value-1234", Refused: "s3cret-value-1234"}}
 	r = w.runner(func(context.Context, engine.Action) (engine.Report, error) { return agent, nil }).Run(t.Context(), engine.Action{Item: "sto_1", Kind: engine.KindAgent, Revision: w.revision("sto_1")})
-	if r.Call == nil || r.Call.Title != hidden || r.Call.Only != hidden || r.Call.Options[0] != (engine.Option{Title: hidden, Follows: hidden}) {
+	if r.Call == nil || r.Call.Title != hidden || r.Call.Only != hidden || r.Call.Act != hidden || r.Call.Target != hidden || r.Call.Refused != hidden || r.Call.Options[0] != (engine.Option{Title: hidden, Follows: hidden}) {
 		t.Errorf("the action of an agent says %+v", r.Call)
 	}
 

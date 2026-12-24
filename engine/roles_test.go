@@ -335,4 +335,14 @@ func TestAnActionForTheOrchestratorFirstNeedsTheRightAnswerOnlyOnceItIsMarked(t 
 		w.refused(takes(id, changes), "this needs the right answer")
 		w.must(takes(id, answers))
 	}
+
+	w.must(w.book.Create("allow", Created{}, ann))
+	action, err := w.book.Ask("allow", *toAllow(), ann)
+	w.must(err)
+	may("allow", changes, false)
+	w.refused(w.book.Reply(action, "once", "I know", changes), "this needs the right answer")
+	may("allow", answers, true)
+	w.must(w.book.Reply(action, "once", "", answers))
+	w.refused(takes("allow", changes), "this needs the right answer")
+	w.must(takes("allow", answers))
 }

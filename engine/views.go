@@ -170,7 +170,7 @@ func (v viewing) entry(it *Item, kind string) Entry {
 	if aside, ok := SetAside(v.applied, v.state, it.ID); ok && !aside.Since.IsZero() {
 		e.Since = aside.Since
 	}
-	if it.Call != nil && it.Call.First && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
+	if it.Call != nil && (it.Call.First || it.Call.Mark != "") && it.Call.For != ForReview && (kind == InActions || kind == InStopped) {
 		e.Call = it.Call
 	}
 	var asks []string

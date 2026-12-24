@@ -1,9 +1,11 @@
 package host
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -154,6 +156,62 @@ func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 		must(t, err)
 		if (len(list) == 1) != another || another && !strings.Contains(list[0].Reason, "the result of reviewing the action was set aside on nuc and is not taken: the action that it judged is not open any more") {
 			t.Errorf("%s: it is named as %+v", name, list)
+		}
+	}
+}
+
+func TestAPermissionIsInTheInstructionsOfItsRunAndChangesNoSettingOfTheProgram(t *testing.T) {
+	w := newTrial(t)
+	w.edit(configFile, "items = 2\n", "items = 2\n[people]\nann = []\n")
+	w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
+	git(t, w.Root, "commit", "--quiet", "-am", "Name who allows")
+	w.apply()
+	w.story("sto_1", "child")
+	must(t, w.Book.Revise("sto_1", w.revision("sto_1"), satelle))
+	call := engine.Call{Kind: "allow", Title: "Delete the old pictures", Reason: "nobody can bring them back", Act: "Delete every picture", Target: "the bucket", Command: "rm --all", Refused: "the bucket stays"}
+	id, varies := newUUID(), []string{"SATELLE_PERMISSION=", "SATELLE_ASKED=", "SATELLE_REPLY="}
+	run := func() (a engine.Action, permission, prompt, started string) {
+		t.Helper()
+		a = w.nextOf("sto_1")
+		must(t, w.Book.Do(a, satelle, worker))
+		a.Family, a.Session = "gemini", id
+		s, agent, made, err := w.session(t.Context(), a)
+		must(t, err)
+		same := slices.DeleteFunc(slices.Clone(s.env), func(v string) bool {
+			if text, ok := strings.CutPrefix(v, varies[0]); ok {
+				permission = text
+			}
+			return slices.ContainsFunc(varies, func(name string) bool { return strings.HasPrefix(v, name) })
+		})
+		prompt, made.prompt = made.prompt, ""
+		return a, permission, prompt, strings.Join(append(adapters[agent.Program].args(made), same...), "\n")
+	}
+	_, none, prompt, without := run()
+	if none != "" || strings.Contains(prompt, "- permission: ") {
+		t.Errorf("a run that nobody allowed anything is given %q\n%s", none, prompt)
+	}
+	for _, answer := range []string{"once", "always"} {
+		must(t, w.Book.Lapse("sto_1", worker, "it was cut off", satelle))
+		action, err := w.Book.Ask("sto_1", call, conductor)
+		must(t, err)
+		must(t, w.Reply(action, answer, "", ann))
+		a, permission, prompt, with := run()
+		want := fmt.Sprintf("action %d\nallowed: Delete every picture\nto what: the bucket\ncommand: rm --all\nallowed by: ann, %s\nit covers this act on sto_1 for this one run of step plan, and nothing else",
+			action, w.Answered(action).At.UTC().Format(time.RFC3339))
+		if permission != want || !strings.Contains(prompt, "\n- permission: "+strings.ReplaceAll(want, "\n", "\n  ")+"\n") {
+			t.Errorf("after %s the run is given\n%s\nand the prompt\n%s", answer, permission, prompt)
+		}
+		if with != without {
+			t.Errorf("after %s the program is started with\n%s\nand without a permission with\n%s", answer, with, without)
+		}
+		if answer == "once" {
+			continue
+		}
+		result := a.Answer("", "")
+		result.Report = engine.Report{Verdict: engine.Passed, Session: id}
+		must(t, w.Book.Finish(result, satelle))
+		if _, _, gate, err := w.session(t.Context(), w.nextOf("sto_1")); err != nil || strings.Contains(gate.prompt, "- permission: ") {
+			t.Errorf("a gate is given the permission: %v\n%s", err, gate.prompt)
 		}
 	}
 }

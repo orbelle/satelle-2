@@ -296,7 +296,7 @@ func (v view) called() []Action {
 	if under, ok := v.it.Open[key(ReviewGate, 0)]; ok {
 		return []Action{v.pending(ReviewGate, 0, Gate{}, under)}
 	}
-	by := v.set.Actions.of(open.Kind)
+	by := v.set.Actions.Of(open.Kind)
 	a := v.ask(ReviewGate, 0, Gate{Review: by.Skill, Agents: []string{by.Agent}, Evidence: []string{}})
 	if left, limit, set := v.patience(ReviewGate, 0, false); set && left <= 0 {
 		out := v.base(KindExpire, outwaited(by.Agent, limit))

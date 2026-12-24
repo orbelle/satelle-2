@@ -349,13 +349,13 @@ func TestAHostThatJoinedUnderTheReleaseBeforeAndIsTheOnlyOneGoesOnWithAndWithout
 	cloudtest.Hold(t, d.Owner, 1, first)
 	d.Open(t, cloudtest.Ann, log.New(io.Discard, "", 0)).Close()
 	s := newSite(t, d)
-	m := &member{trial: w, server: "http://127.0.0.1:1"}
-	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:1","Name":"trial","Sent":1}`)
+	m := &member{trial: w, server: "http://127.0.0.1:2"}
+	write(t, w.runtime("joined.json"), `{"Server":"http://127.0.0.1:2","Name":"trial","Sent":1}`)
 	file := filepath.Join(os.Getenv("XDG_CONFIG_HOME"), "satelle", "sign-ins", url.PathEscape(m.server)+".json")
 	keep := func(hub string) {
 		write(t, file, `{"server":"`+m.server+`","hub":"`+hub+`","principal":"ann","token":"the token of v2.3.4"}`)
 	}
-	keep("http://127.0.0.1:1")
+	keep("http://127.0.0.1:2")
 	m.serve()
 	m.says("the hub does not say which machine is prime")
 	m.raise("sto_1")

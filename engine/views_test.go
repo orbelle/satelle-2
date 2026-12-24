@@ -130,4 +130,18 @@ func TestActionsThatOnlyTheOperatorCanAnswerComeFirst(t *testing.T) {
 	if want := []string{"sto_2 the account", "sto_4 the account", "sto_0 ", "sto_1 ", "sto_5 "}; !slices.Equal(got[InActions], want) || !slices.Equal(got[InStopped], []string{"sto_3 the account"}) {
 		t.Errorf("the views hold %q", got)
 	}
+
+	w = newWorld(t, manned(startingAt(t, "code")))
+	for id, c := range map[string]*Call{"sto_1": toDo(), "sto_2": toAllow()} {
+		w.create(id, Created{Title: id})
+		w.asks(id, c)
+	}
+	applied, state = w.fold()
+	due, err = w.book.Due()
+	w.must(err)
+	for _, v := range Views(applied, state, due, w.now(), nil) {
+		if v.Kind == InActions && (len(v.Entries) != 2 || v.Entries[0].ID != "sto_2" || v.Entries[0].Call == nil || v.Entries[0].Call.Kind != CallAllow) {
+			t.Errorf("a permission is not first, or without its action: %+v", v.Entries)
+		}
+	}
 }

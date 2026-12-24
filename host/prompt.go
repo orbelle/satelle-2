@@ -118,6 +118,14 @@ func reviewing(open engine.OpenCall, events []ledger.Event, n int) (said []strin
 				text += " (recommended)"
 			}
 		}
+		for _, part := range [][2]string{{"act", r.Call.Act}, {"target", r.Call.Target}} {
+			if part[1] != "" {
+				text += "\n" + part[0] + ": " + part[1]
+			}
+		}
+		if r.Call.Kind == engine.CallAllow && r.Call.Command != "" {
+			text += "\ncommand: " + r.Call.Command
+		}
 		text += "\nanswer: " + r.Says()
 		if r.Note != "" {
 			text += "\nnote: " + r.Note

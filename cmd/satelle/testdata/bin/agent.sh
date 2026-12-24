@@ -9,7 +9,7 @@ named() {
 	test $# = 0 || { branch=$1; shift; printf ',"branch":"%s","branch_reason":"%s"' "$branch" "$*"; }
 }
 asks() {
-	set -- "$(fact 'answer of the operator')" "$(order "asks-$step$gate")"
+	set -- "$(fact 'answer of the operator')$(fact permission)" "$(order "asks-$step$gate")"
 	test -z "$1" && test -n "$2" || return 0
 	printf ',"action":%s' "$2"
 }

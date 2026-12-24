@@ -395,14 +395,11 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 		secret(configFile+": trial", c.Trial.Secrets...)
 	}
 	if c.Actions != nil {
-		for _, of := range []struct {
-			kind string
-			by   *engine.ActionReview
-		}{{engine.CallDo, c.Actions.Do}, {engine.CallDecide, c.Actions.Decide}} {
-			if of.by != nil {
-				at := configFile + ": actions." + of.kind
-				skill(at, of.by.Skill)
-				agent(at, of.by.Agent)
+		for _, kind := range engine.CallKinds {
+			if by := c.Actions.Of(kind); by != nil {
+				at := configFile + ": actions." + kind
+				skill(at, by.Skill)
+				agent(at, by.Agent)
 			}
 		}
 	}

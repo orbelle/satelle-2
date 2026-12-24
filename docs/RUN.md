@@ -406,7 +406,7 @@ the line, and only to the person who did. The line goes when Now is opened or lo
 again after a machine took it. The line of a refusal goes once its page was opened.
 
 An item with an action that is with the operator has a row of its action in Actions
-instead: the ID of the action, `do` or `decide`, who asked and at which machine, the
+instead: the ID of the action, `do`, `decide` or `allow`, who asked and at which machine, the
 title with the option that is recommended or the reason, and how long it has been
 with the operator. The opened part holds what the action says, its form, and a link
 to the story that waits. The same row stands on the page of the story, and is
@@ -530,6 +530,9 @@ satelle reply 412 cannot "I have no access"
 satelle reply 415 2 "the cheaper one"
 satelle reply 415 none "neither, use what is there"
 satelle reply 415 back "what does the second one cost?"
+satelle reply 418 once
+satelle reply 418 always "this may be a rule"
+satelle reply 418 no "keep them until March"
 satelle take-back 431 "I chose the wrong one"
 satelle ask sto_1 action.toml
 ```
@@ -568,7 +571,7 @@ For both ways:
   opens when there is room.
 - `back` needs a note, and so does `done` when the action names a value to give back.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
-  orchestrator first, it replies too, until an action is marked `only you`.
+  orchestrator first, it replies too, until an action is marked `only you`. An `allow` is marked from the start.
 - Where the factory describes roles, that person has the right `answer`. For an action that waits for the orchestrator
   the right `change` is enough, unless the orchestrator added it itself. Taking an answer back needs the same right.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
@@ -603,13 +606,41 @@ machine and the server before the first one. An answer on the page needs a prime
 one refuses it, and the page shows that reason. The same holds for taking an answer back:
 update every machine and the server before the first time.
 
+### When you are asked for permission
+
+An action of the kind `allow` asks you to permit one act. `satelle status` shows it as `action 418, allow, only you:`
+with its title, why the asker may not do it by itself, what will be done and to what, the command where there is one, and
+what happens if it is refused. Answer it with `satelle reply`: the page of the factory has no buttons of its own for it
+yet.
+
+- `once` allows it. The step runs again and is told what is allowed, by whom and when, and that this covers this act on
+  this item for this one run of the step. A later run, another step and another item do not have it.
+- `always` allows it in the same way, and the ledger and `satelle log` keep that you want it as a rule. It is only
+  recorded: Satelle makes no rule of it, and the next request reaches you again. A person makes the rule.
+- `no` refuses it. The step runs again with that and your note. When the same item asks for the same act again, that is
+  declined with your earlier answer, and does not reach you.
+- `back` asks a question, and needs a note.
+
+An answer changes no setting of an AI program. The program's own check may still refuse the act that you allowed. How to
+have it let such work through is in [Permit what the auto mode refuses](#permit-what-the-auto-mode-refuses).
+
+Neither the orchestrator nor an agent gives a permission. The orchestrator can end a request with a reason before you
+have it, with `satelle action withdraw 418 "use the copy that is there"`, and the step runs again with that reason. Where
+actions are for the orchestrator first, a request of a step waits for it under Stopped in `satelle status`, until it is
+withdrawn or let through with `satelle action pass 418 "the step cannot go on without it"`. A person can do both too.
+
+What the kind holds is in "A permission for one act" in [The files of a factory](SUBSTRATE.md).
+
+Update all machines of the factory and its server before the first `allow`, and before `actions.allow` or
+`actions.allow_at_once` is set. An earlier program refuses the kind and the keys.
+
 ### When actions are for the orchestrator first
 
 With `first = "orchestrator"` under `actions` in `satelle.toml` the orchestrator looks at each new action before it is left
 to a person. See "Actions for the orchestrator first" in [The files of a factory](SUBSTRATE.md). Until then
 `satelle status`, `satelle log` and the screen say `waits for the orchestrator` after its kind.
 
-The orchestrator does one of two things with it:
+The orchestrator does one of two things with it, unless it is an `allow`: see "When you are asked for permission".
 
 ```sh
 satelle reply 412 done "the token was in the store already"
@@ -632,9 +663,9 @@ A person deals with it so:
   or pass it on with `satelle action pass`, so nothing waits for an orchestrator that is not there.
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
-- The page of the factory lists both kinds under Actions, the marked ones first, with `only you` right after the kind.
-  Such a row opens with what only the operator has for it. The others say `waits for the orchestrator`. The number beside
-  Actions in the menu is coloured while a marked one is open.
+- The page of the factory lists those with and without the mark under Actions, the marked ones first, with `only you`
+  right after the kind. Such a row opens with what only the operator has for it. The others say
+  `waits for the orchestrator`. The number beside Actions in the menu is coloured while a marked one is open.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key.

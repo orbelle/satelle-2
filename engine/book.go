@@ -702,7 +702,7 @@ func (b *Book) finish(v view, r Result, by Actor) (n entry, raised []entry, err 
 			return entry{}, nil, err
 		}
 		r.Call, r.Back, r.Along, r.Branch, r.Stories, r.Verdict = call, nil, nil, nil, nil, ""
-		if err := call.fault(); err == nil {
+		if err := it.mayAsk(*call); err == nil {
 			r.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
 			return entry{OpAsked, it.ID, it.Step, r}, nil, nil
 		} else {

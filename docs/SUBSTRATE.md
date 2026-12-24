@@ -53,11 +53,15 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 | `actions.do.agent` | The agent that reviews an action of the kind `do` before the operator sees it. Without the table `actions.do` such an action goes to the operator without a review. See "A review of an action". A program from before the table `actions` cannot read the file: set it only when every machine runs a release that knows it. |
 | `actions.do.skill` | The skill that the agent reviews it by. |
 | `actions.do.refusals` | How often a step may be refused in one stay before its action waits for the orchestrator, at least 1. |
-| `actions.decide.agent` | The same for the kind `decide`. Each of the two tables needs all three keys. |
+| `actions.decide.agent` | The same for the kind `decide`. Each of the three tables needs all three keys. |
 | `actions.decide.skill` | The skill for that kind. |
 | `actions.decide.refusals` | The number for that kind. |
+| `actions.allow.agent` | The same for the kind `allow`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `actions.allow.skill` | The skill for that kind. |
+| `actions.allow.refusals` | The number for that kind. |
 | `actions.dealt` | How many of the newest actions that the operator has dealt with the reviewer is given. Without it none. |
-| `actions.at_once` | The most actions, `do` and `decide` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `actions.at_once` | The most actions, `do`, `decide` and `allow` together, that are open to the operator at once, at least 1. Without it there is no limit. See "How many actions are open at once". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `actions.allow_at_once` | The most actions of the kind `allow` that are open to the operator at once, at least 1. Without it only `actions.at_once` limits them. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `remotes.NAME.check` | The script that tells whether the machine is there, and keeps it awake while it works. See "Remotes". |
 | `remotes.NAME.start` | The script that starts the machine. |
 | `remotes.NAME.stop` | The script that ends it. |
@@ -115,7 +119,8 @@ monitor = ["service"]
   `manage`. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
 - Where actions are for the orchestrator first, it answers one without the mark `only you` by its right `change`. An
-  answer is taken back by the same right that gives it.
+  answer is taken back by the same right that gives it. An action of the kind `allow` always has the mark, so it is
+  answered only with the right `answer`.
 - What Satelle does itself, and so what the script of a step raises or applies, needs no right.
 - The ledger says with each act the role by which it was done: the first role of the person, in the order under
   `people`, that has the right. `satelle log` shows it as `ann as admin`.
@@ -1298,8 +1303,9 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_JOIN` | For the same command: a file for the IDs of open stories that already do what is asked, one on each line. |
 | `SATELLE_STORIES` | For the same command: the stories that the item already has, with a space between them. |
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
-| `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`. |
+| `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`, and for an `allow` `once`, `always`, `no` or `back`. |
 | `SATELLE_REPLY_NOTE` | The note that came with the answer. |
+| `SATELLE_PERMISSION` | For the one run of a step that an `allow` was answered for with `once` or `always`: what is allowed, to what, with which command, by whom, when, and for which item and step. Empty otherwise. |
 | `SATELLE_REFUSED` | For the work of a step whose action was refused by its review or withdrawn by the orchestrator: a file with that action. |
 | `SATELLE_REFUSED_REASON` | Why it was. |
 | `SATELLE_CODE` | For the gate of `look`: the commit that the story is judged against. The script runs in the worktree of the story, and reads that commit with git. |
@@ -1357,24 +1363,27 @@ printf '%s\n\n%s\n' "Release 1.4" "It brings the new search and mends the sign-i
 ## An action for the operator
 
 The agent or the command of a step can end its work with an action in place of a result. The operator, who is any person
-under `people` in `satelle.toml` with the right `answer` where the factory describes roles, does it or decides it,
-and the step runs again with the answer. A gate asks for no action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
+under `people` in `satelle.toml` with the right `answer` where the factory describes roles, does it, decides it or
+permits it, and the step runs again with the answer. A gate asks for no action. The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
 [Running a factory](RUN.md).
 
 | Key | What it says |
 |---|---|
-| `kind` | `do` for something to be done, `decide` for a choice. |
+| `kind` | `do` for something to be done, `decide` for a choice, `allow` for a permission. |
 | `title` | One line that names it. |
-| `reason` | Why no agent can do it. |
-| `only` | For both kinds, and may be left out: one line that proposes what only the operator has for it. An empty one counts as none. |
+| `reason` | Why no agent can do it. For `allow`: why the one who asks may not do it by itself. |
+| `only` | For `do` and `decide`, and may be left out: one line that proposes what only the operator has for it. An empty one counts as none. |
 | `steps` | For `do`: what is to be done, one text for each step. At least one. |
 | `links` | For `do`, and may be left out: addresses, such as the one of a pull request. |
-| `command` | The same: what the operator copies and runs. |
-| `value` | The same: the name of a value to give back. The answer `done` then needs a note, which holds it. |
+| `command` | For `do`: what the operator copies and runs. For `allow`: the command that will be run. May be left out. |
+| `value` | For `do`, and may be left out: the name of a value to give back. The answer `done` then needs a note, which holds it. |
 | `options` | For `decide`: two or more. |
 | `options.title` | What is chosen. |
 | `options.follows` | What follows from it. |
 | `options.recommended` | `true` for exactly one of them. |
+| `act` | For `allow`: what exactly will be done. |
+| `target` | For `allow`: to what it will be done. |
+| `refused` | For `allow`: what happens if it is refused. |
 
 ```toml
 kind = "do"
@@ -1422,7 +1431,42 @@ steps = ["Sign in at Fly", "Make a token for deploys", "Put it in the store of s
 - The answer reaches the script in `SATELLE_ASKED`, `SATELLE_REPLY` and `SATELLE_REPLY_NOTE`, and an agent among its
   facts. It is given at each run of the step until the item leaves the step because it passed, also when a gate sent
   the item back. Only the last answer is given, and none that was taken back. One that was given at a step
-  without work, such as a parked one, goes along to the step that the item moves to.
+  without work, such as a parked one, goes along to the step that the item moves to. A permission is given to one run
+  only, as the next part says.
+
+### A permission for one act
+
+An action of the kind `allow` asks the operator to permit one act that the asker may do only with a yes:
+
+```toml
+kind = "allow"
+title = "Delete the old pictures"
+reason = "They are outside of the repository, and nobody can bring them back."
+act = "Delete every picture from before 2025"
+target = "the bucket shop-pictures at Example"
+command = "example rm --before 2025-01-01 shop-pictures"
+refused = "The bucket stays as it is, and costs 12 euros more each month."
+```
+
+- It needs `title`, `reason`, `act`, `target` and `refused`, and takes `command` besides them and no other key. One that
+  lacks any of them is declined with the reason.
+- It has the mark `only you` from the start. Only a person under `people` answers it or takes an answer to it back, and
+  neither the orchestrator nor an agent does.
+- The answers are `once`, `always`, `no` and `back`. `back` needs a note.
+- With `once` the step runs again with the permission: what is allowed, to what, with which command, by whom, when, and
+  that it covers this act on this item for this one run of this step. An agent has it as the fact `permission`, and a
+  script in `SATELLE_PERMISSION`.
+- One run is one start of the work of the step, also when that run fails, is cut off or meets the limit of an agent.
+  The next run does not have the permission, and the step can ask again. A move of the item, an adoption at another step
+  and a start in another workflow end a permission that was not used.
+- `always` gives the step the same as `once`. The ledger keeps that the operator wants it as a rule. Satelle makes no
+  rule of it and allows nothing further because of it.
+- With `no` the step runs again with the refusal and its note. When the same item asks again for the same act, that is
+  declined, and the reason names the earlier answer: the step fails with it, and `satelle ask` is refused. It is the same
+  act when `act`, `target` and `command` are the same, whatever the white space, and for the first two whatever the
+  case. Another title or reason makes no other act of it. A `no` that was taken back does not count.
+- The orchestrator can add one with `satelle ask`, also for an act of its own. At a step without work the answer is only
+  in the ledger, in `satelle log`, and no later step is given it as a permission.
 
 ### A review of an action
 
@@ -1441,11 +1485,16 @@ refusals = 2
 agent = "reviewer"
 skill = "decision-review"
 refusals = 2
+
+[actions.allow]
+agent = "reviewer"
+skill = "permission-review"
+refusals = 2
 ```
 
 - The reviewer is a cold reader, with a clean checkout of the revision that the item is at. It is given the skill, the
   text of the item, the action, who asked for it, the result of the step that asked, and the newest actions that the
-  operator has dealt with, each with its title, options, answer and note. What was sent back is among them. No other
+  operator has dealt with, each with its title, options, answer and note, and for an `allow` with its act, target and command. What was sent back is among them. No other
   agent is given what it said.
 - The settings of the review, the agent and the skill are those of the commit that the item is on.
 - `passed` hands the action to the operator, when there is room under `actions.at_once`. Until then `satelle status`
@@ -1453,7 +1502,7 @@ refusals = 2
 - `failed` ends the action of a step, and the step runs again with the action and the reason: a script in
   `SATELLE_REFUSED` and `SATELLE_REFUSED_REASON`, an agent among its facts. When the step has been refused as often as
   `refusals` says in one stay, its action waits for the orchestrator instead. A move begins a new stay, and an answer of
-  the operator does not. Refusals of both kinds count together.
+  the operator does not. Refusals of all kinds count together.
 - `failed` for an action that `satelle ask` made, and `cannot` for any, let it wait for the orchestrator at once. What
   the orchestrator does then is in "Actions for the operator" in [Running a factory](RUN.md).
 - When the agent is at its limit, its `fallback` reviews. Without one the review waits, and that time counts in the
@@ -1487,6 +1536,16 @@ first = "orchestrator"
 - After an answer of the orchestrator, an agent has the fact `answered by: the orchestrator, NAME` beside the answer. The
   variables of a script are the same as after one of the operator.
 
+An action of the kind `allow` differs, because the orchestrator gives no permission:
+
+- It has the mark `only you` from the start, and nobody proposes or sets it.
+- One that a step asked for waits for the orchestrator, after its review if there is one. `satelle action pass` with a
+  reason lets it through to the operator, when there is room. `satelle action withdraw` with a reason ends it, and the
+  step runs again with that reason. A person of the factory can do both too.
+- One that `satelle ask` made goes to the operator without that wait.
+- With or without `first`, it can be withdrawn until the operator has it, also while it is reviewed or waits for room.
+  From then on the orchestrator is refused.
+
 The commands are in "Actions for the operator" in [Running a factory](RUN.md).
 
 ### How many actions are open at once
@@ -1496,15 +1555,17 @@ A factory can limit how many actions are before the operator at once:
 ```toml
 [actions]
 at_once = 3
+allow_at_once = 1
 ```
 
-- Actions of both kinds and of every item count together, also those of a trial and of an item on hold. One that is
-  still reviewed, that its review left to the orchestrator, or that waits for the orchestrator without the mark
-  `only you`, does not count.
+- `allow_at_once` is a limit for the kind `allow` alone. Such an action counts in it and in `at_once`, and either can be
+  left out. One that waits for it holds up no `do` or `decide`.
+- Actions of all kinds and of every item count together, also those of a trial and of an item on hold. One that is
+  still reviewed, that its review left to the orchestrator, or that waits for the orchestrator first, does not count.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,
   and one that `satelle action pass` let through. The operator does not see it and cannot answer it. Its item takes no
   place on a machine. `satelle status` lists it under Stopped, with the reason that the limit is reached.
-- When an open action ends in any way, the one that has waited longest opens by itself. Its wait begins when it would
+- When an open action ends in any way, the one that has waited longest and has room opens by itself. Its wait begins when it would
   have gone to the operator, and not when it was asked for.
 - The orchestrator can withdraw one that waits, with `satelle action withdraw`. `satelle action pass` is refused for it.
 - The limit is the one that is applied, for every item. When it is lowered, the actions that are open stay open, and the

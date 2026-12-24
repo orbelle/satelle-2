@@ -58,17 +58,21 @@ var usage = `satelle COMMAND
   ask ITEM FILE                     ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
                                     in the file proposes what only the operator has for it
-  reply ACTION done|cannot|NUMBER|none|back [NOTE]
+  reply ACTION done|cannot|NUMBER|none|once|always|no|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question;
+                                    once, always and no are for an allow, which only a person answers: once and always
+                                    permit the act for one run of the step, and always is kept as a wish for a rule;
                                     where actions are for the orchestrator first, it answers too, with its reason in
                                     NOTE, until the action is marked only you
   take-back ANSWER [REASON]         for whoever may answer the action: take back an answer to it, by the number that reply
                                     printed and the log shows, until work on the item goes on; the action is open again
   action pass ID REASON             for the orchestrator: let an action that was reviewed and did not pass through to
                                     the operator; where actions are for the orchestrator first, REASON is one line that
-                                    says what only the operator has for it, and marks it only you for good
-  action withdraw ID REASON         for the orchestrator: end such an action; its step runs again with the reason
+                                    says what only the operator has for it, and marks it only you for good;
+                                    for an allow it is the reason
+  action withdraw ID REASON         for the orchestrator: end such an action, or an allow that the operator does not have
+                                    yet; its step runs again with the reason
   seen N                            say that you saw what status names with this number
   start QUEUE                       start a queue that waits for you, or for more items
   remote start NAME                 start a machine of the remote NAME, also when it failed too often to be started
