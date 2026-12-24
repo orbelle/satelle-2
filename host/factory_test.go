@@ -778,3 +778,59 @@ func TestCheckRefusesMachinesInBothFilesAndSaysWhichToKeep(t *testing.T) {
 		t.Errorf("with the file alone: %v", err)
 	}
 }
+
+func TestCheckRefusesRemotesInBothFilesAndSaysWhichToKeep(t *testing.T) {
+	w := newTrial(t)
+	for name, text := range farScripts() {
+		write(t, filepath.Join(w.Root, folder, "scripts", name), text)
+		must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", name), 0o755))
+	}
+	remotes, rest := inRemotesFile(farAway)
+	config := read(t, w.Root, filepath.Join(folder, configFile))
+	write(t, filepath.Join(w.Root, folder, configFile), config+farAway)
+	write(t, filepath.Join(w.Root, folder, remotesFile), remotes)
+	_, err := Check(w.Root)
+	holds(t, err, "satelle.toml has the table remotes, and remotes.toml is there too: keep remotes.toml, and take the table out of satelle.toml")
+	write(t, filepath.Join(w.Root, folder, configFile), config+rest)
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("with the file alone: %v", err)
+	}
+}
+
+func TestTheRemotesOfTheFileAreInForceOnceTheyAreCommittedAndApplied(t *testing.T) {
+	w := newTrial(t)
+	files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) +
+		"[people]\nann = []\n[secrets.FAR_KEY]\ncommand = \"far-key\"\n[secrets.FAR_TOKEN]\ncommand = \"far-token\"\n"}
+	for name, text := range farScripts() {
+		files["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(files)
+	now := func() (remotes map[string]engine.Remote) {
+		w.Book.View(func(applied engine.Applied, _ engine.State) { remotes = applied.Remotes() })
+		return remotes
+	}
+	items := 8
+	far := engine.Remote{Check: "far-check", Start: "far-start", Stop: "far-stop", Key: "FAR_KEY", Secrets: []string{"FAR_TOKEN"}, Most: 7,
+		After: engine.Duration(time.Second), Idle: engine.Duration(2 * time.Second), Life: engine.Duration(time.Hour), Silent: engine.Duration(3 * time.Second),
+		Every: engine.Duration(4 * time.Second), Limit: engine.Duration(5 * time.Second), Tries: 6, By: []string{"ann"}, Labels: []string{"heavy"}, Items: &items}
+	var was map[string]engine.Remote
+	for _, on := range []string{"", "on = false\n", "on = true\n"} {
+		write(t, filepath.Join(w.Root, folder, remotesFile), "[remotes.far]\ncheck = \"far-check\"\nstart = \"far-start\"\nstop = \"far-stop\"\nkey = \"FAR_KEY\"\nsecrets = [\"FAR_TOKEN\"]\n"+on+
+			"limit = 7\nafter = \"1s\"\nidle = \"2s\"\nlife = \"1h\"\nsilent = \"3s\"\nevery = \"4s\"\nscript_time = \"5s\"\ntries = 6\nby = [\"ann\"]\nlabels = [\"heavy\"]\nitems = 8\n")
+		w.apply()
+		if got := now(); !reflect.DeepEqual(got, was) {
+			t.Errorf("with %q, which is not committed, in force are %+v", on, got)
+		}
+		git(t, w.Root, "add", "--all")
+		git(t, w.Root, "commit", "--quiet", "-m", "Remotes")
+		if got := now(); !reflect.DeepEqual(got, was) {
+			t.Errorf("with %q, which is not applied, in force are %+v", on, got)
+		}
+		w.apply()
+		far.Off = on == "on = false\n"
+		was = map[string]engine.Remote{"far": far}
+		if got := now(); !reflect.DeepEqual(got, was) {
+			t.Errorf("with %q in force are %+v, and not %+v", on, got, was)
+		}
+	}
+}

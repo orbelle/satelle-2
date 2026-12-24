@@ -734,7 +734,18 @@ func (c call) remoteOn(f *host.Factory) error {
 	if err := f.SwitchRemotes(true, "", by.Actor); err != nil {
 		return err
 	}
-	c.say("remotes are started when work waits")
+	var off []string
+	some := false
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		off = applied.OffInFile()
+		some = len(off) < len(applied.Remotes())
+	})
+	if some {
+		c.say("remotes are started when work waits")
+	}
+	if len(off) != 0 {
+		c.say("%s", engine.KeptOff(off...))
+	}
 	return nil
 }
 

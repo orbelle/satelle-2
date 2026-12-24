@@ -208,3 +208,59 @@ func TestTheLedgerTellsARemoteThatFinishedAPieceFromOneThatOnlyGaveBack(t *testi
 	w.must(w.book.Lapse("sto_1", "host 8", "stopped", satelle))
 	is("rem_2", true, true)
 }
+
+func farOffInFile(source string, names ...string) *Set {
+	set := far()
+	set.Source = source
+	set.Remotes["near"] = set.Remotes["far"]
+	for _, name := range names {
+		r := set.Remotes[name]
+		r.Off = true
+		set.Remotes[name] = r
+	}
+	return set
+}
+
+func TestNobodySwitchesOnWhatTheFileHasOff(t *testing.T) {
+	w := newWorld(t, farOffInFile("one", "far"))
+	const fixed = "remotes.toml has on = false for far, and only a change of that file switches it on"
+	w.refused(w.book.StartRemote("rem_1", "far", "", satelle), "remote far is off: "+fixed)
+	w.refused(w.book.StartRemote("rem_1", "far", "", owner), "remote far is off: "+fixed)
+	w.refused(w.book.SwitchRemotes(true, "", owner), "remotes are switched on already: "+fixed)
+	w.must(w.book.StartRemote("rem_1", "near", "", satelle))
+	w.must(w.book.SwitchRemotes(false, "", owner))
+	w.refused(w.book.StartRemote("rem_2", "near", "", owner), "switched off")
+	w.must(w.book.SwitchRemotes(true, "", owner))
+	w.refused(w.book.StartRemote("rem_2", "far", "", owner), "remote far is off: "+fixed)
+	w.must(w.book.StartRemote("rem_2", "near", "", owner))
+}
+
+func TestTheTimeSinceARemoteIsOffByTheFileOutlastsLaterCommits(t *testing.T) {
+	w := newWorld(t, far())
+	applies := func(set *Set, by Actor) time.Time {
+		t.Helper()
+		w.pass(time.Hour)
+		if _, err := w.book.Apply(set, by); err != nil {
+			t.Fatal(err)
+		}
+		return w.now()
+	}
+	since := func(what, by string, at time.Time) {
+		t.Helper()
+		for _, b := range []*Book{w.book, w.another("host-2").Book} {
+			b.View(func(applied Applied, state State) {
+				r := applied.RemoteStandings(state)[0]
+				if r.Name != "far" || r.On || r.File == nil || r.File.By != by || !r.File.At.Equal(at) {
+					t.Errorf("%s: %s, and not by %s at %s", what, r, by, at)
+				}
+			})
+		}
+	}
+	first := applies(farOffInFile("two", "far"), owner)
+	since("switched off", "ann", first)
+	applies(farOffInFile("three", "far", "near"), bystander)
+	since("a later commit that still has it off", "ann", first)
+	applies(farOffInFile("four", "near"), owner)
+	again := applies(farOffInFile("five", "far", "near"), bystander)
+	since("switched on and off again", "bo", again)
+}

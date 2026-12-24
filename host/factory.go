@@ -26,6 +26,7 @@ const (
 	folder       = ".satelle"
 	configFile   = "satelle.toml"
 	machinesFile = "machines.toml"
+	remotesFile  = "remotes.toml"
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute
@@ -48,11 +49,32 @@ type Config struct {
 
 	source string          `toml:"-"`
 	steady map[string]bool `toml:"-"`
+	rented string          `toml:"-"`
 }
 
 type Named struct {
 	Alias   *string
 	Dynamic *bool
+}
+
+type Rented struct {
+	Check      string
+	Start      string
+	Stop       string
+	Key        string
+	Secrets    []string
+	On         *bool
+	Limit      int
+	After      engine.Duration
+	Idle       engine.Duration
+	Life       engine.Duration
+	Silent     engine.Duration
+	Every      engine.Duration
+	ScriptTime engine.Duration `toml:"script_time"`
+	Tries      int
+	By         []string
+	Labels     []string
+	Items      *int
 }
 
 type Machine struct {
@@ -388,10 +410,8 @@ func configIn(dir string) (Config, error) {
 			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
 		}
 	}
-	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
-		if fault := wrong(c.Remotes[name]); fault != "" {
-			return c, fmt.Errorf("%s: remotes.%s%s", configFile, name, fault)
-		}
+	if err := c.rents(dir); err != nil {
+		return c, err
 	}
 	if err := wrongPermits(c.Permits); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
@@ -400,13 +420,44 @@ func configIn(dir string) (Config, error) {
 	return c, err
 }
 
+func (c *Config) rents(dir string) error {
+	c.rented = configFile
+	path, most, limit := filepath.Join(dir, remotesFile), "most", "limit"
+	if exists(path) {
+		if len(c.Remotes) != 0 {
+			return bothHave("remotes", remotesFile)
+		}
+		var file struct{ Remotes map[string]Rented }
+		if err := decode(path, &file); err != nil {
+			return err
+		}
+		c.rented, most, limit = remotesFile, "limit", "script_time"
+		c.Remotes = map[string]engine.Remote{}
+		for name, r := range file.Remotes {
+			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit,
+				After: r.After, Idle: r.Idle, Life: r.Life, Silent: r.Silent, Every: r.Every, Limit: r.ScriptTime, Tries: r.Tries,
+				By: r.By, Labels: r.Labels, Items: r.Items, Off: r.On != nil && !*r.On}
+		}
+	}
+	for _, name := range slices.Sorted(maps.Keys(c.Remotes)) {
+		if fault := wrong(c.Remotes[name], most, limit); fault != "" {
+			return fmt.Errorf("%s: remotes.%s%s", c.rented, name, fault)
+		}
+	}
+	return nil
+}
+
+func bothHave(table, file string) error {
+	return fmt.Errorf("%s has the table %s, and %s is there too: keep %s, and take the table out of %s", configFile, table, file, file, configFile)
+}
+
 func (c *Config) name(dir string) error {
 	path := filepath.Join(dir, machinesFile)
 	if !exists(path) {
 		return wrongNames(configFile, c.Machines)
 	}
 	if len(c.Machines) != 0 {
-		return fmt.Errorf("%s has the table machines, and %s is there too: keep %s, and take the table out of %s", configFile, machinesFile, machinesFile, configFile)
+		return bothHave("machines", machinesFile)
 	}
 	var file struct{ Machines map[string]Named }
 	if err := decode(path, &file); err != nil {

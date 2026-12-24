@@ -108,19 +108,20 @@ type deed struct {
 	ending engine.Ending
 }
 
-func wrong(r engine.Remote) string {
+func wrong(r engine.Remote, most, limit string) string {
+	called := map[string]string{"Most": most, "Limit": limit}
 	v := reflect.ValueOf(r)
 	for _, key := range reflect.VisibleFields(v.Type()) {
 		value := v.FieldByIndex(key.Index)
-		if value.Kind() != reflect.Slice && value.Kind() != reflect.Pointer && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
-			return "." + strings.ToLower(key.Name) + " is missing, or is not more than nothing"
+		if value.Kind() != reflect.Slice && value.Kind() != reflect.Bool && value.Kind() != reflect.Pointer && key.Name != "Key" && (value.IsZero() || value.CanInt() && value.Int() < 0) {
+			return "." + cmp.Or(called[key.Name], strings.ToLower(key.Name)) + " is missing, or is not more than nothing"
 		}
 	}
 	if r.Items != nil && *r.Items < 1 {
 		return fmt.Sprintf(".items is %d, and it must be at least 1", *r.Items)
 	}
 	if r.Life <= r.Limit {
-		return fmt.Sprintf(".life is %s, and it must be longer than limit, which is %s: the script stop needs that time", r.Life, r.Limit)
+		return fmt.Sprintf(".life is %s, and it must be longer than %s, which is %s: the script stop needs that time", r.Life, limit, r.Limit)
 	}
 	return ""
 }
@@ -135,6 +136,16 @@ func (c Config) onlyRemotes(secret string) (only bool) {
 		only = only || r.Key == secret || slices.Contains(r.Secrets, secret)
 	}
 	return only
+}
+
+func offNow(applied engine.Applied, state engine.State, name string) string {
+	switch {
+	case state.Off:
+		return "remotes are switched off"
+	case applied.Remotes()[name].Off:
+		return remotesFile + " has on = false for " + name
+	}
+	return ""
 }
 
 func (s scene) decide() (deeds []deed) {
@@ -168,6 +179,9 @@ func (s scene) decide() (deeds []deed) {
 	}
 	for _, name := range slices.Sorted(maps.Keys(s.applied.Remotes())) {
 		def := s.applied.Remotes()[name]
+		if def.Off {
+			continue
+		}
 		waits := slices.Clone(s.waits)
 		if !s.follows(name) {
 			waits = s.waited(def)
@@ -238,6 +252,7 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	kept := !m.held.IsZero() && m.held.Before(s.now)
 	sated := s.applied.Sated(r, 0) != ""
 	fresh := !sated && !r.Comes() && !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
+	off := offNow(s.applied, s.state, r.Name)
 	places := false
 	if serves {
 		o, ok := offered(s.hosts[i])
@@ -260,8 +275,8 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 		return ends(true, "it did not answer for %s", def.Silent)
 	case m.gone != "" && !serves:
 		return ends(true, "it is not there any more: %s", m.gone)
-	case s.state.Off && !works && (r.Comes() || kept):
-		d, comes = ends(false, "remotes are switched off")
+	case off != "" && !works && (r.Comes() || kept):
+		d, comes = ends(false, "%s", off)
 		d.ending.Idle = true
 		return d, comes
 	}
@@ -269,7 +284,7 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	if r.Worked.After(since) {
 		since = r.Worked
 	}
-	idle := !r.Comes() && !works && (s.state.Off || !fresh && past(def.Idle, since))
+	idle := !r.Comes() && !works && (off != "" || !fresh && past(def.Idle, since))
 	switch {
 	case idle && kept:
 		d, comes = ends(!r.Did && len(taken(s.waited(def), def)) != 0, "it had no work for %s", def.Idle)
@@ -302,7 +317,7 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 		return "", false
 	}
 	held := !f.remotes.mind(id).held.IsZero()
-	f.Book.View(func(_ engine.Applied, state engine.State) {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
 		r := state.Remotes[id]
 		switch {
 		case r == nil:
@@ -310,8 +325,8 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 			over = true
 		case !r.Ending.IsZero():
 			why = "it is being stopped: " + r.Why
-		case state.Off:
-			why = "remotes are switched off, and it gets no new work"
+		case offNow(applied, state, r.Name) != "":
+			why = offNow(applied, state, r.Name) + ", and it gets no new work"
 		case held:
 			why = "it had no work for long, and is about to be stopped"
 		}

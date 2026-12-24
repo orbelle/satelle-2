@@ -132,6 +132,8 @@ type State struct {
 	Remotes  map[string]*RemoteRun
 	Failures map[string]RemoteFailures
 	Off      bool
+	Switched Switched
+	ByFile   map[string]Switched
 	Line     []string
 	Ran      map[uint64][]Working
 
@@ -627,6 +629,7 @@ func (f *folder) fold(e ledger.Event) error {
 	case OpApplied:
 		return with(e, func(v appliedEvent) {
 			f.stands(v.Set, at)
+			f.offInFile(v.Set, e.Actor, at)
 			f.applied.Current = v.Version
 			f.applied.add(v.Version, v.Set, v.Head)
 			f.applied.Brought[v.Version] = v.Brought
