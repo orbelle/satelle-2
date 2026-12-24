@@ -483,7 +483,7 @@ func TestARequestOfAClientAskedAgainLeadsToTheFirst(t *testing.T) {
 	if created(events) != 1 || first.Session != "act_one" || first.Actor != "Claude for ann" || last.Session != "act_two" || last.Operation == cloud.OpRefused || last.Subject != first.Subject {
 		t.Fatalf("%d stories were made, and the acts are settled by %+v and %+v", created(events), first, last)
 	}
-	if it, err := w.item(first.Subject); err != nil || it.Title != "A letter to bo" || it.Text != one.Story.Text || it.Workflow != "letters" {
+	if it, err := w.item(first.Subject); err != nil || it.Title != "A letter to bo" || it.Text != one.Story.Text || it.Workflow != "letters" || it.Raised.For != "ann" {
 		t.Errorf("the request is %+v %v", it, err)
 	}
 }

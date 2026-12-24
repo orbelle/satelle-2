@@ -39,6 +39,7 @@ func ranked(set *engine.Set) {
 	}
 	set.People = map[string][]string{"ann": {"patron", "admin"}}
 	set.Requests = &engine.Requests{Workflow: "essay"}
+	set.Inbox = &engine.Inbox{Workflow: "essay", Status: []engine.InboxStatus{{Name: "open", Steps: []string{"idea", "inking", "shelf", "limbo"}, New: true}, {Name: "over", Steps: []string{"printed", "binned"}}}}
 }
 
 func newClub(t *testing.T, s *cloudtest.Stage) *club {
@@ -189,7 +190,7 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	}
 }
 
-var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "members"}
+var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "members"}
 
 func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 	c.t.Helper()

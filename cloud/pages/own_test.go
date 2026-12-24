@@ -23,6 +23,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 		set.Roles = map[string][]string{"patron": {}, "user": {"ask", "follow"}, "admin": staff.Rights()}
 		set.People = map[string][]string{"ann": {"patron", "admin"}, "cy": {"user"}}
 		set.Requests = &engine.Requests{Workflow: "essay"}
+		set.Inbox = &engine.Inbox{Workflow: "essay", Status: []engine.InboxStatus{{Name: "open", Steps: []string{"idea", "inking", "shelf", "limbo"}, New: true}, {Name: "over", Steps: []string{"printed", "binned"}}}}
 	})
 	cy := engine.Actor{Name: "cy", Kind: ledger.KindPerson}
 	w.must(w.book.Create("sto_90", engine.Created{Title: "A bell for the door", Text: "It **rings**.", Tags: []string{"epic:secret"}}, cy))
@@ -37,6 +38,8 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	story := &cloud.Story{Title: "A lamp"}
 	told(idOf(1), cy, cloud.Act{By: "cy", What: cloud.ActNew, Story: story}, "no new story is taken: 17 stories wait of 16", true)
 	told(idOf(2), patron, cloud.Act{By: "ann", What: cloud.ActNew, Story: story}, "no", false)
+	w.must(w.book.Note("host.asked-again", "sto_92", map[string]string{}, engine.Actor{Name: "Claude for cy", Kind: ledger.KindAgent, Act: idOf(4)}))
+	w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(4), By: "Claude for cy", Person: "cy", What: cloud.ActRequest, Story: &cloud.Story{Text: "A rug", Link: "https://mail.example/1"}, Event: uint64(len(w.source.events["fac_1"])), Made: time.Now()})
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: time.Now()}}
 	before := w.get("/f/").Body.String()
 	w.source.staffed, w.source.person = true, "cy"
@@ -52,6 +55,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	shows("/f/fac_1/", "Your requests", "A bell for the door", "A mat", "sto_90")
 	shows("/f/fac_1/stories/sto_90", "A bell for the door", "It rings .")
 	shows("/f/fac_1/acts/"+idOf(1), "was refused : no new request is taken now")
+	shows("/f/fac_1/acts/"+idOf(4), "new request A rug")
 	answers := w.answers()
 	reads := func(name string, a pages.Answer, err error) string {
 		t.Helper()
@@ -82,6 +86,8 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	}
 	a, err = answers.Act(ctx, "fac_1", idOf(1))
 	reads("act", a, err)
+	a, err = answers.Act(ctx, "fac_1", idOf(4))
+	reads("the act of a request that somebody else made before", a, err)
 	a, err = answers.Form(ctx, "fac_1")
 	reads("form", a, err)
 	for name, text := range seen {
