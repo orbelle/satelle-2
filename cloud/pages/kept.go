@@ -74,17 +74,18 @@ type judge struct {
 }
 
 type said struct {
-	Kind                                                                                           engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version, Who string
-	Part                                                                                           int
-	Full                                                                                           bool
-	ForMessage                                                                                     uint64
+	Kind                                                                                               engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version, Who, By string
+	Part                                                                                               int
+	Full                                                                                               bool
+	ForMessage                                                                                         uint64
 }
 
 type visit struct {
 	Step    string
 	At      time.Time
 	Skipped bool
+	Hand    bool
 }
 
 func newKept(id, name string) *kept {
@@ -281,10 +282,21 @@ func (k *kept) visits(e ledger.Event, was engine.Item, it *engine.Item) {
 	if len(way) != 0 && it.Visit == was.Visit {
 		return
 	}
-	if len(way) != 0 && e.Operation == engine.OpMoved && read(e).Cause == engine.CauseSkip {
+	s := read(e)
+	if len(way) != 0 && e.Operation == engine.OpMoved && s.Cause == engine.CauseSkip {
 		way[len(way)-1].Skipped = true
 	}
-	k.ways[it.ID] = append(way, visit{Step: it.Step, At: moment(e)})
+	k.ways[it.ID] = append(way, visit{Step: it.Step, At: moment(e), Hand: byHand(e.Operation, s)})
+}
+
+func byHand(operation string, s said) bool {
+	switch operation {
+	case engine.OpMoved:
+		return s.Cause == engine.CauseRequest
+	case engine.OpAdopted:
+		return s.By != ""
+	}
+	return operation == engine.OpReworded
 }
 
 func read(e ledger.Event) said {

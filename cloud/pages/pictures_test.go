@@ -201,7 +201,7 @@ func TestAnEpicLooksAsKeptClosedAndOpen(t *testing.T) {
 }
 
 func TestThePerformancePageLooksAsKept(t *testing.T) {
-	w := faulty(t, leaks)
+	w := aided(t)
 	w.leaf("sto_7", "leaf", "loft", 23, 0, 0, 1)
 	w.leaf("sto_8", "leak", "loft", 23, 2, 2, 3)
 	path := opens(performance, "repository-loft")

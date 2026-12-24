@@ -223,6 +223,7 @@ type Rules struct {
 	Default string
 	Urgent  int      `json:",omitempty"`
 	Faults  []string `json:",omitempty"`
+	Help    []string `json:",omitempty"`
 	Rule    []Rule
 }
 

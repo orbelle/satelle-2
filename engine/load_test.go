@@ -84,6 +84,13 @@ func TestLoadReadsEveryPartOfTheFourWorkflows(t *testing.T) {
 	if _, err := Check(named); err != nil || !reflect.DeepEqual(named.Rules.Faults, []string{"bug", "outage"}) {
 		t.Fatalf("faults: %q, %v", named.Rules.Faults, err)
 	}
+	if set.Rules.Help != nil {
+		t.Fatalf("help without the key: %q", set.Rules.Help)
+	}
+	helped := loaded(t, edited(t, "factory.toml", `default = "delivery"`, "default = \"delivery\"\nhelp = [\"blocked\"]"))
+	if _, err := Check(helped); err != nil || !reflect.DeepEqual(helped.Rules.Help, []string{"blocked"}) {
+		t.Fatalf("help: %q, %v", helped.Rules.Help, err)
+	}
 	if set.Depends.Tag != "after" || !reflect.DeepEqual(set.Depends.MetBy, []string{"done"}) {
 		t.Fatalf("depends: %+v", set.Depends)
 	}
@@ -99,6 +106,7 @@ func TestLoadRefusesWhatItDoesNotKnow(t *testing.T) {
 		{"article.toml", `name = "article"`, `name = "delivery"`, "workflow delivery is already written in article.toml"},
 		{"factory.toml", `limit = "5d"`, `limit = "soon"`, "not a length of time"},
 		{"factory.toml", "[depends]", "[epics]\ntag = \"aim\"\ncolour = 1\n\n[depends]", "epics.colour"},
+		{"factory.toml", `default = "delivery"`, `help = "blocked"`, "Rules.Help"},
 		{"delivery.toml", `["story-shape"]`, `[7]`, "neither a name nor a list of names"},
 	} {
 		_, err := Load(edited(t, c.file, c.old, c.new))
@@ -158,6 +166,11 @@ func TestCheckRefusesWhatCannotRun(t *testing.T) {
 		{"factory.toml", `default = "delivery"`, `faults = [""]`, `faults names "", and a category is one word`},
 		{"factory.toml", `default = "delivery"`, `faults = ["a bug"]`, `faults names "a bug", and a category is one word`},
 		{"factory.toml", `default = "delivery"`, `faults = ["bug", "bug"]`, `faults names "bug" twice`},
+		{"factory.toml", `default = "delivery"`, `help = []`, "workflows: help names no step"},
+		{"factory.toml", `default = "delivery"`, `help = ["blocked", "blocked"]`, `workflows: help names "blocked" twice`},
+		{"factory.toml", `default = "delivery"`, `help = ["nowhere"]`, `workflows: help names "nowhere", which is not a step on the way of any workflow`},
+		{"factory.toml", `default = "delivery"`, `help = ["backlog"]`, `workflows: help names "backlog", which is not a step on the way of any workflow`},
+		{"factory.toml", `default = "delivery"`, `help = ["done"]`, `workflows: help names "done", which is not a step on the way of any workflow`},
 		{"factory.toml", `steps = ["code"`, `steps = ["cod"`, `names step "cod"`},
 		{"factory.toml", `steps = ["code"`, "at_once = -1\nsteps = [\"code\"", "at_once is -1, which is below 0"},
 		{"factory.toml", "start = \"auto\"\n", "", `start is "", not auto, orchestrator or person`},

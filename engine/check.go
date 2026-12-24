@@ -687,11 +687,23 @@ func (c *checker) rules() {
 	if n := s.Depends.Passes; n != nil && *n < 1 {
 		c.faults.add("depends: passes is %d, and the least is 1", *n)
 	}
-	steps, ends, idle := map[string]bool{}, map[string]bool{}, map[string]bool{}
+	steps, starts, ends, idle := map[string]bool{}, map[string]bool{}, map[string]bool{}, map[string]bool{}
 	for _, w := range s.Workflows {
+		starts[w.Start] = true
 		for name, step := range w.Steps {
 			steps[name], ends[name] = true, ends[name] || step.End
 			idle[name] = idle[name] || step.End || step.Park
+		}
+	}
+	if s.Rules.Help != nil && len(s.Rules.Help) == 0 {
+		c.faults.add("workflows: help names no step")
+	}
+	for i, name := range s.Rules.Help {
+		if !steps[name] || starts[name] || ends[name] {
+			c.faults.add("workflows: help names %q, which is not a step on the way of any workflow", name)
+		}
+		if slices.Contains(s.Rules.Help[:i], name) {
+			c.faults.add("workflows: help names %q twice", name)
 		}
 	}
 	for _, name := range s.Depends.MetBy {

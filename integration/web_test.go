@@ -17,10 +17,10 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
-		"workflows/asked.toml": "name = \"asked\"\nstart = \"draft\"\n[steps.draft]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"neat\", \"liked\"]\npass = \"bag\"\n" +
-			"[steps.bag]\nqueue = \"post\"\npass = \"sent\"\n[steps.sent]\nend = true\n[queues.post]\nworkflow = \"round\"\nstart = \"person\"\nmin = 1\n",
+		"workflows/asked.toml": "name = \"asked\"\nstart = \"draft\"\nstuck = \"aside\"\n[steps.draft]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"neat\", \"liked\"]\npass = \"bag\"\n" +
+			"[steps.bag]\nqueue = \"post\"\npass = \"sent\"\n[steps.sent]\nend = true\n[steps.aside]\npark = true\n[[route]]\nfrom = [\"aside\"]\nto = \"@prior\"\n[queues.post]\nworkflow = \"round\"\nstart = \"person\"\nmin = 1\n",
 		"workflows/round.toml": "name = \"round\"\nstart = \"walk\"\n[steps.walk]\ncommand = \"look\"\npass = \"home\"\n[steps.home]\nend = true\ncarried = \"pass\"\n",
-		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[depends]\ntag = \"after\"\nmet_by = [\"sent\", \"home\"]\n[workflows]\nfaults = [\"bug\"]\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]", 1),
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[depends]\ntag = \"after\"\nmet_by = [\"sent\", \"home\"]\n[workflows]\nfaults = [\"bug\"]\nhelp = [\"aside\"]\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]", 1),
 	})
 	m.works()
 	w.await("this machine is prime, although nobody asked for it", func() bool { return m.status().prime() })
@@ -91,7 +91,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	}
 
 	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance 1")
-	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% `).MatchString(said) {
+	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% 100% `).MatchString(said) {
 		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
 	}
 }

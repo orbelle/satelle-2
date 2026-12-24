@@ -17,6 +17,7 @@ import (
 
 const (
 	usual  = 7
+	newest = 10
 	noneOf = "none"
 )
 
@@ -35,8 +36,8 @@ type slot struct {
 }
 
 type tally struct {
-	finished, raised, landed, complied, past int
-	leads, restores                          []time.Duration
+	finished, raised, landed, complied, past, unaided int
+	leads, restores                                   []time.Duration
 }
 
 func (t tally) judged() int { return t.finished + t.past }
@@ -47,6 +48,7 @@ type record struct {
 	slots    []slot
 	strays   []*engine.Item
 	past     []engine.Stray
+	aided    []*engine.Item
 }
 
 func newRecord(until time.Time, days int) *record {
@@ -218,6 +220,11 @@ func (k *kept) count(r *record, it *engine.Item, queued bool) {
 		} else if s != nil {
 			r.strays = append(r.strays, it)
 		}
+		if len(k.helped(it)) == 0 {
+			t.unaided++
+		} else if s != nil {
+			r.aided = append(r.aided, it)
+		}
 	}
 	if !queued {
 		t.landed++
@@ -228,6 +235,27 @@ func (k *kept) count(r *record, it *engine.Item, queued bool) {
 	if fault {
 		t.restores = append(t.restores, it.Entered.Sub(it.Raised.At))
 	}
+}
+
+func (k *kept) helped(it *engine.Item) (all []string) {
+	way := k.ways[it.ID]
+	for i, v := range way {
+		if v.Skipped || !slices.Contains(k.rules().Rules.Help, v.Step) || i > 0 && way[i-1].Step == v.Step {
+			continue
+		}
+		text := "began at " + v.Step
+		if i > 0 {
+			by := "Satelle"
+			if v.Hand {
+				by = "hand"
+			}
+			text = fmt.Sprintf("%s to %s, moved by %s", way[i-1].Step, v.Step, by)
+		}
+		if !slices.Contains(all, text) {
+			all = append(all, text)
+		}
+	}
+	return all
 }
 
 func middle(all []time.Duration) (float64, bool) {
@@ -267,7 +295,9 @@ type column struct {
 	How    string
 	less   bool
 	faults bool
+	help   bool
 	all    bool
+	plain  bool
 	says   func(float64) string
 	of     func(tally) (float64, bool)
 	open   func(standing) int
@@ -288,6 +318,9 @@ var columns = []column{
 	{Name: "Open faults", How: "open stories of a fault category", faults: true, open: func(s standing) int { return s.faults }},
 	{Name: "Compliance", How: "finished stories that passed every step and check of their workflow; stops, holds and ways back do not count against it, and a commit that reached the branch without a story counts as one that did not comply until a person explains it", all: true, says: share, of: func(t tally) (float64, bool) {
 		return 100 * float64(t.complied) / float64(max(t.judged(), 1)), t.judged() != 0
+	}},
+	{Name: "Unaided", How: "finished stories that never were at a step at which a story waits for help; asking for help is not a fault", help: true, plain: true, says: share, of: func(t tally) (float64, bool) {
+		return 100 * float64(t.unaided) / float64(max(t.finished, 1)), t.finished != 0
 	}},
 }
 
@@ -313,6 +346,10 @@ func (c column) compared(r *record) *before {
 	case now == was:
 		b.Sign, b.Word = "=", "the same"
 		return b
+	case c.plain && v < old:
+		b.Word = "lower"
+	case c.plain:
+		b.Word = "higher"
 	case better:
 		b.Tone, b.Word = toneGood, "better"
 	default:
@@ -352,13 +389,14 @@ type board struct {
 	Periods []place
 	Ends    bool
 	Faults  bool
+	Help    bool
 	Short   bool
 }
 
 func (b board) here() string { return b.at }
 
 func performance(k *kept, r *http.Request) (string, any, bool) {
-	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0}
+	b := board{at: k.to(atPerformance), days: usual, Until: k.until, Ends: len(k.rules().Depends.MetBy) != 0, Faults: len(k.rules().Rules.Faults) != 0, Help: len(k.rules().Rules.Help) != 0}
 	for _, days := range periods {
 		if r.URL.Query().Get("days") == fmt.Sprint(days) {
 			b.days = days
@@ -382,14 +420,14 @@ func (p page) Performance() table {
 	b := p.Content.(board)
 	t := p.table(atPerformance, "")
 	t.Name, t.Class = "Performance", "figures"
-	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 1}}, columns, make([]string, len(columns)+1)
+	t.Over, t.Tells, t.Heads = []over{{"Delivery", 4}, {"Flow", 4}, {"Process", 2}}, columns, make([]string, len(columns)+1)
 	records, standings := p.kept.records(b.days), p.kept.standings()
 	for _, name := range p.kept.homes() {
 		r, of := p.row("repository-"+name, name), records[name]
 		for _, c := range columns {
 			made := cell{Class: "figure", Label: c.Name, Text: noneOf}
 			switch {
-			case c.faults && !b.Faults:
+			case c.faults && !b.Faults, c.help && !b.Help:
 			case c.open != nil:
 				made.Text = fmt.Sprint(c.open(standings[name]))
 			case b.Ends:
@@ -446,18 +484,34 @@ func (p page) period(r *row, of *record, query url.Values) {
 		r.Fields = append(r.Fields, p.strays(of, q, r.Key))
 	}
 	r.Fields = append(r.Fields, past(of, q, r.Key))
+	if !b.Help {
+		r.Fields = append(r.Fields, field{Label: "Unaided", Text: noneOf})
+		return
+	}
+	r.Fields = append(r.Fields, field{Label: "Unaided", Text: fmt.Sprintf("%d of %d", of.now.unaided, of.now.finished)})
+	if len(of.aided) != 0 {
+		r.Fields = append(r.Fields, p.aided(of.aided))
+	}
+}
+
+func lastFirst(all []*engine.Item) {
+	slices.SortFunc(all, func(a, b *engine.Item) int {
+		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
+	})
+}
+
+func (p page) listed(it *engine.Item, notes []string) point {
+	return point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(notes, "; ")}
 }
 
 func (p page) strays(of *record, q url.Values, key string) field {
-	slices.SortFunc(of.strays, func(a, b *engine.Item) int {
-		return cmp.Or(b.Entered.Compare(a.Entered), cmp.Compare(a.ID, b.ID))
-	})
+	lastFirst(of.strays)
 	strays := field{Label: "Did not comply"}
 	var shown []*engine.Item
 	shown, strays.part = cut(of.strays, some, q, "strays")
 	strays.at = "#" + key
 	for _, it := range shown {
-		strays.List = append(strays.List, point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(missing(p.kept.breaches(it)), "; ")})
+		strays.List = append(strays.List, p.listed(it, missing(p.kept.breaches(it))))
 	}
 	return strays
 }
@@ -482,6 +536,18 @@ func past(of *record, q url.Values, key string) field {
 		f.List = append(f.List, point{Text: cmp.Or(s.Subject, s.Commit), Note: note})
 	}
 	return f
+}
+
+func (p page) aided(all []*engine.Item) field {
+	lastFirst(all)
+	aided := field{Label: "Had help"}
+	for _, it := range all[:min(newest, len(all))] {
+		aided.List = append(aided.List, p.listed(it, p.kept.helped(it)))
+	}
+	if rest := len(all) - newest; rest > 0 {
+		aided.List = append(aided.List, point{Text: fmt.Sprintf("and %d more", rest)})
+	}
+	return aided
 }
 
 func missing(breaches []engine.Breach) (all []string) {

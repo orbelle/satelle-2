@@ -80,7 +80,7 @@ func (w *timed) figure(path, repository, name string) string {
 	return ""
 }
 
-var figureNames = []string{"Lead time", "Deploys", "Change failure", "Time to restore", "Throughput", "In work", "Waiting", "Open faults", "Compliance"}
+var figureNames = []string{"Lead time", "Deploys", "Change failure", "Time to restore", "Throughput", "In work", "Waiting", "Open faults", "Compliance", "Unaided"}
 
 func (w *timed) figures(path, repository string, want ...string) {
 	w.t.Helper()
@@ -140,14 +140,14 @@ func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 
 	w.shows(performance, "This page is experimental.", "2026-11-20 12:00 UTC", "Delivery Flow Process")
 	w.equal("the rows", entriesOf(w.page(performance)), "repository-abbey", "repository-barn", "repository-loft", "repository-quiet", "repository-Scriptorium")
-	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none", "100%")
-	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none", "100%")
-	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none", "100%")
+	w.figures(performance, "abbey", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none", "100%", "none")
+	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none", "100%", "none")
+	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none", "100%", "none")
 	w.leaf("sto_one", "leaf", "loft", 20, 13, 13, 14)
-	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none", "100%")
-	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none", "100%")
+	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none", "100%", "none")
+	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none", "100%", "none")
 }
 
 func TestOpenStoriesAreWaitingOnlyInTheViewsWhereStoriesWaitToStart(t *testing.T) {
@@ -199,11 +199,11 @@ func TestFaultsAreCountedByTheCategoriesThatTheFactoryNames(t *testing.T) {
 	t.Parallel()
 	const needs = "need the key workflows.faults"
 	w := faulty(t, leaks)
-	w.figures(performance, "loft", "2.0h", "4", "75%", "4.0h", "4", "0", "1", "1", "100%")
-	w.figures(performance, "abbey", "none", "0", "none", "none", "0", "0", "0", "0", "none")
+	w.figures(performance, "loft", "2.0h", "4", "75%", "4.0h", "4", "0", "1", "1", "100%", "none")
+	w.figures(performance, "abbey", "none", "0", "none", "none", "0", "0", "0", "0", "none", "none")
 	w.hides(performance, needs)
 	w.sets(nil)
-	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none", "100%")
+	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none", "100%", "none")
 	w.shows(performance, needs)
 	w.has("an opened row", words(w.line(performance+"?open=repository-loft", "repository-loft")), "Finished 4 Faults raised none Complied 4 of 4")
 }
@@ -246,7 +246,7 @@ func TestAFigureSaysWhetherItIsBetterThanThePeriodBefore(t *testing.T) {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	w.figures(performance+"?days=28", "loft", "4.0h", "3", "none", "none", "3", "0", "0", "none", "100%")
+	w.figures(performance+"?days=28", "loft", "4.0h", "3", "none", "none", "3", "0", "0", "none", "100%", "none")
 	w.hides(performance+"?days=28", " was ")
 	w.shows(performance+"?days=28", "The ledger does not reach back")
 	w.hides(performance, "The ledger does not reach back")
@@ -258,7 +258,7 @@ func TestWithoutEndsThatCountThePageNamesTheKeyItNeeds(t *testing.T) {
 	w.leaf("sto_1", "leaf", "loft", 16, 0, 1, 3)
 	w.at(16, 4).create("sto_2", engine.Created{Category: "leaf", Repository: "loft"})
 	w.shows(performance, "need the key depends.met_by")
-	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none", "none")
+	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none", "none", "none")
 	open := w.line(performance+"?open=repository-loft", "repository-loft")
 	if !strings.Contains(open, `class="detail"`) || strings.Contains(open, "raised") || strings.Contains(open, "█") {
 		t.Errorf("the opened row says %s", words(open))
@@ -299,7 +299,7 @@ func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
 		w.equal("the parts", got, "2026-11-13 04:00 UTC 1 finished, 1 fault raised █", "2026-11-14 04:00 UTC 1 finished, 1 fault raised █", "2026-11-15 04:00 UTC 2 finished, 1 fault raised ██")
 		total := ""
 		c.Run("document.querySelector('"+row+" + tr.detail .fields').textContent", &total)
-		if total != "Finished4Faults raised3Complied4 of 4Without a storynothing reached the branch without a story" {
+		if total != "Finished4Faults raised3Complied4 of 4Without a storynothing reached the branch without a storyUnaidednone" {
 			t.Errorf("the opened row ends with %q", total)
 		}
 		c.Click(at)
@@ -398,7 +398,7 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	if row := words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story") {
+	if row := words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story Unaided none") {
 		t.Errorf("where all complied the opened row says %s", row)
 	}
 
@@ -529,6 +529,212 @@ func TestAnExplainedCommitIsListedWithItsReasonAndNoLongerLowersCompliance(t *te
 	w.has("with explained commits only", words(w.line(path+"abbey", "repository-abbey")), "Complied 0 of 0 Without a story Mend only", "was meant: a trial of the bell")
 }
 
+func helping(set *engine.Set) {
+	leaf := set.Workflows["leaf"]
+	leaf.Stuck = "damp"
+	leaf.Steps["pile"] = engine.Step{Command: "fold", Pass: "printed", Fail: "dry"}
+	leaf.Steps["dry"] = engine.Step{Command: "air", Pass: "printed"}
+	leaf.Steps["damp"] = engine.Step{Park: true}
+	leaf.Routes = append(leaf.Routes, engine.Route{From: []string{"damp"}, To: engine.Prior})
+	set.Workflows["leaf"] = leaf
+}
+
+func marked(set *engine.Set) {
+	helping(set)
+	set.Rules.Help = []string{"damp"}
+}
+
+func (w *timed) goes(id, repository string, day int, moves ...string) {
+	w.t.Helper()
+	w.at(day, 1).create(id, engine.Created{Title: "Title of " + id, Category: "leaf", Repository: repository})
+	w.moves(id, day, 2, moves...)
+}
+
+func (w *timed) moves(id string, day, hour int, moves ...string) {
+	w.t.Helper()
+	for i := 0; i < len(moves); i += 2 {
+		w.at(day, hour+i/2).jumps(id, moves[i], moves[i+1])
+	}
+}
+
+func (w *timed) helped(id, repository string, day int) {
+	w.t.Helper()
+	w.goes(id, repository, day, "damp", engine.CauseStuck, "pile", engine.CauseRequest, "printed", engine.CausePass)
+}
+
+func aided(t *testing.T) *timed {
+	t.Helper()
+	w := faulty(t, func(set *engine.Set) {
+		leaks(set)
+		marked(set)
+	})
+	w.helped("sto_9", "loft", 16)
+	return w
+}
+
+func TestAFinishedStoryIsUnaidedWhenItNeverWasAtAStepWhereStoriesWaitForHelp(t *testing.T) {
+	t.Parallel()
+	trial := &engine.Trials{Ends: []string{"pile", "dry"}}
+	w := measuring(t, 1, func(set *engine.Set) {
+		helping(set)
+		set.Trial = trial
+	})
+	const path = performance + "?open=repository-loft"
+	w.leaf("sto_never", "leaf", "loft", 14, 0, 0, 1)
+	w.helped("sto_there", "loft", 14)
+	w.helped("sto_again", "loft", 15)
+	w.moves("sto_again", 15, 6, "pile", engine.CauseRequest, "printed", engine.CausePass)
+	w.goes("sto_passed", "loft", 15, "dry", engine.CauseFail, "printed", engine.CauseSkip)
+	w.goes("sto_dropped", "loft", 15, "damp", engine.CauseStuck, "binned", engine.CauseRequest)
+	w.goes("sto_open", "loft", 15, "damp", engine.CauseStuck)
+	tried, err := engine.Load("testdata/factory")
+	w.must(err)
+	tried.Trial = trial
+	tried.Workflows["leaf"] = engine.Workflow{Name: "leaf", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "printed"}, "printed": {End: true}, "binned": {End: true}}}
+	helping(tried)
+	tried.Rules = engine.Rules{Default: "leaf"}
+	w.must(w.book.Try("sto_tried", engine.Created{Repository: "loft", Revision: engine.Revision{ID: "rev"}}, tried, patron))
+	w.moves("sto_tried", 15, 10, "damp", engine.CauseStuck, "printed", engine.CauseRequest)
+	if made := words(w.figure(performance, "loft", "Unaided")); made != "none" {
+		t.Errorf("before the key is applied the figure is %s", made)
+	}
+
+	w.sets(func(set *engine.Set) {
+		helping(set)
+		set.Rules.Help = []string{"damp", "dry"}
+	})
+	if made := words(w.figure(performance, "loft", "Unaided")); made != "50% was none" {
+		t.Errorf("2 of 4 are unaided, and the figure is %s", made)
+	}
+	body := w.page(path)
+	w.has("the opened row", words(body), "Unaided 2 of 4 Had help")
+	w.equal("the stories that had help", textsOf(linksOf(between(body, ">Had help</dt>", "</ul>"))), "Title of sto_again", "Title of sto_there")
+
+	w.helped("sto_one", "abbey", 16)
+	for i := range 199 {
+		w.stray(fmt.Sprintf("sto_%d", i), "leaf", "abbey", 16, engine.CausePass)
+	}
+	if made := words(w.figure(performance, "abbey", "Unaided")); made != "99% was none" {
+		t.Errorf("199 of 200 are unaided, and the figure is %s", made)
+	}
+}
+
+func TestTheShareOfUnaidedStoriesIsComparedWithoutSayingGoodOrBad(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, marked)
+	w.leaf("sto_a1", "leaf", "abbey", 8, 0, 0, 1)
+	w.helped("sto_a2", "abbey", 8)
+	w.leaf("sto_l1", "leaf", "loft", 8, 5, 5, 6)
+	w.helped("sto_o1", "", 8)
+	w.leaf("sto_a3", "leaf", "abbey", 16, 0, 0, 1)
+	w.leaf("sto_l2", "leaf", "loft", 16, 1, 1, 2)
+	w.helped("sto_l3", "loft", 16)
+	w.helped("sto_o2", "", 16)
+	for repository, says := range map[string]string{"abbey": "100% ↑ higher, was 50%", "loft": "50% ↓ lower, was 100%", "Scriptorium": "0% = the same, was 0%"} {
+		if made := w.figure(performance, repository, "Unaided"); words(made) != says || strings.Contains(made, "tone-") {
+			t.Errorf("the figure of %s is %s, and not %q without a colour", repository, made, says)
+		}
+	}
+	w.shows(performance, "asking for help is not a fault")
+}
+
+func TestTheOpenedRowListsTheNewestStoriesThatHadHelpAndWhoMovedThem(t *testing.T) {
+	t.Parallel()
+	notes := func(start string) func(set *engine.Set) {
+		return func(set *engine.Set) {
+			marked(set)
+			set.Workflows["note"] = engine.Workflow{Name: "note", Start: start, Steps: map[string]engine.Step{start: {Command: "fold", Pass: "sorting"}, "sorting": {Command: "sort", Pass: "dry"}, "dry": {Command: "air", Pass: "printed"}, "printed": {End: true}}}
+			if start == "sorting" {
+				set.Workflows["note"].Steps[start] = engine.Step{Command: "sort", Pass: "dry"}
+			} else {
+				set.Rules.Help = []string{"damp", "sorting"}
+			}
+			set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "note", Workflow: "note"})
+		}
+	}
+	w := measuring(t, 1, notes("sorting"))
+	version := ""
+	w.book.View(func(applied engine.Applied, _ engine.State) { version = applied.Current })
+	adopted := func(id string, day int, by string) {
+		t.Helper()
+		w.goes(id, "loft", day, "dry", engine.CauseFail)
+		w.at(day, 3).records(engine.OpAdopted, id, "dry", engine.Action{Workflow: "leaf", Version: version, Onto: version, Step: "dry", To: "damp", By: by})
+		w.moves(id, day, 4, "dry", engine.CauseRequest, "printed", engine.CausePass)
+	}
+	w.goes("sto_stuck", "loft", 10, "damp", engine.CauseStuck, "pile", engine.CauseRequest, "damp", engine.CauseStuck, "pile", engine.CauseRequest, "printed", engine.CausePass)
+	w.goes("sto_asked", "loft", 11, "damp", engine.CauseRequest, "pile", engine.CauseRequest, "printed", engine.CausePass)
+	adopted("sto_adopted", 12, "bo")
+	adopted("sto_led", 13, "")
+	w.at(14, 1).create("sto_reworded", engine.Created{Title: "Title of sto_reworded", Category: "note", Repository: "loft"})
+	w.moves("sto_reworded", 14, 2, "dry", engine.CausePass)
+	w.at(14, 3).records(engine.OpReworded, "sto_reworded", "sorting", engine.Created{Title: "Title of sto_reworded", Category: "note", Repository: "loft", Workflow: "note", Version: version})
+	w.moves("sto_reworded", 14, 4, "dry", engine.CausePass, "printed", engine.CausePass)
+	w.goes("sto_twice", "loft", 15, "damp", engine.CauseStuck, "dry", engine.CauseRequest, "damp", engine.CauseRequest, "dry", engine.CauseRequest, "printed", engine.CausePass)
+	w.leaf("sto_alone", "leaf", "Scriptorium", 15, 0, 0, 1)
+	w.sets(notes("heap"))
+
+	opened := func(repository string) string {
+		t.Helper()
+		return w.line(performance+"?days=28&open=repository-"+repository, "repository-"+repository)
+	}
+	list := func(repository string) string {
+		t.Helper()
+		return between(opened(repository), ">Had help</dt>", "</ul>")
+	}
+	w.has("the opened row", words(opened("loft")), "Unaided 0 of 6 Had help "+
+		"Title of sto_twice pile to damp, moved by Satelle; dry to damp, moved by hand "+
+		"Title of sto_reworded began at sorting; dry to sorting, moved by hand "+
+		"Title of sto_led dry to damp, moved by Satelle "+
+		"Title of sto_adopted dry to damp, moved by hand "+
+		"Title of sto_asked pile to damp, moved by hand "+
+		"Title of sto_stuck pile to damp, moved by Satelle")
+	links := linksOf(list("loft"))
+	if len(links) != 6 {
+		t.Errorf("the list has the links %q", textsOf(links))
+	}
+	for _, l := range links {
+		if body := w.page(l.href); !strings.Contains(body, "<h1>"+l.text+"</h1>") {
+			t.Errorf("%s does not open %s", l.href, l.text)
+		}
+	}
+	if row := words(opened("Scriptorium")); !strings.HasSuffix(row, "Unaided 1 of 1") {
+		t.Errorf("where none had help the opened row says %s", row)
+	}
+
+	var newest []string
+	for i := range 12 {
+		id := fmt.Sprintf("sto_%02d", i)
+		w.helped(id, "abbey", 16+i/6)
+		newest = append(newest, "Title of "+id)
+		if i == 9 {
+			if made := list("abbey"); len(linksOf(made)) != 10 || strings.Contains(made, "more") {
+				t.Errorf("ten stories that had help are listed as %s", words(made))
+			}
+		}
+	}
+	made := list("abbey")
+	w.equal("the newest ten", textsOf(linksOf(made)), append(slices.Clone(newest[6:]), newest[:4]...)...)
+	if !strings.HasSuffix(words(made), "and 2 more") {
+		t.Errorf("the list of twelve ends with %s", words(made))
+	}
+}
+
+func TestWithoutAStepForHelpThePageNamesTheKeyItNeeds(t *testing.T) {
+	t.Parallel()
+	const needs = "needs the key workflows.help"
+	w := measuring(t, 1, helping)
+	w.helped("sto_1", "loft", 16)
+	w.shows(performance, needs)
+	if made := words(w.figure(performance, "loft", "Unaided")); made != "none" {
+		t.Errorf("without the key the figure is %s", made)
+	}
+	if row := words(w.line(performance+"?open=repository-loft", "repository-loft")); !strings.HasSuffix(row, "Unaided none") {
+		t.Errorf("without the key the opened row says %s", row)
+	}
+	w.sets(marked)
+	w.hides(performance, needs)
+}
+
 func TestTheMenuCountsTheRepositoriesThatPerformanceShows(t *testing.T) {
 	t.Parallel()
 	w := measuring(t, 1, nil)
@@ -546,7 +752,7 @@ func TestTheMenuCountsTheRepositoriesThatPerformanceShows(t *testing.T) {
 }
 
 func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testing.T) {
-	c, _ := faulty(t, leaks).chromium(performance + "?open=repository-loft")
+	c, _ := aided(t).chromium(performance + "?open=repository-loft")
 	hide(c)
 	type fit struct {
 		Sideways, Scrolls bool
@@ -592,7 +798,7 @@ func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testi
 }
 
 func TestAnIconBesideEachFigureExplainsItToAPointerTheKeyboardAndATouch(t *testing.T) {
-	w := faulty(t, leaks)
+	w := aided(t)
 	c, _ := w.chromium(performance)
 	base := originOf(c)
 	const seen = `(() => [...document.querySelectorAll('.figures .tells')].filter(e => e.checkVisibility()).map(e => {
