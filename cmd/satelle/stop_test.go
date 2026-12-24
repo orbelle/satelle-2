@@ -25,6 +25,8 @@ func TestServeStoppedWhileGitReadsWhatTheWorkLeftFailsNoWork(t *testing.T) {
 		t.Run(c.kind, func(t *testing.T) {
 			t.Parallel()
 			w := newWorld(t)
+			w.git(w.child, "branch", "-m", "main", "trunk")
+			w.git(w.child, "symbolic-ref", "refs/heads/main", "refs/heads/trunk")
 			w.wrapGit(`case "$*" in
 *" rev-parse HEAD refs/heads/main "* | *" write-tree")
 	if grep -q "^end [^ ]* $(cat "$STAGE/hold") " "$STAGE/notes" && mv "$STAGE/hold" "$STAGE/held"; then
@@ -56,6 +58,8 @@ exec "$real" "$@"
 			if step := w.items()[id].Step; step != c.step {
 				t.Errorf("the item is at %s and not at %s", step, c.step)
 			}
+			w.git(w.child, "symbolic-ref", "--delete", "refs/heads/main")
+			w.git(w.child, "branch", "-m", "trunk", "main")
 			w.serve()
 			w.at("done", id)
 			w.stop()
