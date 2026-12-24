@@ -11,12 +11,13 @@ import (
 )
 
 const (
-	RightAsk    = staff.Ask
-	RightFollow = staff.Follow
-	RightSee    = staff.See
-	RightChange = staff.Change
-	RightAnswer = staff.Answer
-	RightManage = staff.Manage
+	RightAsk        = staff.Ask
+	RightFollow     = staff.Follow
+	RightSee        = staff.See
+	RightContribute = staff.Contribute
+	RightChange     = staff.Change
+	RightAnswer     = staff.Answer
+	RightManage     = staff.Manage
 )
 
 var rights = staff.Rights()
@@ -24,6 +25,58 @@ var rights = staff.Rights()
 func (a Applied) May(by Actor, right string) error {
 	_, err := a.role(by, right)
 	return err
+}
+
+func (a Applied) MayWork(by Actor, it *Item) error {
+	_, err := a.works(by, it)
+	return err
+}
+
+func (a Applied) MayAdd(by Actor, it *Item) error {
+	_, err := a.adds(by, it)
+	return err
+}
+
+func (a Applied) works(by Actor, it *Item) (string, error) {
+	return a.within(by, it, RightContribute)
+}
+
+func (a Applied) adds(by Actor, it *Item) (string, error) {
+	return a.within(by, it, RightFollow)
+}
+
+func (a Applied) within(by Actor, it *Item, right string) (string, error) {
+	role, lacks := a.own(by, it, right)
+	if lacks == nil || it == nil || it.IsTask() || it.Contributes(by.person()) || a.May(by, RightContribute) != nil {
+		return role, lacks
+	}
+	return "", refuse("%v; the right %s holds only for the stories that they contribute to, and %s can add them to %s", lacks, RightContribute, strings.Join(a.adders(it, by.Maker), " or "), it.ID)
+}
+
+func (a Applied) own(by Actor, it *Item, right string) (string, error) {
+	role, lacks := a.role(by, RightChange)
+	if lacks != nil && it != nil && it.Contributes(by.person()) {
+		if own, err := a.role(by, right); err == nil {
+			return own, nil
+		}
+	}
+	return role, lacks
+}
+
+func (a Applied) adders(it *Item, maker string) (names []string) {
+	for _, name := range append(it.Contributors(), a.madeBy(maker).staff().Names()...) {
+		by, named := a.PersonOf(name, maker)
+		if !named || slices.Contains(names, name) {
+			continue
+		}
+		if _, err := a.own(by, it, RightFollow); err == nil {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return []string{"the " + Orchestrator}
+	}
+	return names
 }
 
 func (a Applied) MayReply(by Actor, c *OpenCall) error {

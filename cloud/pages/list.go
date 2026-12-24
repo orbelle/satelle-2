@@ -161,9 +161,11 @@ type list struct {
 	NoWords string
 	Picked  []picked
 	Ended   bool
+	Mine    bool
 	Hidden  int
 	All     int
 	Turn    string
+	Own     string
 	Clear   string
 	Short   bool
 	Groups  []found
@@ -172,6 +174,7 @@ type list struct {
 	query url.Values
 	names []string
 	at    string
+	who   string
 }
 
 func (l *list) here() string { return l.at }
@@ -221,6 +224,9 @@ func (l *list) read(q url.Values, views []folder) {
 	if l.Ended = q.Get("ended") != ""; l.Ended {
 		l.query.Set("ended", "1")
 	}
+	if l.Mine = q.Get("mine") != ""; l.Mine {
+		l.query.Set("mine", "1")
+	}
 	for _, f := range facets {
 		name := f.name()
 		for _, value := range q[name] {
@@ -246,7 +252,12 @@ func (l *list) read(q url.Values, views []folder) {
 			q.Set("ended", "1")
 		}
 	})
-	if l.Ended || l.Words != "" || len(l.Picked) != 0 {
+	l.Own = l.changed(func(q url.Values) {
+		if q.Del("mine"); !l.Mine {
+			q.Set("mine", "1")
+		}
+	})
+	if l.Ended || l.Mine || l.Words != "" || len(l.Picked) != 0 {
 		l.Clear = l.changed(func(q url.Values) { maps.DeleteFunc(q, func(name string, _ []string) bool { return name != "show" }) })
 	}
 }
@@ -258,6 +269,9 @@ func (l *list) changed(change func(url.Values)) string {
 }
 
 func (l *list) fits(k *kept, e placed) bool {
+	if l.Mine && (e.it == nil || !e.it.Contributes(l.who)) {
+		return false
+	}
 	if l.Words == "" && len(l.Picked) == 0 {
 		return true
 	}
@@ -286,9 +300,13 @@ func (l *list) fits(k *kept, e placed) bool {
 	return !slices.ContainsFunc(strings.Fields(strings.ToLower(l.Words)), func(word string) bool { return !strings.Contains(text, word) })
 }
 
-func stories(k *kept, r *http.Request) (string, any, bool) {
+func (h *Pages) stories(k *kept, r *http.Request) (string, any, bool) {
+	return stories(k, r, h.who(r.Context(), k.id))
+}
+
+func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{names: k.opens(r), at: k.to(atStories)}
+	l := &list{names: k.opens(r), at: k.to(atStories), who: who}
 	l.read(q, k.views)
 	every := l.tab("All", "")
 	l.Tabs = []tab{every}

@@ -163,6 +163,12 @@
 {{end}}{{if or (eq .What "remote") (eq .What "schedule") (eq .What "hold") (eq .What "unhold")}}<button type="submit">{{.Says}}</button>{{else if .To}}<button type="submit">Move to {{.To}}</button>{{else if .For}}<button type="submit" name="answer" value="yes">Yes</button> <button type="submit" name="answer" value="no">No</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
 {{end}}{{end}}
 
+{{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}
+{{end}}{{range .Add}}<form class="filters" method="post" action="{{.Action}}">{{template "contributor" .}}<label>Name <input name="at" autocomplete="off" required></label><button type="submit">Add</button></form>{{end}}</dd>
+{{end}}{{end}}
+
+{{define "contributor"}}<input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="to" value="{{.To}}">{{end}}
+
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
 
 {{define "action"}}<div class="action"><p class="text">{{.Reason}}</p>
@@ -243,6 +249,7 @@
 {{with .Request}}<h1>{{.Title}}</h1>
 {{template "own-times" .}}
 <section class="panel">{{$.Markdown .Text}}</section>
+<section class="panel"><dl class="fields">{{template "contributors" ($.Contributors .ID)}}</dl></section>
 {{end}}{{template "bottom" .}}{{end}}
 
 {{define "own-act"}}{{template "top" .}}
@@ -266,10 +273,11 @@
 {{$page := .}}{{with .Content}}<form class="list" id="finds" method="get" action="{{$page.Base}}stories">
 <button class="skip">Filter</button>
 <div class="search"><input type="search" name="q" value="{{.Words}}" aria-label="Filter by words" placeholder="words, or status:value"><span class="count">{{.Count}} / {{.All}}</span></div>
-{{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
+{{if .Show}}<input type="hidden" name="show" value="{{.Show}}">{{end}}{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}{{if .Mine}}<input type="hidden" name="mine" value="1">{{end}}{{range .Picked}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}
 <div class="picked"><nav class="tabs" aria-label="Where it stands">{{range .Tabs}}<a href="{{.Href}}"{{if .Active}} aria-current="page"{{end}}>{{.Label}} <span class="count">{{.Count}}</span></a>
 {{end}}</nav>
 {{template "turn" .}}
+<a class="chip" href="{{.Own}}">Mine{{if .Mine}} <span aria-hidden="true">×</span><i> remove</i>{{end}}</a>
 {{if .Words}}<a class="chip" href="{{.NoWords}}"><b>words</b>:{{.Words}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{range .Picked}}<a class="chip {{.Class}}" href="{{.Href}}"><b>{{.Key}}</b>:{{.Text}} <span aria-hidden="true">×</span><i> remove</i></a>
 {{end}}{{with .Clear}}<a class="chip clear" href="{{.}}">clear all</a>{{end}}</div></form>
@@ -297,7 +305,7 @@
 {{if .Asked}}<dt>Request</dt><dd>{{range $i, $from := .Asked}}{{if $i}}<br>{{end}}<a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a>{{end}}</dd>
 {{end}}{{with .Mark}}<dt>Factory</dt><dd>{{.}}{{with $content.Item.Trial}} by {{.By}}{{with .Result}}: {{.}}{{end}}{{end}}</dd>
 {{end}}{{with .Last}}<dt>Last move</dt><dd>{{.}}</dd>
-{{end}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
+{{end}}{{template "contributors" ($page.Contributors .Item.ID)}}{{with .Item.Category}}<dt>Category</dt><dd>{{.}}</dd>
 {{end}}{{if .Item.Tags}}<dt>Tags</dt><dd>{{range .Item.Tags}}<a class="term" href="{{$page.TagAt .}}">{{.}}</a> {{end}}</dd>
 {{end}}{{with .Item.Repository}}<dt>Repository</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Branch}}<dt>Branch</dt><dd>{{.Name}}: {{.Reason}}</dd>

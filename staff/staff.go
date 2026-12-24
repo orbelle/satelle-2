@@ -9,12 +9,13 @@ import (
 )
 
 const (
-	Ask    = "ask"
-	Follow = "follow"
-	See    = "see"
-	Change = "change"
-	Answer = "answer"
-	Manage = "manage"
+	Ask        = "ask"
+	Follow     = "follow"
+	See        = "see"
+	Contribute = "contribute"
+	Change     = "change"
+	Answer     = "answer"
+	Manage     = "manage"
 
 	Orchestrator = "orchestrator"
 
@@ -27,12 +28,14 @@ const (
 	Left      = "member.left"
 )
 
-var all = []string{Ask, Follow, See, Change, Answer, Manage}
+var all = []string{Ask, Follow, See, Contribute, Change, Answer, Manage}
 
 func Rights() []string { return slices.Clone(all) }
 
+var givenBy = map[string][]string{Ask: {Contribute, Change}, Follow: {See, Contribute}, See: {Contribute}, Contribute: {Change}}
+
 func Gives(has []string, right string) bool {
-	return slices.Contains(has, right) || right == Ask && slices.Contains(has, Change) || right == Follow && slices.Contains(has, See)
+	return slices.Contains(has, right) || slices.ContainsFunc(givenBy[right], func(wider string) bool { return slices.Contains(has, wider) })
 }
 
 type Member struct {
@@ -82,6 +85,15 @@ func (s Staff) Named(name string) bool {
 	_, member := s.member(name)
 	_, named := s.People[name]
 	return member && len(s.Roles) != 0 || named && !s.Out[name]
+}
+
+func (s Staff) Names() []string {
+	names := slices.Collect(maps.Keys(s.People))
+	for _, m := range s.Members {
+		names = append(names, m.Name)
+	}
+	slices.Sort(names)
+	return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return !s.Named(name) })
 }
 
 func (s Staff) RolesOf(name string) []string {
@@ -182,6 +194,9 @@ func (s Staff) Lessened() (notes []string) {
 			continue
 		}
 		has := s.Rights(m.Name)
+		if slices.Contains(has, Change) {
+			has = slices.DeleteFunc(has, func(right string) bool { return right == Contribute })
+		}
 		said := "no right"
 		if len(has) != 0 {
 			said = strings.Join(has, ", ")

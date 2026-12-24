@@ -238,6 +238,46 @@ func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	}
 }
 
+func TestAContributorAddedOnTheWebIsRecordedAsAddedByThatPerson(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit("satelle.toml", people, "[roles]\nreader = []\neditor = [\"change\", \"see\", \"answer\", \"manage\"]\nwriter = [\"contribute\"]\n[people]\nann = [\"reader\", \"editor\"]\nbo = [\"writer\"]\ncy = [\"writer\"]\n")
+	git(t, d.a.Root, "commit", "--quiet", "-am", "Describe the roles")
+	d.a.apply()
+	d.a.serve()
+	d.a.raise("sto_1")
+	asks := func(by, id, to, name string) {
+		t.Helper()
+		d.send(by, cloud.Act{ID: id, What: cloud.ActContributor, About: "sto_1", To: to, At: name})
+	}
+	is := func(id, by, role, operation, who string, want ...string) {
+		t.Helper()
+		e := d.settled(id)
+		var said struct{ Who, ByRole string }
+		must(t, json.Unmarshal([]byte(e.Evidence), &said))
+		if e.Actor != by || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != operation || e.Subject != "sto_1" || said.Who != who || said.ByRole != role {
+			t.Errorf("%s: the event is %+v", id, e)
+		}
+		if it, _ := d.a.item("sto_1"); !slices.Equal(it.Contributors(), want) {
+			t.Errorf("%s: the contributors are %q, and not %q", id, it.Contributors(), want)
+		}
+	}
+	asks("bo", "act_self", cloud.ContributorAdd, "bo")
+	d.refused("act_self", "ann can add them to sto_1")
+	asks("ann", "act_bo", cloud.ContributorAdd, "bo")
+	is("act_bo", "ann", "editor", engine.OpContributorAdded, "bo", "ann", "bo")
+	asks("bo", "act_cy", cloud.ContributorAdd, "cy")
+	is("act_cy", "bo", "writer", engine.OpContributorAdded, "cy", "ann", "bo", "cy")
+	d.send("bo", cloud.Act{ID: "act_hold", What: cloud.ActHold, About: "sto_1", Reason: "no paper"})
+	if e := d.settled("act_hold"); e.Operation != engine.OpPaused || e.Actor != "bo" {
+		t.Errorf("the hold of a contributor is %+v", e)
+	}
+	asks("cy", "act_out", cloud.ContributorOut, "bo")
+	is("act_out", "cy", "writer", engine.OpContributorRemoved, "bo", "ann", "cy")
+	d.send("bo", cloud.Act{ID: "act_off", What: cloud.ActUnhold, About: "sto_1"})
+	d.refused("act_off", "ann or cy can add them to sto_1")
+}
+
 func TestAnActSentWithoutTheRightIsRefusedByThePrime(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)

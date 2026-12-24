@@ -63,22 +63,26 @@ const (
 	OpRefused   = "web.refused"
 	OpTakenBack = "web.taken-back"
 
-	ActMove     = "move"
-	ActAnswer   = "answer"
-	ActReply    = "reply"
-	ActTakeBack = "take-back"
-	ActStart    = "start"
-	ActNew      = "new"
-	ActRequest  = "request"
-	ActChange   = "change"
-	ActRemote   = "remote"
-	ActSchedule = "schedule"
-	ActMember   = "member"
-	ActHold     = "hold"
-	ActUnhold   = "unhold"
-	ActMessage  = "message"
-	Yes         = "yes"
-	No          = "no"
+	ActMove        = "move"
+	ActAnswer      = "answer"
+	ActReply       = "reply"
+	ActTakeBack    = "take-back"
+	ActStart       = "start"
+	ActNew         = "new"
+	ActRequest     = "request"
+	ActChange      = "change"
+	ActRemote      = "remote"
+	ActSchedule    = "schedule"
+	ActMember      = "member"
+	ActHold        = "hold"
+	ActUnhold      = "unhold"
+	ActMessage     = "message"
+	ActContributor = "contributor"
+	Yes            = "yes"
+	No             = "no"
+
+	ContributorAdd = "add"
+	ContributorOut = "out"
 
 	RemoteStart = "start"
 	RemoteStop  = "stop"
@@ -585,6 +589,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && strings.TrimSpace(a.Reason) != ""
 	case ActHold:
 		return a.About != "" && a.Reason != ""
+	case ActContributor:
+		return a.About != "" && a.At != "" && (a.To == ContributorAdd || a.To == ContributorOut)
 	case ActRemote:
 		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
 	case ActSchedule:

@@ -136,12 +136,19 @@ func ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
 	return "Your requests", nil
 }
 
-func ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
+func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
 	it := k.state.Items[r.PathValue("item")]
 	if !k.raisedBy(it, name) {
 		return "", ErrNotFound
 	}
-	o.Request = requestOf(it)
+	acts, err := h.source.Acts(r.Context(), k.id, it.ID)
+	if err != nil {
+		return "", err
+	}
+	o.Request, o.acts = requestOf(it), acts
+	if o.Account != nil {
+		o.who, o.named = k.applied.Person(name)
+	}
 	return o.Request.Title, nil
 }
 
@@ -206,10 +213,31 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		})
 		return err
 	}
-	if !access.May(engine.RightChange) {
+	if access.May(engine.RightChange) {
+		return nil
+	}
+	may := engine.Applied.MayWork
+	switch a.What {
+	case cloud.ActMove, cloud.ActAnswer, cloud.ActChange, cloud.ActHold, cloud.ActUnhold:
+	case cloud.ActContributor:
+		may = engine.Applied.MayAdd
+	default:
 		return lacks(engine.RightChange)
 	}
-	return nil
+	if !access.May(engine.RightFollow) {
+		return lacks(engine.RightChange)
+	}
+	_, err := h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
+		err := may(k.applied, h.actors(ctx, k).person, k.state.Items[a.About])
+		switch {
+		case err == nil:
+			return Answer{}, nil
+		case !access.May(engine.RightSee):
+			return Answer{}, lacks(engine.RightChange)
+		}
+		return Answer{}, cloud.Refuse(http.StatusForbidden, "%s.", capital(err.Error()))
+	})
+	return err
 }
 
 func (r request) answer(whole bool) OwnAnswer {

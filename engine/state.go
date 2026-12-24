@@ -165,6 +165,7 @@ type Item struct {
 	Worded     uint64
 	Tagged     uint64
 	Raised     Raised
+	Added      []string
 	Origin     Origin
 	Messages   []Message
 	From       []string
@@ -529,6 +530,11 @@ func (f *folder) follow(e ledger.Event) error {
 	}
 	if strings.HasPrefix(e.Operation, "message.") {
 		if err := f.messages(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if e.Operation == OpContributorAdded || e.Operation == OpContributorRemoved {
+		if err := f.contributor(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}

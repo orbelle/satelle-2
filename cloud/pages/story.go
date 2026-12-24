@@ -157,8 +157,8 @@ func (k *kept) entryOf(e ledger.Event, open bool) entry {
 }
 
 func didOf(e ledger.Event, s said) string {
-	did := []string{strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host.")}
-	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict} {
+	did := []string{strings.TrimPrefix(strings.TrimPrefix(strings.TrimPrefix(e.Operation, "engine."), "host."), "story.")}
+	for _, v := range []string{s.Gate, s.Command, s.Agent, s.Verdict, s.Who} {
 		if v != "" {
 			did = append(did, v)
 		}

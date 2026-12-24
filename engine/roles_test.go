@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func staffed(source string) *Set {
@@ -28,7 +30,7 @@ func staffed(source string) *Set {
 		People:    map[string][]string{"ann": {"keeper"}, "cy": {"user"}, "both": {"owner", "only-change", "keeper"}},
 	}
 	for _, right := range rights {
-		without := slices.DeleteFunc(slices.Clone(rights), func(r string) bool { return r == right || right == RightAsk && r == RightChange })
+		without := slices.DeleteFunc(slices.Clone(rights), func(r string) bool { return staff.Gives([]string{r}, right) })
 		set.Roles["only-"+right], set.Roles["but-"+right] = []string{right}, without
 		set.People["only-"+right], set.People["but-"+right] = []string{"owner", "only-" + right}, []string{"owner", "but-" + right}
 	}
@@ -111,10 +113,10 @@ func TestCheckRefusesRolesThatLeaveAPersonOrTheFactoryWithoutRights(t *testing.T
 	t.Parallel()
 	for want, c := range map[string]struct{ roles, people map[string][]string }{
 		"": {map[string][]string{"user": {"ask"}, "admin": rights}, map[string][]string{"ann": {"admin"}, "bo": {"user"}, "cy": {}}},
-		`roles.user: "aks" is not a right: the rights are ask, follow, see, change, answer, manage`: {map[string][]string{"user": {"aks"}, "admin": rights}, map[string][]string{"ann": {"admin"}}},
-		`people.bo: role "usr" is not described under roles`:                                        {map[string][]string{"admin": rights}, map[string][]string{"ann": {"admin"}, "bo": {"usr"}}},
-		"nobody has a role with the right manage":                                                   {map[string][]string{"user": {"ask"}, "admin": rights}, map[string][]string{"bo": {"user"}}},
-		"roles.orchestrator: the program fixes what the orchestrator may do":                        {map[string][]string{"orchestrator": {"ask"}, "admin": rights}, map[string][]string{"ann": {"admin"}}},
+		`roles.user: "aks" is not a right: the rights are ask, follow, see, contribute, change, answer, manage`: {map[string][]string{"user": {"aks"}, "admin": rights}, map[string][]string{"ann": {"admin"}}},
+		`people.bo: role "usr" is not described under roles`:                                                    {map[string][]string{"admin": rights}, map[string][]string{"ann": {"admin"}, "bo": {"usr"}}},
+		"nobody has a role with the right manage":                                                               {map[string][]string{"user": {"ask"}, "admin": rights}, map[string][]string{"bo": {"user"}}},
+		"roles.orchestrator: the program fixes what the orchestrator may do":                                    {map[string][]string{"orchestrator": {"ask"}, "admin": rights}, map[string][]string{"ann": {"admin"}}},
 	} {
 		set := far()
 		set.Roles, set.People = c.roles, c.people

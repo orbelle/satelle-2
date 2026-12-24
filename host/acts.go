@@ -208,6 +208,14 @@ func (f *Factory) Tag(ids, add, remove []string, by engine.Actor) ([]string, err
 	return f.Book.Tag(ids, veiledTags(add), remove, by)
 }
 
+func (f *Factory) Contributor(id, name string, out bool, by engine.Actor) ([]string, error) {
+	if err := f.Book.Contributor(id, name, out, by); err != nil {
+		return nil, err
+	}
+	it, err := f.item(id)
+	return it.Contributors(), err
+}
+
 func (f *Factory) Start(queue string, by engine.Actor) (string, error) {
 	due, err := f.Book.Due()
 	if err != nil {
