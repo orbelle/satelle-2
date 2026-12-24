@@ -674,7 +674,7 @@ func (p page) Views() []section {
 		rest = add(rest, "Members", atMembers, "")
 	}
 	var repositories []place
-	for _, name := range p.kept.repositories() {
+	for _, name := range p.kept.homes() {
 		repositories = add(repositories, name, inRepository(name), fmt.Sprint(p.kept.opened[name]))
 	}
 	return []section{{Places: work}, {Name: "Operations", Places: rest}, {Name: "Repos", Places: repositories}}

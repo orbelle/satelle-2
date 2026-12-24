@@ -547,7 +547,11 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
-  one with none has a 0. A story without a repository belongs to the one of the factory
+  one with none has a 0. A story without a repository belongs to the one of the factory. That
+  one stands there once, under the name that the factory has in the header, also when
+  `satelle.toml` gives it another name. The page knows which one it is from the next commit that
+  is applied with this release. When another repository has the name of the header, the one of
+  the factory keeps its name of `satelle.toml`
 - the categories and the tags of what is open. The first ten of each are shown, and the
   others open under More. A tag that fewer than two open stories carry is not among the
   first ten: it stands under More
@@ -618,6 +622,8 @@ An entry under Repos opens the page Stories with that repository alone, and the 
 as in Stories of NAME. The filters, the search, the categories and the tags then work within it, and
 their numbers are its own. A task is listed with each repository whose stories it carries. The
 repository is in the address, as in `/f/FACTORY/stories?repository=NAME`, so it can be kept and sent.
+An address with the name that `satelle.toml` gives the repository of the factory leads to its
+entry too, and the search finds its stories by either name.
 Stories in the menu leads back to all stories, and the × of the label `repository` takes away the
 repository alone. All this works without scripts.
 
@@ -698,8 +704,8 @@ on Status. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the tool `stories` does for an AI client.
 
 Performance is experimental. It has a row for each repository of the factory and
-one for the factory itself: lead time, deploys, change failure and time to
-restore, then throughput, stories in work, stories that wait to start and open
+one for the factory itself, which is last and has the name that it has under Repos: lead
+time, deploys, change failure and time to restore, then throughput, stories in work, stories that wait to start and open
 faults, compliance, the stories that were unaided, and last criteria. The icon beside each
 heading says how its figure is made, to a pointer, the keyboard and a touch. On a
 narrow screen the table scrolls sideways in its frame. The period is 7 days, or 1

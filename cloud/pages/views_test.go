@@ -1205,7 +1205,20 @@ func TestTheMenuListsEachRepositoryWithItsOpenStories(t *testing.T) {
 		set.Rules.Rule = []engine.Rule{{Category: "note", Workflow: "note"}}
 		set.Workflows["note"] = engine.Workflow{Name: "note", Start: "pile", Steps: map[string]engine.Step{"pile": {Command: "fold", Pass: "kept"}, "kept": {End: true}}}
 	})
-	w.equal("the repositories of a factory that lives in abbey", textsOf(repositoriesOf(w.page(home))), "loft 3", "quiet 0", "abbey 3")
+	w.equal("the repositories of a factory that lives in abbey", textsOf(repositoriesOf(w.page(home))), "loft 3", "quiet 0", "Scriptorium 4")
+}
+
+func TestTheFactorysOwnRepositoryIsListedOnceUnderTheNameOfTheFactory(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	w.apply(func(set *engine.Set) {
+		set.Repositories, set.Own = []string{"abbey", "loft", "quiet"}, []string{"abbey"}
+	})
+	w.equal("the repositories", textsOf(repositoriesOf(w.page(home))), "loft 3", "quiet 0", "Scriptorium 4")
+	w.apply(func(set *engine.Set) {
+		set.Repositories, set.Own = []string{"Scriptorium", "abbey", "loft", "quiet"}, []string{"abbey"}
+	})
+	w.equal("beside another repository with the name of the factory", textsOf(repositoriesOf(w.page(home))), "Scriptorium 1", "loft 3", "quiet 0", "abbey 3")
 }
 
 func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {

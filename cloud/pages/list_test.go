@@ -694,6 +694,28 @@ func TestARepositoryOpensItsOwnStoriesAlone(t *testing.T) {
 	}
 }
 
+func TestStoriesOfTheFactorysOwnRepositoryAreFoundByEitherOfItsNames(t *testing.T) {
+	t.Parallel()
+	w := housed(t)
+	w.apply(func(set *engine.Set) {
+		set.Repositories, set.Own = []string{"abbey", "loft", "quiet"}, []string{"abbey"}
+	})
+	entry := repositoriesOf(w.page(home))[2]
+	for _, path := range []string{entry.href, listed + "?repository=Scriptorium", listed + "?repository=abbey", listed + "?repository=abbey&repository=Scriptorium"} {
+		body := w.page(path)
+		w.equal("the rows of "+path, slices.Sorted(slices.Values(entriesOf(body))), "sto_abbey", "sto_named", "sto_plain", "sto_psalm", "tsk_1")
+		w.equal("the heading and the mark of "+path, append(markedOf(body), words(between(body, "<h1>", "</h1>"))), entry.href, "Stories of Scriptorium")
+		if without := hrefOf(t, body, "repository:Scriptorium"); strings.Contains(without, "repository=") {
+			t.Errorf("%s keeps a repository when its label is taken away: %s", path, without)
+		}
+	}
+	for _, typed := range []string{"repository:abbey", "repository:Scriptorium"} {
+		if found := ids(w.page(listed + "?q=" + url.QueryEscape(typed))); !slices.Contains(found, "sto_psalm") || slices.Contains(found, "sto_ode") {
+			t.Errorf("%s finds %q", typed, found)
+		}
+	}
+}
+
 func TestTheFiltersAndTheirNumbersStayWithinARepository(t *testing.T) {
 	t.Parallel()
 	w := housed(t)

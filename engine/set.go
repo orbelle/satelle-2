@@ -28,6 +28,7 @@ type Set struct {
 	People       map[string][]string  `json:",omitempty"`
 	Roles        map[string][]string  `json:",omitempty"`
 	Repositories []string             `json:",omitempty"`
+	Own          []string             `json:",omitempty"`
 	Trial        *Trials              `json:",omitempty"`
 	Actions      *Actions             `json:",omitempty"`
 	Applies      *Applies             `json:",omitempty"`
