@@ -666,7 +666,7 @@ func TestAWindowThatIsMadeNarrowerOrWiderFollowsWithoutAReload(t *testing.T) {
 func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	doing, deciding := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	doing, deciding, allowing := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Look(360, 800, "light", "reduce")
@@ -678,6 +678,7 @@ func TestAnActionIsReadAndAnsweredFromNowOnANarrowScreen(t *testing.T) {
 	}{
 		{"sto_1", "", "Done", "done", doing, append([]string{errand.Reason}, errand.Steps...)},
 		{"sto_2", "3", "Choose", "3", deciding, []string{choosing.Reason, "Black", "It is dear.", "Blue", "It fades.", "Red", "It shouts."}},
+		{"sto_3", "", "Always allow", "always", allowing, []string{permit.Reason, permit.Act, permit.Target, permit.Refused, "only once it is reviewed"}},
 	} {
 		w.source.acts = nil
 		c.Wait("location.pathname === '" + home + "' && document.querySelector('#s-" + s.id + "') && document.querySelector('#refresh button:not([hidden])')")

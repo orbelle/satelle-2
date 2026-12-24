@@ -86,6 +86,7 @@ func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	action := w.asks("sto_6", choosing)
 	w.create("sto_7", engine.Created{Title: "Haiku"})
 	w.must(w.book.Pause("sto_7", "", time.Time{}, "no paper", keeper))
+	allow := w.asks("sto_8", permit)
 	s, _ := told[pages.StoryAnswer](w)(w.answers().Story(t.Context(), "fac_1", "sto_2", 1, 1, 1))
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActMove, About: "sto_2", To: "binned", For: s.Moves[0].For, Made: time.Now()}}
 	r := w.reader()
@@ -97,6 +98,7 @@ func TestAFormThatIsSentLeadsToNowWhichSaysWhatWasSentAndForWhat(t *testing.T) {
 	}{
 		{needs + "?open=sto_1", "Yes No", url.Values{"answer": {"yes"}}, "Ode to rain (sto_1)", "answer yes"},
 		{needs + "?open=sto_6", "Choose", url.Values{"option": {"2"}}, "Title of sto_6 (sto_6)", fmt.Sprintf("answer action %d, Which ink: 2: Blue", action)},
+		{needs + "?open=sto_8", "Allow once", url.Values{"answer": {"once"}}, "Title of sto_8 (sto_8)", fmt.Sprintf("answer action %d, Empty the attic: once: allowed for this one run", allow)},
 		{listed + "/sto_3", "Move to inking", nil, "Lost limerick (sto_3)", "move to inking"},
 		{filter("start/idea") + "&open=sto_5", "Hold", url.Values{"reason": {"no ink"}}, "Untouched haiku (sto_5)", "hold"},
 		{filter("hold") + "&open=sto_7", "Take off hold", nil, "Haiku (sto_7)", "take off hold"},
@@ -120,6 +122,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 	w := filled(t)
 	action := w.asks("sto_6", choosing)
 	w.asks("sto_7", errand)
+	allow := w.asks("sto_8", permit)
 	r := w.reader()
 	row := func(key string) (closed, detail string) {
 		t.Helper()
@@ -138,7 +141,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 		}
 		return closed, detail
 	}
-	keys := []string{"s-sto_1", "s-sto_6", "queue-monday"}
+	keys := []string{"s-sto_1", "s-sto_6", "queue-monday", "s-sto_8"}
 	for _, key := range append(keys, "s-sto_7") {
 		offers("before an answer", key, true)
 	}
@@ -146,13 +149,17 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnNowWhileTheActWaits(t *testing.T
 	r.sends(filter("queues/monday")+"&open=queue-monday", "Start monday", nil)
 	r.sends(needs+"?open=sto_6", "Choose", url.Values{"option": {"3"}})
 	reply := w.last()
-	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "start monday"} {
+	r.sends(needs+"?open=sto_8", "Refuse", url.Values{"answer": {"no"}})
+	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "start monday", fmt.Sprintf("answer action %d, Empty the attic: no: refused", allow)} {
 		if closed, _ := offers("while the act waits", keys[i], false); !strings.Contains(closed, "waits for a machine: "+says) {
 			t.Errorf("the row of %s is %q", keys[i], closed)
 		}
 	}
 	if _, detail := row("s-sto_6"); !strings.Contains(words(detail), "Black It is dear. Blue recommended It fades. Red It shouts.") {
 		t.Errorf("the options are not shown while the answer waits: %s", words(detail))
+	}
+	if _, detail := row("s-sto_8"); !strings.Contains(words(detail), "What exactly will happen "+permit.Act+" To what "+permit.Target) {
+		t.Errorf("what is asked to be allowed is not shown while the answer waits: %s", words(detail))
 	}
 	if closed, _ := offers("while others wait", "s-sto_7", true); strings.Contains(closed, "waits for a machine") {
 		t.Errorf("the row that nobody answered is %q", closed)

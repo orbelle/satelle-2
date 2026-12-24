@@ -27,6 +27,8 @@ var (
 		Links: []string{"https://mill.example/paper?size=a4&n=2"}, Command: "\nfor s in a b; do\n  echo \"$s\" '<b>' && true\ndone"}
 	choosing = engine.Call{Kind: engine.CallDecide, Title: "Which ink", Reason: "Both cost money.",
 		Options: []engine.Option{{Title: "Black", Follows: "It is dear."}, {Title: "Blue", Follows: "It fades.", Recommended: true}, {Title: "Red", Follows: "It shouts."}}}
+	permit = engine.Call{Kind: engine.CallAllow, Title: "Empty the attic", Reason: "It cannot be undone.", Act: "Burn every old draft", Target: "the drafts of the attic",
+		Command: "\nburn --all \"$attic\" '<old>' &&\n  sweep", Refused: "The attic stays full."}
 )
 
 func valued(c engine.Call, value string) engine.Call {
@@ -175,10 +177,58 @@ func TestAnOpenedDecisionShowsWhatFollowsFromEachOption(t *testing.T) {
 	}
 }
 
+func TestAnOpenedRequestForPermissionShowsWhatWillBeDoneToWhatAndWhatARefusalMeans(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	n := w.endsWith("sto_1", permit)
+	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow only you scribe @ desk Empty the attic")
+	detail := w.detail("sto_1")
+	w.has("the opened request", words(detail), permit.Reason+" What exactly will happen "+permit.Act+" To what "+permit.Target+" Command, as scribe wrote it", "If it is refused "+permit.Refused)
+	if want := fmt.Sprintf("<pre class=\"text\" id=\"command-%d\">\n%s</pre>", n, permit.Command); !strings.Contains(html.UnescapeString(detail), want) || !strings.Contains(detail, fmt.Sprintf(`data-copy="command-%d" hidden>Copy</button>`, n)) {
+		t.Errorf("the command and its button are not shown:\n%s", detail)
+	}
+	bare := permit
+	bare.Command = ""
+	w.asks("sto_2", bare)
+	detail = w.detail("sto_2")
+	w.has("a request with no command", words(detail), "To what "+permit.Target+" If it is refused "+permit.Refused)
+	if strings.Contains(detail, "Command, as") || strings.Contains(detail, "data-copy") {
+		t.Errorf("a request with no command shows one:\n%s", detail)
+	}
+}
+
+func TestAlwaysAllowSaysThatTheRuleComesIntoForceOnlyAfterAReview(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", permit)
+	const says = "asks for a rule of the factory, which comes into force only once it is reviewed"
+	if got := words(w.detail("sto_1")); !strings.Contains(got, "Allow once Always allow "+says+" Refuse Send back") || strings.Count(got, says) != 1 {
+		t.Errorf("the buttons do not say what Always allow asks for, and that alone: %s", got)
+	}
+}
+
+func TestTheHistoryOfAnItemSaysWhichPermissionWasAskedForAndHowItWasAnswered(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	for i, c := range []struct{ answer, says string }{
+		{engine.ReplyOnce, "once: allowed for this one run"},
+		{engine.ReplyAlways, "always: allowed for this one run, and wanted as a rule"},
+		{engine.ReplyNo, "no: refused"},
+	} {
+		id := fmt.Sprintf("sto_%d", i+1)
+		n := w.endsWith(id, permit)
+		w.must(w.book.Reply(n, c.answer, "I looked at it", bo))
+		_, ledger, _ := strings.Cut(w.page(listed+"/"+id), `id="ledger"`)
+		w.has("the history of "+id, words(ledger),
+			fmt.Sprintf("asked for permission by scribe, action %d: Empty the attic It cannot be undone.; what exactly will happen: Burn every old draft; to what: the drafts of the attic", n),
+			fmt.Sprintf("bo inking answered action %d, Empty the attic: %s I looked at it", n, c.says))
+	}
+}
+
 func TestAnActionIsAnsweredFromItsRowWithoutScripts(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	doing, deciding := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	doing, deciding, allowing := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	for _, c := range []struct {
 		id, button string
 		action     uint64
@@ -192,6 +242,10 @@ func TestAnActionIsAnsweredFromItsRowWithoutScripts(t *testing.T) {
 		{"sto_2", "Choose", deciding, "Which ink: 3: Red", []string{"3", "option", "3"}},
 		{"sto_2", "None of these", deciding, "Which ink: none", []string{"none"}},
 		{"sto_2", "Send back", deciding, "Which ink: back", []string{"back"}},
+		{"sto_3", "Allow once", allowing, "Empty the attic: once: allowed for this one run", []string{"once"}},
+		{"sto_3", "Always allow", allowing, "Empty the attic: always: allowed for this one run, and wanted as a rule", []string{"always"}},
+		{"sto_3", "Refuse", allowing, "Empty the attic: no: refused", []string{"no"}},
+		{"sto_3", "Send back", allowing, "Empty the attic: back", []string{"back"}},
 	} {
 		w.source.acts = nil
 		o := w.reply(c.id, c.button)
@@ -218,6 +272,7 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 	w.asks("sto_1", errand)
 	w.asks("sto_2", valued(errand, "the number of the account"))
 	w.asks("sto_3", choosing)
+	w.asks("sto_4", permit)
 	c, _ := w.chromium(needs)
 	base := originOf(c)
 	c.Scripts(false)
@@ -234,6 +289,7 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		{"sto_1", "Done", "Note or question", false}, {"sto_1", "Cannot do it", "Note or question", false}, {"sto_1", "Send back", "Note or question", true},
 		{"sto_2", "Done", "the number of the account", true}, {"sto_2", "Cannot do it", "the number of the account", false}, {"sto_2", "Send back", "the number of the account", true},
 		{"sto_3", "Choose", "Note or question", false}, {"sto_3", "None of these", "Note or question", false}, {"sto_3", "Send back", "Note or question", true},
+		{"sto_4", "Allow once", "Note or question", false}, {"sto_4", "Always allow", "Note or question", false}, {"sto_4", "Refuse", "Note or question", false}, {"sto_4", "Send back", "Note or question", true},
 	} {
 		w.source.acts = nil
 		c.Open(base + needs + "?open=" + s.id)
@@ -246,6 +302,15 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		if s.id == "sto_3" {
 			c.Click(".reply input[value='3']")
 		}
+		c.Click(".reply textarea")
+		c.Press("Enter")
+		c.Wait("document.querySelector('.reply textarea').value === '\\n'")
+		var same bool
+		c.Run("document.URL.endsWith('open="+s.id+"')", &same)
+		if !same || len(w.source.acts) != 0 {
+			t.Errorf("Enter in the note of %s leaves the page as it was %t, and sent %+v", s.id, same, w.source.acts)
+		}
+		c.Run("document.querySelector('.reply textarea').value = ''; document.activeElement.blur()", nil)
 		c.Click(button(s.button))
 		if !s.needs {
 			c.Wait("location.pathname === '/f/fac_1/now'")
@@ -359,11 +424,13 @@ func TestOnlyAPersonOfTheFactoryIsOfferedTheAnswers(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", errand)
 	w.asks("sto_2", choosing)
+	w.asks("sto_3", permit)
 	for person, may := range map[string]bool{"ann": true, "bo": true, "eve": false} {
-		do, decide := w.detail("sto_1", person), w.detail("sto_2", person)
+		do, decide, allow := w.detail("sto_1", person), w.detail("sto_2", person), w.detail("sto_3", person)
 		w.has("the do for "+person, words(do), errand.Reason, errand.Steps[1], errand.Links[0], "Command, as ann wrote it")
 		w.has("the decision for "+person, words(decide), choosing.Reason, "Blue recommended It fades.", "Red It shouts.")
-		for _, detail := range []string{do, decide} {
+		w.has("the request for permission for "+person, words(allow), permit.Reason, permit.Act, permit.Target, "Command, as ann wrote it", permit.Refused)
+		for _, detail := range []string{do, decide, allow} {
 			for _, part := range []string{"<form", `type="submit"`, "<textarea"} {
 				if strings.Contains(detail, part) != may {
 					t.Errorf("%s is shown %s: %t", person, part, !may)
@@ -384,6 +451,7 @@ func TestWhatAnAgentWroteInAnActionStaysTextAndLeadsOnlyToHttps(t *testing.T) {
 	stays := []string{"http://c.example/", "javascript:alert(1)", "data:text/html,x", "mailto:ann@example.com", "//d.example/x", "/f/fac_1/", "https:", "https:///x", "https:e.example", "https://%zz/", " https://f.example/", "[g](https://g.example/)"}
 	w.asks("sto_1", engine.Call{Kind: engine.CallDo, Title: "T " + markup, Reason: "R " + markup, Steps: []string{"S " + markup}, Links: append(stays, leads...), Command: "C " + markup, Value: "V " + markup})
 	w.asks("sto_2", engine.Call{Kind: engine.CallDecide, Title: "T", Reason: "R", Options: []engine.Option{{Title: "O " + markup, Follows: "F " + markup, Recommended: true}, {Title: "o", Follows: "f"}}})
+	w.asks("sto_3", engine.Call{Kind: engine.CallAllow, Title: "T", Reason: "R", Act: "A " + markup, Target: "G " + markup, Refused: "N " + markup})
 	detail := w.detail("sto_1")
 	for _, l := range linksOf(detail) {
 		if len(leads) == 0 || l.text != leads[0] || !strings.EqualFold(l.href, leads[0]) {
@@ -399,11 +467,11 @@ func TestWhatAnAgentWroteInAnActionStaysTextAndLeadsOnlyToHttps(t *testing.T) {
 			t.Errorf("%q is not shown as text", address)
 		}
 	}
-	row := w.line(needs, "s-sto_1") + detail + w.line(needs, "s-sto_2") + w.detail("sto_2")
+	row := w.line(needs, "s-sto_1") + detail + w.line(needs, "s-sto_2") + w.detail("sto_2") + w.detail("sto_3")
 	if strings.Contains(row, "<img") || strings.Contains(row, "<strong") {
 		t.Errorf("what an agent wrote is markup:\n%s", row)
 	}
-	for _, of := range []string{"T ", "R ", "S ", "C ", "V ", "O ", "F "} {
+	for _, of := range []string{"T ", "R ", "S ", "C ", "V ", "O ", "F ", "A ", "G ", "N "} {
 		if !strings.Contains(html.UnescapeString(row), of+markup) {
 			t.Errorf("%s is not shown as it was written", of)
 		}
@@ -424,11 +492,12 @@ func TestAnActionThatOnlyTheOperatorCanAnswerSaysSoRightAfterItsKind(t *testing.
 	t.Parallel()
 	w := newWorld(t)
 	w.looksFirst()
-	marked, open := w.asks("sto_1", errand), w.asks("sto_2", choosing)
+	marked, open, allow := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	w.must(w.book.Release(marked, itsKey, keeper))
 	for id, want := range map[string]string{
 		"sto_1": fmt.Sprintf("%d do only you ann Fetch the paper The mill gives it only to a person.", marked),
 		"sto_2": fmt.Sprintf("%d decide ann Which ink waits for the orchestrator recommended: Blue", open),
+		"sto_3": fmt.Sprintf("%d allow only you ann Empty the attic It cannot be undone.", allow),
 	} {
 		story := listed + "/" + id
 		for _, path := range []string{home, needs, story} {

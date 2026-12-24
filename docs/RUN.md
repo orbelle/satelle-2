@@ -558,6 +558,8 @@ Or answer it on the page of the factory, in the view Actions, where a click open
 
 - Something to be done has the buttons Done, Cannot do it and Send back. A decision has its options, with the
   recommended one chosen, and the buttons Choose, None of these and Send back.
+- A request for permission has the buttons Allow once, Always allow, Refuse and Send back. Always allow asks for a rule
+  of the factory, which comes into force only after a review.
 - The field under it takes a note. When the action asks for a value, the field has its name, and Done needs it.
   Send back always needs a note.
 - Links and commands are shown as the agent wrote them. A link shows its whole address, and only one with `https` can be
@@ -627,13 +629,14 @@ update every machine and the server before the first time.
 
 An action of the kind `allow` asks you to permit one act. `satelle status` shows it as `action 418, allow, only you:`
 with its title, why the asker may not do it by itself, what will be done and to what, the command where there is one, and
-what happens if it is refused. Answer it with `satelle reply`: the page of the factory has no buttons of its own for it
-yet.
+what happens if it is refused. Answer it with `satelle reply`, or on the page of the factory under Actions. The ledger on
+the page of the item shows the request and the answer in words.
 
 - `once` allows it. The step runs again and is told what is allowed, by whom and when, and that this covers this act on
   this item for this one run of the step. A later run, another step and another item do not have it.
 - `always` allows it in the same way, and the ledger and `satelle log` keep that you want it as a rule. It is only
-  recorded: Satelle makes no rule of it, and the next request reaches you again. A person makes the rule.
+  recorded: Satelle makes no rule of it, and the next request reaches you again. The rule comes into force only as a
+  reviewed change of the factory.
 - `no` refuses it. The step runs again with that and your note. When the same item asks for the same act again, that is
   declined with your earlier answer, and does not reach you.
 - `back` asks a question, and needs a note.

@@ -158,17 +158,23 @@
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
 
 {{define "action"}}<div class="action"><p class="text">{{.Reason}}</p>
-{{if .Steps}}<ol>{{range .Steps}}<li class="text">{{.}}</li>{{end}}</ol>
+{{if .Act}}<p class="quiet">What exactly will happen</p>
+<p class="text">{{.Act}}</p>
+<p class="quiet">To what</p>
+<p class="text">{{.Target}}</p>
+{{end}}{{if .Steps}}<ol>{{range .Steps}}<li class="text">{{.}}</li>{{end}}</ol>
 {{end}}{{if .Leads}}<p class="quiet">Links, as {{.By}} wrote them</p>
 <ul class="plain">{{range .Leads}}<li>{{if .Href}}<a href="{{.Href}}" rel="noreferrer">{{.Text}}</a>{{else}}{{.Text}}{{end}}</li>{{end}}</ul>
 {{end}}{{if .Command}}<p class="quiet">Command, as {{.By}} wrote it <button type="button" data-copy="command-{{.ID}}" hidden>Copy</button></p>
 <pre class="text" id="command-{{.ID}}">
 {{.Command}}</pre>
+{{end}}{{if .Refused}}<p class="quiet">If it is refused</p>
+<p class="text">{{.Refused}}</p>
 {{end}}{{if .Form}}<form class="reply" method="post" action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
 {{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
 {{end}}</fieldset>
 {{end}}<label>{{.Names}} <textarea name="reason" rows="2" required></textarea></label>
-<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}</p></form>
+<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{with .Beside}}<small>{{.}}</small> {{end}}{{end}}</p></form>
 {{else if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
 {{end}}</div>{{end}}
 
