@@ -23,11 +23,12 @@ import (
 )
 
 const (
-	folder     = ".satelle"
-	configFile = "satelle.toml"
-	agentsFile = "agents.toml"
-	graced     = time.Minute
-	worksOn    = 5 * time.Minute
+	folder       = ".satelle"
+	configFile   = "satelle.toml"
+	machinesFile = "machines.toml"
+	agentsFile   = "agents.toml"
+	graced       = time.Minute
+	worksOn      = 5 * time.Minute
 )
 
 type Config struct {
@@ -45,7 +46,13 @@ type Config struct {
 	Permits      map[string]string
 	Machines     map[string]string
 
-	source string `toml:"-"`
+	source string          `toml:"-"`
+	steady map[string]bool `toml:"-"`
+}
+
+type Named struct {
+	Alias   *string
+	Dynamic *bool
 }
 
 type Machine struct {
@@ -60,6 +67,8 @@ type Machine struct {
 	WorkGrace  *engine.Duration `toml:"work_grace"`
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
+
+	steady bool `toml:"-"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -315,6 +324,9 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	}
 	c, err := configIn(dir)
 	c.source = commit
+	if c.steady[f.fullName()] {
+		c.Machine.Load, c.Machine.Pressure, c.Machine.steady = nil, Pressure{}, true
+	}
 	for name, r := range c.Repositories {
 		if !filepath.IsAbs(r.Path) {
 			r.Path = filepath.Join(f.Root, r.Path)
@@ -379,18 +391,45 @@ func configIn(dir string) (Config, error) {
 	if err := wrongPermits(c.Permits); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
+	err := c.name(dir)
+	return c, err
+}
+
+func (c *Config) name(dir string) error {
+	path := filepath.Join(dir, machinesFile)
+	if !exists(path) {
+		return wrongNames(configFile, c.Machines)
+	}
+	if len(c.Machines) != 0 {
+		return fmt.Errorf("%s has the table machines, and %s is there too: keep %s, and take the table out of %s", configFile, machinesFile, machinesFile, configFile)
+	}
+	var file struct{ Machines map[string]Named }
+	if err := decode(path, &file); err != nil {
+		return err
+	}
+	c.Machines, c.steady = map[string]string{}, map[string]bool{}
+	for name, m := range file.Machines {
+		if m.Alias != nil {
+			c.Machines[name] = *m.Alias
+		}
+		c.steady[name] = m.Dynamic != nil && !*m.Dynamic
+	}
+	return wrongNames(machinesFile, c.Machines)
+}
+
+func wrongNames(file string, machines map[string]string) error {
 	given := map[string]string{}
-	for _, name := range slices.Sorted(maps.Keys(c.Machines)) {
-		short := c.Machines[name]
+	for _, name := range slices.Sorted(maps.Keys(machines)) {
+		short := machines[name]
 		if short == "" || strings.ContainsFunc(short, func(r rune) bool { return r == '@' || unicode.IsSpace(r) }) {
-			return c, fmt.Errorf("%s: machines.%s is %q: a short name is one word without @", configFile, name, short)
+			return fmt.Errorf("%s: machines.%s is %q: a short name is one word without @", file, name, short)
 		}
 		if other, twice := given[short]; twice {
-			return c, fmt.Errorf("%s: machines.%s and machines.%s have the same short name %q", configFile, other, name, short)
+			return fmt.Errorf("%s: machines.%s and machines.%s have the same short name %q", file, other, name, short)
 		}
 		given[short] = name
 	}
-	return c, nil
+	return nil
 }
 
 func (f *Factory) agentsAt(ctx context.Context, commit string) (map[string]Agent, error) {

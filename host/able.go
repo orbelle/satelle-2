@@ -421,13 +421,17 @@ func (f *Factory) given(ctx context.Context) string {
 	if err != nil {
 		return ""
 	}
+	return c.Machines[f.fullName()]
+}
+
+func (f *Factory) fullName() string {
 	name, _ := os.Hostname()
 	for _, h := range f.role.known() {
 		if h.This {
 			name = cmp.Or(h.Machine, name)
 		}
 	}
-	return c.Machines[name]
+	return name
 }
 
 func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage {

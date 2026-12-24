@@ -144,7 +144,7 @@ func own(dir, config string) error {
 		}
 		text += ignored + "\n"
 	}
-	for _, name := range []string{"runtime", configFile, ignore} {
+	for _, name := range []string{"runtime", configFile, machinesFile, ignore} {
 		if err := root.RemoveAll(name); err != nil {
 			return err
 		}

@@ -43,8 +43,8 @@ without one it is what the source has checked out.
 
 - The committed `.satelle` folder is taken: workflows, agents, skills, scripts
   and the tables `machine` and `parallel`. What is not committed there is not taken.
-- The name, repositories, people, roles, secrets and server of the source are not
-  taken. `init` lists what the workflows still need of them, and
+- The name, repositories, people, roles, secrets, server and machines of the source
+  are not taken. `init` lists what the workflows still need of them, and
   `satelle check` lists it again until it is filled in. Further repositories
   are added in `satelle.toml`.
 - An address that holds a password, a token, a query or a fragment is refused:

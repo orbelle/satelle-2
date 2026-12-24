@@ -695,30 +695,48 @@ func TestAPermitIsOnePlainSentence(t *testing.T) {
 }
 
 func TestAMachineIsGivenAShortName(t *testing.T) {
-	w := newTrial(t)
 	name, err := os.Hostname()
 	must(t, err)
-	said := func() string { return cloud.Host{Offer: w.offer(t.Context())}.Given() }
-	w.apply()
-	if got := said(); got != "" {
-		t.Errorf("AC4: without a short name the machine says %q", got)
-	}
-	w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\nelsewhere = \"far\"\n[machine]\n", name))
-	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Names")
-	w.apply()
-	if c, err := w.Config(t.Context()); err != nil || c.Machines[name] != "desk" || c.Machines["elsewhere"] != "far" {
-		t.Errorf("AC4: the names are %v: %v", c.Machines, err)
-	}
-	if got := said(); got != "desk" {
-		t.Errorf("AC4: a machine that offers nothing else says %q", got)
-	}
-	w.role.know([]cloud.Host{{ID: 1, Machine: name}, {ID: 2, Machine: "elsewhere", This: true}})
-	if got := said(); got != "far" {
-		t.Errorf("AC4: the machine that the hub calls elsewhere says %q", got)
-	}
-	w.role.know([]cloud.Host{{ID: 2, Machine: "another", This: true}})
-	if got := said(); got != "" {
-		t.Errorf("AC4: a machine that is given no name says %q", got)
+	for file, set := range map[string]func(w *trial){
+		configFile: func(w *trial) {
+			w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\nelsewhere = \"far\"\n[machine]\n", name))
+		},
+		machinesFile: func(w *trial) {
+			write(t, filepath.Join(w.Root, folder, machinesFile), fmt.Sprintf("[machines.%q]\nalias = \"desk\"\n[machines.elsewhere]\nalias = \"far\"\n[machines.bare]\n", name))
+		},
+	} {
+		t.Run(file, func(t *testing.T) {
+			w := newTrial(t)
+			said := func() string { return cloud.Host{Offer: w.offer(t.Context())}.Given() }
+			w.apply()
+			if got := said(); got != "" {
+				t.Errorf("without a short name the machine says %q", got)
+			}
+			set(w)
+			if got := said(); got != "" {
+				t.Errorf("a name that is not committed is in force: %q", got)
+			}
+			git(t, w.Root, "add", "--all")
+			git(t, w.Root, "commit", "--quiet", "-m", "Names")
+			if got := said(); got != "" {
+				t.Errorf("a name that is not applied is in force: %q", got)
+			}
+			w.apply()
+			if c, err := w.Config(t.Context()); err != nil || len(c.Machines) != 2 || c.Machines[name] != "desk" || c.Machines["elsewhere"] != "far" {
+				t.Errorf("the names are %v: %v", c.Machines, err)
+			}
+			if got := said(); got != "desk" {
+				t.Errorf("a machine that offers nothing else says %q", got)
+			}
+			w.role.know([]cloud.Host{{ID: 1, Machine: name}, {ID: 2, Machine: "elsewhere", This: true}})
+			if got := said(); got != "far" {
+				t.Errorf("the machine that the hub calls elsewhere says %q", got)
+			}
+			w.role.know([]cloud.Host{{ID: 2, Machine: "another", This: true}})
+			if got := said(); got != "" {
+				t.Errorf("a machine that is given no name says %q", got)
+			}
+		})
 	}
 }
 
@@ -733,5 +751,30 @@ func TestCheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
 		w.edit(configFile, "[machine]\n", "[machines]\n"+text+"\n[machine]\n")
 		_, err := Check(w.Root)
 		holds(t, err, want)
+	}
+	for text, want := range map[string]string{
+		"[machines.b]\nalias = \"home\"\n[machines.a]\nalias = \"home\"": `machines.toml: machines.a and machines.b have the same short name "home"`,
+		"[machines.a]\nalias = \"\"":                                     `machines.toml: machines.a is ""`,
+		"[machines.a]\nalias = \"x@y\"":                                  `machines.toml: machines.a is "x@y"`,
+		"[machines.a]\nalias = \"my box\"":                               `machines.toml: machines.a is "my box"`,
+		"[machines.a]\ncolour = 1":                                       "machines.toml: unknown key machines.a.colour",
+	} {
+		w := newTrial(t)
+		write(t, filepath.Join(w.Root, folder, machinesFile), text+"\n")
+		_, err := Check(w.Root)
+		holds(t, err, want)
+	}
+}
+
+func TestCheckRefusesMachinesInBothFilesAndSaysWhichToKeep(t *testing.T) {
+	w := newTrial(t)
+	const table = "[machines]\na = \"home\"\n"
+	w.edit(configFile, "[machine]\n", table+"[machine]\n")
+	write(t, filepath.Join(w.Root, folder, machinesFile), "[machines.b]\nalias = \"desk\"\n")
+	_, err := Check(w.Root)
+	holds(t, err, "satelle.toml has the table machines, and machines.toml is there too: keep machines.toml, and take the table out of satelle.toml")
+	w.edit(configFile, table, "")
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("with the file alone: %v", err)
 	}
 }

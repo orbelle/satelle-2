@@ -233,3 +233,67 @@ func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 		last = now
 	}
 }
+
+func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
+	const (
+		judged   = "machine.load"
+		assumed  = "parallel"
+		pressure = "machine.pressure"
+	)
+	limits := map[string]string{
+		judged:   "[machine]\nitems = 3\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n",
+		assumed:  "[parallel]\nlimit = 3\n",
+		pressure: "[machine]\nitems = 3\n[machine.pressure]\ncpu = 30\n",
+	}
+	for name, c := range map[string]struct {
+		machines string
+		with     []string
+		all      bool
+	}{
+		"dynamic is false":          {"[machines.\"this.lan\"]\ndynamic = false\n", []string{judged, assumed, pressure}, true},
+		"dynamic is true":           {"[machines.\"this.lan\"]\ndynamic = true\n", []string{judged}, false},
+		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, pressure}, false},
+		"only another one is named": {"[machines.other]\ndynamic = false\n", []string{judged}, false},
+	} {
+		for _, of := range c.with {
+			t.Run(name+" with "+of, func(t *testing.T) {
+				w := newTrial(t)
+				proc(t)
+				w.edit(configFile, "[machine]\nitems = 2\n", limits[of])
+				write(t, filepath.Join(w.Root, folder, machinesFile), c.machines)
+				git(t, w.Root, "add", "--all")
+				git(t, w.Root, "commit", "--quiet", "-m", "Set the machines")
+				w.apply()
+				w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
+				write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
+				start := time.Now()
+				for i := range 12 {
+					stat(t, 100*i, 0)
+					must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+				}
+				must(t, w.learn(t.Context()))
+				config, err := w.Config(t.Context())
+				must(t, err)
+				var o offer
+				must(t, json.Unmarshal(w.offer(t.Context()), &o))
+				why, full := w.room(t.Context(), engine.Action{Item: "sto_1"})
+				items, refused := 3, of == pressure && !c.all
+				if of != pressure && !c.all {
+					items = 1
+				}
+				if got := w.number(config); got != items || o.Items != items {
+					t.Errorf("it takes %d items and offers %d, and not %d", got, o.Items, items)
+				}
+				if full != refused || (o.Full != "") != refused {
+					t.Errorf("it has no room: %t (%s), and offers %q", full, why, o.Full)
+				}
+				if said := o.Load.Why == "machines.toml has dynamic = false for this machine"; said != c.all {
+					t.Errorf("the reason of the number is %q", o.Load.Why)
+				}
+				if o.Load.Measures[0] != (cloud.Measure{Name: cpuUse, Value: 100}) {
+					t.Errorf("the load is not shown: %+v", o.Load.Measures)
+				}
+			})
+		}
+	}
+}
