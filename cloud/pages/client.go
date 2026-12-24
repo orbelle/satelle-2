@@ -190,12 +190,13 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	var acts []cloud.Act
 	var err error
 	if cloud.ActID(id) {
-		acts, err = h.source.Acts(ctx, f.ID, id)
+		acts, err = h.source.Acts(ctx, f.ID, withBack(id)...)
 	}
 	if err != nil {
 		return Answer{}, err
 	}
-	if len(acts) == 0 {
+	act, found := actOf(acts, id)
+	if !found {
 		return Answer{}, cloud.Refuse(http.StatusNotFound, "There is no such act in this factory.")
 	}
 	if later(acts, k.head) {
@@ -207,8 +208,8 @@ func (h *Pages) became(ctx context.Context, f Factory, k *kept, id string) (Answ
 	if err != nil {
 		return Answer{}, err
 	}
-	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts}
-	return Answer{"acts/" + url.PathEscape(id), p.sent(acts[0]).told()}, nil
+	p := page{kept: k, Base: Address(f.ID), Hosts: hosts, applied: k.applied, state: k.state, settled: k.acts, acts: acts}
+	return Answer{"acts/" + url.PathEscape(id), p.sent(act).told()}, nil
 }
 
 func (s sent) told() ActAnswer {
@@ -221,7 +222,7 @@ func (s sent) told() ActAnswer {
 		a.State = "refused"
 	case stateBack:
 		a.State = "taken back"
-	case stateMade:
+	case stateMade, stateStands:
 		a.State = "carried out"
 	case statePerson:
 		a.State = "waits for the person"

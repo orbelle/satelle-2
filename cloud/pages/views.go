@@ -226,10 +226,15 @@ func (k *kept) opens(r *http.Request) []string {
 		key = id
 	}
 	e, ok := k.entry(key)
-	if !ok || e.it != nil && !e.acts() {
+	switch {
+	case !ok:
 		return nil
+	case e.it == nil:
+		return []string{e.about()}
+	case !e.acts():
+		return k.answer(e.it)
 	}
-	return []string{e.about()}
+	return append(k.answer(e.it), e.it.ID)
 }
 
 func (k *kept) labels(name string, by facet, counts map[string]int) labels {
@@ -285,7 +290,7 @@ func (c current) here() string { return c.base }
 
 func (c current) about() (names []string) {
 	for _, id := range c.sent {
-		names = append(names, strings.TrimPrefix(id, unseen))
+		names = append(names, withBack(strings.TrimPrefix(id, unseen))...)
 	}
 	for _, v := range c.Groups {
 		names = append(names, v.about()...)
@@ -603,11 +608,10 @@ func (p page) unfold(r *row, e placed, t table) {
 	if category := p.category(it); category != nil {
 		add(field{Label: "Category", Class: "narrow", Chips: category})
 	}
-	r.Leads = point{Href: p.leads(e), Text: "Open the story"}
+	r.Leads, r.Sent = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID)
 	if !e.acts() {
 		return
 	}
-	r.Sent = p.Sent(it.ID)
 	for _, l := range e.lines {
 		if l.Ask != 0 {
 			r.Do = append(r.Do, p.Answers(l)...)

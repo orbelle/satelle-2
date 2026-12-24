@@ -24,6 +24,7 @@ const (
 	stateBack    = "back"
 	stateMade    = "made"
 	statePerson  = "person"
+	stateStands  = "stands"
 
 	again = "2"
 )
@@ -45,6 +46,17 @@ type sent struct {
 	Item   string
 	Reply  string
 	Beyond bool
+	Takes  *form
+
+	Begun   string
+	BegunAt time.Time
+}
+
+func (s sent) Since() time.Time {
+	if s.Back && !s.BackAt.IsZero() {
+		return s.BackAt
+	}
+	return s.Made
 }
 
 func (s sent) Says() string {
@@ -56,6 +68,9 @@ func (s sent) Says() string {
 	case cloud.ActReply:
 		return s.Reply
 	case cloud.ActTakeBack:
+		if s.For == 0 {
+			return "take back an answer"
+		}
 		return fmt.Sprintf("take back answer %d", s.For)
 	case cloud.ActNew:
 		return strings.TrimSpace("new story " + s.Name())
@@ -188,16 +203,36 @@ func (p page) RemoteSwitch() []form {
 }
 
 func (p page) Sent(about string) (shown []sent) {
-	of := p.of(about)
+	of := slices.DeleteFunc(p.of(about), func(a cloud.Act) bool { return a.What == cloud.ActTakeBack && a.To != "" })
 	for i, a := range of {
-		if s := p.sent(a); s.State == stateWaits || s.State == statePerson || i == len(of)-1 {
+		if s := p.sent(a); s.State == stateWaits || s.State == statePerson || s.Takes != nil || i == len(of)-1 {
 			shown = append(shown, s)
 		}
 	}
 	return shown
 }
 
-func (p page) Asked() sent { return p.sent(p.acts[0]) }
+func (p page) Asked() sent {
+	asked, _ := p.Content.(asked)
+	a, _ := actOf(p.acts, asked.id)
+	s := p.sent(a)
+	if a.What != cloud.ActReply && s.State == stateWaits && !a.Back && p.Account != nil {
+		s.Takes = p.back(a)
+	}
+	return s
+}
+
+func actOf(acts []cloud.Act, id string) (cloud.Act, bool) {
+	i := slices.IndexFunc(acts, func(a cloud.Act) bool { return a.ID == id })
+	if i < 0 {
+		return cloud.Act{}, false
+	}
+	return acts[i], true
+}
+
+func (p page) back(a cloud.Act) *form {
+	return &form{Action: p.address(a.ID) + "/back", Token: p.Account.Form}
+}
 
 func (p page) sent(a cloud.Act) sent {
 	s := sent{Act: a, Href: p.address(a.ID), State: stateWaits}
@@ -223,8 +258,64 @@ func (p page) sent(a cloud.Act) sent {
 	}
 	if a.What == cloud.ActReply {
 		p.answers(&s, e.Sequence)
+		p.reply(&s, e.Sequence)
 	}
 	return s
+}
+
+func (p page) reply(s *sent, answer uint64) {
+	it := p.state.Items[s.About]
+	back, asked := actOf(p.acts, cloud.BackOf(s.ID))
+	if asked {
+		s.BackBy = back.By
+	}
+	g, given := givenAt(it, answer)
+	switch {
+	case s.State == stateWaits && s.Back:
+		s.State = stateBack
+	case s.State == stateWaits && asked:
+		s.Back, s.BackAt = true, back.Made
+	case s.State == stateWaits:
+		if it != nil && it.Call != nil && it.Call.ID == s.For && p.named && p.kept.mayTakeBack(s.Act, p.who) == nil {
+			s.Takes = p.back(s.Act)
+		}
+	case s.State != stateMade || !given:
+	case g.BackBy != "":
+		s.State, s.BackBy = stateBack, g.BackBy
+	case g.Over != "" && asked:
+		s.State = stateStands
+		s.Why = "it is too late to take it back: " + g.Over + " at " + utc(g.OverAt)
+	case g.Over != "":
+		s.Begun, s.BegunAt = g.Over, g.OverAt
+	case asked && p.settled[back.ID].Operation == cloud.OpRefused:
+		s.State, s.Why = stateStands, "it could not be taken back: "+read(p.settled[back.ID]).Reason
+	case asked:
+		s.State, s.Back, s.BackAt = stateWaits, true, back.Made
+	case p.named && p.applied.MayTakeBack(p.who, g) == nil:
+		s.Takes = p.back(s.Act)
+	}
+}
+
+func givenAt(it *engine.Item, answer uint64) (g engine.GivenAnswer, given bool) {
+	if it == nil {
+		return g, false
+	}
+	i := slices.IndexFunc(it.Given, func(g engine.GivenAnswer) bool { return g.Event == answer })
+	if i < 0 {
+		return g, false
+	}
+	return it.Given[i], true
+}
+
+func (k *kept) mayTakeBack(a cloud.Act, who engine.Actor) error {
+	it := k.state.Items[a.About]
+	if g, given := givenAt(it, k.acts[a.ID].Sequence); given {
+		return k.applied.MayTakeBack(who, g)
+	}
+	if it != nil && it.Call != nil && it.Call.ID == a.For {
+		return k.applied.MayReply(who, it.Call)
+	}
+	return nil
 }
 
 func (p page) answers(s *sent, settled uint64) {
@@ -275,7 +366,9 @@ func later(acts []cloud.Act, head uint64) bool {
 
 type asked struct{ id string }
 
-func (a asked) about() []string { return []string{a.id} }
+func (a asked) about() []string { return withBack(a.id) }
+
+func withBack(act string) []string { return []string{act, cloud.BackOf(act)} }
 
 func act(_ *kept, r *http.Request) (string, any, bool) {
 	id := r.PathValue("act")
@@ -332,10 +425,14 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	return homeward(a.What), h.source.Send(ctx, factory, a)
 }
 
+func notNamed(by actors) error {
+	return cloud.Refuse(http.StatusForbidden, "%s is not one of the people of this factory.", by.person.Name)
+}
+
 func (h *Pages) names(ctx context.Context, factory string) error {
 	_, err := h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
 		if by := h.actors(ctx, k); !by.named {
-			return Answer{}, cloud.Refuse(http.StatusForbidden, "%s is not one of the people of this factory.", by.person.Name)
+			return Answer{}, notNamed(by)
 		}
 		return Answer{}, nil
 	})
@@ -343,5 +440,24 @@ func (h *Pages) names(ctx context.Context, factory string) error {
 }
 
 func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (home bool, err error) {
-	return false, h.source.TakeBack(ctx, factory, r.PathValue("act"))
+	id := r.PathValue("act")
+	_, err = h.read(ctx, factory, func(_ Factory, k *kept) (Answer, error) {
+		acts, err := h.source.Acts(ctx, factory, id)
+		a, _ := actOf(acts, id)
+		if home = a.What == cloud.ActReply; !home || err != nil {
+			return Answer{}, err
+		}
+		by := h.actors(ctx, k)
+		if !by.named {
+			return Answer{}, notNamed(by)
+		}
+		if err := k.mayTakeBack(a, by.person); err != nil {
+			return Answer{}, cloud.Refuse(http.StatusForbidden, "This answer cannot be taken back by you: %s.", err)
+		}
+		return Answer{}, nil
+	})
+	if err != nil {
+		return false, err
+	}
+	return home, h.source.TakeBack(ctx, factory, id)
 }

@@ -22,6 +22,10 @@ type notDone struct {
 	Asked  string `json:",omitempty"`
 	Title  string `json:",omitempty"`
 	Reason string
+	For    uint64    `json:",omitempty"`
+	Sent   time.Time `json:",omitzero"`
+	BackBy string    `json:",omitempty"`
+	BackAt time.Time `json:",omitzero"`
 }
 
 func (f *Factory) obey(ctx context.Context, acts []cloud.Act) (faults error) {
@@ -62,7 +66,11 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if a.Story != nil {
 		title = veil(a.Story.Title)
 	}
-	return f.Book.Note(op, about, notDone{a.What, veil(a.About), veil(a.To), veil(a.At), veil(a.Answer), veil(a.Reason), title, veil(refused.Error())}, by)
+	said := notDone{What: a.What, About: veil(a.About), To: veil(a.To), At: veil(a.At), Answer: veil(a.Answer), Asked: veil(a.Reason), Title: title, Reason: veil(refused.Error())}
+	if a.Back && a.What == cloud.ActReply {
+		said.For, said.Sent, said.BackBy, said.BackAt = a.For, a.Made, cmp.Or(a.BackBy, a.By), a.BackAt
+	}
+	return f.Book.Note(op, about, said, by)
 }
 
 func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
@@ -85,6 +93,16 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActReply:
 		return f.Reply(a.For, a.Answer, a.Reason, by)
 	case cloud.ActTakeBack:
+		if a.To != "" {
+			_, answer, made, err := f.Book.Made(a.To)
+			if err == nil && !made {
+				err = fmt.Errorf("%s takes back %s, which is not in the ledger yet", a.ID, a.To)
+			}
+			if err != nil {
+				return err
+			}
+			a.For = answer
+		}
 		if !f.holds(a.About, a.For) {
 			return engine.Refusal(fmt.Sprintf("%s has no answer %d", a.About, a.For))
 		}

@@ -290,11 +290,11 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 	}
 	k.meet(hosts)
 	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
-	asked, err := k.keyOf(l, r, seen, known)
+	key, err := k.keyOf(l, r, seen, known)
 	if err != nil {
 		return nil, "", err
 	}
-	if tag := k.sent[asked]; tag != "" && template == "stories" && holds(r, tag) {
+	if tag := k.sent[key]; tag != "" && template == "stories" && holds(r, tag) {
 		return nil, tag, nil
 	}
 	var title string
@@ -309,8 +309,10 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 			if acts, err = h.source.Acts(r.Context(), f.ID, on.about()...); err != nil {
 				return nil, "", err
 			}
-			if template == "act" && len(acts) == 0 {
-				return nil, "", ErrNotFound
+			if on, ok := content.(asked); ok {
+				if _, found := actOf(acts, on.id); !found {
+					return nil, "", ErrNotFound
+				}
 			}
 		}
 		head := k.head
@@ -340,7 +342,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		p.Lines, _ = p.lines(ids, true)
 	case template == "now":
 		p.Lines, left = p.lines(ids, false)
-	case template == "act" && p.Asked().State == stateRefused:
+	case template == "act" && slices.Contains([]string{stateRefused, stateStands}, p.Asked().State):
 		left = without(ids, p.Asked().ID)
 	}
 	all, less := template == "machines" && p.opensMachine(), template == "now"
@@ -366,7 +368,7 @@ func (k *kept) page(h *Pages, f Factory, template string, build build, w http.Re
 		if len(k.sent) >= tags {
 			clear(k.sent)
 		}
-		k.sent[asked] = tag
+		k.sent[key] = tag
 	}
 	return body, tag, nil
 }

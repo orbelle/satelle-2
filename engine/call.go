@@ -80,6 +80,7 @@ type GivenAnswer struct {
 	Replied
 	Over   string
 	OverAt time.Time
+	BackBy string
 
 	call    *OpenCall
 	replied *Replied
@@ -370,6 +371,7 @@ func (it *Item) takenBack(e ledger.Event, at time.Time, answer uint64) error {
 	it.again(e.Sequence, at)
 	it.Call, it.Replied, it.Refused, it.Work = g.call, g.replied, g.refused, g.work
 	it.settlesAnswer(e.Actor+" took it back", at)
+	it.changesLast(func(g *GivenAnswer) { g.BackBy = e.Actor })
 	return nil
 }
 

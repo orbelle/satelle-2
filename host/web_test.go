@@ -257,6 +257,12 @@ func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
 	reply("ann", "act_early")
 	must(t, d.held.TakeBack(t.Context(), store.Account{ID: d.account, Principal: "ann"}, "trial", "act_early"))
 	d.a.serve()
+	early := d.settled("act_early")
+	var said notDone
+	must(t, json.Unmarshal([]byte(early.Evidence), &said))
+	if early.Operation != cloud.OpTakenBack || early.Actor != "ann" || early.Subject != "sto_1" || said.For != action || said.Answer != engine.ReplyDone || said.Sent.IsZero() || said.BackBy != "ann" || said.BackAt.Before(said.Sent) {
+		t.Errorf("the answer that no machine took is in the ledger as %+v", early)
+	}
 	reply("ann", "act_done")
 	given := d.settled("act_done")
 	if n := len(slices.DeleteFunc(d.a.events0(), func(e ledger.Event) bool { return e.Operation != engine.OpReplied })); n != 1 {
@@ -283,6 +289,19 @@ func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
 	back("ann", "act_shell", d.a.Answered(action).Event)
 	d.settled("act_shell")
 	open("after an answer from a shell was taken back")
+
+	follows := cloud.Act{ID: "act_follows", By: "bo", What: cloud.ActTakeBack, About: "sto_1", To: "act_first"}
+	if err := d.a.obey(t.Context(), []cloud.Act{follows}); err == nil || !strings.Contains(err.Error(), "not in the ledger yet") {
+		t.Errorf("a taking back that comes before its answer says %v", err)
+	}
+	reply("ann", "act_first")
+	d.settled("act_first")
+	must(t, d.held.TakeBack(t.Context(), store.Account{ID: d.account, Principal: "bo"}, "trial", "act_first"))
+	d.a.share.hurry.Store(true)
+	if e := d.settled(cloud.BackOf("act_first")); e.Operation != engine.OpTakenBack || e.Actor != "bo" {
+		t.Errorf("an answer that a machine had is taken back by %+v", e)
+	}
+	open("after the page took it back")
 
 	reply("ann", "act_again")
 	again := d.settled("act_again").Sequence

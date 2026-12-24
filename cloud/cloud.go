@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -104,6 +105,11 @@ var ErrNotFound = errors.New("not found")
 var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
 
 func ActID(id string) bool { return actID.MatchString(id) }
+
+func BackOf(act string) string {
+	sum := sha256.Sum256([]byte(ActTakeBack + "\x00" + act))
+	return "act_" + hex.EncodeToString(sum[:16])
+}
 
 type Factory struct {
 	Name   string
@@ -500,6 +506,8 @@ type Act struct {
 	Person   string `json:"person,omitempty"`
 	BackBy   string `json:"back_by,omitempty"`
 	Proposed string `json:"proposed,omitempty"`
+
+	BackAt time.Time `json:"back_at,omitzero"`
 }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }

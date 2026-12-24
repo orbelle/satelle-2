@@ -7,6 +7,7 @@ import (
 	"errors"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 
@@ -15,8 +16,9 @@ import (
 )
 
 const (
-	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by"
+	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
+	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
 )
 
@@ -32,11 +34,14 @@ func collectActs(rows pgx.Rows, err error, more ...func(*cloud.Act) any) ([]clou
 		return nil, err
 	}
 	found, err := pgx.CollectRows(rows, func(row pgx.CollectableRow) (a cloud.Act, err error) {
-		into := []any{&a, &a.ID, &a.By, &a.About, &a.Made, &a.Handed, &a.Back, &a.Event, &a.Person, &a.BackBy}
+		var back *time.Time
+		into := []any{&a, &a.ID, &a.By, &a.About, &a.Made, &a.Handed, &a.Back, &a.Event, &a.Person, &a.BackBy, &back}
 		for _, one := range more {
 			into = append(into, one(&a))
 		}
-		err = row.Scan(into...)
+		if err = row.Scan(into...); back != nil {
+			a.BackAt = *back
+		}
 		return a, err
 	})
 	slices.SortFunc(found, func(a, b cloud.Act) int { return cmp.Or(a.Made.Compare(b.Made), cmp.Compare(a.ID, b.ID)) })
@@ -122,13 +127,13 @@ func (s *Server) Acts(ctx context.Context, account int64, factory string, about 
 			ORDER BY made DESC, id DESC LIMIT 1) n)
 		SELECT `+actColumns+`, coalesce(p.principal, '') FROM cloud.acts a JOIN f ON a.factory = f.id LEFT JOIN cloud.proposals p ON p.factory = a.factory AND p.id = a.id
 		WHERE a.id = ANY($3) OR a.id IN (SELECT id FROM newest) OR a.subject = ANY($3) AND `+actOpen+`
-		UNION ALL SELECT p.act, p.id, p.principal, p.subject, p.made, false, p.back IS NOT NULL, 0, p.person, p.back_by, p.principal FROM cloud.proposals p JOIN f ON p.factory = f.id
+		UNION ALL SELECT p.act, p.id, p.principal, p.subject, p.made, false, p.back IS NOT NULL, 0, p.person, p.back_by, p.back, p.principal FROM cloud.proposals p JOIN f ON p.factory = f.id
 		WHERE (p.id = ANY($3) OR p.id IN (SELECT id FROM newest) OR p.subject = ANY($3) AND p.back IS NULL) AND `+notTaken, account, factory, about)
 	return collectActs(rows, err, func(a *cloud.Act) any { return &a.Proposed })
 }
 
 func takeBack(ctx context.Context, tx pgx.Tx, factory int64, act, by string) error {
-	if _, err := tx.Exec(ctx, "UPDATE cloud.acts SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND event IS NULL", factory, act, by); err != nil {
+	if _, err := tx.Exec(ctx, "UPDATE cloud.acts SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND event IS NULL AND (NOT handed OR act->>'what' <> '"+cloud.ActReply+"')", factory, act, by); err != nil {
 		return err
 	}
 	_, err := tx.Exec(ctx, "UPDATE cloud.proposals p SET back = clock_timestamp(), back_by = $3 WHERE factory = $1 AND id = $2 AND back IS NULL AND "+notTaken, factory, act, by)
@@ -136,7 +141,20 @@ func takeBack(ctx context.Context, tx pgx.Tx, factory int64, act, by string) err
 }
 
 func (s *Server) TakeBack(ctx context.Context, account Account, factory, act string) error {
-	return s.onAct(ctx, account, factory, act, func(tx pgx.Tx, id int64) error { return takeBack(ctx, tx, id, act, account.Principal) })
+	back := cloud.Act{ID: cloud.BackOf(act), What: cloud.ActTakeBack, To: act}
+	text, err := json.Marshal(back)
+	if err != nil {
+		return err
+	}
+	return s.onAct(ctx, account, factory, act, func(tx pgx.Tx, id int64) error {
+		if err := takeBack(ctx, tx, id, act, account.Principal); err != nil {
+			return err
+		}
+		_, err := tx.Exec(ctx, `INSERT INTO cloud.acts (factory, id, account, principal, subject, act)
+			SELECT factory, $3, $4, $5, subject, $6 FROM cloud.acts WHERE factory = $1 AND id = $2 AND back IS NULL AND act->>'what' = $7 ON CONFLICT DO NOTHING`,
+			id, act, back.ID, account.ID, account.Principal, string(text), cloud.ActReply)
+		return err
+	})
 }
 
 func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account, maker, factory, act string) error {
@@ -161,7 +179,7 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 }
 
 func (f *factory) acts(ctx context.Context, clients bool) ([]cloud.Act, error) {
-	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND "+actOpen+" RETURNING "+actColumns, f.id, clients)
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND "+toHand+" RETURNING "+actColumns, f.id, clients)
 	return collectActs(rows, err)
 }
 
