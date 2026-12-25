@@ -3,6 +3,8 @@ package client
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -30,6 +32,13 @@ func Status(err error) int {
 	var f cloud.Fault
 	errors.As(err, &f)
 	return f.Status
+}
+
+var ErrContent = errors.New("its content is not the one that the ledger recorded")
+
+type content struct {
+	most int64
+	data []byte
 }
 
 func ask(ctx context.Context, name, method, address, token string, body, into any) error {
@@ -64,6 +73,12 @@ func ask(ctx context.Context, name, method, address, token string, body, into an
 		}
 		f.Text = name + " at " + req.URL.Host + " says: " + f.Text
 		return f
+	}
+	if raw, ok := into.(*content); ok {
+		if raw.data, err = io.ReadAll(io.LimitReader(resp.Body, raw.most)); err != nil {
+			return fmt.Errorf("the answer of %s broke off: %w", name, err)
+		}
+		return nil
 	}
 	if err := json.NewDecoder(resp.Body).Decode(into); err != nil {
 		return fmt.Errorf("the answer of %s cannot be read", name)
@@ -250,6 +265,17 @@ func (s SignIn) HandBack(ctx context.Context, factory string) (hosts []cloud.Hos
 func (s SignIn) Order(ctx context.Context, factory string, o cloud.Order) (a cloud.Answer, err error) {
 	err = s.hub(ctx, http.MethodPost, cloud.OrdersPath, of(factory), o, &a)
 	return a, err
+}
+
+func (s SignIn) Attachment(ctx context.Context, factory string, a ledger.Attachment) ([]byte, error) {
+	got := content{most: a.Size + 1}
+	if err := s.hub(ctx, http.MethodGet, cloud.AttachmentsPath+url.PathEscape(a.SHA256), of(factory), nil, &got); err != nil {
+		return nil, err
+	}
+	if sum := sha256.Sum256(got.data); int64(len(got.data)) != a.Size || hex.EncodeToString(sum[:]) != a.SHA256 {
+		return nil, ErrContent
+	}
+	return got.data, nil
 }
 
 func Answers(ctx context.Context, name, address string) error {

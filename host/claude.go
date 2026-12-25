@@ -232,7 +232,7 @@ var claude = adapter{
 			"--permission-mode", s.mode("dontAsk", "dontAsk", "auto"), "--permission-prompts", "none",
 			"--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
 			"--json-schema", s.schema(), "--tools", strings.Join(tools, ","),
-		}, s.option("--add-dir", s.facts))
+		}, s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
 		if rules := s.rules([]string{"Edit"}, "/", "Bash"); len(rules) != 0 {
 			args = append(append(args, "--allowedTools"), rules...)
 		}

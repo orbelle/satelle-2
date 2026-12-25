@@ -41,6 +41,7 @@ type session struct {
 	effort   string
 	dir      string
 	facts    string
+	attached string
 	git      string
 	prompt   string
 	file     string

@@ -120,6 +120,8 @@ type reply struct {
 	ID     uint64
 	Answer string
 	Note   string `json:",omitempty"`
+
+	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
 type ruling struct {
@@ -390,6 +392,13 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 }
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
+	return b.ReplyWith(action, answer, note, nil, by)
+}
+
+func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attachment, by Actor) error {
+	if err := attachable(with); err != nil {
+		return err
+	}
 	var it *Item
 	var question, station *OpenCall
 	var first bool
@@ -404,7 +413,7 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 		it, first, err = b.asking(action)
 		return b.f.applied.role(by, b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators())))
 	}
-	return b.judged(by, may, one(func() (entry, error) {
+	return b.judged(by, may, one(attaching(with, func() (entry, error) {
 		if question != nil {
 			return b.judges(it, question, answer, note, by)
 		}
@@ -439,8 +448,8 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 			}
 			return v.moves(answer, note, to, by)
 		}
-		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
-	}))
+		return entry{OpReplied, it.ID, it.Step, reply{ID: action, Answer: answer, Note: note}}, nil
+	})))
 }
 
 func (f *folder) mayAnswer(what string, first bool, by Actor) (person bool, err error) {
@@ -656,7 +665,7 @@ func answersIn(events []ledger.Event) (given []Replied, err error) {
 			err = with(e, func(v Action) {
 				delete(wishes, e.Subject)
 				if a := v.Answered; a.toAction() {
-					answered(a.Question, reply{a.ID, a.Answer, a.Note})
+					answered(a.Question, reply{ID: a.ID, Answer: a.Answer, Note: a.Note})
 					if e.Operation == OpRequested {
 						wishes[e.Subject] = e.Sequence
 					}

@@ -62,6 +62,8 @@ type Status struct {
 
 	Wishes []engine.Unanswered `json:",omitempty"`
 
+	Attached []Attachments `json:",omitempty"`
+
 	Schedules []engine.Scheduled `json:",omitempty"`
 }
 
@@ -256,6 +258,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	lost, trials := map[string]engine.Item{}, map[string]Line{}
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
+	var named []string
 	limited, running := map[piece]bool{}, f.inForce(c.written)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
@@ -266,6 +269,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		for _, id := range state.Order {
 			it := state.Items[id]
 			titles[id] = it.Title
+			if !it.Ended && len(it.Attached) != 0 || slices.ContainsFunc(it.Wishes, func(w engine.Wish) bool { return w.State == engine.WishOpen }) {
+				named = append(named, id)
+			}
 			if it.Trial != nil {
 				trials[id] = Line{}
 				if story := engine.UnderTrial(applied, state, id); story != nil {
@@ -349,6 +355,15 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	})
 	if s.Commit.Title == "" && s.Commit.Date.IsZero() {
 		s.Commit = f.about(ctx, source)
+	}
+	for _, id := range named {
+		it, err := f.item(id)
+		if err != nil {
+			return Status{}, err
+		}
+		if len(it.Attached) != 0 {
+			s.Attached = append(s.Attached, Attachments{id, it.Attached})
+		}
 	}
 	var alone []string
 	answers := map[piece]string{}

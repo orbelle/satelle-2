@@ -38,6 +38,7 @@ type child struct {
 	pid      int
 	file     string
 	scratch  string
+	attached string
 	agent    Agent
 	session  string
 	deadline time.Time
@@ -182,6 +183,7 @@ func (c *child) end() {
 	}
 	<-c.over
 	os.RemoveAll(c.scratch)
+	os.RemoveAll(c.attached)
 }
 
 func (c *child) wait(ctx context.Context) error {

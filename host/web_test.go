@@ -308,7 +308,7 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	action, err := d.a.Book.Ask("sto_1", c, engine.Client("an AI client", "ann"))
 	must(t, err)
 	reply := func(by, id, answer, note string) {
-		d.send(by, cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: action, Answer: answer, Reason: note})
+		d.send(by, cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: action, Answer: answer, Reason: note, Attachments: []ledger.Attachment{attachmentOf("the-word-of-the-gate.png", "a door")}})
 	}
 	reply("eve", "act_eve", engine.ReplyDone, "7")
 	d.refused("act_eve", "eve is not one of the people of this factory")
@@ -324,11 +324,44 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	if e.Operation != engine.OpReplied || e.Subject != "sto_1" || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || !strings.Contains(e.Evidence, "it is ") || strings.Contains(e.Evidence, "the-word-of-the-gate") {
 		t.Errorf("the event is %+v", e)
 	}
-	if it, _ := d.a.item("sto_1"); it.Call != nil {
+	it, _ := d.a.item("sto_1")
+	if it.Call != nil {
 		t.Errorf("the action is still open: %+v", it.Call)
+	}
+	if door := attachmentOf("•••.png", "a door"); len(it.Attached) != 1 || it.Attached[0].SHA256 != door.SHA256 || strings.Contains(it.Attached[0].Name, "the-word") || it.Attached[0].Event != e.Sequence {
+		t.Errorf("the story holds the attachments %+v", it.Attached)
 	}
 	reply("bo", "act_late", engine.ReplyCannot, "")
 	d.refused("act_late", "there is no open action")
+}
+
+func TestAPersonTakesAnAttachmentAwayFromTheWeb(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.serve()
+	d.a.raise("sto_1")
+	d.send("ann", cloud.Act{ID: "act_tell", What: cloud.ActTell, About: "sto_1", Reason: "look", Attachments: []ledger.Attachment{attachmentOf("door.png", "a door"), attachmentOf("gate.png", "a gate")}})
+	told := d.settled("act_tell").Sequence
+	detach := func(by, id, name string) {
+		d.send(by, cloud.Act{ID: id, What: cloud.ActDetach, About: "sto_1", For: told, At: name})
+	}
+	detach("eve", "act_eve", "door.png")
+	d.refused("act_eve", "eve is not one of the people of this factory")
+	detach("ann", "act_odd", "wall.png")
+	d.refused("act_odd", "no attachment \"wall.png\" came to sto_1")
+	detach("ann", "act_away", "door.png")
+	e := d.settled("act_away")
+	if e.Operation != engine.OpAttachmentRemoved || e.Actor != "ann" || e.Subject != "sto_1" || e.Host != cloud.Web {
+		t.Errorf("the event is %+v", e)
+	}
+	it, err := d.a.item("sto_1")
+	must(t, err)
+	if left := it.ForWork(); len(left) != 1 || left[0].Name != "gate.png" {
+		t.Errorf("work is given %+v", left)
+	}
+	if _, err := d.a.Attachment(t.Context(), "sto_1", told, "door.png"); err == nil || !strings.Contains(err.Error(), "was taken away by ann") {
+		t.Errorf("what was taken away is had: %v", err)
+	}
 }
 
 func TestAnAnswerIsTakenBackFromTheWeb(t *testing.T) {
@@ -533,6 +566,7 @@ func TestARequestOfAClientAskedAgainLeadsToTheFirst(t *testing.T) {
 		return cloud.Act{ID: id, By: "Claude for ann", Person: "ann", What: cloud.ActRequest, Story: &cloud.Story{Text: text, Source: "mail", Link: "https://mail.example/1"}}
 	}
 	one, two := ask("act_one", " \r\nA letter to bo\r\nabout rain "), ask("act_two", "Something else")
+	one.Attachments, two.Attachments = []ledger.Attachment{attachmentOf("one.png", "rain")}, []ledger.Attachment{attachmentOf("two.png", "sun")}
 	must(t, w.obey(t.Context(), []cloud.Act{one, one, two, two}))
 	events, err := w.store.Read(0)
 	must(t, err)
@@ -540,8 +574,15 @@ func TestARequestOfAClientAskedAgainLeadsToTheFirst(t *testing.T) {
 	if created(events) != 1 || first.Session != "act_one" || first.Actor != "Claude for ann" || last.Session != "act_two" || last.Operation == cloud.OpRefused || last.Subject != first.Subject {
 		t.Fatalf("%d stories were made, and the acts are settled by %+v and %+v", created(events), first, last)
 	}
-	if it, err := w.item(first.Subject); err != nil || it.Title != "A letter to bo" || it.Text != one.Story.Text || it.Workflow != "letters" || it.Raised.For != "ann" {
-		t.Errorf("the request is %+v %v", it, err)
+	var again askedAgain
+	must(t, json.Unmarshal([]byte(last.Evidence), &again))
+	it, err := w.item(first.Subject)
+	must(t, err)
+	if len(it.Attached) != 2 || it.Attached[0].Attachment != one.Attachments[0] || it.Attached[1].Attachment != two.Attachments[0] || !slices.Equal(again.Attachments, two.Attachments) {
+		t.Errorf("the request holds the attachments %+v, and the second act says %+v", it.Attached, again)
+	}
+	if it.Title != "A letter to bo" || it.Text != one.Story.Text || it.Workflow != "letters" || it.Raised.For != "ann" {
+		t.Errorf("the request is %+v", it)
 	}
 }
 
@@ -981,7 +1022,7 @@ func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testin
 	d := newDesk(t)
 	d.a.serve()
 	must(t, d.a.Book.Create("sto_1", engine.Created{Title: "our own", Repository: "child"}, ann))
-	act := cloud.Act{ID: "act_tell", What: cloud.ActTell, About: "sto_1", Reason: "Cancel it"}
+	act := cloud.Act{ID: "act_tell", What: cloud.ActTell, About: "sto_1", Reason: "Cancel it", Attachments: []ledger.Attachment{attachmentOf("why.png", "a door")}}
 	d.send("bo", act)
 	e := d.settled("act_tell")
 	act.By = "bo"
@@ -990,6 +1031,9 @@ func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testin
 	must(t, err)
 	if len(it.Wishes) != 1 || it.Wishes[0].ID != e.Sequence || it.Wishes[0].From != "bo" || it.Wishes[0].Text != "Cancel it" || it.Wishes[0].State != engine.WishOpen || len(it.Messages) != 0 {
 		t.Errorf("the story holds %+v and %+v", it.Wishes, it.Messages)
+	}
+	if len(it.Attached) != 1 || it.Attached[0].Attachment != act.Attachments[0] || it.Attached[0].Event != e.Sequence || it.Attached[0].By != "bo" {
+		t.Errorf("the story holds the attachments %+v", it.Attached)
 	}
 	if e.Actor != "bo" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != engine.OpWishTold || e.Subject != "sto_1" {
 		t.Errorf("the event is %+v", e)

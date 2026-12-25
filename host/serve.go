@@ -122,7 +122,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell("the number of items that this machine begins with cannot be written: " + err.Error())
 		}
 	}
-	files, spared := f.taken()
+	files, spared, attached := f.taken()
 	for _, file := range f.runningFiles() {
 		if slices.Contains(files, file) {
 			continue
@@ -131,6 +131,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell(fmt.Sprintf("process group %d may be left from an earlier serve, and it was not ended: when it began is not known", g))
 		}
 	}
+	f.dropCopies(attached)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	for _, dir := range checkouts {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {

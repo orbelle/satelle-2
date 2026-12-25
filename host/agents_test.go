@@ -23,7 +23,7 @@ import (
 
 func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 	works := session{id: "ID", model: "MODEL", effort: "LEVEL", dir: "/work", git: "/owner/.git", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**", "docs"}, commands: []string{"/s/build"}}
-	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", prompt: "PROMPT", file: "/session/prompt.md"}
+	reads := session{id: "ID", dir: "/checkout", git: "/owner/.git", facts: "/facts", attached: "/came/with", prompt: "PROMPT", file: "/session/prompt.md"}
 	writes := session{id: "ID", dir: "/work", prompt: "PROMPT", file: "/session/prompt.md", writes: []string{"src/**"}}
 	finding := func(allowed, denied, folders string) string {
 		program, err := os.Executable()
@@ -52,7 +52,7 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allowedTools", "Edit(/src/**)", "Edit(/docs)", "Edit(/docs/**)", "Bash(/s/build)", "Bash(/s/build *)"}},
 		{"claude", reads, []string{"--print", "--session-id", "ID", "--output-format", "stream-json", "--verbose",
 			"--permission-mode", "dontAsk", "--permission-prompts", "none", "--setting-sources", "", "--strict-mcp-config", "--disable-slash-commands",
-			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts"}},
+			"--json-schema", verdictSchema, "--tools", "Read,Glob,Grep", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 		{"grok", works, []string{"--cwd", "/work", "--session-id", "ID", "--model", "MODEL", "--reasoning-effort", "LEVEL", "--output-format", "streaming-messages-json",
 			"--permission-mode", "auto", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
 			"--tools", "read_file,grep,list_dir,search_replace,write,run_terminal_cmd",
@@ -60,14 +60,14 @@ func TestEachProgramIsStartedWithThesePermissions(t *testing.T) {
 			"--allow", "Write(./docs)", "--allow", "Write(./docs/**)", "--allow", "Bash(/s/build)", "--allow", "Bash(/s/build *)", "--prompt-file", "/session/prompt.md"}},
 		{"grok", reads, []string{"--cwd", "/checkout", "--session-id", "ID", "--output-format", "streaming-messages-json",
 			"--permission-mode", "dontAsk", "--no-subagents", "--no-memory", "--no-plan", "--disable-web-search", "--verbatim",
-			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--prompt-file", "/session/prompt.md"}},
+			"--tools", "read_file,grep,list_dir", "--allow", "Read(/facts/**)", "--allow", "Read(/came/with/**)", "--prompt-file", "/session/prompt.md"}},
 		{"agy", works, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--model", "MODEL", "--effort", "LEVEL", "--mode", "auto",
 			"--settings", `{"permissions":{"allow":["read_file(/session)","read_file(/work)","read_file(/owner/.git)","write_file(/work/src)","write_file(/work/docs)","command(/s/build)","command(/s/build *)"],"deny":["read_url(*)","execute_url(*)","mcp(*)"]}}`,
 			"--disable-slash-commands", "--no-server"}},
 		{"agy", writes, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
 			"--settings", finding("read_file(/session) read_file(/work) write_file(/work/src)", "read_url(*) execute_url(*) mcp(*)", "/session /work"), "--disable-slash-commands", "--no-server"}},
 		{"agy", reads, []string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", verdictSchema, "--mode", "accept-edits",
-			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git"), "--disable-slash-commands", "--no-server", "--add-dir", "/facts"}},
+			"--settings", finding("read_file(/session) read_file(/checkout) read_file(/owner/.git) read_file(/came/with)", "read_url(*) execute_url(*) mcp(*) write_file(*)", "/session /checkout /owner/.git /came/with"), "--disable-slash-commands", "--no-server", "--add-dir", "/facts", "--add-dir", "/came/with"}},
 	} {
 		if got := adapters[c.program].args(c.session); !slices.Equal(got, c.want) {
 			t.Errorf("%s is started with\n%q\nand not\n%q", c.program, got, c.want)

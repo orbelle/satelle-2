@@ -328,10 +328,11 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	free := done
+	free, attached := done, ""
 	defer func() {
 		if err != nil {
 			free()
+			os.RemoveAll(attached)
 		}
 	}()
 	for _, name := range a.Secrets {
@@ -341,6 +342,11 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 		}
 		s.env = append(s.env, name+"="+value)
 	}
+	attached, list, err := f.attachmentList(ctx, s.item)
+	if err != nil {
+		return nil, nil, false, err
+	}
+	s.env = append(s.env, "SATELLE_ATTACHMENTS="+list)
 	h := handOf(ctx)
 	if !h.goes(beingStarted) {
 		return nil, nil, false, errHanded
@@ -375,7 +381,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	named := a
 	named.Command = filepath.Base(a.Command)
-	c := &child{file: file, scratch: scratch}
+	c := &child{file: file, scratch: scratch, attached: attached}
 	cmd, out, err := commands.Command(context.Background(), named, scratch)
 	if err == nil {
 		defer out.Close()
@@ -410,6 +416,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 		return engine.Report{}, err
 	}
 	defer os.RemoveAll(c.scratch)
+	defer os.RemoveAll(c.attached)
 	code, err := c.outcome()
 	if code == noProgram {
 		f.able.forgetTools()
@@ -478,8 +485,13 @@ func (f *Factory) limit(name string, agent Agent) (limit engine.Limit, reached b
 	return limit, time.Now().Before(limit.Until)
 }
 
-func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent, session, error) {
-	made := session{id: cmp.Or(a.Session, newUUID()), item: a.Item}
+func (f *Factory) session(ctx context.Context, a engine.Action) (_ setting, _ Agent, made session, err error) {
+	made = session{id: cmp.Or(a.Session, newUUID()), item: a.Item}
+	defer func() {
+		if err != nil {
+			os.RemoveAll(made.attached)
+		}
+	}()
 	s, err := f.setting(ctx, a)
 	if err != nil {
 		return s, Agent{}, made, err
@@ -590,6 +602,12 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 			facts = append(facts, fact{"answered by", "the orchestrator, " + r.By})
 		}
 	}
+	attached, copies, err := f.copies(ctx, s.item)
+	if err != nil {
+		return s, agent, made, err
+	}
+	made.attached = attached
+	facts = append(facts, attachmentFacts(copies)...)
 	if r := toldOf(s.item.Refused, a); r != nil {
 		refused, err := written(r.Call)
 		if err != nil {
@@ -715,9 +733,11 @@ func (f *Factory) perform(ctx context.Context, a engine.Action) (engine.Report, 
 			return engine.Report{}, err
 		}
 		if err := s.unlock(ctx); err != nil {
+			os.RemoveAll(made.attached)
 			return engine.Report{}, err
 		}
 		if err := s.begin(ctx, s.start(a.Visit), a.Revision.ID); err != nil {
+			os.RemoveAll(made.attached)
 			return engine.Report{}, err
 		}
 		env = s.env

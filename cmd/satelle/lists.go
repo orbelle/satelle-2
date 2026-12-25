@@ -380,7 +380,7 @@ func (c call) print(s host.Status) {
 		c.say("\nmessages to the orchestrator")
 		var rows [][]string
 		for _, w := range s.Wishes {
-			rows = append(rows, []string{fmt.Sprint(w.ID), w.Item, w.Step, plain(w.Title), plain(engine.As(w.From, w.Role)), plain(w.Text), age(time.Since(w.At))})
+			rows = append(rows, []string{fmt.Sprint(w.ID), w.Item, w.Step, plain(w.Title), plain(engine.As(w.From, w.Role)), plain(w.Text), age(time.Since(w.At)), attachedWith(s, w)})
 		}
 		c.table(rows)
 	}
@@ -701,6 +701,7 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 		}
 		return lines
 	}
+	lines = plainly(attachedLines(attachedTo(s, e.ID))...)
 	var runs []string
 	for _, l := range s.Runs {
 		if l.Item == e.ID && l.Gate != "" {
@@ -1240,6 +1241,10 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Takes                                                                       *engine.Takes
 		Changes                                                                     []engine.RunningChange
 		Raiser                                                                      struct{ Item, Step string }
+		Attachments                                                                 []ledger.Attachment
+		Answered                                                                    struct{ Attachments []ledger.Attachment }
+		Event                                                                       uint64
+		Name                                                                        string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1336,6 +1341,8 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		} else {
 			what = append(what, "answer", fmt.Sprint(said.Reply))
 		}
+	case engine.OpAttachmentRemoved:
+		what = append(what, plain(fmt.Sprintf("%q of %d", said.Name, said.Event)))
 	case engine.OpWishTold, engine.OpWishAnswered:
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
@@ -1349,6 +1356,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 			what = append(what, kindOf(said.Kind, said.Answer, false)+",", "recommends", said.Answer)
 		}
 	}
+	what = append(what, addedOf(append(said.Attachments, said.Answered.Attachments...))...)
 	if said.ForMessage != 0 {
 		what = append(what, "for message", fmt.Sprint(said.ForMessage))
 	}

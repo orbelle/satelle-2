@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -158,7 +159,7 @@ func TestWhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
 	goOn := []func(){a.paused("sto_disk1"), a.paused("sto_disk2")}
 	a.raise("sto_disk1")
 	a.atWork("sto_disk1")
-	a.raise("sto_disk2")
+	must(t, a.Book.Create("sto_disk2", engine.Created{Title: "sto_disk2", Repository: "child", Attachments: []ledger.Attachment{b.holdsContent("the door.png", "a door")}}, ann))
 	pid := a.atWork("sto_disk2")
 	lease := column(t, s.Owner, "SELECT id::text FROM cloud.leases WHERE host = 2")
 	r := b.handsOver()
@@ -172,12 +173,22 @@ func TestWhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
 	if e.Process.ID != keeperOf(pid) || dead(pid) || !exists(e.Process.File) || !exists(e.Process.Output) || e.Process.Deadline.IsZero() || !strings.Contains(e.Process.Output, e.Session) {
 		t.Errorf("the process %d is handed over as %+v", pid, e.Process)
 	}
+	reads := func(when string) {
+		t.Helper()
+		if data, err := os.ReadFile(b.copiesFor(e.Session)[0]); err != nil || string(data) != "a door" {
+			t.Errorf("%s the agent reads %q of what came with its story: %v", when, data, err)
+		}
+	}
+	reads("after the hand-over")
 	b.serveNext(takes)
+	b.says("this machine stands by")
+	reads("under the new program")
 	for _, let := range goOn {
 		let()
 	}
 	a.once("sto_disk1")
 	a.once("sto_disk2")
+	b.noCopies()
 }
 
 func (fl *fleet) able(agent string) {

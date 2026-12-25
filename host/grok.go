@@ -60,8 +60,10 @@ var grok = adapter{
 		for _, rule := range s.rules([]string{"Edit", "Write"}, "./", "Bash") {
 			args = append(args, "--allow", rule)
 		}
-		if s.facts != "" {
-			args = append(args, "--allow", "Read("+s.facts+"/**)")
+		for _, folder := range []string{s.facts, s.attached} {
+			if folder != "" {
+				args = append(args, "--allow", "Read("+folder+"/**)")
+			}
 		}
 		return append(args, "--prompt-file", s.file)
 	},

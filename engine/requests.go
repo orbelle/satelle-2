@@ -88,6 +88,9 @@ func (b *Book) LetIn(id string, c Created, by Actor) (raised string, sequence ui
 }
 
 func (b *Book) request(right, id string, c Created, by Actor) (raised string, sequence uint64, err error) {
+	if err := attachable(c.Attachments); err != nil {
+		return "", 0, err
+	}
 	raised = id
 	err = b.record(by, right, func() (entry, error) {
 		first, at, err := b.requested(c)

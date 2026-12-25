@@ -332,6 +332,7 @@ type process struct {
 	File     string
 	Output   string
 	Scratch  string `json:",omitempty"`
+	Attached string `json:",omitempty"`
 	Session  string `json:",omitempty"`
 	Agent    *Agent `json:",omitempty"`
 	Said     *spoken
@@ -346,7 +347,7 @@ type process struct {
 }
 
 func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
-	p = &process{ID: c.pid, File: c.file, Scratch: c.scratch, Output: filepath.Join(c.scratch, "out"), Session: c.session, Deadline: c.deadline,
+	p = &process{ID: c.pid, File: c.file, Scratch: c.scratch, Attached: c.attached, Output: filepath.Join(c.scratch, "out"), Session: c.session, Deadline: c.deadline,
 		Late: c.late, Over: c.exited, Lost: c.lost, Status: uint32(c.status)}
 	if c.session == "" {
 		return p, nil
@@ -378,7 +379,7 @@ func (c *child) recorded(f *Factory, l *loans) (p *process, err error) {
 }
 
 func (p *process) child(f *Factory) (*child, error) {
-	c := &child{pid: p.ID, file: p.File, scratch: p.Scratch, session: p.Session, deadline: p.Deadline,
+	c := &child{pid: p.ID, file: p.File, scratch: p.Scratch, attached: p.Attached, session: p.Session, deadline: p.Deadline,
 		late: p.Late, exited: p.Over, lost: p.Lost, status: syscall.WaitStatus(p.Status)}
 	if p.Agent == nil {
 		return c, nil
@@ -642,6 +643,7 @@ func (f *Factory) takeWork(e entry, open []engine.Action, mine bool) (why string
 		if p != nil {
 			end(p.File)
 			os.RemoveAll(p.Scratch)
+			os.RemoveAll(p.Attached)
 		}
 		return "another serve started it"
 	}
@@ -704,15 +706,16 @@ func (f *Factory) takeTasks(ctx context.Context, r *handover, open []engine.Acti
 	}
 }
 
-func (f *Factory) taken() (files, sessions []string) {
+func (f *Factory) taken() (files, sessions, attached []string) {
 	f.share.mu.Lock()
 	defer f.share.mu.Unlock()
 	for _, h := range f.share.hands {
 		if h.child != nil {
 			files, sessions = append(files, h.child.file), append(sessions, h.child.session)
+			attached = append(attached, h.child.attached)
 		}
 	}
-	return files, sessions
+	return files, sessions, attached
 }
 
 func (f *Factory) dropClosed() {

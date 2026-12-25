@@ -166,7 +166,10 @@ func (f *Factory) talker(ctx context.Context, source, name string) (string, Agen
 }
 
 func (f *Factory) answerTurn(ctx context.Context, it engine.Item, skill string, turn uint64, name string, agent Agent, s session) error {
-	defer os.RemoveAll(filepath.Join(f.sessionDir(s.id), "checkout"))
+	defer func() {
+		os.RemoveAll(filepath.Join(f.sessionDir(s.id), "checkout"))
+		os.RemoveAll(s.attached)
+	}()
 	var r engine.Report
 	err := f.prepareTalk(ctx, it, skill, &s)
 	if err == nil {
@@ -262,6 +265,12 @@ func (f *Factory) prepareTalk(ctx context.Context, it engine.Item, name string, 
 		slices.Sort(categories)
 		facts = append(facts, fact{"folder of the repositories, each under its name", "repositories"}, fact{"repositories", strings.Join(names, ", ")}, fact{"categories in use", strings.Join(categories, ", ")})
 	}
+	attached, copies, err := f.copies(ctx, it)
+	if err != nil {
+		return err
+	}
+	s.attached = attached
+	facts = append(facts, attachmentFacts(copies)...)
 	facts = append(facts, fact{"answer", "with the verdict passed: the reason is what the member reads, and stories are the drafts, which take the place of all that are not raised yet"},
 		fact{"answer without stories", "the drafts stay as they are"})
 	s.prompt = talkPrompt(skill, it, facts)
