@@ -31,6 +31,7 @@ func TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess(t *testing.T
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
+		"satelle.toml": settings("trial", "items = 1") + "[session]\ngone_after = \"1h\"\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"draft\"\nstuck = \"aside\"\n[steps.draft]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\ngates = [\"liked\"]\npass = \"bag\"\n" +
 			"[steps.bag]\nqueue = \"post\"\npass = \"sent\"\n[steps.sent]\nend = true\n[steps.aside]\npark = true\n[[route]]\nfrom = [\"draft\"]\nto = \"aside\"\n[[route]]\nfrom = [\"aside\"]\nto = \"draft\"\n" +
 			"[queues.post]\nworkflow = \"round\"\nstart = \"orchestrator\"\nmin = 1\n",
@@ -83,6 +84,10 @@ func TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess(t *testing.T
 		if !slices.ContainsFunc(log, func(e entry) bool { return e.Actor == want.actor && e.Did == want.did && want.is(e) }) {
 			t.Errorf("satelle log does not say all that %s %s: %+v", want.actor, want.did, log)
 		}
+	}
+
+	if s := m.status().Session; s.There || s.Heard != nil {
+		t.Errorf("after the acts of the client the status says of a session %+v", s)
 	}
 
 	list := w.browser.Click(w.browser.Open(w.server+"/clients"), "Made-up client")

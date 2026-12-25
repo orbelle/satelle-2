@@ -54,7 +54,8 @@ type Config struct {
 }
 
 type Session struct {
-	Skill string
+	Skill     string
+	GoneAfter *engine.Duration `toml:"gone_after"`
 }
 
 type Named struct {
@@ -464,6 +465,9 @@ func filesIn(dir string) (Config, error) {
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
+		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)
 	}
 	if p := c.Parallel; p != nil {
 		whole := *p

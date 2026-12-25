@@ -279,6 +279,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 		return host.Files(out, args)
 	}
 	name, args = resolved(name, args)
+	defer heard(ctx, name, args)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -328,6 +329,19 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	}
 	defer f.Close()
 	return do.run(c, f)
+}
+
+func heard(ctx context.Context, name string, args []string) (done func()) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return func() {}
+	}
+	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
+	done, err = host.HearSession(ctx, dir, form(), serves)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
+	}
+	return done
 }
 
 func resolved(name string, args []string) (string, []string) {

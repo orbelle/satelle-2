@@ -184,3 +184,22 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 		t.Errorf("status does not say what is wrong with the file:\n%s", text)
 	}
 }
+
+func TestStatusSaysWhetherASessionIsThereAndWhenItWasLastHeard(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	if text := printed(s); strings.Contains(text, "orchestrator:") {
+		t.Errorf("where no time is set it says of a session:\n%s", text)
+	}
+	heard := ago(2*time.Hour + time.Second)
+	for want, now := range map[string]host.Orchestrates{
+		"orchestrator: a session is there, last heard 2h ago":                       {There: true, Heard: heard},
+		"orchestrator: no session is there, last heard 2h ago, at " + clock(*heard): {Heard: heard},
+		"orchestrator: no session is there, and none was heard yet":                 {},
+	} {
+		s.Session = &now
+		if text := printed(s); !strings.Contains(text, "\n"+want+"\n") {
+			t.Errorf("it does not say %q:\n%s", want, text)
+		}
+	}
+}

@@ -27,6 +27,9 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
+The line that begins with `orchestrator:` says
+[whether an orchestrator session is there](#whether-an-orchestrator-session-is-there),
+in a factory that sets `session.gone_after`.
 "machines lack" names what a machine cannot use, and why. When git fails there in
 a repository, the line has the name of the machine, the repository and the words
 of git. `repository NAME` says that git cannot work in it at all, and the machine
@@ -344,7 +347,8 @@ says it without the question, as a script has to:
   what it does.
 - The orchestrator is not one of the four. It is a session of an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined.
-  Commands that change the factory are run on the prime.
+  Commands that change the factory are run on the prime. Satelle can say
+  [whether one is there](#whether-an-orchestrator-session-is-there).
 - Update the server before the machines, and every machine that does `lead` before
   one joins to do `own` or `watch`: a prime from before does not see such a machine,
   and gives it nothing.
@@ -2055,6 +2059,38 @@ satelle claude install brief
 For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
 where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
 reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
+
+## Whether an orchestrator session is there
+
+With `session.gone_after` in `satelle.toml`, Satelle keeps when an orchestrator session was last heard:
+
+```toml
+[session]
+gone_after = "15m"
+```
+
+- A session is heard by each `satelle` command that it runs, from the start of the command to its end. So a session that
+  waits with `satelle query --wait` is there for as long as it waits, and for `session.gone_after` after its last
+  command. A command that it left running, such as `satelle query --follow`, counts until it ends.
+- `satelle serve`, `satelle service run` and `satelle worker --start` count only when they are started, because they go on
+  after the session.
+- A command of a person does not count, nor does what an AI client does on the web, nor a command of an agent, a script
+  or a gate that Satelle started.
+- `satelle status` says one of these:
+  - `orchestrator: a session is there, last heard 4s ago`
+  - `orchestrator: no session is there, last heard 2h ago, at 2026-12-25 10:04:05`
+  - `orchestrator: no session is there, and none was heard yet`
+- `satelle status --json` has it as `Session`: `There` is true or false, `Heard` is when a session was last heard and is
+  left out when none was, and `GoneAfter` is the time that is set. A script reads `Session.There` to act when nobody
+  orchestrates.
+- The time is kept in a file of the machine and not in the ledger. After a restart of the machine or of `serve` it is
+  still known, and a session that does not come back is gone once its time is over.
+- The machines of a factory tell each other through the server, so a session on any of them counts. A machine that
+  becomes prime goes by what was last heard before. The time is that of the clock of the machine that heard the session.
+- Where the time cannot be written, the command names the reason on standard error and goes on.
+- A command that is killed at once was last heard up to 5 seconds before its end.
+
+Without the key nothing of this is kept or said.
 
 ## Permit what the auto mode refuses
 

@@ -349,6 +349,10 @@ type standing struct {
 			Prime, This, Serves bool
 		}
 	}
+	Session struct {
+		There bool
+		Heard *time.Time
+	}
 }
 
 func (s standing) prime() bool {

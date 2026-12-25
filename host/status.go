@@ -65,6 +65,8 @@ type Status struct {
 	Attached []Attachments `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
+
+	Session *Orchestrates `json:",omitempty"`
 }
 
 type Strayed struct {
@@ -247,6 +249,13 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
+	if after := c.Session.GoneAfter; after != nil {
+		heard, err := f.lastSession(f.role.known())
+		if err != nil {
+			return Status{}, err
+		}
+		s.Session = orchestrates(heard, *after, time.Now())
+	}
 	if now, err := f.served(); serving && err == nil {
 		s.Change, s.Serves = now.Change, now.Version
 	}

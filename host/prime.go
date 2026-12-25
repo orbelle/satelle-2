@@ -300,6 +300,9 @@ func (s *shift) take(ctx context.Context) error {
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
 	f.role.know(n.Hosts)
+	if err := f.hearOthers(n.Hosts); err != nil {
+		s.tell("when a session was last heard cannot be written: " + err.Error())
+	}
 	if f.share.busy() {
 		s.next = asked.Add(brisk)
 	}
