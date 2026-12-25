@@ -61,7 +61,7 @@ func TestAWaitingCallLeavesItsTurnToOthers(t *testing.T) {
 		all, over := newTurns(), make(chan struct{})
 		gate := all.gate(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/waits" {
-				mine := r.Context().Value(turnKey{}).(*turn)
+				mine := r.Context().Value(turnKey{}).(*place)
 				mine.leave(false)
 				<-over
 				if !mine.take(r.Context()) {
@@ -92,7 +92,7 @@ func TestAWaitingCallLeavesItsTurnToOthers(t *testing.T) {
 				t.Errorf("a call that waited is answered %d", code)
 			}
 		}
-		left := &turn{turns: all}
+		left := &place{turns: all}
 		if !left.take(t.Context()) {
 			t.Fatal("no turn is free")
 		}

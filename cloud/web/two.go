@@ -475,7 +475,7 @@ func (t *toolbox) answers(ctx context.Context, readings []pages.Reading, q asked
 		names = append(names, r.Factory)
 	}
 	_, acts := q.Parts["act"]
-	mine, _ := ctx.Value(turnKey{}).(*turn)
+	mine, _ := ctx.Value(turnKey{}).(*place)
 	for {
 		seen, _ := t.pages.Looks(ctx, names)
 		all := read(ctx)

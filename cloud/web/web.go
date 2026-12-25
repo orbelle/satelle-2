@@ -80,7 +80,7 @@ type Site struct {
 }
 
 func (s Site) Run(ctx context.Context) {
-	defer context.AfterFunc(ctx, s.web.stop)()
+	context.AfterFunc(ctx, s.web.stop)
 	s.web.pages.Run(ctx, s.web.Log)
 }
 

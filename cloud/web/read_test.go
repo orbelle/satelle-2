@@ -336,10 +336,10 @@ func TestAWaitTellsWhatBecameOfAnAct(t *testing.T) {
 
 func TestAWaitEndsWhenTheServerStopsOrTheClientIsEnded(t *testing.T) {
 	t.Parallel()
-	for name, end := range map[string]func(c *caller){
-		"the server stops": func(c *caller) { c.Stop() },
-		"the client is ended": func(c *caller) {
-			list := c.browser.Open(c.server + "/clients")
+	for name, end := range map[string]func(t *testing.T, c *caller){
+		"the server stops": func(_ *testing.T, c *caller) { c.Stop() },
+		"the client is ended": func(t *testing.T, c *caller) {
+			list := opened(t, c.browser, c.server+"/clients", "client")
 			number := regexp.MustCompile(`name="client" value="(\d+)"`).FindStringSubmatch(list.Body)
 			c.browser.Submit(list, "/clients", url.Values{"client": {number[1]}})
 			c.factory.story("sto_2", "Sonnet")
@@ -356,7 +356,7 @@ func TestAWaitEndsWhenTheServerStopsOrTheClientIsEnded(t *testing.T) {
 				t.Fatalf("the wait ends at once with %s", got.text)
 			case <-time.After(2 * time.Second):
 			}
-			end(c)
+			end(t, c)
 			got := c.early(done)
 			want := map[string]string{"the server stops": `"unchanged":["stories"]`, "the client is ended": "not signed in any more"}[name]
 			if !strings.Contains(got.text, want) || strings.Contains(got.text, "Sonnet") {

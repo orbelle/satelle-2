@@ -24,7 +24,7 @@ func newTurns() turns {
 	return turns{held: make(chan struct{}, atWork+atWait), work: make(chan struct{}, atWork)}
 }
 
-type turn struct {
+type place struct {
 	turns
 	mu   sync.Mutex
 	has  bool
@@ -35,7 +35,7 @@ type turnKey struct{}
 
 func (t turns) gate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
-		mine := &turn{turns: t}
+		mine := &place{turns: t}
 		if !mine.take(r.Context()) {
 			busy(out)
 			return
@@ -47,38 +47,38 @@ func (t turns) gate(next http.Handler) http.Handler {
 	})
 }
 
-func (t *turn) take(ctx context.Context) bool {
+func (p *place) take(ctx context.Context) bool {
 	select {
-	case t.held <- struct{}{}:
+	case p.held <- struct{}{}:
 	default:
 		return false
 	}
 	waited := time.NewTimer(longWait)
 	defer waited.Stop()
 	select {
-	case t.work <- struct{}{}:
-		t.mu.Lock()
-		defer t.mu.Unlock()
-		if t.has = !t.over; !t.has {
-			<-t.work
-			<-t.held
+	case p.work <- struct{}{}:
+		p.mu.Lock()
+		defer p.mu.Unlock()
+		if p.has = !p.over; !p.has {
+			<-p.work
+			<-p.held
 		}
-		return t.has
+		return p.has
 	case <-waited.C:
 	case <-ctx.Done():
 	}
-	<-t.held
+	<-p.held
 	return false
 }
 
-func (t *turn) leave(over bool) {
-	t.mu.Lock()
-	defer t.mu.Unlock()
-	if t.over = t.over || over; t.has {
-		<-t.work
-		<-t.held
+func (p *place) leave(over bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.over = p.over || over; p.has {
+		<-p.work
+		<-p.held
 	}
-	t.has = false
+	p.has = false
 }
 
 type waits struct {
