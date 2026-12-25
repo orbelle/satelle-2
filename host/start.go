@@ -159,7 +159,14 @@ func (s Start) bring(ctx context.Context) error {
 	if err := plain("the factory", s.From); err != nil {
 		return err
 	}
-	return cloned(ctx, s.From, "", s.Root)
+	err := cloned(ctx, s.From, "", s.Root)
+	if err == nil {
+		return nil
+	}
+	if why := tokenRefused(err.Error(), false); why != "" {
+		return errors.Join(err, s.tellsRefused(ctx, why))
+	}
+	return err
 }
 
 func cloned(ctx context.Context, from, branch, to string) error {

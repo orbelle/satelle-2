@@ -63,6 +63,8 @@ type able struct {
 	by     string
 	unread string
 	whole  bool
+	denied string
+	untold string
 	looked bool
 	hub    string
 	noting sync.Mutex
@@ -74,7 +76,7 @@ type able struct {
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Pressed: a.by, Lacks: map[string]string{}, Load: load}
+	o := offer{Items: a.items, Full: a.full, Pressed: a.by, Lacks: map[string]string{}, Load: load, KeyRefused: a.denied, KeyWaits: a.untold}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -122,7 +124,7 @@ func (a *able) heard(err error) {
 func (f *Factory) unchecked() bool {
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	return f.role.started && !f.able.whole
+	return (f.role.started || f.remoteID != "") && !f.able.whole
 }
 
 func (f *Factory) noteLacks() error {
@@ -337,7 +339,8 @@ func (f *Factory) learn(ctx context.Context) error {
 			return err
 		})
 		good, tries := again, f.role.started || f.able.reads(remoteOf(name))
-		if tries {
+		fetches := tries || f.remoteID != "" && os.Getenv(gitToken) != ""
+		if fetches {
 			good = accessGood
 		}
 		look(remoteOf(name), good, again, func() error {
@@ -345,8 +348,11 @@ func (f *Factory) learn(ctx context.Context) error {
 			if why := f.begun.Repositories[name]; err != nil && why != "" {
 				return errors.New(why)
 			}
-			if err != nil || !tries {
+			if err != nil || !fetches {
 				return err
+			}
+			if !tries {
+				return r.gives(ctx, remote)
 			}
 			return r.lets(ctx, remote)
 		})
@@ -368,8 +374,14 @@ func (f *Factory) learn(ctx context.Context) error {
 	if self.TakesNone() {
 		agents = nil
 	}
+	concealKeys(agents)
+	comes := f.comes(f.remoteID)
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		look(agentOf(name), agentGood, agentBad, func() error {
+		bad := agentBad
+		if comes && len(agents[name].given()) != 0 {
+			bad = secretBad
+		}
+		look(agentOf(name), agentGood, bad, func() error {
 			ctx, cancel := context.WithTimeout(ctx, trying)
 			defer cancel()
 			return f.answers(ctx, name, agents[name], c)
@@ -380,18 +392,30 @@ func (f *Factory) learn(ctx context.Context) error {
 	}
 	f.able.keepOnly(known)
 	f.able.sees(known)
-	f.able.mu.Lock()
-	f.able.whole = f.able.whole || ctx.Err() == nil
-	f.able.mu.Unlock()
+	if ctx.Err() == nil {
+		refused, waits := f.judgeKeys(c, agents)
+		f.able.mu.Lock()
+		f.able.denied, f.able.untold, f.able.whole = refused, waits, refused == "" && waits == ""
+		f.able.mu.Unlock()
+	}
 	return f.noteLacks()
 }
 
-func (r Repository) lets(ctx context.Context, remote string) error {
+func (r Repository) gives(ctx context.Context, remote string) error {
 	ctx, cancel := context.WithTimeout(ctx, trying)
 	defer cancel()
 	if _, err := r.tree().git(ctx, "ls-remote", "--exit-code", remote, "refs/heads/"+r.Branch); err != nil {
 		return fmt.Errorf("branch %s of the remote %s cannot be read: %w", r.Branch, remote, err)
 	}
+	return nil
+}
+
+func (r Repository) lets(ctx context.Context, remote string) error {
+	if err := r.gives(ctx, remote); err != nil {
+		return err
+	}
+	ctx, cancel := context.WithTimeout(ctx, trying)
+	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
 		return onlyReads(fmt.Sprintf("it only reads: the remote %s takes no push, so it gets gates and commands without writes, and no step of an agent and no command with writes: %v", remote, err))
 	}

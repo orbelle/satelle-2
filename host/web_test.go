@@ -644,7 +644,7 @@ func TestAStoryAtItsFirstStepIsGivenAnotherRepository(t *testing.T) {
 func TestThePrimeStartsStopsAndSwitchesRemotesForThePersonOnTheWeb(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
-	d.a.edit(configFile, people, strings.Replace(farAway, "tries = 1\n", "tries = 1\nby = [\"editor\"]\n", 1)+people)
+	d.a.edit(configFile, people, strings.Replace(passed, "tries = 1\n", "tries = 1\nby = [\"editor\"]\n", 1)+people)
 	for name, text := range farScripts() {
 		write(t, filepath.Join(d.a.Root, folder, "scripts", name), "#!/bin/sh\nstage="+t.TempDir()+"\n"+text)
 		must(t, os.Chmod(filepath.Join(d.a.Root, folder, "scripts", name), 0o755))

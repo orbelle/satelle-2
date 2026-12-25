@@ -16,10 +16,12 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 )
 
+var ErrKey = errors.New("the private key cannot be read: it is not one that satelle key new made")
+
 func private(text string) (ed25519.PrivateKey, error) {
 	seed, err := base64.StdEncoding.DecodeString(strings.TrimSpace(text))
 	if err != nil || len(seed) != ed25519.SeedSize {
-		return nil, errors.New("the private key cannot be read: it is not one that satelle key new made")
+		return nil, ErrKey
 	}
 	return ed25519.NewKeyFromSeed(seed), nil
 }
@@ -37,20 +39,50 @@ func LoginWithKey(ctx context.Context, address, text string) (SignIn, error) {
 	if err != nil {
 		return SignIn{}, err
 	}
-	return take(server, func(replaces string) (c cloud.Credential, err error) {
-		var given cloud.Challenge
-		if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.ChallengePath, "", nil, &given); err != nil {
-			return c, err
-		}
-		said, err := json.Marshal(cloud.Statement{Server: server, Key: fingerprint(key), Host: machine, At: time.Now().UTC(), Value: given.Value})
-		if err != nil {
-			return c, err
-		}
-		signed := cloud.Signed{Statement: string(said), Replaces: replaces}
-		signed.Signature = ed25519.Sign(key, signed.Message())
-		err = ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.KeyTokenPath, "", signed, &c)
+	return take(server, func(replaces string) (cloud.Credential, error) { return redeem(ctx, server, machine, key, replaces) })
+}
+
+func redeem(ctx context.Context, server, machine string, key ed25519.PrivateKey, replaces string) (c cloud.Credential, err error) {
+	var given cloud.Challenge
+	if err := ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.ChallengePath, "", nil, &given); err != nil {
 		return c, err
-	})
+	}
+	said, err := json.Marshal(cloud.Statement{Server: server, Key: fingerprint(key), Host: machine, At: time.Now().UTC(), Value: given.Value})
+	if err != nil {
+		return c, err
+	}
+	signed := cloud.Signed{Statement: string(said), Replaces: replaces}
+	signed.Signature = ed25519.Sign(key, signed.Message())
+	err = ask(ctx, cloud.ServerName, http.MethodPost, server+cloud.KeyTokenPath, "", signed, &c)
+	return c, err
+}
+
+func TryKey(ctx context.Context, address, text, factory string) (err error) {
+	key, err := private(text)
+	if err != nil {
+		return err
+	}
+	server, machine, err := start(address)
+	if err != nil {
+		return err
+	}
+	c, err := redeem(ctx, server, machine, key, "")
+	if err != nil {
+		return err
+	}
+	s := SignIn{Server: server, Token: c.Token}
+	defer func() {
+		late, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+		defer cancel()
+		if left := s.server(late, http.MethodPost, cloud.RevokePath, nil, nil); left != nil {
+			err = errors.Join(err, fmt.Errorf("the sign-in that tried the key could not be ended: %w", left))
+		}
+	}()
+	if s.Hub, err = cloud.Origin(c.Hub); err != nil {
+		return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
+	}
+	_, err = s.Head(ctx, factory)
+	return err
 }
 
 func (s SignIn) server(ctx context.Context, method, path string, body, into any) error {

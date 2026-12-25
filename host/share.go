@@ -770,6 +770,9 @@ type offer struct {
 	Remote string `json:"remote,omitempty"`
 	Short  string `json:"short,omitempty"`
 
+	KeyRefused string `json:"key_refused,omitempty"`
+	KeyWaits   string `json:"key_waits,omitempty"`
+
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
