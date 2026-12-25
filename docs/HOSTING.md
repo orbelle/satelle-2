@@ -1,9 +1,8 @@
 # Hosting satelle-server
 
 One service is hosted: `satelle-server`, for people and machines. This repository
-defines its container image in `satelle-server.Dockerfile`. A second image,
-`satelle-hub.Dockerfile`, is still made for those who
-[run two services](#from-two-services-to-one). A third, `satelle-worker.Dockerfile`,
+says in `images.toml` what its container image holds. A second image, `hub`, is still
+made for those who [run two services](#from-two-services-to-one). A third, `worker`,
 is [a worker of a factory](RUN.md#a-worker-in-a-container) and is not deployed as a service. satelle-2 builds and
 publishes the images on the factory's machine. One GitHub workflow copies the
 worker's to `ghcr.io/orbelle/satelle-2-worker`, and another swaps those of the
@@ -202,28 +201,34 @@ Move in this order. No machine signs in again, and no factory stops.
 
 ## The images
 
-| Image | Dockerfile | Program built by | Setting for its own address |
-|---|---|---|---|
-| `satelle-2-server:<commit>` | `satelle-server.Dockerfile` | `scripts/build-satelle-server.sh` | `SATELLE_SERVER_BASE_URL` |
-| `satelle-2-hub:<commit>` | `satelle-hub.Dockerfile` | `scripts/build-satelle-hub.sh` | `SATELLE_HUB_BASE_URL` |
-| `satelle-2-worker:<commit>` | `satelle-worker.Dockerfile` | `cmd/dist`, as the release publishes it | none |
+| Image | Program built by | Setting for its own address |
+|---|---|---|
+| `satelle-2-server:<commit>` | `scripts/build-satelle-server.sh` | `SATELLE_SERVER_BASE_URL` |
+| `satelle-2-hub:<commit>` | `scripts/build-satelle-hub.sh` | `SATELLE_HUB_BASE_URL` |
+| `satelle-2-worker:<commit>` | `cmd/dist`, as the release publishes it | none |
 
+- `images.toml` names all that the images hold and how each starts: the packages, files,
+  folders, account, program, user, environment, ports and labels. `cmd/images` makes the
+  archives from it, without docker and without the rights of root. It runs nothing of an image.
 - The image of the hub is only for those who still run two services.
-- The server and the hub are each a static binary in a `scratch` image, run as `10001:10001`. Both
-  also hold the CA roots of the builder, and the server an empty
-  `/tmp`. None declares a volume.
+- The server and the hub are each a static binary in an image that is empty otherwise, run as
+  `10001:10001`. Both also hold the CA roots of Debian's package `ca-certificates`, and the
+  server an empty `/tmp`. None declares a volume.
 - The worker's image is Debian with git, the CA roots, `ps`, `tini`, `xz` and the
   released `satelle`, run as `10001:10001`. It holds no agent program, tool, factory
   or secret.
-- `scripts/release/build.sh` builds the three and saves each as the archive that
+- The packages are the newest that Debian has when the image is built. Debian's signature
+  and each sha256 are checked. A package whose install script nobody has looked at, so that
+  `scripts` in `images.toml` does not name it, stops the build.
+- `scripts/release/build.sh` builds the three, each as the archive that
   `release.json` names, with its digest. The worker's is published as
   `ghcr.io/orbelle/satelle-2-worker`. The app on Fly is `satelle-2-server`, and `satelle-2-hub`
   until it is retired.
 - `satelle-hub.version` in `.version` holds `MAJOR.MINOR` for all of them. Each is
   stamped with the version and the commit it is built from
-  ([Version numbering](RUN.md#version-numbering)): the build arguments `VERSION`
-  and `COMMIT` name them, and without one it is read from the Git history of the
-  build context. `satelle-server version` and `satelle-hub version` print both.
+  ([Version numbering](RUN.md#version-numbering)): `VERSION` and `COMMIT` in the
+  environment of its build script name them, and without one it is read from the Git
+  history of the checkout. `satelle-server version` and `satelle-hub version` print both.
 
 ## The network
 

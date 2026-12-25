@@ -48,7 +48,7 @@ func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
 		if !slices.Contains(used, modulePath+program) {
 			t.Errorf("AC2: the packages of %s are not found", program)
 		}
-		for _, only := range []string{"cloud/oidctest", "cloud/cloudtest", "cloud/posttest", "internal/browsertest", "internal/pgtest", "internal/testutil"} {
+		for _, only := range []string{"cloud/oidctest", "cloud/cloudtest", "cloud/posttest", "internal/browsertest", "internal/imagetest", "internal/pgtest", "internal/testutil"} {
 			if slices.Contains(used, modulePath+only) {
 				t.Errorf("AC2: %s is built from %s, which is only for tests", program, only)
 			}
@@ -58,7 +58,7 @@ func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
 
 var (
 	programs = []string{"cmd/satelle", "cmd/satelle-server", "cmd/satelle-hub"}
-	tools    = []string{"cmd/dist", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap"}
+	tools    = []string{"cmd/dist", "cmd/images", "cmd/validate-release", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap"}
 )
 
 func unneeded(listed string) (found []string) {
@@ -160,7 +160,7 @@ func TestAC4NoScriptOrDocumentNamesWhatIsGone(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
 	files := []string{".version"}
-	for _, pattern := range []string{"Makefile", "*Dockerfile", "*.md", "docs/*.md", "scripts/*", "scripts/release/*", ".github/workflows/*"} {
+	for _, pattern := range []string{"Makefile", "images.toml", "*.md", "docs/*.md", "scripts/*", "scripts/release/*", ".github/workflows/*"} {
 		matches, err := filepath.Glob(filepath.Join(root, filepath.FromSlash(pattern)))
 		if err != nil || len(matches) == 0 {
 			t.Fatalf("AC4: %s matches %d files, %v", pattern, len(matches), err)

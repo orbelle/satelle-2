@@ -2,10 +2,7 @@ package testutil
 
 import "os"
 
-const (
-	PublishedLine   = "2.3"
-	ServerBuildStep = "RUN sh scripts/build-satelle-server.sh /satelle-server\n"
-)
+const PublishedLine = "2.3"
 
 var toolchainVariables = []string{"PATH", "HOME", "TMPDIR", "XDG_CONFIG_HOME", "XDG_CACHE_HOME",
 	"GOROOT", "GOPATH", "GOCACHE", "GOMODCACHE", "GOENV", "GOFLAGS", "GOPROXY", "GOPRIVATE", "GONOPROXY",
