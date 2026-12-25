@@ -362,7 +362,7 @@ func TestAC1AClientRegistersWithOrWithoutAName(t *testing.T) {
 			t.Errorf("AC1: with %s the client gets no code", name)
 		}
 	}
-	if list := b.Open(server + "/clients"); strings.Contains(list.Body, `name="client"`) {
+	if list := b.Open(server + "/clients"); strings.Contains(list.Body, `id="client-`) {
 		t.Errorf("AC1: a client that did not come back is listed:\n%s", list.Body)
 	}
 
@@ -446,9 +446,9 @@ func TestAC2ThePersonSeesWhoAsksAllowsItAndEndsIt(t *testing.T) {
 	if device := b.Open(server + "/device"); !strings.Contains(device.Body, `Connected AI clients</a>`) || !strings.Contains(device.Body, `<a href="/clients">`) {
 		t.Errorf("AC2: the pages do not lead to the clients:\n%s", device.Body)
 	}
-	list := b.Open(server + "/clients")
+	list := opened(t, b, server+"/clients", "client")
 	const said = "<h1>Connected AI clients</h1>\n<p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>"
-	if !strings.Contains(list.Body, said) || !strings.Contains(list.Body, "<td>Trial</td>") || !strings.Contains(list.Body, "client.example") {
+	if !strings.Contains(list.Body, said) || !strings.Contains(list.Body, ">Trial</a></td>") || !strings.Contains(list.Body, "client.example") {
 		t.Errorf("AC2: the list of clients:\n%s", list.Body)
 	}
 	number := regexp.MustCompile(`name="client" value="(\d+)"`).FindStringSubmatch(list.Body)

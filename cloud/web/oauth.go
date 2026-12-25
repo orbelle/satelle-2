@@ -299,7 +299,7 @@ func (w *web) clients(out http.ResponseWriter, r *http.Request, s session) error
 	if err != nil {
 		return err
 	}
-	return w.show(out, http.StatusOK, view{Page: "clients", Session: &s, Clients: clients, Factories: factories, Asking: asking{Resource: w.Base + mcpPath}})
+	return w.show(out, http.StatusOK, view{Page: "clients", Session: &s, Clients: clients, Factories: factories, Asking: asking{Resource: w.Base + mcpPath}, Open: r.URL.Query().Get("open")})
 }
 
 func (w *web) endClient(out http.ResponseWriter, r *http.Request, s session) error {

@@ -311,7 +311,7 @@ func TestEveryListOfFactoriesIsByNameWhoeverOwnsThem(t *testing.T) {
 	}
 	const tiles = `<li class="panel tile"><h2><a href="[^"]*">([^<]*)</a>`
 	ordered("the page Factories", b.Open(server+"/f/").Body, tiles)
-	ordered("the choice for a client", b.Open(server+"/clients").Body, `>let it change ([^<]*)</a>`)
+	ordered("the choice for a client", opened(t, b, server+"/clients", "client").Body, `>let it change ([^<]*)</a>`)
 	told, _ := called(t, session, "factories", nil)
 	ordered("the tool of a client", told, `"factory":"([^"]*)"`)
 	ten.story("sto_2", "Ode to snow")

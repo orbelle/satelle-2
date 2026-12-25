@@ -70,19 +70,24 @@ type troubles struct {
 	Cleared int
 	Shown   bool
 	Turn    string
+	Stays   string
 }
 
 func (p page) Issues() troubles {
 	seen, hidden := parted(p.kept.found(p.now), p.issues)
 	t := troubles{table: p.table("issues", ""), Size: len(seen), Cleared: len(hidden), Shown: p.query.Get("cleared") != ""}
-	t.Class, t.Heads = "issues", []string{"ID", "Issue", "Where", "What follows", "When", ""}
+	t.Class, t.Heads = "issues", []string{"ID", "Issue", "Where", "What follows", "When"}
 	turn := maps.Clone(p.query)
+	turn.Del("stays")
 	if turn.Del("cleared"); !t.Shown {
 		turn.Set("cleared", "1")
 	}
 	t.Turn = "?" + turn.Encode()
 	if t.Shown {
 		seen = append(seen, hidden...)
+	}
+	if i := slices.IndexFunc(seen, func(i issue) bool { return i.Key == p.query.Get("stays") }); i >= 0 {
+		t.Stays = seen[i].Name + " stays: it got worse after the page was shown."
 	}
 	for n, i := range seen {
 		r, when := p.row(i.Key, i.Follows), p.lasts(i)
@@ -97,18 +102,20 @@ func (p page) Issues() troubles {
 			who.Text, who.Label = none, ""
 		}
 		when.Class = "updated"
-		clears := cell{Class: "clears"}
-		switch {
-		case n >= t.Size:
-			r.Quiet, clears.Badge = true, &chip{Class: toneOff, Text: "cleared"}
-		case i.warns() && i.Level == i.record.Level && p.Account != nil:
-			clears.Clear = &clearing{Action: p.issueAt(i.record.ID) + "/clear", Token: p.Account.Form, Level: i.Level, Name: i.Name + ": " + i.Trouble}
+		cleared := n >= t.Size
+		if cleared {
+			r.Quiet, r.Cells[0].Waits = true, "cleared, "+r.Cells[0].Waits
 		}
-		r.Cells = []cell{{Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], when, clears}
+		r.Cells = []cell{{Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], when}
 		if r.Open {
 			r.Fields, r.Leads = p.dressed(i)
 			r.Fields = append(r.Fields, p.recorded(i.now())...)
 			r.Fields = append(r.Fields, field{Label: "Address", List: []point{{Href: p.issueAt(i.record.ID), Text: i.record.ID}}})
+			if !cleared && i.warns() && i.Level == i.record.Level && p.Account != nil {
+				r.Deeds = []deed{{Action: p.issueAt(i.record.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "level", Value: fmt.Sprint(i.Level)}},
+					Button: "Clear", Label: "Clear " + i.Name + ": " + i.Trouble,
+					Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when the trouble begins again or gets worse."}}
+			}
 		}
 		t.Rows = append(t.Rows, r)
 	}

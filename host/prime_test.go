@@ -3,7 +3,6 @@ package host
 import (
 	"context"
 	"encoding/json"
-	"html"
 	"io"
 	"log"
 	"net/http"
@@ -690,12 +689,7 @@ func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) 
 	m.raise("sto_1")
 	m.until("it works alone", func() bool { return m.ended("sto_1") })
 
-	page := b.Open(m.server + "/keys")
-	mark := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(page.Body)
-	if mark == nil {
-		t.Fatalf("the page shows no key:\n%s", page.Body)
-	}
-	b.Submit(page, "/keys", url.Values{"key": {html.UnescapeString(mark[1])}})
+	revokes(t, b, m.server)
 	m.says("is no longer good")
 	m.until("it may not act", func() bool { _, may := m.role.may(); return !may })
 	m.raise("sto_2")

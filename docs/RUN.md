@@ -383,7 +383,8 @@ satelle login URL --key --key-from "read-secret nuc"
   signs machines in as devices that can only work for that factory. Several may
   use it at once.
 - When a key is lost or no longer needed, find its name with `satelle key ls` and
-  end it with `satelle key revoke NAME`: the machines that it signed in stop.
+  end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
+  open the key on the page Settings and press Revoke.
 
 ## The service
 
@@ -623,6 +624,11 @@ you may not open it. The list works by keyboard as the menu of the person does, 
 has the names only, and the page Factories has the numbers. Of a factory in which you only follow your own requests the list says
 nothing but the name. If you have one factory there is no list, and its name leads to Active.
 
+No row of a list has a button that changes something, on any page. A row opens, copies its ID or
+filters the list by a label. What can be done is in the opened row, and a sentence before each
+button says what follows from it. This works without scripts, by keyboard, on a narrow screen and in
+both themes.
+
 Active shows Issues, Actions, Running and Next, in this order. Issues is there only while there
 is one, or one that you cleared: see "Issues on Active". The other three are always there,
 and each says so when it holds nothing. The numbers in the menu are those of their rows.
@@ -653,14 +659,15 @@ these views, by the first that holds:
 Machines starts with the applied commit and the load of the groups, a bar for each with its
 count and its state. Its table has a line for each machine: the name, the alias, whose it is, the
 version, the role, the places and when it was last seen. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
-`code@home`, and a machine without one has a dash there. No line of the table opens. Why a
+`code@home`, and a machine without one has a dash there. No line of this table opens. Why a
 machine takes more or fewer items, how many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`. Under the table each remote has one line: its name, on
 or off, how many of its machines there are and the most there may be, as in `far, on, 2 of 3 machines`.
-The page also lists each schedule with its last
-run, how that ended, when the next is due, and the forms to start it, put it
-on hold and take it off. A task that found nothing to do is in no view: the last run links to
-it. The search looks through all views. A click on a category or a tag opens Stories
+Below them is a row for each schedule, with whether it waits, runs or is on hold, when it is due and
+the next time. It opens to the run that goes and the last one of each machine or of the factory, how
+that ended, and the forms to start it, put it on hold and take it off. After one of them the page
+shows that schedule open, with what was sent. A task that found nothing to do is in no view: the last
+run links to it. The search looks through all views. A click on a category or a tag opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
 Above the list of the page Stories is one filter for All and one for each view that
@@ -905,17 +912,18 @@ What is under Actions has no row in Issues as well, whoever the action is for: a
 was not sent, a step that no machine can do, and what stands still at a queue or a parked step.
 The row is there again once the action is over and the trouble is not.
 
-A row that only slows work or costs nothing is a warning, and has a button Clear. It is then
+A row that only slows work or costs nothing is a warning, and opens to the button Clear. It is then
 gone for you, on each of your devices, and stays for the other members. Nothing changes in the
 factory, and nothing is written to its ledger. A row that stops work has no such button. A
 cleared row comes back when its trouble has ended and begins again, or when it gets worse: it
 stops work now, or it slows work and cost nothing before. Other words, another number or another machine in
 the same row do not bring it back. That you cleared it is an entry in the record of the issue, which the
 others read. A trouble that ends and begins again between two looks of the server is one trouble. While no
-machine is prime, no trouble counts as ended.
+machine is prime, no trouble counts as ended. When the trouble got worse after the page was shown,
+the row stays, open, and a line above the list says why.
 
-Below the list a link shows the cleared rows again, last, with who can mend each, and
-hides them again. They come into view with `cleared=1` in the address.
+Below the list a link shows the cleared rows again, last, each with `cleared` and who can mend it,
+and hides them again. They come into view with `cleared=1` in the address.
 
 The heading and the tile of the factory count the rows that you see, without the cleared ones.
 
@@ -1029,7 +1037,8 @@ A member can ask in Slack and read the answers there, when the server has
    whether the app may come in. A factory has one workspace.
 2. In Slack, invite the app to the channel.
 3. Copy the link of the channel in Slack, and name it on the page. A channel belongs to one
-   factory, and a factory can have several.
+   factory, and a factory can have several. The page lists them, and a channel opens to the
+   button Stop listening.
 
 Everybody in the channel reads the answers there, also who is no member of the factory.
 
@@ -1113,7 +1122,7 @@ off and on again. Mail that comes while it is off is declined. The factory needs
   DMARC, an automatic answer, one from a mailing list, and what comes after 20 requests of one
   sender or 100 mails of the factory within a day. No agent sees it.
 
-The same page lists what is held, with the reason. **Let in** makes it a request in your name,
+The same page lists what is held, with the reason. Open a mail to deal with it. **Let in** makes it a request in your name,
 or adds it to the request that it answers. **Drop** deletes its words. **Invite** opens the page
 of the members with the address filled in. Letting a mail in makes nobody a member: the next one
 from there is held again, unless it answers a request that was let in. What nobody deals with is dropped
@@ -1136,7 +1145,7 @@ answer in the same exchange:
   is above waits, and so does all mail while the quota of Resend is reached. The page of the request and
   [Issues](#issues-on-active) say why.
 - After a mail bounced or was marked as spam, nothing more goes to that address. The page of the mail
-  lists it with the reason, and **Send again** lifts that.
+  lists it with the reason. Open the address, and **Send again** lifts that.
 
 `satelle log` shows who switched the address on or off, who dropped a mail and who let mail go to an
 address again, without any address.
@@ -1155,8 +1164,9 @@ for a change of the process. The request starts nothing: it waits until somebody
 up or declines it. `satelle story show ID` and the page of the request say what became of
 it, and why.
 
-Somebody with `manage` finds the open ones on the page Process, takes up those that are
-ticked as one story, or declines one with a reason. In a shell:
+Somebody with `manage` finds the open ones on the page Process. A request opens to its words and to
+Decline, which needs a reason. The form below the list takes up those that are ticked there as one
+story. While that waits for a machine, or when a decline was refused, the row says so. In a shell:
 
 ```sh
 satelle process ls
@@ -1345,7 +1355,7 @@ For both ways:
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
-- On the web the button Take back is under Actions, in the row of the answer below the open actions. It is also in the
+- On the web the button Take back is under Actions: open the row of the answer, below the open actions. It is also in the
   opened row of the item, on the page of the item and on the page of the answer. An answer that was given in a terminal
   has no row there, and is taken back with `satelle take-back`. The button works before a machine has taken
   the answer and after it. You are back at Active, and there the action is in the list at once. It has its form again
@@ -2025,9 +2035,9 @@ Where you only follow your own requests, it reads those alone.
 A token of a machine and a key are not taken.
 
 To let a client change a factory, open **Connected AI clients** in the menu of the person,
-choose the factory beside the client, then Allow. A client that asks for a change
+open the client, choose the factory, then Allow. A client that asks for a change
 without that access is told the address of the same page, and can give it to you.
-The access is for one factory. End beside its name takes it away at once.
+The access is for one factory. "End its changes" in the opened client takes it away at once.
 
 What the client does is recorded as made by the client for you, such as
 `Claude for ann`. An answer or a move that the workflow leaves to a person alone
@@ -2039,8 +2049,8 @@ Where a factory describes roles, a client may do at most what your roles there a
 and never answers an action that only the operator can answer, or applies settings. See "What a role may do"
 in [The files of a factory](SUBSTRATE.md).
 
-To end the access of a client, open **Connected AI clients** in the menu of the person and
-choose End. It ends at once. A client that has not asked for 30 days signs in again.
+To end the access of a client, open **Connected AI clients** in the menu of the person, open
+the client and choose End. It ends at once. A client that has not asked for 30 days signs in again.
 
 | Tool | What it reads |
 |---|---|

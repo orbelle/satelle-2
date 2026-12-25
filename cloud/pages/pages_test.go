@@ -116,7 +116,12 @@ func (s *source) Slack(context.Context, string) (cloud.SlackLink, error) {
 	return *s.slack, nil
 }
 
-func (s *source) ChangeSlack(context.Context, string, cloud.SlackChange) error { return nil }
+func (s *source) ChangeSlack(_ context.Context, _ string, c cloud.SlackChange) error {
+	if c.Do == pages.DoLeave {
+		s.slack.Channels = slices.DeleteFunc(s.slack.Channels, func(on cloud.SlackChannel) bool { return on.ID == c.Channel })
+	}
+	return nil
+}
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++

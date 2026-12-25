@@ -113,6 +113,29 @@ func (s sent) Says() string {
 	return s.What + " " + s.About
 }
 
+func (s sent) Undoes() string {
+	if replies(s.Act) {
+		return "The question is open again, and the work does not go on until it is answered."
+	}
+	return "It is then not carried out."
+}
+
+func (f form) Follows() string {
+	switch {
+	case f.What == cloud.ActStart:
+		return "The queue starts now with the stories that wait in it."
+	case f.What == cloud.ActDecline:
+		return "The request ends, and whoever asked reads the reason."
+	case f.What == cloud.ActSchedule && f.To == cloud.ScheduleHold:
+		return "A task that goes on is not ended. None is made after it until the schedule is taken off hold."
+	case f.What == cloud.ActSchedule && f.To == cloud.ScheduleUnhold:
+		return "Tasks are made again from the next time on, and none for the times that passed."
+	case f.What == cloud.ActSchedule:
+		return "Its task is made now, also while the schedule is on hold."
+	}
+	return ""
+}
+
 func remoteAct(a cloud.Act) string {
 	if a.About == cloud.Remotes {
 		return "switch remotes " + a.To
@@ -421,6 +444,15 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atMessages, http.StatusSeeOther)
 			return
 		}
+		if sees && r.PostFormValue("what") == cloud.ActSchedule {
+			key := scheduleKey(r.PostFormValue("about"))
+			http.Redirect(w, r, Address(f.ID)+atMachines+"?"+url.Values{"open": {key}}.Encode()+"#"+url.PathEscape(key), http.StatusSeeOther)
+			return
+		}
+		if sees && r.PostFormValue("what") == cloud.ActDecline {
+			http.Redirect(w, r, Address(f.ID)+atProcess, http.StatusSeeOther)
+			return
+		}
 		if home && sees {
 			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
 			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
@@ -472,17 +504,18 @@ func (h *Pages) takeBack(ctx context.Context, factory string, r *http.Request) (
 			return Answer{}, err
 		}
 		a, _ := actOf(acts, id)
-		home = a.What == cloud.ActReply
-		answers := home && access.May(engine.RightSee) && access.May(engine.RightAnswer)
+		home = replies(a)
+		reply := a.What == cloud.ActReply
+		answers := reply && access.May(engine.RightSee) && access.May(engine.RightAnswer)
 		by := h.actors(ctx, k)
 		proposed := a.Waiting() && by.works(k, k.state.Items[a.About])
 		if !access.May(engine.RightChange) && !answers && !ownAct(a, who) && !proposed {
 			return Answer{}, ErrNotFound
 		}
-		if !replies(a) {
+		if !home {
 			return Answer{}, nil
 		}
-		if home && !by.named {
+		if reply && !by.named {
 			return Answer{}, notNamed(by)
 		}
 		if err := k.mayTakeBack(a, by.person); err != nil {
