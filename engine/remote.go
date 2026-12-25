@@ -158,6 +158,8 @@ func (a Applied) Labels(s State, id string) []string {
 	return def.Labels
 }
 
+func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
+
 func (s State) OpenRemotes() (open []*RemoteRun) {
 	for _, r := range s.Remotes {
 		if r.Ended.IsZero() {

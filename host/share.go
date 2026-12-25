@@ -847,8 +847,8 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil, nil
 		}
-		if !engine.Fits(a.Labels, nil, late) {
-			return "", noLabel, nil, nil
+		if _, why := f.suits(cloud.Host{This: true}, a, late); why != "" {
+			return "", why, nil, nil
 		}
 		if why := f.sated(f.remoteID, a); why != "" {
 			return "", why, nil, nil
@@ -934,8 +934,35 @@ func (f *Factory) remoteAt(h cloud.Host) string {
 }
 
 func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
-	f.Book.View(func(applied engine.Applied, state engine.State) { labels = applied.Labels(state, f.remoteAt(h)) })
+	id, name := f.remoteAt(h), h.Machine
+	if h.This {
+		name = f.fullName()
+	}
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		if id != "" {
+			labels = applied.Labels(state, id)
+		} else {
+			labels = applied.MachineLabels(name)
+		}
+	})
 	return labels
+}
+
+func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
+	has := f.labelsOf(h)
+	if len(has) != 0 && engine.Fits(a.Labels, has, false) {
+		return true, ""
+	}
+	if f.remoteAt(h) == "" {
+		has = nil
+	}
+	switch {
+	case engine.Fits(a.Labels, has, late):
+		return false, ""
+	case len(a.Labels) == 0:
+		return false, onlyLabel
+	}
+	return false, noLabel
 }
 
 func (f *Factory) sated(id string, a engine.Action) (why string) {
@@ -980,12 +1007,8 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
-		labels := f.labelsOf(h)
-		if !engine.Fits(a.Labels, labels, late) {
-			why := noLabel
-			if len(a.Labels) == 0 {
-				why = onlyLabel
-			}
+		carries, why := f.suits(h, a, late)
+		if why != "" {
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
@@ -1010,7 +1033,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			rank = math.MaxInt
 		}
 		if who == "" || rank > most {
-			who, most, labelled = h.Worker(), rank, len(labels) != 0
+			who, most, labelled = h.Worker(), rank, carries
 		}
 	}
 	if who == "" {

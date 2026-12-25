@@ -374,8 +374,10 @@ func (c *checker) labels(at string, labels []string, wait Duration) {
 		c.faults.add("%s: it has label_wait, and no labels to wait for", at)
 	}
 	for _, label := range labels {
-		if !slices.ContainsFunc(slices.Collect(maps.Values(c.set.Remotes)), func(r Remote) bool { return slices.Contains(r.Labels, label) }) {
-			c.faults.add("%s: it names label %q, which no remote has", at, label)
+		carries := func(has []string) bool { return slices.Contains(has, label) }
+		if !slices.ContainsFunc(slices.Collect(maps.Values(c.set.Remotes)), func(r Remote) bool { return carries(r.Labels) }) &&
+			!slices.ContainsFunc(slices.Collect(maps.Values(c.set.Machines)), carries) {
+			c.faults.add("%s: it names label %q, which no machine and no remote has", at, label)
 		}
 	}
 }

@@ -184,3 +184,29 @@ func TestStatusSaysHowManyPlacesTheMachineHasAndWhoHoldsThem(t *testing.T) {
 		t.Errorf("status does not say what is wrong with the file:\n%s", text)
 	}
 }
+
+func TestAMachineThatWorksAloneDoesTheStepOfItsLabelAndStatusNamesIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	name, err := os.Hostname()
+	w.must(err)
+	w.script(w.path("scripts/sign"), "echo signed")
+	w.write(w.path("workflows/signing.toml"), "name = \"signing\"\nstart = \"sign\"\n[steps.sign]\ncommand = \"sign\"\nlabels = [\"signer\"]\npass = \"signed\"\n[steps.signed]\nend = true\n")
+	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"letter\"\nworkflow = \"signing\"\n\n[depends]")
+	w.commit(w.factory, "A step with a label")
+	w.refused(`step sign: it names label "signer", which no machine and no remote has`, "check")
+	w.write(w.path("machines.toml"), fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n", name))
+	w.commit(w.factory, "The label of this machine")
+	w.ok("check")
+	const says = "this machine: labels signer, desk"
+	if out := w.ok("status"); strings.Contains(out, says) {
+		t.Errorf("before it is applied status names the labels:\n%s", out)
+	}
+	w.ok("apply")
+	if out := w.ok("status"); !strings.Contains(out, says) {
+		t.Errorf("status does not say %q:\n%s", says, out)
+	}
+	id := w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`)
+	w.serve()
+	w.at("signed", id)
+}

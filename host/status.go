@@ -45,6 +45,7 @@ type Status struct {
 	Load         []Load
 	Agents       []cloud.Agent
 	Machine      *cloud.Load     `json:",omitempty"`
+	Labels       []string        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -418,10 +419,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			full = a.Works() && slices.Contains(said.Places, a.Item)
 		default:
 			room, full = f.obstacle(ctx, a)
-			if a.Kind == engine.KindCheck && !engine.Fits(a.Labels, nil, f.isLate(a)) {
-				answers[pieceOf(a)] = forLabel(a, noLabel)
-			} else if a.Kind == engine.KindCheck {
-				answers[pieceOf(a)] = f.toolless(ctx, a)
+			if a.Kind == engine.KindCheck {
+				if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
+					answers[pieceOf(a)] = forLabel(a, why)
+				} else {
+					answers[pieceOf(a)] = f.toolless(ctx, a)
+				}
 			}
 			if !limited[pieceOf(a)] {
 				room = forLabel(a, room)
@@ -450,6 +453,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
+		joined.Labels = map[int64][]string{}
+		for _, h := range joined.Hosts {
+			if labels := f.labelsOf(h); len(labels) != 0 {
+				joined.Labels[h.ID] = labels
+			}
+		}
+	} else {
+		s.Labels = f.labelsOf(cloud.Host{This: true})
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
@@ -642,8 +653,8 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
-	if !engine.Fits(a.Labels, nil, f.isLate(a)) {
-		return noLabel, false
+	if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
+		return why, false
 	}
 	if why := f.toolless(ctx, a); why != "" {
 		return why, false

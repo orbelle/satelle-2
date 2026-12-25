@@ -51,6 +51,8 @@ type Config struct {
 	source  string   `toml:"-"`
 	written []inFile `toml:"-"`
 	rented  string   `toml:"-"`
+
+	carried map[string][]string `toml:"-"`
 }
 
 type Session struct {
@@ -60,6 +62,7 @@ type Session struct {
 type Named struct {
 	Alias   *string
 	Dynamic *bool
+	Labels  []string
 }
 
 type Rented struct {
@@ -539,8 +542,11 @@ func (c *Config) name(dir string) error {
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines = map[string]string{}
+	c.Machines, c.carried = map[string]string{}, map[string][]string{}
 	for name, m := range file.Machines {
+		if len(m.Labels) != 0 {
+			c.carried[name] = m.Labels
+		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias
 		}
