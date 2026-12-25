@@ -351,12 +351,13 @@ type pendings struct {
 	list   []*pended
 	missed []missed
 	gone   map[string]bool
+	files  map[string]bool
 }
 
 func (p *pendings) forget() {
 	p.mu.Lock()
 	defer p.mu.Unlock()
-	p.read, p.last, p.list, p.missed, p.gone = false, 0, nil, nil, nil
+	p.read, p.last, p.list, p.missed, p.gone, p.files = false, 0, nil, nil, nil, nil
 }
 
 func (p *pendings) leaves(event string) {
@@ -366,7 +367,7 @@ func (p *pendings) leaves(event string) {
 
 func (p *pendings) follow(events []ledger.Event) error {
 	if p.gone == nil {
-		p.gone = map[string]bool{}
+		p.gone, p.files = map[string]bool{}, map[string]bool{}
 	}
 	for _, e := range events {
 		p.last = e.Sequence
@@ -380,6 +381,7 @@ func (p *pendings) follow(events []ledger.Event) error {
 			if err := json.Unmarshal([]byte(e.Evidence), &said); err != nil {
 				return err
 			}
+			p.files[said.File] = true
 			for _, o := range said.Results {
 				if !p.gone[o.Event] && !slices.ContainsFunc(p.list, func(had *pended) bool { return had.Event == o.Event }) {
 					p.list = append(p.list, &pended{outcome: o, host: said.Host})

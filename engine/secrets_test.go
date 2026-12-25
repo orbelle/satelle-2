@@ -19,7 +19,7 @@ func TestTheSecretsOfAStepOrGateGoWithEachOfItsCommands(t *testing.T) {
 	applied := Applied{Current: "v", Sets: map[string]*Set{"v": set}}
 	next := func(command string) {
 		t.Helper()
-		due := Decide(applied, State{Items: map[string]*Item{"i": it}, Order: []string{"i"}}, time.Now())
+		due := Decide(applied, State{Items: map[string]*Item{"i": it}, Order: []string{"i"}, Live: []string{"i"}}, time.Now())
 		if len(due) != 1 || due[0].Command != command || !slices.Equal(due[0].Secrets, names) {
 			t.Fatalf("%+v is due and not %s with its secrets", due, command)
 		}

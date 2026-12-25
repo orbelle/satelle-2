@@ -45,7 +45,8 @@ func (f *Factory) meets(id, why string, full bool) error {
 func (f *Factory) placed() map[string]string {
 	placed := map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
+		for _, id := range state.Live {
+			it := state.Items[id]
 			if it.Place == "" || it.AtWork() {
 				continue
 			}

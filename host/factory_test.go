@@ -905,3 +905,38 @@ func TestTheRemotesOfTheFileAreInForceOnceTheyAreCommittedAndApplied(t *testing.
 		}
 	}
 }
+
+func TestAConfigReadAgainIsNotChangedByItsReader(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.edit(configFile, "[repositories.child]", "[secrets.KEY]\ncommand = \"key\"\n[repositories.child]")
+	write(t, filepath.Join(w.Root, folder, "scripts", "key"), "#!/bin/sh\necho value\n")
+	must(t, os.Chmod(filepath.Join(w.Root, folder, "scripts", "key"), 0o755))
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "A secret")
+	w.apply()
+	source := git(t, w.Root, "rev-parse", "HEAD")
+	read := func() (string, Config, map[string]Agent) {
+		t.Helper()
+		c, err := w.configAt(t.Context(), source)
+		must(t, err)
+		agents, err := w.agentsAt(t.Context(), source)
+		must(t, err)
+		return fmt.Sprintf("%+v %+v %+v", c.Repositories, c.Secrets, agents), c, agents
+	}
+	first, c, agents := read()
+	c.Repositories["child"] = Repository{Path: "/elsewhere"}
+	c.Secrets["KEY"] = Secret{Command: "another"}
+	agents["coder"] = Agent{Program: "another"}
+	delete(c.Repositories, "factory")
+	if again, _, _ := read(); again != first {
+		t.Errorf("the next reader gets\n%s\nand not\n%s", again, first)
+	}
+	file := filepath.Join(w.runtime("commits", source), configFile)
+	text, err := os.ReadFile(file)
+	must(t, err)
+	write(t, file, strings.Replace(string(text), "branch = \"main\"", "branch = \"another\"", 1))
+	if _, c, _ := read(); c.Repositories["child"].Branch != "another" {
+		t.Errorf("after the file was written again it is read as %+v", c.Repositories["child"])
+	}
+}

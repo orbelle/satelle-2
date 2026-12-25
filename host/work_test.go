@@ -1163,3 +1163,80 @@ func TestTheMoveLeavesWorkThatWasStarted(t *testing.T) {
 		})
 	}
 }
+
+func TestAChangeInAWorktreeIsSeenAtTheNextLook(t *testing.T) {
+	started := countsGit(t)
+	for _, refs := range []string{"files", "reftable"} {
+		t.Run(refs, func(t *testing.T) {
+			w := newTrial(t)
+			w.apply()
+			if refs != "files" {
+				git(t, w.child, "refs", "migrate", "--ref-format="+refs)
+			}
+			p := w.story("sto_1", "child")
+			first := w.commit(p, "first")
+			start := git(t, w.child, "rev-parse", "main")
+			sees := func(what, id, base string, paths ...string) {
+				t.Helper()
+				if r := w.revision("sto_1"); r.ID != id || r.Base != base || !slices.Equal(r.Paths, paths) {
+					t.Errorf("after %s it is seen at %+v, and not at %s on %s with %v", what, r, id, base, paths)
+				}
+				w.recorded("sto_1")
+				started()
+				w.revision("sto_1")
+				asks := started()
+				for range 50 {
+					if len(asks) == 0 {
+						break
+					}
+					time.Sleep(fileTick)
+					w.revision("sto_1")
+					asks = started()
+				}
+				if len(asks) != 0 {
+					t.Errorf("a look after %s, with nothing changed since the last, starts git: %q", what, asks)
+				}
+			}
+			sees("its first commit", first, start, "first")
+			second := w.commit(p, "second")
+			sees("another commit", second, start, "first", "second")
+			git(t, p.dir, "reset", "--quiet", "--hard", first)
+			sees("a reset", first, start, "first")
+			git(t, p.dir, "checkout", "--quiet", "--detach", second)
+			sees("another HEAD", second, start, "first", "second")
+			git(t, p.dir, "checkout", "--quiet", "satelle/sto_1")
+			sees("the HEAD it had", first, start, "first")
+			git(t, w.child, "pack-refs", "--all")
+			sees("its refs were packed", first, start, "first")
+			git(t, w.child, "update-ref", "refs/heads/satelle/sto_1", second)
+			git(t, w.child, "pack-refs", "--all")
+			sees("a commit whose ref was packed", second, start, "first", "second")
+			git(t, w.child, "update-ref", "refs/heads/main", first)
+			sees("the branch it goes to moved", second, first, "second")
+			git(t, w.child, "update-ref", p.base(), second)
+			git(t, w.child, "update-ref", "refs/heads/main", second)
+			sees("its base moved with the branch", second, second)
+			git(t, w.child, "update-ref", p.remoteTip(), start)
+			sees("the tip of the remote was fetched", second, start, "first", "second")
+			for _, ref := range []string{p.base(), p.at(), p.on()} {
+				git(t, w.child, "update-ref", "--no-deref", ref, first)
+				started()
+				if w.revision("sto_1"); len(started()) == 0 {
+					t.Errorf("after %s changed, git is not asked", ref)
+				}
+				if ref != p.base() {
+					git(t, w.child, "update-ref", "--no-deref", "-d", ref)
+				}
+				sees(ref+" was set and is as before", second, start, "first", "second")
+			}
+			git(t, p.dir, "reset", "--quiet", "--hard", start)
+			third := w.commit(p, "third")
+			git(t, p.dir, "reset", "--quiet", "--hard", second)
+			w.revision("sto_1")
+			must(t, w.Book.Revise("sto_1", engine.Revision{ID: third, Base: start, Paths: []string{"third"}}, ann))
+			if at, now := w.revision("sto_1"), git(t, p.dir, "rev-parse", "HEAD"); at.ID != now || now != third {
+				t.Errorf("after the ledger names %s it is seen at %s, and its worktree is at %s", third, at.ID, now)
+			}
+		})
+	}
+}

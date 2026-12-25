@@ -128,11 +128,11 @@ func (f *Factory) sourceOf(item string) (string, error) {
 	return f.source()
 }
 
-func (f *Factory) trials(ended bool) map[string]string {
+func (f *Factory) trials() map[string]string {
 	found := map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
-			if it.Trial != nil && it.Ended == ended {
+		for _, id := range state.Live {
+			if it := state.Items[id]; it.Trial != nil {
 				found[id] = it.Trial.Commit
 			}
 		}
@@ -169,7 +169,7 @@ func (f *Factory) bothAgents(ctx context.Context, commit string) (applied, tried
 func agentAt(name, commit string) string { return agentOf(name) + " of " + commitOf(commit) }
 
 func (f *Factory) learnTrials(ctx context.Context, c Config, applied map[string]Agent, look func(need string, good, bad time.Duration, do func() error)) {
-	for _, commit := range slices.Compact(slices.Sorted(maps.Values(f.trials(false)))) {
+	for _, commit := range slices.Compact(slices.Sorted(maps.Values(f.trials()))) {
 		look(commitOf(commit), again, again, func() error { return f.hold(ctx, commit) })
 		if f.tree().commit(ctx, commit) == "" {
 			continue
@@ -197,7 +197,7 @@ func (f *Factory) learnTrials(ctx context.Context, c Config, applied map[string]
 }
 
 func (f *Factory) shareTrials(ctx context.Context, tell func(string)) {
-	for id, commit := range f.trials(false) {
+	for id, commit := range f.trials() {
 		key := commitOf(commit) + " for " + id
 		if _, done := f.pushed.Load(key); done {
 			continue
@@ -228,16 +228,24 @@ func (f *Factory) shareTrials(ctx context.Context, tell func(string)) {
 }
 
 func (f *Factory) sweepTrials(ctx context.Context) error {
-	var gone []string
-	for id, commit := range f.trials(true) {
-		gone = append(gone, shared(id, commit))
-		f.pushed.Delete(commitOf(commit) + " for " + id)
+	for _, it := range f.endedTrials.next(f) {
+		if it.Trial != nil {
+			f.overTrials = append(f.overTrials, shared(it.ID, it.Trial.Commit))
+			f.pushed.Delete(commitOf(it.Trial.Commit) + " for " + it.ID)
+		}
 	}
-	remote, err := f.remote(ctx)
-	if err != nil || len(gone) == 0 {
+	if len(f.overTrials) == 0 {
 		return nil
 	}
-	return f.tree().dropShared(ctx, remote, func(ref string) bool { return slices.Contains(gone, ref) })
+	remote, err := f.remote(ctx)
+	if err != nil {
+		return nil
+	}
+	err = f.tree().dropShared(ctx, remote, func(ref string) bool { return slices.Contains(f.overTrials, ref) })
+	if err == nil {
+		f.overTrials = nil
+	}
+	return err
 }
 
 func (f *Factory) unshared(item string) string {

@@ -102,18 +102,18 @@ func (f *Factory) place(ctx context.Context, id string) (place, error) {
 
 func (f *Factory) workDir(id string) string { return f.runtime("work", id) }
 
-func (p place) holds(ctx context.Context, revision string) error {
+func (f *Factory) hasWork(ctx context.Context, p place, revision string) error {
 	at := p.tree
 	if p.hasCommits() {
 		at = p.repository.tree()
 	}
-	if revision == "" {
+	if revision == "" || f.gitSaid.holds(at, revision, func() bool {
+		_, err := at.git(ctx, "cat-file", "-e", revision)
+		return err == nil
+	}) {
 		return nil
 	}
-	if _, err := at.git(ctx, "cat-file", "-e", revision); err != nil {
-		return fmt.Errorf("the work of %s is at %s, which this machine does not hold: fetch it from the machine that did the work", p.id, revision)
-	}
-	return nil
+	return fmt.Errorf("the work of %s is at %s, which this machine does not hold: fetch it from the machine that did the work", p.id, revision)
 }
 
 func (f *Factory) made(ctx context.Context, id string) (place, error) {
@@ -185,7 +185,7 @@ func (f *Factory) makes(ctx context.Context, p place) error {
 	if err != nil {
 		return err
 	}
-	if err := p.holds(ctx, it.Revision.ID); err != nil {
+	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
 		return err
 	}
 	child := p.repository.tree()
@@ -272,6 +272,7 @@ func (f *Factory) unmake(ctx context.Context, p place) error {
 type look struct {
 	head, tip string
 	revision  engine.Revision
+	on        basis
 }
 
 func (f *Factory) Revision(ctx context.Context, id string) (engine.Revision, error) {
@@ -302,8 +303,17 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	if err != nil {
 		return engine.Revision{}, err
 	}
-	if err := p.holds(ctx, it.Revision.ID); err != nil && p.hasCommits() {
+	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil && p.hasCommits() {
 		return engine.Revision{}, err
+	}
+	var on basis
+	known := false
+	if p.hasCommits() {
+		if on, known = f.basis(p, it.Revision); known {
+			if last, ok := f.seen.Load(id); ok && last.(look).on == on {
+				return last.(look).revision, nil
+			}
+		}
 	}
 	if err := f.align(ctx, p, it.Revision, false, false); err != nil {
 		return engine.Revision{}, err
@@ -314,7 +324,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 			return engine.Revision{}, err
 		}
 		if files != it.Revision.ID {
-			if err := p.holds(ctx, it.Revision.ID); err != nil {
+			if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
 				return engine.Revision{}, err
 			}
 		}
@@ -327,8 +337,16 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 	}
 	ids := strings.Fields(out)
 	head, tip, base := ids[0], ids[1], ids[2]
+	keep := func(r engine.Revision) (engine.Revision, error) {
+		at, _ := f.at.Load(id)
+		if now, ok := f.basis(p, it.Revision); !known || !ok || now != on || head == it.Revision.ID && at != (aligned{head, on.settled}) {
+			on = basis{}
+		}
+		f.seen.Store(id, look{head, tip, r, on})
+		return r, nil
+	}
 	if last, ok := f.seen.Load(id); ok && last.(look).head == head && last.(look).tip == tip {
-		return last.(look).revision, nil
+		return keep(last.(look).revision)
 	}
 	shared, err := p.line(ctx, "merge-base", head, tip)
 	if err == nil && shared != base {
@@ -350,8 +368,7 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		return r, err
 	}
 	r.Paths = names(list)
-	f.seen.Store(id, look{head, tip, r})
-	return r, nil
+	return keep(r)
 }
 
 func (t tree) within(ctx context.Context, older, newer string) bool {
@@ -515,16 +532,10 @@ func covers(patterns []string, path string) bool {
 }
 
 func (f *Factory) tidy(ctx context.Context, tell func(string)) {
-	var ended []string
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
-			if state.Items[id].Ended {
-				ended = append(ended, id)
-			}
-		}
-	})
-	for _, id := range ended {
-		if !exists(f.workDir(id)) || f.working(id) {
+	found, _ := os.ReadDir(f.runtime("work"))
+	for _, dir := range found {
+		id := dir.Name()
+		if _, over := f.ended(id); !over || f.working(id) {
 			continue
 		}
 		p, err := f.place(ctx, id)

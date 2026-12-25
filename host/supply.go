@@ -53,8 +53,12 @@ func (f *Factory) missing(ctx context.Context, commit string, cause error) error
 	return fmt.Errorf("%s", veil(strings.Join(strings.Fields(text), " ")))
 }
 
+func (f *Factory) holdsCommit(ctx context.Context, commit string) bool {
+	return f.gitSaid.holds(f.tree(), commit, func() bool { return f.tree().commit(ctx, commit) != "" })
+}
+
 func (f *Factory) hold(ctx context.Context, commit string) error {
-	if commit == "" || f.tree().commit(ctx, commit) != "" {
+	if commit == "" || f.holdsCommit(ctx, commit) {
 		return nil
 	}
 	remote, err := f.remote(ctx)
@@ -85,7 +89,7 @@ func (f *Factory) lacks(ctx context.Context) error {
 }
 
 func (f *Factory) lacksAt(ctx context.Context, source string) error {
-	if f.tree().commit(ctx, source) != "" || ctx.Err() != nil {
+	if f.holdsCommit(ctx, source) || ctx.Err() != nil {
 		return nil
 	}
 	s := &f.supplied

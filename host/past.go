@@ -19,6 +19,8 @@ type stood struct {
 	changes map[string]string
 	merges  map[[2]string]bool
 	waits   map[string][]uint64
+	tip     string
+	head    string
 }
 
 type brought struct {
@@ -293,8 +295,10 @@ func (f *Factory) compare(ctx context.Context, tell func(string)) error {
 func (f *Factory) compareWith(ctx context.Context, name string, r Repository) error {
 	var l engine.Landings
 	var strays []engine.Stray
+	head := ""
 	look := func() error {
 		err := f.Book.Follow()
+		_, head = f.Book.Head()
 		f.Book.View(func(_ engine.Applied, state engine.State) { l, strays = state.Landings(name), state.Strays() })
 		return err
 	}
@@ -308,6 +312,9 @@ func (f *Factory) compareWith(ctx context.Context, name string, r Repository) er
 	}
 	if err := look(); err != nil {
 		return err
+	}
+	if s := f.stood[name]; s != nil && s.tip == tip && s.head == head {
+		return nil
 	}
 	t := r.tree()
 	h, err := t.history(ctx, tip)
@@ -350,7 +357,11 @@ func (f *Factory) compareWith(ctx context.Context, name string, r Repository) er
 		c := h.commits[h.at[id]]
 		past = append(past, engine.Past{Repository: name, Branch: r.Branch, Commit: id, Author: short(c.author), At: time.Unix(c.at, 0).UTC(), Subject: short(c.subject)})
 	}
-	if _, may := f.role.may(); !may || len(past) == 0 {
+	if _, may := f.role.may(); !may {
+		return nil
+	}
+	if len(past) == 0 {
+		s.tip, s.head = tip, head
 		return nil
 	}
 	return f.Book.Strayed(past, satelle)

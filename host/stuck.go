@@ -72,11 +72,10 @@ func (f *Factory) tryAgain(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ended := f.endedItems()
 	for _, need := range slices.Sorted(maps.Keys(all)) {
 		s := all[need]
 		now, there := c.Repositories[s.name]
-		_, over := ended[s.item]
+		_, over := f.ended(s.item)
 		if over || !there || now.Path != s.repository.Path || s.repository.Branch != "" && now.Branch != s.repository.preferred() {
 			f.notes(ctx, need, s, nil)
 			continue

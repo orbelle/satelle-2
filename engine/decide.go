@@ -798,7 +798,7 @@ type row struct {
 }
 
 func (d decider) rows() (rows []row) {
-	for _, id := range d.state.Order {
+	for _, id := range d.state.Live {
 		it := d.state.Items[id]
 		next := d.item(it)
 		if len(next) == 0 {
@@ -903,8 +903,8 @@ func (d decider) group(name string, waiting []*Item) Action {
 	q := set.Queues[name]
 	a := Action{Kind: KindWait, Queue: name, Workflow: q.Workflow, Version: version, Source: set.Source, Step: set.Workflows[q.Workflow].Start}
 	running := 0
-	for _, it := range d.state.Items {
-		if it.Queue == name && !it.Ended {
+	for _, id := range d.state.Live {
+		if d.state.Items[id].Queue == name {
 			running++
 		}
 	}

@@ -817,6 +817,9 @@ func (f *Factory) Log(id string) ([]ledger.Event, error) {
 		return f.store.Read(0)
 	}
 	of, err := f.store.about(id)
+	if err == nil && f.reads == nil {
+		err = f.Book.Follow()
+	}
 	if err != nil {
 		return nil, err
 	}

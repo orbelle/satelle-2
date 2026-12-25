@@ -45,8 +45,8 @@ func (it *Item) ends(v Verdict, reason string) {
 }
 
 func (s State) under(commit string) string {
-	for _, id := range slices.Backward(s.Order) {
-		if it := s.Items[id]; !it.Ended && !it.IsTask() && it.Trial == nil && it.Revision.ID == commit && !it.Revision.bare() {
+	for _, id := range slices.Backward(s.Live) {
+		if it := s.Items[id]; !it.IsTask() && it.Trial == nil && it.Revision.ID == commit && !it.Revision.bare() {
 			return id
 		}
 	}

@@ -476,7 +476,7 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	if err != nil {
 		return s, agent, made, err
 	}
-	events, err := f.store.Read(0)
+	events, err := f.store.about(a.Item)
 	if err != nil {
 		return s, agent, made, err
 	}
@@ -511,6 +511,11 @@ func (f *Factory) session(ctx context.Context, a engine.Action) (setting, Agent,
 	if a.Backlog != nil {
 		paths = nil
 		made.answers = []string{engine.RoomFree, engine.RoomAbove, engine.RoomFull}
+	}
+	if a.Gate == engine.ReviewGate || a.Request != nil {
+		if events, err = f.store.Read(0); err != nil {
+			return s, agent, made, err
+		}
 	}
 	var review []fact
 	if a.Gate == engine.ReviewGate {

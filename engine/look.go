@@ -86,8 +86,8 @@ func (v view) stale() bool {
 
 func (v view) before() string {
 	first := v.it
-	at := slices.Index(v.state.Order, first.ID)
-	for i, id := range v.state.Order {
+	at := slices.Index(v.state.Live, first.ID)
+	for i, id := range v.state.Live {
 		other := v.state.Items[id]
 		for _, open := range other.Open {
 			if open.Look != nil {
@@ -106,13 +106,11 @@ func (v view) before() string {
 
 func (v view) looking() *Looking {
 	l := &Looking{To: v.flow.Look.To, Dependents: v.dependents()}
-	for _, id := range v.state.Order {
-		other := v.state.Items[id]
-		switch {
-		case other == v.it || other.Repository != v.it.Repository:
-		case other.Finished() && other.EnteredBy > v.it.Fresh.Seq:
-			l.Finished = append(l.Finished, id)
-		case v.applied.waits(other):
+	for _, other := range v.state.back(func(e End) bool { return e.seq > v.it.Fresh.Seq }, func(it *Item) bool { return it.Finished() && it.Repository == v.it.Repository }) {
+		l.Finished = append(l.Finished, other.ID)
+	}
+	for _, id := range v.state.Live {
+		if other := v.state.Items[id]; other != v.it && other.Repository == v.it.Repository && v.applied.waits(other) {
 			l.Beside = append(l.Beside, id)
 		}
 	}

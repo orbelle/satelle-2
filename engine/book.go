@@ -899,7 +899,7 @@ func (b *Book) resume(id string, by Actor) error {
 func (b *Book) Away(from time.Time, by Actor) error {
 	var ids []string
 	b.View(func(applied Applied, state State) {
-		for _, id := range state.Order {
+		for _, id := range state.Live {
 			if deciding(applied, state, b.now()).view(state.Items[id]).timed() {
 				ids = append(ids, id)
 			}
@@ -1140,7 +1140,7 @@ func (b *Book) keepsPlaces(ids []string, by Actor) []string {
 	d := deciding(b.f.applied, b.f.state, b.now())
 	var before, line []string
 	stays := map[int]string{}
-	for _, id := range slices.Concat(b.f.state.Line, b.f.state.Order) {
+	for _, id := range slices.Concat(b.f.state.Line, b.f.state.Live) {
 		it := b.f.state.Items[id]
 		if it.Trial != nil || slices.Contains(before, id) || !d.view(it).held() {
 			continue
@@ -1154,7 +1154,7 @@ func (b *Book) keepsPlaces(ids []string, by Actor) []string {
 		return ids
 	}
 	others := slices.Clone(ids)
-	for _, id := range b.f.state.Order {
+	for _, id := range b.f.state.Live {
 		if slices.Contains(before, id) && !slices.Contains(ids, id) && !slices.Contains(slices.Collect(maps.Values(stays)), id) {
 			others = append(others, id)
 		}
@@ -1184,7 +1184,7 @@ func (b *Book) Begun(want func(Action) bool) (found []Action) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	d := deciding(b.f.applied, b.f.state, b.now())
-	for _, id := range b.f.state.Order {
+	for _, id := range b.f.state.Live {
 		it := b.f.state.Items[id]
 		for _, k := range slices.Sorted(maps.Keys(it.Open)) {
 			open, v := it.Open[k], d.view(it)

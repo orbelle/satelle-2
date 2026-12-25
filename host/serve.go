@@ -115,12 +115,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		f.role.know(j.Hosts)
 	}
 	f.hires()
-	cleared := func() {
-		if err := f.clears(ctx); err != nil && ctx.Err() == nil {
-			tell(err.Error())
-		}
-	}
-	cleared()
+	f.clearing(tell)(ctx)
 	f.takeOver(ctx, before, mine, unread, tell)
 	if c, err := f.Config(ctx); err == nil {
 		if err := f.settle(c); err != nil {
@@ -146,100 +141,15 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	var beside sync.WaitGroup
 	beside.Go(func() { f.deliver(tidying, tell) })
 	beside.Go(func() { f.watch(tidying, tell) })
-	often := func(every time.Duration, do func()) {
+	f.keepingPlaces(tell)(tidying)
+	for _, r := range f.rounds(program, tell, beside.Go) {
 		beside.Go(func() {
 			for tidying.Err() == nil {
-				do()
-				wait(tidying, every)
+				r.do(tidying)
+				wait(tidying, r.every)
 			}
 		})
 	}
-	often(tidied, func() {
-		f.dropClosed()
-		if f.lacks(tidying) == nil {
-			f.tidy(tidying, tell)
-		}
-	})
-	often(looking, func() { f.supply(tidying, tell) })
-	often(looking, func() {
-		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil && f.lacks(tidying) == nil {
-			tell("the load of this machine is not known: " + err.Error())
-		}
-	})
-	keep := func() {
-		if err := f.keepPlaces(tidying, time.Now()); err != nil {
-			tell("the places of this machine are not kept: " + err.Error())
-		}
-	}
-	keep()
-	often(every, keep)
-	often(looking, func() {
-		look := f.learnAlone
-		if f.role.many() {
-			look = f.learn
-		} else if c, err := f.Config(tidying); err == nil {
-			f.able.under(c.Machine.Pressure)
-		}
-		if err := look(tidying); err != nil && tidying.Err() == nil {
-			tell("what this machine can do is not known: " + err.Error())
-		}
-	})
-	often(again, cleared)
-	often(again, func() {
-		if err := f.tryAgain(tidying); err != nil && tidying.Err() == nil {
-			tell("what git could not do is not tried again: " + err.Error())
-		}
-	})
-	often(looking, func() { f.converse(tidying, tell, beside.Go) })
-	often(looking, func() { f.noteRoom(tidying, time.Now()) })
-	often(every, func() {
-		if f.role.many() {
-			f.shareWork(tidying, tell, beside.Go)
-		}
-	})
-	often(every, func() {
-		if _, may := f.role.may(); may && f.role.many() {
-			f.exchange(tidying, tell)
-		}
-	})
-	often(looking, func() {
-		if _, may := f.role.may(); may {
-			f.readHanded(tidying, tell)
-		}
-	})
-	often(tidied, func() { f.dropHanded(tidying, tell) })
-	often(every, func() {
-		if _, may := f.role.may(); !may || time.Since(f.compared) < swept || f.lacks(tidying) != nil {
-			return
-		}
-		f.compared = time.Now()
-		if err := f.compare(tidying, tell); err != nil && tidying.Err() == nil {
-			tell("what reached the branches is not known: " + err.Error())
-		}
-	})
-	often(every, func() {
-		if err := f.noteDoing(); err != nil {
-			tell("what runs here cannot be written for the screen: " + err.Error())
-		}
-	})
-	often(every, func() {
-		if err := f.prepareAsides(tidying); err != nil && tidying.Err() == nil {
-			tell("what was set aside cannot be offered: " + err.Error())
-		}
-	})
-	often(again, func() {
-		if f.lacks(tidying) == nil {
-			f.followPrime(tidying, program, tell)
-		}
-	})
-	often(looking, func() { f.tend(tidying, tell, beside.Go) })
-	often(moves, func() {
-		if j, _ := f.joined(); j != nil {
-			if _, err := client.Moved(tidying, j.Server); err != nil {
-				tell("the address that " + j.Server + " gives is not kept: " + err.Error())
-			}
-		}
-	})
 	err = s.run(ctx)
 	cut := !f.share.over() && f.share.holds()
 	f.share.stop()
@@ -260,6 +170,112 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	err = errors.Join(err, f.giveUp())
 	f.leave(tell)
 	return err
+}
+
+type round struct {
+	every time.Duration
+	do    func(context.Context)
+}
+
+func (f *Factory) clearing(tell func(string)) func(context.Context) {
+	return func(ctx context.Context) {
+		if err := f.clears(ctx); err != nil && ctx.Err() == nil {
+			tell(err.Error())
+		}
+	}
+}
+
+func (f *Factory) keepingPlaces(tell func(string)) func(context.Context) {
+	return func(ctx context.Context) {
+		if err := f.keepPlaces(ctx, time.Now()); err != nil {
+			tell("the places of this machine are not kept: " + err.Error())
+		}
+	}
+}
+
+func (f *Factory) rounds(program string, tell func(string), beside func(func())) []round {
+	return []round{
+		{tidied, func(ctx context.Context) {
+			f.dropClosed()
+			if f.lacks(ctx) == nil {
+				f.tidy(ctx, tell)
+			}
+		}},
+		{looking, func(ctx context.Context) { f.supply(ctx, tell) }},
+		{looking, func(ctx context.Context) {
+			if err := f.measure(ctx, time.Now()); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
+				tell("the load of this machine is not known: " + err.Error())
+			}
+		}},
+		{every, f.keepingPlaces(tell)},
+		{looking, func(ctx context.Context) {
+			look := f.learnAlone
+			if f.role.many() {
+				look = f.learn
+			} else if c, err := f.Config(ctx); err == nil {
+				f.able.under(c.Machine.Pressure)
+			}
+			if err := look(ctx); err != nil && ctx.Err() == nil {
+				tell("what this machine can do is not known: " + err.Error())
+			}
+		}},
+		{again, f.clearing(tell)},
+		{again, func(ctx context.Context) {
+			if err := f.tryAgain(ctx); err != nil && ctx.Err() == nil {
+				tell("what git could not do is not tried again: " + err.Error())
+			}
+		}},
+		{looking, func(ctx context.Context) { f.converse(ctx, tell, beside) }},
+		{looking, func(ctx context.Context) { f.noteRoom(ctx, time.Now()) }},
+		{every, func(ctx context.Context) {
+			if f.role.many() {
+				f.shareWork(ctx, tell, beside)
+			}
+		}},
+		{every, func(ctx context.Context) {
+			if _, may := f.role.may(); may && f.role.many() {
+				f.exchange(ctx, tell)
+			}
+		}},
+		{looking, func(ctx context.Context) {
+			if _, may := f.role.may(); may {
+				f.readHanded(ctx, tell)
+			}
+		}},
+		{tidied, func(ctx context.Context) { f.dropHanded(ctx, tell) }},
+		{every, func(ctx context.Context) {
+			if _, may := f.role.may(); !may || time.Since(f.compared) < swept || f.lacks(ctx) != nil {
+				return
+			}
+			f.compared = time.Now()
+			if err := f.compare(ctx, tell); err != nil && ctx.Err() == nil {
+				tell("what reached the branches is not known: " + err.Error())
+			}
+		}},
+		{every, func(ctx context.Context) {
+			if err := f.noteDoing(); err != nil {
+				tell("what runs here cannot be written for the screen: " + err.Error())
+			}
+		}},
+		{every, func(ctx context.Context) {
+			if err := f.prepareAsides(ctx); err != nil && ctx.Err() == nil {
+				tell("what was set aside cannot be offered: " + err.Error())
+			}
+		}},
+		{again, func(ctx context.Context) {
+			if f.lacks(ctx) == nil {
+				f.followPrime(ctx, program, tell)
+			}
+		}},
+		{looking, func(ctx context.Context) { f.tend(ctx, tell, beside) }},
+		{moves, func(ctx context.Context) {
+			if j, _ := f.joined(); j != nil {
+				if _, err := client.Moved(ctx, j.Server); err != nil {
+					tell("the address that " + j.Server + " gives is not kept: " + err.Error())
+				}
+			}
+		}},
+	}
 }
 
 func (f *Factory) shift(ctx context.Context, program, version string, tell func(string)) (*shift, error) {
@@ -340,7 +356,7 @@ func (f *Factory) lapse() error {
 	for _, who := range []string{worker, f.me()} {
 		var held []string
 		f.Book.View(func(_ engine.Applied, state engine.State) {
-			for _, id := range state.Order {
+			for _, id := range state.Live {
 				for _, open := range state.Items[id].Open {
 					if open.Worker == who && !slices.Contains(held, id) {
 						held = append(held, id)
@@ -384,7 +400,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		return why, false
 	}
 	if p, err := f.place(ctx, a.Item); err == nil {
-		if err := p.holds(ctx, a.Revision.ID); err != nil {
+		if err := f.hasWork(ctx, p, a.Revision.ID); err != nil {
 			return err.Error(), false
 		}
 	}

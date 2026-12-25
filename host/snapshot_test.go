@@ -140,7 +140,26 @@ func TestAKeptStateThatIsMissingOfAnotherProgramOrOfAnotherLedgerIsMadeAgain(t *
 func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testing.T) {
 	t.Parallel()
 	w := newKept(t)
+	aside := func(file string) {
+		must(t, w.Book.Note(OpAside, "", setAside{File: file, Host: "host 2"}, satelle))
+	}
+	knows := func(files ...string) {
+		t.Helper()
+		f, err := Read(w.Root, "mine")
+		must(t, err)
+		defer f.Close()
+		if f.Book.Anew() {
+			t.Error("the kept state is not used, so this shows nothing")
+		}
+		for _, file := range files {
+			if is, err := f.recorded(file); err != nil || !is {
+				t.Errorf("that %s was set aside is not known from the kept state: %v", file, err)
+			}
+		}
+	}
+	aside("file one")
 	w.readsLikeTheLedger("mine")
+	knows("file one")
 	first, err := w.keptAt()
 	must(t, err)
 	must(t, w.Book.Create("sto_later", engine.Created{Title: "later", Repository: "child"}, ann))
@@ -149,6 +168,8 @@ func TestAKeptStateFollowsTheLedgerAndIsWrittenAgainOnceManyEventsCame(t *testin
 	if now, err := w.keptAt(); err != nil || now != first {
 		t.Errorf("it is written again after two events: %+v, %v", now, err)
 	}
+	aside("file two")
+	knows("file one", "file two")
 	last := w.manyEventsCome()
 	w.readsLikeTheLedger("mine")
 	if now, err := w.keptAt(); err != nil || now.sequence != last {

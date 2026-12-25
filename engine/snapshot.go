@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"maps"
 	"slices"
 	"strings"
@@ -176,6 +177,7 @@ func (f *folder) shelved() error {
 			f.applied.Sets[s.Item.Version].Workflows[s.Item.Workflow] = Workflow{Look: s.Look}
 		}
 	}
+	f.state.endsAgain()
 	for _, r := range f.state.Remotes {
 		f.fetch(r.Version)
 	}
@@ -185,6 +187,15 @@ func (f *folder) shelved() error {
 		}
 	}
 	return f.fault
+}
+
+func (s *State) endsAgain() {
+	for _, id := range s.Order {
+		if it := s.Items[id]; it.Ended {
+			s.Ends = append(s.Ends, it.end)
+		}
+	}
+	slices.SortStableFunc(s.Ends, func(a, b End) int { return cmp.Compare(a.seq, b.seq) })
 }
 
 func (f *folder) fetch(version string) {
@@ -346,7 +357,7 @@ func (b *Book) Keep() (*Kept, error) {
 	for host, run := range f.hands {
 		r.Hands[host] = run.ID
 	}
-	r.State.Items, r.State.Order, r.State.Ran, r.State.landings = nil, nil, nil, nil
+	r.State.Items, r.State.Order, r.State.Ends, r.State.Ran, r.State.landings = nil, nil, nil, nil, nil
 	r.State.Remotes = map[string]*RemoteRun{}
 	for _, run := range f.state.OpenRemotes() {
 		r.State.Remotes[run.ID] = run
@@ -389,7 +400,7 @@ func (it *Item) row() Item {
 	s := Item{ID: it.ID, Workflow: it.Workflow, Version: it.Version, Step: it.Step, Ended: it.Ended, Title: it.Title, Category: it.Category, Tags: it.Tags,
 		Repository: it.Repository, Branch: it.Branch, Queue: it.Queue, Carries: it.Carries, Trial: it.Trial, Run: it.Run, Origin: it.Origin, Raised: it.Raised,
 		From: it.From, Stories: it.Stories, Process: it.Process, Last: Action{Step: it.Last.Step, Cause: it.Last.Cause, Reason: it.Last.Reason},
-		Entered: it.Entered, EnteredBy: it.EnteredBy, Fresh: Fresh{At: it.Fresh.At},
+		Entered: it.Entered, EnteredBy: it.EnteredBy, Fresh: Fresh{At: it.Fresh.At}, place: it.place, end: it.end,
 		Tries: map[string]int{}, Results: map[string]Outcome{}, Failures: map[string]int{}, Open: map[string]Attempt{}}
 	if it.New() != 0 {
 		for _, m := range it.Messages {

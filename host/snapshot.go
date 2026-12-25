@@ -61,6 +61,7 @@ type keptAside struct {
 	List   []*pended
 	Missed []missed
 	Gone   map[string]bool
+	Files  map[string]bool
 }
 
 func Read(root, form string) (*Factory, error) {
@@ -168,7 +169,7 @@ func (f *Factory) asidesFrom(s *stateShelf) error {
 		return err
 	}
 	p := &f.pending
-	p.read, p.last, p.list, p.missed, p.gone = true, kept.Last, kept.List, kept.Missed, kept.Gone
+	p.read, p.last, p.list, p.missed, p.gone, p.files = true, kept.Last, kept.List, kept.Missed, kept.Gone, kept.Files
 	return nil
 }
 
@@ -235,7 +236,7 @@ func (f *Factory) asidesAt(sequence uint64) ([]byte, error) {
 	if p.last > sequence {
 		return nil, engine.ErrMoved
 	}
-	return whole.Write(keptAside{p.last, p.list, p.missed, p.gone})
+	return whole.Write(keptAside{p.last, p.list, p.missed, p.gone, p.files})
 }
 
 func (r *snapshot) write(path string, anew bool, kept *engine.Kept, aside []byte) error {

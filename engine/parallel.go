@@ -5,6 +5,7 @@ import (
 	"maps"
 	"math"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
@@ -118,13 +119,8 @@ func (it *Item) counts() bool {
 	return it.Ended && !it.IsTask() && it.Trial == nil && it.worked > 0
 }
 
-func (s State) endedAfter(at time.Time) (n int) {
-	for _, it := range s.Items {
-		if it.counts() && it.Entered.After(at) {
-			n++
-		}
-	}
-	return n
+func (s State) endedAfter(at time.Time) int {
+	return len(s.back(func(e End) bool { return e.since(at) }, func(it *Item) bool { return it.counts() && it.Entered.After(at) }))
 }
 
 type done struct{ among, hours float64 }
@@ -142,11 +138,9 @@ func rate(stories []done) float64 {
 
 func (p Parallel) allows(state State, since time.Time) (number int, slower string) {
 	of := map[string][]done{}
-	for _, id := range slices.Sorted(maps.Keys(state.Items)) {
-		it := state.Items[id]
-		if !it.counts() || it.Entered.Before(since) {
-			continue
-		}
+	ended := state.back(func(e End) bool { return e.since(since) }, func(it *Item) bool { return it.counts() && !it.Entered.Before(since) })
+	slices.SortFunc(ended, func(a, b *Item) int { return strings.Compare(a.ID, b.ID) })
+	for _, it := range ended {
 		hours := it.worked.Hours()
 		if it.Last.Cause != CausePass && it.Last.Cause != CauseSkip {
 			hours = math.Inf(1)
@@ -190,10 +184,10 @@ func (it *Item) AtWork() bool {
 
 func (a Applied) Flow(state State, now time.Time) (f Flow) {
 	d := deciding(a, state, now)
-	for _, it := range state.Items {
+	for _, id := range state.Live {
+		it := state.Items[id]
 		v := d.view(it)
 		switch {
-		case it.Ended:
 		case it.AtWork():
 			f.Runs++
 		case !v.left():

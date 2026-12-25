@@ -42,7 +42,7 @@ func (f *Factory) judged(ctx context.Context, id string) (change Judged, err err
 	if err != nil {
 		return change, err
 	}
-	if err := p.holds(ctx, it.Revision.ID); err != nil {
+	if err := f.hasWork(ctx, p, it.Revision.ID); err != nil {
 		return change, err
 	}
 	at := p.tree

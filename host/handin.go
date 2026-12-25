@@ -27,7 +27,7 @@ func (u unreadable) Error() string { return u.why }
 func (f *Factory) readHanded(ctx context.Context, tell func(string)) {
 	var waiting []engine.Item
 	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, id := range state.Order {
+		for _, id := range state.Unheard {
 			if it := state.Items[id]; it.Code != nil && !it.Code.Read {
 				waiting = append(waiting, *it)
 			}
@@ -454,27 +454,34 @@ func personOf(author []string) string {
 }
 
 func (f *Factory) dropHanded(ctx context.Context, tell func(string)) {
-	over := map[string]bool{}
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for id, it := range state.Items {
-			if it.Code != nil {
-				over[id] = it.Ended
-			}
-		}
-		for _, it := range state.Items {
-			if it.Draft != nil && !it.Ended {
-				over[it.Draft.Request] = false
-			}
-		}
-	})
 	_, prime := f.role.may()
+	if f.overHanded == nil || prime != f.handedPrime {
+		f.overHanded, f.handedPrime, f.endedHanded = map[string]bool{}, prime, endings{}
+	}
 	type done struct {
 		id    string
 		prime bool
 	}
-	maps.DeleteFunc(over, func(id string, ended bool) bool {
-		_, dropped := f.dropped.Load(done{id, prime})
-		return !ended || dropped
+	for _, it := range f.endedHanded.next(f) {
+		if _, dropped := f.dropped.Load(done{it.ID, prime}); it.Code != nil && !dropped {
+			f.overHanded[it.ID] = true
+		}
+	}
+	if len(f.overHanded) == 0 {
+		return
+	}
+	over := map[string]bool{}
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for id := range f.overHanded {
+			if it := state.Items[id]; it != nil && it.Ended {
+				over[id] = true
+			}
+		}
+		for _, id := range state.Live {
+			if draft := state.Items[id].Draft; draft != nil {
+				delete(over, draft.Request)
+			}
+		}
 	})
 	if len(over) == 0 {
 		return
@@ -496,6 +503,7 @@ func (f *Factory) dropHanded(ctx context.Context, tell func(string)) {
 	}
 	for id := range over {
 		f.dropped.Store(done{id, prime}, true)
+		delete(f.overHanded, id)
 	}
 }
 

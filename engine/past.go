@@ -115,9 +115,9 @@ func (s State) Landings(repository string) Landings {
 		return Landings{}
 	}
 	l := Landings{Landed: slices.Clone(at.landed), Since: at.since, Base: at.base}
-	for _, id := range s.Order {
+	for _, id := range s.Live {
 		it := s.Items[id]
-		if it.Ended || it.Trial != nil || it.Repository != repository {
+		if it.Trial != nil || it.Repository != repository {
 			continue
 		}
 		if len(it.revisions) != 0 {
