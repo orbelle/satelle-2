@@ -10,7 +10,10 @@ import (
 	"slices"
 	"strings"
 	"syscall"
+	"time"
 )
+
+const finishes = 5 * time.Second
 
 type tree struct {
 	dir     string
@@ -30,7 +33,13 @@ func (t tree) feed(ctx context.Context, stdin string, args ...string) (string, e
 	if t.gitDir != "" {
 		full = append(full, "--git-dir="+t.gitDir, "--work-tree="+t.dir)
 	}
-	cmd := exec.CommandContext(ctx, "git", append(full, args...)...)
+	if err := ctx.Err(); err != nil {
+		return "", gitFault(fmt.Sprintf("git %s in %s: %s", args[0], t.dir, err))
+	}
+	whole, kill := context.WithCancel(context.WithoutCancel(ctx))
+	defer kill()
+	defer context.AfterFunc(ctx, func() { time.AfterFunc(finishes, kill) })()
+	cmd := exec.CommandContext(whole, "git", append(full, args...)...)
 	cmd.Env = slices.DeleteFunc(os.Environ(), func(e string) bool {
 		return strings.HasPrefix(e, "GIT_DIR=") || strings.HasPrefix(e, "GIT_WORK_TREE=") || strings.HasPrefix(e, "GIT_INDEX_FILE=")
 	})
