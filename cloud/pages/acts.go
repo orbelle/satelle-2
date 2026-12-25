@@ -8,7 +8,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strconv"
 	"strings"
@@ -191,7 +190,7 @@ func (p page) Awaits(id string) string { return engine.Awaits(p.applied, p.state
 
 func (page) Means(r engine.Raised) string { return cloud.Means(r.Kind, r.Host) }
 
-func (p page) address(act string) string { return p.Base + "acts/" + url.PathEscape(act) }
+func (p page) address(act string) string { return p.Base + viewAt(atActs, act) }
 
 func (p page) starts(l line, by engine.Actor) bool {
 	return p.applied.May(by, engine.RightChange) == nil && engine.MayStart(p.applied, l.due, by)
@@ -224,6 +223,13 @@ func (p page) Asked() sent {
 		s.Takes = p.back(a)
 	}
 	return s
+}
+
+func (p page) Subject(s sent) []field {
+	if it := p.state.Items[s.About]; it != nil {
+		return p.categorised(it)
+	}
+	return nil
 }
 
 func actOf(acts []cloud.Act, id string) (cloud.Act, bool) {
@@ -456,12 +462,11 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 		}
 		act, sees := r.PathValue("act"), h.source.Access(r.Context(), f.ID).May(engine.RightSee)
 		if sees && r.PostFormValue("what") == cloud.ActTell {
-			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atMessages, http.StatusSeeOther)
+			http.Redirect(w, r, sameView(r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about")))+atMessages, http.StatusSeeOther)
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActSchedule {
-			key := scheduleKey(r.PostFormValue("about"))
-			http.Redirect(w, r, Address(f.ID)+atMachines+"?"+url.Values{"open": {key}}.Encode()+"#"+url.PathEscape(key), http.StatusSeeOther)
+			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atMachines, scheduleKey(r.PostFormValue("about")))), http.StatusSeeOther)
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActDecline {
@@ -469,7 +474,7 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			return
 		}
 		if row := r.PostFormValue("row"); sees && r.PostFormValue("what") == cloud.ActSetting && row != "" {
-			http.Redirect(w, r, page{Base: Address(f.ID)}.opened(url.Values{"open": {row}}, row), http.StatusSeeOther)
+			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atMachines, row)), http.StatusSeeOther)
 			return
 		}
 		if home && sees {

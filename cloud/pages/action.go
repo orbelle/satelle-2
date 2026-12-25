@@ -36,6 +36,7 @@ type action struct {
 	Change  string
 
 	Declined string
+	Over     string
 }
 
 type choice struct {
@@ -134,13 +135,6 @@ func (k *kept) released(it *engine.Item, id uint64) (on, reviewed bool) {
 		}
 	}
 	return on, reviewed
-}
-
-func (p page) Questions(it *engine.Item) (all []*action) {
-	for _, call := range p.kept.calls(it) {
-		all = append(all, p.action(it, call))
-	}
-	return all
 }
 
 func (p page) Question(l line) *action {

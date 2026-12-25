@@ -63,9 +63,9 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 3")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
-	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
-	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
-	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
+	w.same("AC2: ann", w.offersOpened(filter("queues/monday"), "ann"), "Start monday")
+	w.shows("/f/fac_1/stories/sto_3", "Now Why it waits on hold until it is taken off: no paper")
+	w.shows("/f/fac_1/stories/sto_2", "step :! limbo", "Next waits for a move to inking", "Last move the ink ran dry")
 
 	var entered uint64
 	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_2"].EnteredBy })
@@ -169,14 +169,16 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	w.must(w.book.Pause("sto_4", "", time.Time{}, "no paper", keeper))
 	for id, ends := range map[string]string{"sto_1": "sto_3 ends, which is at idea: the same ink", "sto_2": until.Format(time.RFC3339) + ": the shop is closed", "sto_4": "it is taken off: no paper"} {
 		w.shows(home+"hold?open="+id, "Why it waits on hold until "+ends, "Next is on hold until "+ends)
-		w.shows(listed+"/"+id, "Now on hold until "+ends)
+		w.shows(listed+"/"+id, "Now Why it waits on hold until "+ends)
 	}
 	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 3 {
 		t.Errorf("AC4: the view does not say since when all are on hold:\n%s", page)
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))
-	w.hides(home+"hold?open=sto_1", "the same ink")
+	if got := w.openedAt(listed, "sto_1"); !strings.Contains(got, "Why it waits gate worthy") || strings.Contains(between(got, "Now", "Messages"), "the same ink") {
+		t.Errorf("what is off hold still says why it was: %s", got)
+	}
 }
 
 func TestTheServerStoresNoMessageFromSomebodyWhomTheFactoryDoesNotName(t *testing.T) {

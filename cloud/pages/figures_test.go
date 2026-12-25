@@ -207,7 +207,7 @@ func TestFaultsAreCountedByTheCategoriesThatTheFactoryNames(t *testing.T) {
 	w.sets(nil)
 	w.figures(performance, "loft", "2.0h", "4", "none", "none", "4", "0", "1", "none", "100%", "none", "none")
 	w.shows(performance, needs)
-	w.has("an opened row", words(w.line(performance+"?open=repository-loft", "repository-loft")), "Finished 4 Faults raised none Complied 4 of 4")
+	w.has("an opened row", words(w.viewed(performance, "repository-loft")), "Finished 4 Faults raised none Complied 4 of 4")
 }
 
 func TestAFigureSaysWhetherItIsBetterThanThePeriodBefore(t *testing.T) {
@@ -261,8 +261,8 @@ func TestWithoutEndsThatCountThePageNamesTheKeyItNeeds(t *testing.T) {
 	w.at(16, 4).create("sto_2", engine.Created{Category: "leaf", Repository: "loft"})
 	w.shows(performance, "need the key depends.met_by")
 	w.figures(performance, "loft", "none", "none", "none", "none", "none", "0", "1", "none", "none", "none", "none")
-	open := w.line(performance+"?open=repository-loft", "repository-loft")
-	if !strings.Contains(open, `class="detail"`) || strings.Contains(open, "raised") || strings.Contains(open, "█") {
+	open := w.viewed(performance, "repository-loft")
+	if strings.Contains(open, "raised") || strings.Contains(open, "█") {
 		t.Errorf("the opened row says %s", words(open))
 	}
 	if body := newWorld(t).page(performance); !strings.Contains(body, `id="repository-Scriptorium"`) {
@@ -270,27 +270,27 @@ func TestWithoutEndsThatCountThePageNamesTheKeyItNeeds(t *testing.T) {
 	}
 }
 
-func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
+func TestARepositoryOpensAndKeepsThePeriod(t *testing.T) {
 	w := faulty(t, leaks)
 	for query, parts := range map[string]int{"?days=1": 24, "?days=7": 7, "?days=28": 28} {
-		open := w.line(performance+query+"&open=repository-loft", "repository-loft")
+		open := w.viewed(performance+query, "repository-loft")
 		if n := strings.Count(open, `<span class="meter"`); n != parts {
 			t.Errorf("%s has %d parts, and not %d", query, n, parts)
 		}
 	}
 	const (
 		row  = "#repository-loft"
-		says = "[...document.querySelectorAll('" + row + " + tr.detail .slots li')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(s => !s.includes(' 0 finished, 0 faults'))"
-		open = "document.URL.includes('open=repository-loft') && document.URL.includes('days=28') && document.querySelectorAll('" + row + " + tr.detail .slots li').length === 28"
-		shut = "document.URL.includes('shut=repository-loft') && document.URL.includes('days=28') && !document.querySelector('tr.detail')"
+		says = "[...document.querySelectorAll('.slots li')].map(e => e.textContent.replace(/\\s+/g, ' ').trim()).filter(s => !s.includes(' 0 finished, 0 faults'))"
+		open = "document.readyState === 'complete' && location.pathname.endsWith('/repository-loft') && document.URL.includes('days=28') && document.querySelectorAll('.slots li').length === 28"
+		list = "document.readyState === 'complete' && location.pathname === '" + performance + "' && location.search.includes('days=28') && document.querySelector('" + row + "')"
 	)
 	c, _ := w.chromium(performance + "?days=28")
 	base := originOf(c)
 	for _, scripts := range []bool{false, true} {
 		c.Scripts(scripts)
 		c.Open(base + performance + "?days=28")
-		c.Wait("document.readyState === 'complete' && document.URL.endsWith('days=28') && document.querySelector('" + row + "')")
-		at := row + " .turn"
+		c.Wait(list)
+		at := row + " .title"
 		if scripts {
 			at = row + " td:last-child"
 		}
@@ -300,12 +300,12 @@ func TestARepositoryOpensInPlaceAndKeepsThePeriod(t *testing.T) {
 		c.Run(says, &got)
 		w.equal("the parts", got, "2026-11-13 04:00 UTC 1 finished, 1 fault raised █", "2026-11-14 04:00 UTC 1 finished, 1 fault raised █", "2026-11-15 04:00 UTC 2 finished, 1 fault raised ██")
 		total := ""
-		c.Run("document.querySelector('"+row+" + tr.detail .fields').textContent", &total)
-		if total != "Finished4Faults raised3Complied4 of 4Without a storynothing reached the branch without a storyUnaidednone" {
+		c.Run("document.querySelector('.fields').textContent", &total)
+		if total != "Periodthe last 28 daysFinished4Faults raised3Complied4 of 4Without a storynothing reached the branch without a storyUnaidednone" {
 			t.Errorf("the opened row ends with %q", total)
 		}
-		c.Click(at)
-		c.Wait(shut)
+		c.Click(".back")
+		c.Wait(list)
 	}
 }
 
@@ -390,17 +390,17 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 	w.stray("sto_gate", "sheet", "loft", 15, engine.CausePass)
 	w.stray("sto_road", "leaf", "loft", 16, engine.CauseRequest)
 	const path = performance + "?days=28&open=repository-loft"
-	w.has("the opened row", words(w.line(path, "repository-loft")), "Complied 1 of 3 Did not comply "+
+	w.has("the opened row", words(viewIn(w.page(path))), "Complied 1 of 3 Did not comply "+
 		"Title of sto_road pile: no route leads to printed for bo Title of sto_gate pile: gate worthy has no pass for revision rev-sto_gate")
 	listed := func(body string) []link { return linksOf(between(body, ">Did not comply</dt>", "</ul>")) }
 	links := listed(w.page(path))
 	w.equal("the links", textsOf(links), "Title of sto_road", "Title of sto_gate")
 	for _, l := range links {
-		if body := w.page(l.href); !strings.Contains(body, "<h1>"+l.text+"</h1>") {
+		if body := w.page(l.href); !strings.Contains(body, ">"+l.text+"</h1>") {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
-	if row := words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story Unaided none") {
+	if row := words(w.viewed(performance+"?days=28", "repository-abbey")); !strings.HasSuffix(row, "Complied 1 of 1 Without a story nothing reached the branch without a story Unaided none") {
 		t.Errorf("where all complied the opened row says %s", row)
 	}
 
@@ -414,10 +414,10 @@ func TestTheOpenedRowListsEachStoryThatDidNotComply(t *testing.T) {
 	older := linksOf(between(body, `<nav class="cut" aria-label="More">`, "</nav>"))
 	w.equal("the parts", textsOf(older), "Older")
 	rest, _, _ := strings.Cut(older[0].href, "#")
-	body = w.page(performance + rest)
+	body = w.page(performance + "/repository-loft" + rest)
 	w.equal("the rest", textsOf(listed(body)), "Title of sto_gate")
 	w.has("the rest keeps the period and the row", words(body), "Complied 1 of 27 Did not comply Title of sto_gate")
-	if !strings.Contains(body, `aria-current="page">28 days<`) {
+	if strings.Count(body, `<span class="meter"`) != 28 {
 		t.Error("the rest is of another period")
 	}
 }
@@ -471,10 +471,10 @@ func TestTheOpenedRowListsWhatReachedTheBranchWithoutAStory(t *testing.T) {
 	w.leaf("sto_good", "leaf", "loft", 14, 0, 0, 1)
 	w.past("0123456789abcdef", "loft", 16, 17)
 	w.past("fedcba9876543210", "loft", 15, 18)
-	w.has("the opened row", words(w.line(path, "repository-loft")), "Complied 1 of 3 Without a story "+
+	w.has("the opened row", words(viewIn(w.page(path))), "Complied 1 of 3 Without a story "+
 		"Mend fedcba9876543210 commit fedcba987654 by Mal at 2026-11-15 09:30 UTC Mend 0123456789abcdef commit 0123456789ab by Mal at 2026-11-16 09:30 UTC")
-	w.has("a repository with none", words(w.line(performance+"?days=28&open=repository-abbey", "repository-abbey")), none)
-	w.has("a period with none", words(w.line(performance+"?days=1&open=repository-abbey", "repository-abbey")), none)
+	w.has("a repository with none", words(w.viewed(performance+"?days=28", "repository-abbey")), none)
+	w.has("a period with none", words(w.viewed(performance+"?days=1", "repository-abbey")), none)
 
 	for i := range 26 {
 		w.stray(fmt.Sprintf("sto_%02d", i), "leaf", "loft", 19, engine.CausePass)
@@ -488,19 +488,19 @@ func TestTheOpenedRowListsWhatReachedTheBranchWithoutAStory(t *testing.T) {
 			t.Fatalf("%s leads to nothing older: %q", label, textsOf(links))
 		}
 		to, _, _ := strings.Cut(links[i].href, "#")
-		return w.page(performance + to)
+		return w.page(performance + "/repository-loft" + to)
 	}
 	rest := older(older(w.page(path), "Did not comply"), "Without a story")
 	w.has("the rest", words(rest), "Complied 1 of 55 Did not comply Title of sto_25 pile:",
 		"Without a story Mend later-00 commit later-00 by Mal at 2026-11-19 09:30 UTC Mend fedcba9876543210")
-	if !strings.Contains(rest, `aria-current="page">28 days<`) {
+	if strings.Count(rest, `<span class="meter"`) != 28 {
 		t.Error("the rest is of another period")
 	}
 
 	w = measuring(t, 1, func(set *engine.Set) { set.Depends = engine.Depends{} })
 	w.past("unmeasured", "loft", 16, 17)
 	w.complies("", "loft", "none", false)
-	w.has("without ends that count", words(w.line(path, "repository-loft")), "Finished none Without a story Mend unmeasured")
+	w.has("without ends that count", words(viewIn(w.page(path))), "Without a story Mend unmeasured")
 }
 
 func TestAnExplainedCommitIsListedWithItsReasonAndNoLongerLowersCompliance(t *testing.T) {
@@ -518,7 +518,7 @@ func TestAnExplainedCommitIsListedWithItsReasonAndNoLongerLowersCompliance(t *te
 	w.must(w.book.Explain(meant, "sto_good", "a slip", patron))
 	w.must(w.book.Explain(meant, "", "the site was down", patron))
 	w.complies("?days=28", "loft", "100%", false)
-	open := words(w.line(path+"loft", "repository-loft"))
+	open := words(viewIn(w.page(path + "loft")))
 	w.has("the opened row", open, "Complied 1 of 1 Without a story "+
 		"Mend meant commit meant by Mal at 2026-11-15 09:30 UTC; was meant: the site was down "+
 		"Mend given commit given by Mal at 2026-11-15 09:30 UTC; belongs to sto_good: pushed by hand")
@@ -528,7 +528,7 @@ func TestAnExplainedCommitIsListedWithItsReasonAndNoLongerLowersCompliance(t *te
 	w.complies("?days=28", "abbey", "0%", true)
 	w.must(w.book.Explain(only, "", "a trial of the bell", patron))
 	w.complies("?days=28", "abbey", "none", false)
-	w.has("with explained commits only", words(w.line(path+"abbey", "repository-abbey")), "Complied 0 of 0 Without a story Mend only", "was meant: a trial of the bell")
+	w.has("with explained commits only", words(viewIn(w.page(path+"abbey"))), "Complied 0 of 0 Without a story Mend only", "was meant: a trial of the bell")
 }
 
 func helping(set *engine.Set) {
@@ -677,7 +677,7 @@ func TestTheOpenedRowListsTheNewestStoriesThatHadHelpAndWhoMovedThem(t *testing.
 
 	opened := func(repository string) string {
 		t.Helper()
-		return w.line(performance+"?days=28&open=repository-"+repository, "repository-"+repository)
+		return w.viewed(performance+"?days=28", "repository-"+repository)
 	}
 	list := func(repository string) string {
 		t.Helper()
@@ -695,7 +695,7 @@ func TestTheOpenedRowListsTheNewestStoriesThatHadHelpAndWhoMovedThem(t *testing.
 		t.Errorf("the list has the links %q", textsOf(links))
 	}
 	for _, l := range links {
-		if body := w.page(l.href); !strings.Contains(body, "<h1>"+l.text+"</h1>") {
+		if body := w.page(l.href); !strings.Contains(body, ">"+l.text+"</h1>") {
 			t.Errorf("%s does not open %s", l.href, l.text)
 		}
 	}
@@ -730,7 +730,7 @@ func TestWithoutAStepForHelpThePageNamesTheKeyItNeeds(t *testing.T) {
 	if made := words(w.figure(performance, "loft", "Unaided")); made != "none" {
 		t.Errorf("without the key the figure is %s", made)
 	}
-	if row := words(w.line(performance+"?open=repository-loft", "repository-loft")); !strings.HasSuffix(row, "Unaided none") {
+	if row := words(w.viewed(performance, "repository-loft")); !strings.HasSuffix(row, "Unaided none") {
 		t.Errorf("without the key the opened row says %s", row)
 	}
 	w.sets(marked)
@@ -770,7 +770,7 @@ func TestTheFactorysOwnRepositoryHasOneNameInTheMenuTheFilterAndPerformance(t *t
 }
 
 func TestTheFiguresFitBesideTheMenuAndScrollInTheirFrameOnANarrowScreen(t *testing.T) {
-	c, _ := aided(t).chromium(performance + "?open=repository-loft")
+	c, _ := aided(t).chromium(performance)
 	hide(c)
 	type fit struct {
 		Sideways, Scrolls bool
@@ -1010,12 +1010,12 @@ func TestTheOpenedRowAndTheExplanationSayHowMuchWasChecked(t *testing.T) {
 	const needs = "Criteria needs the key criteria.check"
 	says := func(query, repository, row, how string) {
 		t.Helper()
-		body := w.page(performance + query + "&open=repository-" + repository)
-		w.has("the opened row of "+repository, words(rowsOf(body)["repository-"+repository]), "Checked "+row)
+		body := w.page(performance + query)
+		w.has("the opened row of "+repository, words(w.viewed(performance+query, "repository-"+repository)), "Checked "+row)
 		w.has("the explanation", words(between(body, fmt.Sprintf(`id="how-%d"`, len(figureNames)-1), "</span>")), how)
 	}
 	w.shows(performance, needs)
-	if row := words(w.line(performance+"?open=repository-loft", "repository-loft")); strings.Contains(row, "Checked") {
+	if row := words(w.viewed(performance, "repository-loft")); strings.Contains(row, "Checked") {
 		t.Errorf("without a check the opened row says %s", row)
 	}
 	w.sets(checkedBy("gates.reader"))
@@ -1053,7 +1053,7 @@ func TestTheOpenedRowListsEachCriterionThatIsNotMet(t *testing.T) {
 		if !named {
 			title = l[2]
 		}
-		if body := w.page(l[1]); !strings.Contains(body, "<h1>"+title+"</h1>") {
+		if body := w.page(l[1]); !strings.Contains(body, ">"+title+"</h1>") {
 			t.Errorf("%s does not open %s", l[1], title)
 		}
 	}
@@ -1067,7 +1067,7 @@ func TestTheOpenedRowListsEachCriterionThatIsNotMet(t *testing.T) {
 		links := linksOf(between(between(body, ">"+label+"</dt>", "</dd>"), `<nav class="cut" aria-label="More">`, "</nav>"))
 		w.equal("the parts of "+label, textsOf(links), "Older")
 		rest, _, _ := strings.Cut(links[0].href, "#")
-		return w.page(performance + rest)
+		return w.page(performance + "/repository-loft" + rest)
 	}
 	strays := between(w.page(path), ">Did not comply</dt>", "<nav")
 	body := older(older(w.page(path), "Did not comply"), "Not met")
@@ -1075,7 +1075,7 @@ func TestTheOpenedRowListsEachCriterionThatIsNotMet(t *testing.T) {
 	if rest := between(body, ">Did not comply</dt>", "<nav"); rest == "" || rest == strays {
 		t.Error("the rest of what is not met turns the other list back to its first part")
 	}
-	if !strings.Contains(body, `aria-current="page">28 days<`) {
+	if strings.Count(body, `<span class="meter"`) != 28 {
 		t.Error("the rest is of another period")
 	}
 }

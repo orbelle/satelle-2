@@ -93,11 +93,11 @@ func TestEveryListOfItemsHasTheSameFivePlacesAtTheSameEdges(t *testing.T) {
 		w     *world
 		paths map[string]int
 	}{
-		{listing(t), map[string]int{home: 7, home + "needs": 3, listed + "?ended=1": 9, filter("queues/monday"): 2, listed + "/sto_26a729d0": 1, home + "issues": 2}},
+		{listing(t), map[string]int{home: 7, home + "needs": 3, listed + "?ended=1": 9, filter("queues/monday"): 2, home + "issues": 2}},
 		{answers, map[string]int{home + "needs": 2}},
 		{process, map[string]int{wanted: 2}},
 		{wished(t), map[string]int{asked + "?ended=1": 4}},
-		{pressed(t), map[string]int{epics + "?open=epic-web": 3}},
+		{pressed(t), map[string]int{epics + "/epic-web": 3}},
 		{short, map[string]int{listed: 100}},
 	} {
 		c, _ := of.w.chromium(home)

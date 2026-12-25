@@ -3,11 +3,9 @@ package pages_test
 import (
 	"cmp"
 	"fmt"
-	"html/template"
-	"net/url"
+	"html"
 	"os"
 	"path/filepath"
-	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -102,18 +100,14 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 	}
 	w.equal("the first page", headsOf(w.page(asked)), "unheard 101")
 	w.equal("the second page", headsOf(w.page(asked+"?page=2")), "unheard 101", "growing 1", "heard 2")
-	if body := w.page(opens(asked, "ask_1")); !slices.Contains(entriesOf(body), "ask_1") || !strings.Contains(body, `class="detail"`) {
+	if body := w.page(opens(asked, "ask_1")); !strings.Contains(viewIn(body), "Asked by") {
 		t.Error("a request of the second page does not open by its address")
 	}
 }
 
 func (w *world) unfoldedAt(path, id string) string {
 	w.t.Helper()
-	_, detail, ok := strings.Cut(rowsOf(w.page(opens(path, id)))["s-"+id], `<tr class="detail">`)
-	if !ok {
-		w.t.Fatalf("%s does not open", id)
-	}
-	return detail
+	return w.viewed(path, "s-"+id)
 }
 
 func drafting(set *engine.Set) {
@@ -176,11 +170,8 @@ func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 	stories := linksOf(fieldsOf(detail)["Stories"])
 	w.equal("they lead to their pages", hrefs(stories), listed+"/sto_open", listed+"/sto_song", listed+"/sto_map")
 	w.shows(stories[2].href, "The map", "repository :mill")
-	if !strings.Contains(detail, `href="`+listed+`/ask_1">Open the request</a>`) {
-		t.Error("the request does not lead to its page")
-	}
 	w.showsField("an origin with a link", w.unfoldedAt(asked, "ask_4"), "From", "slack https://chat.example/4")
-	w.showsField("a request with no text", w.unfoldedAt(asked, "ask_3"), "Request", "One more verse")
+	w.has("a request with no text", words(w.unfoldedAt(asked, "ask_3")), "One more verse")
 
 	w.apply(drafting)
 	w.handsIn("ask_5", patron)
@@ -211,8 +202,11 @@ func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
 	turn("not ended (1 ended) × remove")
 	w.equal("with those that ended", headsOf(page.Body), "unheard 2", "growing 1", "gone 1")
 	page = turned(t, b, page, "ask_2")
-	if !strings.Contains(rowsOf(page.Body)["s-ask_2"], `class="detail"`) || page.URL.Query().Get("ended") == "" {
-		t.Errorf("%s does not open the closed request with the switch on", page.URL)
+	if page.URL.Path != listed+"/ask_2" {
+		t.Errorf("the closed request leads to %s", page.URL)
+	}
+	if page = b.Click(page, "←"); rowsOf(page.Body)["s-ask_2"] == "" || page.URL.Query().Get("ended") == "" {
+		t.Errorf("the way back from the closed request leads to %s, without the switch", page.URL)
 	}
 	turn("with those that ended × remove")
 	w.equal("with the switch off", headsOf(page.Body), "unheard 2", "growing 1")
@@ -224,15 +218,11 @@ func TestClosedRequestsAreShownOnlyWithThoseThatEnded(t *testing.T) {
 
 func turned(t *testing.T, b *browsertest.Browser, page *browsertest.Page, id string) *browsertest.Page {
 	t.Helper()
-	button := regexp.MustCompile(`<button class="turn" name="([^"]*)" value="` + id + `" formaction="([^"]*)" form="list-inbox"`).FindStringSubmatch(page.Body)
-	if button == nil {
-		t.Fatalf("%s has no button that opens %s", page.URL, id)
+	to := aTitle.FindStringSubmatch(rowsOf(page.Body)["s-"+id])
+	if to == nil {
+		t.Fatalf("%s has no link that opens %s", page.URL, id)
 	}
-	q := url.Values{button[1]: {id}}
-	for _, kept := range regexp.MustCompile(`<input type="hidden" name="([^"]*)" value="([^"]*)">`).FindAllStringSubmatch(between(page.Body, `<form id="list-inbox" method="get">`, "</form>"), -1) {
-		q.Add(kept[1], kept[2])
-	}
-	return b.Open(page.URL.Scheme + "://" + page.URL.Host + page.URL.Path + "?" + q.Encode() + button[2])
+	return b.Open(page.URL.Scheme + "://" + page.URL.Host + html.UnescapeString(to[1]))
 }
 
 func linksIn(body string) []link {
@@ -370,7 +360,7 @@ func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T)
 	w.sows("ask_long", nil, seed("sto_long", long, "abbey"))
 	b, page := w.browse(asked)
 	page = turned(t, b, page, "ask_1")
-	if !strings.Contains(page.Body, `class="detail"`) {
+	if page.URL.Path != listed+"/ask_1" {
 		t.Fatal("without scripts a request does not open")
 	}
 	page = b.Click(page, "The song")
@@ -388,22 +378,18 @@ func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T)
 	w.must(os.MkdirAll(dir, 0o755))
 	for _, width := range []int{390, 1440} {
 		for _, scheme := range []string{"light", "dark"} {
-			w.chosen(c, base, opens(asked, "ask_long"), scheme, width)
+			w.chosen(c, base, w.itemOf(asked, "ask_long"), scheme, width)
 			at := fmt.Sprintf("at %d pixels, %s,", width, scheme)
 			var seen struct {
 				Sideways bool
 				Narrow   []string
 			}
 			c.Run(`(() => ({Sideways: document.documentElement.scrollWidth > innerWidth || [...document.querySelectorAll('.table-scroll')].some(e => e.scrollWidth > e.clientWidth),
-				Narrow: [...document.querySelectorAll('.opened dt')].filter(e => ['ID', 'Source', 'Progress'].includes(e.textContent) && e.getClientRects().length).map(e => e.textContent)}))()`, &seen)
+				Narrow: [...document.querySelectorAll('.fields dt')].filter(e => ['ID', 'Source', 'Progress'].includes(e.textContent) && e.getClientRects().length).map(e => e.textContent)}))()`, &seen)
 			if seen.Sideways {
 				t.Errorf("%s the inbox scrolls sideways", at)
 			}
-			want := []string{"ID", "Source", "Progress"}
-			if width == 1440 {
-				want = []string{"Source", "Progress"}
-			}
-			w.equal(at+" the opened row has", seen.Narrow, want...)
+			w.equal(at+" the request has", slices.Sorted(slices.Values(seen.Narrow)), "ID", "Progress", "Source")
 			var bad []string
 			if c.Run(unreadable, &bad); len(bad) != 0 {
 				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
@@ -507,7 +493,7 @@ func TestTheClassOfARequestIsShownAsPlainText(t *testing.T) {
 	w.pleads("ask_1", "A wish", "", engine.Origin{})
 	const line = `[safe](https://evil.example) **care** <a href="https://evil.example">x</a> https://evil.example`
 	w.finish(w.start("ask_1"), engine.Passed, line+"\nand more", machine)
-	if got := fieldsOf(w.unfoldedAt(asked, "ask_1"))["Class"]; strings.TrimSpace(got) != "<span>"+template.HTMLEscapeString(line)+"</span>" {
+	if got := fieldsOf(w.unfoldedAt(asked, "ask_1"))["Class"]; strings.TrimSpace(got) != "<span>"+html.EscapeString(line)+"</span>" {
 		t.Errorf("the class is not shown as it was typed: %s", got)
 	}
 }

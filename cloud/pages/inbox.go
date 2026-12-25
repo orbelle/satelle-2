@@ -30,6 +30,7 @@ type wishes struct {
 	Hidden int
 	Turn   string
 	Groups []requests
+	whole  []*engine.Item
 	part
 }
 
@@ -121,7 +122,7 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 		at.Set("page", fmt.Sprint(i/rows+1))
 	}
 	shown, part := cut(all, rows, at, "page")
-	w.part = part
+	w.whole, w.part = all, part
 	for _, g := range groups {
 		g.Count = len(g.holds)
 		g.holds = slices.DeleteFunc(g.holds, func(it *engine.Item) bool { return !slices.Contains(shown, it) })
@@ -137,40 +138,32 @@ func (p page) Requests(g requests) table {
 	t.Name = g.Label
 	t.lists()
 	for _, it := range g.holds {
-		r := p.row(it.ID, "")
+		r := p.row(it.ID, cloud.StoryAt(it.ID), cmp.Or(it.Title, it.ID))
 		r.Key = "s-" + it.ID
 		e, listed := p.kept.placed[it.ID]
 		if !listed {
 			e = placed{it: it}
 		}
-		r.Cells = inPlaces(cell{ID: it.ID}, plain(chip{Text: g.Label}), cell{Names: p.awaited(e)}, cell{Turn: cmp.Or(it.Title, it.ID)}, p.age(it.Raised.At))
-		if r.Open {
-			r.Fields = p.wished(it)
-			r.Leads = point{Href: p.Story(it.ID), Text: "Open the request"}
-		}
+		r.Cells = inPlaces(cell{ID: it.ID}, plain(chip{Text: g.Label}), cell{Names: p.awaited(e)}, r.Cells[0], p.age(it.Raised.At))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (p page) wished(it *engine.Item) []field {
-	fields := []field{
-		{Label: "ID", Class: "narrow", Copy: it.ID},
-		{Label: "Source", Text: it.Source(cloud.Means).Source},
-		{Label: "Progress", Text: p.kept.done(it)},
+func (p page) Wished(it *engine.Item) (fields []field) {
+	if it.Process {
+		fields = p.aboutProcess(it)
+	} else if !p.applied.Inbox().Holds(it) {
+		return nil
+	}
+	fields = append(fields, field{Label: "Source", Text: it.Source(cloud.Means).Source})
+	if len(it.Stories) != 0 {
+		fields = append(fields, field{Label: "Progress", Text: p.kept.done(it)})
 	}
 	if class := p.kept.class(it); class != "" {
 		fields = append(fields, field{Label: "Class", Text: class})
 	}
-	fields = append(fields,
-		field{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},
-		field{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At},
-		field{Label: "From", Text: from(it)},
-	)
-	fields = append(fields, p.Alerted(it)...)
-	if it.Process {
-		fields = append(fields, field{Label: "The process", Text: engine.Became(p.state, it)})
-	}
+	fields = append(fields, field{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At}, field{Label: "From", Text: from(it)})
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		of := p.state.Items[l.ID]
@@ -180,8 +173,5 @@ func (p page) wished(it *engine.Item) []field {
 		}
 		stories.List = append(stories.List, point{Href: p.Story(l.ID), Text: p.Title(l.ID), Chips: labels})
 	}
-	if len(stories.List) != 0 {
-		fields = append(fields, stories)
-	}
-	return append(fields, p.Handed(it)...)
+	return filledIn(append(fields, stories)...)
 }

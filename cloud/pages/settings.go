@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"maps"
 	"net/http"
-	"net/url"
 	"slices"
 	"strings"
 
@@ -151,23 +150,6 @@ func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
 		}
 	}
 	return p.offered(row, own)
-}
-
-func (p page) follows() string {
-	rows := slices.Concat(p.Machines().Rows, p.Remotes().Rows)
-	i := slices.IndexFunc(rows, func(r row) bool { return waiting(r.Settings) })
-	if i < 0 {
-		return ""
-	}
-	q := maps.Clone(p.query)
-	if q.Del("again"); !p.query.Has("again") {
-		q.Set("again", "1")
-	}
-	return again + ";url=" + p.opened(q, rows[i].Key)
-}
-
-func (p page) opened(q url.Values, row string) string {
-	return p.Base + atMachines + "?" + q.Encode() + "#" + url.PathEscape(row)
 }
 
 func postedSettings(r *http.Request) (all []cloud.Setting) {

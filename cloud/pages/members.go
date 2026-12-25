@@ -108,68 +108,83 @@ func (p page) Sees() bool { return p.access.May(engine.RightSee) }
 
 func (p page) Manages() bool { return p.access.May(engine.RightManage) }
 
-func (p page) People() table {
-	c := p.Content.(people)
-	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
-	t.Class = "people"
-	add := func(r row, role, may, in string, last cell, now string, m member) {
-		last.Class = "updated"
-		enters, seen := cell{Class: "in", Text: in}, field{Label: "Last here", Text: last.Text, At: last.Ago}
-		var kind []chip
-		if m.Person.Service {
-			kind = []chip{ofKind.chip("service")}
-			enters.Text, enters.Chips, seen.Label = in+" ", kind, "Last posted"
-			if !last.Ago.IsZero() {
-				last.Text = "posted "
-			}
-		}
-		r.Cells = append(r.Cells, cell{Class: "role", Text: role, Label: "role"}, cell{Class: "may", Text: may}, enters, last)
-		if r.Open {
-			if kind != nil {
-				r.Fields = append(r.Fields, field{Label: "Kind", Chips: kind})
-			}
-			r.Fields = append(r.Fields, field{Label: "May", Text: may})
-			if now != "" {
-				r.Fields = append(r.Fields, field{Label: "Has now", Text: now})
-			}
-			if m.Invitation != 0 {
-				in = m.Person.Address + ", " + in
-			}
-			r.Fields = append(r.Fields, field{Label: "Comes in", Text: in}, seen)
-			m.At, m.Token = c.At, p.Account.Form
-			r.Member = &m
-		}
-		t.Rows = append(t.Rows, r)
-	}
+type standsAs struct {
+	key, role, may, in, now string
+	last                    cell
+	member
+}
+
+func (p page) crewOf(c people) (all []standsAs) {
 	for _, who := range c.People {
-		may, now, last := c.May(who.Role), mayDo(who.Rights), p.age(who.Last)
+		s := standsAs{key: kindMember + "-" + who.Name, role: held(who), may: c.May(who.Role), in: who.Address, now: mayDo(who.Rights), last: p.age(who.Last), member: member{Person: who, Name: who.Name}}
 		if who.Role == "" {
-			may = now
+			s.may = s.now
 		}
-		if now == may {
-			now = ""
+		if s.now == s.may {
+			s.now = ""
 		}
-		in := who.Address
 		if who.Last.IsZero() {
-			last.Text = unrecorded
+			s.last.Text = unrecorded
 		}
 		if who.Service {
-			may, now, in = mayDo(who.Rights), "", "with a key"
+			s.may, s.now, s.in = mayDo(who.Rights), "", "with a key"
 			if who.Address != "" {
-				in = "by mail from " + who.Address
+				s.in = "by mail from " + who.Address
 			}
 			if who.Last.IsZero() {
-				last.Text = unposted
+				s.last.Text = unposted
 			}
 		}
-		add(p.row("member-"+who.Name, who.Name), held(who), may, in, last, now, member{Person: who, Name: who.Name})
+		all = append(all, s)
 	}
 	for _, i := range c.Invitations {
-		r := p.row(fmt.Sprintf("invitation-%d", i.ID), i.Name)
-		r.Cells[0].Tone, r.Cells[0].Text, r.Cells[0].Badge, r.Cells[0].Label = toneSome, "invited", &chip{Class: toneSome, Text: "invited"}, "state"
-		add(r, i.Role, c.May(i.Role), "by link, until "+utc(i.Expires), cell{Text: "not yet"}, "", member{Person: cloud.Person{Address: i.Address}, Invitation: i.ID, Name: i.Name})
+		all = append(all, standsAs{key: fmt.Sprintf("%s-%d", kindInvitation, i.ID), role: i.Role, may: c.May(i.Role), in: "by link, until " + utc(i.Expires), last: cell{Text: "not yet"},
+			member: member{Person: cloud.Person{Address: i.Address}, Invitation: i.ID, Name: i.Name}})
+	}
+	return all
+}
+
+func (p page) People() table {
+	t := p.table("members", "Nobody is a member.", "Name", "Role", "May", "Comes in", "Last here")
+	t.Class = "people"
+	for _, s := range p.crewOf(p.Content.(people)) {
+		r, enters := p.row(s.key, viewAt(atMembers, s.key), s.Name), cell{Class: "in", Text: s.in}
+		if s.Invitation != 0 {
+			r.Cells[0].Tone, r.Cells[0].Text, r.Cells[0].Badge, r.Cells[0].Label = toneSome, "invited", &chip{Class: toneSome, Text: "invited"}, "state"
+		}
+		s.last.Class = "updated"
+		if s.Person.Service {
+			enters.Text, enters.Chips = s.in+" ", []chip{ofKind.chip("service")}
+			if !s.last.Ago.IsZero() {
+				s.last.Text = "posted "
+			}
+		}
+		r.Cells = append(r.Cells, cell{Class: "role", Text: s.role, Label: "role"}, cell{Class: "may", Text: s.may}, enters, s.last)
+		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) showMember(v *item, t thing) bool {
+	c := t.list.(people)
+	all := p.crewOf(c)
+	i := slices.IndexFunc(all, func(s standsAs) bool { return s.key == t.key })
+	if i < 0 {
+		return false
+	}
+	s := all[i]
+	seen := field{Label: "Last here", Text: s.last.Text, At: s.last.Ago}
+	if s.Person.Service {
+		v.Fields, seen.Label = []field{{Label: "Kind", Chips: []chip{ofKind.chip("service")}}}, "Last posted"
+	}
+	if s.Invitation != 0 {
+		v.Fields, s.in = []field{{Label: "State", Text: "invited"}}, s.Person.Address+", "+s.in
+	}
+	v.Title = s.Name
+	v.Fields = append(v.Fields, filledIn(field{Label: "Role", Text: s.role}, field{Label: "May", Text: s.may}, field{Label: "Has now", Text: s.now}, field{Label: "Comes in", Text: s.in}, seen)...)
+	s.At, s.Token = c.At, p.Account.Form
+	v.Member = &s.member
+	return true
 }
 
 func (h *Pages) managed(do func(w http.ResponseWriter, r *http.Request, c people) error) http.HandlerFunc {
@@ -205,7 +220,7 @@ func (h *Pages) manages(do func(w http.ResponseWriter, r *http.Request) error) h
 }
 
 func (h *Pages) members(w http.ResponseWriter, r *http.Request, c people) error {
-	h.shows(w, r, "members", "Members", c)
+	h.lists(w, r, "members", "Members", atMembers, c)
 	return nil
 }
 

@@ -48,7 +48,7 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	})
 	row := func(name string) string {
 		t.Helper()
-		found := regexp.MustCompile(`(?s)<tr class="row"[^>]*>(?:[^\n]*)>` + name + `</button>.*?</tr>`).FindString(w.open(members))
+		found := regexp.MustCompile(`(?s)<tr class="row"[^>]*>(?:[^\n]*)>` + name + `</a>.*?</tr>`).FindString(w.open(members))
 		if found == "" {
 			t.Fatalf("Members has no row of %s", name)
 		}
@@ -86,7 +86,7 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	w.await("satelle check says that cy has less than the settings say", func() bool {
 		return strings.Contains(m.ok("check"), "people.cy says admin, and cy is a member as user")
 	})
-	sure := w.browser.Submit(w.browser.Open(w.server+members+"?open=member-cy"), members, url.Values{"do": {"out"}, "name": {"cy"}})
+	sure := w.browser.Submit(w.item(members+"?open=member-cy"), members, url.Values{"do": {"out"}, "name": {"cy"}})
 	if !strings.Contains(sure.Body, "Take cy out of trial?") {
 		t.Fatalf("nobody is asked once more: %d\n%s", sure.Status, sure.Body)
 	}

@@ -36,7 +36,7 @@ func (w *world) chosen(c *browsertest.Chromium, base, path, scheme string, width
 	w.t.Helper()
 	c.Look(width, 900, scheme, "reduce")
 	c.Open(base + path)
-	c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete' && document.querySelector('tr.row')", path))
+	c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete' && document.querySelector('tr.row, .item-title')", path))
 	c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
 }
 
@@ -167,12 +167,12 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 		}
 	}
 	w.source.hosts = calm
-	w.chosen(c, base, filter("running")+"&open=sto_41c29c84", "light", 400)
+	w.chosen(c, base, w.itemOf(filter("running"), "sto_41c29c84"), "light", 400)
 	for _, want := range []string{"sto_41c29c84", "scribe", "a category which goes on"} {
 		var there bool
-		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.where .chip')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
+		c.Run(fmt.Sprintf("document.querySelector('.entries').innerText.includes(%q) && document.querySelector('.entries').clientWidth > 320 && [...document.querySelectorAll('.where .chip')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
 		if !there {
-			t.Errorf("at 400 pixels the opened part does not show %q, or is too wide", want)
+			t.Errorf("at 400 pixels the view of the item does not show %q, or is too wide", want)
 		}
 	}
 }
@@ -298,22 +298,21 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 		for (const e of document.querySelectorAll('tr.row[id^=s-] .stage .word.at-step, .where .at-step')) {
 			const word = e.classList.contains('word'), plain = word && getComputedStyle(e).borderTopWidth === '0px' && getComputedStyle(e).textTransform === 'none';
 			const as = (value, share) => { const probe = document.createElement('span'); probe.className = word ? '' : 'chip'; probe.style.setProperty('--kv', value); if (word) { probe.style.color = share ? 'color-mix(in srgb, ' + value + ' ' + share + ', var(--ink))' : value; probe.style.backgroundColor = 'transparent'; } e.after(probe); const found = look(probe); probe.remove(); return found; };
-			const own = look(e), row = e.closest('tr.row') || e.closest('tr.detail')?.previousElementSibling;
+			const own = look(e), row = e.closest('tr.row');
 			all.push({ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Colour: word && !plain ? 'in a frame' : own === as('var(--muted)') ? 'quiet' : own === as('var(--state-held)', '62%') ? 'red' : own, Text: e.textContent, Title: e.title});
 		}
 		return all; })()`
 	fault := "sto_fault"
 	for _, scheme := range []string{"light", "dark"} {
 		for path, holds := range map[string][]string{
-			home:                        {fault, "sto_stopped", "sto_runs", "sto_waits"},
-			home + "needs":              {fault, "sto_stopped"},
-			listed + "?ended=1":         {fault, "sto_before", "sto_start", "sto_runs", "sto_stopped", "sto_hold", "sto_queue", "sto_waits", "sto_ends"},
-			listed + "?step=limbo":      {fault},
-			listed + "?step=inking":     {"sto_runs", "sto_waits"},
-			opens(listed, "s-"+fault):   {fault, "sto_start"},
-			opens(listed, "s-sto_runs"): {fault, "sto_runs"},
-			listed + "/" + fault:        {fault},
-			listed + "/sto_stopped":     {"sto_stopped"},
+			home:                         {fault, "sto_stopped", "sto_runs", "sto_waits"},
+			home + "needs":               {fault, "sto_stopped"},
+			listed + "?ended=1":          {fault, "sto_before", "sto_start", "sto_runs", "sto_stopped", "sto_hold", "sto_queue", "sto_waits", "sto_ends"},
+			listed + "?step=limbo":       {fault},
+			listed + "?step=inking":      {"sto_runs", "sto_waits"},
+			listed + "/" + fault:         {fault},
+			listed + "/sto_stopped":      {"sto_stopped"},
+			w.itemOf(listed, "sto_runs"): {"sto_runs"},
 		} {
 			c.Look(1440, 900, scheme, "reduce")
 			c.Open(base + path)
@@ -384,7 +383,7 @@ func TestWhoSaysInEveryListHowAnItemStands(t *testing.T) {
 
 	w = pressed(t)
 	for id, who := range map[string]string{"sto_queued": "next", "sto_runs": "next", "sto_later": "backlog"} {
-		if row := w.line(epics+"?open=epic-web", "in-web:"+id); whoIn(row) != who {
+		if row := w.line(epics+"/epic-web", "s-"+id); whoIn(row) != who {
 			t.Errorf("in its epic Who of %s says %q, and not %q", id, whoIn(row), who)
 		}
 	}
@@ -444,7 +443,7 @@ func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
 			t.Errorf("%s has lost its dot", path)
 		}
 	}
-	check(pressed(t), epics+"?open=epic-web")
+	check(pressed(t), epics+"/epic-web")
 	check(wished(t), asked)
 
 	w = newWorld(t)
@@ -481,7 +480,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	w.start("sto_command")
 	check("with a gate that is a command", "sto_command", runs, "gate worthy: weigh")
 	w.toInking("sto_step")
-	check("before the work of a step", "sto_step", waits, "the step names it")
+	check("before the work of a step", "sto_step", waits, "waits for a machine: step inking")
 	w.start("sto_step")
 	check("with the work of a step", "sto_step", runs, "step inking")
 	w.toInking("sto_agent")
@@ -514,7 +513,7 @@ var itsPlace = regexp.MustCompile(`(?s)<div class="where">(.*?)</div>`)
 
 func (w *world) stepped(when, id, want string) {
 	w.t.Helper()
-	m := itsPlace.FindStringSubmatch(w.unfolded("?ended=1", id))
+	m := itsPlace.FindStringSubmatch(w.page(listed + "/" + id))
 	if m == nil {
 		w.t.Fatalf("%s the row of %s does not say where it stands", when, id)
 	}
@@ -567,11 +566,11 @@ func TestALongReasonIsWholeInTheOpenedRow(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, width := range []int{400, 1440} {
-		w.chosen(c, base, filter("stopped")+"&open=sto_long", "light", width)
+		w.chosen(c, base, w.itemOf(filter("stopped"), "sto_long"), "light", width)
 		var got string
-		c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why it waits').nextElementSibling, text = document.createRange(), box = why.getBoundingClientRect();
+		c.Run(`(() => { const why = [...document.querySelectorAll('.fields dt')].find(e => e.textContent === 'Why it waits').nextElementSibling, text = document.createRange(), box = why.getBoundingClientRect();
 			text.selectNodeContents(why);
-			return [...text.getClientRects()].every(r => r.bottom <= box.bottom + 1 && r.right <= box.right + 1) && why.firstElementChild.scrollHeight <= box.height + 1 ? why.textContent : 'it is cut'; })()`, &got)
+			return [...text.getClientRects()].every(r => r.bottom <= box.bottom + 1 && r.right <= box.right + 1) ? why.textContent : 'it is cut'; })()`, &got)
 		if got != "set aside from idea: "+reason {
 			t.Errorf("at %d pixels the reason is %q", width, got)
 		}
@@ -627,10 +626,10 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	w.raise("sto_second", "after:sto_first")
 	w.raise("sto_third", "after:sto_second")
 	first := w.unfolded("", "sto_first")
-	w.showsField("the first", first, "Tags", "repository :abbey workflow :essay mood :wet tag :long")
+	w.showsField("the first", first, "Tags", "repository :abbey workflow :essay mood :wet after :sto_met tag :long")
 	w.showsField("the first", first, "Holds back", "2")
 	third := w.unfolded("", "sto_third")
-	w.showsField("the last", third, "Tags", "workflow :essay")
+	w.showsField("the last", third, "Tags", "workflow :essay after : sto_second")
 	if _, there := fieldsOf(third)["Holds back"]; there {
 		t.Errorf("the last holds others back: %s", words(third))
 	}
@@ -648,10 +647,13 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 
 func TestAMessageIsSentFromAnEntryOpenedInTheSearch(t *testing.T) {
 	w := filled(t)
-	c, _ := w.chromium(listed + "?category=verse&open=sto_3")
-	c.Wait("document.querySelector('.opened .message textarea')")
-	c.Run("document.querySelector('.opened .message textarea').value = 'there is ink'", nil)
-	c.Click(".opened .message button")
+	c, _ := w.chromium(listed + "?category=verse")
+	c.Click("#s-sto_3 .title")
+	c.Wait("document.querySelector('.item-title') && document.querySelector('.open-story')")
+	c.Click(".open-story")
+	c.Wait("document.querySelector('.message textarea')")
+	c.Run("document.querySelector('.message textarea').value = 'there is ink'", nil)
+	c.Click(".message button")
 	c.Wait("location.pathname + location.hash === '" + listed + "/sto_3#messages' && document.querySelector('article.message')?.textContent.includes('there is ink')")
 	if len(w.source.acts) != 1 || w.last().What != cloud.ActTell || w.last().About != "sto_3" || w.last().Reason != "there is ink" {
 		t.Errorf("the search sent %+v", w.source.acts)
@@ -711,10 +713,10 @@ func TestATaskSaysHowManyItCarriesAndListsThemOpened(t *testing.T) {
 	if got := words(fieldsOf(w.unfolded("", "tsk_1"))["Carries"]); !strings.HasPrefix(got, "30 Verse ") {
 		t.Errorf("the opened row says that it carries %q", got)
 	}
-	b, page := w.browse(listed + "?open=tsk_1")
+	b, page := w.browse(listed + "/tsk_1")
 	var carried []string
 	for {
-		detail := fieldsOf(between(page.Body, `<tr class="detail">`, "</tr>"))["Carries"]
+		detail := fieldsOf(viewIn(page.Body))["Carries"]
 		for _, l := range linksOf(detail) {
 			if id, ok := strings.CutPrefix(l.href, listed+"/"); ok && l.text == "Verse "+id {
 				carried = append(carried, id)
@@ -754,19 +756,17 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 		{home, "#s-sto_ode .who a[href*=assignee]", "assignee=scribe", "sto_ode sto_tale"},
 		{home, "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
 		{home, ".labels a[href*='category=verse']", "category=verse", "sto_elegy sto_ode sto_plain"},
-		{home + "?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
+		{listed + "/sto_ode", ".fields a[href*='mood']", "tag=mood:wet", "sto_ode sto_tale"},
 		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
-		{home + "agents?open=agent-scribe", ".opened .open-story", "assignee=scribe", "sto_ode sto_tale"},
-		{home + "status?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
+		{home + "agents/agent-scribe", ".open-story", "assignee=scribe", "sto_ode sto_tale"},
+		{home + "machines/machine-7", ".open-story", "machine=ann-attic", "sto_tale"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nuc", "sto_elegy sto_ode"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
-		{listed + "?tag=mood:wet&open=sto_ode", ".opened [name=category]", "category=verse tag=mood:wet", "sto_ode"},
-		{listed + "?category=verse&open=sto_ode", ".opened [name=tag]", "category=verse tag=mood:wet", "sto_ode"},
-		{listed + "?category=verse&open=sto_ode", ".opened [name=next]", "category=verse next=shelf", "sto_ode"},
+		{listed + "/sto_ode", ".fields a[href*=category]", "category=verse", "sto_elegy sto_ode sto_plain"},
 		{home, "#s-sto_ode .stage a", "step=inking", "sto_ode sto_tale"},
-		{home + "?open=sto_ode", ".opened a[href*=next]", "next=shelf", "sto_ode sto_tale"},
-		{home + "?open=sto_ode", ".opened a[href*=repository]", "repository=abbey", "sto_ode"},
-		{home + "?open=sto_ode", ".opened a[href*=workflow]", "workflow=essay", "sto_elegy sto_ode sto_plain sto_tale"},
+		{listed + "/sto_ode", ".where a[href*=next]", "next=shelf", "sto_ode sto_tale"},
+		{listed + "/sto_ode", ".fields a[href*=repository]", "repository=abbey", "sto_ode"},
+		{listed + "/sto_ode", ".fields a[href*=workflow]", "workflow=essay", "sto_elegy sto_ode sto_plain sto_tale"},
 	} {
 		w.chosen(c, base, s.from, "light", 1440)
 		c.Click(s.click)

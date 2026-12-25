@@ -39,20 +39,20 @@ func (p page) Wanted() table {
 		if !known {
 			e = placed{it: it}
 		}
-		r := p.row(it.ID, "")
-		cue, says := p.wantedNow(it.ID)
+		r := p.row(it.ID, cloud.StoryAt(it.ID), p.name(e))
+		cue, _ := p.wantedNow(it.ID)
 		r.Key = "s-" + it.ID
-		r.Cells = inPlaces(cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step))), cell{Names: p.awaited(e), Cue: cue}, cell{Turn: p.name(e)}, p.age(it.Raised.At))
-		if r.Open {
-			r.Fields, r.Sent, r.Do = slices.Concat([]field{{Label: "Who asked", Text: it.Asker()}}, p.wished(it), p.categorised(it)), p.Sent(it.ID), p.Declines(it.ID)
-			if says != "" {
-				r.Fields = append([]field{{Label: "What was sent", Class: "words", Text: says}}, r.Fields...)
-			}
-			r.Leads = point{Href: p.Story(it.ID), Text: "Open the request"}
-		}
+		r.Cells = inPlaces(cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step))), cell{Names: p.awaited(e), Cue: cue}, r.Cells[0], p.age(it.Raised.At))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) aboutProcess(it *engine.Item) (fields []field) {
+	if _, says := p.wantedNow(it.ID); says != "" {
+		fields = []field{{Label: "What was sent", Class: "words", Text: says}}
+	}
+	return append(fields, field{Label: "Who asked", Text: it.Asker()})
 }
 
 func (p page) wantedNow(id string) (cue, says string) {
@@ -79,11 +79,11 @@ func (p page) Takes() []form {
 	return []form{p.form(cloud.Act{What: cloud.ActTake, About: cloud.AboutProcess})}
 }
 
-func (p page) Declines(id string) []form {
-	if !p.may(engine.RightManage) {
+func (p page) Declines(it *engine.Item) []form {
+	if !it.Process || it.Ended || !p.may(engine.RightManage) {
 		return nil
 	}
-	return []form{p.form(cloud.Act{What: cloud.ActDecline, About: id})}
+	return []form{p.form(cloud.Act{What: cloud.ActDecline, About: it.ID})}
 }
 
 func (p page) Became(it *engine.Item) string { return engine.Became(p.state, it) }

@@ -82,14 +82,14 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 		w.shows(home, l.Story+" "+l.Step+" "+strings.Replace(l.Who, "@", " @ ", 1)+" "+l.Title)
 	}
 	for _, l := range o.Waits.Items {
-		at := map[string][2]string{"sto_4": {"queues/monday", "next"}, "sto_5": {"start/idea", "backlog"}}[l.Story]
-		w.shows(home+at[0], l.Story+" "+l.Step+" "+at[1]+" "+l.Title)
-		w.has("what "+l.Story+" waits for", w.openedAt(home+at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
+		at := map[string][2]string{"sto_4": {filter("queues/monday"), "next"}, "sto_5": {home + "start/idea", "backlog"}}[l.Story]
+		w.shows(at[0], l.Story+" "+l.Step+" "+at[1]+" "+l.Title)
+		w.has("what "+l.Story+" waits for", w.openedAt(at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
 	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "sto_1 inking operator Ode to rain: patron is asked to pass it", "Lost limerick: the ink ran dry")
+	w.shows(o.Person.Page, "gate patron asks patron", "Open the story that waits: Ode to rain")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -248,7 +248,7 @@ func walk[T any](w *world, what string, key, shown func(T) string, ask func(page
 		if l.Page != "" {
 			address = l.Page
 		}
-		leads := strings.Contains(l.Page, "?open=")
+		leads := strings.Contains(l.Page, "/stories/") || strings.Contains(l.Page, "/needs/") || strings.Contains(l.Page, "/queues/")
 		if l.Number != page {
 			w.t.Errorf("AC5: page %d of %s calls itself %d", page, what, l.Number)
 		}
@@ -350,9 +350,9 @@ func TestAC5AnswersAreShortAndTheRestCanBeAsked(t *testing.T) {
 	id := func(l pages.LineAnswer) string { return l.Story + l.Queue }
 	link := func(l pages.LineAnswer) string {
 		if l.Story == "" {
-			return `id="queue-` + l.Queue + `"`
+			return "Queue " + l.Queue
 		}
-		return "stories/" + l.Story + `"`
+		return ">" + l.Story + "<"
 	}
 	row := func(r pages.RowAnswer) string { return ">" + r.Story + "<" }
 

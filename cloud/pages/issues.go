@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"fmt"
 	"maps"
-	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -70,7 +69,6 @@ type troubles struct {
 	Cleared int
 	Shown   bool
 	Turn    string
-	Stays   string
 }
 
 func (p page) Issues() troubles {
@@ -79,7 +77,7 @@ func (p page) Issues() troubles {
 	t.lists()
 	t.Class += " issues"
 	turn := maps.Clone(p.query)
-	turn.Del("stays")
+	turn.Del(atItem)
 	if turn.Del("cleared"); !t.Shown {
 		turn.Set("cleared", "1")
 	}
@@ -87,30 +85,63 @@ func (p page) Issues() troubles {
 	if t.Shown {
 		seen = append(seen, hidden...)
 	}
-	if i := slices.IndexFunc(seen, func(i issue) bool { return i.Key == p.query.Get("stays") }); i >= 0 {
-		t.Stays = seen[i].Name + " stays: it got worse after the page was shown."
-	}
 	for n, i := range seen {
-		r, state := p.row(i.Key, ""), plain(chip{Class: i.tone(), Text: i.Trouble})
-		cleared := n >= t.Size
-		if cleared {
+		r, state := p.row(i.Key, viewAt(atIssues, i.record.ID), i.says()), plain(chip{Class: i.tone(), Text: i.Trouble})
+		if n >= t.Size {
 			r.Quiet, state.Cue = true, "cleared"
 		}
-		r.Cells = inPlaces(cell{ID: i.record.ID}, state, cell{Names: [][]chip{named(i.mender())}}, cell{Turn: i.where() + ": " + i.Follows}, p.age(i.record.Began))
-		if r.Open {
-			fields, leads := p.dressed(i)
-			r.Fields, r.Leads = append(i.told(fields), p.recorded(i.now())...), leads
-			r.Fields = append(r.Fields, field{Label: "Address", List: []point{{Href: p.issueAt(i.record.ID), Text: i.record.ID}}})
-			if !cleared && i.warns() && i.Level == i.record.Level && p.Account != nil {
-				r.Deeds = []deed{{Action: p.issueAt(i.record.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "level", Value: fmt.Sprint(i.Level)}},
-					Button: "Clear", Label: "Clear " + i.Name + ": " + i.Trouble,
-					Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when the trouble begins again or gets worse."}}
-			}
-		}
+		r.Cells = inPlaces(cell{ID: i.record.ID}, state, cell{Names: [][]chip{named(i.mender())}}, r.Cells[0], p.age(i.record.Began))
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
+
+type trouble struct {
+	cloud.Issue
+	open          bool
+	before, after string
+}
+
+type troubled struct {
+	Title  string
+	Over   time.Time
+	Stays  string
+	Fields []field
+	Leads  point
+	Deeds  []deed
+}
+
+func (p page) standing(c trouble) *issue {
+	seen, hidden := parted(p.kept.found(p.now), p.issues)
+	all := append(seen, hidden...)
+	if n := slices.IndexFunc(all, func(i issue) bool { return i.record.ID == c.ID }); n >= 0 {
+		return &all[n]
+	}
+	return nil
+}
+
+func (p page) troubles(c trouble) *troubled {
+	id := field{Label: "ID", Copy: c.ID}
+	i := p.standing(c)
+	if i == nil {
+		return &troubled{Title: c.Place + ": " + c.Words, Over: c.Ended, Fields: append([]field{id}, p.recorded(c.Issue)...)}
+	}
+	v := &troubled{Title: i.says()}
+	cleared := i.record.Cleared && i.Level <= i.record.Level
+	fields, leads := p.dressed(*i)
+	v.Fields, v.Leads = append(append([]field{id}, i.told(fields)...), p.recorded(i.now())...), leads
+	if !cleared && p.query.Has("stays") {
+		v.Stays = i.Name + " stays: it got worse after the page was shown."
+	}
+	if !cleared && i.warns() && i.Level == i.record.Level && p.Account != nil {
+		v.Deeds = []deed{{Action: p.issueAt(c.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "level", Value: fmt.Sprint(i.Level)}},
+			Button: "Clear", Label: "Clear " + i.Name + ": " + i.Trouble,
+			Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when the trouble begins again or gets worse."}}
+	}
+	return v
+}
+
+func (i issue) says() string { return i.where() + ": " + i.Follows }
 
 func (i issue) told(dressed []field) []field {
 	fields := []field{{Label: "Who can mend it", Text: cmp.Or(mends[i.For], i.For)}}
@@ -120,7 +151,7 @@ func (i issue) told(dressed []field) []field {
 	if !slices.ContainsFunc(dressed, holds) && i.Reason != "" {
 		fields = append(fields, field{Label: "Why", Text: i.Reason})
 	}
-	return append(fields, dressed...)
+	return filledIn(append(fields, dressed...)...)
 }
 
 func (i issue) mender() string {
@@ -144,10 +175,8 @@ func (i issue) where() string {
 func until(at time.Time) string { return "until " + at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) dressed(i issue) ([]field, point) {
-	why := field{Label: "Why", Text: cmp.Or(i.Reason, none)}
-	opens := func(at, key, text string) point {
-		return point{Href: p.Base + at + "?" + url.Values{"open": {key}}.Encode(), Text: text}
-	}
+	why := field{Label: "Why", Text: i.Reason}
+	opens := func(id string) point { return point{Href: p.Base + p.kept.viewOf(id), Text: "Open " + id} }
 	kind, name, _ := strings.Cut(strings.TrimPrefix(i.Key, "issue-"), "-")
 	switch kind {
 	case "away", "lacks":
@@ -155,13 +184,13 @@ func (p page) dressed(i issue) ([]field, point) {
 		if !m.Gone {
 			why = field{Label: "Why", List: m.less()}
 		}
-		return []field{why, {Label: "Load", Text: m.measured()}, {Label: "Last answered", At: m.Seen, Seen: m.ID}}, opens(atStatus, m.key(), "Open the machine "+m.Called)
+		return []field{why, {Label: "Load", Text: m.measured()}, {Label: "Last answered", At: m.Seen, Seen: m.ID}}, point{Href: p.Base + viewAt(atMachines, m.key()), Text: "Open the machine " + m.Called}
 	case "limit", "fails":
 		var fields []field
 		for _, m := range i.On {
 			fields = append(fields, p.agent(m.Host, query.StateOf(m.Host, i.Agent.Agent, p.now)))
 		}
-		return append(fields, field{Label: "Fallback", Text: cmp.Or(i.Agent.Fallback, none)}), opens(atAgents, "agent-"+i.Name, "Open the agent "+i.Name)
+		return append(fields, field{Label: "Fallback", Text: i.Agent.Fallback}), point{Href: p.Base + viewAt(atAgents, agentKey(i.Name)), Text: "Open the agent " + i.Name}
 	case "message":
 		return []field{why, {Label: "Since", At: i.Since}}, point{Href: p.Story(i.Item), Text: "Open " + i.Item}
 	case "room":
@@ -182,13 +211,13 @@ func (p page) dressed(i issue) ([]field, point) {
 			p.inLine("First in line", i.Waits)}, point{Href: p.Base + atMachines, Text: "Open the machines"}
 	}
 	if strings.HasPrefix(i.Key, "issue-step-") {
-		return []field{why}, opens(atStories, i.Item, "Open "+i.Item)
+		return []field{why}, opens(i.Item)
 	}
 	fields := []field{p.inLine("What waits", i.Waits), {Label: "Listed after", Text: hours(i.After)}}
 	if strings.HasPrefix(i.Key, "issue-queue-") {
-		return fields, point{Href: p.Base + queueAt(name), Text: "Open the queue"}
+		return fields, point{Href: p.Base + viewAt(atQueues, name), Text: "Open the queue"}
 	}
-	return fields, opens(atStories, i.Waits[0], "Open "+i.Waits[0])
+	return fields, opens(i.Waits[0])
 }
 
 func (p page) inLine(label string, ids []string) field {

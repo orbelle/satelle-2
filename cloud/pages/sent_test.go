@@ -41,6 +41,14 @@ func (w *world) reader() *reader {
 	return &reader{b, w, page.URL.Scheme + "://" + page.URL.Host}
 }
 
+func (r *reader) Open(address string) *browsertest.Page {
+	page := r.Browser.Open(address)
+	for page.Status == http.StatusFound {
+		page = r.Follow(page)
+	}
+	return page
+}
+
 func (r *reader) sends(path, button string, values url.Values) *browsertest.Page {
 	r.w.t.Helper()
 	page := r.Open(r.base + path)
@@ -131,12 +139,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	r := w.reader()
 	row := func(key string) (closed, detail string) {
 		t.Helper()
-		body := r.Open(r.base + opens(atNow, key)).Body
-		closed, detail, found := strings.Cut(rowsOf(body)[key], `<tr class="detail">`)
-		if !found {
-			t.Fatalf("Active does not open %s:\n%s", key, words(body))
-		}
-		return words(closed), detail
+		return words(w.line(home, key)), w.viewed(home, key)
 	}
 	offers := func(when, key string, want bool) (closed, detail string) {
 		t.Helper()
@@ -146,8 +149,8 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		}
 		return closed, detail
 	}
-	keys := []string{"s-sto_1", "s-sto_6", "queue-monday", "s-sto_8"}
-	for _, key := range append(keys, "s-sto_7") {
+	keys := []string{"s-sto_1", "s-sto_6", "s-sto_8"}
+	for _, key := range append(keys, "queue-monday", "s-sto_7") {
 		offers("before an answer", key, true)
 	}
 	r.sends(needs+"?open=sto_1", "Yes No", url.Values{"answer": {"no"}})
@@ -155,12 +158,11 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	r.sends(needs+"?open=sto_6", "Choose", url.Values{"option": {"3"}})
 	reply := w.last()
 	r.sends(needs+"?open=sto_8", "Refuse", url.Values{"answer": {"no"}})
-	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "start monday", fmt.Sprintf("answer action %d, Empty the attic: no: refused", allow)} {
-		cue := " answered "
-		if keys[i] == "queue-monday" {
-			cue = " sent "
-		}
-		if closed, detail := offers("while the act waits", keys[i], false); !strings.Contains(closed, cue) || !strings.Contains(words(detail), "waits for a machine: "+says) {
+	if closed, detail := offers("while the act waits", "queue-monday", false); !strings.Contains(words(detail), "ann asked: start monday waits") {
+		t.Errorf("the queue is %q, opened %q", closed, words(detail))
+	}
+	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), fmt.Sprintf("answer action %d, Empty the attic: no: refused", allow)} {
+		if closed, detail := offers("while the act waits", keys[i], false); !strings.Contains(closed, " answered ") || !strings.Contains(words(detail), "waits for a machine: "+says) {
 			t.Errorf("the row of %s is %q, opened %q", keys[i], closed, words(detail))
 		}
 	}
@@ -173,7 +175,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	if closed, _ := offers("while others wait", "s-sto_7", true); strings.Contains(closed, "answered") {
 		t.Errorf("the row that nobody answered is %q", closed)
 	}
-	others := rowsOf(w.get(opens(atNow, "s-sto_6"), "Person", "bo").Body.String())["s-sto_6"]
+	others := w.viewAs("bo", atNow, "s-sto_6")
 	if !strings.Contains(others, "ann asked") || offersMore(others) || !strings.Contains(words(others), "answered by ann, waits for a machine: answer action") {
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
@@ -294,22 +296,22 @@ func TestGoingBackOrReloadingActiveSendsNoActAgain(t *testing.T) {
 		}
 		served.ServeHTTP(rw, r)
 	})
-	c, _ := w.chromium(filter("needs") + "&open=sto_24")
-	c.Look(1200, 400, "light", "reduce")
-	c.Wait("document.querySelector('.opened .action textarea')")
-	c.Run("document.querySelector('.opened .action textarea').value = 'no ink'", nil)
+	c, _ := w.chromium(w.itemOf(needs+"?page=1", "sto_24"))
+	c.Look(400, 200, "light", "reduce")
+	c.Wait("document.querySelector('.action textarea')")
+	c.Run("document.querySelector('.action textarea').value = 'no ink'", nil)
 	far := false
-	c.Run("document.querySelector('.opened .action form button').scrollIntoView({behavior: 'instant'}); scrollY > 400", &far)
+	c.Run("document.querySelector('.action form button').scrollIntoView({behavior: 'instant'}); scrollY > 100", &far)
 	if !far {
 		t.Fatal("the form is not far down the page")
 	}
 	const shown = "location.pathname === '" + atNow + "' && document.readyState === 'complete' && document.querySelector('h1')?.textContent === 'Active'"
-	c.Click(".opened .action form button")
+	c.Click(".action form button")
 	c.Wait(shown + " && scrollY === 0")
 	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
 	c.Wait("!window.before && " + shown)
 	c.Run("setTimeout(() => history.back())", nil)
-	c.Wait("location.pathname === '" + listed + "' && new URLSearchParams(location.search).get('show') === 'needs'")
+	c.Wait("location.pathname.includes('/needs/sto_24') && document.readyState === 'complete'")
 	c.Run("setTimeout(() => history.forward())", nil)
 	c.Wait(shown)
 	if n := posts.Load(); n != 1 || len(w.source.acts) != 1 || w.last().About != "sto_24" {
@@ -372,7 +374,7 @@ func takenBackWhereverItIsShown(t *testing.T, prime bool) {
 			if !offersBack(body, reply) || !strings.Contains(words(body), "Take back") {
 				t.Errorf("%s %s has no button:\n%s", when, path, words(body))
 			}
-			if body := w.get(path, "Person", "eve").Body.String(); offersBack(body, reply) {
+			if body := w.lands(path, "Person", "eve").Body.String(); offersBack(body, reply) {
 				t.Errorf("%s %s offers it to eve, whom the factory does not name", when, path)
 			}
 		}
@@ -402,9 +404,9 @@ func TestTheRowOfAnAnswerGoesWithTheNextRefreshOnceWorkHasBegun(t *testing.T) {
 	action := w.asks("sto_1", choosing)
 	r := w.reader()
 	reply := r.answers("sto_1", "1")
-	d := w.desk(opens(needs, reply.ID))
+	d := w.desk(needs)
 	d.Run("window.stayed = true", nil)
-	button := fmt.Sprintf("window.stayed && document.querySelector('#of-%s form[action$=\"/back\"] button')", reply.ID)
+	row := fmt.Sprintf("window.stayed && document.getElementById(%q)", reply.ID)
 	refreshes := func(do func()) {
 		t.Helper()
 		d.change(do)
@@ -412,9 +414,9 @@ func TestTheRowOfAnAnswerGoesWithTheNextRefreshOnceWorkHasBegun(t *testing.T) {
 			t.Errorf("Actions asks for %q", got)
 		}
 	}
-	d.is("before a machine took it", button)
+	d.is("before a machine took it", row)
 	refreshes(func() { w.carries(reply) })
-	d.is("after a machine took it", button)
+	d.is("after a machine took it", row)
 	refreshes(func() { w.start("sto_1") })
 	d.is("after work began", fmt.Sprintf("window.stayed && !document.getElementById(%q)", reply.ID))
 	at := strings.Replace(w.source.events["fac_1"][len(w.source.events["fac_1"])-1].At[:16], "T", " ", 1) + " UTC"
@@ -432,7 +434,7 @@ func TestAnAnswerThatIsTakenBackLeadsToNowWhereTheActionIsOpenAgain(t *testing.T
 		r := w.reader()
 		open := func(when string, want bool) {
 			t.Helper()
-			detail := rowsOf(r.Open(r.base + opens(atNow, "s-"+id)).Body)["s-"+id]
+			detail := w.viewed(atNow, "s-"+id)
 			if got := len(aRadio.FindAllString(detail, -1)) == 3 && aReply.MatchString(detail); got != want {
 				t.Errorf("%s %s has its options and its form: %t\n%s", id, when, got, words(detail))
 			}

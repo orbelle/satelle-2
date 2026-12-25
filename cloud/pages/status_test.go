@@ -176,6 +176,6 @@ func TestARowOfStatusOpensAsOnThePageOfItsKind(t *testing.T) {
 		t.Errorf("an agent opens on Status as %q, and on its page as %q", got, want)
 	}
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
-	detail := w.line(opens(standing, "machine-4"), "machine-4")
+	detail := w.viewed(standing, "machine-4")
 	w.showsField("under its short name", detail, "Name", "ann-nuc")
 }

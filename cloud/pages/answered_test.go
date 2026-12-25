@@ -132,7 +132,7 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 					t.Errorf("%s the overview lists it: %+v", s.when, o.Person)
 				}
 				for _, person := range viewers {
-					closed, detail, _ := strings.Cut(rowsOf(w.as(person, opens(filter(engine.InWaiting), "sto_1")))["s-sto_1"], `<tr class="detail">`)
+					closed, detail := rowsOf(w.as(person, filter(engine.InWaiting)))["s-sto_1"], w.viewAs(person, filter(engine.InWaiting), "sto_1")
 					if whoIn(closed) != "next answered" || !strings.Contains(words(detail), "Answer answered by ann, waits for a machine: ") {
 						t.Errorf("%s the filter Waiting has the row %q for %s, opened %q", s.when, words(closed), person, words(detail))
 					}
@@ -204,8 +204,8 @@ func TestARefusedAnswerPutsTheActionBackInItsPlaceAtTheNextRefresh(t *testing.T)
 	}
 	d.is("after the refusal", rowsThere+" === 's-sto_1 s-sto_2 s-sto_3'")
 	d.is("after the refusal", "document.querySelector('[id^=act_]').textContent.includes('was refused and does not count: the shop is closed')")
-	d.open(opens(atNow, "sto_2"))
-	d.is("opened after the refusal", "document.querySelector('.opened .reply button')")
+	d.open(w.itemOf(atNow, "sto_2"))
+	d.is("opened after the refusal", "document.querySelector('.reply button')")
 }
 
 func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(t *testing.T) {
@@ -218,10 +218,10 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	w.create("sto_3", engine.Created{Title: "Ode"})
 	w.toPatron("sto_3")
 	d := w.desk(atNow)
-	old := w.get(opens(listed, "sto_1")).Header().Get("ETag")
+	old := w.get(w.itemOf(listed, "sto_1")).Header().Get("ETag")
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
 	w.post(w.form(needs, "Yes No"), "answer", "yes")
-	if got := w.get(opens(listed, "sto_1"), "If-None-Match", old); got.Code != http.StatusOK {
+	if got := w.get(w.itemOf(listed, "sto_1"), "If-None-Match", old); got.Code != http.StatusOK {
 		t.Errorf("a page from before the answer is answered with %d", got.Code)
 	}
 	answers := map[string]string{"sto_1": fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "sto_3": "answer yes"}
@@ -232,7 +232,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 			w.lists(when, id, true)
 			for _, person := range viewers {
 				for _, path := range []string{atNow, needs, listed} {
-					closed, detail, _ := strings.Cut(rowsOf(w.as(person, opens(path, id)))["s-"+id], `<tr class="detail">`)
+					closed, detail := rowsOf(w.as(person, path))["s-"+id], w.viewAs(person, path, id)
 					if whoIn(closed) != "next answered" || !strings.Contains(words(detail), "Answer answered by ann, waits for a machine: "+says) {
 						t.Errorf("%s the row of %s on %s is %q for %s, opened %q", when, id, path, words(closed), person, words(detail))
 					}
@@ -263,7 +263,8 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	const checks = "1 of 2 passed, patron waits for a machine to take the answer of ann"
 	marked("with no prime")
 	refreshes(true, "s-sto_2 s-sto_3")
-	w.has("the row of an answered story in Next", words(rowsOf(groupOf(w.page(opens(atNow, "sto_3")), "Next"))["s-sto_3"]), "next answered", "Answer answered by ann, waits for a machine: answer yes")
+	w.has("the row of an answered story in Next", words(rowsOf(groupOf(w.page(atNow), "Next"))["s-sto_3"]), "next answered")
+	w.has("the view of an answered story in Next", w.openedAt(atNow, "sto_3"), "Answer answered by ann, waits for a machine: answer yes")
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}
@@ -340,8 +341,8 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 				w.lists(when, "sto_2", true)
 				w.counts(when, 3, 0)
 				w.equal(when+" Actions", entriesOf(w.page(needs)), "sto_1", "sto_2", "sto_3")
-				for _, path := range []string{atNow, needs, listed + "/sto_2"} {
-					row := rowsOf(w.page(opens(path, "sto_2")))["s-sto_2"]
+				for _, path := range []string{opens(atNow, "sto_2"), opens(needs, "sto_2"), listed + "/sto_2"} {
+					row := w.page(path)
 					if aReply.MatchString(row) != form || strings.Contains(words(row), "is being taken back") == form {
 						t.Errorf("%s %s has a form for the action: %t\n%s", when, path, !form, words(row))
 					}
@@ -384,7 +385,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			w.source.acts = nil
 			w.source.beat(host)
 			c.Scripts(false)
-			c.Open(base + opens(atNow, "sto_1"))
+			c.Open(base + w.itemOf(atNow, "sto_1"))
 			c.Wait("document.querySelector('.reply button')")
 			c.Click(".reply button")
 			c.Wait("location.pathname + location.search === '" + atNow + "' && document.readyState === 'complete'")
@@ -394,12 +395,15 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			}
 			for _, scripts := range []bool{false, true} {
 				c.Scripts(scripts)
-				c.Open(base + opens(atNow, "sto_1"))
-				c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete'", opens(atNow, "sto_1")))
+				c.Open(base + atNow)
+				c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete'")
 				var seen struct{ Fits, Marked, Form bool }
-				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply:not(.message)')),
-					Marked: Boolean(document.querySelector('.opened') && document.querySelector('#s-sto_1 .who .cue')?.textContent === 'answered')})`, &seen)
-				if !seen.Fits || seen.Marked == prime || seen.Form {
+				c.Run("document.querySelector('#s-sto_1 .who .cue')?.textContent === 'answered'", &seen.Marked)
+				c.Open(base + needs + "/sto_1")
+				c.Wait("location.pathname === '" + needs + "/sto_1' && document.readyState === 'complete'")
+				marked := seen.Marked
+				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply:not(.message)'))})`, &seen)
+				if !seen.Fits || marked == prime || seen.Form {
 					t.Errorf("%s with scripts %t the page is %+v", at, scripts, seen)
 				}
 			}
@@ -408,7 +412,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 			if c.Run(unreadable, &bad); len(bad) != 0 {
 				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
 			}
-			w.chosen(c, base, opens(needs, w.last().ID), scheme, 360)
+			w.chosen(c, base, needs, scheme, 360)
 			var row struct{ Fits, Quiet, Button bool }
 			c.Run(`(() => {
 				const probe = document.createElement('div');
@@ -416,8 +420,10 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 				document.body.append(probe);
 				const muted = getComputedStyle(probe).color;
 				probe.remove();
-				return {Fits: document.documentElement.scrollWidth <= innerWidth, Quiet: getComputedStyle(document.querySelector('[id^=act_] .turn')).color === muted, Button: Boolean(document.querySelector('.opened form[action$="/back"] button'))};
+				return {Fits: document.documentElement.scrollWidth <= innerWidth, Quiet: getComputedStyle(document.querySelector('[id^=act_] .title')).color === muted};
 			})()`, &row)
+			w.chosen(c, base, w.itemOf(needs, w.last().ID), scheme, 360)
+			c.Run("Boolean(document.querySelector('form[action$=\"/back\"] button'))", &row.Button)
 			if !row.Fits || !row.Quiet || !row.Button {
 				t.Errorf("%s the opened answer under Actions is %+v", at, row)
 			}
@@ -449,10 +455,10 @@ func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 		}
 		w.has("the answer to a gate", words(rowsOf(body)[verdict.ID]), fmt.Sprintf("%d answered ann Ode: patron is asked to pass it: yes", verdict.For))
 		for _, a := range []cloud.Act{reply, verdict} {
-			if detail := rowsOf(w.as(person, opens(needs, a.ID)))[a.ID]; !offersBack(detail, a) || !strings.Contains(detail, listed+"/"+a.About) {
+			if detail := w.viewAs(person, needs, a.ID); !offersBack(detail, a) || !strings.Contains(detail, listed+"/"+a.About) {
 				t.Errorf("the opened row of %s has no button or no link to its story for %s: %s", a.About, person, words(detail))
 			}
-			w.showsField("the opened row of what was answered", rowsOf(w.as(person, opens(needs, a.ID)))[a.ID], "Category", map[string]string{"sto_1": "", "sto_3": "verse"}[a.About])
+			w.showsField("the opened row of what was answered", w.viewAs(person, needs, a.ID), "Category", map[string]string{"sto_1": "", "sto_3": "verse"}[a.About])
 			for _, path := range []string{atNow, filter(engine.InActions)} {
 				if _, there := rowsOf(w.as(person, path))[a.ID]; there {
 					t.Errorf("%s has a row for the answer to %s", path, a.About)
@@ -460,7 +466,7 @@ func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 			}
 		}
 	}
-	if row := rowsOf(w.as("eve", opens(needs, reply.ID)))[reply.ID]; !strings.Contains(words(row), "answered ann") || offersBack(row, reply) {
+	if row := w.viewAs("eve", needs, reply.ID); !strings.Contains(words(row), "ann asked this at") || offersBack(row, reply) {
 		t.Errorf("eve, whom the factory does not name, sees %s", words(row))
 	}
 	w.finish(question, engine.Passed, "", as(verdict))

@@ -68,10 +68,10 @@ func TestAStoryOffersOneFieldForTheOrchestratorAndNoButtonThatMovesOrHoldsIt(t *
 	w.create("sto_gone", engine.Created{Title: "Elegy"})
 	w.must(w.book.Move("sto_gone", "binned", "", "no", patron))
 	for id, rows := range map[string][]string{
-		"sto_1":    {home + "needs", home, listed},
+		"sto_1":    nil,
 		"sto_2":    {home, home + "running", listed + "?q=dust"},
-		"sto_3":    {home + "needs", home, listed + "?category=verse"},
-		"sto_asks": {home + "needs", home, listed + "?q=rondel"},
+		"sto_3":    nil,
+		"sto_asks": nil,
 		"sto_held": {filter("hold"), listed + "?q=haiku"},
 		"sto_gone": {listed + "?ended=1"},
 	} {
@@ -108,7 +108,7 @@ func TestAMessageStandsWithItsTimeAndWaitsForTheOrchestratorUntilTheAnswerIsBelo
 	stands := func(when string, want ...string) {
 		t.Helper()
 		for _, path := range []string{story, row} {
-			got := messagesOf(w.page(path))
+			got := messagesOf(w.lands(path).Body.String())
 			if len(got) != len(want) {
 				t.Fatalf("%s %s shows the messages %q, and not %q", when, path, got, want)
 			}
@@ -137,11 +137,11 @@ func TestAMessageStandsWithItsTimeAndWaitsForTheOrchestratorUntilTheAnswerIsBelo
 		return n
 	}
 
-	old := w.get(row).Header().Get("ETag")
+	old := w.get(story).Header().Get("ETag")
 	first := sends(row, "Hold it until\nthe paper is here")
 	stands("with no prime", "ann,"+at+"Hold it until the paper is here "+awaitsAnswer+`\. No machine of the factory answers now`)
-	if got := w.get(row, "If-None-Match", old); got.Code != http.StatusOK || len(messagesOf(got.Body.String())) != 1 {
-		t.Errorf("the opened row that is loaded again answers %d with %q", got.Code, messagesOf(got.Body.String()))
+	if got := w.get(story, "If-None-Match", old); got.Code != http.StatusOK || len(messagesOf(got.Body.String())) != 1 {
+		t.Errorf("the page that is loaded again answers %d with %q", got.Code, messagesOf(got.Body.String()))
 	}
 	if section := between(w.page(story), `<section class="panel" id="messages">`, "</section>"); len(messagesOf(section)) != 1 {
 		t.Errorf("the message does not stand where the person is led to: %s", words(section))
@@ -161,13 +161,10 @@ func TestAMessageStandsWithItsTimeAndWaitsForTheOrchestratorUntilTheAnswerIsBelo
 	if got := messagesOf(w.page(story)); len(got) != 2 || !regexp.MustCompile(declined).MatchString(got[1]) {
 		t.Errorf("after the orchestrator declined it the page of the story shows %q", got)
 	}
-	if got := messagesOf(w.page(row)); len(got) != 1 || !regexp.MustCompile(declined).MatchString(got[0]) {
-		t.Errorf("the opened row shows %q, and not the newest answer alone", got)
-	}
 
 	w.refuse(sends(row, "Print it"), "the ledger is full")
-	for path, count := range map[string]int{story: 3, row: 1} {
-		if got := messagesOf(w.page(path)); len(got) != count || !strings.Contains(got[count-1], "Print it was refused : the ledger is full") || strings.Contains(got[count-1], awaitsAnswer) {
+	for path, count := range map[string]int{story: 3, row: 3} {
+		if got := messagesOf(w.lands(path).Body.String()); len(got) != count || !strings.Contains(got[count-1], "Print it was refused : the ledger is full") || strings.Contains(got[count-1], awaitsAnswer) {
 			t.Errorf("after the prime refused it %s shows %q", path, got)
 		}
 	}
@@ -210,7 +207,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 		if got := words(between(line, `<td class="who">`, "</td>")); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
 			t.Errorf("WHO of %s is %q, and not %q", id, got, who)
 		}
-		w.showsField("the opened "+id, rowsOf(w.page(opens(home+"needs", id)))["s-"+id], "Message", inLine)
+		w.showsField("the opened "+id, w.viewed(home+"needs", id), "Message", inLine)
 	}
 	w.shows(home, "Actions 9")
 	w.shows("/f/", "Actions 9", "Running 0")
@@ -282,7 +279,7 @@ func TestWhoMayNotAskReadsTheMessagesAndHasNoField(t *testing.T) {
 			form := w.field(paths[0], "ann")
 			w.source.person = c.person
 			for _, path := range paths {
-				if got := messagesOf(w.get(path, "Person", c.person).Body.String()); len(got) != 1 || !strings.Contains(got[0], "Hold it") || !strings.Contains(got[0], "It is on hold") {
+				if got := messagesOf(w.lands(path, "Person", c.person).Body.String()); len(got) != 1 || !strings.Contains(got[0], "Hold it") || !strings.Contains(got[0], "It is on hold") {
 					t.Errorf("%s shows %s the messages %q", path, c.person, got)
 				}
 				if got := w.fields(path, c.person); len(got) != 0 {
@@ -307,7 +304,7 @@ func TestAMessageIsWrittenOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *tes
 	base := originOf(c)
 	c.Scripts(false)
 	const text = "Go on with it"
-	for path, scheme := range map[string]string{opens(listed, "sto_1"): "light", listed + "/sto_1": "dark"} {
+	for path, scheme := range map[string]string{w.itemOf(listed, "sto_1"): "light", listed + "/sto_1": "dark"} {
 		w.source.acts = nil
 		c.Look(360, 800, scheme, "reduce")
 		fits := func(when string) {

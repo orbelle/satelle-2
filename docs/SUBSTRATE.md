@@ -1592,7 +1592,7 @@ to = "cancelled"
 
 - The question is the reason with which the item came to the step, as `satelle move ID asked "Deploy it, yes or no?"`
   gives it.
-- The opened item on the web has a button for each answer, in this order, with what follows from it. A note can go with
+- The view of the item on the web has a button for each answer, in this order, with what follows from it. A note can go with
   each. `satelle reply NUMBER 1 "NOTE"` gives the first answer at a terminal. The number is on the page.
 - An answer is a move by its route. It opens no way that the workflow does not have: `by`, `when` and `gates` of the
   route hold, and whoever answers has the right `answer`. When a gate of the route fails, the question is open again.

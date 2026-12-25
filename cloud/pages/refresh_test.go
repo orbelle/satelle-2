@@ -233,7 +233,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	w := busy(t)
 	w.source.beat(w.source.hosts...)
 	w.create("sto_8", engine.Created{Title: "Tanka"})
-	d := w.desk(home + "status?open=machine-4")
+	d := w.desk(home + "status")
 	const watched = `(() => {
 		window.rows = new Map([...document.querySelectorAll('tr.row')].map(r => [r.id, r]));
 		window.touched = new Set();
@@ -253,7 +253,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("AC3: after a beat the page asks for %q", got)
 	}
-	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%[1]s,%[1]s'", seen.Format("2006-01-02T15:04:05Z")))
+	d.is("AC3: the machine was seen", fmt.Sprintf("[...document.querySelectorAll('[data-seen=\"4\"]')].map(e => (e.matches('time') ? e : e.querySelector('time')).dateTime).join() === '%s'", seen.Format("2006-01-02T15:04:05Z")))
 	d.is("AC3: nothing was replaced or said", "touched.size === 0 && said.length === 0")
 
 	d.open(home + "machines")
@@ -274,7 +274,7 @@ func TestOnlyWhatChangedIsReplacedAC3(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Errorf("AC3: after an event the page asks for %q", got)
 	}
-	d.is("AC3: the new title is shown", "document.querySelector('#s-sto_5 .turn').textContent === 'A haiku with a new name'")
+	d.is("AC3: the new title is shown", "document.querySelector('#s-sto_5 .title').textContent === 'A haiku with a new name'")
 	d.is("AC3: every row is the one it was", "[...document.querySelectorAll('tr.row')].every(r => rows.get(r.id) === r) && document.querySelectorAll('tr.row').length === rows.size")
 	var touched []string
 	if d.Run("[...touched]", &touched); !slices.Equal(touched, []string{"s-sto_5"}) {
@@ -321,15 +321,15 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("after a beat the page asks for %q", got)
 	}
-	d.open(opens(home+"status", "machine-5"))
-	follows("once a machine takes less", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, "") }, "document.querySelector('#machine-5 + tr.detail').innerText.includes('takes 5 of 12')")
+	d.open(home + "machines/machine-5")
+	follows("once a machine takes less", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, "") }, "document.querySelector('.entries').innerText.includes('takes 5 of 12')")
 	d.open(home + "status")
 	follows("once a machine is gone", func() { third.Gone = true }, top+".startsWith('machine-7 machine-4 machine-5 ') && "+says("machine-7", "no answer"))
 	follows("once an agent is at its limit", func() { scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour) },
 		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until "))
-	d.open(opens(home+"status", "machine-4"))
-	follows("with one machine open, once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
-		says("machine-5", "switched off")+" && document.querySelector('#machine-4 + tr.detail')")
+	d.open(home + "status")
+	follows("once another is switched off", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"stops":true`) },
+		says("machine-5", "switched off"))
 }
 
 func TestAChosenFilterStaysThroughARefreshAndIsGoneBackTo(t *testing.T) {
@@ -466,8 +466,9 @@ func TestABeatLeavesTheTimeThatIsSelectedAC5(t *testing.T) {
 	hosts := slices.Clone(w.source.hosts)
 	hosts[0].Seen = time.Now().Add(-20 * time.Minute)
 	w.source.beat(hosts...)
-	d := w.desk(home + "status?open=machine-4")
-	for _, place := range []string{"span[data-seen=\"4\"] time", "time[data-seen=\"4\"]"} {
+	d := w.desk(home + "status")
+	for place, path := range map[string]string{"span[data-seen=\"4\"] time": home + "machines/machine-4", "time[data-seen=\"4\"]": home + "status"} {
+		d.open(path)
 		d.Run(fmt.Sprintf("(() => { window.time = document.querySelector('%s'); window.text = time.textContent; getSelection().selectAllChildren(time); window.chosen = String(getSelection()); })()", place), nil)
 		seen := w.source.hosts[0].Seen.Add(5 * time.Minute).UTC().Truncate(time.Second)
 		d.change(func() {
@@ -495,7 +496,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	w.apply(func(set *engine.Set) {
 		set.People, set.Depends = map[string][]string{"ann": {"patron"}}, engine.Depends{Tag: "after", MetBy: []string{"printed"}}
 	})
-	d := w.desk(listed + "?category=verse&open=sto_1&ended=1")
+	d := w.desk(listed + "?category=verse&ended=1")
 	d.Look(1600, 600, "light", "reduce")
 	refreshed := func(what, now string) {
 		t.Helper()
@@ -520,10 +521,10 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 	refreshed("a row comes in above", "document.querySelector('#s-sto_999').getBoundingClientRect().bottom < 0 && scrollY > 0")
 	d.is("AC5: the place on the page", "Math.abs(row.getBoundingClientRect().top - place) < 1 && row.isConnected")
 	d.is("AC5: what is being typed", "document.activeElement === search && search.isConnected && search.value === 'half a wo' && search.selectionStart === 4")
-	d.is("AC5: the open row and the filter", "document.querySelector('#s-sto_1 + tr.detail') && document.querySelector('.picked .kv-category') && !document.querySelector('#s-sto_2')")
+	d.is("AC5: the filter", "document.querySelector('.picked .kv-category') && !document.querySelector('#s-sto_2')")
 
 	const order = "[...document.querySelectorAll('tr.row')].map(r => r.id).join()"
-	d.Run("window.turn = document.querySelector('#s-sto_104 .turn'); turn.focus(); window.row = document.querySelector('#s-sto_106'); window.place = row.getBoundingClientRect().top; window.order = "+order, nil)
+	d.Run("window.turn = document.querySelector('#s-sto_104 .title'); turn.focus(); window.row = document.querySelector('#s-sto_106'); window.place = row.getBoundingClientRect().top; window.order = "+order, nil)
 	d.change(func() { w.create("sto_996", engine.Created{Title: "A reply", Tags: []string{"after:sto_104"}}) })
 	refreshed("the rows change their order", order+" !== window.order && document.activeElement === turn && turn.isConnected && Math.abs(row.getBoundingClientRect().top - place) < 1")
 	want := ""
@@ -660,7 +661,7 @@ func TestThePageRestsWhileNobodyIsAtIt(t *testing.T) {
 func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
-	b, page := w.browse(listed + "?category=verse&open=sto_1")
+	b, page := w.browse(listed + "?category=verse")
 	for _, want := range []string{"<span hidden>Shown <time></time> ago</span>\n<a href=\"\">Refresh</a><button type=\"button\" hidden "} {
 		if !strings.Contains(page.Body, want) {
 			t.Errorf("AC7: without scripts the page lacks %s", want)
@@ -668,7 +669,7 @@ func TestWithoutScriptsRefreshIsALinkAC7(t *testing.T) {
 	}
 	w.must(w.book.Reword("sto_5", engine.Created{Title: "A verse", Category: "verse"}, patron))
 	again := b.Click(page, "Refresh")
-	if again.URL.String() != page.URL.String() || again.Status != http.StatusOK || strings.Contains(page.Body, ">A verse</button>") || !strings.Contains(again.Body, ">A verse</button>") {
+	if again.URL.String() != page.URL.String() || again.Status != http.StatusOK || strings.Contains(page.Body, ">A verse</a>") || !strings.Contains(again.Body, ">A verse</a>") {
 		t.Errorf("AC7: the link leads from %s to %s with %d", page.URL, again.URL, again.Status)
 	}
 }
@@ -678,9 +679,9 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 	w := filled(t)
 	_, err := w.book.Ask("sto_3", errand, keeper)
 	w.must(err)
-	d := w.desk(home + "needs?open=sto_3")
-	d.Run("(() => { window.reason = document.querySelector('#of-s-sto_3 .detail textarea[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
-	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && reason.closest('tbody').querySelector('.turn').textContent === 'Fetch the paper (Lost limerick)'"
+	d := w.desk(w.itemOf(needs, "sto_3"))
+	d.Run("(() => { window.reason = document.querySelector('.reply textarea[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
+	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && document.querySelector('.item-title').textContent === 'Fetch the paper'"
 	refreshed := func(what, count string, do func()) {
 		t.Helper()
 		d.change(do)
@@ -688,7 +689,7 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 			t.Errorf("AC9: %s: the page asks for %q", what, got)
 		}
 		d.is("AC9: "+what, kept)
-		d.is("AC3: "+what, "document.querySelector('.views [aria-current] .count').textContent === '"+count+"'")
+		d.is("AC3: "+what, "document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '"+count+"'")
 	}
 	refreshed("the entry above it leaves", "2", func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	refreshed("another entry comes", "3", func() {
@@ -824,33 +825,31 @@ func TestTheCountOfTheLastDayGoesDownWithoutAnAnswerOfTheServer(t *testing.T) {
 	}
 }
 
-func TestARefreshKeepsThePlaceEveryOpenRowAndWhatIsTypedInThem(t *testing.T) {
+func TestARefreshKeepsThePlaceAndWhatIsTypedInAnItem(t *testing.T) {
 	t.Parallel()
 	w := lengthy(t)
-	d := w.desk(needs)
-	d.Look(1200, 500, "light", "no-preference")
-	for _, id := range []string{"sto_10", "sto_14"} {
-		d.Click("#s-" + id + " td:last-child")
-		d.Wait(quiet + " && " + stands("s-"+id, true))
-		d.Run("document.querySelector('#of-s-"+id+" textarea').value = 'half of "+id+"'", nil)
+	d := w.desk(w.itemOf(needs, "sto_14"))
+	d.Look(700, 300, "light", "no-preference")
+	d.Run(`(() => {
+		window.note = document.querySelector('.reply textarea');
+		note.value = 'half of a no';
+		note.focus();
+		note.setSelectionRange(4, 4);
+		scrollBy({top: note.getBoundingClientRect().top - 100, behavior: 'instant'});
+		window.place = note.getBoundingClientRect().top;
+	})()`, nil)
+	const kept = "scrollY > 0 && note.isConnected && Math.abs(note.getBoundingClientRect().top - place) <= 1 && note.value === 'half of a no' && document.activeElement === note && note.selectionStart === 4"
+	refreshed := func(what, so string, do func()) {
+		t.Helper()
+		d.change(do)
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: the page asks for %q", what, got)
+		}
+		d.is(what, so+" && "+kept)
 	}
-	const typed = "document.querySelector('#of-s-%[1]s textarea')?.value === 'half of %[1]s'"
-	d.Run("(() => { window.line = document.querySelector('#s-sto_14'); scrollBy({top: line.getBoundingClientRect().top - 200, behavior: 'instant'}); window.place = line.getBoundingClientRect().top; })()", nil)
-	d.requests()
-	d.change(func() {
-		w.must(w.book.Move("sto_01", "binned", "", "no", patron))
-		w.asks("sto_new", errand)
-	})
-	if got := d.tick(10 * time.Second); got != "changes page" {
-		t.Errorf("after ten seconds the page asks for %q", got)
-	}
-	d.is("the new page came", "!document.querySelector('#s-sto_01')")
-	d.is("the place", "scrollY > 0 && Math.abs(line.getBoundingClientRect().top - place) <= 1")
-	d.is("the first open row", stands("s-sto_10", true)+" && "+fmt.Sprintf(typed, "sto_10"))
-	d.is("the second open row", stands("s-sto_14", true)+" && "+fmt.Sprintf(typed, "sto_14"))
-	d.Click("#s-sto_10 td:last-child")
-	d.Wait(quiet + " && " + stands("s-sto_10", false))
-	d.is("once the first is closed, the second", stands("s-sto_14", true)+" && "+fmt.Sprintf(typed, "sto_14"))
+	const neighbour = "document.querySelector('.to-items [rel=%s]').href.includes('/%s/')"
+	d.is("the neighbours", fmt.Sprintf(neighbour, "prev", "sto_13")+" && "+fmt.Sprintf(neighbour, "next", "sto_15"))
+	refreshed("the one before it left the list", fmt.Sprintf(neighbour, "prev", "sto_12"), func() { w.must(w.book.Move("sto_13", "binned", "", "no", patron)) })
 }
 
 func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
@@ -858,8 +857,7 @@ func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
 	w := settable(t)
 	w.takesOver()
 	w.sets(patron, "I work at it", "nuc", "machine.items=4")
-	d := w.desk(opens(plants, "machine-4"))
-	const row = "document.querySelector('#machine-4 .most').textContent"
+	d := w.desk(home + "machines/machine-4")
 	const tick = "document.querySelector('.settings [name=back]')"
 	follows := func(what, value, now string) {
 		t.Helper()
@@ -868,38 +866,11 @@ func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("%s: the page asks for %q", what, got)
 		}
-		d.is(what, row+" === '"+value+"' && "+now)
+		d.is(what, now)
 	}
 	follows("nobody has touched the form", "3", "document.querySelector('.settings dd b').textContent === '3'")
 	d.Run("document.querySelector('.settings [name=reason]').blur(); "+tick+".click(); "+tick+".blur()", nil)
 	follows("a value is ticked", "2", tick+".checked && document.querySelector('.settings dd b').textContent === '3'")
-}
-
-func TestARowPressedWhileTheServerIsSilentOpensOnceItAnswers(t *testing.T) {
-	t.Parallel()
-	d := lengthy(t).desk(needs)
-	const fault = "document.querySelector('#refresh p')"
-	d.serve(http.StatusServiceUnavailable, nil)
-	d.Click("#s-sto_10 td:last-child")
-	d.Wait(quiet + " && !" + fault + ".hidden")
-	d.is("nothing is open while the server is silent", "!document.querySelector('.detail')")
-	d.serve(0, nil)
-	d.tick(20 * time.Second)
-	d.Wait(quiet + " && " + stands("s-sto_10", true))
-	d.is("the fault is gone", fault+".hidden")
-
-	hold := make(chan struct{})
-	d.serve(0, hold)
-	d.Run("window.slow = true", nil)
-	d.tick(10 * time.Second)
-	d.is("the page asks", "!("+quiet+")")
-	for _, id := range []string{"sto_12", "sto_14"} {
-		d.Click("#s-" + id + " td:last-child")
-	}
-	d.serve(0, nil)
-	close(hold)
-	d.Wait(quiet + " && " + stands("s-sto_12", true) + " && " + stands("s-sto_14", true))
-	d.is("the row that was open stays so", stands("s-sto_10", true))
 }
 
 func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
@@ -908,10 +879,6 @@ func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
 	d := w.desk(listed + "?repository=loft")
 	const stays = "new URL(document.URL).searchParams.get('repository') === 'loft' && document.querySelector('h1').textContent === 'Stories of loft' && document.querySelector('.views [aria-current]').innerText.startsWith('loft')"
 	d.is("at first", stays)
-	d.Click("#s-sto_ode td:last-child")
-	d.Wait(quiet + " && " + stands("s-sto_ode", true))
-	d.is("with an open row", stays)
-	d.requests()
 	d.change(func() {
 		w.create("sto_new", engine.Created{Title: "A new one", Repository: "loft"})
 		w.create("sto_other", engine.Created{Title: "Another", Repository: "abbey"})
@@ -919,12 +886,14 @@ func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Errorf("after ten seconds the page asks for %q", got)
 	}
-	d.is("after the refresh", stays+" && "+stands("s-sto_ode", true))
+	d.is("after the refresh", stays)
 	d.is("after the refresh", "document.querySelector('#s-sto_new') && !document.querySelector('#s-sto_other')")
 	d.is("after the refresh", "document.querySelector('.views [aria-current] .count').textContent === '4'")
 	d.Click("#s-sto_ode td:last-child")
-	d.Wait(quiet + " && " + stands("s-sto_ode", false))
-	d.is("with the row closed", stays)
+	d.Wait("!document.querySelector('tr.row') && document.querySelector('.back') && window.tick")
+	d.Click(".back")
+	d.Wait("document.querySelector('#s-sto_ode') && window.tick")
+	d.is("back from an item", stays)
 }
 
 func TestANewRequestCanBeTickedAfterARefreshAndATickStays(t *testing.T) {

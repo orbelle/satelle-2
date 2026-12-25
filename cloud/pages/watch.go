@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -204,8 +203,4 @@ func tell(w http.ResponseWriter, mark string, seen map[string]time.Time) {
 		Mark string               `json:"mark"`
 		Seen map[string]time.Time `json:"seen"`
 	}{mark, seen})
-}
-
-func (p page) opensMachine() bool {
-	return slices.ContainsFunc(machines(p.Hosts, nil, p.state), func(m machine) bool { return slices.Contains(p.query["open"], m.key()) })
 }

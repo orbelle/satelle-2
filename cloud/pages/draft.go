@@ -93,7 +93,7 @@ func (draft) Spare() []struct{} { return make([]struct{}, spare) }
 func (d draft) Shown() template.HTML { return Markdown(d.Text) }
 
 func (p page) dress(d draft) *draft {
-	d.Action = p.Story(d.About)
+	d.Action = p.keeps(cloud.StoryAt(d.About))
 	d.Token, d.Offers = p.Account.Form, p.offers
 	if d.Repository != "" && !slices.Contains(d.Offers.Repositories, d.Repository) {
 		d.Offers.Repositories = append(slices.Clone(d.Offers.Repositories), d.Repository)

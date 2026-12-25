@@ -128,7 +128,7 @@ func TestOnlyAConfirmedAddressJoinsByItsLink(t *testing.T) {
 		t.Fatalf("the link is not shown to be copied, or not kept from a cache and a refresh: %d %v\n%s", made.Status, made.Header, made.Body)
 	}
 	path := strings.TrimPrefix(link[1], c.server)
-	if again := c.ann.Open(c.server + "/f/north/members"); !strings.Contains(again.Body, ">bo</button>") || strings.Contains(again.Body, path) {
+	if again := c.ann.Open(c.server + "/f/north/members"); !strings.Contains(again.Body, ">bo</a>") || strings.Contains(again.Body, path) {
 		t.Errorf("the page that is opened again does not list bo, or shows the link again:\n%s", again.Body)
 	}
 
@@ -174,14 +174,14 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	c.member("bo", "user")
 	c.invites("dee", "user")
 	hidden := []string{cloudtest.Ann.Email, personOf("bo").Email, personOf("dee").Email}
-	invitation := regexp.MustCompile(`value="(invitation-\d+)"`).FindStringSubmatch(c.ann.Open(c.server + "/f/north/members").Body)
+	invitation := regexp.MustCompile(`id="(invitation-\d+)"`).FindStringSubmatch(c.ann.Open(c.server + "/f/north/members").Body)
 	if invitation == nil {
 		t.Fatal("the invitation of dee is not listed")
 	}
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		seen := ""
-		for _, path := range []string{"/f/", "/f/north/", "/f/north/now", "/f/north/agents", "/f/north/machines", "/f/north/stories/sto_1", "/f/north/members", "/f/north/members?open=" + invitation[1], "/events?factory=north"} {
+		for _, path := range []string{"/f/", "/f/north/", "/f/north/now", "/f/north/agents", "/f/north/machines", "/f/north/stories/sto_1", "/f/north/members", "/f/north/members/" + invitation[1], "/events?factory=north"} {
 			seen += b.Open(c.server + path).Body
 		}
 		for _, address := range hidden {
@@ -189,7 +189,7 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 				t.Errorf("%s: that they read %s is %v", role, address, !has(role, "manage"))
 			}
 		}
-		if row := b.Open(c.server + "/f/north/members?open=member-bo").Body; has(role, "manage") && (!strings.Contains(row, `value="member-bo"`) || !strings.Contains(row, "<span>"+personOf("bo").Email+"</span>")) {
+		if row := b.Open(c.server + "/f/north/members/member-bo").Body; has(role, "manage") && (!strings.Contains(row, `>bo</h1>`) || !strings.Contains(row, "<span>"+personOf("bo").Email+"</span>")) {
 			t.Errorf("%s does not read who bo is", role)
 		}
 	}
@@ -440,7 +440,7 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	const members = "/f/north/members"
 	rows := func() string {
 		body := c.ann.Open(c.server + members).Body
-		return strings.Join(regexp.MustCompile(`value="(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<td class="role"[^>]*>[^<]*<`).FindAllString(body, -1), "")
+		return strings.Join(regexp.MustCompile(`href="[^"]*/(?:member|invitation)-[^"]*"[^>]*>[^<]*<|<td class="role"[^>]*>[^<]*<`).FindAllString(body, -1), "")
 	}
 	for _, act := range []struct {
 		asks   string
@@ -471,7 +471,7 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 			t.Errorf("after %v the members are %s", act.values, now)
 		}
 	}
-	id := regexp.MustCompile(`value="invitation-(\d+)"[^>]*>dee<`).FindStringSubmatch(c.ann.Open(c.server + members).Body)
+	id := regexp.MustCompile(`/invitation-(\d+)[^"]*"[^>]*>dee<`).FindStringSubmatch(c.ann.Open(c.server + members).Body)
 	if id == nil {
 		t.Fatal("the invitation of dee is not listed")
 	}
@@ -523,7 +523,7 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 	if key == nil {
 		t.Fatalf("the prime is %+v, and the issue is not there:\n%s", naming, page.Body)
 	}
-	page = c.ann.Open(c.server + home + "?open=" + key[1])
+	page = c.ann.Follow(c.ann.Open(c.server + home + "?open=" + key[1]))
 	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)
 	if action == nil || shows(bo) == "" || shows(phone) == "" {
 		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
@@ -539,7 +539,7 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 	if shows(bo) == "" {
 		t.Error("it is gone for another member")
 	}
-	if !strings.Contains(bo.Open(c.server+home+"?open="+key[1]).Body, "cleared by ann") {
+	if !strings.Contains(bo.Follow(bo.Open(c.server+home+"?open="+key[1])).Body, "cleared by ann") {
 		t.Error("another member does not see who cleared it")
 	}
 	if after := stored(); after != before {

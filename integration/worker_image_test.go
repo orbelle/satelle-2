@@ -304,13 +304,11 @@ func shown(body string) string {
 
 func (w *world) opened(view, key string) string {
 	w.t.Helper()
-	_, row, _ := strings.Cut(w.open("/f/trial/"+view+"?open="+key), `<tr class="row" id="`+key+`"`)
-	head, detail, found := strings.Cut(row, `<tr class="detail">`)
-	if !found || strings.Contains(head, `<tr class="row"`) {
+	page := w.item("/f/trial/" + view + "?open=" + key)
+	if !strings.HasSuffix(page.URL.Path, "/"+key) {
 		return ""
 	}
-	detail, _, _ = strings.Cut(detail, "</tr>")
-	return shown(detail)
+	return shown(page.Body)
 }
 
 func (w *world) machinesShown() (keys []string) {

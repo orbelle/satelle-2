@@ -63,7 +63,7 @@ func (w *world) aims() (all []aim) {
 			parts = append(parts, p[1])
 		}
 		cellOf := func(class string) string { return words(between(m[2], `<td class="`+class+`">`, "</td>")) }
-		all = append(all, aim{m[1], words(between(m[2], `aria-expanded="false">`, "</button>")), cellOf("share"), cellOf("numbers"), strings.Join(parts, ", ")})
+		all = append(all, aim{m[1], words("<a" + between(m[2], `<a class="title"`, "</a>")), cellOf("share"), cellOf("numbers"), strings.Join(parts, ", ")})
 	}
 	return all
 }
@@ -203,17 +203,17 @@ func TestStoriesWithoutAnEpicAreCountedInTheLastRow(t *testing.T) {
 	w.raise("sto_2", "mood")
 	w.raise("sto_3", "aim:")
 	w.tells("with two that have none", web, aim{"no-epic", "No epic", "0%", "0 done, 2 open", "not started: 2"})
-	w.equal("what No epic opens to", inner(w.page(epics+"?open=no-epic")), "sto_2", "sto_3")
+	w.equal("what No epic opens to", inner(w.page(epics+"/no-epic")), "sto_2", "sto_3")
 }
 
 func inner(body string) (all []string) {
-	for _, m := range regexp.MustCompile(`<tr class="row" id="in-[^"]*:([^":]+)">`).FindAllStringSubmatch(body, -1) {
+	for _, m := range regexp.MustCompile(`<tr class="row" id="s-([^"]+)">`).FindAllStringSubmatch(body, -1) {
 		all = append(all, m[1])
 	}
 	return all
 }
 
-func TestAnEpicOpensInPlaceWithItsOpenStories(t *testing.T) {
+func TestAnEpicOpensWithItsOpenStories(t *testing.T) {
 	t.Parallel()
 	w := aimed(t, map[string]string{"platform/vault": "The vault"})
 	var ids []string
@@ -228,26 +228,25 @@ func TestAnEpicOpensInPlaceWithItsOpenStories(t *testing.T) {
 	c.Scripts(false)
 	c.Look(1440, 900, "light", "reduce")
 	c.Open(base + epics)
-	const vault = `[id="epic-platform/vault"]`
-	turned := func(row string, open bool) string {
-		return fmt.Sprintf(`document.querySelector('%s .turn')?.ariaExpanded === '%t'`, row, open)
+	shows := func(n int) string {
+		return fmt.Sprintf("document.readyState === 'complete' && document.querySelector('.item-title')?.textContent === 'The vault' && document.querySelectorAll('.placed .row').length === %d", n)
 	}
-	c.Wait(turned(vault, false) + " && !document.querySelector('.detail')")
-	c.Click(vault + " .turn")
-	c.Wait(turned(vault, true) + " && document.querySelectorAll('.placed .row').length === 25")
+	const vault = `[id="epic-platform/vault"]`
+	c.Wait("document.querySelector('" + vault + "') && !document.querySelector('.item-title')")
+	c.Click(vault + " .title")
+	c.Wait(shows(25))
 	address := ""
 	c.Run("location.pathname + location.search", &address)
 	w.equal("the open stories", inner(w.page(address)), ids[1:26]...)
-	w.has("a line", words(between(w.page(address), `id="in-platform/vault:sto_01">`, "</tr>")), "sto_01 idea backlog Title of sto_01")
-	c.Click(".detail .cut a")
-	c.Wait(turned(vault, true) + " && document.querySelectorAll('.placed .row').length === 5")
-	const story = `[id="in-platform/vault:sto_27"]`
-	c.Click(story + " .turn")
-	c.Wait(turned(story, true) + " && " + turned(vault, true) + ` && document.querySelector('.detail .detail a.open-story[href$="stories/sto_27"]')`)
-	c.Click(story + " .turn")
-	c.Wait(turned(story, false) + " && " + turned(vault, true) + " && !document.querySelector('.detail .detail')")
-	c.Click(vault + " .turn")
-	c.Wait(turned(vault, false) + " && !document.querySelector('.detail')")
+	w.has("a line", words(w.line(address, "s-sto_01")), "sto_01 idea backlog Title of sto_01")
+	c.Click(".entries .cut a")
+	c.Wait(shows(5))
+	c.Click("#s-sto_27 .title")
+	c.Wait("document.readyState === 'complete' && location.pathname === '" + listed + "/sto_27'")
+	c.Click(".back")
+	c.Wait(shows(5) + " && document.querySelector('#s-sto_27')")
+	c.Click(".back")
+	c.Wait("document.querySelector('" + vault + "') && !document.querySelector('.item-title')")
 }
 
 func TestTheTagOfAnEpicOpensItsStories(t *testing.T) {
@@ -283,7 +282,7 @@ func TestAPartOfABarSaysItsNameAndNumberToPointerAndKeyboard(t *testing.T) {
 		if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
 			t.Errorf("at %d pixels the page scrolls sideways", width)
 		}
-		c.Run("document.querySelector('#epic-web .turn').focus()", nil)
+		c.Run("document.querySelector('#epic-web .title').focus()", nil)
 		for _, want := range parts {
 			c.Press("Tab")
 			var got []string

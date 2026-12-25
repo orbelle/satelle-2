@@ -537,7 +537,7 @@ func first[T any](k *kept, base string, number int, all []T, key func(T) string)
 	if len(all) == 0 {
 		return ""
 	}
-	return base + k.leads(key(all[(number-1)*perList]))
+	return base + k.viewOf(key(all[(number-1)*perList]))
 }
 
 func (k *kept) nowOf(id string) string {
@@ -708,9 +708,9 @@ func (h *Pages) Releases(ctx context.Context, factory string, queues, carries, t
 		page := atStories
 		if len(all) != 0 {
 			first := all[(a.Carried.Number-1)*perList]
-			page = queueAt(first.queue) + "&carried=" + strconv.Itoa(first.page)
+			page = viewAt(atQueues, first.queue) + "?carried=" + strconv.Itoa(first.page)
 		} else if a.Queues.Total != 0 {
-			page = queueAt(k.queues()[(a.Queues.Number-1)*perList].Queue)
+			page = viewAt(atQueues, k.queues()[(a.Queues.Number-1)*perList].Queue)
 		}
 		return Answer{page, a}, nil
 	})
@@ -896,7 +896,7 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	switch kind + " " {
 	case "queue ":
 		if i := slices.IndexFunc(k.queues(), func(l line) bool { return l.Queue == name }); i >= 0 {
-			return queueAt(name), k.queues()[i].What, nil
+			return viewAt(atQueues, name), k.queues()[i].What, nil
 		}
 		return "", "", missing
 	case cloud.Remotes + " ":
@@ -912,12 +912,12 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	case "machine ", "agent ":
 		for _, m := range machines(k.hosts, k.status.Runs, k.state) {
 			if of == m.of() {
-				return atStatus + "?" + url.Values{"open": {m.key()}}.Encode(), m.whole(), nil
+				return viewAt(atMachines, m.key()), m.whole(), nil
 			}
 		}
 		for _, s := range statesOf(k.hosts, time.Now()) {
 			if of == s.of() {
-				return atAgents + "?" + url.Values{"open": {"agent-" + s.Name}}.Encode(), lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
+				return viewAt(atAgents, agentKey(s.Name)), lines(s.Name, s.Program, s.Model, s.Fallback, s.on.State, s.on.Reason), nil
 			}
 		}
 		return "", "", missing

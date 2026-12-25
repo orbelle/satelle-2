@@ -237,7 +237,7 @@ type list struct {
 	Queues  []line
 	part
 	query url.Values
-	names []string
+	whole []hit
 	at    string
 	who   string
 }
@@ -261,8 +261,6 @@ func (l *list) Heading() string {
 func (l *list) covers(k *kept, e placed) bool {
 	return !slices.ContainsFunc(l.query[ofRepository.name()], func(name string) bool { return e.it == nil || !k.belongs(e.it, name) })
 }
-
-func (l *list) about() []string { return l.names }
 
 func (l *list) tab(label, show string) tab {
 	return tab{Label: label, Active: show == l.Show, Href: l.changed(func(q url.Values) {
@@ -453,7 +451,7 @@ func (h *Pages) stories(k *kept, r *http.Request) (string, any, bool) {
 
 func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
-	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
+	l := &list{at: k.to(atStories), who: who}
 	views, backlog := slices.Clone(k.views), k.backlog()
 	p := k.sheet()
 	l.read(k, q, append(views, backlog))
@@ -540,6 +538,11 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 			l.Queues = []line{held}
 		}
 	}
+	l.whole = all
+	if len(l.Queues) != 0 {
+		e, _ := k.entry(queueKey(l.Queues[0].Queue))
+		l.whole = slices.Insert(slices.Clone(all), 0, hit{placed: e})
+	}
 	at := maps.Clone(l.query)
 	at.Set("page", q.Get("page"))
 	if i := pointed(q, all, hit.key); i >= 0 {
@@ -580,18 +583,18 @@ func (l *list) items() (all []*engine.Item) {
 
 func (p page) Found(g found) table {
 	l := p.Content.(*list)
-	t := table{Name: g.Label, Form: finds, query: l.query}
+	t := table{Name: g.Label, query: l.query}
 	if !l.Short {
-		return p.entries(t, "", g.holds)
+		return p.entries(t, g.holds)
 	}
 	t.lists()
 	for _, e := range g.holds {
 		if e.it == nil || unanswered(e.it) {
-			t.Rows = append(t.Rows, p.entries(table{Form: finds, query: l.query}, "", []placed{e}).Rows...)
+			t.Rows = append(t.Rows, p.entries(table{query: l.query}, []placed{e}).Rows...)
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: inPlaces(cell{ID: e.it.ID}, p.shortly(e.it), cell{Names: worded(p.awaited(e)), Cue: p.cue(e)}, cell{Href: p.Story(e.it.ID), Title: title, Found: p.foundIn(e)}, p.age(p.kept.stood(e)))})
+		t.Rows = append(t.Rows, row{Key: rowKey(e), Cells: inPlaces(cell{ID: e.it.ID}, p.shortly(e.it), cell{Names: worded(p.awaited(e)), Cue: p.cue(e)}, cell{Href: p.link(p.kept.viewAt(e)), Title: title, Found: p.foundIn(e)}, p.age(p.kept.stood(e)))})
 	}
 	return t
 }

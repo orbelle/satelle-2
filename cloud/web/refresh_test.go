@@ -33,7 +33,7 @@ func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
 	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
 	l.machine("attic", `,"lacks":{"tool ink":"it is not installed"}`)
 	key, _ := l.issue()
-	page := c.browser.Open(c.server + "/f/north/?open=" + key)
+	page := c.browser.Follow(c.browser.Open(c.server + "/f/north/?open=" + key))
 	if left := c.browser.Follow(c.browser.Submit(page, regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)[1], nil)); !issued.MatchString(left.Body) || !strings.Contains(left.Body, "Show 1 cleared") {
 		t.Fatalf("of two issues one is not cleared:\n%s", left.Body)
 	}

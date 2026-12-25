@@ -73,11 +73,7 @@ func (w *world) remarks(detail string) string {
 
 func (w *world) unfolded(query, id string) string {
 	w.t.Helper()
-	_, detail, ok := strings.Cut(rowsOf(w.page(opens(listed+query, id)))["s-"+id], `<tr class="detail">`)
-	if !ok {
-		w.t.Fatalf("%s does not open", id)
-	}
-	return detail
+	return w.viewed(listed+query, "s-"+id)
 }
 
 func (w *world) checked(when, id, want string) {
@@ -90,7 +86,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w := newWorldAt(t, func() time.Time { now = now.Add(time.Second); return now })
 	w.create("sto_1", engine.Created{Title: "Ode to rain", Category: "verse", Repository: "attic", Tags: []string{"priority:high", "long"}})
 	w.toInking("sto_1")
-	if said := w.remarks(w.unfolded("", "sto_1")); said != "the step names it" {
+	if said := w.remarks(w.unfolded("", "sto_1")); said != "waits for a machine: step inking" {
 		t.Errorf("AC1: with no machine the row says %q", said)
 	}
 	work := w.start("sto_1")
@@ -108,7 +104,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 			began = e.At[:len("2026-12-22T01:02:03")]
 		}
 	}
-	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + began + `Z" title="`} {
+	for _, want := range []string{">Ode to rain</a>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + began + `Z" title="`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("AC1: the row lacks %s:\n%s", want, row)
 		}
@@ -123,10 +119,8 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	w.finish(work, engine.Passed, "", machine)
 	critic := w.next("sto_1")
 	w.must(w.book.Do(critic, machine, "host 7"))
-	for _, query := range []string{"", "?open=sto_1"} {
-		if body := w.page(listed + query); !strings.Contains(words(w.rowOf(body, "sto_1")), "grumbler @ attic Ode to rain") || query != "" && !strings.Contains(words(body), "Machine attic, since") {
-			t.Errorf("AC1: %q does not show the name of the host: %s", query, words(body))
-		}
+	if row, view := words(w.row("", "sto_1")), words(w.unfolded("", "sto_1")); !strings.Contains(row, "grumbler @ attic Ode to rain") || !strings.Contains(view, "Machine attic, since") {
+		t.Errorf("AC1: the name of the host is not in the row %s, or not in the view %s", row, view)
 	}
 	tag := w.get(listed).Header().Get("ETag")
 	w.source.hosts = []cloud.Host{{ID: 7, Machine: "cellar"}}
@@ -251,7 +245,7 @@ func TestARowSaysWhatRunsOrWhatItWaitsFor(t *testing.T) {
 	w.must(w.book.Do(w.offer(), patron, ""))
 	for id, want := range map[string]string{
 		"sto_2": "step inking",
-		"sto_4": "carried by tsk_1",
+		"sto_4": "waits for tsk_1, which carries it",
 		"sto_7": "waits for sto_5, which is at idea",
 	} {
 		if got := w.remarks(w.unfolded("", id)); got != want {
@@ -342,14 +336,11 @@ func TestTheCountIsShownOfAllAC1(t *testing.T) {
 
 func TestAStoryIsReachedWithoutScriptAC4(t *testing.T) {
 	b, page := filled(t).browse(listed)
-	if button := `name="open" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="false">Ode to rain: patron is asked to pass it</button>`; !strings.Contains(page.Body, `<form class="list" id="finds" method="get" action="/f/fac_1/stories">`) || !strings.Contains(page.Body, button) {
-		t.Fatalf("AC4: the row has no button that opens it:\n%s", page.Body)
+	if !strings.Contains(page.Body, `<form class="list" id="finds" method="get" action="/f/fac_1/stories">`) {
+		t.Fatalf("AC4: the list has no form that filters it:\n%s", page.Body)
 	}
-	opened := b.Open(page.URL.String() + "?open=sto_1")
-	if !strings.Contains(opened.Body, `name="shut" value="sto_1" formaction="#s-sto_1" form="finds" aria-expanded="true">Ode to rain: patron is asked to pass it</button>`) {
-		t.Error("AC4: the opened row does not say that it is open")
-	}
-	if story := b.Click(opened, "Open the story that waits: Ode to rain"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, "<h1>Ode to rain</h1>") {
+	opened := b.Click(page, "Ode to rain: patron is asked to pass it")
+	if story := b.Click(opened, "Open the story that waits: Ode to rain"); story.URL.Path != "/f/fac_1/stories/sto_1" || !strings.Contains(story.Body, ">Ode to rain</h1>") {
 		t.Errorf("AC4: the opened row leads to %s", story.URL)
 	}
 }
@@ -414,28 +405,21 @@ func TestAnOpenedRowKeepsItsPageAC3(t *testing.T) {
 		w.must(w.book.Do(a, patron, ""))
 	}
 	const query = "?kind=task&step=rolling"
-	body := w.page(listed + query + "&open=tsk_100")
-	if got := ids(body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
+	if detail := w.openedAt(listed+query+"&page=2", "tsk_100"); !strings.Contains(detail, "Carries 1 Verse sto_100") {
+		t.Errorf("AC3: the opened row shows %s", detail)
+	}
+	b, page := w.browse(listed + query + "&page=2")
+	list := b.Click(b.Click(page, "tsk_100"), "←")
+	if got := ids(list.Body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) {
 		t.Fatalf("AC3: the page of the opened row holds %v", got)
 	}
-	_, detail, ok := strings.Cut(body, `<tr class="detail">`)
-	if !ok || !strings.Contains(words(detail), "Carries 1 Verse sto_100") {
-		t.Errorf("AC3: the opened row shows %s", words(detail))
-	}
 	for _, want := range []string{`type="hidden" name="kind" value="task"`, `type="hidden" name="step" value="rolling"`} {
-		if !strings.Contains(body, want) {
+		if !strings.Contains(list.Body, want) {
 			t.Errorf("AC3: the opened row loses %s", want)
 		}
 	}
-	if row := w.rowOf(body, "tsk_100"); !strings.Contains(row, `name="shut" value="tsk_100" formaction="#s-tsk_100" form="finds" aria-expanded="true"`) {
-		t.Errorf("AC3: the opened row is not closed by its button: %s", row)
-	}
-	if strings.Contains(body, "open=") || strings.Contains(body, "page=2") {
-		t.Error("AC3: a link of the page opens the row again")
-	}
-	body = w.page(listed + query + "&shut=tsk_100")
-	if got := ids(body); !slices.Equal(got, []string{"tsk_100", "tsk_101"}) || strings.Contains(body, `class="detail"`) {
-		t.Errorf("AC3: once closed the page holds %v", got)
+	if strings.Contains(list.Body, "at=tsk_100") {
+		t.Error("AC3: a link of the page leads to the row again")
 	}
 }
 
@@ -581,7 +565,7 @@ func TestAFullPageStaysUnderItsLimitAC6(t *testing.T) {
 	for i := range 101 {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("\"long\" & ", 400), Category: strings.Repeat("<&>", 200), Tags: tags, Text: strings.Repeat("<b>", 5000)})
 	}
-	query := "?q=" + strings.Repeat("long+", 2000) + "&ended=1&open=sto_000"
+	query := "?q=" + strings.Repeat("long+", 2000) + "&ended=1"
 	for _, tag := range tags {
 		query += "&tag=" + url.QueryEscape(tag)
 	}
@@ -771,7 +755,7 @@ func TestTheBacklogListsWhatWaitsToStartAndIsNeitherNextNorARequest(t *testing.T
 		if len(want) != 0 {
 			w.equal(what+": the heading", headsOf(body), size)
 		}
-		_, next, _ := strings.Cut(w.page(home), `id="list-coming"`)
+		next := groupOf(w.page(home), "Next")
 		for _, id := range ids(next) {
 			if slices.Contains(got, id) {
 				t.Errorf("%s: %s is in Next too", what, id)
@@ -794,7 +778,7 @@ func TestTheBacklogListsWhatWaitsToStartAndIsNeitherNextNorARequest(t *testing.T
 	lists("two steps at which stories start", two, "sto_1", "sto_2")
 	task := filled(t)
 	task.must(task.book.Do(task.offer(), patron, ""))
-	if _, next, _ := strings.Cut(task.page(home), `id="list-coming"`); !slices.Contains(ids(next), "tsk_1") {
+	if next := groupOf(task.page(home), "Next"); !slices.Contains(ids(next), "tsk_1") {
 		t.Fatal("the task at its first step is not in Next")
 	}
 	lists("a task at its first step", task, "sto_5")
@@ -831,10 +815,10 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 		if part == "" {
 			return
 		}
-		_, detail, _ := strings.Cut(rowsOf(w.page(opens(at, id)))["s-"+id], `<tr class="detail">`)
+		detail := w.viewed(at, id)
 		holds := fieldsOf(detail)[part]
 		if part == "The question" {
-			holds = between(detail, `<h3 class="question">`, "</h3>")
+			holds = "<h1" + between(detail, "<h1", "</h1>")
 		}
 		if !strings.Contains(strings.ToLower(words(holds)), strings.ToLower(asked)) {
 			t.Errorf("the opened part %q does not hold %q: %s", part, asked, words(detail))

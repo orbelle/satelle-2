@@ -250,6 +250,11 @@ func (w *world) open(path string) string {
 	return w.browser.Open(w.server + path).Body
 }
 
+func (w *world) item(path string) *browsertest.Page {
+	w.t.Helper()
+	return w.browser.Follow(w.browser.Open(w.server + path))
+}
+
 func (w *world) carriedOut(sent *browsertest.Page) (last *browsertest.Page) {
 	w.t.Helper()
 	if sent.Status != http.StatusSeeOther {

@@ -19,7 +19,7 @@ import (
 
 const (
 	needs   = home + "needs"
-	waiting = `href="/f/fac_1/stories/sto_1">Open the story that waits: Title of sto_1</a>`
+	waiting = `href="/f/fac_1/stories/sto_1?in=needs">Open the story that waits: Title of sto_1</a>`
 )
 
 var (
@@ -57,12 +57,7 @@ func (w *world) endsWith(id string, c engine.Call) (action uint64) {
 
 func (w *world) detail(id string, person ...string) string {
 	w.t.Helper()
-	rec := w.get(needs+"?open="+id, "Person", append(person, "ann")[0])
-	_, detail, found := strings.Cut(rowsOf(rec.Body.String())["s-"+id], `<tr class="detail">`)
-	if !found {
-		w.t.Fatalf("%s is not opened:\n%s", id, rec.Body)
-	}
-	return detail
+	return w.viewAs(append(person, "ann")[0], needs, "s-"+id)
 }
 
 var (
@@ -80,7 +75,13 @@ func (w *world) reply(id, button string) offered {
 
 func (w *world) replyAt(path, id, button string) offered {
 	w.t.Helper()
-	form := aReply.FindStringSubmatch(w.line(opens(path, id), "s-"+id))
+	detail := ""
+	if path == listed+"/"+id {
+		detail = w.page(path)
+	} else {
+		detail = w.viewed(path, "s-"+id)
+	}
+	form := aReply.FindStringSubmatch(detail)
 	if form == nil {
 		w.t.Fatalf("%s has no form for its action", id)
 	}
@@ -286,6 +287,10 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		c.Run(fmt.Sprintf(`(() => { const all = [...document.querySelectorAll('.reply button')], i = all.findIndex(b => b.textContent === %q); return '.reply button:nth-of-type(' + (i + 1) + ')'; })()`, text), &selector)
 		return selector
 	}
+	at := map[string]string{}
+	for id := range needed {
+		at[id] = w.itemOf(needs, id)
+	}
 	for _, s := range []struct {
 		id, button, label string
 		needs             bool
@@ -297,8 +302,8 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		{"sto_5", "Yes", "Reason", false}, {"sto_5", "No", "Reason", true},
 	} {
 		w.source.acts = nil
-		c.Open(base + needs + "?open=" + s.id)
-		c.Wait("document.querySelector('.reply') && document.URL.endsWith('open=" + s.id + "')")
+		c.Open(base + at[s.id])
+		c.Wait("document.querySelector('.reply') && document.URL.endsWith('" + at[s.id] + "')")
 		var fits bool
 		c.Run(fmt.Sprintf("document.documentElement.scrollWidth <= innerWidth && (e => e.labels[0].textContent === %q && document.getElementById(e.getAttribute('aria-describedby')).innerText === %q)(document.querySelector('.reply textarea'))", s.label, "Needed for "+needed[s.id]), &fits)
 		if !fits {
@@ -311,7 +316,7 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		c.Press("Enter")
 		c.Wait("document.querySelector('.reply textarea').value === '\\n'")
 		var same bool
-		c.Run("document.URL.endsWith('open="+s.id+"')", &same)
+		c.Run("document.URL.endsWith('"+at[s.id]+"')", &same)
 		if !same || len(w.source.acts) != 0 {
 			t.Errorf("Enter in the note of %s leaves the page as it was %t, and sent %+v", s.id, same, w.source.acts)
 		}
@@ -326,7 +331,7 @@ func TestTheNoteIsAskedForOnlyWhereTheAnswerNeedsIt(t *testing.T) {
 		}
 		c.Wait("document.activeElement === document.querySelector('.reply textarea')")
 		var stays bool
-		c.Run("document.URL.endsWith('open="+s.id+"') && (!document.querySelector('.reply input[type=radio]') || document.querySelector('.reply input[value=\"3\"]').checked)", &stays)
+		c.Run("document.URL.endsWith('"+at[s.id]+"') && (!document.querySelector('.reply input[type=radio]') || document.querySelector('.reply input[value=\"3\"]').checked)", &stays)
 		if !stays || len(w.source.acts) != 0 {
 			t.Errorf("%s of %s with no note leaves the page as it was %t, and sent %+v", s.button, s.id, stays, w.source.acts)
 		}
@@ -353,32 +358,32 @@ func TestTheCommandIsCopiedAsItWasWritten(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes page" {
 		t.Fatalf("the page asks for %q", got)
 	}
-	d.is("after a refresh", "seen.isConnected && document.querySelector('#s-sto_2')")
+	d.is("after a refresh", "seen.isConnected && document.querySelector('.views a[href$=\"/needs\"] .count')?.textContent === '2'")
 	copies("after a refresh")
 	d.change(func() {
 		w.must(w.book.Reply(n, engine.ReplyCannot, "", patron))
 		n, _ = w.book.Ask("sto_1", errand, keeper)
 	})
-	d.tick(10 * time.Second)
+	d.open(listed + "/sto_1")
 	button = fmt.Sprintf("[data-copy=command-%d]", n)
-	copies("when a refresh brought another action")
+	copies("on the page of the story, of another action")
 }
 
 func TestAnAnsweredActionLeavesTheListOnARefresh(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	first, second := w.asks("sto_1", choosing), w.asks("sto_2", choosing)
-	d := w.desk(needs + "?open=sto_1")
+	d := w.desk(needs)
 	d.change(func() { w.must(w.book.Reply(first, "2", "", bo)) })
 	d.tick(10 * time.Second)
-	d.is("the answered one is gone", "!document.querySelector('#s-sto_1') && !document.querySelector('.reply') && document.querySelector('#s-sto_2')")
+	d.is("the answered one is gone", "!document.querySelector('#s-sto_1') && document.querySelector('#s-sto_2')")
 
 	d.open(needs + "?open=sto_2")
 	d.Click(".reply input[value='3']")
 	d.Run("document.activeElement.blur()", nil)
 	d.change(func() { w.asks("sto_3", errand) })
 	d.tick(10 * time.Second)
-	d.is("the choice stays", "document.querySelector('#s-sto_3') && document.querySelector('.reply input[value=\"3\"]').checked")
+	d.is("the choice stays", "document.querySelector('.views a[href$=\"/needs\"] .count')?.textContent === '2' && document.querySelector('.reply input[value=\"3\"]').checked")
 	d.is("the form is that of the action", fmt.Sprintf("document.querySelector('.reply input[name=for]').value === '%d'", second))
 }
 
@@ -508,15 +513,15 @@ func TestAnActionNamesTheOperatorOrTheOrchestratorRightAfterItsKind(t *testing.T
 		"sto_3": fmt.Sprintf("%d allow operator Empty the attic (Title of sto_3)", allow),
 	} {
 		story := listed + "/" + id
-		for _, path := range []string{home, needs, story} {
+		for _, path := range []string{home, needs} {
 			if got := words(w.line(path, "s-"+id)); !strings.HasPrefix(got, want+" ") {
 				t.Errorf("%s of %s is %q, and does not begin with %q", id, path, got, want)
 			}
 		}
-		if n := len(rowsOf(w.page(story))); n != 1 {
-			t.Errorf("the page of %s has %d rows", id, n)
+		if n := strings.Count(w.page(story), "<h2>Action</h2>"); n != 1 {
+			t.Errorf("the page of %s has %d actions", id, n)
 		}
-		w.hides(story, "Needs a person", "waits for the operator", "only you")
+		w.hides(story, "Needs a person", "only you")
 	}
 }
 
@@ -537,7 +542,11 @@ func TestAnOpenedActionSaysAfterItsReasonWhatOnlyTheOperatorHasForIt(t *testing.
 		{needs, "sto_2", "Choose", "2", open, fmt.Sprintf("Asked by ann , as action %d The orchestrator can deal with this too. The first answer counts. Black ", open)},
 	} {
 		w.source.acts = nil
-		if got := w.openedAt(s.path, "s-"+s.id); !strings.Contains(got, s.says) || strings.Count(got, "Only the operator has") != strings.Count(s.says, "Only the operator has") {
+		got := words(viewIn(w.page(listed + "/" + s.id)))
+		if s.path == needs {
+			got = w.openedAt(s.path, "s-"+s.id)
+		}
+		if !strings.Contains(got, s.says) || strings.Count(got, "Only the operator has") != strings.Count(s.says, "Only the operator has") {
 			t.Errorf("%s opened at %s does not say %q: %s", s.id, s.path, s.says, got)
 		}
 		sent := w.post(w.replyAt(s.path, s.id, s.button))
@@ -780,11 +789,11 @@ func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToItsStory(t *testing.T) {
 	w.wonders("sto_7")
 	for _, id := range []string{"sto_1", "sto_3", "sto_6", "sto_7"} {
 		for _, path := range []string{home, needs, filter(engine.InActions)} {
-			detail := rowsOf(w.page(opens(path, id)))["s-"+id]
+			detail := w.viewed(path, id)
 			if strings.Contains(detail, `value="hold"`) || strings.Contains(detail, `value="move"`) {
 				t.Errorf("%s opened at %s offers a hold or a move: %s", id, path, words(detail))
 			}
-			if !strings.Contains(detail, `<a class="open-story" href="`+listed+"/"+id+`">`) {
+			if !strings.Contains(detail, `<a class="open-story" href="`+listed+"/"+id+`?in=`) {
 				t.Errorf("%s opened at %s does not lead to its story: %s", id, path, words(detail))
 			}
 		}

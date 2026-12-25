@@ -522,8 +522,10 @@ func words(body string) string {
 func (w *world) lands(path string, header ...string) *httptest.ResponseRecorder {
 	w.t.Helper()
 	rec := w.get(path, header...)
-	if rec.Code == http.StatusFound {
-		return w.get(rec.Header().Get("Location"), header...)
+	for range 3 {
+		if rec.Code == http.StatusFound {
+			rec = w.get(rec.Header().Get("Location"), header...)
+		}
 	}
 	return rec
 }
@@ -600,19 +602,19 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
 	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
-	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf next Ballad")
-	w.has("what sto_4 waits for", w.openedAt(home+"queues/monday", "s-sto_4"), "Why it waits waits in queue monday")
+	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 shelf next Ballad")
+	w.has("what sto_4 waits for", w.openedAt(filter("queues/monday"), "s-sto_4"), "Why it waits waits in queue monday")
 	w.shows(home+"needs",
 		"sto_1 inking operator Ode to rain: patron is asked to pass it",
 		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
 		"Queue waits operator queue monday holds 1 and waits to be started by person")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
-	w.shows(listed+"/sto_3", "Now set aside from inking: the ink ran dry")
+	w.shows(listed+"/sto_3", "Last move the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")
 
 	w.must(w.book.Do(w.offer(), patron, ""))
 	w.shows("/f/fac_1/stories?kind=task", "tsk_1", "rolling")
-	w.shows("/f/fac_1/stories/tsk_1", "workflow :press", "Carries Ballad")
+	w.shows("/f/fac_1/stories/tsk_1", "workflow :press", "Carries 1 Ballad")
 	w.shows("/f/fac_1/stories/sto_4", "Carried by tsk_1")
 }
 
@@ -853,7 +855,7 @@ func TestThePagesWorkInABrowserWithoutScriptAC6(t *testing.T) {
 	visit(page)
 	home := visit(b.Click(page, "Scriptorium"))
 	visit(b.Click(home, "Actions 3"))
-	visit(b.Click(visit(b.Open(home.URL.String()+"?open=sto_2")), "Open the story"))
+	visit(b.Click(visit(b.Click(home, "Sonnet of dust")), "←"))
 	visit(b.Open(home.URL.String() + "stories?q=ode"))
 	var css strings.Builder
 	for sheet := range sheets {
@@ -954,13 +956,13 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.must(w.book.Do(w.next(id), engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place}, "host 7"))
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
-		if body := w.page(page); !strings.Contains(body, `<span title="attic">worthy@attic</span> gate worthy`) || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
+		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ attic Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
 			t.Errorf("AC1: the page of %s says\n%s", id, body)
 		}
 		w.source.hosts = both
-		w.shows(page, "worthy@attic (machine 7) gate worthy", "Machine attic (machine 7) Hash")
+		w.shows(page, "Who worthy @ attic (machine 7) Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
-		w.shows(page, "worthy@machine 7 gate worthy", "Machine "+c.gone+" Hash")
+		w.shows(page, "Who worthy @ machine 7 Machine machine 7, since", "Machine "+c.gone+" Hash")
 	}
 }
 
@@ -1036,7 +1038,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 	a := w.next("sto_1")
 	w.must(w.book.Do(a, machine, "host 4"))
 	path := "/f/fac_1/stories/sto_1"
-	if said := atWork(w.page(path)); !strings.HasPrefix(said, "scribe@nuc , since") {
+	if said := atWork(w.page(path)); !strings.HasPrefix(said, "Runs now step inking") || !strings.Contains(said, "Who scribe @ nuc Machine ann-nuc, since") {
 		t.Errorf("AC3: the page of a story that is worked on says %q", said)
 	}
 	w.finish(a, engine.Passed, "", machine)
@@ -1044,7 +1046,7 @@ func TestAC3TheStoryPageShowsWhoWorksAndWhere(t *testing.T) {
 		w.must(w.book.Do(w.next("sto_1"), machine, place))
 	}
 	said := atWork(w.page(path))
-	for _, want := range []string{"grumbler@nuc gate critic, since", "rhyme@attic gate rhyme, since"} {
+	for _, want := range []string{"Runs now gate critic; gate rhyme", "Who grumbler @ nuc , rhyme @ attic", "Machine ann-nuc, since", "Machine ann-attic, since"} {
 		if !strings.Contains(said, want) {
 			t.Errorf("AC3: with two at work the page does not say %q: %q", want, said)
 		}

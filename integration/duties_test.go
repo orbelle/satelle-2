@@ -119,7 +119,7 @@ func TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt(t *testing.T) {
 	w.await("the machine of the owner works again", func() bool { return owners.worksOn(busy) == "host 1" })
 	own = asks("five")
 	w.await("the machine of bo works on the next story of bo", func() bool { return owners.worksOn(own) == "host 2" })
-	given := w.browser.Submit(w.browser.Open(w.server+members+"?open=member-bo"), members, url.Values{"do": {"role"}, "name": {"bo"}, "role": {"guest"}})
+	given := w.browser.Submit(w.item(members+"?open=member-bo"), members, url.Values{"do": {"role"}, "name": {"bo"}, "role": {"guest"}})
 	if given.Status != http.StatusSeeOther {
 		t.Fatalf("the role of bo is not changed: %d\n%s", given.Status, given.Body)
 	}
