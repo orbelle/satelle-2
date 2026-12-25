@@ -97,8 +97,8 @@ Change one thing, and watch it for a day before the next.
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
 5. **Which step goes to which machine.** A remote has labels, `remotes.NAME.labels`, and so can a machine that joined by
    itself, `machines.NAME.labels`. A step or a gate names the ones that it needs, `steps.NAME.labels` or
-   `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to a machine without labels. The labels of a
-   remote keep other work away from it. Those of a machine that joined by itself only add work. See
+   `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to any other machine. A step that names none
+   goes to every machine: no label of a machine keeps other work away from it. See
    [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 
 ## How a busy machine shows
@@ -223,7 +223,8 @@ satelle remote start box
   `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
 - The worker must outlive the ssh session that started it. An administrator allows that once with
   `sudo loginctl enable-linger NAME`, where NAME is that user.
-- A step with an agent also needs that agent, or its fallback, signed in there. With the label `heavy` the machine takes
-  only the steps and gates that name it. When those are all commands, no agent is needed.
+- A step with an agent also needs that agent, or its fallback, signed in there. Without them the
+  machine is given no such step. With the label `heavy` it takes the steps and gates that name it, and also those that
+  name none. A step that it can never do names a label that it does not carry.
 - A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and
   off after it in `box-stop`.

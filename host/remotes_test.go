@@ -252,28 +252,24 @@ func TestAStepWithALabelIsDoneByTheRemoteThatIsStartedForIt(t *testing.T) {
 	for _, id := range []string{"sto_2", "sto_3"} {
 		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: "plain"}, ann))
 	}
-	a.until("one of two stories without a label waits beside a free machine that has one", func() bool {
-		return slices.ContainsFunc([]string{"sto_2", "sto_3"}, func(id string) bool {
-			found, ok := a.obstacleOf(id)
-			return ok && strings.Contains(found.why, onlyLabel)
-		})
+	a.until("both stories without a label are at work, one on each machine", func() bool {
+		who := []string{a.runs("sto_2"), a.runs("sto_3")}
+		slices.Sort(who)
+		return slices.Equal(who, []string{"host 1", "host 2"})
 	})
 	for _, id := range []string{"sto_2", "sto_3"} {
 		write(t, filepath.Join(fl.stage, "open-"+id), "")
 		a.until(id+" ends", func() bool { return a.ended(id) })
-		if got := strings.Join(did(id), ", "); strings.Contains(got, "host 2") {
-			t.Errorf("work without a label was given to the machine with one: %s", got)
-		}
 	}
 	if all := a.remotesNow(); len(all) != 1 {
-		t.Errorf("a remote was started for work that it may not take: %+v", all)
+		t.Errorf("a remote was started beside one that takes the work: %+v", all)
 	}
 }
 
 func TestARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, strings.Replace(farAway, `after = "1s"`, `after = "4s"`, 1))
+	fl := s.far(1, strings.Replace(labelled(farAway, "heavy"), `after = "1s"`, `after = "4s"`, 1))
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -856,12 +852,12 @@ func TestARemoteIsStartedOnlyForWorkThatItMayTake(t *testing.T) {
 	}
 	labelled, plain, late := awaited{item: "a", labels: heavy}, awaited{item: "b"}, awaited{item: "c", labels: heavy, late: true}
 	starts(begin(labelled), "work with a label", "far")
-	starts(begin(plain), "work without one", "near")
-	starts(begin(labelled, plain), "one of each", "far", "near")
+	starts(begin(plain), "work without one", "far")
+	starts(begin(labelled, plain), "one of each", "far", "far")
 
 	l := begin(labelled, plain)
 	l.runs("rem_1", time.Second, nil)
-	starts(l, "a machine with the label comes", "near")
+	starts(l, "a machine with the label comes", "far")
 	l = begin(labelled, plain)
 	l.runs("rem_1", time.Second, func(r *engine.RemoteRun) { r.Name = "near" })
 	starts(l, "a machine without one comes", "far")
@@ -874,7 +870,29 @@ func TestARemoteIsStartedOnlyForWorkThatItMayTake(t *testing.T) {
 	starts(l, "the time of the label is over", "near")
 	starts(begin(late), "one machine is enough also then", "far")
 
+	most := func(l *later, name string, n int) *later {
+		def := l.applied.Sets["one"].Remotes[name]
+		def.Most = n
+		l.applied.Sets["one"].Remotes[name] = def
+		return l
+	}
+	starts(most(begin(plain, labelled), "far", 1), "the only place for the label is not used up by other work", "far", "near")
+	l = most(begin(plain, labelled), "far", 1)
+	l.runs("rem_1", time.Second, nil)
+	starts(l, "the machine that comes is counted for its label", "near")
+	l = begin(late)
+	l.state.Failures["far"], l.state.Failures["near"] = engine.RemoteFailures{Row: 3}, engine.RemoteFailures{Row: 3}
+	starts(l, "the time of the label is over, and only a remote with another label is left", "third")
 	l = begin(plain)
+	l.waits[0].since = l.now.Add(time.Second - time.Minute)
+	starts(l, "before `after`")
+	l = begin(plain)
+	def := l.applied.Sets["one"].Remotes["far"]
+	def.Off = true
+	l.applied.Sets["one"].Remotes["far"] = def
+	starts(l, "the remote with the label is off", "near")
+
+	l = begin(awaited{item: "d", labels: []string{"other"}})
 	l.runs("rem_1", time.Hour, func(r *engine.RemoteRun) { r.Host, r.Joined = "host 5", l.now.Add(-time.Hour) })
 	l.host(5, "rem_1", true)
 	l.minds["rem_1"] = mind{begun: true, looked: l.now, held: l.now.Add(-looking)}

@@ -1784,7 +1784,7 @@ func (w *trial) withLabels() {
 	w.role.know(hosts)
 }
 
-func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
+func TestWorkThatNamesALabelGoesOnlyToAMachineWithItAndOtherWorkToAny(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.withLabels()
@@ -1799,7 +1799,7 @@ func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
 			who    []string
 			why    string
 		}{
-			{nil, all, []string{"host 1"}, ""},
+			{nil, all, []string{"host 1", "host 2", "host 3"}, ""},
 			{[]string{"x"}, all, []string{"host 2"}, ""},
 			{[]string{"y"}, all, []string{"host 3"}, ""},
 			{[]string{"x", "y"}, all, []string{"host 2", "host 3"}, ""},
@@ -1817,7 +1817,7 @@ func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
 	w.count("sto_2", 1)
 	w.count("sto_3", 1)
 	step.Labels = nil
-	if who, why, full := w.assign(t.Context(), step); who != "" || !slices.Equal(full, []string{"host 1"}) || strings.Count(why, onlyLabel) != 2 {
+	if who, why, full := w.assign(t.Context(), step); !slices.Contains([]string{"host 2", "host 3"}, who) {
 		t.Errorf("without a place on the prime work without a label goes to %q, and %v are full: %s", who, full, why)
 	}
 	w.role.know(all[:2])
@@ -1831,8 +1831,59 @@ func TestAMachineWithALabelAndWorkThatNamesItFindOnlyEachOther(t *testing.T) {
 	w.count("sto_3", -1)
 	w.role.know(all[:1])
 	w.role.hires = true
-	if who, why, _ := w.assign(t.Context(), step); who != "" || !strings.Contains(why, onlyLabel) {
-		t.Errorf("a prime with a label takes work without one as %q: %s", who, why)
+	if who, why, _ := w.assign(t.Context(), step); who != w.me() {
+		t.Errorf("beside a prime with a label work without one goes to %q: %s", who, why)
+	}
+}
+
+func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.withLabels()
+	w.put(map[string]string{toolsFile: listOf("quill", "1.2")})
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	hosts := w.role.known()[:2]
+	command := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small", Secrets: []string{"ONE"}, Writes: []string{"**"}}
+	agent := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindAgent, Agent: "writer", Writes: []string{"**"}}
+	needs := []string{agentOf("writer"), toolOf("quill", "1.2"), secretOf("ONE"), repositoryOf("child"), remoteOf("child")}
+	offers := func(lacks, because string, more ...string) {
+		t.Helper()
+		o := offer{Items: 9, Has: more, Lacks: map[string]string{}, Remote: "rem_x"}
+		for _, need := range needs {
+			if need == lacks {
+				o.Lacks[need] = because
+			} else {
+				o.Has = append(o.Has, need)
+			}
+		}
+		text, err := json.Marshal(o)
+		must(t, err)
+		hosts[1].Offer = text
+		w.role.know(hosts)
+	}
+	offers("", "")
+	for what, a := range map[string]engine.Action{"a command": command, "a step of an agent": agent} {
+		if who, why, _ := w.assign(t.Context(), a); who != "host 2" {
+			t.Errorf("%s goes to %q, and not to the machine that has all it needs: %s", what, who, why)
+		}
+	}
+	for _, c := range []struct {
+		lacks, because string
+		more           []string
+		a              engine.Action
+	}{
+		{needs[0], "it is not there", nil, agent},
+		{needs[1], "it is not there", nil, command},
+		{needs[2], "it is not there", nil, command},
+		{needs[3], "it is not there", nil, command},
+		{needs[4], "it is not there", nil, command},
+		{needs[4], "it only reads", []string{readingOf("child")}, command},
+	} {
+		offers(c.lacks, c.because, c.more...)
+		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "machine 2: it has not got "+c.lacks+": "+c.because) {
+			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
+		}
 	}
 }
 
@@ -2005,7 +2056,7 @@ func TestTheTimeOfALabelBeginsAnewOnceAMachineThatIsNoRemoteHasTakenTheWork(t *t
 	goes("it is gone again", "")
 }
 
-func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
+func TestWorkWithALabelGoesToAnyOtherMachineOnlyAfterItsTime(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.withLabels()
@@ -2023,7 +2074,7 @@ func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
 	passes(30 * time.Minute)
 	goes("before its time", "")
 	passes(30 * time.Minute)
-	goes("after its time", "host 1")
+	goes("after its time", "host 3")
 	a.Attempt = 2
 	goes("a new attempt", "")
 	passes(time.Hour)
@@ -2034,7 +2085,7 @@ func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
 	passes(time.Hour)
 	w.role.know(all[2:])
 	w.role.hires = true
-	goes("only a machine with another label is there", "")
+	goes("only a machine with another label is there", "host 3")
 	w.role.hires = false
 
 	a.LabelWait = 0

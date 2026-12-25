@@ -146,9 +146,10 @@ func (a Action) Comes(instead, left string) string {
 func (a Action) Works() bool { return a.begins() && a.Kind != KindPerson }
 
 func Fits(wants, has []string, late bool) bool {
-	if len(has) == 0 {
-		return len(wants) == 0 || late
-	}
+	return len(wants) == 0 || late || Names(wants, has)
+}
+
+func Names(wants, has []string) bool {
 	return slices.ContainsFunc(wants, func(label string) bool { return slices.Contains(has, label) })
 }
 
@@ -158,7 +159,7 @@ func (a Action) Awaits() string {
 	}
 	awaits := "a machine with the label " + strings.Join(a.Labels, " or ")
 	if a.LabelWait != 0 {
-		awaits += fmt.Sprintf(", or one without a label once %s are over", a.LabelWait)
+		awaits += fmt.Sprintf(", or any other once %s are over", a.LabelWait)
 	}
 	return awaits
 }

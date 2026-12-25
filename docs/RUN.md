@@ -2008,19 +2008,22 @@ properties:
   first stories.
 
 A step that needs docker cannot run where the service gives none. Azure Container
-Apps gives none, because it allows no privileged container. Labels keep such a step
-away:
+Apps gives none, because it allows no privileged container. A label at such a step
+keeps it away from there:
 
-- Start these workers from a [remote](SUBSTRATE.md#remotes) with `labels`, and name
-  one of those labels only at steps and gates that need no docker. A machine with
-  labels takes only work that names one of them, so a step that needs docker and
-  names none, or the label of another remote, never goes there.
-- A gate that names no labels follows its step. One that needs docker at such a step
-  must name the label of a remote that has docker.
-- A worker that is started by hand, as above, takes every step that names no label,
-  also when `machines.toml` gives it labels: those only add work. Do not use one for
-  a factory with steps that need docker, unless each of those names a label that only
-  machines with docker have, and no `label_wait`.
+- A step or gate that needs docker names a label that only machines with docker
+  carry, and has no `label_wait`. The label is one of a
+  [remote](SUBSTRATE.md#remotes) or of a machine in `machines.toml`.
+- All other steps need no label. Every machine takes a step that names none, also
+  one that carries labels.
+- A gate that names no labels follows its step. One that needs docker, at a step that
+  does not, names the label itself.
+- This holds for a worker that is started by hand, as above, and for one that is
+  started from a remote.
+
+Any other step that needs something special, such as a sign-in of a person, names a
+label for it in the same way. See
+[Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 
 ## Remotes
 

@@ -139,7 +139,7 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 		for id, want := range map[string][]string{
 			"sto_gates": {"gate one waits for a machine with the label x: " + why, "gate two waits for a machine with the label y: " + why},
 			"sto_asked": {"gate asked waits for an answer from outside, and nobody looks for it: waits for a machine with the label y: " + why},
-			"sto_heavy": {"waits for a machine with the label x, or one without a label once 1h0m0s are over: " + why},
+			"sto_heavy": {"waits for a machine with the label x, or any other once 1h0m0s are over: " + why},
 			"sto_plain": {plain},
 		} {
 			if !slices.Equal(got[id], want) {

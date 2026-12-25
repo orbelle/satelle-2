@@ -216,7 +216,7 @@ func TestAScheduleThatCannotRunIsRefused(t *testing.T) {
 	}
 }
 
-func TestTheTaskOfEachMachineIsRefusedWhereALabelKeepsAMachineFromIt(t *testing.T) {
+func TestTheTaskOfEachMachineIsRefusedWhereItWaitsForALabelWithoutEnd(t *testing.T) {
 	t.Parallel()
 	const both = "\nlabels = [\"heavy\", \"signer\"]"
 	labelled := func(more string) string {
@@ -224,11 +224,8 @@ func TestTheTaskOfEachMachineIsRefusedWhereALabelKeepsAMachineFromIt(t *testing.
 		return strings.Replace(text, "command = \"report\"", "command = \"report\""+more, 1)
 	}
 	const at = "schedule tidy: workflow upkeep, step "
-	missing := func(where, remote string) string {
-		return at + where + ": it names no label of remote " + remote + ", and each machine from it has a task of its own"
-	}
 	waits := func(where string) string {
-		return at + where + ": it has labels and no label_wait, and each machine without a label has a task of its own"
+		return at + where + ": it has labels and no label_wait, and each machine that carries none of them has a task of its own"
 	}
 	gate := func(more string) string {
 		return strings.Replace(labelled(both+"\nlabel_wait = \"1s\""), "command = \"swept\"", "command = \"swept\""+more, 1)
@@ -239,10 +236,10 @@ func TestTheTaskOfEachMachineIsRefusedWhereALabelKeepsAMachineFromIt(t *testing.
 	}{
 		"for the factory":        {upkeep + hourly, nil},
 		"every label and a time": {labelled(both+"\nlabel_wait = \"1s\"") + eachMachine, nil},
-		"no label":               {upkeep + eachMachine, []string{missing("clean", "box"), missing("clean", "safe"), missing("report", "box"), missing("report", "safe")}},
-		"one label":              {labelled("\nlabels = [\"heavy\"]\nlabel_wait = \"1s\"") + eachMachine, []string{missing("clean", "safe"), missing("report", "safe")}},
+		"no label":               {upkeep + eachMachine, nil},
+		"one label":              {labelled("\nlabels = [\"heavy\"]\nlabel_wait = \"1s\"") + eachMachine, nil},
 		"no time":                {labelled(both) + eachMachine, []string{waits("clean"), waits("report")}},
-		"a gate with its own":    {gate("\nlabels = [\"heavy\"]") + eachMachine, []string{missing("clean, gate swept", "safe"), waits("clean, gate swept")}},
+		"a gate with its own":    {gate("\nlabels = [\"heavy\"]") + eachMachine, []string{waits("clean, gate swept")}},
 	} {
 		set := scheduling(t, c.text)
 		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "safe": {Labels: []string{"signer"}}, "plain": {}}

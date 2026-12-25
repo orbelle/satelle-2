@@ -187,19 +187,27 @@ func (s scene) decide() (deeds []deed) {
 			waits = s.waited(def)
 		}
 		for _, c := range coming {
-			if i := slices.IndexFunc(waits, func(w awaited) bool { return w.fits(c.labels) }); i >= 0 {
+			if i := nextFor(waits, c.labels); i >= 0 {
 				waits = covered(waits, i, c.takes)
 			}
 		}
 		waits = taken(waits, def)
 		for open := s.state.OpenOf(name); len(waits) != 0 && open < def.Most && s.state.Failures[name].Row < def.Tries; open++ {
-			w := waits[0]
+			i := nextFor(waits, def.Labels)
+			w := waits[i]
 			deeds = append(deeds, deed{does: willStart, name: name,
 				ending: engine.Ending{Reason: fmt.Sprintf("%s waits since %s, and no machine takes it: %s", w.item, w.since.UTC().Format(time.RFC3339), w.why)}})
-			waits, coming = covered(waits, 0, def.Left(0)), append(coming, arrival{def.Labels, def.Left(0)})
+			waits, coming = covered(waits, i, def.Left(0)), append(coming, arrival{def.Labels, def.Left(0)})
 		}
 	}
 	return deeds
+}
+
+func nextFor(waits []awaited, labels []string) int {
+	if i := slices.IndexFunc(waits, func(w awaited) bool { return engine.Names(w.labels, labels) }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(waits, func(w awaited) bool { return w.fits(labels) })
 }
 
 func covered(waits []awaited, i, takes int) []awaited {

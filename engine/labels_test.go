@@ -110,8 +110,8 @@ func TestWhatWaitsForALabelSaysWhichAndForHowLong(t *testing.T) {
 	t.Parallel()
 	for want, a := range map[string]Action{
 		"": {},
-		"a machine with the label heavy or vault":                                    {Labels: []string{"heavy", "vault"}},
-		"a machine with the label heavy, or one without a label once 10m0s are over": {Labels: []string{"heavy"}, LabelWait: Duration(10 * time.Minute)},
+		"a machine with the label heavy or vault":                          {Labels: []string{"heavy", "vault"}},
+		"a machine with the label heavy, or any other once 10m0s are over": {Labels: []string{"heavy"}, LabelWait: Duration(10 * time.Minute)},
 	} {
 		if got := a.Awaits(); got != want {
 			t.Errorf("%q, and not %q", got, want)
