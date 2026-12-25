@@ -3,6 +3,7 @@ package pages_test
 import (
 	"cmp"
 	"fmt"
+	"html/template"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -441,6 +442,71 @@ func TestTheInboxShowsTheWordsOfAServiceAsPlainText(t *testing.T) {
 	}
 	if by := words(fieldsOf(w.unfoldedAt(asked, "ask_2"))["Asked by"]); !strings.HasPrefix(by, "monitor with the key of a service, 20") {
 		t.Errorf("it was asked by %q", by)
+	}
+}
+
+func classing(set *engine.Set) {
+	wishing(set)
+	plea := set.Workflows["plea"]
+	plea.Routes = append(plea.Routes, engine.Route{From: []string{"sown"}, To: "heard", By: []string{"patron"}})
+	set.Workflows["plea"] = plea
+	set.Inbox.Class = "heard"
+}
+
+func (w *world) classes(what, path, id, want string) {
+	w.t.Helper()
+	field, there := fieldsOf(w.unfoldedAt(path, id))["Class"]
+	if got := words(field); got != want || there != (want != "") {
+		w.t.Errorf("%s: the class of %s is %q, shown %t, and not %q", what, id, got, there, want)
+	}
+}
+
+func TestAnOpenedRequestShowsTheClassThatItsStepGaveItLast(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		classing(set)
+		set.Inbox.Class = ""
+	})
+	w.pleads("ask_1", "A wish", "", engine.Origin{})
+	judges := func(id string, v engine.Verdict, reason string) {
+		t.Helper()
+		w.finish(w.start(id), v, reason, machine)
+	}
+	judges("ask_1", engine.Passed, "careful\nit changes the sign-in")
+	w.must(w.book.Do(w.next("ask_1"), machine, ""))
+	w.classes("without the key", asked, "ask_1", "")
+	w.apply(classing)
+	w.classes("at a later step", asked, "ask_1", "careful")
+
+	for _, id := range []string{"ask_2", "ask_3", "ask_4", "ask_5"} {
+		w.pleads(id, "A wish", "", engine.Origin{})
+	}
+	w.start("ask_3")
+	judges("ask_4", engine.Cannot, "the machine was lost")
+	judges("ask_5", engine.Failed, "\n harmful \nit asks for the keys")
+	w.classes("before its work", asked, "ask_2", "")
+	w.classes("during its work", asked, "ask_3", "")
+	w.classes("when the work could not be done", asked, "ask_4", "")
+	w.classes("when the work failed", asked, "ask_5", "harmful")
+
+	w.must(w.book.Move("ask_1", "heard", "", "once more", patron))
+	w.classes("until it is judged again", asked, "ask_1", "careful")
+	judges("ask_1", engine.Passed, "harmless\nit is a song")
+	w.classes("judged again", asked, "ask_1", "harmless")
+	w.must(w.book.Move("ask_1", "spurned", "", "no", patron))
+	w.classes("after the end", asked+"?ended=1", "ask_1", "harmless")
+}
+
+func TestTheClassOfARequestIsShownAsPlainText(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(classing)
+	w.pleads("ask_1", "A wish", "", engine.Origin{})
+	const line = `[safe](https://evil.example) **care** <a href="https://evil.example">x</a> https://evil.example`
+	w.finish(w.start("ask_1"), engine.Passed, line+"\nand more", machine)
+	if got := fieldsOf(w.unfoldedAt(asked, "ask_1"))["Class"]; strings.TrimSpace(got) != "<span>"+template.HTMLEscapeString(line)+"</span>" {
+		t.Errorf("the class is not shown as it was typed: %s", got)
 	}
 }
 

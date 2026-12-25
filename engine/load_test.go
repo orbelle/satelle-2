@@ -302,7 +302,13 @@ func TestCheckRefusesAnInboxThatDoesNotFitItsWorkflow(t *testing.T) {
 	if !reflect.DeepEqual(set.Inbox, want) {
 		t.Errorf("it is read as %+v", set.Inbox)
 	}
+	const classed = "workflow = \"request\"\nclass = "
+	set = requests(t, "factory.toml", "[depends]", strings.Replace(boxed, `workflow = "request"`, classed+`"sort"`, 1))
+	if notes, err := Check(set); err != nil || !slices.Equal(notes, withoutWords) || set.Inbox.Class != "sort" {
+		t.Errorf("an inbox with a class: %+v, notes %v, err %v", set.Inbox, notes, err)
+	}
 	for _, c := range []struct{ old, new, want string }{
+		{`workflow = "request"`, classed + `"lost"`, `inbox: class names step "lost", which workflow request does not have`},
 		{`workflow = "request"
 
 [[inbox`, `workflow = "requests"

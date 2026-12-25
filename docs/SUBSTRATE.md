@@ -1202,6 +1202,7 @@ names this part, and the last line of the terminal screen has no such number.
 |---|---|
 | `inbox.name` | The name of the view on the pages and on the terminal screen, on one line. Without it that is Inbox. |
 | `inbox.workflow` | The workflow that holds the requests. Each of its items that is no task is one. |
+| `inbox.class` | The step of that workflow that gives a request its class. An opened request shows the first line of what the step's own work said last when it passed or failed, as plain text, at every later step and after the end. A step that could not be done gives none, and an earlier class stays. After a change of the words the class stays until the step has judged again. Without the key, or before the step has judged, no class is shown. |
 | `inbox.status.name` | The name of a status. Each has a `[[inbox.status]]` of its own, and the page shows them in the order in which they are written. |
 | `inbox.status.steps` | The steps of that workflow that count as this status. |
 | `inbox.status.new` | With `true`, the requests of this status are the new ones, and the menu of the page and the last line of the terminal screen show how many there are. Exactly one status has it. |
@@ -1210,6 +1211,7 @@ names this part, and the last line of the terminal screen has no such number.
 [inbox]
 name = "Wishes"
 workflow = "request"
+class = "new"
 
 [[inbox.status]]
 name = "new"
@@ -1227,9 +1229,9 @@ steps = ["closed", "dropped"]
 
 `satelle check` refuses a workflow or a step that is not there, a step in two statuses or twice in one, a step of the
 workflow that is in no status, a status without a name or steps, a name that is given twice, any number of statuses
-with `new = true` other than one, and an `inbox.name` that is blank or has more than one line. Where the factory also
-has `requests.workflow`, both name the same workflow, and `satelle check` refuses two that differ: a request would not
-be in the inbox.
+with `new = true` other than one, an `inbox.class` that names a step which the workflow does not have, and an
+`inbox.name` that is blank or has more than one line. Where the factory also has `requests.workflow`, both name the same
+workflow, and `satelle check` refuses two that differ: a request would not be in the inbox.
 
 Two things follow from the workflow and have no key here:
 
@@ -1241,7 +1243,8 @@ Two things follow from the workflow and have no key here:
 A request that goes by an older version, at a step that no status names any more, stands last, under the name of its step.
 
 A program from before this table cannot read the file: set it only when every machine and the server run a release that
-knows it. The same holds for the key `inbox.name`, which came later than the table.
+knows it. The same holds for the keys `inbox.name` and `inbox.class`, which came later than the table: set `inbox.class`
+only when every machine and the server run a release that knows `inbox.class`.
 
 ### Epics
 
