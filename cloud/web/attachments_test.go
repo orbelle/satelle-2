@@ -69,7 +69,7 @@ func newFiles(t *testing.T) *counter {
 
 func (c *counter) reply() (page *browsertest.Page, action string) {
 	c.t.Helper()
-	page = c.browser.Open(c.server + atReply)
+	page = c.browser.Follow(c.browser.Open(c.server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil || !strings.Contains(page.Body, fileField) {
 		c.t.Fatalf("the action offers no files:\n%s", page.Body)
@@ -133,7 +133,7 @@ func TestAnAnswerAndItsFilesAreTakenTogetherOrNotAtAll(t *testing.T) {
 	c.sentNothing("an answer whose second file is not kept", send(), http.StatusBadGateway, "The place that keeps the files does not answer")
 	c.Store.Fail(nil)
 	stranger := c.SignIn(c.server, cloudtest.Ann)
-	theirs := stranger.Open(c.server + atReply)
+	theirs := stranger.Follow(stranger.Open(c.server + atReply))
 	wrong := *page
 	wrong.Body = strings.ReplaceAll(page.Body, page.Field("form"), theirs.Field("form"))
 	c.sentNothing("a form of another session", c.uploads(&wrong, action, file("door.png", "image/png", picture)), http.StatusForbidden, "did not come from a page of this server")
@@ -173,9 +173,13 @@ func TestTooManyOrTooLargeFilesAreRefusedWithTheLimit(t *testing.T) {
 	}
 }
 
-type stalled struct{ over <-chan struct{} }
+type stalled struct {
+	read chan<- struct{}
+	over <-chan struct{}
+}
 
 func (s stalled) Read([]byte) (int, error) {
+	s.read <- struct{}{}
 	<-s.over
 	return 0, io.EOF
 }
@@ -188,7 +192,7 @@ func TestSlowUploadsLeaveThePagesTheirTurn(t *testing.T) {
 	if sent := c.uploads(page, action, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
 		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
 	}
-	over, reading := make(chan struct{}), make(chan struct{}, pagesAtOnce)
+	over, reading, uploading := make(chan struct{}), make(chan struct{}, pagesAtOnce), make(chan struct{}, uploadsAtOnce)
 	c.Store.Fail(func(string, int) bool {
 		select {
 		case reading <- struct{}{}:
@@ -207,25 +211,17 @@ func TestSlowUploadsLeaveThePagesTheirTurn(t *testing.T) {
 		all.Go(func() { c.browser.Open(c.server + action + "/" + pages.AtFiles + "/1") })
 	}
 	for range uploadsAtOnce {
+		slow := io.MultiReader(io.LimitReader(zeros{}, cloud.AttachmentMost), stalled{uploading, over})
 		all.Go(func() {
-			for c.uploads(page, action, browsertest.File{Name: "slow.bin", Type: "application/zip", Content: stalled{over}}).Status == http.StatusServiceUnavailable {
-			}
+			c.uploads(page, action, browsertest.File{Name: "slow.bin", Type: "application/zip", Content: slow})
 		})
 	}
 	<-reading
-	wrong := *page
-	wrong.Body = strings.ReplaceAll(page.Body, page.Field("form"), "x")
-	for {
-		one := c.uploads(&wrong, action)
-		if one.Status == http.StatusServiceUnavailable {
-			if one.Header.Get("Retry-After") == "" || !strings.Contains(one.Body, "The server is busy") {
-				t.Errorf("one upload too many is answered %v:\n%s", one.Header, one.Body)
-			}
-			break
-		}
-		if one.Status != http.StatusForbidden {
-			t.Fatalf("an upload is answered %d:\n%s", one.Status, one.Body)
-		}
+	for range uploadsAtOnce {
+		<-uploading
+	}
+	if one := c.uploads(page, action); one.Status != http.StatusServiceUnavailable || one.Header.Get("Retry-After") == "" || !strings.Contains(one.Body, "The server is busy") {
+		t.Errorf("one upload too many is answered %d %v:\n%s", one.Status, one.Header, one.Body)
 	}
 	for range pagesAtOnce {
 		if got := c.browser.Open(c.server + "/f/north/stories/sto_1"); got.Status != http.StatusOK {
@@ -267,7 +263,7 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 	c.north.keepsFiles(s, c.server)
 	south := c.founded("south")
 	south.asksFor("sto_1")
-	page := c.ann.Open(c.server + atReply)
+	page := c.ann.Follow(c.ann.Open(c.server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil {
 		t.Fatalf("the action has no form:\n%s", page.Body)
@@ -353,7 +349,7 @@ func TestAServerWithoutAStoreOffersNoFiles(t *testing.T) {
 	if err != nil || len(hosts) != 1 || hosts[0].Attachments {
 		t.Errorf("the machine is listed as %+v %v", hosts, err)
 	}
-	page := c.browser.Open(server + atReply)
+	page := c.browser.Follow(c.browser.Open(server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil || strings.Contains(page.Body, fileField) || strings.Contains(page.Body, "multipart") {
 		t.Fatalf("the form is\n%s", page.Body)
