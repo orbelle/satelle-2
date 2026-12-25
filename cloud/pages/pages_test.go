@@ -576,14 +576,16 @@ func filled(t *testing.T) *world {
 
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
-	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust step inking", "Actions 3")
+	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust", "Actions 3")
 	w.shows(home+"machines", "Atelier", "2 of 4, busy")
-	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku gate worthy has no result that stands for this revision")
-	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf next Ballad waits in queue monday")
+	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
+	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
+	w.shows(home+"queues/monday", "queue monday holds 1 and waits to be started by person", "Start monday", "sto_4 shelf next Ballad")
+	w.has("what sto_4 waits for", w.openedAt(home+"queues/monday", "s-sto_4"), "Why it waits waits in queue monday")
 	w.shows(home+"needs",
-		"sto_1 inking operator gate patron asks patron Ode to rain",
-		"sto_3 ! limbo orchestrator set aside from inking: the ink ran dry Lost limerick",
-		"Queue operator queue monday holds 1 and waits to be started by person carries 1")
+		"sto_1 inking operator Ode to rain: patron is asked to pass it",
+		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
+		"Queue operator queue monday holds 1 and waits to be started by person")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 	w.shows(listed+"/sto_3", "Now set aside from inking: the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")
@@ -626,7 +628,7 @@ func TestStoriesAreFilteredByTheAddressAC2(t *testing.T) {
 	} {
 		body := w.page("/f/fac_1/stories" + query)
 		for id, title := range titles {
-			if got := strings.Contains(body, `id="s-`+id+`"`) && strings.Contains(body, ">"+title+"</"); got != slices.Contains(want, id) {
+			if got := strings.Contains(body, `id="s-`+id+`"`) && strings.Contains(body, ">"+title); got != slices.Contains(want, id) {
 				t.Errorf("AC2: %q shows %s: %t", query, id, got)
 			}
 		}

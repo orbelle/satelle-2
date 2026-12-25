@@ -122,7 +122,6 @@ func (p page) Requests(g requests) table {
 	for _, it := range g.holds {
 		r := p.row(it.ID, "")
 		r.Key = "s-" + it.ID
-		title, _ := shorten(cmp.Or(it.Title, it.ID), longest)
 		status := badge("", g.Label)
 		status.Class, status.Label = "stage", "status"
 		e, listed := p.kept.placed[it.ID]
@@ -131,7 +130,7 @@ func (p page) Requests(g requests) table {
 		}
 		done := p.kept.done(it)
 		r.Cells = []cell{{Class: "id", ID: it.ID}, status, {Class: "who", Names: p.awaited(e), Label: "who"}, {Class: "source", Text: it.Source(cloud.Means).Source},
-			{Class: "says", Turn: title}, {Class: "category", Text: done}, {Class: "updated", Ago: it.Raised.At}}
+			{Class: "says", Turn: cmp.Or(it.Title, it.ID)}, {Class: "category", Text: done}, {Class: "updated", Ago: it.Raised.At}}
 		if r.Open {
 			r.Fields = p.wished(it, done)
 			r.Leads = point{Href: p.Story(it.ID), Text: "Open the request"}

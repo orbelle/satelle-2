@@ -156,8 +156,12 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	reply := w.last()
 	r.sends(needs+"?open=sto_8", "Refuse", url.Values{"answer": {"no"}})
 	for i, says := range []string{"answer no", fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "start monday", fmt.Sprintf("answer action %d, Empty the attic: no: refused", allow)} {
-		if closed, _ := offers("while the act waits", keys[i], false); !strings.Contains(closed, "waits for a machine: "+says) {
-			t.Errorf("the row of %s is %q", keys[i], closed)
+		cue := " answered "
+		if keys[i] == "queue-monday" {
+			cue = " sent "
+		}
+		if closed, detail := offers("while the act waits", keys[i], false); !strings.Contains(closed, cue) || !strings.Contains(words(detail), "waits for a machine: "+says) {
+			t.Errorf("the row of %s is %q, opened %q", keys[i], closed, words(detail))
 		}
 	}
 	if _, detail := row("s-sto_6"); !strings.Contains(words(detail), "Black It is dear. Blue recommended It fades. Red It shouts.") {
@@ -166,7 +170,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 	if _, detail := row("s-sto_8"); !strings.Contains(words(detail), "What exactly will happen "+permit.Act+" To what "+permit.Target) {
 		t.Errorf("what is asked to be allowed is not shown while the answer waits: %s", words(detail))
 	}
-	if closed, _ := offers("while others wait", "s-sto_7", true); strings.Contains(closed, "waits for a machine") {
+	if closed, _ := offers("while others wait", "s-sto_7", true); strings.Contains(closed, "answered") {
 		t.Errorf("the row that nobody answered is %q", closed)
 	}
 	others := rowsOf(w.get(opens(atNow, "s-sto_6"), "Person", "bo").Body.String())["s-sto_6"]
@@ -174,7 +178,7 @@ func TestAnAnsweredItemIsNotOfferedForAnAnswerOnActiveWhileTheActWaits(t *testin
 		t.Errorf("another person sees the answered item as %s", words(others))
 	}
 	w.refuse(reply, "the shop is closed")
-	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, "Which ink Title of sto_6") {
+	if closed, _ := offers("after the refusal", "s-sto_6", true); !strings.Contains(closed, " refused Which ink (Title of sto_6)") {
 		t.Errorf("after the refusal the row is %q", closed)
 	}
 }
@@ -553,4 +557,40 @@ func TestAnAnswerHasNoLineOnActiveUnlessItDoesNotCount(t *testing.T) {
 			r.lines("after the refusal was read", r.Open(r.base+atNow))
 		})
 	}
+}
+
+func TestARowSaysUnderWhoThatItsAnswerWaitsOrWasRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.beat(working(7, "attic"))
+	w.asks("sto_1", choosing)
+	w.asks("sto_2", errand)
+	r := w.reader()
+	under := func(when, cue string) {
+		t.Helper()
+		for _, person := range viewers {
+			for _, path := range []string{atNow, needs, listed} {
+				rows := rowsOf(w.as(person, path))
+				if got := words(between(rows["s-sto_1"], `<small class="cue">`, "</small>")); got != cue || !strings.HasSuffix(whoIn(rows["s-sto_1"]), cue) {
+					t.Errorf("%s the row on %s says %q to %s, and not %q", when, path, whoIn(rows["s-sto_1"]), person, cue)
+				}
+				if other := rows["s-sto_2"]; other == "" || strings.Contains(other, `class="cue"`) {
+					t.Errorf("%s the row on %s that nobody answered says %q to %s", when, path, whoIn(other), person)
+				}
+			}
+		}
+	}
+	under("before an answer", "")
+	first := r.answers("sto_1", "2")
+	under("while the answer waits", "answered")
+	w.refuse(first, "the shop is closed. It opens at noon.")
+	under("once it was refused", "refused")
+	w.has("the opened row of a refused answer", w.openedAt(needs, "s-sto_1"), "Answer the answer of ann was refused: the shop is closed. It opens at noon.")
+	second := r.answers("sto_1", "1")
+	under("once it was answered again", "answered")
+	w.carries(second)
+	r.sends(opens(needs, second.ID), "Take back", nil)
+	under("while it is taken back", "taking back")
+	w.carries(w.last())
+	under("once it was taken back", "")
 }

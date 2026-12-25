@@ -89,7 +89,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	if !plain {
 		t.Error("AC3: the title is not plain text in the colour of the text")
 	}
-	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .quiet", "#s-sto_6 .turn"} {
+	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .turn"} {
 		c.Click(target)
 		c.Wait(open)
 		c.Click(target)

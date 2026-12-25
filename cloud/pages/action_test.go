@@ -138,8 +138,8 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		time.Sleep(time.Hour)
 		for _, path := range []string{home, needs} {
 			for key, want := range map[string]string{
-				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper Ode %s", first, before),
-				"s-sto_2": fmt.Sprintf("%d decide operator Which ink Sonnet %s", second, asked),
+				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper (Ode) %s", first, before),
+				"s-sto_2": fmt.Sprintf("%d decide operator Which ink (Sonnet) %s", second, asked),
 			} {
 				if got := words(w.line(path, key)); got != want {
 					t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
@@ -184,7 +184,7 @@ func TestAnOpenedRequestForPermissionShowsWhatWillBeDoneToWhatAndWhatARefusalMea
 	t.Parallel()
 	w := newWorld(t)
 	n := w.endsWith("sto_1", permit)
-	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow operator Empty the attic Title of sto_1")
+	w.has("the row of the request", words(w.line(needs, "s-sto_1")), "allow operator Empty the attic (Title of sto_1)")
 	detail := w.detail("sto_1")
 	w.has("the opened request", words(detail), fmt.Sprintf("%s Asked by scribe @ desk , as action %d What exactly will happen %s To what %s Command, as scribe wrote it", permit.Reason, n, permit.Act, permit.Target), "Refuse "+permit.Refused)
 	if want := fmt.Sprintf("<pre class=\"text\" id=\"command-%d\">\n%s</pre>", n, permit.Command); !strings.Contains(html.UnescapeString(detail), want) || !strings.Contains(detail, fmt.Sprintf(`data-copy="command-%d" hidden>Copy</button>`, n)) {
@@ -505,9 +505,9 @@ func TestAnActionNamesTheOperatorOrTheOrchestratorRightAfterItsKind(t *testing.T
 	marked, open, allow := w.asks("sto_1", errand), w.asks("sto_2", choosing), w.asks("sto_3", permit)
 	w.must(w.book.Release(marked, itsKey, keeper))
 	for id, want := range map[string]string{
-		"sto_1": fmt.Sprintf("%d do operator Fetch the paper Title of sto_1", marked),
-		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink Title of sto_2", open),
-		"sto_3": fmt.Sprintf("%d allow operator Empty the attic Title of sto_3", allow),
+		"sto_1": fmt.Sprintf("%d do operator Fetch the paper (Title of sto_1)", marked),
+		"sto_2": fmt.Sprintf("%d decide orchestrator Which ink (Title of sto_2)", open),
+		"sto_3": fmt.Sprintf("%d allow operator Empty the attic (Title of sto_3)", allow),
 	} {
 		story := listed + "/" + id
 		for _, path := range []string{home, needs, story} {
@@ -618,7 +618,7 @@ func (w *world) inOrder(what, text string, parts ...string) {
 	}
 }
 
-func TestTheLineOfAnActionAsksFirstAndNamesItsStoryBehindIt(t *testing.T) {
+func TestTheTitleOfAnActionSaysWhatIsAskedAndAboutWhichStory(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
 	doing := w.asks("sto_6", errand)
@@ -627,13 +627,20 @@ func TestTheLineOfAnActionAsksFirstAndNamesItsStoryBehindIt(t *testing.T) {
 		set.Actions = nil
 	})
 	question := w.wonders("sto_7")
+	w.apply(func(set *engine.Set) {
+		gate := set.Gates["patron"]
+		gate.Question, gate.Yes, gate.No = "Is it good?", "It is.", "It is not."
+		set.Gates["patron"] = gate
+	})
+	plain := w.wonders("sto_8")
 	for _, path := range []string{home, needs, filter(engine.InActions)} {
 		for key, want := range map[string]string{
-			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper Title of sto_6 ", doing),
-			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please? Title of sto_7 ", question),
-			"s-sto_1":      "sto_1 inking operator gate patron asks patron Ode to rain ",
-			"s-sto_3":      "sto_3 ! limbo orchestrator set aside from inking: the ink ran dry Lost limerick ",
-			"queue-monday": "Queue operator queue monday holds 1 and waits to be started by person carries 1 ",
+			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper (Title of sto_6) ", doing),
+			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please? 20", question),
+			"s-sto_8":      fmt.Sprintf("%d decide operator Is it good? (Title of sto_8) ", plain),
+			"s-sto_1":      "sto_1 inking operator Ode to rain: patron is asked to pass it ",
+			"s-sto_3":      "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry ",
+			"queue-monday": "Queue operator queue monday holds 1 and waits to be started by person —",
 		} {
 			if got := words(w.line(path, key)); !strings.HasPrefix(got, want) {
 				t.Errorf("%s of %s is %q, and does not begin with %q", key, path, got, want)

@@ -146,18 +146,18 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			}
 		}
 	}
-	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "sto_6 idea worthy @ nuc Epic weigh")
-	w.has("AC1: an open run", w.opened("s-sto_6"), "Why gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Tags workflow :essay Machine nuc, since 20")
-	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea backlog Untouched haiku gate worthy has no result")
-	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "gate worthy has no result that stands for this revision", "Next waits for gate worthy")
-	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
-	w.has("AC1: an open queue", w.opened("queue-monday"), "waits to be started by orchestrator", "Carries Ballad")
-	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 ! limbo orchestrator set aside from inking: the ink ran dry Lost limerick")
+	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "sto_6 idea worthy @ nuc Epic 20")
+	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Tags workflow :essay Machine nuc, since 20")
+	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea backlog Untouched haiku 20")
+	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
+	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator —")
+	w.has("AC1: an open queue", w.opened("queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator", "Carries 1 Ballad")
+	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry verse 20")
 	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
-	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
+	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator —")
 	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator kind :do queue :monday")
-	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea on hold Haiku on hold until it is taken off: no paper")
-	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Next is on hold until it is taken off: no paper")
+	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea on hold Haiku 20")
+	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Why it waits on hold until it is taken off: no paper", "Next is on hold until it is taken off: no paper")
 }
 
 func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
@@ -215,19 +215,16 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something nuc of ann, takes 0 of 6, limited by disk 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic of ann, takes 2 of 2 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — lead — —", "machine-12": "loft — lead — —",
-		"machine-13": "desk of bo, takes 2 of 2 2.3.32 own ░░ 0 / 2 —", "machine-14": "pad of cy 2.3.32 watch — —",
+		"machine-4": "lacks something nuc 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — lead — —", "machine-12": "loft — lead — —",
+		"machine-13": "desk 2.3.32 own ░░ 0 / 2 —", "machine-14": "pad 2.3.32 watch — —",
 	} {
 		if got := w.closed(key); got != want {
 			t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 		}
 	}
-	if row := w.line(standing, "machine-4"); !strings.Contains(row, `<span class="quiet">of ann, takes 0 of 6, limited by disk</span>`) {
-		t.Errorf("what limits a machine is not in a neutral colour: %s", row)
-	}
 	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
 	open := w.line(standing+"?open=machine-4", "machine-4")
-	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
+	w.has("AC2: the open row", words(open), "State works", "Whose ann Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step" href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
 	attic := w.opened("machine-7")
@@ -250,12 +247,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic of ann, takes 2 of 6, limited by processors 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Load cpu use 93.5%"},
-		{false, false, throttled, "not serving attic of ann 2.3.32 lead — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer attic of ann 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer attic of ann 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving attic of ann — lead — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer attic of ann — lead — 3h 4m", "Load not reported"},
+		{true, false, throttled, "attic 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6, limited by processors Load cpu use 93.5%"},
+		{false, false, throttled, "not serving attic 2.3.32 lead — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving attic — lead — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer attic — lead — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -270,7 +267,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work attic of ann — lead — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work attic — lead — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")

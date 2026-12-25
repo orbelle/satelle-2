@@ -58,8 +58,9 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.toPatron("sto_1")
 
 	const heads = " ID Step Who Title Category Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator gate patron asks patron Ode", "sto_2 ! limbo orchestrator set aside from inking: the ink ran dry Elegy", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
-	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku on hold until it is taken off: no paper")
+	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator")
+	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku")
+	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 3")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
@@ -97,7 +98,8 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 		w.shows("/f/", "Actions 0")
 	}
 	unseen()
-	w.shows(home+"before/tray", fmt.Sprintf("waits until action %d is reviewed", ids["sto_2"]))
+	w.shows(home+"before/tray", "sto_2")
+	w.has("why it waits", w.openedAt(home+"before/tray", "s-sto_2"), fmt.Sprintf("waits until action %d is reviewed", ids["sto_2"]))
 	var reviews []engine.Action
 	for id := range ids {
 		reviews = append(reviews, w.start(id))
@@ -107,16 +109,16 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 	for _, a := range reviews {
 		w.finish(a, engine.Failed, "there is ink", machine)
 	}
-	w.shows(needs, "Actions 2", "orchestrator waits for the orchestrator, action", "Buy ink for sto_1 Ode", "Buy ink for sto_2 Elegy")
+	w.shows(needs, "Actions 2", "orchestrator Ode: waits for the orchestrator, action", "Buy ink for sto_1", "orchestrator Elegy: waits for the orchestrator, action", "Buy ink for sto_2")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 Ode", "sto_2 tray orchestrator waits for room, action", "Buy ink for sto_2: "+engine.NoRoom+" Elegy")
+	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "sto_2 tray orchestrator Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
 	w.shows("/f/", "Actions 2")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)
-	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 Ode", "do operator Buy ink for sto_2 Elegy")
+	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "do operator Buy ink for sto_2 (Elegy)")
 	w.shows("/f/", "Actions 2")
 }
 
@@ -163,11 +165,10 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	w.must(w.book.Pause("sto_1", "sto_3", time.Time{}, "the same ink", keeper))
 	w.must(w.book.Pause("sto_2", "", until, "the shop is closed", keeper))
 	day := time.Now().UTC().Format("2006-01-02")
-	w.shows(home+"hold", "on hold until sto_3 ends, which is at idea: the same ink", "on hold until "+until.Format(time.RFC3339)+": the shop is closed")
 	w.create("sto_4", engine.Created{Title: "Ballad"})
 	w.must(w.book.Pause("sto_4", "", time.Time{}, "no paper", keeper))
 	for id, ends := range map[string]string{"sto_1": "sto_3 ends, which is at idea: the same ink", "sto_2": until.Format(time.RFC3339) + ": the shop is closed", "sto_4": "it is taken off: no paper"} {
-		w.shows(home+"hold?open="+id, "Next is on hold until "+ends)
+		w.shows(home+"hold?open="+id, "Why it waits on hold until "+ends, "Next is on hold until "+ends)
 		w.shows(listed+"/"+id, "Now on hold until "+ends)
 	}
 	if page := w.page(home + "hold"); len(regexp.MustCompile(`<time (data-ago )?datetime="`+day).FindAllString(page, -1)) != 3 {
@@ -175,7 +176,7 @@ func TestAC4TheListSaysWhatEachWaitsForAndSinceWhen(t *testing.T) {
 	}
 	w.must(w.book.Move("sto_3", "binned", "", "no", patron))
 	w.must(w.book.Do(w.next("sto_1"), machine, ""))
-	w.hides(home+"hold", "the same ink")
+	w.hides(home+"hold?open=sto_1", "the same ink")
 }
 
 func TestTheServerStoresNoMessageFromSomebodyWhomTheFactoryDoesNotName(t *testing.T) {
@@ -217,10 +218,10 @@ func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
 			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
 		}
 	}
-	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide orchestrator Does Ode please? Ode", question))
+	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide orchestrator Does Ode please? 20", question))
 	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "who :orchestrator")
 	coloured("before it is passed on", false)
 	w.must(w.book.Release(question, "yes It scans well.", keeper))
-	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Does Ode please? Ode", question))
+	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Does Ode please? 20", question))
 	coloured("once it is passed on", true)
 }

@@ -158,9 +158,8 @@ func (p page) Past() table {
 	t, all := p.table("ended", fmt.Sprintf("No issue has ended in the last %d days.", cloud.IssueLife/day), "ID", "Issue", "Where", "What it said", "Ended"), p.Content.(overs)
 	t.Class, t.part = "issues over", all.part
 	for _, i := range all.issues {
-		words, _ := shorten(i.Words, why)
 		t.Rows = append(t.Rows, row{Key: i.ID, Cells: []cell{{Class: "id", ID: i.ID}, {Class: "stage", Text: cmp.Or(kinds[i.Kind], i.Kind), Label: "issue"},
-			{Class: "who", Text: i.Place, Label: "where"}, {Class: "says", Href: p.issueAt(i.ID), Text: words}, p.age(i.Ended)}})
+			{Class: "who", Text: i.Place, Label: "where"}, {Class: "says", Href: p.issueAt(i.ID), Title: i.Words}, p.age(i.Ended)}})
 	}
 	return t
 }

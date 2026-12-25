@@ -52,7 +52,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Errorf("after it was sent the message does not stand on the page:\n%s", stands)
 	}
 	w.await("the letter is under Actions with its message", func() bool {
-		return strings.Contains(shown(w.open("/f/trial/needs")), "a message waits for the orchestrator")
+		return strings.Contains(shown(w.open("/f/trial/needs?open="+id)), "Message a message waits for the orchestrator")
 	})
 	var asked struct{ Wishes []struct{ ID uint64 } }
 	m.reads(&asked, "status")
@@ -157,7 +157,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink A letter .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
+	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink \(A letter\) .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
 	}
 	if said := m.ok("status"); !regexp.MustCompile(`(?m)^  ` + id + ` +\S+ +operator +A letter `).MatchString(said) {
@@ -239,7 +239,7 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	if said := shown(page.Body); !regexp.MustCompile(`operator Shall the brig leave\? The brig .*Shall the brig leave\?.*Sail The ship leaves today\. Scuttle The ship is given up\.`).MatchString(said) {
+	if said := shown(page.Body); !regexp.MustCompile(`operator Shall the brig leave\? \(The brig\) .*Shall the brig leave\?.*Sail The ship leaves today\. Scuttle The ship is given up\.`).MatchString(said) {
 		t.Errorf("the page shows the question as:\n%s", said)
 	}
 	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"answer": {"1"}, "reason": {"mind the reef"}}))

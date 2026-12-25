@@ -48,7 +48,9 @@ func (i issue) level() int { return slices.Index(levels, i.tone) }
 func (i issue) warns() bool { return i.level() <= slows }
 
 func (k *kept) found(now time.Time) []issue {
-	return page{kept: k, Base: Address(k.id), Status: k.status, Hosts: k.hosts, applied: k.applied, state: k.state, now: now}.found()
+	p := k.sheet()
+	p.now = now
+	return p.found()
 }
 
 func (k *kept) acted(key string) bool {
@@ -120,8 +122,6 @@ func (p page) Issues() troubles {
 	shorts := cloud.Shorts(p.Hosts)
 	for n, i := range seen {
 		r := p.row(i.key, i.follows)
-		r.Cells[0].Waits = i.who + " can mend it"
-		r.Cells[0].Says, _ = shorten(engine.Opening(i.reason), why)
 		stage, who := badge(i.tone, i.badge), cell{Class: "who"}
 		stage.Class, stage.Label = "stage", "issue"
 		for _, id := range i.on {
@@ -140,12 +140,23 @@ func (p page) Issues() troubles {
 		}
 		r.Cells = []cell{{Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], i.when, clears}
 		if r.Open {
-			r.Fields, r.Leads = append(i.fields, p.recorded(i.now())...), i.leads
+			r.Fields, r.Leads = append(i.told(), p.recorded(i.now())...), i.leads
 			r.Fields = append(r.Fields, field{Label: "Address", List: []point{{Href: p.issueAt(i.record.ID), Text: i.record.ID}}})
 		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (i issue) told() []field {
+	fields := []field{{Label: "Who can mend it", Text: i.who}}
+	holds := func(f field) bool {
+		return strings.Contains(f.Text, i.reason) || slices.ContainsFunc(f.List, func(at point) bool { return strings.Contains(at.Text, i.reason) })
+	}
+	if !slices.ContainsFunc(i.fields, holds) && i.reason != "" {
+		fields = append(fields, field{Label: "Why", Text: i.reason})
+	}
+	return append(fields, i.fields...)
 }
 
 func able(all []machine) []machine {

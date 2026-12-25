@@ -132,9 +132,9 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 					t.Errorf("%s the overview lists it: %+v", s.when, o.Person)
 				}
 				for _, person := range viewers {
-					row := words(rowsOf(w.as(person, filter(engine.InWaiting)))["s-sto_1"])
-					if !strings.Contains(row, "answered by ann, waits for a machine: ") {
-						t.Errorf("%s the filter Waiting has the row %q for %s", s.when, row, person)
+					closed, detail, _ := strings.Cut(rowsOf(w.as(person, opens(filter(engine.InWaiting), "sto_1")))["s-sto_1"], `<tr class="detail">`)
+					if whoIn(closed) != "next answered" || !strings.Contains(words(detail), "Answer answered by ann, waits for a machine: ") {
+						t.Errorf("%s the filter Waiting has the row %q for %s, opened %q", s.when, words(closed), person, words(detail))
 					}
 				}
 			}
@@ -233,8 +233,8 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 			for _, person := range viewers {
 				for _, path := range []string{atNow, needs, listed} {
 					closed, detail, _ := strings.Cut(rowsOf(w.as(person, opens(path, id)))["s-"+id], `<tr class="detail">`)
-					if !strings.Contains(words(closed), "answered by ann, waits for a machine: "+says) {
-						t.Errorf("%s the row of %s on %s is %q for %s", when, id, path, words(closed), person)
+					if whoIn(closed) != "next answered" || !strings.Contains(words(detail), "Answer answered by ann, waits for a machine: "+says) {
+						t.Errorf("%s the row of %s on %s is %q for %s, opened %q", when, id, path, words(closed), person, words(detail))
 					}
 					if !strings.Contains(words(detail), "ann asked: "+says) || strings.Contains(detail, `value="reply"`) || strings.Contains(detail, `value="answer"`) {
 						t.Errorf("%s %s opens %s for %s without its answer, or with a form for one:\n%s", when, path, id, person, words(detail))
@@ -263,14 +263,14 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	const checks = "1 of 2 passed, patron waits for a machine to take the answer of ann"
 	marked("with no prime")
 	refreshes(true, "s-sto_2 s-sto_3")
-	w.has("the row of an answered story in Next", words(rowsOf(groupOf(w.page(atNow), "Next"))["s-sto_3"]), "answered by ann, waits for a machine: answer yes")
+	w.has("the row of an answered story in Next", words(rowsOf(groupOf(w.page(opens(atNow, "sto_3")), "Next"))["s-sto_3"]), "next answered", "Answer answered by ann, waits for a machine: answer yes")
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}
 	w.counts("with a prime", 1, 2)
 	w.checked("with a prime", "sto_3", checks)
 	refreshes(false, "s-sto_2 s-sto_1 s-sto_3")
-	d.is("the prime is lost", "document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine')")
+	d.is("the prime is lost", "document.querySelector('#s-sto_1').querySelector('.who .cue').textContent === 'answered'")
 	marked("after the prime was lost")
 }
 
@@ -299,12 +299,12 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 		}
 	}
 	coloured("before an answer", 0, true)
-	who("before an answer", "decide orchestrator Which ink Title of sto_1", true)
+	who("before an answer", "decide orchestrator Which ink (Title of sto_1)", true)
 	w.post(w.reply("sto_2", "Done"))
 	coloured("once the operator answered theirs", 1, false)
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
 	coloured("once both are answered", 2, false)
-	who("once both are answered", "decide next Which ink answered by ann, waits for a machine: ", false)
+	who("once both are answered", "decide next answered Which ink (Title of sto_1)", false)
 }
 
 func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T) {
@@ -398,7 +398,7 @@ func TestAnAnsweredActionLeavesTheListWithoutScriptsOnANarrowScreenInBothThemes(
 				c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete'", opens(atNow, "sto_1")))
 				var seen struct{ Fits, Marked, Form bool }
 				c.Run(`({Fits: document.documentElement.scrollWidth <= innerWidth, Form: Boolean(document.querySelector('.reply:not(.message)')),
-					Marked: Boolean(document.querySelector('.opened') && document.querySelector('#s-sto_1').textContent.includes('answered by ann, waits for a machine'))})`, &seen)
+					Marked: Boolean(document.querySelector('.opened') && document.querySelector('#s-sto_1 .who .cue')?.textContent === 'answered')})`, &seen)
 				if !seen.Fits || seen.Marked == prime || seen.Form {
 					t.Errorf("%s with scripts %t the page is %+v", at, scripts, seen)
 				}
@@ -444,10 +444,10 @@ func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 		body := w.as(person, needs)
 		w.equal("the rows for "+person, entriesOf(body), "sto_2", verdict.ID, reply.ID)
 		w.has("the heading for "+person, words(body), "Actions 1 ID ")
-		if got := words(rowsOf(body)[reply.ID]); !regexp.MustCompile(fmt.Sprintf(`^%d answered ann Which ink: 2: Blue Title of sto_1 \d+[sm]`, action)).MatchString(got) {
+		if got := words(rowsOf(body)[reply.ID]); !regexp.MustCompile(fmt.Sprintf(`^%d answered ann Which ink \(Title of sto_1\): 2: Blue \d+[sm]`, action)).MatchString(got) {
 			t.Errorf("%s sees the answer as %q", person, got)
 		}
-		w.has("the answer to a gate", words(rowsOf(body)[verdict.ID]), fmt.Sprintf("%d answered ann gate patron asks patron: yes Ode", verdict.For))
+		w.has("the answer to a gate", words(rowsOf(body)[verdict.ID]), fmt.Sprintf("%d answered ann Ode: patron is asked to pass it: yes", verdict.For))
 		for _, a := range []cloud.Act{reply, verdict} {
 			if detail := rowsOf(w.as(person, opens(needs, a.ID)))[a.ID]; !offersBack(detail, a) || !strings.Contains(detail, listed+"/"+a.About) {
 				t.Errorf("the opened row of %s has no button or no link to its story for %s: %s", a.About, person, words(detail))

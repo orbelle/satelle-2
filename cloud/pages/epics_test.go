@@ -49,7 +49,7 @@ func (w *world) printed(ids ...string) {
 	}
 }
 
-type aim struct{ key, title, tag, share, numbers, bar string }
+type aim struct{ key, title, share, numbers, bar string }
 
 var aimRow = regexp.MustCompile(`(?s)<tr class="row" id="(epic-[^"]*|no-epic)">(.*?)</tr>`)
 
@@ -63,7 +63,7 @@ func (w *world) aims() (all []aim) {
 			parts = append(parts, p[1])
 		}
 		cellOf := func(class string) string { return words(between(m[2], `<td class="`+class+`">`, "</td>")) }
-		all = append(all, aim{m[1], words(between(m[2], `aria-expanded="false">`, "</button>")), words(between(m[2], `<span class="quiet">`, "</span>")), cellOf("share"), cellOf("numbers"), strings.Join(parts, ", ")})
+		all = append(all, aim{m[1], words(between(m[2], `aria-expanded="false">`, "</button>")), cellOf("share"), cellOf("numbers"), strings.Join(parts, ", ")})
 	}
 	return all
 }
@@ -112,9 +112,10 @@ func TestAnEpicShowsHowMuchOfItIsDone(t *testing.T) {
 	w.raise("sto_5", "aim:plain")
 	w.printed("sto_1", "sto_2", "sto_4")
 	w.tells("the epics",
-		aim{"epic-web", "Web pages", "aim:web", "66%", "2 done, 1 open", "done: 2, not started: 1"},
-		aim{"epic-plain", "plain", "aim:plain", "0%", "0 done, 1 open", "not started: 1"},
-		aim{"epic-all", "A first aim", "aim:all", "100%", "1 done, 0 open", "done: 1"})
+		aim{"epic-web", "Web pages", "66%", "2 done, 1 open", "done: 2, not started: 1"},
+		aim{"epic-plain", "plain", "0%", "0 done, 1 open", "not started: 1"},
+		aim{"epic-all", "A first aim", "100%", "1 done, 0 open", "done: 1"})
+	w.has("the opened epic", w.openedAt(epics, "epic-web"), "Tag aim:web")
 }
 
 func TestTheBarTellsWhereEachStoryOfAnEpicStands(t *testing.T) {
@@ -170,9 +171,9 @@ func TestAnEpicCountsWhatIsBelowItAndLeavesOutWhatIsNoStoryOfIt(t *testing.T) {
 	w.raise("sto_3", "aim:platform")
 	w.raise("sto_4", "aim:web")
 	want := []aim{
-		{"epic-platform", "platform", "aim:platform", "0%", "0 done, 3 open", "not started: 3"},
-		{"epic-platform/vault", "platform/vault", "aim:platform/vault", "0%", "0 done, 2 open", "not started: 2"},
-		{"epic-web", "web", "aim:web", "0%", "0 done, 1 open", "not started: 1"},
+		{"epic-platform", "platform", "0%", "0 done, 3 open", "not started: 3"},
+		{"epic-platform/vault", "platform/vault", "0%", "0 done, 2 open", "not started: 2"},
+		{"epic-web", "web", "0%", "0 done, 1 open", "not started: 1"},
 	}
 	w.tells("the epics", want...)
 	if body := w.page(epics); !strings.Contains(between(body, `id="epic-platform/vault">`, "</td>"), `class="says deep-1"`) || strings.Count(body, "deep-") != 1 {
@@ -188,7 +189,7 @@ func TestAnEpicCountsWhatIsBelowItAndLeavesOutWhatIsNoStoryOfIt(t *testing.T) {
 	w.raise("sto_7", "aim:web")
 	w.queued("sto_7")
 	w.must(w.book.Do(w.offer(), patron, ""))
-	want[2] = aim{"epic-web", "web", "aim:web", "0%", "0 done, 2 open", "waits for a release: 1, not started: 1"}
+	want[2] = aim{"epic-web", "web", "0%", "0 done, 2 open", "waits for a release: 1, not started: 1"}
 	w.tells("with a task", want...)
 }
 
@@ -197,11 +198,11 @@ func TestStoriesWithoutAnEpicAreCountedInTheLastRow(t *testing.T) {
 	w := aimed(t, nil)
 	w.raise("sto_1", "aim:web")
 	w.printed("sto_1")
-	web := aim{"epic-web", "web", "aim:web", "100%", "1 done, 0 open", "done: 1"}
+	web := aim{"epic-web", "web", "100%", "1 done, 0 open", "done: 1"}
 	w.tells("when each story has an epic", web)
 	w.raise("sto_2", "mood")
 	w.raise("sto_3", "aim:")
-	w.tells("with two that have none", web, aim{"no-epic", "No epic", "", "0%", "0 done, 2 open", "not started: 2"})
+	w.tells("with two that have none", web, aim{"no-epic", "No epic", "0%", "0 done, 2 open", "not started: 2"})
 	w.equal("what No epic opens to", inner(w.page(epics+"?open=no-epic")), "sto_2", "sto_3")
 }
 
@@ -281,10 +282,6 @@ func TestAPartOfABarSaysItsNameAndNumberToPointerAndKeyboard(t *testing.T) {
 		var sideways bool
 		if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
 			t.Errorf("at %d pixels the page scrolls sideways", width)
-		}
-		var tagged bool
-		if c.Run("document.querySelector('#epic-web .says .quiet').getBoundingClientRect().height > 10", &tagged); !tagged {
-			t.Errorf("at %d pixels the tag of the epic cannot be seen", width)
 		}
 		c.Run("document.querySelector('#epic-web .turn').focus()", nil)
 		for _, want := range parts {

@@ -47,6 +47,7 @@ type sent struct {
 	Item   string
 	Reply  string
 	Chose  string
+	Asks   string
 	Beyond bool
 	Takes  *form
 
@@ -315,7 +316,7 @@ func (p page) answers(s *sent, settled uint64) {
 		first.Call = open.Call
 	}
 	own := engine.Replied{Call: first.Call, Answer: s.Answer}
-	s.Chose = strings.TrimPrefix(first.Call.Title+": "+own.Says(), ": ")
+	s.Asks, s.Chose = first.Call.Title, strings.TrimPrefix(first.Call.Title+": "+own.Says(), ": ")
 	s.Reply = strings.TrimSuffix(fmt.Sprintf("answer action %d, %s", s.For, first.Call.Title), ", ") + ": " + own.Says()
 	if s.State != stateRefused || at == 0 || at > settled {
 		return

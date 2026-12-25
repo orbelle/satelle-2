@@ -140,6 +140,42 @@ func (p page) awaits(e placed) (says string, waits bool) {
 	case replies(s.Act):
 		state = "answered by " + s.By + ", " + state
 	}
-	says, _ = shorten(state+s.Says(), why)
-	return says, true
+	return state + s.Says(), true
+}
+
+func (p page) refused(e placed) (sent, bool) {
+	if e.it == nil {
+		return sent{}, false
+	}
+	for _, question := range p.kept.questions(e.it) {
+		var last cloud.Act
+		for _, a := range p.of(e.it.ID) {
+			if replies(a) && a.For == question && !a.Waiting() && !a.Made.Before(last.Made) {
+				last = a
+			}
+		}
+		if last.ID == "" {
+			continue
+		}
+		if s := p.sent(last); s.State == stateRefused {
+			return s, true
+		}
+	}
+	return sent{}, false
+}
+
+func (p page) cue(e placed) string {
+	if _, waits := p.awaits(e); waits {
+		switch s, _ := p.pending(e); {
+		case s.Back:
+			return "taking back"
+		case replies(s.Act):
+			return "answered"
+		}
+		return "sent"
+	}
+	if _, refused := p.refused(e); refused {
+		return "refused"
+	}
+	return ""
 }

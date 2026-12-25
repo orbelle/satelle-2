@@ -737,14 +737,14 @@ func (p page) given(e placed) row {
 	const says = "answered"
 	s := p.sent(*e.answer)
 	if s.What == cloud.ActAnswer {
-		s.Chose = p.asked(e.it, s.For) + ": " + s.Answer
+		s.Asks = p.asked(e.it, s.For)
+		s.Chose = s.Asks + ": " + s.Answer
 		if (p.mine(s.Act) || p.access.May(engine.RightChange)) && p.kept.mayTakeBack(s.Act, p.who) == nil {
 			s.Takes = p.back(s.Act)
 		}
 	}
-	r, title := p.row(e.key(), ""), cell{Class: "says"}
-	title.Turn, _ = shorten(s.Chose, longest)
-	title.Says, _ = shorten(p.name(e), why)
+	chose := strings.TrimPrefix(strings.TrimPrefix(s.Chose, s.Asks), ": ")
+	r, title := p.row(e.key(), ""), cell{Class: "says", Turn: p.questioned(e.it, s.For, s.Asks) + ": " + chose}
 	r.Quiet = true
 	r.Cells = []cell{{Class: "id", ID: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
 		{Class: "who", Names: [][]chip{{{Look: "name", Text: s.By}}}, Label: "by"}, title, {Class: "category", Chips: p.category(e.it)}, p.age(s.Made)}
@@ -851,6 +851,98 @@ func (p page) asks(e placed) string {
 	return cmp.Or(engine.Opening(p.reason(e)), p.name(e))
 }
 
+func (p page) questioned(it *engine.Item, id uint64, question string) string {
+	name := cmp.Or(it.Title, it.ID)
+	for _, open := range it.Open {
+		if open.Kind == engine.KindPerson && open.Call == nil && open.Event() == id {
+			return name + ": " + open.Person + " is asked to pass it"
+		}
+	}
+	switch {
+	case question == "":
+		return name
+	case strings.Contains(question, name):
+		return question
+	}
+	return question + " (" + name + ")"
+}
+
+func (p page) headline(e placed) string {
+	call, says := p.kept.first(e.it), engine.Opening(p.reason(e))
+	aside := slices.ContainsFunc(e.lines, func(l line) bool { return l.Aside })
+	switch {
+	case !e.listed() && e.told:
+		says = messageOpen
+	case !e.listed():
+		return p.name(e)
+	case e.it == nil:
+		return p.asks(e)
+	case call != nil:
+		return p.questioned(e.it, call.ID, call.Title)
+	case aside && e.it.Request == nil && p.kept.workflow(e.it).Steps[e.it.Step].Park:
+		says = cmp.Or(engine.Opening(e.it.Last.Reason), "is set aside")
+	}
+	return strings.TrimSuffix(p.name(e)+": "+says, ": ")
+}
+
+func (p page) heads(e placed) (fields []field) {
+	calls := p.kept.calls(e.it)
+	switch {
+	case p.opensCalls(e):
+		for _, call := range calls {
+			fields = append(fields, field{Label: "The question", Text: call.Title})
+		}
+	case e.listed():
+		fields = append(fields, field{Label: "The question", Text: p.asks(e)})
+	}
+	return fields
+}
+
+func (p page) opensCalls(e placed) bool {
+	return e.listed() && len(p.kept.calls(e.it)) != 0 || len(p.kept.left(e.it)) != 0
+}
+
+func (p page) parts(e placed) (fields []field) {
+	add := func(label string, said ...string) {
+		if text := strings.Join(said, "; "); text != "" {
+			fields = append(fields, field{Label: label, Class: "words", Text: text})
+		}
+	}
+	var runs, waits []string
+	asked := p.opensCalls(e)
+	for _, l := range e.lines {
+		switch says := p.kept.tells(l); {
+		case l.Worker != "":
+			if short := p.Says(l); !strings.Contains(says, short) {
+				says = short
+			}
+			runs = append(runs, says)
+		case asked && (l.Ask != 0 || e.it.Call != nil && e.it.Call.For == engine.ForPerson):
+		case e.kind == engine.InNext && e.it.Task != "":
+		case e.kind == engine.InNext:
+			waits = append(waits, p.kept.waitsFor(l))
+		default:
+			waits = append(waits, says)
+		}
+	}
+	if e.kind == engine.InNext && e.it.Task != "" {
+		waits = append(waits, p.reason(e))
+	}
+	add("Runs now", runs...)
+	if why := strings.Join(waits, "; "); !e.listed() || asked || why != p.asks(e) {
+		add("Why it waits", why)
+	}
+	if unanswered(e.it) {
+		add("Message", messageOpen)
+	}
+	if says, waits := p.awaits(e); waits {
+		add("Answer", says)
+	} else if s, refused := p.refused(e); refused {
+		add("Answer", "the answer of "+s.By+" was refused: "+s.Why)
+	}
+	return fields
+}
+
 func (p page) name(e placed) string {
 	if e.it == nil {
 		return e.queue
@@ -860,32 +952,19 @@ func (p page) name(e placed) string {
 
 func (p page) closed(e placed) []cell {
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
-	who, title, age := cell{Class: "who", Names: p.awaited(e), Label: "who"}, cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}, e.age()
-	title.Says, _ = shorten(engine.Opening(p.reason(e)), why)
+	who, title, age := cell{Class: "who", Names: p.awaited(e), Label: "who", Cue: p.cue(e)}, cell{Class: "says", Turn: p.headline(e), Found: p.foundIn(e)}, e.age()
 	if it := e.it; it != nil {
-		if unanswered(it) {
-			title.Waits = messageOpen
-		}
 		c := p.stopped(it, p.label(it, ofStep, it.Step))
 		id = cell{Class: "id", ID: it.ID}
 		step.Badge, step.Label, category.Chips = &c, ofStep.name(), p.category(it)
-		title.Turn, _ = shorten(p.name(e), longest)
 	}
 	if e.listed() {
-		title.Says = ""
-		title.Turn, _ = shorten(p.asks(e), longest)
-		if e.it != nil {
-			title.Says, _ = shorten(p.name(e), why)
-		}
 		if at := p.kept.stood(e); !at.IsZero() {
 			age = cell{Class: "updated", Ago: at}
 		}
 		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "" || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
 			id.ID, step.Badge, step.Label = fmt.Sprint(call.ID), &chip{Text: call.Kind}, "action"
 		}
-	}
-	if says, waits := p.awaits(e); waits {
-		title.Says = says
 	}
 	return []cell{id, step, who, title, category, age}
 }
@@ -902,9 +981,10 @@ func (p page) told(e placed, label, text string) field {
 func (p page) unfold(r *row, e placed, t table) {
 	add := func(f field) { r.Fields = append(r.Fields, f) }
 	it := e.it
-	if e.listed() || e.it != nil && len(p.kept.left(it)) != 0 {
+	if p.opensCalls(e) {
 		r.Actions = p.Questions(it)
 	}
+	r.Fields = p.parts(e)
 	if e.listed() && len(r.Actions) != 0 {
 		if _, here := p.Content.(told); here {
 			return
@@ -913,18 +993,8 @@ func (p page) unfold(r *row, e placed, t table) {
 		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(it.ID)}
 		return
 	}
-	var whys []string
-	for _, l := range e.lines {
-		if l.Ask == 0 || len(r.Actions) == 0 {
-			whys = append(whys, p.kept.tells(l))
-		}
-	}
-	reason := strings.Join(whys, "; ")
 	if e.listed() {
 		r.Actions = []*action{p.demand(e)}
-	}
-	if reason != "" && (!e.listed() || reason != r.Actions[0].Title) {
-		add(p.told(e, "Why", reason))
 	}
 	if it != nil {
 		r.Stand = p.Stand(it)
@@ -988,7 +1058,7 @@ func (p page) next(it *engine.Item) field {
 }
 
 func (p page) carried(all []engine.Carried, r *row, t table) field {
-	f := field{Label: "Carries"}
+	f := field{Label: "Carries", Text: fmt.Sprint(len(all))}
 	var shown []engine.Carried
 	shown, f.part = cut(all, some, p.query, "carried")
 	f.part.query = url.Values{}

@@ -289,8 +289,7 @@ func (p page) demand(e placed) *action {
 	if e.it != nil {
 		about = p.about(e.it)
 	}
-	title, _ := shorten(p.asks(e), longest)
-	a := &action{OpenCall: &engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: title}}, Tags: p.tagged(who, engine.CallDo, about, p.kept.stood(e))}
+	a := &action{OpenCall: &engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: p.asks(e)}}, Tags: p.tagged(who, engine.CallDo, about, p.kept.stood(e))}
 	switch {
 	case who != operator:
 	case e.it != nil:

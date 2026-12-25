@@ -87,12 +87,12 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			}
 			lines.sort((a, b) => a.middle - b.middle);
 			for (const line of lines) line.cells.sort((a, b) => at(a).left - at(b).left);
-			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .turn, .says .quiet')];
+			const boxes = cells.flatMap(cell => [cell, ...cell.querySelectorAll('*')]), says = [...row.querySelectorAll('.says .whole > *')], long = e => e.scrollWidth > e.clientWidth || e.scrollHeight > e.clientHeight, own = e => innerWidth < 820 && says.includes(e);
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
-				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap').map(e => e.className),
-				Tall: cells.filter(cell => at(cell).height > (lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
+				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap' && !own(e)).map(e => e.className),
+				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
 				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
-				Cut: says.filter(e => e.scrollWidth > e.clientWidth && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
+				Cut: says.filter(e => long(e) && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
 		}
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
@@ -161,7 +161,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				if len(r.Wraps)+len(r.Tall) != 0 {
 					t.Errorf("at %d pixels %s of %s: these may wrap %q, and these are too tall %q", width, r.ID, path, r.Wraps, r.Tall)
 				}
-				if r.ID == "s-sto_26a729d0" && (r.Says != 2 || r.Cut != 2) {
+				if r.ID == "s-sto_26a729d0" && (r.Says != 1 || r.Cut != 1) {
 					t.Errorf("at %d pixels %s of %s: %d of %d parts end in dots", width, r.ID, path, r.Cut, r.Says)
 				}
 			}
@@ -177,6 +177,108 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		c.Run(fmt.Sprintf("document.querySelector('.opened').innerText.includes(%q) && document.querySelector('.opened').clientWidth > 340 && [...document.querySelectorAll('.where .chip')].every(e => e.clientHeight < 24) && document.documentElement.scrollWidth <= innerWidth", want), &there)
 		if !there {
 			t.Errorf("at 400 pixels the opened part does not show %q, or is too wide", want)
+		}
+	}
+}
+
+const titles = `(() => {
+	const all = [...document.querySelectorAll('.rows .whole > *')], bad = [], cut = [], box = e => e.getBoundingClientRect(), narrow = innerWidth < 820;
+	for (const title of all) {
+		const whole = title.parentElement, held = whole.parentElement, cell = held.parentElement, style = getComputedStyle(cell), say = what => bad.push(title.textContent + ' ' + what);
+		if (title.nextSibling || whole.nextSibling || held.nextSibling) say('has something behind it');
+		if (Math.abs(box(whole).right - (box(cell).right - parseFloat(style.paddingRight))) > 1) say('has not the whole width');
+		const lines = box(title).height / parseFloat(getComputedStyle(title).lineHeight), long = title.scrollWidth > title.clientWidth || title.scrollHeight > title.clientHeight + 1;
+		if (lines > (narrow ? 2 : 1) + 0.1) say('has ' + lines + ' lines');
+		if (!long) continue;
+		cut.push(title);
+		if (box(whole).width - box(title).width > 24) say('is cut before the end of its column');
+		if (getComputedStyle(title).textOverflow !== 'ellipsis' || lines < (narrow ? 1.9 : 0.9)) say('is cut without dots after ' + lines + ' lines');
+	}
+	for (const [i, title] of [cut[0], cut.at(-1)].entries()) if (title) title.dataset.long = (title.dataset.long ?? '') + i;
+	window.tops = [...document.querySelectorAll('.rows tbody')].map(row => box(row).top + scrollY);
+	return {All: all.length, Cut: cut.length, Bad: bad};
+})()`
+
+const wholly = `(() => {
+	const title = document.querySelector('[data-long*="%s"]'), text = document.createRange(), bad = [];
+	text.selectNodeContents(title);
+	for (const line of text.getClientRects()) for (const x of [line.left + 2, line.right - 2]) {
+		if (line.width > 4 && !title.contains(document.elementFromPoint(x, line.top + line.height / 2))) bad.push('a line at ' + Math.round(line.top) + ' is not seen');
+	}
+	if (title.scrollWidth > title.clientWidth || title.scrollHeight > title.clientHeight + 1) bad.push('it is still cut');
+	if (document.documentElement.scrollWidth > innerWidth) bad.push('the page is wider than the screen');
+	document.querySelectorAll('.rows tbody').forEach((row, i) => { if (Math.abs(row.getBoundingClientRect().top + scrollY - tops[i]) > 0.5) bad.push('row ' + i + ' has moved'); });
+	return bad;
+})()`
+
+func TestATitleHasTheWholeWidthAndShowsWholeToThePointerAndTheKeyboard(t *testing.T) {
+	const long = "A title which goes on for as long as it may go on, and then for a while longer, so that no column of a list is wide enough to hold it, and not even two lines of a narrow screen are"
+	main := wordy(t)
+	troubled := main.source.hosts[0]
+	troubled.Machine = strings.Repeat("nuc-behind-the-barn-", 5) + "of-the-abbey"
+	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool `+strings.Repeat("quill of the goose ", 12)+`":"it is away"}`)
+	main.source.hosts = []cloud.Host{troubled}
+	aims := aimed(t, map[string]string{"web": long, "ink": long + " again"})
+	aims.raise("sto_1", "aim:web")
+	aims.raise("sto_2", "aim:ink")
+	wishes := wished(t)
+	wishes.pleads("ask_5", long, "", engine.Origin{Source: "slack"})
+	short := newWorld(t)
+	for i := range 100 {
+		short.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat(long+" ", 2), Category: strings.Repeat("語", 900)})
+	}
+	if !strings.Contains(short.page(listed), "it is shown in short") {
+		t.Fatal("the list is not shown in short")
+	}
+	for _, of := range []struct {
+		w     *world
+		paths []string
+	}{{main, []string{home, needs, listed, home + "status", home + "machines"}}, {aims, []string{epics}}, {wishes, []string{asked}}, {short, []string{listed}}} {
+		c, _ := of.w.chromium(home)
+		base := originOf(c)
+		c.Scripts(false)
+		for _, path := range of.paths {
+			for _, width := range []int{360, 820, 1440} {
+				scheme := map[int]string{360: "light", 820: "dark", 1440: "light"}[width]
+				at := fmt.Sprintf("%s at %d pixels", path, width)
+				c.Look(width, 1600, scheme, "reduce")
+				c.Open(base + path)
+				c.Wait(fmt.Sprintf("location.pathname === %q && document.readyState === 'complete' && document.querySelector('.rows .whole')", path))
+				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+				var seen struct {
+					All, Cut int
+					Bad      []string
+				}
+				if c.Run(titles, &seen); seen.All == 0 || seen.Cut == 0 || len(seen.Bad) != 0 {
+					t.Fatalf("%s: of %d titles %d are cut, and %q", at, seen.All, seen.Cut, seen.Bad)
+				}
+				for i, which := range []string{"0", "1"} {
+					title := `[data-long*="` + which + `"]`
+					shows := func(how string) {
+						t.Helper()
+						var bad []string
+						if c.Run(fmt.Sprintf(wholly, which), &bad); len(bad) != 0 {
+							t.Errorf("%s, title %d %s: %q", at, i, how, bad)
+						}
+						if c.Run(unreadable, &bad); len(bad) != 0 {
+							t.Errorf("%s, title %d %s: these are below 4.5:1: %q", at, i, how, bad)
+						}
+					}
+					c.Hover(title)
+					c.Run("document.querySelector('"+title+"').scrollIntoView({block: 'nearest', behavior: 'instant'})", nil)
+					shows("pointed at")
+					c.Hover(".site-header")
+					c.Run(`(() => { const title = document.querySelector('`+title+`'), all = [...document.querySelectorAll('a[href], button, [tabindex="0"], input, summary')].filter(e => e.checkVisibility() && e.type !== 'hidden');
+						all[all.indexOf(title) - 1].focus(); })()`, nil)
+					c.Press("Tab")
+					var reached bool
+					if c.Run(`(e => { e.scrollIntoView({block: 'center', behavior: 'instant'}); return document.activeElement === e; })(document.querySelector('`+title+`'))`, &reached); !reached {
+						t.Errorf("%s: Tab does not reach title %d", at, i)
+					}
+					shows("reached by keyboard")
+					c.Run("document.activeElement.blur()", nil)
+				}
+			}
 		}
 	}
 }
@@ -358,47 +460,57 @@ func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
 	check(w, home+"needs")
 }
 
-func TestAClosedRowSaysWhyItWaitsOrWhatRuns(t *testing.T) {
+func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	t.Parallel()
 	w := laid(t, nil)
-	check := func(when, id, want string) {
+	check := func(when, id, label, want string) {
 		t.Helper()
-		if got := says(w.rowOf(w.page(listed+"?ended=1"), id)); got != want {
-			t.Errorf("%s the row of %s says %q, and not %q", when, id, got, want)
+		detail := w.unfolded("?ended=1", id)
+		for _, name := range []string{"Runs now", "Why it waits"} {
+			if name == label {
+				w.showsField(when+" "+id, detail, name, want)
+			} else if got, there := fieldsOf(detail)[name]; there {
+				t.Errorf("%s the opened row of %s has %s: %s", when, id, name, got)
+			}
+		}
+		if closed := words(w.row("?ended=1", id)); want != "" && strings.Contains(closed, " "+want+" ") {
+			t.Errorf("%s the closed row of %s is %q", when, id, closed)
 		}
 	}
+	const runs, waits = "Runs now", "Why it waits"
 	for _, id := range []string{"sto_command", "sto_agent", "sto_step", "sto_aside", "sto_hold", "sto_due"} {
 		w.raise(id)
 	}
 	w.start("sto_command")
-	check("with a gate that is a command", "sto_command", "weigh")
+	check("with a gate that is a command", "sto_command", runs, "gate worthy: weigh")
 	w.toInking("sto_step")
-	check("before the work of a step", "sto_step", "the step names it")
+	check("before the work of a step", "sto_step", waits, "the step names it")
 	w.start("sto_step")
-	check("with the work of a step", "sto_step", "step inking")
+	check("with the work of a step", "sto_step", runs, "step inking")
 	w.toInking("sto_agent")
 	w.work("sto_agent")
 	w.start("sto_agent")
-	check("with a gate of an agent", "sto_agent", "gate critic")
+	check("with a gate of an agent", "sto_agent", runs, "gate critic")
 	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
-	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "orchestrator set aside from idea: the ink v2.1 ran dry. Title of sto_aside 20") {
+	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "orchestrator Title of sto_aside: the ink v2.1 ran dry. 20") {
 		t.Errorf("with a reason of three sentences the row of sto_aside is %q", row)
 	}
+	check("set aside", "sto_aside", waits, "set aside from idea: the ink v2.1 ran dry. Buy more. Then go on.")
 	w.must(w.book.Pause("sto_hold", "", time.Time{}, "no paper! None at all.", keeper))
-	check("on hold", "sto_hold", "on hold until it is taken off: no paper!")
+	check("on hold", "sto_hold", waits, "on hold until it is taken off: no paper! None at all.")
 	w.create("sto_held", engine.Created{Title: "Held"})
-	check("before the place", "sto_held", "waits for gate wall, then for a move to idea by patron")
+	check("before the place", "sto_held", waits, "waits for gate wall, then for a move to idea by patron")
 
-	check("with no machine known", "sto_due", "gate worthy has no result that stands for this revision")
+	check("with no machine known", "sto_due", waits, "gate worthy has no result that stands for this revision")
 	nuc := cloud.Host{ID: 4, Machine: "nuc", Serves: true, Seen: beaten}
 	w.source.hosts = []cloud.Host{nuc}
-	check("with no prime", "sto_due", "is due, and no machine is prime now")
+	check("with no prime", "sto_due", waits, "is due, and no machine is prime now")
 	nuc.Prime, nuc.Offer = true, json.RawMessage(`{"items":2,"waits":{"sto_due":"no machine has a scale. One is on its way."}}`)
 	w.source.hosts = []cloud.Host{nuc}
-	check("with what the prime says", "sto_due", "no machine has a scale.")
-	check("with what the prime says of another", "sto_step", "step inking")
+	check("with what the prime says", "sto_due", waits, "no machine has a scale. One is on its way.")
+	check("with what the prime says of another", "sto_step", runs, "step inking")
 	w.must(w.book.Move("sto_due", "binned", "", "no", patron))
-	check("at its end", "sto_due", "")
+	check("at its end", "sto_due", "", "")
 }
 
 var itsPlace = regexp.MustCompile(`(?s)<div class="where">(.*?)</div>`)
@@ -450,26 +562,21 @@ func TestAnOpenedEntryNamesItsStepItsPlaceAndTheNextOne(t *testing.T) {
 	w.stepped("at its end", "sto_2", "step:printed 4 of 4")
 }
 
-func TestALongReasonIsCutAtThreeLinesAndLeadsToTheStory(t *testing.T) {
+func TestALongReasonIsWholeInTheOpenedRow(t *testing.T) {
 	w := laid(t, nil)
 	w.raise("sto_long")
-	w.raise("sto_short")
-	w.must(w.book.Move("sto_long", "attic", "", strings.Repeat("WITH MANY WIDE WORDS ", 40), patron))
-	w.must(w.book.Move("sto_short", "attic", "", "no ink", patron))
+	reason := "The ink ran dry. " + strings.Repeat("WITH MANY WIDE WORDS ", 40) + "to the end"
+	w.must(w.book.Move("sto_long", "attic", "", reason, patron))
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, width := range []int{400, 1440} {
-		for id, more := range map[string]string{"sto_long": listed + "/sto_long", "sto_short": ""} {
-			w.chosen(c, base, filter("stopped")+"&open="+id, "light", width)
-			var got struct {
-				Lines float64
-				More  string
-			}
-			c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why')?.nextElementSibling ?? document.querySelector('.opened .action'), said = why.querySelector('span, .question'), link = why.querySelector('a[href*="sto_long"]:not(.chip)');
-				return {Lines: said.getBoundingClientRect().height / parseFloat(getComputedStyle(said).lineHeight), More: link && link.getClientRects().length ? link.getAttribute('href') : ''}; })()`, &got)
-			if got.Lines < 0.9 || got.Lines > 3.1 || got.More != more {
-				t.Errorf("at %d pixels the reason of %s takes %.1f lines and leads to %q, and not to %q", width, id, got.Lines, got.More, more)
-			}
+		w.chosen(c, base, filter("stopped")+"&open=sto_long", "light", width)
+		var got string
+		c.Run(`(() => { const why = [...document.querySelectorAll('.opened dt')].find(e => e.textContent === 'Why it waits').nextElementSibling, text = document.createRange(), box = why.getBoundingClientRect();
+			text.selectNodeContents(why);
+			return [...text.getClientRects()].every(r => r.bottom <= box.bottom + 1 && r.right <= box.right + 1) && why.firstElementChild.scrollHeight <= box.height + 1 ? why.textContent : 'it is cut'; })()`, &got)
+		if got != "set aside from idea: "+reason {
+			t.Errorf("at %d pixels the reason is %q", width, got)
 		}
 	}
 }
@@ -601,11 +708,8 @@ func TestATaskSaysHowManyItCarriesAndListsThemOpened(t *testing.T) {
 		w.start(id)
 	}
 	w.must(w.book.Do(w.offer(), patron, ""))
-	if row := words(w.row("", "tsk_1")); !strings.Contains(row, " carries 30 ") {
-		t.Errorf("the closed row says %q", row)
-	}
-	if row := words(w.row("", "sto_000")); strings.Contains(row, "carries") {
-		t.Errorf("the row of a story that it carries says %q", row)
+	if got := words(fieldsOf(w.unfolded("", "tsk_1"))["Carries"]); !strings.HasPrefix(got, "30 Verse ") {
+		t.Errorf("the opened row says that it carries %q", got)
 	}
 	b, page := w.browse(listed + "?open=tsk_1")
 	var carried []string
