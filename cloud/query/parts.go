@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"encoding/json"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -35,13 +36,14 @@ type Facts struct {
 	Item    func(id string) (engine.Item, bool, error)
 	Reads   func(item string) error
 	Worker  func(name string) string
-	Events  func(item string, newest bool, each func(ledger.Event) bool) error
+	Events  func(span ledger.Span, each func(ledger.Event) bool) error
 	Fresh   []ledger.Event
 }
 
 type part struct {
 	name   string
 	says   string
+	short  string
 	rest   bool
 	stream bool
 	fields []column
@@ -81,7 +83,7 @@ func (p *part) names() (names []string) {
 	return names
 }
 
-func partNames() (names []string) {
+func Names() (names []string) {
 	for i := range parts {
 		names = append(names, parts[i].name)
 	}
@@ -97,6 +99,7 @@ type PartSaid struct {
 	Name   string      `json:"name"`
 	Says   string      `json:"says"`
 	Fields []FieldSaid `json:"fields"`
+	Short  string      `json:"-"`
 }
 
 type FieldSaid struct {
@@ -105,16 +108,21 @@ type FieldSaid struct {
 	Says string `json:"says"`
 }
 
-func Parts() ([]byte, error) {
+func Parts() ([]byte, error) { return encoded(PartsOf(Names()...)) }
+
+func PartsOf(names ...string) PartList {
 	list := PartList{Version: Version}
 	for _, p := range parts {
-		said := PartSaid{Name: p.name, Says: p.says}
+		if !slices.Contains(names, p.name) {
+			continue
+		}
+		said := PartSaid{Name: p.name, Says: p.says, Short: p.short}
 		for _, f := range p.fields {
 			said.Fields = append(said.Fields, FieldSaid{f.name, string(f.kind), f.says})
 		}
 		list.Parts = append(list.Parts, said)
 	}
-	return encoded(list)
+	return list
 }
 
 func compare(a, b any) int {
@@ -138,7 +146,7 @@ func compare(a, b any) int {
 }
 
 var parts = []part{
-	{name: "stories", says: "every story, a trial of one too", each: eachStory, fields: []column{
+	{name: "stories", says: "every story, a trial of one too", short: "id title step since reason", each: eachStory, fields: []column{
 		field(text, "id: its ID", func(s story) any { return s.ID }),
 		field(text, "title: its title", func(s story) any { return s.Title }),
 		field(text, "workflow: the workflow it goes through", func(s story) any { return s.Workflow }),
@@ -168,7 +176,7 @@ var parts = []part{
 		field(text, "trial: the commit whose process it tries, for a trial", func(s story) any { return trialOf(s.Item) }),
 		field(truth, "process: whether it changes the process of the factory", func(s story) any { return s.Process }),
 	}},
-	{name: "actions", says: "what waits for the word of the operator or the orchestrator", each: eachAction, fields: []column{
+	{name: "actions", says: "what waits for the word of the operator or the orchestrator", short: "id item title kind for since", each: eachAction, fields: []column{
 		field(number, "id: its number, to answer it", func(a action) any { return int64(a.ID) }),
 		field(text, "item: the item it is about", func(a action) any { return a.it.ID }),
 		field(text, "title: what is asked", func(a action) any { return a.Title }),
@@ -194,7 +202,7 @@ var parts = []part{
 		field(truth, "waits_for_room: whether its answer waits for room", func(a action) any { return a.Waits != 0 }),
 		field(text, "trial: the commit whose process is tried, for a trial", func(a action) any { return trialOf(a.it) }),
 	}},
-	{name: "messages", says: "what was written to the orchestrator, and with people outside", each: eachMessage, fields: []column{
+	{name: "messages", says: "what was written to the orchestrator, and with people outside", short: "id item from at text state", each: eachMessage, fields: []column{
 		field(number, "id: its number, to answer it", func(m message) any { return int64(m.ID) }),
 		field(text, "item: the item it is about", func(m message) any { return m.it.ID }),
 		field(text, "title: the title of that item", func(m message) any { return m.it.Title }),
@@ -215,7 +223,7 @@ var parts = []part{
 		field(instant, "answered: when that was", func(m message) any { return m.wish.Answered }),
 		field(text, "affects: whom a decline affects", func(m message) any { return m.wish.Affects }),
 	}},
-	{name: "releases", says: "every task that took stories from a queue", each: eachRelease, fields: []column{
+	{name: "releases", says: "every task that took stories from a queue", short: "id title queue step since ended", each: eachRelease, fields: []column{
 		field(text, "id: its ID", func(s story) any { return s.ID }),
 		field(text, "title: its title", func(s story) any { return s.Title }),
 		field(text, "queue: the queue", func(s story) any { return s.Queue }),
@@ -235,7 +243,7 @@ var parts = []part{
 			return ids
 		}),
 	}},
-	{name: "runs", says: "the work that is under way", each: eachRun, fields: []column{
+	{name: "runs", says: "the work that is under way", short: "id item step gate agent machine since", each: eachRun, fields: []column{
 		field(number, "id: the event it began with", func(r run) any { return int64(r.Event()) }),
 		field(text, "item: the item", func(r run) any { return r.it.ID }),
 		field(text, "title: the title of the item", func(r run) any { return r.it.Title }),
@@ -246,7 +254,7 @@ var parts = []part{
 		field(instant, "since: when it began", func(r run) any { return r.Started }),
 		field(number, "attempt: which try it is", func(r run) any { return int64(r.Attempt.Attempt) }),
 	}},
-	{name: "machines", says: "the machines of the factory, as the server last told them", rest: true, each: eachMachine, fields: []column{
+	{name: "machines", says: "the machines of the factory, as the server last told them", short: "id name prime serves gone cannot", rest: true, each: eachMachine, fields: []column{
 		field(number, "id: its number", func(m Machine) any { return m.ID }),
 		field(text, "name: its name", func(m Machine) any { return m.Called }),
 		field(text, "short: its short name", func(m Machine) any { return m.Short }),
@@ -272,7 +280,7 @@ var parts = []part{
 		}),
 		field(nested, "agents: its agents: name, program, model, state, reason and until", func(m Machine) any { return agentsOf(m.Agents) }),
 	}},
-	{name: "issues", says: "what holds the factory back, as the page of issues has it", rest: true, each: eachIssue, fields: []column{
+	{name: "issues", says: "what holds the factory back, as the page of issues has it", short: "id name trouble level for since", rest: true, each: eachIssue, fields: []column{
 		field(text, "id: its key on the page", func(i Issue) any { return i.Key }),
 		field(text, "name: the machine, agent, step, queue or item", func(i Issue) any { return i.Name }),
 		field(text, "trouble: what is wrong with it", func(i Issue) any { return i.Trouble }),
@@ -291,7 +299,7 @@ var parts = []part{
 		}),
 		field(text, "item: the item it is about", func(i Issue) any { return i.Item }),
 	}},
-	{name: "events", says: "what was recorded, one after the other", stream: true, each: eachEvent, fields: []column{
+	{name: "events", says: "what was recorded, one after the other", short: "id at actor did item reason", stream: true, each: eachEvent, fields: []column{
 		field(number, "id: its number in the ledger", func(e event) any { return int64(e.Sequence) }),
 		field(instant, "at: when it was recorded", func(e event) any { return momentOf(e.Event) }),
 		field(text, "actor: who did it", func(e event) any { return e.Actor }),
@@ -594,14 +602,34 @@ func eachEvent(f *Facts, look looking) error {
 		}
 		return nil
 	}
-	return f.Events(look.ask.item(), look.ask.newest(), see)
+	return f.Events(look.ask.span(), see)
 }
 
-func (a ask) item() string {
+func (a ask) span() ledger.Span {
+	s := ledger.Span{Newest: a.newest()}
+	least, most := int64(0), int64(math.MaxInt64)
 	for _, c := range a.where {
-		if a.part.fields[c.field].name == "item" && len(c.one) == 1 {
-			return c.one[0].(string)
+		switch a.part.fields[c.field].name {
+		case "item":
+			if len(c.one) == 1 {
+				s.Subject = c.one[0].(string)
+			}
+		case "id":
+			for i, v := range c.one {
+				n := v.(int64)
+				if i == 0 {
+					least, most = n, n
+				}
+				least, most = min(least, n), max(most, n)
+			}
+			if c.min != nil {
+				least = max(least, c.min.(int64))
+			}
+			if c.max != nil {
+				most = min(most, c.max.(int64))
+			}
 		}
 	}
-	return ""
+	s.From, s.To = uint64(max(least, 0)), uint64(max(most, 0))
+	return s
 }

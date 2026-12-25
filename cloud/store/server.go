@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"math"
 	"slices"
 	"strings"
 	"time"
@@ -295,6 +296,32 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 		}
 		if err := each(e); err != nil {
 			return err
+		}
+	}
+	return rows.Err()
+}
+
+func (s *Server) Ledger(ctx context.Context, account int64, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
+	a, err := s.access(ctx, s.pool, account, factory)
+	if err != nil {
+		return err
+	}
+	text := "SELECT event FROM cloud.events WHERE factory = $1 AND sequence >= $2 AND sequence <= $3 ORDER BY sequence"
+	if span.Newest {
+		text += " DESC"
+	}
+	rows, err := s.pool.Query(ctx, text+" LIMIT $4", a.id, int64(min(span.From, math.MaxInt64)), int64(min(span.To, math.MaxInt64)), most)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		e, err := event(rows)
+		if err != nil {
+			return err
+		}
+		if !each(e) {
+			return nil
 		}
 	}
 	return rows.Err()

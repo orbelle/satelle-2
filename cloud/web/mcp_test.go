@@ -252,39 +252,21 @@ func TestAC9AMadeUpClientSignsInAndCallsEveryTool(t *testing.T) {
 	f.send()
 	s.Issuer.SignIn(annIdentity)
 	session := connected(t, s, server, browsertest.New(t, nil))
-	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || len(tools.Tools) != len(callsOf)+len(changesOf)+1 {
-		t.Fatalf("AC9: the tools: %v %+v", err, tools)
-	}
-	for _, tool := range tools.Tools {
-		if changesOf[tool.Name] != nil {
-			if tool.Annotations == nil || tool.Annotations.ReadOnlyHint || !tool.Annotations.IdempotentHint || tool.Description == "" {
-				t.Errorf("AC1: the tool %s does not say that it changes a factory: %+v", tool.Name, tool.Annotations)
-			}
-			continue
-		}
-		if tool.Name == "act" && tool.Annotations != nil && tool.Annotations.ReadOnlyHint {
-			continue
-		}
-		args, known := callsOf[tool.Name]
-		if !known || tool.Annotations == nil || !tool.Annotations.ReadOnlyHint || tool.Description == "" {
-			t.Errorf("AC9: the tool %s is not called here, or does not say that it only reads: %+v", tool.Name, tool.Annotations)
-			continue
-		}
-		text, fault := called(t, session, tool.Name, args)
+	for tool, args := range callsOf {
+		text, fault := called(t, session, tool, args)
 		got := map[string]any{}
 		if json.Unmarshal([]byte(text), &got); fault || got["data"] == nil {
-			t.Errorf("AC9: %s answers %s", tool.Name, text)
+			t.Errorf("AC9: %s answers %s", tool, text)
 			continue
 		}
 		page, _ := got["page"].(string)
 		if !strings.HasPrefix(page, server+"/f/") {
-			t.Errorf("AC5: %s names the page %q", tool.Name, page)
-		} else if shown := b.Open(page); shown.Status != http.StatusOK || tool.Name != "factories" && !strings.Contains(shown.Body, "north") {
-			t.Errorf("AC5: the page %s of %s answers %d", page, tool.Name, shown.Status)
+			t.Errorf("AC5: %s names the page %q", tool, page)
+		} else if shown := b.Open(page); shown.Status != http.StatusOK || tool != "factories" && !strings.Contains(shown.Body, "north") {
+			t.Errorf("AC5: the page %s of %s answers %d", page, tool, shown.Status)
 		}
-		if slices.Contains([]string{"overview", "stories", "story", "text"}, tool.Name) && !strings.Contains(text, "Ode to rain") {
-			t.Errorf("AC9: %s does not hold the story: %s", tool.Name, text)
+		if slices.Contains([]string{"overview", "stories", "story", "text"}, tool) && !strings.Contains(text, "Ode to rain") {
+			t.Errorf("AC9: %s does not hold the story: %s", tool, text)
 		}
 	}
 	if said := s.Log.String(); said != "" {
@@ -318,11 +300,11 @@ func TestAC1AClientConnectsWithTheAddressAlone(t *testing.T) {
 		want           string
 	}{
 		"the oldest revision":       {"initialize", `{"protocolVersion":"2024-11-05","capabilities":{},"clientInfo":{"name":"plain","version":"1"}}`, nil, `"protocolVersion":"2024-11-05"`},
-		"the oldest, for the tools": {"tools/list", `{}`, nil, `"name":"overview"`},
+		"the oldest, for the tools": {"tools/list", `{}`, nil, `"name":"read"`},
 		"2025-11-25":                {"tools/call", `{"name":"factories","arguments":{}}`, []string{"MCP-Protocol-Version", "2025-11-25"}, `north`},
-		"the newest revision":       {"tools/list", `{` + newest + `}`, modern("tools/list"), `"name":"overview"`},
+		"the newest revision":       {"tools/list", `{` + newest + `}`, modern("tools/list"), `"name":"read"`},
 		"the newest, for a tool":    {"tools/call", `{"name":"factories","arguments":{},` + newest + `}`, append(modern("tools/call"), "Mcp-Name", "factories"), `north`},
-		"a server behind a proxy":   {"tools/list", `{}`, []string{"Host", "server.example"}, `"name":"overview"`},
+		"a server behind a proxy":   {"tools/list", `{}`, []string{"Host", "server.example"}, `"name":"read"`},
 	} {
 		if status, header, body := rpc(t, server, token, c.method, c.params, c.header...); status != http.StatusOK || header.Get("Content-Type") != "application/json" || !strings.Contains(body, c.want) {
 			t.Errorf("AC1: %s: %d %v %s", name, status, header, body)
@@ -597,10 +579,10 @@ func TestAC6TextOfAFactoryIsMarkedAsData(t *testing.T) {
 	f.send()
 	session := connected(t, s, server, b)
 	found := map[string]bool{}
-	for tool, args := range callsOf {
-		if tool == "stories" {
-			args = map[string]any{"factory": "north"}
-		}
+	calls := maps.Clone(callsOf)
+	calls["stories"] = map[string]any{"factory": "north"}
+	calls["read"] = map[string]any{"detailed": true, "parts": map[string]any{"stories": map[string]any{}, "events": map[string]any{}, "story": map[string]any{"story": "sto_1"}}}
+	for tool, args := range calls {
 		text, _ := called(t, session, tool, args)
 		var got struct {
 			Notice, Page string
@@ -767,6 +749,13 @@ func TestAC8EachCallIsCounted(t *testing.T) {
 	call(`{"name":"overview","arguments":{"factory":"south"}}`)
 	call(`{"name":"overview","arguments":{"north":true}}`)
 	call(`{"name":"no such tool","arguments":{}}`)
+	call(`{"name":"read","arguments":{"parts":{"stories":{}}}}`)
+	call(`{"name":"read","arguments":{"parts":{"stories":{}},"wait":"1s"}}`)
+	for outcome, want := range map[string]int{"answered": 1, "held": 1} {
+		if got := count("read", outcome); got != want {
+			t.Errorf("%d calls of read were %s, and not %d", got, outcome, want)
+		}
+	}
 	cloudtest.Exec(t, s.Server, "ALTER TABLE cloud.events RENAME TO gone")
 	if body := call(`{"name":"overview","arguments":{"factory":"north"}}`); !strings.Contains(body, "the service failed, and its log says why") || strings.Contains(body, "events") {
 		t.Errorf("AC8: a fault of the server is told as %s", body)
@@ -817,12 +806,6 @@ func TestAC2TheOverviewToolTakesThePagesOfTheNewLists(t *testing.T) {
 	f.send()
 	s.Issuer.SignIn(annIdentity)
 	session := connected(t, s, server, browsertest.New(t, nil))
-	tools, err := session.ListTools(t.Context(), nil)
-	if err != nil || !slices.ContainsFunc(tools.Tools, func(tool *mcp.Tool) bool {
-		return tool.Name == "overview" && strings.Contains(tool.Description, "what waits for the orchestrator, what is on hold")
-	}) {
-		t.Errorf("AC2: the tool does not name the lists: %v", err)
-	}
 	text, fault := called(t, session, "overview", map[string]any{"factory": "north", "for_the_orchestrator_page": 2, "on_hold_page": 2})
 	var got struct{ Data pages.OverviewAnswer }
 	if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
