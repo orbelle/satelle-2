@@ -16,7 +16,7 @@ const standing = home + "status"
 
 var (
 	aDot   = regexp.MustCompile(`<span class="dot (tone-[a-z]+)" role="img" aria-label="([^"]*)"`)
-	aBadge = regexp.MustCompile(`<span class="badge (tone-[a-z]+)">([^<]*)</span>`)
+	aBadge = regexp.MustCompile(`<span class="(?:badge|word) (tone-[a-z]+)">([^<]*)</span>`)
 )
 
 func markOf(row string) (dot, badge string) {

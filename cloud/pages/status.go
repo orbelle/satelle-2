@@ -71,15 +71,15 @@ func (p page) AgentStatus() table {
 	t.Class += " standing"
 	t.Heads = slices.Insert(t.Heads, 2, "Until")
 	for i, a := range first {
-		r, until := &t.Rows[i], cell{Class: "until"}
+		r, ends := &t.Rows[i], cell{Class: "until"}
 		if found, is := stuck[a.Name]; is {
 			r.Cells[1].Badge = &chip{Class: levels[found.Level], Text: found.Trouble}
 			if !found.Until.IsZero() {
-				until.Text = p.lasts(issue{Issue: found}).Text
+				ends.Text = until(found.Until)
 			}
 		}
 		r.Cells[0].Tone, r.Cells[0].Text = r.Cells[1].Badge.Class, r.Cells[1].Badge.Text
-		r.Cells = slices.Insert(r.Cells, 2, until)
+		r.Cells = slices.Insert(r.Cells, 2, ends)
 	}
 	return t
 }

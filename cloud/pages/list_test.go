@@ -99,8 +99,8 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 		t.Fatalf("AC1: the rows are %v", got)
 	}
 	row := w.rowOf(body, "sto_1")
-	if got, want := texts(chipped.FindAllStringSubmatch(row, -1)), []string{"verse"}; !slices.Equal(got, want) {
-		t.Errorf("AC1: the chips are %q, and not %q", got, want)
+	if got := texts(chipped.FindAllStringSubmatch(row, -1)); len(got) != 0 {
+		t.Errorf("AC1: the closed row has the chips %q", got)
 	}
 	began := ""
 	for _, e := range w.source.events["fac_1"] {
@@ -108,7 +108,7 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 			began = e.At[:len("2026-12-22T01:02:03")]
 		}
 	}
-	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + began + `Z">`} {
+	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + began + `Z" title="`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("AC1: the row lacks %s:\n%s", want, row)
 		}
@@ -376,8 +376,8 @@ func TestTheLabelOfAStepIsTheSameWhateverItsPlaceAndVersion(t *testing.T) {
 	})
 	body := w.page(listed + "?ended=1")
 	for id, step := range map[string]string{"sto_early": "idea", "sto_late": "idea", "sto_2": "inking", "sto_5": "idea", "sto_1": "binned"} {
-		if row, badge := w.rowOf(body, id), `<button class="badge at-step" name="step" value="`+step+`" form="finds">`+step+`</button>`; !strings.Contains(row, badge) {
-			t.Errorf("%s lacks %s: %s", id, badge, row)
+		if row, word := w.rowOf(body, id), `<button class="word at-step" name="step" value="`+step+`" form="finds">`+step+`</button>`; !strings.Contains(row, word) {
+			t.Errorf("%s lacks %s: %s", id, word, row)
 		}
 	}
 }
@@ -460,7 +460,7 @@ func TestOpenStoriesComeFirstAC4(t *testing.T) {
 }
 
 func grouped(body string) []string {
-	_, groups, _ := strings.Cut(body, `<section class="group">`)
+	_, groups, _ := strings.Cut(body, `<section class="group"><h2>`)
 	return entriesOf(groups)
 }
 
@@ -850,7 +850,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 
 	for i := range 100 {
 		id := fmt.Sprintf("sto_%03d", i)
-		w.create(id, engine.Created{Title: strings.Repeat("語", 190), Category: strings.Repeat("c", 900)})
+		w.create(id, engine.Created{Title: strings.Repeat("語", 1200)})
 		w.must(w.book.Pause(id, "", time.Time{}, "the mill has burnt down", keeper))
 	}
 	body := w.page(listed + "?q=burnt")

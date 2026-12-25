@@ -79,11 +79,11 @@ func TestRequestsStandByStatusWithTheNewestFirst(t *testing.T) {
 	w.equal("the statuses", headsOf(body), "unheard 2", "growing 1")
 	w.equal("the requests", entriesOf(body), "ask_4", "ask_3", "ask_1")
 	for id, want := range map[string]string{
-		"ask_1": "ask_1 growing next slack Two wishes 1 of 3 done 20",
-		"ask_3": "ask_3 unheard backlog the terminal One more verse — 20",
+		"ask_1": "ask_1 growing next Two wishes",
+		"ask_3": "ask_3 unheard backlog One more verse",
 	} {
-		if got := words(w.rowOf(body, id)); !strings.HasPrefix(got, want) || !strings.HasSuffix(got, " UTC") {
-			t.Errorf("%s stands as %q, and not as %q with its age", id, got, want)
+		if got := w.ageless(id, w.rowOf(body, id)); got != want {
+			t.Errorf("%s stands as %q, and not as %q", id, got, want)
 		}
 	}
 	w.apply(func(set *engine.Set) {
@@ -169,6 +169,8 @@ func TestAnOpenedRequestShowsItsWordsWhoAskedAndItsStories(t *testing.T) {
 		t.Errorf("it was asked by %q", by)
 	}
 	w.showsField("its origin", detail, "From", "slack #shop")
+	w.showsField("its source", detail, "Source", "slack")
+	w.showsField("its progress", detail, "Progress", "0 of 3 done")
 	w.showsField("its stories", detail, "Stories", "An old song step :idea The song step :idea repository :abbey The map step :idea repository :mill")
 	stories := linksOf(fieldsOf(detail)["Stories"])
 	w.equal("they lead to their pages", hrefs(stories), listed+"/sto_open", listed+"/sto_song", listed+"/sto_map")
@@ -398,9 +400,9 @@ func TestTheInboxWorksWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T)
 			}
 			want := []string{"ID", "Source", "Progress"}
 			if width == 1440 {
-				want = nil
+				want = []string{"Source", "Progress"}
 			}
-			w.equal(at+" the opened row repeats", seen.Narrow, want...)
+			w.equal(at+" the opened row has", seen.Narrow, want...)
 			var bad []string
 			if c.Run(unreadable, &bad); len(bad) != 0 {
 				t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))

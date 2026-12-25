@@ -207,7 +207,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 			t.Errorf("with an open message %s is in %q", id, got)
 		}
 		line := w.line(home+"needs", "s-"+id)
-		if got := words(between(line, `<td class="who" data-label="who">`, "</td>")); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
+		if got := words(between(line, `<td class="who">`, "</td>")); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
 			t.Errorf("WHO of %s is %q, and not %q", id, got, who)
 		}
 		w.showsField("the opened "+id, rowsOf(w.page(opens(home+"needs", id)))["s-"+id], "Message", inLine)
@@ -242,7 +242,7 @@ func TestAListInShortStillSaysThatAMessageWaits(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	for i := range 100 {
-		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("語", 190), Tags: []string{strings.Repeat("t", 900), strings.Repeat("u", 900)}, Category: strings.Repeat("c", 900)})
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat("語", 1200), Tags: []string{strings.Repeat("t", 900), strings.Repeat("u", 900)}})
 	}
 	_, err := w.book.Tell("sto_050", "Hold it", keeper)
 	w.must(err)

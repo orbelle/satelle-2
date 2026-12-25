@@ -117,22 +117,17 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")
 	t.Name = g.Label
-	t.lists([]string{"ID", "Status", "Who", "Source", "Title", "Stories", "Age"})
-	t.Class += " wished"
+	t.lists()
 	for _, it := range g.holds {
 		r := p.row(it.ID, "")
 		r.Key = "s-" + it.ID
-		status := badge("", g.Label)
-		status.Class, status.Label = "stage", "status"
 		e, listed := p.kept.placed[it.ID]
 		if !listed {
 			e = placed{it: it}
 		}
-		done := p.kept.done(it)
-		r.Cells = []cell{{Class: "id", ID: it.ID}, status, {Class: "who", Names: p.awaited(e), Label: "who"}, {Class: "source", Text: it.Source(cloud.Means).Source},
-			{Class: "says", Turn: cmp.Or(it.Title, it.ID)}, {Class: "category", Text: done}, {Class: "updated", Ago: it.Raised.At}}
+		r.Cells = inPlaces(cell{ID: it.ID}, plain(chip{Text: g.Label}), cell{Names: p.awaited(e)}, cell{Turn: cmp.Or(it.Title, it.ID)}, p.age(it.Raised.At))
 		if r.Open {
-			r.Fields = p.wished(it, done)
+			r.Fields = p.wished(it)
 			r.Leads = point{Href: p.Story(it.ID), Text: "Open the request"}
 		}
 		t.Rows = append(t.Rows, r)
@@ -140,11 +135,11 @@ func (p page) Requests(g requests) table {
 	return t
 }
 
-func (p page) wished(it *engine.Item, done string) []field {
+func (p page) wished(it *engine.Item) []field {
 	fields := []field{
 		{Label: "ID", Class: "narrow", Copy: it.ID},
-		{Label: "Source", Class: "narrow", Text: it.Source(cloud.Means).Source},
-		{Label: "Progress", Class: "narrow", Text: done},
+		{Label: "Source", Text: it.Source(cloud.Means).Source},
+		{Label: "Progress", Text: p.kept.done(it)},
 		{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},
 		{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At},
 		{Label: "From", Text: from(it)},

@@ -517,7 +517,7 @@ func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs", "sto_waits", "sto_queue")
-	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator Title of sto_stopped: no ink 20")
+	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped attic orchestrator Title of sto_stopped: no ink")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -607,7 +607,7 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
 	}
 	w.shows(listed+"?q=nothing", "Nothing fits.")
-	w.shows(listed+"?show=queues%2Fmonday", "Queue — monday")
+	w.shows(listed+"?show=queues%2Fmonday", "Queue empty — monday —")
 	w.shows(listed+"?show=queues%2Fmonday&open=queue-monday", "Why it waits queue monday holds nothing")
 	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse&open=sto_4")), "sto_1", "sto_3", "sto_5", "sto_4")
 	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {

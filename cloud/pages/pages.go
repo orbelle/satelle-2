@@ -11,6 +11,7 @@ import (
 	"html/template"
 	"net/http"
 	"net/url"
+	"regexp"
 	"slices"
 	"strings"
 	"sync"
@@ -517,8 +518,10 @@ func tagOf(body []byte) string {
 	return `"` + digest(body) + `"`
 }
 
+var seconds = regexp.MustCompile(` ?[0-9]+s</time>`)
+
 func untimed(body []byte, mark string) string {
-	return tagOf(bytes.Replace(body, []byte(mark), nil, 1))
+	return tagOf(seconds.ReplaceAll(bytes.Replace(body, []byte(mark), nil, 1), []byte("</time>")))
 }
 
 func digest(data []byte) string {

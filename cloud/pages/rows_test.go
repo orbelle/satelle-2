@@ -148,17 +148,17 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			}
 		}
 	}
-	w.has("AC1: a closed run", words(w.line(home, "s-sto_6")), "sto_6 idea worthy @ nuc Epic 20")
+	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 idea worthy @ nuc Epic")
 	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Tags workflow :essay Machine nuc, since 20")
-	w.has("AC1: a closed wait", words(w.line(home+"start/idea", "s-sto_5")), "sto_5 idea backlog Untouched haiku 20")
+	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 idea backlog Untouched haiku")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
-	w.has("AC1: a closed queue", w.closed("queue-monday"), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator —")
+	w.equal("AC1: a closed queue", []string{w.ageless("AC1: a closed queue", w.line(where("queue-monday"), "queue-monday"))}, "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
 	w.has("AC1: an open queue", w.opened("queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator", "Carries 1 Ballad")
-	w.has("AC1: a closed row of what needs a person", words(w.line(home+"needs", "s-sto_3")), "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry verse 20")
+	w.equal("AC1: a closed row of what needs a person", []string{w.ageless("AC1: a closed row of what needs a person", w.line(home+"needs", "s-sto_3"))}, "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry")
 	w.has("AC1: an open row of what needs a person", w.openedAt(home+"needs", "s-sto_3"), "the ink ran dry", "Next waits for a move to inking")
-	w.has("AC1: a closed row of a queue for the orchestrator", words(w.line(home+"stopped", "queue-monday")), "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator —")
+	w.equal("AC1: a closed row of a queue for the orchestrator", []string{w.ageless("AC1: a closed row of a queue for the orchestrator", w.line(home+"stopped", "queue-monday"))}, "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
 	w.has("AC1: an open row of a queue for the orchestrator", w.openedAt(home+"stopped", "queue-monday"), "queue monday holds 1 and waits to be started by orchestrator who :orchestrator kind :do queue :monday")
-	w.has("AC1: a closed row of what is on hold", words(w.line(home+"hold", "s-sto_7")), "sto_7 idea on hold Haiku 20")
+	w.equal("AC1: a closed row of what is on hold", []string{w.ageless("AC1: a closed row of what is on hold", w.line(home+"hold", "s-sto_7"))}, "sto_7 idea on hold Haiku")
 	w.has("AC1: an open row of what is on hold", w.openedAt(home+"hold", "s-sto_7"), "Why it waits on hold until it is taken off: no paper", "Next is on hold until it is taken off: no paper")
 }
 
@@ -578,8 +578,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 
 	const styles = `(() => { const of = (e, names) => names.map(n => getComputedStyle(e).getPropertyValue(n)).join(' ');
 		const row = document.querySelector('tr.row');
-		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.turn'), ['font-size', 'color', 'text-decoration-line']),
-			of(row.querySelector('.badge'), ['font-size', 'padding', 'border-radius', 'text-transform', 'letter-spacing'])); })()`
+		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.turn'), ['font-size', 'color', 'text-decoration-line'])); })()`
 	var ours, theirs []string
 	c.Open(base + standing)
 	c.Wait("document.querySelector('#machine-4')")

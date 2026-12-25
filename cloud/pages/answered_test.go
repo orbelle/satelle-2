@@ -434,7 +434,7 @@ func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 	w.source.beat(working(4, "nuc"))
 	action := w.asks("sto_1", choosing)
 	w.asks("sto_2", errand)
-	w.create("sto_3", engine.Created{Title: "Ode"})
+	w.create("sto_3", engine.Created{Title: "Ode", Category: "verse"})
 	question := w.toPatron("sto_3")
 	r := w.reader()
 	reply := r.answers("sto_1", "2")
@@ -452,6 +452,7 @@ func TestAnAnswerThatCanBeTakenBackStandsBelowTheOpenActions(t *testing.T) {
 			if detail := rowsOf(w.as(person, opens(needs, a.ID)))[a.ID]; !offersBack(detail, a) || !strings.Contains(detail, listed+"/"+a.About) {
 				t.Errorf("the opened row of %s has no button or no link to its story for %s: %s", a.About, person, words(detail))
 			}
+			w.showsField("the opened row of what was answered", rowsOf(w.as(person, opens(needs, a.ID)))[a.ID], "Category", map[string]string{"sto_1": "", "sto_3": "verse"}[a.About])
 			for _, path := range []string{atNow, filter(engine.InActions)} {
 				if _, there := rowsOf(w.as(person, path))[a.ID]; there {
 					t.Errorf("%s has a row for the answer to %s", path, a.About)

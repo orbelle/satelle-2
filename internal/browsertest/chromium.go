@@ -310,6 +310,25 @@ func (c *Chromium) Type(text string) {
 	c.call("Input.insertText", map[string]any{"text": text}, nil)
 }
 
+type Heard struct{ Role, Name string }
+
+func (c *Chromium) Heard() (all []Heard) {
+	c.t.Helper()
+	var tree struct {
+		Nodes []struct {
+			Ignored    bool
+			Role, Name struct{ Value any }
+		}
+	}
+	c.call("Accessibility.getFullAXTree", map[string]any{}, &tree)
+	for _, n := range tree.Nodes {
+		if !n.Ignored {
+			all = append(all, Heard{fmt.Sprint(n.Role.Value), fmt.Sprint(n.Name.Value)})
+		}
+	}
+	return all
+}
+
 func (c *Chromium) Scripts(on bool) {
 	c.t.Helper()
 	c.call("Emulation.setScriptExecutionDisabled", map[string]any{"value": !on}, nil)

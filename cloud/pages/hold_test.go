@@ -57,8 +57,8 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.must(w.book.Do(w.next("sto_4"), machine, ""))
 	w.toPatron("sto_1")
 
-	const heads = " ID Step Who Title Category Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator")
+	const heads = " ID State Who Title Age "
+	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku")
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 3")
@@ -218,10 +218,10 @@ func TestTheQuestionOfAGateNamesTheOrchestratorUntilItIsPassedOn(t *testing.T) {
 			t.Errorf("%s Actions in the menu is in amber: %t\n%s", when, !want, entry)
 		}
 	}
-	w.has("before it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide orchestrator Does Ode please? 20", question))
+	w.equal("before it is passed on", []string{w.ageless("before it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide orchestrator Does Ode please?", question))
 	w.has("before it is passed on", w.openedAt(needs, "s-sto_1"), "who :orchestrator")
 	coloured("before it is passed on", false)
 	w.must(w.book.Release(question, "yes It scans well.", keeper))
-	w.has("once it is passed on", words(w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Does Ode please? 20", question))
+	w.equal("once it is passed on", []string{w.ageless("once it is passed on", w.line(needs, "s-sto_1"))}, fmt.Sprintf("%d decide operator Does Ode please?", question))
 	coloured("once it is passed on", true)
 }

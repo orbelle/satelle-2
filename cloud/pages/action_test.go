@@ -133,13 +133,11 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		time.Sleep(time.Hour)
 		second, err := w.book.Ask("sto_2", choosing, keeper)
 		w.must(err)
-		asked := time.Now().UTC().Format("2006-01-02 15:04") + " UTC"
-		before := time.Now().Add(-time.Hour).UTC().Format("2006-01-02 15:04") + " UTC"
 		time.Sleep(time.Hour)
 		for _, path := range []string{home, needs} {
 			for key, want := range map[string]string{
-				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper (Ode) %s", first, before),
-				"s-sto_2": fmt.Sprintf("%d decide operator Which ink (Sonnet) %s", second, asked),
+				"s-sto_1": fmt.Sprintf("%d do operator Fetch the paper (Ode) 2h 0m", first),
+				"s-sto_2": fmt.Sprintf("%d decide operator Which ink (Sonnet) 1h 0m", second),
 			} {
 				if got := words(w.line(path, key)); got != want {
 					t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
@@ -635,15 +633,15 @@ func TestTheTitleOfAnActionSaysWhatIsAskedAndAboutWhichStory(t *testing.T) {
 	plain := w.wonders("sto_8")
 	for _, path := range []string{home, needs, filter(engine.InActions)} {
 		for key, want := range map[string]string{
-			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper (Title of sto_6) ", doing),
-			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please? 20", question),
-			"s-sto_8":      fmt.Sprintf("%d decide operator Is it good? (Title of sto_8) ", plain),
-			"s-sto_1":      "sto_1 inking operator Ode to rain: patron is asked to pass it ",
-			"s-sto_3":      "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry ",
-			"queue-monday": "Queue operator queue monday holds 1 and waits to be started by person —",
+			"s-sto_6":      fmt.Sprintf("%d do operator Fetch the paper (Title of sto_6)", doing),
+			"s-sto_7":      fmt.Sprintf("%d decide operator Does Title of sto_7 please?", question),
+			"s-sto_8":      fmt.Sprintf("%d decide operator Is it good? (Title of sto_8)", plain),
+			"s-sto_1":      "sto_1 inking operator Ode to rain: patron is asked to pass it",
+			"s-sto_3":      "sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
+			"queue-monday": "Queue waits operator queue monday holds 1 and waits to be started by person",
 		} {
-			if got := words(w.line(path, key)); !strings.HasPrefix(got, want) {
-				t.Errorf("%s of %s is %q, and does not begin with %q", key, path, got, want)
+			if got := w.ageless(path, w.line(path, key)); got != want {
+				t.Errorf("%s of %s is %q, and not %q", key, path, got, want)
 			}
 		}
 		w.hides(path, "only you")
