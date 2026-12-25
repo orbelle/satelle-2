@@ -35,9 +35,6 @@ func role(t *testing.T, d cloudtest.Database, name, with string) (login, address
 	t.Helper()
 	login = d.ServerRole + "_" + name
 	cloudtest.Exec(t, d.Owner, "CREATE ROLE "+login+" "+with+" PASSWORD '"+cloudtest.Password+"'")
-	t.Cleanup(func() {
-		cloudtest.Exec(t, d.Owner, "DROP OWNED BY "+login+" CASCADE", "DROP ROLE "+login)
-	})
 	u, err := url.Parse(d.Server)
 	must(t, err)
 	u.User = url.UserPassword(login, cloudtest.Password)
@@ -189,8 +186,6 @@ func TestAC2TheServerMakesTheLoginOfTheHubWhenItMay(t *testing.T) {
 	other, _ := role(t, d, "other", "NOLOGIN")
 	cloudtest.Exec(t, d.Owner, "GRANT "+maker+" TO "+switcher+" WITH INHERIT FALSE", "GRANT "+d.ServerRole+" TO "+switcher+" WITH SET FALSE",
 		"GRANT CREATE ON DATABASE "+strings.TrimSuffix(d.ServerRole, "_server")+" TO "+switcher, "DROP ROLE "+other)
-	t.Cleanup(func() { cloudtest.Exec(t, d.Owner, "CREATE ROLE "+other) })
-	t.Cleanup(func() { cloudtest.Exec(t, d.Owner, "DROP OWNED BY "+other, "DROP ROLE "+other) })
 	s.Address, s.HubLogin = address, other
 	said, err := started(t, s)
 	if err != nil || strings.Contains(said, "right") {

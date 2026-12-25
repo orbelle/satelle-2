@@ -2890,14 +2890,39 @@ story or an action.
 ### Prerequisites
 
 - Go at the version `go.mod` names, `make` and `git`.
-- Postgres for the Postgres tests: `SATELLE_TEST_POSTGRES_URL` set to a
-  server whose user may create schemas, or Docker, which `cmd/with-postgres`
-  (and a plain `go test`, once per package) uses to start a throwaway
+- Postgres for the Postgres tests. The machine decides which: it gives
+  `SATELLE_TEST_POSTGRES_URL`, or it has Docker.
+- With `SATELLE_TEST_POSTGRES_URL` the tests use the server that it names, and
+  Docker is not called for Postgres. The machine gives:
+  - a `postgres://` address that leads straight to the server, not through a
+    pooler that shares sessions;
+  - Postgres 17, as in the container;
+  - a login that is a superuser;
+  - room for the connections of the tests. The container allows 400.
+
+  **It is never the database of a server in use, nor any database on that
+  server.** A database that holds the tables of a Satelle server is refused
+  before anything is written, but only the database that the address names is
+  looked at.
+
+  Names that begin with `satelle_test_` belong to the tests, and databases and
+  roles with such a name are removed. A run removes its own when it ends. What a
+  killed run left is removed by the next run. Several runs can use one server at
+  the same time.
+- Without the address, `cmd/with-postgres` (and a plain `go test`, once per
+  package) uses Docker to start a throwaway
   `postgres:17-alpine` container. The container keeps its data in memory, on
   a tmpfs of at most 1 GB.
   A guard process in a session of its own removes the container when the run
   ends, also when the run is killed with SIGKILL. When the guard is killed too,
   the container ends by itself.
+- When no Postgres can be reached in either way, `with-postgres` does not run its
+  command. It exits 69, and its first line begins
+  `with-postgres: no Postgres for the tests: ` and says what is missing. Any
+  other code but 2, which is a wrong call, comes from the command or from the
+  removal after it. `go run` turns 69 into 1 and prints `exit status 69`, and
+  `make` ends with 2, so a script that goes through them looks for the line.
+- The tests of the container itself are skipped where an address is given.
 - Rootless Docker is supported, as is rootful Docker. `with-postgres` needs
   three things from it: the `docker` CLI on PATH talking to a running daemon
   (the current Docker context, or `DOCKER_HOST`); the `postgres:17-alpine`
@@ -2910,7 +2935,7 @@ story or an action.
   Docker reports one already allocated. It changes no Docker or sysctl
   setting. If Postgres in the container logs it is ready but the published
   port still refuses connections 10 seconds later, `with-postgres` removes
-  the container and exits 1 with a message naming the port, the Docker
+  the container and exits 69 with a message naming the port, the Docker
   context and "published port not reachable from the host": the host's
   port forwarding is the thing to fix.
 

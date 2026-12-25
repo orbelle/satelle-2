@@ -16,12 +16,9 @@ import (
 
 func TestMain(m *testing.M) { os.Exit(Main(m)) }
 
-// AC5: with neither SATELLE_TEST_POSTGRES_URL nor docker, the Postgres tests
-// fail with a message saying how to provide Postgres; they never skip.
 func TestResolveWithoutPostgresSaysHow(t *testing.T) {
-	noEnv := func(string) string { return "" }
 	noDocker := func(string) (string, error) { return "", errors.New("not found") }
-	_, _, err := resolve(noEnv, noDocker)
+	_, _, err := resolve("", noDocker)
 	if err == nil {
 		t.Fatal("AC5: no Postgres and no docker must be an error")
 	}
@@ -32,26 +29,27 @@ func TestResolveWithoutPostgresSaysHow(t *testing.T) {
 	}
 }
 
-// AC5: given SATELLE_TEST_POSTGRES_URL, the tests use it, and never docker.
 func TestResolveUsesTheVariable(t *testing.T) {
-	env := func(k string) string {
-		if k == Env {
-			return "postgres://u@h/db"
-		}
-		return ""
-	}
+	address := Shared(t).Address
 	docker := func(string) (string, error) {
 		t.Fatal("AC5: docker looked up although the variable is set")
 		return "", nil
 	}
-	u, stop, err := resolve(env, docker)
-	if err != nil || u != "postgres://u@h/db" || stop != nil {
-		t.Fatalf("AC5: %q %v", u, err)
+	s, stop, err := resolve(address, docker)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.Address != address || stop != nil {
+		t.Errorf("AC5: the tests do not use the server that they are given")
+	}
+	if err := s.Close(t.Context()); err != nil {
+		t.Error(err)
+	}
+	if _, _, err := resolve("postgres://nobody@127.0.0.1:1/none", docker); err == nil {
+		t.Error("a server that does not answer is used")
 	}
 }
 
-// AC5: a host port docker picked but another container took is retried;
-// any other docker failure is not.
 func TestPortCollisionIsRetried(t *testing.T) {
 	for msg, want := range map[string]bool{
 		": docker: Error response from daemon: ... listen tcp4 127.0.0.1:32860: bind: address already in use": true,
@@ -197,6 +195,7 @@ esac
 }
 
 func TestAC3TheDataFolderOfARunningContainerIsATmpfs(t *testing.T) {
+	NeedsContainer(t)
 	server, stop, err := Start(context.Background())
 	if err != nil {
 		t.Fatal(err)
