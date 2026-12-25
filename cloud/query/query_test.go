@@ -150,8 +150,8 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 		t.Fatal(err)
 	}
 	var list query.PartList
-	if err := json.Unmarshal(text, &list); err != nil || len(list.Parts) != 8 || list.Version != 1 {
-		t.Fatalf("the parts are not eight of version 1: %v\n%s", err, text)
+	if err := json.Unmarshal(text, &list); err != nil || len(list.Parts) != 7 || list.Version != 1 {
+		t.Fatalf("the parts are not seven of version 1: %v\n%s", err, text)
 	}
 	var parts []string
 	for _, p := range list.Parts {
@@ -174,6 +174,7 @@ func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
 	}
 	for _, c := range []struct{ asks, want string }{
 		{`"wrong":{}`, `"wrong": there is ` + strings.Join(parts, ", ")},
+		{`"issues":{}`, "is in the part actions, with the kind blocker or limit: there is " + strings.Join(parts, ", ")},
 		{``, "the parts are " + strings.Join(parts, ", ")},
 		{`"stories":{"which":{}}`, `"which": there is where, give, order, most`},
 		{`"stories":{"where":{"parked":"yes"}}`, "parked is chosen by true or false"},

@@ -448,11 +448,11 @@ func TestTheNextPrimeDoesWhatTheLastOneDidNotSendAndOnlyOnce(t *testing.T) {
 	}
 	d.b.serve()
 	d.settled("act_stop")
-	n := len(d.b.events0())
+	n := len(byOthers(d.b.events0()))
 	must(t, d.b.obey(t.Context(), []cloud.Act{act, act}))
 	act.Back = true
 	must(t, d.b.obey(t.Context(), []cloud.Act{act}))
-	if now := len(d.b.events0()); now != n {
+	if now := len(byOthers(d.b.events0())); now != n {
 		t.Errorf("AC4: an act that is in the ledger made %d more events", now-n)
 	}
 	d.a.serve()

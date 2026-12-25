@@ -19,7 +19,7 @@ const (
 )
 
 const (
-	nobody = "nobody"
+	nobody = engine.ForNobody
 	silent = "the machine or its serve is off, or it does not reach the server"
 )
 
@@ -181,20 +181,35 @@ func (f Finder) ofStep(it *engine.Item, why string) Issue {
 
 func (f Finder) ofMessages(it *engine.Item) (found []Issue) {
 	for _, m := range it.Messages {
-		if m.State == engine.MessageWaits && m.Reason != "" {
-			who := nobody
-			if staff.NeedsPerson(m.Reason) {
-				who = engine.ForPerson
-			}
-			found = append(found, Issue{Key: fmt.Sprintf("issue-message-%d", m.ID), Name: f.title(it.ID), Trouble: "not sent", Level: Slows, For: who, Acted: f.Acted(it.ID, ""),
-				Follows: "A message to whoever asked for " + f.title(it.ID) + " waits", Reason: m.Reason, Since: m.Stood, Item: it.ID})
-		}
+		found = append(found, f.ofMessage(it, m)...)
 	}
 	return found
 }
 
+func (f Finder) ofMessage(it *engine.Item, m engine.Message) []Issue {
+	if m.State != engine.MessageWaits || m.Reason == "" {
+		return nil
+	}
+	who := nobody
+	if staff.NeedsPerson(m.Reason) {
+		who = engine.ForPerson
+	}
+	return []Issue{{Key: fmt.Sprintf("issue-message-%d", m.ID), Name: f.title(it.ID), Trouble: "not sent", Level: Slows, For: who, Acted: f.Acted(it.ID, ""),
+		Follows: "A message to whoever asked for " + f.title(it.ID) + " waits", Reason: m.Reason, Since: m.Stood, Item: it.ID}}
+}
+
+func (i Issue) away() bool { return strings.HasPrefix(i.Key, "issue-away-") }
+
+func (i Issue) limits() bool { return strings.HasPrefix(i.Key, "issue-limit-") }
+
+func (m Machine) quiet() bool {
+	return m.Stopped() || m.TakesNone() || m.Remote != nil && !m.Remote.Ending.IsZero() && !m.Remote.Failed
+}
+
+func (m Machine) counts() bool { return !m.quiet() && !m.Gone && m.Cannot() == "" && m.Serves }
+
 func OfMachine(m Machine, works []Machine) []Issue {
-	if m.ID == 0 || m.Stopped() || m.TakesNone() || m.Remote != nil && !m.Remote.Ending.IsZero() && !m.Remote.Failed {
+	if m.ID == 0 || m.quiet() {
 		return nil
 	}
 	i := Issue{Key: fmt.Sprintf("issue-away-%d", m.ID), Name: m.Short, For: engine.ForOrchestrator, Level: Stops, Follows: "No machine takes work", On: []Machine{m}}

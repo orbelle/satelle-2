@@ -161,6 +161,7 @@ type State struct {
 	Moved    map[Spot]time.Time
 
 	Schedules map[string]*Timetable
+	Troubles  []Trouble
 
 	strays   []Stray
 	landings map[string]*landings
@@ -708,6 +709,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "branch.") {
 		if err := f.strayed(e); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
+		}
+	}
+	if strings.HasPrefix(e.Operation, "trouble.") {
+		if err := f.troubled(e); err != nil {
+			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 		}
 	}
 	if strings.HasPrefix(e.Operation, "talk.") {

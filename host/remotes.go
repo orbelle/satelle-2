@@ -370,7 +370,7 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 			return false
 		}
 	}
-	who, _, _ := f.pick(ctx, c, a, f.isLate(a))
+	who, _, _, _ := f.pick(ctx, c, a, f.isLate(a))
 	return who == ""
 }
 

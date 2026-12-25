@@ -527,6 +527,9 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 			return it, it.Call.First, nil
 		}
 	}
+	if t, open := b.f.state.trouble(action); open {
+		return nil, true, t.noAnswer()
+	}
 	none := refuse("there is no open action %d", action)
 	if action == 0 || action > b.f.head.Sequence {
 		return nil, false, none

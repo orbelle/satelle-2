@@ -832,39 +832,50 @@ func (f *Factory) assign(ctx context.Context, a engine.Action) (who, why string,
 }
 
 func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
+	who, why, full, missing := f.seatOf(ctx, c, a, late)
+	t := tried{of: nowOf(a)}
+	if strings.HasPrefix(why, nobody) {
+		t.nowhere, t.why, t.missing = true, why, missing
+	}
+	f.tried.Store(pieceOf(a), t)
+	return who, why, full
+}
+
+func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
 		if why := f.bound(a.Item, f.me()); why != "" {
-			return "", why, nil
+			return "", why, nil, nil
 		}
 		if !engine.Fits(a.Labels, nil, late) {
-			return "", noLabel, nil
+			return "", noLabel, nil, nil
 		}
 		if why := f.sated(f.remoteID, a); why != "" {
-			return "", why, nil
+			return "", why, nil, nil
 		}
 		tools, err := f.toolNeeds(ctx, a)
 		if err != nil {
-			return "", err.Error(), nil
+			return "", err.Error(), nil, nil
 		}
-		if why, surely := f.able.offer(nil).hasNot(tools); surely {
-			return "", nobody + why, nil
+		has := f.able.offer(nil)
+		if why, surely := has.hasNot(tools); surely {
+			return "", nobody + why, nil, has.missing(tools)
 		} else if why != "" {
-			return "", why, nil
+			return "", why, nil, nil
 		}
 		if !check {
 			if why := f.passedOver(a, f.me()); why != "" {
-				return "", why, nil
+				return "", why, nil, nil
 			}
 			why, crowded := f.room(ctx, a)
 			if crowded {
 				full = []string{f.me()}
 			}
 			if why != "" {
-				return "", why, full
+				return "", why, full, nil
 			}
 		}
-		return f.me(), "", nil
+		return f.me(), "", nil, nil
 	}
 	return f.pick(ctx, c, a, late)
 }
@@ -883,6 +894,13 @@ type pieceNow struct {
 }
 
 func nowOf(a engine.Action) pieceNow { return pieceNow{a.Visit, a.Attempt, a.Kind, a.Revision.ID} }
+
+type tried struct {
+	of      pieceNow
+	nowhere bool
+	why     string
+	missing []string
+}
 
 type labelWait struct {
 	of    pieceNow
@@ -935,11 +953,11 @@ func (f *Factory) sated(id string, a engine.Action) (why string) {
 	return why
 }
 
-func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full []string) {
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
-		return "", err.Error(), nil
+		return "", err.Error(), nil, nil
 	}
 	var whys []string
 	most, busy, has, labelled := 0, f.busy(c), f.has(c), false
@@ -978,6 +996,9 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		if why != "" {
 			mayYet, lacks = mayYet || is == perhaps || is == crowded, lacks || is == wanting
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
+			if is == wanting {
+				missing = append(missing, f.missingAt(ctx, h, a, target)...)
+			}
 			continue
 		}
 		o, _ := f.offerOf(h)
@@ -997,12 +1018,12 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		if lacks && !mayYet {
 			why = nobody + why
 		}
-		return "", why, full
+		return "", why, full, missing
 	}
 	if labelled {
 		f.labelled.Delete(pieceOf(a))
 	}
-	return who, "", nil
+	return who, "", nil, nil
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
@@ -1016,7 +1037,6 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return why, never
 	}
 	o, ok := f.offerOf(h)
-	var needs []string
 	if why := h.Cannot(); !h.This && why != "" {
 		return why, never
 	}
@@ -1057,29 +1077,13 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "the files of an item with no repository would be lost with this machine", never
 		}
 	}
-	reads := slices.Contains(o.Has, readingOf(target))
+	reads := o.reads(target)
 	if reads && a.Left {
 		return fmt.Sprintf("it only reads repository %s, and this work left a commit on such a machine before", target), wanting
 	}
-	if (!h.This || f.role.started) && !(reads && commitsNothing(a)) {
-		needs = append(needs, remoteOf(target))
-	}
-	tools, err := f.toolNeeds(ctx, a)
+	needs, err := f.needsAt(ctx, h, o, a, target)
 	if err != nil {
 		return err.Error(), perhaps
-	}
-	needs = append(needs, tools...)
-	if target != "" {
-		needs = append(needs, repositoryOf(target))
-	}
-	if commit := f.trialOf(a.Item); commit != "" {
-		needs = append(needs, commitOf(commit))
-	}
-	if a.Agent != "" {
-		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
-	}
-	for _, name := range a.Secrets {
-		needs = append(needs, secretOf(name))
 	}
 	if why, surely := o.hasNot(needs); surely {
 		return why, wanting
@@ -1105,6 +1109,38 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return o.Full, crowded
 	}
 	return crowdedOr(why, full)
+}
+
+func (o offer) reads(target string) bool { return slices.Contains(o.Has, readingOf(target)) }
+
+func (f *Factory) needsAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, target string) (needs []string, err error) {
+	if (!h.This || f.role.started) && !(o.reads(target) && commitsNothing(a)) {
+		needs = append(needs, remoteOf(target))
+	}
+	tools, err := f.toolNeeds(ctx, a)
+	if err != nil {
+		return nil, err
+	}
+	needs = append(needs, tools...)
+	if target != "" {
+		needs = append(needs, repositoryOf(target))
+	}
+	if commit := f.trialOf(a.Item); commit != "" {
+		needs = append(needs, commitOf(commit))
+	}
+	if a.Agent != "" {
+		needs = append(needs, f.needOf(ctx, a.Item, a.Agent))
+	}
+	for _, name := range a.Secrets {
+		needs = append(needs, secretOf(name))
+	}
+	return needs, nil
+}
+
+func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {
+	o, _ := f.offerOf(h)
+	needs, _ := f.needsAt(ctx, h, o, a, target)
+	return o.missing(needs)
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

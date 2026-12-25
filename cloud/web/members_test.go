@@ -334,7 +334,7 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 				t.Errorf("%s: the tool %s answers %s, and of what does not exist %s", role, tool, got, none)
 			}
 		}
-		for part, rights := range map[string][]string{"stories": {"see", "follow"}, "runs": {"see"}, "events": {"see"}, "machines": {"see"}, "issues": {"see"}} {
+		for part, rights := range map[string][]string{"stories": {"see", "follow"}, "runs": {"see"}, "events": {"see"}, "machines": {"see"}} {
 			if got, fault := called(t, session, "read", object{"parts": object{part: object{}}}); fault == has(role, rights...) || fault && !strings.Contains(got, "This needs the right see") {
 				t.Errorf("%s: the part %s answers %s", role, part, got)
 			}

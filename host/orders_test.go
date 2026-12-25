@@ -83,6 +83,10 @@ func (m *member) runRevise(item, id, file string) error {
 	return err
 }
 
+func byOthers(events []ledger.Event) []ledger.Event {
+	return slices.DeleteFunc(events, func(e ledger.Event) bool { return strings.HasPrefix(e.Operation, "trouble.") })
+}
+
 func byScripts(events []ledger.Event) (found []ledger.Event) {
 	for _, e := range events {
 		if strings.HasPrefix(e.Session, "run_") {
@@ -397,7 +401,7 @@ func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 	_, a, b := standing(t)
 	a.raise("sto_1")
 	a.asks("sto_1")
-	n := len(a.events0())
+	n := len(byOthers(a.events0()))
 	j, err := b.joined()
 	must(t, err)
 	for _, what := range []string{cloud.ActMove, cloud.ActAnswer, cloud.ActStart, "apply", ""} {
@@ -411,7 +415,7 @@ func TestThePrimeRefusesAnOrderThatAScriptMayNotGive(t *testing.T) {
 			t.Errorf("AC6: %q is answered with %+v", what, got)
 		}
 	}
-	if now := len(a.events0()); now != n {
+	if now := len(byOthers(a.events0())); now != n {
 		t.Errorf("AC6: orders that are refused made %d events", now-n)
 	}
 }

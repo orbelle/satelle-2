@@ -103,7 +103,8 @@ satelle start release
 ```
 
 - Read `story show` and `log` before you move a story that stopped: they hold what
-  its gates said. `satelle log` without an ID is the ledger of the whole factory.
+  its gates said. `satelle log` without an ID is the ledger of the whole factory. With the number of a blocker or
+  limit, as `satelle log 412`, it is what became of that one: see "What holds the factory back".
 - Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
   verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
@@ -952,6 +953,10 @@ costs something while its fallback works only on machines that do `own`, for tho
 stories of their member. A row goes at the next refresh once the trouble is over. For the colours see
 "What the colours mean".
 
+The ledger has these troubles too, as actions of the kind `blocker` or `limit`: see
+[What holds the factory back](#what-holds-the-factory-back). Until the pages have one list for both, they show them
+under Issues alone, with the ID of the issue and not with the number of the action.
+
 What is under Actions has no row in Issues as well, whoever the action is for: a message that
 was not sent, a step that no machine can do, and what stands still at a queue or a parked step.
 The row is there again once the action is over and the trouble is not.
@@ -1471,7 +1476,35 @@ machine and the server before the first one. An answer on the page needs a prime
 one refuses it, and the page shows that reason. The same holds for taking an answer back:
 update every machine and the server before the first time. It holds too for the first action whose answer moves the item.
 
-### When you are asked for permission
+### What holds the factory back
+
+Satelle raises an action itself for each trouble that holds the factory back. It is of one of two kinds:
+
+- `blocker`: work stops, for no other machine or agent can do it.
+- `limit`: work is only slower, a fallback does it, or it costs nothing now.
+
+`satelle status`, the screen and the part `actions` of `satelle query` list it with the other actions, as
+`412  orchestrator  blocker: tool quill 1.2: missing`. It has a number of its own and needs no story. Under it
+`satelle status` says what follows, why it is so, that Satelle raised it, since when, until when where that is known,
+the machines, and the stories that it stops or slows.
+
+- It is for the orchestrator first. One that ends by itself, such as an agent at its limit whose fallback works, is for
+  `nobody` and asks nothing.
+- One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
+  the machines and each story.
+- It takes no answer: `satelle reply` refuses its number. It ends by itself when its cause is gone, and is then in no
+  list. The same trouble later is a new action with a new number.
+- When it gets worse or better, a `limit` becomes a `blocker` or the other way round. It keeps its number, and the ledger
+  has the change.
+- Only the machine that is prime raises and ends them, so while none is prime they all stay. They also stay until a new
+  prime has looked at its own tools and agents, and while a machine that one names is away or has not said how it is.
+- A trouble that already waits as another action, such as a message that was not sent, is not listed twice.
+- `satelle log 412` says when it was raised, what changed and when it ended, also after its end.
+
+Update every machine of the factory and its server before the first one is raised: an earlier program refuses a ledger
+with a record that it does not know.
+
+## When you are asked for permission
 
 An action of the kind `allow` asks you to permit one act. `satelle status` shows it as `action 418, allow, only you:`
 with its title, why the asker may not do it by itself, what will be done and to what, the command where there is one, and
@@ -1563,7 +1596,8 @@ it. A change is on it within three seconds.
 - Actions, Running, Next and Latest follow in this order, as on the page Active. The first three are always there, with a 0
   when they hold nothing.
 - Actions and Running have a line for each entry: ID, step, who works on it and where or whom it
-  waits for, `operator` or `orchestrator`, title, and for how long. Running starts with what began last. What `satelle status` has under Stopped is
+  waits for, `operator`, `orchestrator` or `nobody`, title, and for how long. A blocker or limit has its number in place
+  of the ID. Running starts with what began last. What `satelle status` has under Stopped is
   at the end of Actions, but for a trial, which counts under Waiting in the last line.
 - Next has the same items in the same order as [on the page Active](#the-pages-of-a-factory). A line has the ID, the step, the title,
   what the item waits for, such as `waits for a machine: step code`, and for how long. An action that was answered on the web
@@ -1626,6 +1660,14 @@ The actions and messages that wait for somebody:
 satelle query '{"version":1,"parts":{"actions":{"give":["item","title","for"]},"messages":{"where":{"state":["open","new"]},"give":["item","from","text"]}}}'
 ```
 
+What holds the factory back, and which stories it stops:
+
+```sh
+satelle query '{"version":1,"parts":{"actions":{"where":{"kind":["blocker","limit"]},"give":["id","kind","title","follows","until","stops"]}}}'
+```
+
+There is no part `issues` any more: a question that names it is refused.
+
 The last five releases that ended, and how:
 
 ```sh
@@ -1656,11 +1698,12 @@ What came since is given first, and nothing of it is lost. When nothing came in 
 `"anew":true` says that the last event you had is no longer in the ledger, which happens when another machine took the
 lead with a ledger of its own: that line has everything, so drop what you had.
 
-- Machines and issues are not in the ledger. When you go on, they are given whole if they differ from what you had, and
+- Machines are not in the ledger. When you go on, they are given whole if they differ from what you had, and
   what they were in between is not told.
 - The answer is what this machine holds, so its serve has to run for an answer that is up to date. Update
   serve before you follow: an older one does not tell a stream that something was recorded.
-- You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines and issues need the right `see`.
+- You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines, blockers and limits need
+  the right `see`.
 
 ## Finish what holds the most back
 
@@ -2125,7 +2168,7 @@ question of `satelle query`, with more parts, for one factory or for up to 10:
 
 | Part | What it reads |
 |---|---|
-| `stories`, `actions`, `messages`, `releases`, `runs`, `machines`, `issues`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
+| `stories`, `actions`, `messages`, `releases`, `runs`, `machines`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
 | `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held, and which messages to the orchestrator nobody has answered |
 | `story` | one story with its text, gates, reasons and ledger |
 | `find` | the stories by the filters of the page Stories, also by words |

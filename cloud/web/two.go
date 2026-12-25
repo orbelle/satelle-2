@@ -32,10 +32,10 @@ const (
 	readDoes = `Reads one or more factories in one call, or waits for a change in them. All keys are optional; with none it lists the factories and how much needs a person in each.
 Parts with rows, each asked for as {"where":{FIELD:VALUE or [VALUES] or {"min","max","older":"2h","newer"}},"give":[FIELDS],"order":["-FIELD"],"most":N,"skip":N}, all optional. {} gives short rows. Their fields, the short ones first:
 - stories: id title step since reason; parked ended on_hold category tags repository raised raised_by release
-- actions, the questions to the operator (for=person) or the orchestrator (for=orchestrator), without stories that stand still: id item title kind for since; step gate reason options steps
+- actions, the questions to the operator (for=person) or the orchestrator (for=orchestrator), without stories that stand still: id item title kind for since; step gate reason options steps. With kind blocker or limit it is what holds the factory back, also for=nobody, and takes no answer; follows until machines stops
 - runs, the work under way: id item step gate agent machine since; title attempt
 - events, the ledger, newest first: id at actor did item reason; step machine evidence
-- messages, releases, machines, issues
+- messages, releases, machines
 Parts that are one view: overview {} with all that needs a person, also stories that stand still, and what runs and waits, story {"story":ID} with its text, gates, moves and asks, act {"act":ID}, form {}, find {"words":TEXT}, queues {}, load {}, text {"story":ID,"of":NAME,"from":BYTE} for the rest of a text that is named under more.
 Ask help for all that a part or an act takes.`
 	doDoes = `Sends one act that changes a factory. Only on the word of the person. Its fields, ? marks one that may be left out:
@@ -404,7 +404,7 @@ func (t *toolbox) readings(names []string, q asked) (all []pages.Reading, err er
 	rows := map[string]json.RawMessage{}
 	for _, part := range slices.Sorted(maps.Keys(q.Parts)) {
 		if !slices.Contains(known, part) {
-			return nil, wrong("parts has no %q: there is %s.", part, strings.Join(known, ", "))
+			return nil, wrong("%v.", query.NoPart(part, known))
 		}
 		o := t.viewOf(part)
 		if o == nil {

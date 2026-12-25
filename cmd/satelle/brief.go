@@ -98,6 +98,10 @@ func briefOf(s host.Status, root, words string) string {
 	var waits, wishes, messages []string
 	for _, v := range s.Views {
 		for _, e := range v.Entries {
+			if e.Trouble != nil && e.Asks == engine.Orchestrator {
+				waits = append(waits, briefLine("- action %d, %s: %s", e.Trouble.ID, e.Line(), e.Trouble.Follows))
+				continue
+			}
 			if e.Asks == engine.Orchestrator {
 				waits = append(waits, briefLine("- %s: %s", strings.Join(strings.Fields(e.ID+" "+e.Queue+" "+e.Step), " "), strings.Join(slices.DeleteFunc([]string{e.Title, awaited(s, e)}, func(t string) bool { return t == "" }), ": ")))
 			}

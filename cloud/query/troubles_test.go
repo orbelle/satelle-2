@@ -1,0 +1,244 @@
+package query_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+func hostWith(id int64, name, offer string, agents ...cloud.Agent) cloud.Host {
+	return cloud.Host{ID: id, Machine: name, This: id == 1, Prime: id == 1, Serves: true, Seen: noon, Offer: json.RawMessage(offer), Agents: agents}
+}
+
+func scribe(fallback, state string) cloud.Agent {
+	a := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", Fallback: fallback, State: state}
+	if state == cloud.AtLimit {
+		a.Until = noon.Add(time.Hour)
+	}
+	return a
+}
+
+func finder(hosts ...cloud.Host) query.Finder {
+	f := facts(story("sto_a", "open", time.Hour), story("sto_b", "open", time.Hour), story("sto_c", "open", time.Hour))
+	f.Applied.Sets["v"].Workflows["way"].Steps["open"] = engine.Step{Agent: "scribe"}
+	return query.Finder{Applied: f.Applied, State: f.State, Hosts: hosts, At: noon}
+}
+
+func waiting(agent string, ids ...string) (due []engine.Action) {
+	for _, id := range ids {
+		due = append(due, engine.Action{Item: id, Step: "open", Kind: engine.KindAgent, Agent: agent, Attempt: 1})
+	}
+	return due
+}
+
+func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
+	t.Parallel()
+	const has, lacks = `{"items":2,"has":["tool quill"]}`, `{"items":2,"lacks":{"tool quill":"it is not installed"}}`
+	desk := hostWith(1, "desk", has)
+	gone, idle := hostWith(2, "nuc", has), hostWith(2, "nuc", has)
+	gone.Gone, gone.Serves, idle.Serves = true, false, false
+	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
+	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
+	written := func(reason string) func(*query.Finder) {
+		return func(f *query.Finder) {
+			f.State.Items["sto_a"].Messages = []engine.Message{{ID: 7, State: engine.MessageWaits, Reason: reason, Stood: noon.Add(-time.Hour)}}
+		}
+	}
+	stalled := func(s engine.Stall) func(*query.Finder) {
+		s.Since, s.After, s.Waits = noon.Add(-2*time.Hour), engine.Duration(time.Hour), []string{"sto_a"}
+		return func(f *query.Finder) { f.Stalls = []engine.Stall{s} }
+	}
+	for name, c := range map[string]struct {
+		hosts   []cloud.Host
+		change  func(*query.Finder)
+		nowhere map[string]query.Nowhere
+		due     []engine.Action
+		want    string
+	}{
+		"nothing is wrong":               {hosts: []cloud.Host{desk}, want: ""},
+		"a machine does not answer":      {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator nuc: no answer []"},
+		"a serve does not run":           {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator nuc: not serving []"},
+		"a machine cannot work":          {hosts: []cloud.Host{desk, hostWith(2, "nuc", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator nuc: cannot work []"},
+		"no machine takes work":          {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator desk: cannot work [sto_a]"},
+		"a tool that no work waits for":  {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, want: "limit orchestrator tool quill: missing []"},
+		"a tool that work waits for":     {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, nowhere: map[string]query.Nowhere{"sto_a": {Needs: []string{"tool quill"}}}, want: "blocker orchestrator tool quill: missing [sto_a]"},
+		"a sign-in":                      {hosts: []cloud.Host{hostWith(1, "desk", `{"lacks":{"secret ONE":"it is old"}}`)}, want: "limit orchestrator secret ONE: missing []"},
+		"a limit with a fallback":        {hosts: []cloud.Host{scribes(scribe("clerk", cloud.AtLimit), clerk)}, due: waiting("scribe", "sto_a"), want: "limit nobody scribe: at its limit []"},
+		"a limit with no fallback":       {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, due: waiting("scribe", "sto_a"), want: "blocker nobody scribe: at its limit [sto_a]"},
+		"a limit that nothing waits for": {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, want: "limit nobody scribe: at its limit []"},
+		"an agent that fails":            {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, due: waiting("scribe", "sto_b", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a sto_b]"},
+		"an agent that fails unneeded":   {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
+		"a shortage of room":             {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
+		"a step that no machine can do":  {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
+		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
+			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
+		}, want: "limit orchestrator open: full [sto_b]"},
+		"a queue that stands still":        {hosts: []cloud.Host{desk}, change: stalled(engine.Stall{Queue: "press", For: engine.ForPerson}), want: "limit orchestrator queue press: nothing moves [sto_a]"},
+		"a hold that stands still":         {hosts: []cloud.Host{desk}, change: stalled(engine.Stall{Workflow: "way", Step: "shut", For: engine.ForHold}), want: "limit orchestrator shut of way: nothing moves [sto_a]"},
+		"a message that goes by itself":    {hosts: []cloud.Host{desk}, change: written("5 mails went out"), want: "limit nobody Title of sto_a: not sent [sto_a]"},
+		"a message that somebody must let": {hosts: []cloud.Host{desk}, change: written(staff.WaitsSwitchedOff), want: "limit orchestrator Title of sto_a: not sent [sto_a]"},
+	} {
+		f := finder(c.hosts...)
+		if c.change != nil {
+			c.change(&f)
+		}
+		var said []string
+		for _, found := range f.Troubles(nil, c.nowhere, c.due) {
+			said = append(said, fmt.Sprintf("%s %s %s %v", found.Kind, found.For, found.Title, found.Items))
+			if found.Follows == "" || found.Key == "" {
+				t.Errorf("%s: it does not say what follows: %+v", name, found)
+			}
+		}
+		if got := strings.Join(said, "; "); got != c.want {
+			t.Errorf("%s: it finds %q, and not %q", name, got, c.want)
+		}
+	}
+}
+
+func TestAToolThatSeveralMachinesLackIsOneActionWithAllThatWaitForIt(t *testing.T) {
+	t.Parallel()
+	const lacks = `{"items":2,"lacks":{"tool quill":"it is not installed"}}`
+	f := finder(hostWith(1, "desk", lacks), hostWith(2, "nuc", lacks))
+	needs := func(needs ...string) query.Nowhere { return query.Nowhere{Why: "it has not got it", Needs: needs} }
+	found := f.Troubles(nil, map[string]query.Nowhere{"sto_b": needs("tool quill"), "sto_a": needs("tool quill", "tool pen")}, nil)
+	slices.SortFunc(found, func(a, b engine.Trouble) int { return strings.Compare(a.Key, b.Key) })
+	if len(found) != 2 || !slices.Equal(found[0].Items, []string{"sto_a"}) || !slices.Equal(found[1].Items, []string{"sto_a", "sto_b"}) || !slices.Equal(found[1].Machines, []string{"desk (host 1)", "nuc (host 2)"}) {
+		t.Errorf("two tools that are missing are %+v", found)
+	}
+
+	why := func(a, b string) map[string]query.Nowhere {
+		return map[string]query.Nowhere{"sto_a": {Why: a}, "sto_b": {Why: b}}
+	}
+	f = finder(hostWith(1, "desk", `{"items":2}`))
+	first := f.Troubles(nil, why("it only reads", "it only reads"), nil)
+	if len(first) != 1 || !slices.Equal(first[0].Items, []string{"sto_a", "sto_b"}) {
+		t.Fatalf("two steps with one reason are %+v", first)
+	}
+	if again := f.Troubles(first, why("it only reads now", "it only reads now"), nil); len(again) != 1 || again[0].Key != first[0].Key {
+		t.Errorf("in other words it is another one: %+v", again)
+	}
+	if two := f.Troubles(first, why("it only reads", "it is barred"), nil); len(two) != 2 || two[0].Key == two[1].Key {
+		t.Errorf("two steps with two reasons are %+v", two)
+	}
+}
+
+func rowsOf(t *testing.T, f *query.Facts, parts string) (rows []map[string]any) {
+	t.Helper()
+	line, err := reads(t, parts).Tell().Whole(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, text := range line.Parts["actions"].Rows {
+		var row map[string]any
+		if err := json.Unmarshal(text, &row); err != nil {
+			t.Fatal(err)
+		}
+		rows = append(rows, row)
+	}
+	return rows
+}
+
+func asksThem(id string) *engine.Item {
+	it := story(id, "open", time.Hour)
+	it.Call = &engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: "Bring ink"}, ID: 30, At: noon, For: engine.ForPerson}
+	return it
+}
+
+func TestATroubleOfAnItemThatAlreadyWaitsAsAnActionIsNotListedAgain(t *testing.T) {
+	t.Parallel()
+	f := facts(asksThem("sto_a"), story("sto_b", "open", time.Hour))
+	f.State.Troubles = []engine.Trouble{
+		{ID: 21, Key: "step-sto_a", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "cannot be done", Items: []string{"sto_a"}},
+		{ID: 22, Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Items: []string{"sto_a"}},
+	}
+	f.Due = func() ([]engine.Action, error) {
+		if f.State.Items["sto_a"].Call == nil {
+			return nil, nil
+		}
+		return []engine.Action{{Item: "sto_a", Step: "open", Kind: engine.KindWait}}, nil
+	}
+	ids := func() (ids []any) {
+		for _, row := range rowsOf(t, f, `"actions":{"give":["id"],"order":["id"]}`) {
+			ids = append(ids, row["id"])
+		}
+		return ids
+	}
+	if got := fmt.Sprint(ids()); got != "[22 30]" {
+		t.Errorf("while the item has an action these are listed: %s", got)
+	}
+	f.State.Items["sto_a"].Call = nil
+	if got := fmt.Sprint(ids()); got != "[21 22]" {
+		t.Errorf("after the answer these are listed: %s", got)
+	}
+}
+
+func TestABlockerIsGivenOnlyToWhoMaySeeTheFactory(t *testing.T) {
+	t.Parallel()
+	f := facts(asksThem("sto_mine"), story("sto_theirs", "open", time.Hour))
+	f.State.Troubles = []engine.Trouble{{ID: 21, Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Follows: "No machine can do it",
+		Since: noon.Add(-time.Hour), Machines: []string{"nuc (host 2)"}, Items: []string{"sto_theirs"}, By: "satelle"}}
+	const asks = `"actions":{"give":["kind","for","title","follows","by","machines","stops","item"],"order":["id"]}`
+	all := rowsOf(t, f, asks)
+	want := map[string]any{"id": 21.0, "kind": "blocker", "for": "orchestrator", "title": "tool quill: missing", "follows": "No machine can do it", "by": "satelle", "machines": []any{"nuc"}, "stops": []any{"sto_theirs"}, "item": ""}
+	if len(all) != 2 || fmt.Sprint(all[0]) != fmt.Sprint(want) {
+		t.Errorf("who may see gets %v, and not first %v", all, want)
+	}
+	f.Reads = func(item string) error {
+		if item != "sto_mine" {
+			return fmt.Errorf("this needs the right see")
+		}
+		return nil
+	}
+	if own := rowsOf(t, f, asks); len(own) != 1 || own[0]["item"] != "sto_mine" {
+		t.Errorf("who reads only their own story gets %v", own)
+	}
+}
+
+func TestATroubleStaysWhileItsMachineHasNotSaidThatItIsOver(t *testing.T) {
+	t.Parallel()
+	const has, lacks, silent = `{"items":2,"has":["tool quill"]}`, `{"items":2,"lacks":{"tool quill":"it is not installed"}}`, `{"items":2}`
+	lack := finder(hostWith(1, "desk", has), hostWith(2, "nuc", lacks)).Troubles(nil, nil, nil)
+	limit := finder(hostWith(1, "desk", has, scribe("", cloud.AtLimit)), hostWith(2, "nuc", has, scribe("", cloud.AtLimit))).Troubles(nil, nil, nil)
+	if len(lack) != 1 || len(limit) != 1 || len(limit[0].Machines) != 2 {
+		t.Fatalf("they are %+v and %+v", lack, limit)
+	}
+	desk := hostWith(1, "desk", has, scribe("", cloud.Working))
+	nuc := func(change func(*cloud.Host)) cloud.Host {
+		h := hostWith(2, "nuc", silent, scribe("", cloud.Unchecked))
+		change(&h)
+		return h
+	}
+	other := scribe("", cloud.Working)
+	other.Model = "swan"
+	for name, c := range map[string]struct {
+		hosts       []cloud.Host
+		at          time.Duration
+		lack, limit bool
+	}{
+		"it has said nothing":     {[]cloud.Host{desk, nuc(func(*cloud.Host) {})}, 0, true, true},
+		"it does not answer":      {[]cloud.Host{desk, nuc(func(h *cloud.Host) { h.Gone = true })}, 0, true, true},
+		"it does not serve":       {[]cloud.Host{desk, nuc(func(h *cloud.Host) { h.Serves = false })}, 0, true, true},
+		"its limit is over":       {[]cloud.Host{desk, nuc(func(*cloud.Host) {})}, 2 * time.Hour, true, false},
+		"it has it and works":     {[]cloud.Host{desk, nuc(func(h *cloud.Host) { h.Offer, h.Agents = json.RawMessage(has), desk.Agents })}, 0, false, false},
+		"it is switched off":      {[]cloud.Host{desk, nuc(func(h *cloud.Host) { h.Offer = json.RawMessage(`{"stops":true}`) })}, 0, false, false},
+		"it is taken out":         {[]cloud.Host{desk}, 0, false, false},
+		"the factory has another": {[]cloud.Host{hostWith(1, "desk", silent, other), nuc(func(h *cloud.Host) { h.Gone = true })}, 0, false, false},
+	} {
+		f := finder(c.hosts...)
+		f.At = noon.Add(c.at)
+		if got := f.Stays(lack[0]); got != c.lack {
+			t.Errorf("%s: the tool that is missing stays: %t", name, got)
+		}
+		if got := f.Stays(limit[0]); got != c.limit {
+			t.Errorf("%s: the agent at its limit stays: %t", name, got)
+		}
+	}
+}

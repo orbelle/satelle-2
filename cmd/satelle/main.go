@@ -183,7 +183,7 @@ var usage = `satelle COMMAND
   service run                       be the service; systemd or launchd runs this
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail
-  log [ID]                          the ledger
+  log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   brief                             for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts
