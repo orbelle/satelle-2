@@ -390,8 +390,12 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	id := of["host 2"][0]
 	leases := leasesOf(t, s, "host = 2")
 	leaves := b.overhears(`"leaves":true`)
-	if r := b.handsOver(); len(r.Work) != 1 || r.Work[0].Item != id {
+	r := b.handsOver()
+	if len(r.Work) != 1 || r.Work[0].Item != id {
 		t.Fatalf("%+v was handed over", r.Work)
+	}
+	if l := r.Work[0].Lease; l == nil || fmt.Sprint(l.ID) != leases[0] {
+		t.Errorf("the work is handed over under the lease %+v and not %s", l, leases[0])
 	}
 	b.serveNext(takes)
 	a.raise("sto_more")

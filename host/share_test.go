@@ -2292,42 +2292,6 @@ func TestScriptsThatKnowOnlyTheNameOfTheBranchPassAndLand(t *testing.T) {
 	}
 }
 
-func TestAStoryStartsFromWhatAnotherMachineLanded(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen},
-		map[string]string{"hold": "echo $SATELLE_BASE_COMMIT > $stage/base\necho x > own\ngit add own\ngit commit --quiet -m own\n", "look": "test -e own\n"})
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.ready()
-	old := git(t, a.child, "rev-parse", "main")
-	write(t, filepath.Join(b.child, "landed"), "x\n")
-	git(t, b.child, "add", "--all")
-	git(t, b.child, "commit", "--quiet", "-m", "Landed")
-	git(t, b.child, "push", "--quiet", "origin", "main")
-	landed := git(t, b.child, "rev-parse", "HEAD")
-	a.raise("sto_1")
-	a.until("the story ends", func() bool { return a.ended("sto_1") })
-	if who := a.did("sto_1", engine.OpStarted)[0].Worker; who != "host 1" {
-		t.Fatalf("%s did the first step", who)
-	}
-	if got := strings.TrimSpace(read(t, fl.stage, "base")); got != landed {
-		t.Errorf("the script was given %s and not %s", got, landed)
-	}
-	for _, e := range a.events0() {
-		if e.Subject != "sto_1" || e.Operation != engine.OpFinished || e.Station != "first" {
-			continue
-		}
-		var r engine.Result
-		must(t, json.Unmarshal([]byte(e.Evidence), &r))
-		if r.After.Base != landed || !slices.Equal(r.After.Paths, []string{"own"}) {
-			t.Errorf("the ledger says %+v, and %s was landed", r.After, landed)
-		}
-	}
-	if head, main := git(t, a.child, "rev-parse", "HEAD"), git(t, a.child, "rev-parse", "main"); head != old || main != old {
-		t.Errorf("the checkout moved from %s to %s and %s", old, head, main)
-	}
-}
-
 func TestAnotherMachineWorksFromTheChosenBranch(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

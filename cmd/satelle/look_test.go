@@ -48,7 +48,5 @@ func TestStatusShowsTheAgeAndTheLastLookOfEachWaitingStory(t *testing.T) {
 		t.Fatalf("%+v", s)
 	}
 	want := `(?m)^  ` + id + `  backlog  backlog  Part one  \d+[sm]\n(    .*\n)*    raised \d+[sm] ago, looked at \d+[sm] ago: keep$`
-	if out := w.ok("status"); !regexp.MustCompile(want).MatchString(out) {
-		t.Fatalf("status is\n%s", out)
-	}
+	w.until("status shows when it was looked at", func() bool { return regexp.MustCompile(want).MatchString(w.ok("status")) })
 }

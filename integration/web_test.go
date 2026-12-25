@@ -204,9 +204,8 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
-		"scripts/add": "#!/bin/sh\nset -eu\nif [ -z \"${SATELLE_REPLY:-}\" ]; then\n\tcat \"$SATELLE_FACTORY/.satelle/scripts/choice.toml\" > \"$SATELLE_ACTION\"\n\texit 0\nfi\n" +
-			"echo \"answer $SATELLE_REPLY: $SATELLE_REPLY_NOTE\" > added\ngit add added\ngit commit -q -m added\n",
-		"scripts/choice.toml": "kind = \"decide\"\ntitle = \"Which ink\"\nreason = \"Both cost money\"\n[[options]]\ntitle = \"Black\"\nfollows = \"It is dear\"\n[[options]]\ntitle = \"Blue\"\nfollows = \"It fades\"\nrecommended = true\n",
+		"scripts/add":         asksWhichInk,
+		"scripts/choice.toml": whichInk,
 	})
 	m.works()
 	id := m.raise("A letter", "Dear reader\nmake letter kind | kinder")

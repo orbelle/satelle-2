@@ -3,6 +3,7 @@ package integration
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -20,9 +21,24 @@ import (
 type assistant struct {
 	w       *world
 	session *mcp.ClientSession
+	shut    bool
 }
 
-type told struct{ Act, State, Story, Reason, Step string }
+type told struct {
+	Page, Act, State, Story, Reason, Step, Title, Text string
+
+	ChangeFor uint64 `json:"change_for"`
+	Moves     []struct {
+		To  string
+		For uint64
+	}
+	Asks []struct {
+		Gate string
+		For  uint64
+	}
+}
+
+var errAsksAgain = errors.New("the client asks the person to let it in again")
 
 var changePage = regexp.MustCompile(`http://\S+/clients/change\?\S+`)
 
@@ -30,10 +46,14 @@ func (w *world) client() *assistant {
 	t := w.t
 	t.Helper()
 	const back = "https://client.example/back"
+	a := &assistant{w: w}
 	oauth, err := auth.NewAuthorizationCodeHandler(&auth.AuthorizationCodeHandlerConfig{
 		DynamicClientRegistrationConfig: &auth.DynamicClientRegistrationConfig{Metadata: &oauthex.ClientRegistrationMetadata{
 			ClientName: "Made-up client", RedirectURIs: []string{back}, GrantTypes: []string{"authorization_code", "refresh_token"}, TokenEndpointAuthMethod: "none"}},
 		AuthorizationCodeFetcher: func(_ context.Context, args *auth.AuthorizationArgs) (*auth.AuthorizationResult, error) {
+			if a.shut {
+				return nil, errAsksAgain
+			}
 			done := w.browser.Submit(w.browser.Open(args.URL), "/oauth/authorize", url.Values{"decision": {"allow"}})
 			to, err := url.Parse(done.Header.Get("Location"))
 			if err != nil || done.Status != http.StatusSeeOther {
@@ -46,12 +66,12 @@ func (w *world) client() *assistant {
 	if err != nil {
 		t.Fatal(err)
 	}
-	session, err := mcp.NewClient(&mcp.Implementation{Name: "made-up", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: w.server + "/mcp", OAuthHandler: oauth}, nil)
+	a.session, err = mcp.NewClient(&mcp.Implementation{Name: "made-up", Version: "1"}, nil).Connect(t.Context(), &mcp.StreamableClientTransport{Endpoint: w.server + "/mcp", OAuthHandler: oauth}, nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { session.Close() })
-	return &assistant{w, session}
+	t.Cleanup(func() { a.session.Close() })
+	return a
 }
 
 func (a *assistant) calls(tool string, args map[string]any) (text string, fault bool) {
@@ -68,14 +88,24 @@ func (a *assistant) calls(tool string, args map[string]any) (text string, fault 
 	return text, fault
 }
 
+func toldBy(text string) (told, error) {
+	var got struct {
+		Page string
+		Data told
+	}
+	err := json.Unmarshal([]byte(text), &got)
+	got.Data.Page = got.Page
+	return got.Data, err
+}
+
 func (a *assistant) does(tool string, args map[string]any) told {
 	a.w.t.Helper()
 	text, fault := a.calls(tool, args)
-	var got struct{ Data told }
-	if err := json.Unmarshal([]byte(text), &got); err != nil || fault {
+	got, err := toldBy(text)
+	if err != nil || fault {
 		a.w.t.Fatalf("%s answers %s", tool, text)
 	}
-	return got.Data
+	return got
 }
 
 func (a *assistant) allowed(page string) {
@@ -106,17 +136,18 @@ func (a *assistant) sends(tool string, asked map[string]any) (id string) {
 	return a.carriedOut(a.asksFor(tool, asked).Act).Story
 }
 
-func (a *assistant) asksFor(tool string, asked map[string]any) told {
+func (a *assistant) asksFor(tool string, asked map[string]any) (got told) {
 	a.w.t.Helper()
-	var got struct{ Data told }
 	a.w.await("the server takes the story", func() bool {
 		said, fault := a.calls(tool, asked)
 		if page := changePage.FindString(said); fault && page != "" {
 			a.allowed(page)
 		}
-		return !fault && json.Unmarshal([]byte(said), &got) == nil
+		var err error
+		got, err = toldBy(said)
+		return !fault && err == nil
 	})
-	return got.Data
+	return got
 }
 
 func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
