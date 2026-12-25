@@ -130,10 +130,12 @@ func (w *world) workerImage() (image string) {
 	t := w.t
 	t.Helper()
 	programs, out := t.TempDir(), t.TempDir()
-	if err := os.Link(w.newer.program, filepath.Join(programs, "satelle")); err != nil {
-		t.Fatal(err)
+	for _, program := range []string{"satelle", "satelle-server", "satelle-hub"} {
+		if err := os.Link(w.newer.program, filepath.Join(programs, program)); err != nil {
+			t.Fatal(err)
+		}
 	}
-	_, port, remove, err := pgtest.Publish(t.Context(), dockerCommand().Env, "satelle-registry-test-", 5000,
+	serving, port, remove, err := pgtest.Publish(t.Context(), dockerCommand().Env, "satelle-registry-test-", 5000,
 		"--tmpfs", "/var/lib/registry:size=1g", "--env", "OTEL_TRACES_EXPORTER=none", "registry:3")
 	if err != nil {
 		t.Fatal(err)
@@ -151,21 +153,55 @@ func (w *world) workerImage() (image string) {
 	name := strings.ToLower(rand.Text())
 	image = registry + "/satelle-2-worker:" + name
 	build := toolchainCommand("go", "run", "./cmd/images", "-programs", programs, "-commit", name, "-version", "2.3.0", "-created", time.Now().Format(time.RFC3339),
-		"-arch", runtime.GOARCH, "-out", out, "worker")
+		"-arch", runtime.GOARCH, "-out", out, "server", "hub", "worker")
 	build.Dir = repoRoot(t)
 	if said, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("the image cannot be built: %v\n%s", err, said)
+		t.Fatalf("the images cannot be built: %v\n%s", err, said)
 	}
-	dockerOK(t, "load", "--input", filepath.Join(out, "satelle-2-worker-"+name+".oci.tar"))
-	t.Cleanup(func() { docker(t, "rmi", "--force", "satelle-2-worker:"+name, image) })
-	dockerOK(t, "tag", "satelle-2-worker:"+name, image)
-	dockerOK(t, "rmi", "satelle-2-worker:"+name)
-	dockerOK(t, "push", "--quiet", image)
-	dockerOK(t, "rmi", image)
+	for _, kind := range []string{"server", "hub", "worker"} {
+		archive := "satelle-2-" + kind + "-" + name + ".oci.tar"
+		dockerOK(t, "run", "--rm", "--user", "1001:1001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "container:"+serving,
+			"--volume", out+":/archives:ro", "quay.io/skopeo/stable:v1.20.0", "copy", "--preserve-digests", "--dest-tls-verify=false",
+			"oci-archive:/archives/"+archive, "docker://127.0.0.1:5000/satelle-2-"+kind+":"+name)
+		var index struct{ Manifests []struct{ Digest string } }
+		if said, err := toolchainCommand("tar", "-xOf", filepath.Join(out, archive), "index.json").Output(); err != nil || json.Unmarshal(said, &index) != nil || len(index.Manifests) != 1 {
+			t.Fatalf("%s does not name one image: %v\n%s", archive, err, said)
+		}
+		if got, want := manifestDigest(t, "http://"+registry+"/v2/satelle-2-"+kind+"/manifests/"+name), index.Manifests[0].Digest; got != want {
+			t.Errorf("skopeo copied the image of the %s as %s, and its archive names %s", kind, got, want)
+		}
+	}
+	for _, kind := range []string{"server", "hub"} {
+		loaded := "satelle-2-" + kind + ":" + name
+		t.Cleanup(func() { docker(t, "rmi", "--force", loaded) })
+		if said := dockerOK(t, "load", "--input", filepath.Join(out, "satelle-2-"+kind+"-"+name+".oci.tar")); !strings.Contains(said, "Loaded image: "+loaded) {
+			t.Errorf("docker load does not name %s:\n%s", loaded, said)
+		}
+	}
+	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
 	if out, err := docker(t, "image", "inspect", image); err == nil {
 		t.Fatalf("docker still holds %s, so nothing would be pulled:\n%s", image, out)
 	}
 	return image
+}
+
+func manifestDigest(t *testing.T, url string) string {
+	t.Helper()
+	asked, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked.Header.Set("Accept", "application/vnd.oci.image.manifest.v1+json")
+	said, err := http.DefaultClient.Do(asked)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer said.Body.Close()
+	body, err := io.ReadAll(said.Body)
+	if err != nil || said.StatusCode != http.StatusOK {
+		t.Fatalf("%s answers %s: %v\n%s", url, said.Status, err, body)
+	}
+	return fmt.Sprintf("sha256:%x", sha256.Sum256(body))
 }
 
 type gate struct {

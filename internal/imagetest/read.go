@@ -52,7 +52,14 @@ func Read(t testing.TB, archive string) (image Image) {
 		t.Fatal(err)
 	}
 	held := map[string]string{}
+	folders := map[string]bool{".": true}
 	for _, f := range untar(t, bytes.NewReader(whole)) {
+		if !folders[path.Dir(f.Name)] {
+			t.Fatalf("%s holds %s and no entry for its folder before it, so only root could unpack it with skopeo", archive, f.Name)
+		}
+		if f.Kind == tar.TypeDir {
+			folders[f.Name] = true
+		}
 		held[f.Name] = f.Text
 		if named, ok := strings.CutPrefix(f.Name, "blobs/sha256/"); ok && named != sum([]byte(f.Text)) {
 			t.Fatalf("%s holds the blob %s, whose sha256 is %s", archive, named, sum([]byte(f.Text)))
