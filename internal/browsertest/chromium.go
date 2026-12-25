@@ -60,6 +60,9 @@ const Unreadable = `(() => {
 	return bad;
 })()`
 
+const settled = `(document.readyState === 'complete' && (window.settled ||= !document.querySelector('[autofocus]') ||
+	document.activeElement !== document.body || Boolean(document.querySelector(':target'))))`
+
 func program() (string, error) {
 	if named := os.Getenv("SATELLE_TEST_BROWSER"); named != "" {
 		return exec.LookPath(named)
@@ -204,7 +207,7 @@ func (c *Chromium) Wait(script string) {
 	c.t.Helper()
 	for end := time.Now().Add(patience); ; time.Sleep(20 * time.Millisecond) {
 		ready := false
-		err := c.evaluate("document.readyState === 'complete' && Boolean("+script+")", &ready)
+		err := c.evaluate(settled+" && Boolean("+script+")", &ready)
 		if ready {
 			return
 		}
