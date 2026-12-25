@@ -42,6 +42,12 @@ type Event struct {
 	Hash      string `json:",omitempty"`
 }
 
+type Span struct {
+	Subject  string
+	From, To uint64
+	Newest   bool
+}
+
 // Envelope is the canonical event on the sync wire, without its hash.
 type Envelope struct {
 	Seq       uint64 `json:"seq"`

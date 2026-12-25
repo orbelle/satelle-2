@@ -37,13 +37,13 @@ func facts(items ...*engine.Item) *query.Facts {
 		subject := []string{"sto_a", "sto_b"}[i%2]
 		events = append(events, ledger.Event{Sequence: uint64(i + 1), At: noon.Add(time.Duration(i-6) * time.Hour).Format(time.RFC3339Nano), Operation: "engine.moved", Subject: subject, Evidence: fmt.Sprintf(`{"Reason":"reason %d"}`, i+1)})
 	}
-	f.Events = func(item string, newest bool, each func(ledger.Event) bool) error {
+	f.Events = func(span ledger.Span, each func(ledger.Event) bool) error {
 		all := slices.Clone(events)
-		if newest {
+		if span.Newest {
 			slices.Reverse(all)
 		}
 		for _, e := range all {
-			if (item == "" || e.Subject == item) && !each(e) {
+			if (span.Subject == "" || e.Subject == span.Subject) && span.From <= e.Sequence && e.Sequence <= span.To && !each(e) {
 				break
 			}
 		}
@@ -204,5 +204,95 @@ func TestAQuestionOfAnotherVersionIsRefusedWithTheOneThatIsKnown(t *testing.T) {
 		if _, err := query.Read([]byte(asks)); err == nil || !strings.Contains(err.Error(), want) {
 			t.Errorf("%s is refused with %v, and not with %q", asks, err, want)
 		}
+	}
+}
+
+func TestAShortAnswerIsCutAndSaysHowToGetTheRest(t *testing.T) {
+	t.Parallel()
+	var items []*engine.Item
+	long := strings.Repeat("ä€ dry. ", 1000)
+	for i := range 45 {
+		it := story(fmt.Sprintf("sto_%02d", i), "open", time.Hour)
+		it.Last = engine.Action{Reason: long}
+		items = append(items, it)
+	}
+	f := facts(items...)
+	shows := func(asks string, detailed bool) (query.Shown, int) {
+		t.Helper()
+		q, err := query.ReadShort(map[string]json.RawMessage{"stories": json.RawMessage(asks)}, detailed)
+		if err != nil {
+			t.Fatalf("%s: %v", asks, err)
+		}
+		look, err := q.Look(f, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		given, err := look.Show([]string{"stories"}, query.Room(detailed))
+		if err != nil {
+			t.Fatal(err)
+		}
+		text, err := json.Marshal(given["stories"].Rows)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return given["stories"], len(text)
+	}
+	type said struct {
+		ID, Title, Step, Reason, Branch string
+		Cut                             map[string]int
+	}
+	rowOf := func(row json.RawMessage) (s said) {
+		t.Helper()
+		if err := json.Unmarshal(row, &s); err != nil {
+			t.Fatalf("%v: %s", err, row)
+		}
+		return s
+	}
+	for _, c := range []struct {
+		detailed         bool
+		text, room, most int
+	}{{false, 300, 8 << 10, 20}, {true, 6000, 32 << 10, 50}} {
+		var ids []string
+		for skip, turns := 0, 0; ; turns++ {
+			s, size := shows(fmt.Sprintf(`{"skip":%d}`, skip), c.detailed)
+			if *s.Total != 45 || size > c.room+c.most+2 || len(s.Rows) > c.most || turns > 45 {
+				t.Fatalf("detailed %t: from %d there are %d rows of %d bytes and %d in all", c.detailed, skip, len(s.Rows), size, *s.Total)
+			}
+			for _, row := range s.Rows {
+				r := rowOf(row)
+				if len(r.Reason) > c.text || len(r.Reason) < c.text-3 || r.Cut["reason"] != len(r.Reason) || r.Title == "" || strings.Contains(string(row), `"workflow"`) != c.detailed {
+					t.Fatalf("detailed %t: a row is %s", c.detailed, row)
+				}
+				ids = append(ids, r.ID)
+			}
+			if skip = s.Next; skip == 0 {
+				break
+			}
+		}
+		if len(ids) != 45 || !slices.IsSorted(ids) || len(slices.Compact(slices.Clone(ids))) != 45 {
+			t.Errorf("detailed %t: page after page gives %q", c.detailed, ids)
+		}
+	}
+	var whole string
+	for from, turns := 0, 0; turns < 100; turns++ {
+		s, _ := shows(fmt.Sprintf(`{"where":{"id":"sto_07"},"give":["reason"],"from":%d}`, from), false)
+		r := rowOf(s.Rows[0])
+		whole += r.Reason
+		if from = r.Cut["reason"]; from == 0 {
+			break
+		}
+	}
+	if whole != long {
+		t.Errorf("piece after piece gives %d bytes of %d", len(whole), len(long))
+	}
+	if s, _ := shows(`{"most":2,"give":["id"]}`, false); len(s.Rows) != 2 || s.Next != 2 {
+		t.Errorf("two rows are %s, and the next is %d", s.Rows, s.Next)
+	}
+	if _, err := query.ReadShort(map[string]json.RawMessage{"stories": json.RawMessage(`{"most":201}`)}, false); err == nil || !strings.Contains(err.Error(), "at most 200") {
+		t.Errorf("201 rows are refused with %v", err)
+	}
+	line, err := reads(t, `"stories":{"where":{"id":"sto_07"}}`).Tell().Whole(f)
+	if err != nil || !strings.Contains(string(line.Parts["stories"].Rows[0]), long) {
+		t.Errorf("the whole answer of the command line is cut: %v", err)
 	}
 }

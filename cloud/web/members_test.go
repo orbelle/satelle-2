@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -312,6 +313,13 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 		}
 		for tool, rights := range map[string][]string{"factories": staff.Rights(), "overview": {"see"}, "releases": {"see"}, "machines": {"see"}, "stories": {"see", "follow"}, "story": {"see"}, "text": {"see"}, "form": {"see", "ask", "change"}} {
 			got, fault := call(tool)
+			asks := object{}
+			if tool != "factories" {
+				asks = viaRead(tool, callsOf[tool])
+			}
+			if by, refused := called(t, session, "read", asks); refused != fault || fault && by != got {
+				t.Errorf("%s: read answers for the tool %s %s, and the tool %s", role, tool, by, got)
+			}
 			if has(role, rights...) {
 				if fault {
 					t.Errorf("%s: the tool %s answers %s", role, tool, got)
@@ -326,11 +334,21 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 				t.Errorf("%s: the tool %s answers %s, and of what does not exist %s", role, tool, got, none)
 			}
 		}
+		for part, rights := range map[string][]string{"stories": {"see", "follow"}, "runs": {"see"}, "events": {"see"}, "machines": {"see"}, "issues": {"see"}} {
+			if got, fault := called(t, session, "read", object{"parts": object{part: object{}}}); fault == has(role, rights...) || fault && !strings.Contains(got, "This needs the right see") {
+				t.Errorf("%s: the part %s answers %s", role, part, got)
+			}
+		}
 		for tool, right := range map[string]string{"raise": "ask", "request": "ask", "change": "change", "move": "change", "answer": "change", "start": "change", "schedule": "change"} {
 			got, fault := call(tool)
 			may := has(role, right, "change")
 			if !fault || strings.Contains(got, "This needs the right "+right) == may || may && !strings.Contains(got, "has not let this client change north") {
 				t.Errorf("%s: the tool %s answers %s", role, tool, got)
+			}
+			args := maps.Clone(changesOf[tool])
+			args["factory"], args["key"] = "north", role
+			if by, _ := called(t, session, "do", viaDo(tool, args)); by != got {
+				t.Errorf("%s: do answers for the act %s %s, and the tool %s", role, tool, by, got)
 			}
 		}
 	}
@@ -353,7 +371,7 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 		b := c.member(nameFor(role), role)
 		machine := signedIn(t, c.server, c.hub, b)
 		for _, other := range []string{"south", "west"} {
-			session := connected(t, s, c.server, b)
+			session, second := connected(t, s, c.server, b), connected(t, s, c.server, b)
 			for _, path := range append([]string{"", "issues/" + of[other], "stories?q=" + of[other]}, viewsOf...) {
 				c.sameAsNone(b, role, "/f/"+other+"/"+path)
 			}
@@ -384,7 +402,15 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 								args[name] = value
 							}
 						}
-						return called(t, session, tool, args)
+						asks, by := viaRead(tool, args), "read"
+						if changesOf[tool] != nil {
+							asks, by = viaDo(tool, args), "do"
+						}
+						text, fault := called(t, session, tool, args)
+						if same, _ := called(t, second, by, asks); same != text {
+							t.Errorf("%s: %s answers of %s: %s, and the tool %s: %s", role, by, factory, same, tool, text)
+						}
+						return text, fault
 					}
 					got, fault := ask(other)
 					if none, _ := ask("nowhere"); !fault || got != none {

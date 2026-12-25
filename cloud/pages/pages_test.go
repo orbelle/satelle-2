@@ -157,6 +157,21 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 	return nil
 }
 
+func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
+	s.mu.Lock()
+	events := slices.DeleteFunc(slices.Clone(s.events[factory]), func(e ledger.Event) bool { return e.Sequence < span.From || e.Sequence > span.To })
+	s.mu.Unlock()
+	if span.Newest {
+		slices.Reverse(events)
+	}
+	for _, e := range events[:min(most, len(events))] {
+		if !each(e) {
+			return nil
+		}
+	}
+	return nil
+}
+
 func (s *source) Hosts(context.Context, string) ([]cloud.Host, error) {
 	s.asked++
 	return s.hosts, nil

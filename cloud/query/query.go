@@ -49,14 +49,18 @@ func encoded(v any) ([]byte, error) {
 type Question struct {
 	After *Mark
 	asks  []ask
+	size  size
 }
 
 type ask struct {
-	part  *part
-	where []condition
-	give  []int
-	order []sorting
-	most  int
+	part   *part
+	where  []condition
+	give   []int
+	chosen bool
+	order  []sorting
+	most   int
+	skip   int
+	from   int
 }
 
 type sorting struct {
@@ -88,11 +92,11 @@ func Read(data []byte) (*Question, error) {
 	}
 	q := &Question{}
 	if after, ok := whole["after"]; ok {
-		if q.After, err = markOf(after); err != nil {
+		if q.After, err = ReadMark(after); err != nil {
 			return nil, err
 		}
 	}
-	names := partNames()
+	names := Names()
 	asked, err := object(whole["parts"], "parts", names...)
 	if err != nil {
 		return nil, err
@@ -100,16 +104,20 @@ func Read(data []byte) (*Question, error) {
 	if len(asked) == 0 {
 		return nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
 	}
+	return q, q.take(asked, "where", "give", "order", "most")
+}
+
+func (q *Question) take(asked map[string]json.RawMessage, keys ...string) error {
 	for i := range parts {
 		if choice, ok := asked[parts[i].name]; ok {
-			a, err := parts[i].asked(choice)
+			a, err := parts[i].asked(choice, keys...)
 			if err != nil {
-				return nil, err
+				return err
 			}
 			q.asks = append(q.asks, a)
 		}
 	}
-	return q, nil
+	return nil
 }
 
 func versionOf(data []byte) (int, error) {
@@ -163,7 +171,7 @@ func unknown(what, name string, names []string) error {
 	return fmt.Errorf("%s has no %q: there is %s", what, name, strings.Join(names, ", "))
 }
 
-func markOf(data json.RawMessage) (*Mark, error) {
+func ReadMark(data json.RawMessage) (*Mark, error) {
 	said, err := object(data, "after", "event", "hash", "at", "rest")
 	if err != nil {
 		return nil, err
@@ -178,9 +186,9 @@ func markOf(data json.RawMessage) (*Mark, error) {
 	return m, nil
 }
 
-func (p *part) asked(data json.RawMessage) (a ask, err error) {
+func (p *part) asked(data json.RawMessage, keys ...string) (a ask, err error) {
 	a.part = p
-	said, err := object(data, "part "+p.name, "where", "give", "order", "most")
+	said, err := object(data, "part "+p.name, keys...)
 	if err != nil {
 		return a, err
 	}
@@ -213,7 +221,7 @@ func (p *part) asked(data json.RawMessage) (a ask, err error) {
 	if err != nil {
 		return a, err
 	}
-	if _, chosen := said["give"]; !chosen {
+	if _, a.chosen = said["give"]; !a.chosen {
 		give = names
 	}
 	a.give = []int{0}
@@ -241,9 +249,15 @@ func (p *part) asked(data json.RawMessage) (a ask, err error) {
 		}
 		a.order = append(a.order, sorting{i, down})
 	}
-	if most, ok := said["most"]; ok {
-		if err := json.Unmarshal(most, &a.most); err != nil || a.most < 1 {
-			return a, fmt.Errorf("most of %s is not a number of 1 or more", p.name)
+	for _, n := range []struct {
+		key   string
+		into  *int
+		least int
+	}{{"most", &a.most, 1}, {"skip", &a.skip, 0}, {"from", &a.from, 0}} {
+		if value, ok := said[n.key]; ok {
+			if err := json.Unmarshal(value, n.into); err != nil || *n.into < n.least {
+				return a, fmt.Errorf("%s of %s is not a number of %d or more", n.key, p.name, n.least)
+			}
 		}
 	}
 	return a, nil
@@ -382,6 +396,7 @@ func sooner(next, other, after time.Time) time.Time {
 type told struct {
 	id   any
 	text string
+	row  row
 }
 
 type Telling struct {
@@ -603,7 +618,7 @@ func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 		if err != nil {
 			return nil, err
 		}
-		one := told{c.row.value(0), text}
+		one := told{c.row.value(0), text, c.row}
 		given = append(given, one)
 		known[one.id] = one.text
 	}
@@ -624,18 +639,7 @@ func (a ask) text(r row) (string, error) {
 		if i != 0 {
 			text.WriteByte(',')
 		}
-		v := r.value(field)
-		switch at := v.(type) {
-		case time.Time:
-			if v = at.UTC(); at.IsZero() {
-				v = nil
-			}
-		case []string:
-			if at == nil {
-				v = []string{}
-			}
-		}
-		value, err := encoded(v)
+		value, err := encoded(r.plain(field))
 		if err != nil {
 			return "", err
 		}
@@ -643,4 +647,20 @@ func (a ask) text(r row) (string, error) {
 	}
 	text.WriteByte('}')
 	return text.String(), nil
+}
+
+func (r row) plain(field int) any {
+	v := r.value(field)
+	switch at := v.(type) {
+	case time.Time:
+		if at.IsZero() {
+			return nil
+		}
+		return at.UTC()
+	case []string:
+		if at == nil {
+			return []string{}
+		}
+	}
+	return v
 }

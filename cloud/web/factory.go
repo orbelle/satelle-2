@@ -47,6 +47,10 @@ func (o source) Events(ctx context.Context, factory string, after uint64, each f
 	return o.reader.Follow(ctx, sessionOf(ctx).ID, factory, after, each)
 }
 
+func (o source) Ledger(ctx context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
+	return o.store.Ledger(ctx, sessionOf(ctx).ID, factory, span, most, each)
+}
+
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {
 	return o.reader.Hosts(ctx, sessionOf(ctx).ID, factory)
 }

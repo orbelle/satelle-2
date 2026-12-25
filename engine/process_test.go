@@ -10,7 +10,7 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
-const howToAsk = `stories of workflow change are for those with the right manage, and %s is not one of them: ask for the change with satelle request --process "TEXT", or with the tool request and process = true`
+const howToAsk = `stories of workflow change are for those with the right manage, and %s is not one of them: ask for the change with satelle request --process "TEXT", or with the act request and process = true`
 
 func governed(t *testing.T, source string, changes ...func(*Set)) *Set {
 	t.Helper()

@@ -250,6 +250,8 @@ type MachineAnswer struct {
 	Works      []string  `json:"works_on"`
 	WorksTotal int       `json:"works_on_total"`
 	More       more      `json:"more,omitempty"`
+
+	still string
 }
 
 type AgentAnswer struct {
@@ -805,6 +807,9 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 				of := m.of()
 				a := MachineAnswer{ID: m.ID, Role: m.role(), Differs: m.Program.Differs, Seen: m.Seen.UTC(), Works: []string{}, WorksTotal: len(m.Runs)}
 				a.Remote = a.More.part(m.remote(), sizeReason, of)
+				if r := m.Remote; r != nil {
+					a.still = lines(r.ID, r.Name, r.Says(), r.By, r.Reason)
+				}
 				if m.ID == 0 {
 					a.Machine = m.Called
 					return a

@@ -158,6 +158,7 @@ type Stage struct {
 	Log    Log
 	Report *service.Report
 	Kept   int64
+	Stop   func()
 	Issuer *oidctest.Issuer
 	Mail   *posttest.Resend
 
@@ -204,6 +205,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	server := httptest.NewUnstartedServer(nil)
 	c := web.Config{Base: "http://" + server.Listener.Addr().String(), Hub: hub, Namespace: "stand-in", Email: owner.Email, Principal: owner.Principal, Kept: cmp.Or(s.Kept, pages.Kept)}
 	running, stop := context.WithCancel(context.Background())
+	s.Stop = stop
 	var works sync.WaitGroup
 	if s.Mail != nil {
 		c.Mail, err = post.New(post.Settings{Key: s.Mail.Key, Secret: s.Mail.Secret, Domain: s.Mail.Domain, Origin: s.Mail.URL, Base: c.Base}, held, at.Log)

@@ -107,7 +107,7 @@ func (a Applied) mayStart(by Actor, workflow string) error {
 	if rule == nil || !rule.Manage || workflow != rule.Workflow || a.leads(by) {
 		return nil
 	}
-	return refuse("stories of workflow %s are for those with the right %s, and %s is not one of them: ask for the change with satelle request --process \"TEXT\", or with the tool request and process = true",
+	return refuse("stories of workflow %s are for those with the right %s, and %s is not one of them: ask for the change with satelle request --process \"TEXT\", or with the act request and process = true",
 		workflow, RightManage, by.Name)
 }
 

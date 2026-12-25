@@ -37,7 +37,7 @@ on GitHub.
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
-  proxy that limits the requests at once must let in clearly more than 72.
+  proxy that limits the requests at once must let in clearly more than 136: 72 of these, and 64 AI clients that wait.
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
@@ -60,7 +60,9 @@ on GitHub.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
-  and time.
+  and time. A client can wait up to 50 seconds for a change, so a proxy must wait at least 60 seconds for the beginning
+  of an answer. Such a call holds none of the places for work while it waits, and is counted with the outcome `held`. When
+  the server is stopped, it is answered at once.
 - `GET /healthz` says its name, version, commit, machine, whether the database
   answers machines, and the version of the schema of that database (0 when it
   cannot be read); it answers `503` when the database does not.

@@ -168,7 +168,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
 - `decline` needs one line after `--affects` that names what else would be affected, and a reason. Satelle does not
   check that line. When nothing else is affected, answer instead.
 - A message is answered or declined once. To go on, leave another one: they keep their order.
-- `satelle status`, [the terminal screen](#the-factory-on-one-screen) and the tool `overview` of
+- `satelle status`, [the terminal screen](#the-factory-on-one-screen) and the part `overview` of
   [an AI client](#connect-an-ai-client) list the messages that nobody has answered, the oldest first, also those about
   stories that ended.
 - `satelle story show` has each message with its answer. `satelle log` has who wrote it and with which role, who
@@ -590,7 +590,7 @@ The rows are plain links, so the page works without scripts and by keyboard.
 
 The page Factories lists the factories by name, without regard to capital letters and with numbers
 by their value: factory-2 comes before factory-10. Whose factory it is and how it stands make no
-difference. Connected AI clients and the tool `factories` use the same order.
+difference. Connected AI clients and the tool `read` use the same order.
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
@@ -822,7 +822,7 @@ A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on the machine of a story or of an agent, on a category or on a tag
 opens the search with it. So does "Its stories" in the opened row of an agent, or of a machine
 on Status. `stories?machine=NAME` finds what a machine works on, as the
-filter `machine` of the tool `stories` does for an AI client.
+filter `machine` of the part `find` does for an AI client.
 
 Performance is experimental. It has a row for each repository of the factory and
 one for the factory itself, which is last and has the name that it has under Repos: lead
@@ -1045,11 +1045,11 @@ Anything else that it says is on standard error.
 - It works where `satelle story new` does: a person runs it on the prime.
 
 An AI client that may [change the factory](#connect-an-ai-client) does the same from
-anywhere, with the tool `request`. Say it to the client in these or other words:
+anywhere, with the act `request`. Say it to the client in these or other words:
 
 > Put this into the factory house: the lamp in the hall flickers. Can somebody look at it?
 
-The client passes your words on unchanged. The tool `act` then tells it the ID of the
+The client passes your words on unchanged. The part `act` then tells it the ID of the
 story and the address of its page.
 
 ### Talk a request through with the agent
@@ -1120,7 +1120,7 @@ satelle request --title "The lamp in the hall" --repository house --branch lamp 
   "The lamp in the hall flickers. This is how I would mend it."
 ```
 
-Leave `--fork` out when the branch is in the repository itself. An AI client does the same with the tool `request`.
+Leave `--fork` out when the branch is in the repository itself. An AI client does the same with the act `request`.
 
 The story that is made of the request starts from your code as a draft. The agent may change it: what it keeps is for
 the skill of its step to say. Every check and review of the factory judges it as any other work. You stay the author
@@ -1142,7 +1142,7 @@ satelle hand-in sto_1f0c2a9b --repository house --branch lamp \
 ```
 
 The same command adds code to a request that has none. It is for whoever raised the request and may `ask`, and for
-whoever may `change`. An AI client uses the tool `hand_in`. A script can put code into a new request and does not hand it
+whoever may `change`. An AI client uses the act `hand_in`. A script can put code into a new request and does not hand it
 in later. While the server is away, a request with code is kept as any other, and `hand-in` waits for you to call it again.
 
 ### Ask by mail
@@ -1202,7 +1202,7 @@ agents or rules, everybody else asks for one:
 satelle request --process "The review of a text of one line takes an hour. Can it be left out?"
 ```
 
-An AI client does it with the tool `request` and `process`. Say to it that you want to ask
+An AI client does it with the act `request` and `process`. Say to it that you want to ask
 for a change of the process. The request starts nothing: it waits until somebody takes it
 up or declines it. `satelle story show ID` and the page of the request say what became of
 it, and why.
@@ -2106,19 +2106,72 @@ in [The files of a factory](SUBSTRATE.md).
 To end the access of a client, open **Connected AI clients** in the menu of the person, open
 the client and choose End. It ends at once. A client that has not asked for 30 days signs in again.
 
-| Tool | What it reads |
+| Tool | What it does |
 |---|---|
-| `factories` | the factories that you may see, in the order of the page Factories |
-| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held in one factory, and which messages to the orchestrator nobody has answered |
-| `stories` | its stories, by the filters of the page Stories |
-| `story` | one story with its text, gates, reasons and ledger |
-| `releases` | its queues, what they carry, and the tasks that took it |
-| `machines` | its machines, agents and schedules |
-| `text` | the rest of a text that another answer cut |
-| `form` | what a story of a factory takes, with one that passed its first gates |
-| `act` | what became of an act: it waits, was carried out, or was refused and why |
+| `read` | reads one or more factories in one call, and can wait for a change |
+| `do` | sends one act that changes a factory, by its name and with its fields |
 
-| Tool | What it changes |
+A client can let `read` run freely and ask you each time before `do`, because they are two tools.
+
+`read` with nothing lists the factories that you may see, with how much needs a person in each. Otherwise it takes the
+question of `satelle query`, with more parts, for one factory or for up to 10:
+
+```json
+{"factories": ["north"], "parts": {
+  "actions": {"where": {"for": "person"}},
+  "runs": {"where": {"since": {"older": "2h"}}, "give": ["item", "machine", "since"]},
+  "story": {"story": "sto_1a2b3c4d"}}}
+```
+
+| Part | What it reads |
+|---|---|
+| `stories`, `actions`, `messages`, `releases`, `runs`, `machines`, `issues`, `events` | rows, chosen with `where`, `give`, `order`, `most`, `skip` and `from` |
+| `overview` | what runs, waits, needs a person, is for the orchestrator, is on hold and is held, and which messages to the orchestrator nobody has answered |
+| `story` | one story with its text, gates, reasons and ledger |
+| `find` | the stories by the filters of the page Stories, also by words |
+| `queues` | the queues, what they carry, and the tasks that took it |
+| `load` | the machines, agents and schedules |
+| `form` | what a story of the factory takes, with one that passed its first gates |
+| `act` | what became of an act: it waits, was carried out, or was refused and why |
+| `text` | the rest of a text that another answer cut |
+
+`{"help": []}` lists the parts and the acts, and `{"help": ["stories", "move"]}` says what those take. A question that
+is wrong is answered with what would be right.
+
+An answer is short unless `detailed` is true:
+
+| | Short | Detailed |
+|---|---|---|
+| Fields of a row | a few, which `help` names | all |
+| Rows of a part, unless `most` says so, up to 200 | 20 | 50 |
+| A text in a row | 300 bytes | 6000 bytes |
+| All rows of an answer, about | 8 KiB | 32 KiB |
+| All views of an answer, about | 16 KiB | 48 KiB |
+
+A part that has more rows gives `next`: ask again with it as `skip`. A row names under `cut` the byte at which a text goes
+on: ask for that row and field with it as `from`. A view names a text that was cut under `more`, for the part `text`,
+and a list in it gives the number of its next page. When a part does not fit any more, it says so, and is asked for alone.
+`stopped_at` is the event at which a look through the ledger ended after 5000: go on with `where` on `id`.
+
+Each answer gives `last` for each factory. Give it back under `after`, and only the parts that changed since then come,
+whole, with the events that came after. With `wait` the answer comes when one of them changes, or when that time is up, 50
+seconds at most:
+
+```json
+{"factories": ["north"], "parts": {"stories": {"where": {"id": "sto_1a2b3c4d"}, "give": ["step"]}},
+ "after": {"north": {"event": 512, "hash": "9f2c41d07ab3", "rest": "stories:07ab39f2c41d"}}, "wait": "50s"}
+```
+
+A change that comes between two calls is in the next answer. It is seen within about 6 seconds. A client may have
+4 questions waiting at once. When `anew` is true, the ledger is another one than before, and the answer holds everything.
+
+`do` takes the factory, the act, a key of the client's own and the fields of the act:
+
+```json
+{"factory": "north", "act": "raise", "key": "ode-1", "fields": {"title": "An ode to rain"}}
+```
+
+| Act | What it changes |
 |---|---|
 | `raise` | raises a story |
 | `request` | [puts in a request](#ask-for-something-in-plain-words) in the words of the person, also one [about the process](#ask-for-a-change-of-the-process) |
@@ -2130,9 +2183,21 @@ the client and choose End. It ends at once. A client that has not asked for 30 d
 | `schedule` | starts the task of a schedule now, puts the schedule on hold or takes it off |
 | `take_back` | takes back an act of the client that is not carried out yet |
 
-Lists come in pages, and each answer names the page of the server that shows the
+The tools from before these two are not listed any more. A client that knows them can call them until 31 March 2027, and
+each answer says what takes its place:
+
+| Old tool | In its place |
+|---|---|
+| `factories` | `read` with nothing |
+| `overview`, `story`, `text`, `form`, `act` | `read` with the part of that name |
+| `stories` | `read` with the part `find` |
+| `releases` | `read` with the part `queues` |
+| `machines` | `read` with the part `load` |
+| `raise`, `request`, `hand_in`, `change`, `move`, `answer`, `start`, `schedule`, `take_back` | `do` with the act of that name |
+
+Each answer names the page of the server that shows the
 same. The entries of a list of `overview` can be in several views, and the stories
-that `releases` lists in several queues; it then names the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
+that `queues` lists in several queues; it then names the page of its first one. A client may ask 60 times at once and then once a second. When it asks more
 often it is told how long to wait.
 
 ## Connect a monitoring service
