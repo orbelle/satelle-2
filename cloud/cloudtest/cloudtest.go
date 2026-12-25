@@ -70,11 +70,12 @@ func Exec(t testing.TB, address string, statements ...string) {
 
 func Empty(t testing.TB) Database {
 	t.Helper()
-	admin := pgtest.URL(t)
-	name := "cloud_" + strings.ToLower(strings.NewReplacer("-", "", "_", "").Replace(store.Secret()[:12]))
+	server := pgtest.Shared(t)
+	name, err := server.Name()
+	must(t, err)
 	d := Database{ServerRole: name + "_server", HubRole: name + "_hub"}
 	at := func(role string) string {
-		u, err := url.Parse(admin)
+		u, err := url.Parse(server.Address)
 		must(t, err)
 		u.Path = "/" + name
 		if role != "" {
@@ -83,10 +84,12 @@ func Empty(t testing.TB) Database {
 		return u.String()
 	}
 	d.Owner, d.Server, d.Hub = at(""), at(d.ServerRole), at(d.HubRole)
-	Exec(t, admin, "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN CREATEROLE PASSWORD '"+Password+"'", "GRANT CREATE ON DATABASE "+name+" TO "+d.ServerRole)
 	t.Cleanup(func() {
-		Exec(t, admin, "DROP DATABASE "+name+" WITH (FORCE)", "DROP ROLE IF EXISTS "+d.HubRole, "DROP ROLE "+d.ServerRole)
+		if err := server.Remove(context.Background(), name); err != nil {
+			t.Error(err)
+		}
 	})
+	must(t, server.Make(context.Background(), "CREATE DATABASE "+name, "CREATE ROLE "+d.ServerRole+" LOGIN CREATEROLE PASSWORD '"+Password+"'", "GRANT CREATE ON DATABASE "+name+" TO "+d.ServerRole))
 	return d
 }
 

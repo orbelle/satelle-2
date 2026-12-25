@@ -19,12 +19,12 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// Env names the server tests use instead of starting a container. Its user
-// must be allowed to create schemas.
-const Env = "SATELLE_TEST_POSTGRES_URL"
+const (
+	Env       = "SATELLE_TEST_POSTGRES_URL"
+	Container = "SATELLE_TEST_POSTGRES_CONTAINER"
 
-// Image is the container image started when Env is unset.
-const Image = "postgres:17-alpine"
+	Image = "postgres:17-alpine"
+)
 
 const tied = `docker-entrypoint.sh "$@" & cat >/dev/null`
 
@@ -33,36 +33,46 @@ const DataMount = "/var/lib/postgresql/data:size=1g"
 var Settings = []string{"-c", "fsync=off", "-c", "synchronous_commit=off", "-c", "full_page_writes=off", "-c", "max_connections=400"}
 
 var (
+	given     = strings.TrimSpace(os.Getenv(Env))
+	contained = os.Getenv(Container) == "1"
+
 	once    sync.Once
-	shared  string
+	shared  *Server
 	stopFn  func()
 	openErr error
 )
 
-// Main runs a package's tests (from its TestMain) and then removes the
-// container they started, if any.
 func Main(m *testing.M) int {
 	code := m.Run()
 	if stopFn != nil {
 		stopFn()
+	} else if shared != nil {
+		if err := shared.Close(context.Background()); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			code = max(code, 1)
+		}
 	}
 	return code
 }
 
-// resolve finds the server: getenv(Env), else a container when lookPath
-// finds docker, else an error saying how to provide one.
-func resolve(getenv func(string) string, lookPath func(string) (string, error)) (string, func(), error) {
-	if u := strings.TrimSpace(getenv(Env)); u != "" {
-		return u, nil, nil
+func resolve(address string, lookPath func(string) (string, error)) (*Server, func(), error) {
+	if address != "" {
+		s, err := Open(context.Background(), address)
+		return s, nil, err
 	}
 	if _, err := lookPath("docker"); err != nil {
-		return "", nil, missing(errors.New("docker is not on PATH"))
+		return nil, nil, missing(errors.New("docker is not on PATH"))
 	}
-	u, stop, err := Start(context.Background())
+	address, stop, err := Start(context.Background())
 	if err != nil {
-		return "", nil, missing(err)
+		return nil, nil, missing(err)
 	}
-	return u, stop, nil
+	s, err := Open(context.Background(), address)
+	if err != nil {
+		stop()
+		return nil, nil, missing(err)
+	}
+	return s, stop, nil
 }
 
 func missing(cause error) error {
@@ -70,14 +80,20 @@ func missing(cause error) error {
 		"or install docker so the tests start a throwaway %s container (see README, Local checks): %v", Env, Image, cause)
 }
 
-// URL returns the server's URL, starting the container on first use.
-func URL(t testing.TB) string {
+func Shared(t testing.TB) *Server {
 	t.Helper()
-	once.Do(func() { shared, stopFn, openErr = resolve(os.Getenv, exec.LookPath) })
+	once.Do(func() { shared, stopFn, openErr = resolve(given, exec.LookPath) })
 	if openErr != nil {
 		t.Fatal(openErr)
 	}
 	return shared
+}
+
+func NeedsContainer(t testing.TB) {
+	t.Helper()
+	if given != "" && !contained {
+		t.Skipf("%s names the Postgres server of this machine, and this is a test of the container", Env)
+	}
 }
 
 func CheckDataInMemory(t testing.TB, container string) {

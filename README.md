@@ -94,11 +94,13 @@ go test -count=1 ./...
 ```
 
 Some tests need a real Postgres server, as `satelle-server` and `satelle-hub`
-do. They get one this way:
+do. The machine decides which: it gives the address of one, or it has docker.
 
-- `SATELLE_TEST_POSTGRES_URL` set (a `postgres://` URL whose user may create
-  schemas, databases and roles): the tests use it, each test in its own
-  database, dropped afterwards.
+- `SATELLE_TEST_POSTGRES_URL` set: the tests use the server that it names and
+  start no container for Postgres. Each test has its own database, removed
+  afterwards. What a killed run left is removed by the next run on that server.
+  **It is never the database of a server in use, nor any database on that
+  server.** [docs/RUN.md](docs/RUN.md#prerequisites) says what the server needs.
 - Unset: `make check` and `make test-postgres` start a throwaway
   `postgres:17-alpine` container with docker (rootless or rootful) on a free
   loopback port below the host's ephemeral range, export
@@ -106,10 +108,14 @@ do. They get one this way:
   container (`cmd/with-postgres`; [docs/RUN.md](docs/RUN.md#prerequisites)
   says what it needs from Docker). A plain `go test` does the same once per
   test package that needs it.
-- Neither docker nor the variable: the Postgres tests fail with a message
-  saying how to provide Postgres. They never skip.
+- No Postgres can be reached in either way: `make check` and
+  `make test-postgres` run no test. A line that begins
+  `with-postgres: no Postgres for the tests: ` says what is missing. In a plain
+  `go test` the Postgres tests fail and say how to provide Postgres. They never
+  skip. Only the tests of the container itself are skipped, where an address is
+  given.
 
-For example, against a server you already run:
+For example, against a server that is there only for tests:
 
 ```sh
 SATELLE_TEST_POSTGRES_URL=postgres://postgres:secret@127.0.0.1:5432/postgres?sslmode=disable make test-postgres

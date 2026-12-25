@@ -83,6 +83,7 @@ func within(limit time.Duration, done func() bool) bool {
 }
 
 func TestAC1AC3AC4AKilledRunLosesItsContainerAndNoOther(t *testing.T) {
+	pgtest.NeedsContainer(t)
 	other := docker(t, "create", "--name", "satelle-test-postgres-other-"+strings.ToLower(rand.Text()),
 		"--label", "satelle-test-postgres=1", pgtest.Image)
 	t.Cleanup(func() { _ = exec.Command("docker", "rm", "-f", "-v", other).Run() })
@@ -164,6 +165,7 @@ func below(t *testing.T, pid int) []int {
 }
 
 func TestARunEndedTogetherWithItsGuardLosesItsContainer(t *testing.T) {
+	pgtest.NeedsContainer(t)
 	to := attached(t)
 	c, _, container := startLive(t)
 	to(container)
