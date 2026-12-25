@@ -51,7 +51,7 @@ func TestAPassGivesWhatAKeyForWorkGivesAndNothingMore(t *testing.T) {
 	m.isPrimeOf("trial")
 	status, answer := m.trades(m.pass("rem_1"), "rem_1")
 	var c cloud.Credential
-	if err := json.Unmarshal([]byte(answer), &c); err != nil || status != http.StatusOK || !c.Work || c.Principal != "ann" || c.Hub != m.at.Hub {
+	if err := json.Unmarshal([]byte(answer), &c); err != nil || status != http.StatusOK || !c.Work || c.Factory != "trial" || c.Principal != "ann" || c.Hub != m.at.Hub {
 		t.Fatalf("the pass does not sign in for work: %d %v", status, err)
 	}
 	if _, err := m.at.Beat(t.Context(), "trial", cloud.Beat{Leaves: true}); err != nil {
@@ -106,6 +106,9 @@ func TestEachRefusalOfAPassSaysTheSameAndThePassIsInNoLog(t *testing.T) {
 		}
 		if err := asks.at.EndRemote(t.Context(), asks.factory, asks.named); client.Status(err) != asks.status {
 			t.Errorf("%s ends a remote: %v", what, err)
+		}
+		if _, err := asks.at.PassRefused(t.Context(), asks.factory, asks.named); client.Status(err) != asks.status {
+			t.Errorf("%s asks whether a pass was refused: %v", what, err)
 		}
 	}
 	if _, err := remote.Head(t.Context(), "trial"); err != nil {

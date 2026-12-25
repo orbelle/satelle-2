@@ -157,6 +157,7 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.PassesPath, w.askPass)
 	machine("POST "+cloud.PassEndPath, w.endPass)
+	machine("POST "+cloud.PassRefusedPath, w.passRefused)
 	machine("POST "+cloud.PassTokenPath, w.redeemPass)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))

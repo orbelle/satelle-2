@@ -738,16 +738,20 @@ func (s *site) withKey(w *trial, work bool) (m *member, b *browsertest.Browser) 
 	s.t.Helper()
 	m = s.member(w, false)
 	b = s.SignIn(m.server, cloudtest.Ann)
-	at, err := client.SignedIn(m.server)
-	must(s.t, err)
-	var private string
-	_, err = at.NewKey(s.t.Context(), "remotes", "trial", work, func(_ string, args ...any) {
-		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
-	}, func(text string) error { private = text; return nil })
-	must(s.t, err)
-	_, err = client.LoginWithKey(s.t.Context(), m.server, private)
+	_, err := client.LoginWithKey(s.t.Context(), m.server, m.newKey(b, "remotes", "trial", work))
 	must(s.t, err)
 	return m, b
+}
+
+func (m *member) newKey(b *browsertest.Browser, name, factory string, work bool) (private string) {
+	m.t.Helper()
+	at, err := client.SignedIn(m.server)
+	must(m.t, err)
+	_, err = at.NewKey(m.t.Context(), name, factory, work, func(_ string, args ...any) {
+		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
+	}, func(text string) error { private = text; return nil })
+	must(m.t, err)
+	return private
 }
 
 func TestAPersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {

@@ -1920,8 +1920,10 @@ secret, and nothing can be changed through the port.
   the cause.
 - A new start signs in again with the key. When the key was revoked, the new
   worker stays at `signing in` and its log says why, so that it is not started
-  over and over. A pass is good once, so a worker that had one cannot sign in
-  again: `satelle remote stop ID` ends that machine.
+  over and over. A remote is not left there: the machine that is prime ends it, see
+  "Remotes" in [The files of a factory](SUBSTRATE.md). A pass is good once, so a
+  worker that had one cannot sign in again: `satelle remote stop ID` ends that
+  machine.
 - After it ended by itself the worker answers `ended` for one minute, or until it
   is told to stop. Then the container ends with the exit code of the worker. A
   service that only watches the container starts it anew then.

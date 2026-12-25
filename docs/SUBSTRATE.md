@@ -331,6 +331,23 @@ the factory and are given, besides their secrets:
   `life` is over, also when no machine is prime, and as soon as the prime has recorded that this remote is being stopped,
   was lost or is given up. The other remotes keep theirs. While the server cannot be told, `stop` runs all the same, the
   remote does not count as ended, and both are tried again.
+- **The keys are tried.** A remote has joined only when each key that it was given was tried and accepted. Until then it
+  gets no step and no gate. A refused key ends it at once as failed, without waiting for `silent`, and counts for
+  `tries`. `satelle status` and the ledger name the key and who refused it, and never its value.
+
+  | Key | Who tries it | It is refused when |
+  |---|---|---|
+  | `remotes.NAME.key` | The prime, before `start` runs. | The server does not sign in with it, or it is for another factory. The machine is not started. A server that does not answer fails the start too. |
+  | The pass | The server, when the machine hands it in. The prime asks for the outcome before each `check`. | It is not in use, was used, is too old, or came from another remote. |
+  | `SATELLE_GIT_TOKEN` | The machine, when it clones the factory and with each repository at the same address. | Git says that the authentication failed, or a fetch is answered with 403. |
+  | The variables of `agents.NAME.sign_in` | The machine, with a short question to each agent. | The program says that it is not signed in, or that the key is wrong. |
+
+  - A key that was not given is not refused: the machine joins, and does not get the steps that need it. The same holds
+    for a git token that only reads. An agent at its limit has not refused its key.
+  - An agent that fails in another way has neither accepted nor refused its key. The machine tries it again each minute,
+    and when `silent` is over the remote has failed, with what the agent said. A git address that is "not found" does not
+    say whether the token is wrong: that remote also ends when `silent` is over, if it cannot clone the factory.
+  - A key that is refused after the machine has joined takes only the steps away that need it.
 - Hand the other secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
   machine can read those. What a script prints is recorded, with the values of the secrets taken out.
 - A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
@@ -347,7 +364,8 @@ the factory and are given, besides their secrets:
     waits for another machine says the same.
 
   A machine started with `satelle worker --start` tries by itself whether it can push, and notices a new token within
-  10 minutes. A machine whose token can neither fetch nor push gets nothing in that repository.
+  10 minutes. A machine whose token can neither fetch nor push gets nothing in that repository, and a remote
+  that has not joined yet is ended for it.
 - **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
   `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
   the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
@@ -367,8 +385,8 @@ the factory and are given, besides their secrets:
   - Such an end is not a failed one, unless the machine gave work back and finished none.
   - The ledger holds the count, and the next prime goes on with it. A machine keeps the number that its remote had when it
     was started.
-- One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
-  step while work waited. After `tries` in a row no more are started, and `satelle status` says why. A person who
+- One failed when it was not started, had a key refused before it joined, did not join, no longer answered or was gone,
+  or when it ended without having done a step while work waited. After `tries` in a row no more are started, and `satelle status` says why. A person who
   starts one, or switches remotes on, begins the count again.
 - One is started only for work that it may take: one with labels for work that names one of them, and one without for work
   that names none, or whose `label_wait` is over.

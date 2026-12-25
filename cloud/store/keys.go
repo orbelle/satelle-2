@@ -161,6 +161,7 @@ func (s *Server) SignInWithKey(ctx context.Context, said cloud.Statement, replac
 		if good := signed(public); !good || !found {
 			return ErrKey
 		}
+		c.Factory = factory
 		as := cloud.ByKey
 		if c.Work {
 			as = cloud.ByDevice
