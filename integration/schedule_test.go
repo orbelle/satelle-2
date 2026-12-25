@@ -149,13 +149,14 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		body := w.open("/f/trial/")
 		_, row, found := strings.Cut(body, one)
 		row, _, _ = strings.Cut(row, "</tr>")
-		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
+		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && strings.Contains(row, ">Clear</button>") && !strings.Contains(body, two)
 	})
 	page = w.browser.Open(w.server + "/f/trial/")
 	_, row, _ := strings.Cut(page.Body, one)
 	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(row)
-	if clears == nil {
-		t.Fatalf("Active offers no clear of the issue:\n%s", page.Body)
+	named := regexp.MustCompile(`<td class="id"><span data-id="(iss_[0-9a-f]{8})">`).FindStringSubmatch(row)
+	if clears == nil || named == nil {
+		t.Fatalf("Active offers no clear of the issue, or gives it no ID:\n%s", page.Body)
 	}
 	if left := w.browser.Follow(w.browser.Submit(page, clears[1], nil)); strings.Contains(left.Body, one) || !strings.Contains(left.Body, "Show 1 cleared") {
 		t.Errorf("once its issue was cleared Active is\n%s", left.Body)
@@ -188,5 +189,14 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	})
 	if body := w.open("/f/trial/"); strings.Contains(body, two) || !strings.Contains(body, one) {
 		t.Errorf("once the second was stopped in order Active is\n%s", body)
+	}
+	killed.serve()
+	record := "/f/trial/issues/" + named[1]
+	w.await("the issue has ended once the first machine works again", func() bool {
+		return strings.Contains(w.open("/f/trial/issues"), `href="`+record+`"`) && !strings.Contains(w.open("/f/trial/"), one)
+	})
+	found := w.browser.Follow(w.browser.Open(w.server + "/f/trial/stories?q=" + named[1]))
+	if text := shown(found.Body); found.URL.Path != record || !strings.Contains(text, "no answer") || !strings.Contains(text, "cleared by ann") || !strings.Contains(text, "Ended 20") {
+		t.Errorf("the search for the ended issue leads to %s with\n%s", found.URL, found.Body)
 	}
 }

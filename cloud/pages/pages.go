@@ -49,10 +49,13 @@ type Source interface {
 	ChangeSlack(ctx context.Context, factory string, c cloud.SlackChange) error
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
-	Cleared(ctx context.Context, factory string) []cloud.Clear
-	Clear(ctx context.Context, factory string, c cloud.Clear) error
-	Clearers(ctx context.Context, each func(ctx context.Context, factory string)) error
-	Settle(ctx context.Context, factory string, ended, lowered []cloud.Clear) error
+	Issues(ctx context.Context, factory string) []cloud.Issue
+	Issue(ctx context.Context, factory, id string) (cloud.Issue, error)
+	Ended(ctx context.Context, factory string, skip, most int) ([]cloud.Issue, error)
+	Clear(ctx context.Context, factory, id string, level int) error
+	Watched(ctx context.Context, each func(ctx context.Context, factory string)) error
+	Noting(ctx context.Context, factory string) (open []cloud.Issue, turn int64, err error)
+	Note(ctx context.Context, factory string, turn int64, begun, changed, ended []cloud.Issue) (noted bool, err error)
 }
 
 type Site struct {
@@ -116,7 +119,7 @@ type page struct {
 	named   bool
 	offers  offers
 	access  Access
-	cleared []cloud.Clear
+	issues  []cloud.Issue
 	query   url.Values
 	now     time.Time
 
@@ -160,7 +163,9 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/to/{page}", h.toPage)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
-	mux.HandleFunc("POST "+Root+"{factory}/issues/{issue}/clear", h.clear)
+	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues, h.ended)
+	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues+"/{issue}", h.issue)
+	mux.HandleFunc("POST "+Root+"{factory}/"+atIssues+"/{issue}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atProcess, h.page("process", process))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
@@ -180,7 +185,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
-	mux.HandleFunc("GET "+Root+"{factory}/stories", h.page("stories", h.stories))
+	mux.HandleFunc("GET "+Root+"{factory}/stories", h.search(h.page("stories", h.stories)))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
@@ -428,7 +433,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		p.Layout.Again = again
 	}
 	if template == "now" {
-		p.cleared = h.source.Cleared(r.Context(), f.ID)
+		p.issues = h.source.Issues(r.Context(), f.ID)
 	}
 	ids := sentBy(r)
 	left := ids
@@ -441,7 +446,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		left = without(ids, p.Asked().ID)
 	}
 	all := template == "status" && p.opensMachine()
-	less := template == "now" || template == "status" && !all
+	less := slices.Contains([]string{"now", "issue", "issues"}, template) || template == "status" && !all
 	var lates []int64
 	if template == "now" {
 		lates = p.Status.lates()

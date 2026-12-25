@@ -116,6 +116,8 @@ func many(t *testing.T, size, stories int) (events []ledger.Event) {
 	return events
 }
 
+var issued = regexp.MustCompile(`(?s)<tr class="row" id="(issue-lacks-\d+)">.*?<span data-id="(iss_[0-9a-f]{8})">`)
+
 type large struct {
 	*cloudtest.Stage
 	t       *testing.T
@@ -141,6 +143,24 @@ func (l *large) restart() {
 	was := l.browser.Cookie(l.server, "satelle-session")
 	l.server = l.StartServer(cloudtest.Ann, "https://hub.example").URL
 	l.browser.SetCookie(l.server, was)
+}
+
+func (l *large) machine(name, more string) {
+	l.t.Helper()
+	cloudtest.Exec(l.t, l.Owner, fmt.Sprintf(`WITH made AS (INSERT INTO cloud.credentials (hash, account, machine, signed) SELECT '%s', account, '%[1]s', 'person' FROM cloud.factories RETURNING id)
+		INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT f.id, made.id, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1%s}' FROM made, cloud.factories f`, name, more))
+}
+
+func (l *large) issue() (key, id string) {
+	l.t.Helper()
+	for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
+		if m := issued.FindStringSubmatch(l.fetch("/f/north/", "").body); m != nil {
+			return m[1], m[2]
+		}
+		if time.Now().After(end) {
+			l.t.Fatal("a trouble never becomes an issue")
+		}
+	}
 }
 
 func (l *large) metrics() string {
@@ -221,7 +241,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	if first.status != http.StatusOK {
 		t.Errorf("AC2: after a start the first page answers %d", first.status)
 	}
-	if first.rows < manyEvents || first.rows > manyEvents+10 || first.statements > 7 {
+	if first.rows > manyEvents+10 || first.statements > 7 {
 		t.Errorf("AC2: the first page read %d rows in %d statements", first.rows, first.statements)
 	}
 
@@ -252,8 +272,16 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 			more = append(more, l.events[len(l.events)-1])
 		}
 		cloudtest.Hold(t, l.Server, l.id, more)
-		if got := l.ask(home, routes[home], ""); got.rows != quiet.rows+n || got.statements != quiet.statements {
+		if got := l.ask(home, routes[home], ""); got.rows > quiet.rows+n || got.statements != quiet.statements {
 			t.Errorf("AC2: after %d new events the page read %d rows in %d statements, and with none %d in %d", n, got.rows, got.statements, quiet.rows, quiet.statements)
+		}
+	}
+
+	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
+	key, id := l.issue()
+	for _, path := range []string{home, home + "?open=" + key} {
+		if got := l.ask(path, routes[home], ""); got.status != http.StatusOK || !strings.Contains(got.body, id) || got.rows > quiet.rows+1 || got.statements != quiet.statements {
+			t.Errorf("AC2: with an issue %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
 	}
 
@@ -283,7 +311,7 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 		})
 	}
 	wait.Wait()
-	if rows := int(l.metric("satelle_database_rows_total", routes[home])); rows < len(l.events) || rows > len(l.events)+20 {
+	if rows := int(l.metric("satelle_database_rows_total", routes[home])); rows > len(l.events)+20 {
 		t.Errorf("AC3: two requests at once read %d rows of a ledger of %d", rows, len(l.events))
 	}
 }

@@ -190,10 +190,32 @@ type Agent struct {
 	Checked  time.Time `json:"checked,omitzero"`
 }
 
-type Clear struct {
-	Key   string
+const (
+	IssueLife = 90 * 24 * time.Hour
+
+	IssueWorse   = "worse"
+	IssueBetter  = "better"
+	IssueCleared = "cleared"
+)
+
+type Issue struct {
+	ID      string
+	Key     string
+	Kind    string
+	Place   string
+	Words   string
+	Level   int
+	Began   time.Time
+	Ended   time.Time
+	Cleared bool
+	Entries []IssueEntry
+}
+
+type IssueEntry struct {
+	At    time.Time
+	What  string
 	Level int
-	Made  time.Time
+	Who   string
 }
 
 type Host struct {

@@ -849,7 +849,7 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 			t.Helper()
 			s := w.source
 			s.listed, s.calls, s.asked, s.about, s.read = 0, 0, 0, 0, 0
-			w.page(path)
+			w.alone(path)
 			if s.listed != 1 || s.calls != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
 				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the events, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.calls, s.asked, s.about, s.read)
 			}

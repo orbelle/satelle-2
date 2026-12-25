@@ -97,7 +97,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
 	})()`
-	const entry, trouble = "id stage who says category updated", "stage who says updated clears"
+	const entry, trouble = "id stage who says category updated", "id stage who says updated clears"
 	calm := w.source.hosts
 	troubled := calm[0]
 	scribe := troubled.Agents[0]
@@ -141,9 +141,9 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			for _, r := range at.Rows {
 				lines := lines
 				if strings.HasPrefix(r.ID, "issue-") {
-					if seen, lines = append(seen, r.ID), trouble; width < 820 {
-						if lines = "stage who updated|says"; r.ID != "issue-lacks-4" {
-							lines += " clears"
+					if seen, lines = append(seen, r.ID), trouble; width < 1440 {
+						if lines = "id stage who clears|says updated"; r.ID == "issue-lacks-4" {
+							lines = "id stage who|says updated"
 						}
 					}
 				}
@@ -327,6 +327,7 @@ func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
 	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
 	check(w, home, listed+"?ended=1", filter("running"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting"))
 	nuc := w.source.hosts[0]
+	calm := nuc
 	scribe := nuc.Agents[0]
 	scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour)
 	nuc.Agents = []cloud.Agent{scribe}
@@ -336,6 +337,9 @@ func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
 		t.Errorf("Active has the parts %q, and no Issues", heads)
 	}
 	check(w, home)
+	nuc.Agents, nuc.Offer = calm.Agents, calm.Offer
+	w.source.hosts = []cloud.Host{nuc}
+	check(w, home+"issues")
 	for _, path := range []string{home + "status", "/f/"} {
 		if !strings.Contains(w.page(path), `class="dot tone-`) {
 			t.Errorf("%s has lost its dot", path)

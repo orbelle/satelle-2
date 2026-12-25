@@ -450,6 +450,37 @@ CREATE TABLE cloud.cleared (
 	made timestamptz NOT NULL DEFAULT clock_timestamp(),
 	PRIMARY KEY (factory, account, key)
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.issues (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	id text NOT NULL,
+	key text NOT NULL,
+	kind text NOT NULL,
+	place text NOT NULL,
+	words text NOT NULL,
+	level smallint NOT NULL,
+	began timestamptz NOT NULL DEFAULT clock_timestamp(),
+	ended timestamptz,
+	PRIMARY KEY (factory, id)
+);
+CREATE UNIQUE INDEX ON cloud.issues (factory, key) WHERE ended IS NULL;
+CREATE INDEX ON cloud.issues (factory, ended);
+CREATE TABLE cloud.issue_entries (
+	n bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
+	factory bigint NOT NULL,
+	issue text NOT NULL,
+	at timestamptz NOT NULL DEFAULT clock_timestamp(),
+	what text NOT NULL,
+	level smallint NOT NULL,
+	account bigint REFERENCES cloud.accounts,
+	who text NOT NULL DEFAULT '',
+	FOREIGN KEY (factory, issue) REFERENCES cloud.issues ON DELETE CASCADE
+);
+CREATE INDEX ON cloud.issue_entries (factory, issue, n);
+CREATE TABLE cloud.issue_turns (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	turn bigint NOT NULL
+);
 `}}
 
 type plain string

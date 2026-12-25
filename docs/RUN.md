@@ -877,6 +877,18 @@ over, and since when or until when, where that is known. It also says who can me
 the operator, the orchestrator or nobody, as with an agent whose limit ends at its
 time. It opens to the whole reason, and links to the machine on Status or to the agent.
 
+Each row starts with the ID of the issue, such as `iss_1a2b3c4d`. The server gives it when the trouble
+begins. It is the same on every page, for every member and after a restart of the server, until the
+trouble has ended. The same trouble later is a new issue with another ID. The server looks every 5
+seconds, also when no page is open, so a new trouble is listed after its next look. Status shows it at once.
+
+The server keeps a record of each issue: its kind, where it is, what it says, when it began, when it got
+worse or better, which member cleared it and when, and when it ended. "Began" is when the server first
+saw it. The opened row shows the record with the last 10 entries, and the address
+`/f/FACTORY/issues/iss_1a2b3c4d` shows all of it, also after the issue has ended. The
+search finds an issue by its whole ID. **Ended issues** on Active opens the list of those that ended, the
+newest first. An issue is kept for 90 days after its end, and then deleted.
+
 What follows, as each row says it, is one of three: work stops, for no other machine or agent can do it;
 it only becomes slower; or it costs nothing now, as with an agent at its
 limit whose fallback works, or an agent in trouble that no work waits for. What stops work
@@ -894,8 +906,8 @@ gone for you, on each of your devices, and stays for the other members. Nothing 
 factory, and nothing is written to its ledger. A row that stops work has no such button. A
 cleared row comes back when its trouble has ended and begins again, or when it gets worse: it
 stops work now, or it slows work and cost nothing before. Other words, another number or another machine in
-the same row do not bring it back. The server looks for that every 5 seconds, also when no page
-is open, and a trouble that ends and begins again between two looks is one trouble. While no
+the same row do not bring it back. That you cleared it is an entry in the record of the issue, which the
+others read. A trouble that ends and begins again between two looks of the server is one trouble. While no
 machine is prime, no trouble counts as ended.
 
 Below the list a link shows the cleared rows again, last, with who can mend each, and
