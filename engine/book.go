@@ -743,6 +743,9 @@ func (b *Book) start(a Action, by Actor, demand bool) (entry, error) {
 }
 
 func (b *Book) Finish(r Result, by Actor) error {
+	if err := attachable(r.Attachments); err != nil {
+		return err
+	}
 	return b.work(r.Item, by, func() ([]entry, error) {
 		v, err := b.view(r.Item)
 		if err != nil {

@@ -1,0 +1,400 @@
+package web_test
+
+import (
+	"bytes"
+	"errors"
+	"fmt"
+	"image"
+	"image/png"
+	"io"
+	"net/http"
+	"net/url"
+	"os"
+	"path"
+	"path/filepath"
+	"regexp"
+	"slices"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blobtest"
+	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+const (
+	fileField = `<input type="file"`
+	atReply   = "/f/north/needs?open=sto_1"
+)
+
+var (
+	question = engine.Call{Kind: engine.CallDo, Title: "Show the door", Reason: "Only a person sees it.", Steps: []string{"Look"}}
+	theReply = regexp.MustCompile(`<form class="reply" method="post"[^>]* action="(/f/north/acts/act_[0-9a-f]+)"`)
+)
+
+func (f *factory) asksFor(id string) {
+	f.t.Helper()
+	if _, err := f.book.Ask(id, question, engine.Client("an AI client", "ann")); err != nil {
+		f.t.Fatal(err)
+	}
+	f.send()
+}
+
+func (f *factory) keepsFiles(s *cloudtest.Stage, server string) {
+	f.t.Helper()
+	at := f.at
+	at.Hub = server
+	if n, err := at.Beat(f.t.Context(), f.name, cloud.Beat{AnswerAttachments: true}); err != nil || !n.Prime {
+		f.t.Fatalf("the machine is not prime: %+v %v", n, err)
+	}
+	cloudtest.Exec(f.t, s.Owner, "UPDATE cloud.primes SET until = clock_timestamp() + interval '1 day'")
+}
+
+func newFiles(t *testing.T) *counter {
+	t.Helper()
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	server := s.StartServer(cloudtest.Ann, "").URL
+	c := counterAt(t, s, server, server)
+	c.factory.asksFor("sto_1")
+	c.factory.keepsFiles(s, server)
+	return c
+}
+
+func (c *counter) reply() (page *browsertest.Page, action string) {
+	c.t.Helper()
+	page = c.browser.Follow(c.browser.Open(c.server + atReply))
+	m := theReply.FindStringSubmatch(page.Body)
+	if m == nil || !strings.Contains(page.Body, fileField) {
+		c.t.Fatalf("the action offers no files:\n%s", page.Body)
+	}
+	return page, m[1]
+}
+
+var isDone = url.Values{"reason": {"it hangs askew"}, "answer": {engine.ReplyDone}}
+
+func (c *counter) uploads(page *browsertest.Page, action string, files ...browsertest.File) *browsertest.Page {
+	c.t.Helper()
+	return c.browser.Upload(page, action, pages.FilesField, isDone, files...)
+}
+
+func (c *counter) sentNothing(what string, got *browsertest.Page, status int, says string) {
+	c.t.Helper()
+	if got.Status != status || !strings.Contains(got.Body, says) || c.stored() != 0 {
+		c.t.Errorf("%s is answered %d, and %d acts are stored:\n%s", what, got.Status, c.stored(), got.Body)
+	}
+}
+
+func file(name, kind, content string) browsertest.File {
+	return browsertest.File{Name: name, Type: kind, Content: strings.NewReader(content)}
+}
+
+func drawing(t *testing.T) string {
+	t.Helper()
+	var out bytes.Buffer
+	if err := png.Encode(&out, image.NewGray(image.Rect(0, 0, 8, 8))); err != nil {
+		t.Fatal(err)
+	}
+	return out.String()
+}
+
+type zeros struct{}
+
+func (zeros) Read(p []byte) (int, error) {
+	clear(p)
+	return len(p), nil
+}
+
+func long(name string, size int64) browsertest.File {
+	return browsertest.File{Name: name, Type: "application/zip", Content: io.LimitReader(zeros{}, size)}
+}
+
+func TestAnAnswerAndItsFilesAreTakenTogetherOrNotAtAll(t *testing.T) {
+	t.Parallel()
+	c := newFiles(t)
+	page, action := c.reply()
+	picture := drawing(t)
+	send := func() *browsertest.Page {
+		return c.uploads(page, action, file("door.png", "image/png", picture), file("notes.txt", "text/plain", "askew"), file("notes.txt", "text/plain", "again"))
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET attachments = false")
+	c.sentNothing("an answer with files while no machine takes them", send(), http.StatusConflict, "No machine that takes files leads this factory now")
+	if held := c.Store.Held(); len(held) != 0 {
+		t.Errorf("%d files of an answer that was refused are kept", len(held))
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET attachments = true")
+	c.Store.Fail(func(method string, held int) bool { return method == http.MethodPut && held == 1 })
+	c.sentNothing("an answer whose second file is not kept", send(), http.StatusBadGateway, "The place that keeps the files does not answer")
+	c.Store.Fail(nil)
+	stranger := c.SignIn(c.server, cloudtest.Ann)
+	theirs := stranger.Follow(stranger.Open(c.server + atReply))
+	wrong := *page
+	wrong.Body = strings.ReplaceAll(page.Body, page.Field("form"), theirs.Field("form"))
+	c.sentNothing("a form of another session", c.uploads(&wrong, action, file("door.png", "image/png", picture)), http.StatusForbidden, "did not come from a page of this server")
+
+	if sent := send(); sent.Status != http.StatusSeeOther || c.stored() != 1 {
+		t.Fatalf("the answer is met with %d, and %d acts are stored:\n%s", sent.Status, c.stored(), sent.Body)
+	}
+	story := c.browser.Open(c.server + action)
+	for i, want := range []struct{ name, content string }{{"door.png", picture}, {"notes.txt", "askew"}, {"notes (2).txt", "again"}} {
+		got := c.browser.Open(fmt.Sprintf("%s%s/%s/%d", c.server, action, pages.AtFiles, i+1))
+		if got.Status != http.StatusOK || got.Body != want.content || !strings.Contains(got.Header.Get("Content-Disposition"), want.name) || !strings.Contains(story.Body, want.name) {
+			t.Errorf("%s comes back as %d %v with %d bytes", want.name, got.Status, got.Header, len(got.Body))
+		}
+	}
+}
+
+func TestTooManyOrTooLargeFilesAreRefusedWithTheLimit(t *testing.T) {
+	t.Parallel()
+	c := newFiles(t)
+	page, action := c.reply()
+	var many []browsertest.File
+	add := func(n int) {
+		many = nil
+		for i := range n {
+			many = append(many, file(fmt.Sprintf("%d.txt", i), "text/plain", "x"))
+		}
+	}
+	add(cloud.AttachmentsMost + 1)
+	c.sentNothing("one file too many", c.uploads(page, action, many...), http.StatusRequestEntityTooLarge, "At most 10 files")
+	c.sentNothing("a file that is too large", c.uploads(page, action, long("large.zip", cloud.AttachmentMost+1)), http.StatusRequestEntityTooLarge, "is larger than 10 MiB")
+	if held := c.Store.Held(); len(held) != 0 {
+		t.Errorf("%d files that were refused are kept", len(held))
+	}
+	add(cloud.AttachmentsMost - 1)
+	if sent := c.uploads(page, action, append(many, long("whole.zip", cloud.AttachmentMost))...); sent.Status != http.StatusSeeOther || c.stored() != 1 {
+		t.Errorf("as many and as large as may be is answered %d, and %d acts are stored:\n%s", sent.Status, c.stored(), sent.Body)
+	}
+}
+
+type stalled struct {
+	read chan<- struct{}
+	over <-chan struct{}
+}
+
+func (s stalled) Read([]byte) (int, error) {
+	s.read <- struct{}{}
+	<-s.over
+	return 0, io.EOF
+}
+
+func TestSlowUploadsLeaveThePagesTheirTurn(t *testing.T) {
+	t.Parallel()
+	const uploadsAtOnce, pagesAtOnce = 4, 8
+	c := newFiles(t)
+	page, action := c.reply()
+	if sent := c.uploads(page, action, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	over, reading, uploading := make(chan struct{}), make(chan struct{}, pagesAtOnce), make(chan struct{}, uploadsAtOnce)
+	c.Store.Fail(func(string, int) bool {
+		select {
+		case reading <- struct{}{}:
+		default:
+		}
+		<-over
+		return true
+	})
+	var all sync.WaitGroup
+	end := sync.OnceFunc(func() {
+		close(over)
+		all.Wait()
+	})
+	defer end()
+	for range pagesAtOnce {
+		all.Go(func() { c.browser.Open(c.server + action + "/" + pages.AtFiles + "/1") })
+	}
+	for range uploadsAtOnce {
+		slow := io.MultiReader(io.LimitReader(zeros{}, cloud.AttachmentMost), stalled{uploading, over})
+		all.Go(func() {
+			c.uploads(page, action, browsertest.File{Name: "slow.bin", Type: "application/zip", Content: slow})
+		})
+	}
+	<-reading
+	for range uploadsAtOnce {
+		<-uploading
+	}
+	if one := c.uploads(page, action); one.Status != http.StatusServiceUnavailable || one.Header.Get("Retry-After") == "" || !strings.Contains(one.Body, "The server is busy") {
+		t.Errorf("one upload too many is answered %d %v:\n%s", one.Status, one.Header, one.Body)
+	}
+	for range pagesAtOnce {
+		if got := c.browser.Open(c.server + "/f/north/stories/sto_1"); got.Status != http.StatusOK {
+			t.Errorf("while files are slow a page is answered %d", got.Status)
+		}
+	}
+	end()
+}
+
+func TestAFileCannotRunAScriptInThePageOfTheServer(t *testing.T) {
+	t.Parallel()
+	c := newFiles(t)
+	page, action := c.reply()
+	const script = "<!doctype html><script>alert(document.cookie)</script>"
+	drawn := `<svg xmlns="http://www.w3.org/2000/svg"><script>alert(1)</script></svg>`
+	sent := c.uploads(page, action, file("page.html", "text/html", script), file("drawn.svg", "image/svg+xml", drawn), file("said.png", "image/png", script), file(`a"><script>.png`, "text/html", drawing(t)))
+	if sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	if shown := c.browser.Open(c.server + action); strings.Contains(shown.Body, `a"><script>`) || strings.Count(shown.Body, "<img ") != 1 {
+		t.Errorf("the page shows the names or the files as they came:\n%s", shown.Body)
+	}
+	for i, want := range []struct{ how, kind string }{{"attachment", "application/octet-stream"}, {"attachment", "application/octet-stream"}, {"attachment", "application/octet-stream"}, {"inline", "image/png"}} {
+		got := c.browser.Open(fmt.Sprintf("%s%s/%s/%d", c.server, action, pages.AtFiles, i+1)).Header
+		how, _, _ := strings.Cut(got.Get("Content-Disposition"), ";")
+		if how != want.how || got.Get("Content-Type") != want.kind || got.Get("X-Content-Type-Options") != "nosniff" ||
+			!slices.Equal(got.Values("Content-Security-Policy"), []string{"default-src 'none'; sandbox"}) || got.Get("Cache-Control") != "private, no-store" {
+			t.Errorf("file %d is given with %v", i+1, got)
+		}
+	}
+}
+
+func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	c := newClub(t, s)
+	c.north.asksFor("sto_1")
+	c.north.keepsFiles(s, c.server)
+	south := c.founded("south")
+	south.asksFor("sto_1")
+	page := c.ann.Follow(c.ann.Open(c.server + atReply))
+	m := theReply.FindStringSubmatch(page.Body)
+	if m == nil {
+		t.Fatalf("the action has no form:\n%s", page.Body)
+	}
+	if sent := c.ann.Upload(page, m[1], pages.FilesField, isDone, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	at := m[1] + "/" + pages.AtFiles + "/1"
+	none := func(who string, b *browsertest.Browser, path string) {
+		t.Helper()
+		got, nothing := b.Open(c.server+path), b.Open(c.server+"/nothing")
+		if got.Status != http.StatusNotFound || got.Status != nothing.Status || got.Body != nothing.Body {
+			t.Errorf("%s gets %d at %s, and %d for what does not exist", who, got.Status, path, nothing.Status)
+		}
+	}
+	for role := range ranks {
+		b := c.member(nameFor(role), role)
+		if !has(role, "see") {
+			none(role, b, at)
+			continue
+		}
+		if got := b.Open(c.server + at); got.Status != http.StatusOK || got.Body != drawing(t) {
+			t.Errorf("%s may see the story, and gets %d", role, got.Status)
+		}
+	}
+	none("whoever is not signed in", browsertest.New(t, nil), at)
+	none("ann in another factory", c.ann, strings.Replace(at, "north", "south", 1))
+	none("ann with a number that is not there", c.ann, path.Dir(at)+"/2")
+	none("ann with no number", c.ann, path.Dir(at)+"/x")
+	none("ann with another act", c.ann, "/f/north/acts/act_"+strings.Repeat("0", 32)+"/"+pages.AtFiles+"/1")
+	if now := c.ann.Open(c.server + m[1]); strings.Contains(now.Body, s.Store.Endpoint) || strings.Contains(now.Body, s.Store.Bucket) {
+		t.Errorf("the page names the store:\n%s", now.Body)
+	}
+}
+
+func TestOnlyAMachineOfTheFactoryReadsItsContent(t *testing.T) {
+	t.Parallel()
+	c := newFiles(t)
+	page, action := c.reply()
+	if sent := c.uploads(page, action, file("notes.txt", "text/plain", "askew")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	sum := ""
+	for key := range c.Store.Held() {
+		sum = path.Base(key)
+	}
+	want := ledger.Attachment{Name: "notes.txt", Type: "text/plain", Size: 5, SHA256: sum}
+	if got, err := c.factory.at.Attachment(t.Context(), "north", want); err != nil || string(got) != "askew" {
+		t.Errorf("a machine of the factory reads %q %v", got, err)
+	}
+	joined(t, c.factory.at, "south")
+	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}
+	private, _ := m.key("ci", "south")
+	for name, r := range map[string]struct {
+		at      client.SignIn
+		factory string
+		asked   ledger.Attachment
+		status  int
+	}{
+		"another factory":              {c.factory.at, "south", want, http.StatusNotFound},
+		"a factory that is not there":  {c.factory.at, "west", want, http.StatusNotFound},
+		"a machine of another factory": {m.signIn(private), "north", want, http.StatusForbidden},
+		"a machine without a sign-in":  {client.SignIn{Server: c.server, Hub: c.server, Token: "x"}, "north", want, http.StatusUnauthorized},
+		"content that is not there":    {c.factory.at, "north", ledger.Attachment{SHA256: strings.Repeat("0a", 32)}, http.StatusNotFound},
+		"what is not a hash":           {c.factory.at, "north", ledger.Attachment{SHA256: "..%2F1%2F" + sum}, http.StatusNotFound},
+	} {
+		got, err := r.at.Attachment(t.Context(), r.factory, r.asked)
+		var refused cloud.Fault
+		if !errors.As(err, &refused) || refused.Status != r.status {
+			t.Errorf("%s: %q %v", name, got, err)
+		}
+	}
+}
+
+func TestAServerWithoutAStoreOffersNoFiles(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	server := s.StartServer(cloudtest.Ann, "").URL
+	c := counterAt(t, s, server, server)
+	c.factory.asksFor("sto_1")
+	c.factory.keepsFiles(s, server)
+	hosts, err := c.factory.at.Hosts(t.Context(), "north")
+	if err != nil || len(hosts) != 1 || hosts[0].Attachments {
+		t.Errorf("the machine is listed as %+v %v", hosts, err)
+	}
+	page := c.browser.Follow(c.browser.Open(server + atReply))
+	m := theReply.FindStringSubmatch(page.Body)
+	if m == nil || strings.Contains(page.Body, fileField) || strings.Contains(page.Body, "multipart") {
+		t.Fatalf("the form is\n%s", page.Body)
+	}
+	if sent := c.uploads(page, m[1], file("a.txt", "text/plain", "x")); sent.Status != http.StatusForbidden || c.stored() != 0 {
+		t.Errorf("files that were not asked for are answered %d, and %d acts are stored", sent.Status, c.stored())
+	}
+	if sent := c.browser.Submit(page, m[1], isDone); sent.Status != http.StatusSeeOther || c.stored() != 1 {
+		t.Errorf("an answer without files is met with %d, and %d acts are stored", sent.Status, c.stored())
+	}
+}
+
+func TestAPictureOfAnAnswerFitsANarrowScreenAndOpensLarger(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	server := s.StartServer(cloudtest.Ann, "").URL
+	c := counterAt(t, s, server, server)
+	c.factory.asksFor("sto_1")
+	c.factory.keepsFiles(s, server)
+	page, action := c.reply()
+	var wide bytes.Buffer
+	if err := png.Encode(&wide, image.NewGray(image.Rect(0, 0, 1200, 900))); err != nil {
+		t.Fatal(err)
+	}
+	if sent := c.uploads(page, action, file("the door.png", "image/png", wide.String()), file(strings.Repeat("a-long-name", 12)+".txt", "text/plain", "x")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	b := chromium(t, s, server, "/f/north/stories/sto_1")
+	for _, scheme := range []string{"light", "dark"} {
+		b.Look(360, 740, scheme, "reduce")
+		b.Open(server + "/f/north/stories/sto_1")
+		b.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+		b.Wait("(e => (e.scrollIntoView(), e.complete && e.naturalWidth === 1200))(document.querySelector('.came img'))")
+		var over, faint []string
+		b.Run("[...document.querySelectorAll('.came, .came *')].filter(e => e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML)", &over)
+		b.Run(fmt.Sprintf(browsertest.Unreadable, ".came, .came *"), &faint)
+		if len(over) != 0 || len(faint) != 0 {
+			t.Errorf("at 360 pixels, %s: too wide are %q, and not readable are %q", scheme, over, faint)
+		}
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			b.Shoot(filepath.Join(dir, "came-"+scheme+".png"))
+		}
+	}
+	b.Run("document.querySelector('.came a').focus()", nil)
+	b.Press("Enter")
+	b.Wait("location.pathname.endsWith('/" + pages.AtFiles + "/1') && document.images[0].naturalWidth === 1200")
+}

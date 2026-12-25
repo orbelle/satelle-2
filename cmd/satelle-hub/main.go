@@ -46,5 +46,5 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 		return none, fmt.Errorf("%s: %w", databaseSetting, err)
 	}
 	s.Log.Printf("machines find this hub at %s", base)
-	return service.Work{Handler: machine.New(s, held), Known: held.Known, Close: held.Close}, nil
+	return service.Work{Handler: machine.New(s, held, nil), Known: held.Known, Close: held.Close}, nil
 }

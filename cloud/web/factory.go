@@ -31,6 +31,7 @@ type source struct {
 	report *service.Report
 	mail   bool
 	slack  *slack.Carrier
+	web    *web
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
@@ -170,8 +171,9 @@ func (o source) mayChange(s *session, factory string, err error) error {
 }
 
 func (w *web) newPages() *pages.Pages {
-	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil, w.Slack}, pages.Site{
+	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil, w.Slack, w}, pages.Site{
 		Base:   w.Base,
+		Files:  w.Contents != nil,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context()), r.URL.Path) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {
 			w.Handle(func(http.ResponseWriter, *http.Request) error {

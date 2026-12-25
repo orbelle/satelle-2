@@ -183,9 +183,9 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		return n, err
 	}
 	offer := cmp.Or(string(b.Offer), "null")
-	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8`,
-		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents)); err != nil {
+	if _, err := f.tx.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, aside, offer, version, agents, attachments) VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9)
+		ON CONFLICT (factory, host) DO UPDATE SET seen = $3, serves = $4, aside = $5, offer = $6, version = $7, agents = $8, attachments = $9`,
+		f.id, f.who.Host, f.now, serves, string(aside), offer, b.Version, string(agents), b.AnswerAttachments); err != nil {
 		return n, err
 	}
 	all, err := list(ctx, f.tx, f.id, f.who.Host)
@@ -285,7 +285,7 @@ func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error)
 
 func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+signedInBy+`, c.account, h.does,
+		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+signedInBy+`, c.account, h.does, h.attachments,
 		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
 		WHERE h.factory = $1 AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
@@ -296,7 +296,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 		var account int64
 		var chose string
 		var of reach
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal, &account, &chose, &of)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal, &account, &chose, &s.Attachments, &of)
 		var rights []string
 		if in, ok := of.access(account); ok {
 			rights = in.Rights

@@ -221,6 +221,21 @@ func TestAC1AStoppingServiceFinishesTheRequestsInFlight(t *testing.T) {
 	}
 }
 
+func TestAHandlerCanGiveARequestMoreTimeToBeRead(t *testing.T) {
+	t.Parallel()
+	given := make(chan error, 1)
+	r := start(t, level, http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		given <- http.NewResponseController(w).SetReadDeadline(time.Now().Add(time.Hour))
+	}), &Service{})
+	get(t, r.address+"/")
+	if err := <-given; err != nil {
+		t.Errorf("a request that takes long is cut off, as no more time can be given: %v", err)
+	}
+	if err := r.stop(); err != nil {
+		t.Error(err)
+	}
+}
+
 func TestAC1ServeListensOnlyWhereItMay(t *testing.T) {
 	t.Parallel()
 	p := Program{Name: "satelle-trial", Usage: "the usage", Address: "127.0.0.1:0", Open: func(context.Context, *Service) (Work, error) {

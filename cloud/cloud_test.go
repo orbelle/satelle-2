@@ -258,6 +258,7 @@ func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {
 		whole bool
 	}{
 		{cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: 7, Answer: "done"}, true},
+		{cloud.Act{ID: id, What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.Yes}, true},
 		{cloud.Act{ID: id, What: cloud.ActTell, About: "sto_1", Reason: "look"}, true},
 		{cloud.Act{ID: id, What: cloud.ActRequest, Story: &cloud.Story{Text: "a door"}}, true},
 		{cloud.Act{ID: id, What: cloud.ActMove, About: "sto_1", For: 7, To: "code"}, false},
