@@ -36,7 +36,8 @@ on GitHub.
   are at work at once, and up to 64 wait for their turn. One more, and one that has
   waited 10 seconds, is answered `503` with `Retry-After: 5`. Requests under
   `/v1/`, and the styles, scripts and pictures of the pages, wait for no turn. A
-  proxy that limits the requests at once must let in clearly more than 136: 72 of these, and 64 AI clients that wait.
+  proxy that limits the requests at once must let in clearly more than 184: 72 of these, 64 AI clients that wait, and
+  48 downloads of [files that came with an answer](#files-with-an-answer).
 - A page of a factory that somebody uses asks `GET /f/{factory}/changes` every 10 seconds
   whether the ledger or the machines have changed, and fetches itself again only
   then. A copy of `satelle-server` answers from memory: while somebody has a
@@ -166,6 +167,33 @@ database. Mail to other domains of the account is not fetched, stored or named i
 - What this cannot bring back: a mail that was deleted at Resend, and one that names the address
   under none of To, Cc and Bcc, such as a forwarded one, because the list of Resend does not say
   for whom it was received. The webhook does say it.
+
+## Files with an answer
+
+People can add pictures and files to an answer ([how](RUN.md#what-comes-with-an-answer-a-message-or-a-request)).
+Their content is kept in a private bucket at a store that speaks the protocol of S3, such as Tigris, and never in the
+database, in the ledger or on the machine of the server. The server offers this only with all four of these settings.
+Without any, the forms have no way to add a file and answers work as before. With some of them it is the same, and the
+log of the server names those that are missing.
+
+| Setting | What it is |
+|---|---|
+| `SATELLE_SERVER_ATTACHMENTS_BUCKET` | The name of the bucket. |
+| `SATELLE_SERVER_ATTACHMENTS_ENDPOINT` | The address of the store, such as `https://t3.storage.dev`. It must be https. |
+| `SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key that may read and write in this bucket, and nothing else. |
+| `SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
+
+- Keep the bucket private, and give it no public address. Only the server asks the store. People and machines get a file
+  from the server, which checks each time that they may see the story, or that the machine belongs to the factory.
+- One answer takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole answer has arrived, and
+  is never held in memory as a whole. At most 4 answers with files arrive at once in a copy of the server, so `/tmp`
+  needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
+- At most 16 people get a file at once, and 32 more wait up to 10 seconds. The pages keep their own turns.
+- A proxy must let a request of 102 MiB through, and give it up to 10 minutes.
+- Nothing is deleted from the bucket, also when an attachment is taken away or an answer was not stored after its files
+  were.
+- A machine that still uses `satelle-hub` cannot read the content. While such a machine leads a factory, its forms offer
+  no files.
 
 ## From two services to one
 

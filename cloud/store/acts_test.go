@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -242,6 +243,33 @@ func TestAC5AClientsActWaitsForAPrimeThatTakesIt(t *testing.T) {
 	acts, err := d.server.Acts(t.Context(), d.ann.ID, "trial", "sto_1")
 	if err != nil || len(acts) != 2 {
 		t.Errorf("AC3: the acts about the story are %+v %v", acts, err)
+	}
+}
+
+func TestAnAnswerWithAttachmentsGoesOnlyToAPrimeThatKeepsThem(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.send("act_plain")
+	with := cloud.Act{ID: "act_with", What: cloud.ActAnswer, About: "sto_1", For: 7, Answer: cloud.Yes, Attachments: []ledger.Attachment{{Name: "a.png", Type: "image/png", Size: 3, SHA256: strings.Repeat("0a", 32)}}}
+	send := func() error { return d.server.Send(t.Context(), d.ann, "trial", with) }
+	if err := send(); !errors.Is(err, cloud.ErrNoFiles) {
+		t.Errorf("while the prime knows no attachments the answer is met with %v", err)
+	}
+	d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, AnswerAttachments: true})
+	if hosts, err := d.server.Hosts(t.Context(), d.ann.ID, "trial"); err != nil || len(hosts) != 1 || !hosts[0].Attachments {
+		t.Errorf("the prime is listed as %+v %v", hosts, err)
+	}
+	must(t, send())
+	if got := d.given(); !slices.Equal(got, []string{"act_plain"}) || d.act("act_with").Handed {
+		t.Errorf("a prime that would lose the attachments is given %v", got)
+	}
+	given := d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, AnswerAttachments: true}).Acts
+	if len(given) != 2 || given[1].ID != "act_with" || !slices.Equal(given[1].Attachments, with.Attachments) {
+		t.Errorf("a prime that keeps them is given %+v", given)
+	}
+	d.lapse(t)
+	if with.ID = "act_later"; !errors.Is(send(), cloud.ErrNoFiles) {
+		t.Error("without a prime an answer with attachments is taken")
 	}
 }
 

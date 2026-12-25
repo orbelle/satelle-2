@@ -20,7 +20,7 @@ var (
 	template = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 
 	forPrograms = []string{
-		"/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
+		"host", "/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
 		"host.asked-again", "host.checked", "host.not-taken", "host.refused", "host.replaced", "host.seen", "host.set-aside", "host.",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE",
 		"%s %q must be an origin (scheme, host, optional port; no path)",

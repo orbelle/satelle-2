@@ -2,7 +2,8 @@
 // then shows the theme toggle and the copy buttons, makes each ID on the pages
 // of the factories copy itself, counts ages on, lets a press anywhere on a row
 // of a list open its item, leads back to the place in a list, reads the numbers
-// of the list of factories and refreshes their pages.
+// of the list of factories, refreshes their pages, and adds pictures and files
+// that are pasted, dropped or chosen to an answer.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -811,8 +812,191 @@
     });
   }
 
+  // The files of each file field. The field holds the same ones, so that the form sends them.
+  var added = new WeakMap();
+  var small = new WeakMap();
+
+  function sized(bytes) {
+    if (bytes < 1024) {
+      return bytes + ' bytes';
+    }
+    if (bytes < 1048576) {
+      return Math.floor(bytes / 1024) + ' KiB';
+    }
+    return (bytes / 1048576).toFixed(bytes % 1048576 ? 1 : 0) + ' MiB';
+  }
+
+  // The question of an action that has a page of its own is the title of that page.
+  function filesOf(node) {
+    var part = node.nodeType === 1 && (node.closest('.action') || node.closest('form') ||
+      node.closest('.item-title') && document.querySelector('.action:not(:has(.question))'));
+    return part ? part.querySelector('.attach input[type=file]') : null;
+  }
+
+  function picture(file) {
+    var canvas = small.get(file);
+    if (!canvas) {
+      canvas = document.createElement('canvas');
+      canvas.hidden = true;
+      canvas.setAttribute('aria-hidden', 'true');
+      small.set(file, canvas);
+      createImageBitmap(file, { resizeHeight: 96 }).then(function (bits) {
+        canvas.width = bits.width;
+        canvas.height = bits.height;
+        canvas.getContext('2d').drawImage(bits, 0, 0);
+        canvas.hidden = false;
+      }).catch(function () { /* the name and the size say which file it is */ });
+    }
+    return canvas;
+  }
+
+  function list(field, files, words) {
+    var all = new DataTransfer();
+    files.forEach(function (file) { all.items.add(file); });
+    field.files = all.files;
+    added.set(field, files);
+    var part = field.closest('.attach');
+    var lines = part.querySelector('.added');
+    lines.replaceChildren.apply(lines, files.map(function (file) {
+      var line = document.createElement('li');
+      var name = document.createElement('span');
+      var size = document.createElement('small');
+      var out = document.createElement('button');
+      name.textContent = file.name;
+      size.textContent = sized(file.size);
+      out.type = 'button';
+      out.textContent = 'Take out';
+      out.setAttribute('aria-label', 'Take out ' + file.name);
+      if (/^image\//.test(file.type)) {
+        line.append(picture(file));
+      }
+      line.append(name, size, out);
+      return line;
+    }));
+    part.querySelector('[role=status]').textContent = words;
+  }
+
+  // The server gives equal names a number in the same way.
+  function numbered(file, files) {
+    var dot = file.name.lastIndexOf('.');
+    var end = dot > 0 ? file.name.slice(dot) : '';
+    var name = file.name;
+    function taken(other) { return other.name === name; }
+    for (var n = 2; files.some(taken); n++) {
+      name = file.name.slice(0, file.name.length - end.length) + ' (' + n + ')' + end;
+    }
+    return name === file.name ? file : new File([file], name, { type: file.type, lastModified: file.lastModified });
+  }
+
+  function add(field, more, folders) {
+    var most = Number(field.getAttribute('data-most'));
+    var largest = Number(field.getAttribute('data-largest'));
+    var files = (added.get(field) || []).slice();
+    var came = [];
+    var large = [];
+    var beyond = [];
+    more.forEach(function (file) {
+      if (file.size > largest) {
+        large.push(file.name);
+      } else if (files.length === most) {
+        beyond.push(file.name);
+      } else {
+        file = numbered(file, files);
+        files.push(file);
+        came.push(file.name);
+      }
+    });
+    var words = came.length ? ['Added ' + came.join(', ') + '. ' + files.length + ' of ' + most + '.'] : [];
+    if (large.length) {
+      words.push('Not added, larger than ' + sized(largest) + ': ' + large.join(', ') + '.');
+    }
+    if (beyond.length) {
+      words.push('Not added, more than ' + most + ' files: ' + beyond.join(', ') + '.');
+    }
+    if (folders) {
+      words.push('A folder cannot be added.');
+    }
+    list(field, files, words.join(' '));
+  }
+
+  function chosen(event) {
+    if (event.target.matches('.attach input[type=file]')) {
+      add(event.target, Array.from(event.target.files));
+    }
+  }
+
+  // Words that are copied with a picture of them are pasted as words.
+  function pasted(event) {
+    var field = filesOf(event.target);
+    var files = Array.from(event.clipboardData.files);
+    if (field && files.length && !event.clipboardData.types.includes('text/plain')) {
+      event.preventDefault();
+      add(field, files);
+    }
+  }
+
+  // A file that is dropped beside the action would open in place of the page, and take what was typed.
+  function dragged(event) {
+    if (!event.dataTransfer.types.includes('Files') || !document.querySelector('.attach')) {
+      return;
+    }
+    var field = filesOf(event.target);
+    event.preventDefault();
+    event.dataTransfer.dropEffect = field ? 'copy' : 'none';
+    over(event.type === 'drop' ? null : field);
+    if (field && event.type === 'drop') {
+      var kinds = Array.from(event.dataTransfer.items).filter(function (item) { return item.kind === 'file'; });
+      var files = kinds.filter(function (item) {
+        var entry = item.webkitGetAsEntry();
+        return !entry || !entry.isDirectory;
+      });
+      add(field, files.map(function (item) { return item.getAsFile(); }).filter(Boolean), files.length < kinds.length);
+    }
+  }
+
+  function over(field) {
+    document.querySelectorAll('.attach').forEach(function (part) {
+      part.classList.toggle('over', Boolean(field) && part.contains(field));
+    });
+  }
+
+  function takeOut(event) {
+    var button = event.target.closest('.added button');
+    if (!button) {
+      return;
+    }
+    var part = button.closest('.attach');
+    var field = part.querySelector('input[type=file]');
+    var files = added.get(field).slice();
+    var at = Array.from(part.querySelectorAll('.added button')).indexOf(button);
+    var gone = files.splice(at, 1)[0];
+    list(field, files, 'Taken out ' + gone.name + '. ' + files.length + ' of ' + field.getAttribute('data-most') + '.');
+    var left = part.querySelectorAll('.added button');
+    (left[Math.min(at, left.length - 1)] || field).focus();
+  }
+
+  // A browser that comes back to a form may hold its files again.
+  function again() {
+    document.querySelectorAll('.attach input[type=file]').forEach(function (field) {
+      if (field.files.length && !added.has(field)) {
+        list(field, Array.from(field.files), '');
+      }
+    });
+  }
+
   document.addEventListener('DOMContentLoaded', function () {
     switcher();
+    document.addEventListener('change', chosen);
+    document.addEventListener('paste', pasted);
+    document.addEventListener('dragover', dragged);
+    document.addEventListener('drop', dragged);
+    document.addEventListener('dragleave', function (event) {
+      if (!event.relatedTarget) {
+        over(null);
+      }
+    });
+    document.addEventListener('click', takeOut);
+    addEventListener('pageshow', again);
     ids(document);
     if (factory()) {
       document.body.append(speaker);

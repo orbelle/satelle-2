@@ -136,7 +136,7 @@ func mark(seen Seen, all, less bool, lates []int64, now time.Time) string {
 			said = append(said, a.Until.After(now))
 		}
 		if h.Prime {
-			said = append(said, h.Waits())
+			said = append(said, h.Waits(), h.Attachments)
 		}
 		if all || less {
 			number, most, limit, ok := h.Takes()

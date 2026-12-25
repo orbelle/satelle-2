@@ -26,7 +26,12 @@ func newCounter(t *testing.T) *counter {
 	t.Helper()
 	s := cloudtest.New(t)
 	hub := s.StartHub().URL
-	c := &counter{Stage: s, t: t, server: s.StartServer(cloudtest.Ann, hub).URL}
+	return counterAt(t, s, s.StartServer(cloudtest.Ann, hub).URL, hub)
+}
+
+func counterAt(t *testing.T, s *cloudtest.Stage, server, hub string) *counter {
+	t.Helper()
+	c := &counter{Stage: s, t: t, server: server}
 	c.browser = s.SignIn(c.server, cloudtest.Ann)
 	c.factory = joined(t, signedIn(t, c.server, hub, c.browser), "north")
 	set, err := engine.Load("../pages/testdata/factory")
