@@ -61,7 +61,7 @@ func (i issue) now() cloud.Issue {
 	}
 	now := i.record
 	now.Key, now.Kind, now.Level = i.Key, i.kind(), i.Level
-	now.Place, now.Words = strings.ReplaceAll(i.Name, "\x00", ""), strings.ReplaceAll(strings.Join(says, ": "), "\x00", "")
+	now.Place, now.Words = strings.ReplaceAll(i.where(), "\x00", ""), strings.ReplaceAll(strings.Join(says, ": "), "\x00", "")
 	return now
 }
 
@@ -181,11 +181,12 @@ func (page) recorded(i cloud.Issue) []field {
 func (p page) Record() []field { return p.recorded(p.Content.(cloud.Issue)) }
 
 func (p page) Past() table {
-	t, all := p.table("ended", fmt.Sprintf("No issue has ended in the last %d days.", cloud.IssueLife/day), "ID", "Issue", "Where", "What it said", "Ended"), p.Content.(overs)
-	t.Class, t.part = "issues over", all.part
+	t, all := p.table("ended", fmt.Sprintf("No issue has ended in the last %d days.", cloud.IssueLife/day)), p.Content.(overs)
+	t.lists()
+	t.part = all.part
 	for _, i := range all.issues {
-		t.Rows = append(t.Rows, row{Key: i.ID, Cells: []cell{{Class: "id", ID: i.ID}, {Class: "stage", Text: cmp.Or(kinds[i.Kind], i.Kind), Label: "issue"},
-			{Class: "who", Text: i.Place, Label: "where"}, {Class: "says", Href: p.issueAt(i.ID), Title: i.Words}, p.age(i.Ended)}})
+		t.Rows = append(t.Rows, row{Key: i.ID, Cells: inPlaces(cell{ID: i.ID}, plain(chip{Text: issueEnded}), cell{Names: [][]chip{named(mendNobody)}},
+			cell{Href: p.issueAt(i.ID), Title: i.Place + ": " + i.Words}, p.age(i.Began))})
 	}
 	return t
 }

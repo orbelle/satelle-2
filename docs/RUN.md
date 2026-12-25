@@ -682,7 +682,7 @@ that ended, and the forms to start it, put it on hold and take it off. After one
 shows that schedule open, with what was sent. A task that found nothing to do is in no view: the last
 run links to it. The search looks through all views, and also through what an opened entry says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
-title says in which part, as in `found in: Why it waits`. A click on a category or a tag opens Stories
+title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an opened entry opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
 Above the list of the page Stories is one filter for All and one for each view that
@@ -721,8 +721,26 @@ and a click opens it. Whose it is and how many items it takes are in the opened 
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
-Each entry is one line, and two on a narrow screen: the ID, the step, Who, the title, the category and the age.
-In each list the title has the whole width of its column, with nothing behind it. A title that is longer ends in
+Every list of issues, ended issues, actions, requests, stories and tasks looks the same on every page. Each entry is
+one line with five places, always in this order and at the same left edges, and no line of headings stands above them:
+
+| Place | What it has |
+|---|---|
+| ID | the ID of the item, the number of an action, or `Queue` |
+| State | the step of a story or a task, the status of a request, the kind of an action, or the trouble of an issue. A queue `waits`, or is `empty` |
+| Who | who has it, as below |
+| Title | the title, with all the room that is left |
+| Age | since when the item is there, at the right edge, in one short form such as `3h 4m` or `2d 5h`. Only an empty queue has a dash |
+
+A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
+its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
+in the opened entry. The tags in the menu still filter by category. Performance, Machines and Remotes are tables of
+figures and settings, and keep their headings.
+
+On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
+themes and without scripts. With scripts the age counts on, and without them it is that of the last time the page was loaded.
+
+In each list the title has the whole width of its place, with nothing behind it. A title that is longer ends in
 dots, on a narrow screen after its second line. Point at it, or reach it with Tab, and the whole of it shows, over
 the rows below. In an opened entry it is whole too, and so is each name on Performance. All this works without scripts.
 
@@ -739,7 +757,7 @@ Who says how the item stands, in every list, by the first that holds:
 - `on hold`, when it is at a parked step for another reason
 - `next`, for the rest
 
-On a narrow screen the ID and the category are left out, and Who stays. A queue under Actions says for whom it waits,
+An issue has who can mend it under Who: see "Issues on Active". A queue under Actions says for whom it waits,
 and elsewhere `next` while it holds something. For the colours see "What the colours mean".
 
 Below the name, Who has a word for what was sent about the entry:
@@ -763,8 +781,7 @@ an opened entry and on the page of a story, also for an ID in a sentence. The ID
 `Copied` for a moment. When the browser does not allow it, the ID is selected instead, so
 that you can copy it by hand. In a tag whose value is an ID, such as `story:sto_10b042ea`,
 the topic before the colon is the link or the filter, and the ID copies. A link to a story
-stays a link. Without scripts an ID is plain text to select. On a narrow screen the closed
-entry has no ID, and the opened part has it.
+stays a link. Without scripts an ID is plain text to select.
 
 The opened part holds:
 
@@ -773,7 +790,7 @@ The opened part holds:
 - **Why it waits**: the whole reason, or what it waits for next, with each item that a tag of `depends` still names
 - **Message**: that a message about it waits for the orchestrator
 - **Answer**: the answer that waits for a machine, or the one that was refused and why
-- the repository, the tags, and how many items it holds back
+- the category, the repository, the tags, and how many items it holds back
 - the stories that a task or a queue carries
 - a link to the story, and the forms for an answer or the start of a queue
 - the messages to the orchestrator about it, and the field for a new one
@@ -810,8 +827,8 @@ The title of each row in Actions says what is asked and about what:
 The names of the gate and the step are in the opened row.
 
 An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
-place of the ID and the step of the item. The age counts from when it was asked. The opened part begins with the
-question, and has a link to the story that waits. A question is answered on the page of the story too.
+place of the ID and the step of the item. The age counts from when it was asked, and that of a queue from when the first
+story in it began to wait. The opened part begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
 
 The page Status, in the opened row, and `satelle status` say of each machine whose it is and what it does, how many items it takes at once,
@@ -819,7 +836,7 @@ of how many, and what limits it: processors, memory or disk, as in `takes 8 of 1
 first number is 0 while `machine.pressure` lets the machine take nothing new.
 
 A machine shows a light for each of its places, up to 15, and an agent the
-machines that have it. A click on the machine of a story or of an agent, on a category or on a tag
+machines that have it. A click on the machine of a story or of an agent, or in an opened row on a category or a tag,
 opens the search with it. So does "Its stories" in the opened row of an agent, or of a machine
 on Status. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the part `find` does for an AI client.
@@ -885,12 +902,12 @@ No colour says anything that words do not say too.
 
 | Colour | On the pages | On the screen of `satelle` | The words beside it |
 | --- | --- | --- | --- |
-| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an issue that costs nothing now, or that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, or what follows from the issue |
+| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an issue that costs nothing now, or that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, or the trouble of the issue, as a plain word under State |
 | red | the step of an item where work has stopped by a fault: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
-| red | an issue that stops work, a machine that cannot work, an agent that fails, a group that is over its limit | | what follows from it, or the state |
+| red | an issue that stops work, a machine that cannot work, an agent that fails, a group that is over its limit | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
-| amber | `operator` under Who, and the number of Actions in the menu and on the tile, and of those that wait for a person in the list of factories in the header, while one waits for the operator, and not while only the orchestrator has some. A step is never amber | | `operator` |
-| amber | an issue that only slows work, the number of issues on the tile while one that you did not clear slows or stops work, a machine that is coming or being stopped, an agent at its limit, a group that is busy | | what follows from it, or the state |
+| amber | `operator` under Who, also of an issue that the operator can mend, and the number of Actions in the menu and on the tile, and of those that wait for a person in the list of factories in the header, while one waits for the operator, and not while only the orchestrator has some. A step is never amber | | `operator` |
+| amber | an issue that only slows work, the number of issues on the tile while one that you did not clear slows or stops work, a machine that is coming or being stopped, an agent at its limit, a group that is busy | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
@@ -910,12 +927,11 @@ what an inbox is for and which part of SUBSTRATE.md describes it. It has no butt
 changes the substrate. The page works without scripts, on a screen of 360 pixels and in both
 themes. Whoever may see only their own requests has neither the entry nor the page.
 
-In a factory with an inbox the requests are grouped by status, the newest first. A row has the
-ID, the status, Who, the source, the title, how many of its stories are done, and how long ago
-it was raised.
+In a factory with an inbox the requests are grouped by status, the newest first. A row has the five
+places of every list: the ID, the status as its state, Who, the title, and how long ago it was raised.
 
-A click opens the row in place. The opened part holds the words of the request, who asked
-and from where, and its stories, each with its step and its repository and a link to its
+A click opens the row in place. The opened part holds the source, how many of its stories are done,
+the words of the request, who asked and from where, and its stories, each with its step and its repository and a link to its
 page. The page of a story names the request that it came from and links to it.
 
 Requests that have ended are left out, and a switch above the groups says how many there
@@ -927,10 +943,14 @@ are and shows them. The search finds a request by its words and by its source, a
 Issues has a row for each machine that does not answer, cannot work, does not
 serve, or lacks a program or a sign-in. It
 also has one for each agent that is at its limit or cannot be reached, with every
-machine where that is so. A row says what follows from it, as which fallback takes
-over, and since when or until when, where that is known. The opened row begins with who can mend it:
-the operator, the orchestrator or nobody, as with an agent whose limit ends at its
-time. Then it has the whole reason, and links to the machine on Status or to the agent.
+machine where that is so. A row has the five places of every list. Its state is the trouble, such as
+`no answer`. Who says who can mend it: `operator`, `orchestrator` or `nobody`, as with an agent whose
+limit ends at its time. The title begins with where it is, as in `nuc: Takes no work, it goes on at home`,
+and then says what follows, as which fallback takes over. Where it is, is the ID of the story, or else the
+machine, or each of them. Only what stands still at a queue or a parked step, or a full backlog, has neither,
+and begins with the name of the queue or the step. The age counts from when the server first saw the trouble.
+The opened row begins with who can mend it. Then it has the whole reason, when the machine last answered or
+until when a limit lasts, where that is known, and links to the machine on Status or to the agent.
 
 Each row starts with the ID of the issue, such as `iss_1a2b3c4d`. The server gives it when the trouble
 begins. It is the same on every page, for every member and after a restart of the server, until the
@@ -942,7 +962,8 @@ worse or better, which member cleared it and when, and when it ended. "Began" is
 saw it. The opened row shows the record with the last 10 entries, and the address
 `/f/FACTORY/issues/iss_1a2b3c4d` shows all of it, also after the issue has ended. The
 search finds an issue by its whole ID. **Ended issues** on Active opens the list of those that ended, the
-newest first. An issue is kept for 90 days after its end, and then deleted.
+one that ended last first. Their state is `ended`, Who is `nobody`, and the age still counts from when they began.
+When one ended is on its page. An issue is kept for 90 days after its end, and then deleted.
 
 What follows, as each row says it, is one of three: work stops, for no other machine or agent can do it;
 it only becomes slower; or it costs nothing now, as with an agent at its
@@ -966,7 +987,7 @@ others read. A trouble that ends and begins again between two looks of the serve
 machine is prime, no trouble counts as ended. When the trouble got worse after the page was shown,
 the row stays, open, and a line above the list says why.
 
-Below the list a link shows the cleared rows again, last, each with `cleared` under Issue,
+Below the list a link shows the cleared rows again, last, each with `cleared` below its state,
 and hides them again. Opened, each says who can mend it. They come into view with `cleared=1` in the address.
 
 The heading and the tile of the factory count the rows that you see, without the cleared ones.

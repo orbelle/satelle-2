@@ -33,20 +33,18 @@ func process(k *kept, _ *http.Request) (string, any, bool) {
 func (p page) Wanted() table {
 	t := p.table("process", "No request about the process is open.")
 	t.Name = "Requests about the process"
-	t.lists([]string{"ID", "Step", "Who", "Source", "Title", "Category", "Age"})
-	t.Class += " wished"
+	t.lists()
 	for _, it := range p.Content.(wanted).Open {
 		e, known := p.kept.placed[it.ID]
 		if !known {
 			e = placed{it: it}
 		}
-		r, step := p.row(it.ID, ""), p.stopped(it, p.label(it, ofStep, it.Step))
+		r := p.row(it.ID, "")
 		cue, says := p.wantedNow(it.ID)
 		r.Key = "s-" + it.ID
-		r.Cells = []cell{{Class: "id", ID: it.ID}, {Class: "stage", Badge: &step, Label: ofStep.name()}, {Class: "who", Names: p.awaited(e), Label: "who", Cue: cue}, {Class: "source", Text: it.Asker()},
-			{Class: "says", Turn: p.name(e)}, {Class: "category", Chips: p.category(it)}, {Class: "updated", Ago: it.Raised.At}}
+		r.Cells = inPlaces(cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step))), cell{Names: p.awaited(e), Cue: cue}, cell{Turn: p.name(e)}, p.age(it.Raised.At))
 		if r.Open {
-			r.Fields, r.Sent, r.Do = p.wished(it, p.kept.done(it)), p.Sent(it.ID), p.Declines(it.ID)
+			r.Fields, r.Sent, r.Do = slices.Concat([]field{{Label: "Who asked", Text: it.Asker()}}, p.wished(it), p.categorised(it)), p.Sent(it.ID), p.Declines(it.ID)
 			if says != "" {
 				r.Fields = append([]field{{Label: "What was sent", Class: "words", Text: says}}, r.Fields...)
 			}

@@ -584,24 +584,23 @@ func (p page) Found(g found) table {
 	if !l.Short {
 		return p.entries(t, "", g.holds)
 	}
-	t.lists(entryHeads)
+	t.lists()
 	for _, e := range g.holds {
 		if e.it == nil || unanswered(e.it) {
 			t.Rows = append(t.Rows, p.entries(table{Form: finds, query: l.query}, "", []placed{e}).Rows...)
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: []cell{{Class: "id", ID: e.it.ID}, p.shortly(e.it), {Class: "who", Names: worded(p.awaited(e)), Label: "who", Cue: p.cue(e)}, {Class: "says", Href: p.Story(e.it.ID), Title: title, Found: p.foundIn(e)}, {}, e.age()}})
+		t.Rows = append(t.Rows, row{Cells: inPlaces(cell{ID: e.it.ID}, p.shortly(e.it), cell{Names: worded(p.awaited(e)), Cue: p.cue(e)}, cell{Href: p.Story(e.it.ID), Title: title, Found: p.foundIn(e)}, p.age(p.kept.stood(e)))})
 	}
 	return t
 }
 
 func (p page) shortly(it *engine.Item) cell {
-	c := cell{Class: "stage", Text: it.Step, Label: ofStep.name()}
 	if s := p.stopped(it, ofStep.chip(it.Step)); s.Whole != "" {
-		c.Text, c.Badge = "", &s
+		return plain(s)
 	}
-	return c
+	return cell{Text: it.Step}
 }
 
 func worded(who [][]chip) (all [][]chip) {

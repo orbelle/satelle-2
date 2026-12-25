@@ -95,7 +95,7 @@ func (k *kept) stood(e placed) time.Time {
 			return k.asked(e.it, call.ID)
 		}
 	}
-	return e.age().Ago
+	return k.entered(e)
 }
 
 func (e placed) about() string {
@@ -116,26 +116,32 @@ func (e placed) carries() []engine.Carried {
 	return e.lines[0].Carries
 }
 
-func (e placed) age() cell {
-	c := cell{Class: "updated"}
+func (k *kept) entered(e placed) (at time.Time) {
+	first := func(t time.Time) {
+		if at.IsZero() || !t.IsZero() && t.Before(at) {
+			at = t
+		}
+	}
+	if e.it == nil {
+		for _, c := range e.carries() {
+			first(k.state.Items[c.Item].Since)
+		}
+		return at
+	}
 	lines := e.runs()
 	if len(lines) == 0 {
 		lines = e.lines
 	}
 	for _, l := range lines {
-		if c.Ago.IsZero() || !l.Since.IsZero() && l.Since.Before(c.Ago) {
-			c.Ago = l.Since
-		}
+		first(l.Since)
 	}
-	if c.Ago.IsZero() && e.it != nil {
-		if c.Ago = e.it.Entered; e.kind == engine.InNext {
-			c.Ago = e.it.Since
-		}
+	switch {
+	case !at.IsZero():
+		return at
+	case e.kind == engine.InNext:
+		return e.it.Since
 	}
-	if c.Ago.IsZero() {
-		c.Text = none
-	}
-	return c
+	return e.it.Entered
 }
 
 type folder struct {
@@ -695,8 +701,6 @@ func (p page) Seen() int { return p.machines }
 
 func (p page) Crew() int { return p.agents }
 
-var entryHeads = []string{"ID", "Step", "Who", "Title", "Category", "Age"}
-
 func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
 	t.Name, t.part = v.Label, v.part
@@ -713,7 +717,7 @@ func (p page) Calls(it *engine.Item) table {
 }
 
 func (p page) entries(t table, prefix string, all []placed) table {
-	t.lists(entryHeads)
+	t.lists()
 	for _, e := range all {
 		if e.answer != nil {
 			t.Rows = append(t.Rows, p.given(e))
@@ -751,11 +755,11 @@ func (p page) given(e placed) row {
 		}
 	}
 	chose := strings.TrimPrefix(strings.TrimPrefix(s.Chose, s.Asks), ": ")
-	r, title := p.row(e.key(), ""), cell{Class: "says", Turn: p.questioned(e.it, s.For, s.Asks) + ": " + chose}
+	r, title := p.row(e.key(), ""), cell{Turn: p.questioned(e.it, s.For, s.Asks) + ": " + chose}
 	r.Quiet = true
-	r.Cells = []cell{{Class: "id", ID: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
-		{Class: "who", Names: [][]chip{{{Look: "name", Text: s.By}}}, Label: "by"}, title, {Class: "category", Chips: p.category(e.it)}, p.age(s.Made)}
+	r.Cells = inPlaces(cell{ID: fmt.Sprint(s.For)}, plain(chip{Text: says}), cell{Names: [][]chip{{{Look: "name", Text: s.By}}}}, title, p.age(s.Made))
 	if r.Open {
+		r.Fields = p.categorised(e.it)
 		r.Sent, r.Leads = []sent{s}, point{Href: p.leads(e), Text: "Open the story: " + p.Title(e.it.ID)}
 	}
 	return r
@@ -782,13 +786,13 @@ func (p page) called(f facet, value, text string) chip {
 	return c
 }
 
-func (p page) category(it *engine.Item) []chip {
+func (p page) categorised(it *engine.Item) []field {
 	if it.Category == "" {
 		return nil
 	}
 	c := p.label(it, ofCategory, it.Category)
 	c.Key = ""
-	return []chip{c}
+	return []field{{Label: ofCategory.label, Chips: []chip{c}}}
 }
 
 func (p page) workers(e placed) (all [][]chip) {
@@ -958,22 +962,18 @@ func (p page) name(e placed) string {
 }
 
 func (p page) closed(e placed) []cell {
-	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
-	who, title, age := cell{Class: "who", Names: p.awaited(e), Label: "who", Cue: p.cue(e)}, cell{Class: "says", Turn: p.headline(e), Found: p.foundIn(e)}, e.age()
+	var id, state cell
 	if it := e.it; it != nil {
-		c := p.stopped(it, p.label(it, ofStep, it.Step))
-		id = cell{Class: "id", ID: it.ID}
-		step.Badge, step.Label, category.Chips = &c, ofStep.name(), p.category(it)
+		id, state = cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step)))
+	} else {
+		id, state = cell{Href: p.leads(e), Text: "Queue"}, queued(e.carries())
 	}
 	if e.listed() {
-		if at := p.kept.stood(e); !at.IsZero() {
-			age = cell{Class: "updated", Ago: at}
-		}
 		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "" || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
-			id.ID, step.Badge, step.Label = fmt.Sprint(call.ID), &chip{Text: call.Kind}, "action"
+			id.ID, state = fmt.Sprint(call.ID), plain(chip{Text: call.Kind})
 		}
 	}
-	return []cell{id, step, who, title, category, age}
+	return inPlaces(id, state, cell{Names: p.awaited(e), Cue: p.cue(e)}, cell{Turn: p.headline(e), Found: p.foundIn(e)}, p.age(p.kept.stood(e)))
 }
 
 func (p page) told(e placed, label, text string) field {
@@ -996,6 +996,7 @@ func (p page) unfold(r *row, e placed, t table) {
 		if _, here := p.Content.(told); here {
 			return
 		}
+		r.Fields = append(r.Fields, p.categorised(it)...)
 		r.Sent, r.Messages = p.Sent(it.ID), p.Messages(it, false)
 		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(it.ID)}
 		return

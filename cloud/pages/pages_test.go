@@ -605,7 +605,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w.shows(home+"needs",
 		"sto_1 inking operator Ode to rain: patron is asked to pass it",
 		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
-		"Queue operator queue monday holds 1 and waits to be started by person")
+		"Queue waits operator queue monday holds 1 and waits to be started by person")
 	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
 	w.shows(listed+"/sto_3", "Now set aside from inking: the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")

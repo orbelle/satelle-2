@@ -76,7 +76,8 @@ type troubles struct {
 func (p page) Issues() troubles {
 	seen, hidden := parted(p.kept.found(p.now), p.issues)
 	t := troubles{table: p.table("issues", ""), Size: len(seen), Cleared: len(hidden), Shown: p.query.Get("cleared") != ""}
-	t.Class, t.Heads = "issues", []string{"ID", "Issue", "Where", "What follows", "When"}
+	t.lists()
+	t.Class += " issues"
 	turn := maps.Clone(p.query)
 	turn.Del("stays")
 	if turn.Del("cleared"); !t.Shown {
@@ -90,21 +91,12 @@ func (p page) Issues() troubles {
 		t.Stays = seen[i].Name + " stays: it got worse after the page was shown."
 	}
 	for n, i := range seen {
-		r, when := p.row(i.Key, i.Follows), p.lasts(i)
-		stage, who := badge(i.tone(), i.Trouble), cell{Class: "who"}
-		stage.Class, stage.Label = "stage", "issue"
-		for _, m := range i.On {
-			who.Names = append(who.Names, []chip{p.called(ofMachine, m.Called, m.Short)})
-		}
-		if who.Label = ofMachine.name(); len(i.On) == 0 {
-			who.Text, who.Label = none, ""
-		}
-		when.Class = "updated"
+		r, state := p.row(i.Key, ""), plain(chip{Class: i.tone(), Text: i.Trouble})
 		cleared := n >= t.Size
 		if cleared {
-			r.Quiet, stage.Cue = true, "cleared"
+			r.Quiet, state.Cue = true, "cleared"
 		}
-		r.Cells = []cell{{Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], when}
+		r.Cells = inPlaces(cell{ID: i.record.ID}, state, cell{Names: [][]chip{named(i.mender())}}, cell{Turn: i.where() + ": " + i.Follows}, p.age(i.record.Began))
 		if r.Open {
 			fields, leads := p.dressed(i)
 			r.Fields, r.Leads = append(i.told(fields), p.recorded(i.now())...), leads
@@ -131,16 +123,25 @@ func (i issue) told(dressed []field) []field {
 	return append(fields, dressed...)
 }
 
-func (p page) lasts(i issue) cell {
-	if !i.Until.IsZero() {
-		return cell{Text: "until " + i.Until.UTC().Format("2 Jan 15:04") + " UTC"}
+func (i issue) mender() string {
+	if i.For == engine.ForPerson {
+		return operator
 	}
-	when := p.age(i.Since)
-	if strings.HasPrefix(i.Key, "issue-away-") && !i.Since.IsZero() {
-		when.Text = "for "
-	}
-	return when
+	return i.For
 }
+
+func (i issue) where() string {
+	if i.Item != "" || len(i.On) == 0 {
+		return cmp.Or(i.Item, i.Name)
+	}
+	var names []string
+	for _, m := range i.On {
+		names = append(names, m.Short)
+	}
+	return strings.Join(names, ", ")
+}
+
+func until(at time.Time) string { return "until " + at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) dressed(i issue) ([]field, point) {
 	why := field{Label: "Why", Text: cmp.Or(i.Reason, none)}

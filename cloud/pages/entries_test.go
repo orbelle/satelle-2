@@ -91,13 +91,13 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			all.push({ID: row.id, Lines: lines.map(l => l.cells.map(cell => cell.className).join(' ')), Height: at(row).height,
 				Wraps: boxes.filter(e => getComputedStyle(e).whiteSpace !== 'nowrap' && !own(e)).map(e => e.className),
 				Tall: cells.filter(cell => at(cell).height > (innerWidth < 820 && cell.matches('.says') ? 53 : lines.length > 1 ? 30 : row.matches('.standing .row:has(.says .badge)') ? 69 : 46)).map(cell => cell.className),
-				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
+				Short: cells.filter(cell => cell.matches('.id, .stage, .places, .updated, .until') && cell.scrollWidth > cell.clientWidth || [...cell.querySelectorAll('.badge, .word')].some(e => e.scrollWidth > e.clientWidth)).map(cell => cell.className),
 				Cut: says.filter(e => long(e) && getComputedStyle(e).textOverflow === 'ellipsis' && getComputedStyle(e).overflowX === 'hidden' && e.clientWidth > 30).length, Says: says.length});
 		}
 		const table = document.querySelector('table.rows'), scroll = table.parentElement;
 		return {Rows: all, Page: document.documentElement.scrollWidth <= innerWidth, Table: scroll.scrollWidth <= scroll.clientWidth};
 	})()`
-	const entry, trouble = "id stage who says category updated", "id stage who says updated"
+	const entry, narrow = "id stage who says updated", "id stage who updated|says"
 	calm := w.source.hosts
 	troubled := calm[0]
 	scribe := troubled.Agents[0]
@@ -107,10 +107,10 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 	issues := []string{"issue-lacks-4", "issue-limit-" + scribe.Name, "issue-room"}
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
-			home:              {entry, "stage who updated|says"},
-			filter("running"): {entry, "stage who updated|says"},
-			filter("stopped"): {entry, "stage who updated|says"},
-			listed:            {entry, "stage who updated|says"},
+			home:              {entry, narrow},
+			filter("running"): {entry, narrow},
+			filter("stopped"): {entry, narrow},
+			listed:            {entry, narrow},
 			home + "machines": {"says alias dynamic most whose version role places updated", "says alias updated|whose version role places|dynamic most"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
@@ -141,9 +141,7 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			for _, r := range at.Rows {
 				lines := lines
 				if strings.HasPrefix(r.ID, "issue-") {
-					if seen, lines = append(seen, r.ID), trouble; width < 1440 {
-						lines = "id stage who|says updated"
-					}
+					seen = append(seen, r.ID)
 				}
 				if path == home+"status" && strings.HasPrefix(r.ID, "agent-") {
 					if lines = "says state until on  "; width < 820 {
@@ -223,7 +221,7 @@ func TestATitleHasTheWholeWidthAndShowsWholeToThePointerAndTheKeyboard(t *testin
 	wishes.pleads("ask_5", long, "", engine.Origin{Source: "slack"})
 	short := newWorld(t)
 	for i := range 100 {
-		short.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat(long+" ", 2), Category: strings.Repeat("語", 900)})
+		short.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: strings.Repeat(long+" ", 20)})
 	}
 	if !strings.Contains(short.page(listed), "it is shown in short") {
 		t.Fatal("the list is not shown in short")
@@ -297,10 +295,11 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 	const looked = `(() => {
 		const main = document.querySelector('main'), look = e => { const s = getComputedStyle(e); return s.color + s.backgroundColor; };
 		const all = [];
-		for (const e of document.querySelectorAll('tr.row[id^=s-] .stage .badge.at-step, .where .at-step')) {
-			const kind = e.classList.contains('badge') ? 'badge' : 'chip', as = value => { const probe = document.createElement('span'); probe.className = kind; probe.style.setProperty(kind === 'badge' ? '--badge-c' : '--kv', value); e.after(probe); const found = look(probe); probe.remove(); return found; };
+		for (const e of document.querySelectorAll('tr.row[id^=s-] .stage .word.at-step, .where .at-step')) {
+			const word = e.classList.contains('word'), plain = word && getComputedStyle(e).borderTopWidth === '0px' && getComputedStyle(e).textTransform === 'none';
+			const as = (value, share) => { const probe = document.createElement('span'); probe.className = word ? '' : 'chip'; probe.style.setProperty('--kv', value); if (word) { probe.style.color = share ? 'color-mix(in srgb, ' + value + ' ' + share + ', var(--ink))' : value; probe.style.backgroundColor = 'transparent'; } e.after(probe); const found = look(probe); probe.remove(); return found; };
 			const own = look(e), row = e.closest('tr.row') || e.closest('tr.detail')?.previousElementSibling;
-			all.push({ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Colour: own === as('var(--muted)') ? 'quiet' : own === as('var(--state-held)') ? 'red' : own, Text: e.textContent, Title: e.title});
+			all.push({ID: row ? row.id.slice(2) : location.pathname.split('/').pop(), Colour: word && !plain ? 'in a frame' : own === as('var(--muted)') ? 'quiet' : own === as('var(--state-held)', '62%') ? 'red' : own, Text: e.textContent, Title: e.title});
 		}
 		return all; })()`
 	fault := "sto_fault"
@@ -348,7 +347,7 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 }
 
 func whoIn(row string) string {
-	return strings.ReplaceAll(words(between(row, `<td class="who" data-label="who">`, "</td>")), " @ ", "@")
+	return strings.ReplaceAll(words(between(row, `<td class="who">`, "</td>")), " @ ", "@")
 }
 
 func TestWhoSaysInEveryListHowAnItemStands(t *testing.T) {
@@ -490,7 +489,7 @@ func TestAnOpenedRowNamesWhatRunsAndWhyItWaitsInFull(t *testing.T) {
 	w.start("sto_agent")
 	check("with a gate of an agent", "sto_agent", runs, "gate critic")
 	w.must(w.book.Move("sto_aside", "attic", "", "the ink v2.1 ran dry. Buy more.\nThen go on.", patron))
-	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "orchestrator Title of sto_aside: the ink v2.1 ran dry. 20") {
+	if row := words(w.rowOf(w.page(listed), "sto_aside")); !strings.Contains(row, "orchestrator Title of sto_aside: the ink v2.1 ran dry. ") {
 		t.Errorf("with a reason of three sentences the row of sto_aside is %q", row)
 	}
 	check("set aside", "sto_aside", waits, "set aside from idea: the ink v2.1 ran dry. Buy more. Then go on.")
@@ -635,6 +634,9 @@ func TestAnOpenedEntryShowsItsRepositoryTagsAndWhatItHoldsBack(t *testing.T) {
 	if _, there := fieldsOf(third)["Holds back"]; there {
 		t.Errorf("the last holds others back: %s", words(third))
 	}
+	w.asks("sto_asks", errand)
+	w.must(w.book.Describe("sto_asks", "verse", nil, patron))
+	w.showsField("an open action", w.unfoldedAt(needs, "sto_asks"), "Category", "verse")
 	w = laid(t, func(set *engine.Set) { set.Depends = engine.Depends{} })
 	w.raise("sto_first")
 	w.raise("sto_second", "after:sto_first")
@@ -751,14 +753,14 @@ func TestALabelAMachineAndAnAgentOpenTheSearch(t *testing.T) {
 	for _, s := range []struct{ from, click, chosen, finds string }{
 		{home, "#s-sto_ode .who a[href*=assignee]", "assignee=scribe", "sto_ode sto_tale"},
 		{home, "#s-sto_tale .who a[href*=machine]", "machine=ann-attic", "sto_tale"},
-		{home, "#s-sto_ode .category a", "category=verse", "sto_elegy sto_ode sto_plain"},
+		{home, ".labels a[href*='category=verse']", "category=verse", "sto_elegy sto_ode sto_plain"},
 		{home + "?open=sto_ode", ".opened a[href*=tag]", "tag=mood:wet", "sto_ode sto_tale"},
 		{home + "agents", "#agent-scribe .on a", "machine=ann-nuc", "sto_elegy sto_ode"},
 		{home + "agents?open=agent-scribe", ".opened .open-story", "assignee=scribe", "sto_ode sto_tale"},
 		{home + "status?open=machine-7", ".opened .open-story", "machine=ann-attic", "sto_tale"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=machine]", "category=verse machine=ann-nuc", "sto_elegy sto_ode"},
 		{listed + "?category=verse", "#s-sto_ode .who [name=assignee]", "category=verse assignee=scribe", "sto_ode"},
-		{listed + "?tag=mood:wet", "#s-sto_ode .category .chip", "category=verse tag=mood:wet", "sto_ode"},
+		{listed + "?tag=mood:wet&open=sto_ode", ".opened [name=category]", "category=verse tag=mood:wet", "sto_ode"},
 		{listed + "?category=verse&open=sto_ode", ".opened [name=tag]", "category=verse tag=mood:wet", "sto_ode"},
 		{listed + "?category=verse&open=sto_ode", ".opened [name=next]", "category=verse next=shelf", "sto_ode"},
 		{home, "#s-sto_ode .stage a", "step=inking", "sto_ode sto_tale"},

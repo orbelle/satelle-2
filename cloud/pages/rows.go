@@ -30,15 +30,16 @@ const (
 )
 
 type table struct {
-	Name  string
-	Form  string
-	Class string
-	Heads []string
-	Over  []over
-	Tells []column
-	Rows  []row
-	Empty string
-	query url.Values
+	Name   string
+	Form   string
+	Class  string
+	Heads  []string
+	Listed bool
+	Over   []over
+	Tells  []column
+	Rows   []row
+	Empty  string
+	query  url.Values
 	part
 }
 
@@ -138,8 +139,6 @@ func (p page) row(key, name string) row {
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
-
-func (t *table) lists(heads []string) { t.Class, t.Heads = "placed", heads }
 
 func (p page) Held(lines []line) table {
 	var all []placed

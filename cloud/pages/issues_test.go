@@ -40,10 +40,10 @@ func issueIn(row string) string {
 func (w *world) issue(when, key, tone, want string) {
 	w.t.Helper()
 	row := w.line(home, key)
-	if got := words(row); got != issueIn(row)+" "+want || issueIn(row) == "" {
+	if got := w.ageless(when, row); got != issueIn(row)+" "+want || issueIn(row) == "" {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
-	if !strings.Contains(row, `<span class="badge tone-`+tone+`"`) {
+	if !strings.Contains(row, `<span class="word tone-`+tone+`"`) {
 		w.t.Errorf("%s: %s has not the colour %s: %s", when, key, tone, row)
 	}
 }
@@ -71,16 +71,16 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	}{
 		{"gone", "away", func(h *cloud.Host) {
 			h.Gone, h.Serves, h.Seen = true, false, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second)
-		}, "no answer nuc Takes no work, it goes on at home, attic for 3h 4m",
-			"no answer nuc No machine takes work for 3h 4m", "held", "Who can mend it the operator Why the machine or its serve is off, or it does not reach the server"},
-		{"with no serve", "away", func(h *cloud.Host) { h.Serves = false }, "not serving nuc Takes no work, it goes on at home, attic —",
-			"not serving nuc No machine takes work —", "held", "Who can mend it the orchestrator Why its serve does not run"},
-		{"unable", "away", func(h *cloud.Host) { h.Offer = offer(`,"cannot":"the commit is away"`) }, "cannot work nuc Takes no work, it goes on at home, attic —",
-			"cannot work nuc No machine takes work —", "held", "Who can mend it the orchestrator Why cannot work: the commit is away"},
+		}, "no answer operator nuc: Takes no work, it goes on at home, attic",
+			"no answer operator nuc: No machine takes work", "held", "Who can mend it the operator Why the machine or its serve is off, or it does not reach the server"},
+		{"with no serve", "away", func(h *cloud.Host) { h.Serves = false }, "not serving orchestrator nuc: Takes no work, it goes on at home, attic",
+			"not serving orchestrator nuc: No machine takes work", "held", "Who can mend it the orchestrator Why its serve does not run"},
+		{"unable", "away", func(h *cloud.Host) { h.Offer = offer(`,"cannot":"the commit is away"`) }, "cannot work orchestrator nuc: Takes no work, it goes on at home, attic",
+			"cannot work orchestrator nuc: No machine takes work", "held", "Who can mend it the orchestrator Why cannot work: the commit is away"},
 		{"without a program", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"tool quill":"it is not installed"}`) },
-			"lacks something nuc Has not got tool quill, other machines have it —", "lacks something nuc Has not got tool quill, no other machine has it —", "held", "Who can mend it the orchestrator Why it has not got tool quill: it is not installed"},
+			"lacks something orchestrator nuc: Has not got tool quill, other machines have it", "lacks something orchestrator nuc: Has not got tool quill, no other machine has it", "held", "Who can mend it the orchestrator Why it has not got tool quill: it is not installed"},
 		{"without two secrets", "lacks", func(h *cloud.Host) { h.Offer = offer(`,"lacks":{"secret ONE":"it is gone","secret TWO":"it is old"}`) },
-			"lacks something nuc Has not got secret ONE, secret TWO, other machines have them —", "lacks something nuc Has not got secret ONE, secret TWO, no other machine has them —", "held", "Who can mend it the operator Why it has not got secret ONE: it is gone it has not got secret TWO: it is old"},
+			"lacks something operator nuc: Has not got secret ONE, secret TWO, other machines have them", "lacks something operator nuc: Has not got secret ONE, secret TWO, no other machine has them", "held", "Who can mend it the operator Why it has not got secret ONE: it is gone it has not got secret TWO: it is old"},
 	} {
 		nuc := working(5, "nuc")
 		c.change(&nuc)
@@ -104,7 +104,7 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	attic.Gone = true
 	w.source.hosts = []cloud.Host{home4, lacks, attic}
 	w.equal("what stops work is first", issuesOf(w.page(home)), "issue-lacks-4", "issue-lacks-5", "issue-away-7")
-	w.issue("without a thing that nobody has", "issue-lacks-5", "held", "lacks something nuc Has not got secret ONE, tool quill, no other machine has tool quill —")
+	w.issue("without a thing that nobody has", "issue-lacks-5", "held", "lacks something operator nuc: Has not got secret ONE, tool quill, no other machine has tool quill")
 
 	w = newWorld(t)
 	w.source.hosts = []cloud.Host{lacks}
@@ -119,7 +119,6 @@ func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	noon := time.Now().Add(26 * time.Hour)
-	until := "until " + noon.UTC().Format("2 Jan 15:04") + " UTC"
 	agent := func(name, fallback, state string) cloud.Agent {
 		a := cloud.Agent{Name: name, Program: "quill", Model: "goose", Fallback: fallback, State: state, Checked: time.Now()}
 		switch state {
@@ -141,21 +140,21 @@ func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 		{"all at work", crew{agent("scribe", "spare", works), agent("spare", "", works)}, crew{agent("scribe", "spare", works), agent("spare", "", works)}, nil},
 		{"not checked", crew{agent("scribe", "", unknown)}, crew{agent("scribe", "", unknown)}, nil},
 		{"one limit on two machines", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", limit), agent("spare", "", works)},
-			[]want{{"issue-limit-scribe", "parked", "at its limit home , nuc scribe: the fallback spare takes over " + until}}},
+			[]want{{"issue-limit-scribe", "parked", "at its limit nobody home, nuc: scribe: the fallback spare takes over"}}},
 		{"a stand-in at its limit too", crew{agent("scribe", "spare", limit), agent("spare", "", limit)}, nil,
-			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now " + until},
-				{"issue-limit-spare", "parked", "at its limit home spare: no work waits for it " + until}}},
+			[]want{{"issue-limit-scribe", "held", "at its limit nobody home: scribe: no other agent can do its work now"},
+				{"issue-limit-spare", "parked", "at its limit nobody home: spare: no work waits for it"}}},
 		{"a stand-in that nobody checked", crew{agent("scribe", "spare", limit), agent("spare", "", unknown)}, nil,
-			[]want{{"issue-limit-scribe", "held", "at its limit home scribe: no other agent can do its work now " + until}}},
+			[]want{{"issue-limit-scribe", "held", "at its limit nobody home: scribe: no other agent can do its work now"}}},
 		{"no stand-in", crew{agent("grumbler", "", limit)}, crew{agent("grumbler", "", limit)},
-			[]want{{"issue-limit-grumbler", "held", "at its limit home , nuc grumbler: no other agent can do its work now " + until}}},
+			[]want{{"issue-limit-grumbler", "held", "at its limit nobody home, nuc: grumbler: no other agent can do its work now"}}},
 		{"out of reach, where a stand-in does not help", crew{agent("scribe", "spare", fails), agent("spare", "", works)}, nil,
-			[]want{{"issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now —"}}},
+			[]want{{"issue-fails-scribe", "held", "unreachable operator home: scribe: no other agent can do its work now"}}},
 		{"out of reach on one of two machines", crew{agent("scribe", "", works)}, crew{agent("scribe", "", fails)},
-			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe still works at home —"}}},
+			[]want{{"issue-fails-scribe", "waiting", "unreachable operator nuc: scribe still works at home"}}},
 		{"at its limit on one and out of reach on the other", crew{agent("scribe", "spare", limit), agent("spare", "", works)}, crew{agent("scribe", "spare", fails), agent("spare", "", works)},
-			[]want{{"issue-fails-scribe", "waiting", "unreachable nuc scribe: the fallback spare takes over —"},
-				{"issue-limit-scribe", "parked", "at its limit home scribe: the fallback spare takes over " + until}}},
+			[]want{{"issue-fails-scribe", "waiting", "unreachable operator nuc: scribe: the fallback spare takes over"},
+				{"issue-limit-scribe", "parked", "at its limit nobody home: scribe: the fallback spare takes over"}}},
 	} {
 		first, second := working(4, "home"), working(5, "nuc")
 		first.Agents, second.Agents = c.home, c.nuc
@@ -176,7 +175,7 @@ func TestActiveSaysWhichAgentsAreInTroubleAndWhoTakesOver(t *testing.T) {
 	first.Agents, second.Agents = crew{agent("scribe", "", fails)}, crew{agent("scribe", "", works)}
 	second.Gone = true
 	w.source.hosts = []cloud.Host{first, second}
-	w.issue("when the machine where it worked is gone", "issue-fails-scribe", "held", "unreachable home scribe: no other agent can do its work now —")
+	w.issue("when the machine where it worked is gone", "issue-fails-scribe", "held", "unreachable operator home: scribe: no other agent can do its work now")
 }
 
 func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
@@ -196,7 +195,7 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 		where, badge       string
 		says               []string
 	}{
-		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", "scribe", "at its limit", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
+		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", "home, nuc", "at its limit", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
 		{"issue-lacks-5", home + "status?open=machine-5", "machine-5", "Open the machine nuc", "nuc", "lacks something", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
 		{"issue-away-7", home + "status?open=machine-7", "machine-7", "Open the machine attic", "attic", "no answer", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
 	} {
@@ -297,7 +296,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	first.Offer, second.Offer = roomIn(loaded("io pressure"), room(3, "[4,5]")), loaded("cpu use")
 	w.source.hosts = []cloud.Host{first, second}
 	w.equal("one row for the factory", issuesOf(w.page(home)), "issue-room")
-	w.issue("two full machines", "issue-room", "waiting", "short of room home , nuc 3 items wait for a place, the first since "+at+" 3h 4m")
+	w.issue("two full machines", "issue-room", "waiting", "short of room nobody home, nuc: 3 items wait for a place, the first since "+at)
 	w.has("the open row", w.opened("issue-room"), "Who can mend it nobody Why Full: home by its disk, nuc by its processors Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
 	row := w.line(opens(home, "issue-room"), "issue-room")
 	if strings.Count(row, "<form") != strings.Count(row, "/clear\">") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
@@ -310,7 +309,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	old.Offer = json.RawMessage(`{"items":8,"load":{"number":8,"most":12,"why":"it is hot"}}`)
 	first.Offer = roomIn(offers("2.3.32", "0123abcd", 12, 12, ""), room(1, "[4,7,9]"))
 	w.source.hosts = []cloud.Host{first, second, third, old}
-	w.has("the row of one item", words(w.line(home, "issue-room")), "1 item waits for a place, since "+at)
+	w.has("the row of one item", words(w.line(home, "issue-room")), "nobody home, attic, shed: 1 item waits for a place, since "+at)
 	w.has("the opened row of one item", w.opened("issue-room"), "Full: home with all its 12 places, attic by its memory, shed by its load")
 
 	for when, change := range map[string]func(h *cloud.Host){
@@ -357,7 +356,7 @@ func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
 	says(`,"nowhere":["sto_waits","sto_gone"]`)
 	const key = "issue-step-sto_waits"
 	w.equal("while no machine can do it, the issues", issuesOf(w.page(home)), key)
-	w.issue("while no machine can do it", key, "held", "cannot be done — Title of sto_waits waits at inking —")
+	w.issue("while no machine can do it", key, "held", "cannot be done orchestrator sto_waits: Title of sto_waits waits at inking")
 	w.has("the open issue", w.opened(key), "Who can mend it the orchestrator Why "+why)
 	row := w.line(opens(home, key), key)
 	if !strings.Contains(row, `<a class="open-story" href="`+home+`stories?open=sto_waits">Open sto_waits</a>`) {
@@ -379,9 +378,9 @@ func TestAFullBacklogIsAnIssueWhileStoriesWaitToGetIn(t *testing.T) {
 	w.equal("with nobody waiting to get in", issuesOf(w.page(home)))
 	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.finish(w.start("sto_2"), engine.Failed, "one is enough", machine)
-	w.issue("with one that waits", "issue-full", "waiting", "full — 1 story waits to get in at idea, and room comes when one there starts or ends —")
+	w.issue("with one that waits", "issue-full", "waiting", "full orchestrator idea: 1 story waits to get in at idea, and room comes when one there starts or ends")
 	w.create("sto_3", engine.Created{Title: "Haiku"})
-	w.issue("with two that wait", "issue-full", "waiting", "full — 2 stories wait to get in at idea, and room comes when one there starts or ends —")
+	w.issue("with two that wait", "issue-full", "waiting", "full orchestrator idea: 2 stories wait to get in at idea, and room comes when one there starts or ends")
 	w.has("the open row", w.opened("issue-full"), "Who can mend it the orchestrator Why one is enough", "What makes room A story at idea starts, ends or is put on hold, or a story finishes.", "First in line Elegy Haiku", "Open the machines")
 	w.must(w.book.Move("sto_1", "binned", "", "no", patron))
 	w.passes("sto_2", "room", "")
@@ -428,11 +427,11 @@ func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(
 		w.equal("a second before the time", issuesOf(w.page(home)))
 		time.Sleep(time.Second)
 		w.equal("after the time of the queue", issuesOf(w.page(home)), "issue-queue-monday")
-		w.issue("two in the queue", "issue-queue-monday", "waiting", "nothing moves — 2 wait in queue monday, none has moved on since "+at+", and they hold 2 others back 2h 0m")
+		w.issue("two in the queue", "issue-queue-monday", "waiting", "nothing moves operator monday: 2 wait in queue monday, none has moved on since "+at+", and they hold 2 others back")
 		w.has("the open queue", w.opened("issue-queue-monday"), "What waits Title of sto_1 Title of sto_2", "Listed after 2h", "Open the queue")
 		time.Sleep(time.Hour)
 		w.equal("after the time of the step", issuesOf(w.page(home)), "issue-parked-essay-cellar", "issue-queue-monday")
-		w.issue("one that is parked", "issue-parked-essay-cellar", "waiting", "nothing moves — 1 waits at cellar of essay, none has moved on since "+at+", and it holds no others back 3h 0m")
+		w.issue("one that is parked", "issue-parked-essay-cellar", "waiting", "nothing moves nobody cellar: 1 waits at cellar of essay, none has moved on since "+at+", and it holds no others back")
 		for key, row := range map[string]string{"issue-queue-monday": "queue-monday", "issue-parked-essay-cellar": "s-sto_3"} {
 			to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">`).FindStringSubmatch(w.line(opens(home, key), key))
 			if to == nil || !strings.Contains(w.line(strings.ReplaceAll(to[1], "&amp;", "&"), row), `class="detail"`) {
@@ -498,8 +497,8 @@ func TestEachIssueSaysWhoCanMendIt(t *testing.T) {
 			t.Helper()
 			closed, detail, _ := strings.Cut(w.line(opens(home, key), key), `<tr class="detail">`)
 			w.showsField(when, detail, "Who can mend it", who)
-			if strings.Contains(closed, "mend") {
-				t.Errorf("%s: the closed row of %s says who can mend it: %s", when, key, words(closed))
+			if got := "the " + whoIn(closed); got != who && whoIn(closed) != who {
+				t.Errorf("%s: under Who the closed row of %s says %q, and not %q", when, key, whoIn(closed), who)
 			}
 		}
 		offer := func(more string) json.RawMessage { return json.RawMessage(`{"items":2,` + more + `}`) }
@@ -595,7 +594,7 @@ func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
 	for n, reason := range reasons {
 		becomes(n, engine.MessageWaits, reason)
 		key := fmt.Sprint("issue-message-", n)
-		w.issue("a message that waits", key, "waiting", "not sent — A message to whoever asked for A lamp waits 3h 4m")
+		w.issue("a message that waits", key, "waiting", "not sent nobody sto_90: A message to whoever asked for A lamp waits")
 		w.has("a message that waits", w.opened(key), "Who can mend it nobody Why "+reason)
 		if row := w.line(opens(home, key), key); !strings.Contains(row, `href="`+home+`stories/sto_90"`) {
 			t.Errorf("the issue does not lead to the request: %s", row)
@@ -604,7 +603,7 @@ func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
 	}
 	for _, reason := range []string{staff.WaitsSwitchedOff, staff.WaitsStopped + ": it bounced", staff.WaitsNotLet + ": the key is wrong"} {
 		becomes(limited, engine.MessageWaits, reason)
-		w.issue("a message that waits for a person", fmt.Sprint("issue-message-", limited), "waiting", "not sent — A message to whoever asked for A lamp waits 3h 4m")
+		w.issue("a message that waits for a person", fmt.Sprint("issue-message-", limited), "waiting", "not sent operator sto_90: A message to whoever asked for A lamp waits")
 		w.has("a message that waits for a person", w.opened(fmt.Sprint("issue-message-", limited)), "Who can mend it the operator Why "+reason)
 	}
 	becomes(limited, engine.MessageSent, "")
@@ -950,7 +949,7 @@ func TestAnEndedIssueIsFoundByItsIDItsAddressAndTheListOfTheEnded(t *testing.T) 
 	w.source.beat(well)
 	w.equal("once it is over, the issues", issuesOf(w.page(home)))
 	w.shows(list+"/"+id, "a machine takes no work", "nuc", "not serving", "cleared by ann", "Ended 20")
-	if row := rowsOf(w.page(list))[id]; issueIn(row) != id || !slices.Contains(linksOf(row), link{"not serving: Takes no work, it goes on at home: its serve does not run", list + "/" + id}) {
+	if row := rowsOf(w.page(list))[id]; !strings.HasPrefix(words(row), id+" ended nobody nuc: ") || issueIn(row) != id || !slices.Contains(linksOf(row), link{"nuc: not serving: Takes no work, it goes on at home: its serve does not run", list + "/" + id}) {
 		t.Errorf("the list of the ended ones has the row %s", row)
 	}
 	for _, words := range []string{id, "%20" + strings.ToUpper(id) + "+"} {
@@ -965,7 +964,7 @@ func TestAnEndedIssueIsFoundByItsIDItsAddressAndTheListOfTheEnded(t *testing.T) 
 		}
 	}
 	for range 100 {
-		w.source.issues = append(w.source.issues, troubled{cloud.Issue{ID: fmt.Sprintf("iss_%08x", len(w.source.issues)+100), Kind: "room", Ended: beaten}, nil})
+		w.source.issues = append(w.source.issues, troubled{cloud.Issue{ID: fmt.Sprintf("iss_%08x", len(w.source.issues)+100), Kind: "room", Began: beaten.Add(-time.Hour), Ended: beaten}, nil})
 	}
 	if all := w.walked(list); len(all) != 101 || all[0] != id {
 		t.Errorf("the pages of the list hold %d issues, and first %q", len(all), all[0])

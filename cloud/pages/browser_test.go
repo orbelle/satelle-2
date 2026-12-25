@@ -156,7 +156,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		}
 	}
 	c.Run("document.querySelector('#main').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "badge at-step": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "word at-step": true}
 	for range 80 {
 		c.Press("Tab")
 		var at struct {
@@ -221,7 +221,7 @@ const compared = `(looks => {
 })(%s)`
 
 const measured = `(() => {
-	const sizes = {row: '#s-sto_1', step: '.where .chip', chip: '.rows .chip', badge: '.rows .badge', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Category: '.category', Age: '.updated'};
+	const sizes = {row: '#s-sto_1', step: '.where .chip', chip: '.rows .chip', word: '.rows .word', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Age: '.updated'};
 	return Object.entries(sizes).map(([name, selector]) => {
 		const r = document.querySelector(selector).getBoundingClientRect();
 		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
@@ -238,7 +238,7 @@ func mixed(colour, share, with string) string {
 
 func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	w := gallery(t)
-	w.create("sto_7", engine.Created{Title: "Dropped couplet", Tags: []string{"long"}})
+	w.create("sto_7", engine.Created{Title: "Dropped couplet", Category: "verse", Tags: []string{"long"}})
 	w.must(w.book.Move("sto_7", "binned", "", "no", patron))
 	c, _ := w.chromium(listed + "?ended=1&open=sto_7")
 	base := ""
@@ -252,9 +252,8 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 		if p.ours != p.muted {
 			t.Logf("AC8: %s: muted text is %s and not the %s of satelled, which is below 4.5:1 on a chip", scheme, p.ours, p.muted)
 		}
-		badge := func(class, hue string) look {
-			return look{".rows .badge." + class, map[string]string{"display": "inline-block", "padding": "0 8px", "border": "1px solid " + mixed(hue, "42%", "transparent"), "border-radius": "0",
-				"background-color": mixed(hue, "11%", "transparent"), "color": mixed(hue, "62%", p.ink), "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.04em"}}
+		word := func(class, colour string) look {
+			return look{".rows .word." + class, map[string]string{"padding": "0", "border-width": "0", "background-color": "transparent", "color": colour, "font-weight": "400", "text-transform": "none"}}
 		}
 		chip := func(selector, hue string) look {
 			return look{selector, map[string]string{"font-size": "10.5px", "line-height": "1.6", "padding": "0 6px", "border-radius": "0", "border-width": "0",
@@ -264,21 +263,22 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			return look{selector, map[string]string{"padding": "2px 8px", "border": "1px " + style + " " + p.line, "border-radius": "0", "font-size": "12px", "background-color": back, "color": text}}
 		}
 		wide := []look{
-			{".rows th", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "top", "text-align": "left", "font-size": "11px", "font-weight": "600", "text-transform": "uppercase", "letter-spacing": "0.06em", "color": p.ours}},
-			{".rows tr.row td", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "middle", "text-align": "left"}},
+			{".rows tr.row td:not(.updated)", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "middle", "text-align": "left"}},
+			{".rows td.id", map[string]string{"font-size": "12.5px"}},
+			{".rows td.updated", map[string]string{"font-size": "12px"}},
 			{".rows .opened", map[string]string{"padding": "14px 16px 18px 32px"}},
 		}
 		table := []look{
 			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "auto", "border-collapse": "collapse"}},
-			{".rows td.id", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ours, "white-space": "nowrap"}},
+			{".rows td.id", map[string]string{"font-family": mono, "color": p.ours, "white-space": "nowrap"}},
 			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
-			{".rows td.updated", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours, "white-space": "nowrap"}},
+			{".rows td.updated", map[string]string{"font-family": mono, "text-align": "right", "color": p.ours, "white-space": "nowrap"}},
 			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
 			chip(".rows .chip.kv-category", "#b9863f"),
 			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
 			chip(".where .chip.at-step", p.ours),
-			badge("at-step:not(.tone-held)", p.ours),
-			badge("at-step.tone-held", p.fault),
+			word("at-step:not(.tone-held)", p.ours),
+			word("at-step.tone-held", mixed(p.fault, "62%", p.ink)),
 			{".rows .detail > td", map[string]string{"padding": "0", "background-color": p.expand}},
 			{".rows .open-story", map[string]string{"font-size": "12.5px", "font-weight": "600", "color": p.accent}},
 			{".search input", map[string]string{"font-size": "13.5px"}},
@@ -946,8 +946,8 @@ func TestAC16NoCellOfAViewRunsIntoTheNext(t *testing.T) {
 					if (end > right + 0.5) over.push(cell.textContent.trim());
 				}
 			}
-			for (const badge of document.querySelectorAll('.entries .row .badge')) if (badge.getClientRects()[0].height > 24) over.push(badge.textContent + ' is broken');
-			return {IDs: document.querySelectorAll('.entries .row .id').length, Steps: document.querySelectorAll('.entries .row .badge').length, Over: over};
+			for (const word of document.querySelectorAll('.entries .row .word')) if (word.getClientRects()[0].height > 24) over.push(word.textContent + ' is broken');
+			return {IDs: document.querySelectorAll('.entries .row .id').length, Steps: document.querySelectorAll('.entries .row .word').length, Over: over};
 		})`, &at)
 		if at.IDs < 4 || at.Steps < 3 || len(at.Over) != 0 {
 			t.Errorf("AC16: at %d pixels %d entries and %d steps are shown, and these run over: %q", width, at.IDs, at.Steps, at.Over)
@@ -1270,12 +1270,12 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for path, want := range map[string]map[string]string{
-		home:              {"s-sto_1": "action: who:", "s-sto_2": "step: who:", "issue-fails-scribe": "issue: machine:"},
+		home:              {"s-sto_1": "", "s-sto_2": "", "issue-fails-scribe": ""},
 		home + "machines": {"machine-4": "dynamic: most stories: role:"},
 		home + "agents":   {"agent-scribe": "state: machine:"},
 		home + "status":   {"machine-4": "role:", "machine-5": "state: role:", "agent-scribe": "state: machine:"},
 		membersAt:         {"member-bo": "role:", "invitation-7": "state: role:"},
-		asked:             {"s-ask_1": "status: who:"},
+		asked:             {"s-ask_1": ""},
 	} {
 		for _, width := range []int{400, 1440} {
 			w.chosen(c, base, path, "light", width)
