@@ -38,6 +38,8 @@ log of serve names it with its story.
 
 `satelle help`, or `-h` or `--help`, says what each command does, and [The files of a factory](SUBSTRATE.md)
 names every key those files can hold. No hub, sign-in or network is needed.
+[Factories on machines of your own](MACHINES.md) says when a second machine is worth it, what loads a machine, and how a
+busy one shows.
 
 ### Start from a factory that works
 
@@ -441,6 +443,7 @@ This is for Linux only. Everything that a serve starts, by the service or by
 hand, has a lower weight for the processor and the disk than your other
 programs: 10, where theirs is 100. It is a weight and no limit. A step uses all
 that nobody else asks for, and gives way as soon as your programs want it.
+[What to set, in this order](MACHINES.md#what-to-set-in-this-order) says what else keeps such a machine free.
 
 - `satelle service install --give-way off` turns this off for the machine, and
   `--give-way on` turns it on again. The choice is kept in the unit of the
@@ -1738,7 +1741,8 @@ there is none. `remotes.NAME` in `remotes.toml` names three scripts and says
 how long: see [Remotes](SUBSTRATE.md#remotes) and
 [remotes.toml](SUBSTRATE.md#remotestoml). Whether it is on and how many there may be are
 [running settings](#change-how-much-runs), and none starts before the second is set. Satelle knows no provider.
-These scripts use docker on the machine that is prime.
+These scripts use docker on the machine that is prime. [What a remote is](MACHINES.md#what-a-remote-is) has an example
+for a machine that you reach with ssh.
 
 `box-start`, where `AGENT_KEY` is a secret of the remote and `CODER_KEY` the
 variable of `agents.NAME.sign_in`:

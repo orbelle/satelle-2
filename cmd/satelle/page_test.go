@@ -208,7 +208,7 @@ func TestThePagesNameEveryCommandWithItsOptionsAndNoOther(t *testing.T) {
 	}
 	slices.Sort(has)
 	var named []string
-	for _, file := range []string{"docs/RUN.md", "docs/SUBSTRATE.md", "README.md"} {
+	for _, file := range []string{"docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "README.md"} {
 		found, unknown := namedOn(page(t, file), names)
 		if len(unknown) != 0 {
 			t.Errorf("%s names a command that satelle does not have: %q", file, unknown)
@@ -216,7 +216,7 @@ func TestThePagesNameEveryCommandWithItsOptionsAndNoOther(t *testing.T) {
 		if gone := testutil.Without(found, has); len(gone) != 0 {
 			t.Errorf("%s names an option that the help does not have: %q", file, gone)
 		}
-		if file != "README.md" {
+		if file == "docs/RUN.md" || file == "docs/SUBSTRATE.md" {
 			named = append(named, found...)
 		}
 	}
@@ -246,7 +246,7 @@ func repeats(text string, listed map[string]*helped) (found []string) {
 func TestWhatACommandDoesIsSaidOnlyInTheHelp(t *testing.T) {
 	t.Parallel()
 	listed := ofHelp(t, usage)
-	for _, file := range []string{"docs/RUN.md", "docs/SUBSTRATE.md", "docs/HOSTING.md", "docs/PLATFORMS.md", "README.md"} {
+	for _, file := range []string{"docs/RUN.md", "docs/SUBSTRATE.md", "docs/MACHINES.md", "docs/HOSTING.md", "docs/PLATFORMS.md", "README.md"} {
 		for _, again := range repeats(page(t, file), listed) {
 			t.Errorf("%s says again what the help says of %s", file, again)
 		}
@@ -291,8 +291,8 @@ func TestThePagesNameEveryVariableAndNoOther(t *testing.T) {
 	if missing := testutil.Without(has, named); len(missing) != 0 {
 		t.Errorf("neither RUN.md nor SUBSTRATE.md names %q", missing)
 	}
-	if gone := testutil.Without(named, has); len(gone) != 0 {
-		t.Errorf("RUN.md or SUBSTRATE.md names %q, which the program does not know", gone)
+	if gone := testutil.Without(append(named, variablesOf(page(t, "docs/MACHINES.md"))...), has); len(gone) != 0 {
+		t.Errorf("RUN.md, SUBSTRATE.md or MACHINES.md names %q, which the program does not know", gone)
 	}
 	if got := testutil.Without(variablesOf("Set `SATELLE_COLOUR` and `SATELLE_TEST_BROWSER`."), has); !slices.Equal(got, []string{"SATELLE_COLOUR"}) {
 		t.Errorf("the check finds %q", got)
