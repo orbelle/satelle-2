@@ -646,10 +646,10 @@ func TestASecondItemWaitsForAFullGroup(t *testing.T) {
 	w.count("sto_2", 1)
 	room("sto_2", "first", full)
 	other := engine.Action{Item: "sto_2", Step: "first"}
-	if got, _ := w.crowded(t.Context(), other, w.held()["host 2"], "it", 2); got != "" {
+	if got, _ := w.crowded(t.Context(), other, w.held()["host 2"], w.held()["host 2"], "it", 2); got != "" {
 		t.Errorf("another host is held to the count of this one: %q", got)
 	}
-	if got, _ := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
+	if got, _ := w.crowded(t.Context(), other, map[string][]engine.Action{"sto_1": {a}}, map[string][]engine.Action{"sto_1": {a}}, "it", 2); got != "group heavy has 1 of 1 items on it" {
 		t.Errorf("another host that is full: %q", got)
 	}
 }

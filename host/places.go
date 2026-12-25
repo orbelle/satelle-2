@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -531,10 +532,16 @@ func (f *Factory) placeless(c Config, item string) string {
 	return s.Waits[f.Root][item]
 }
 
-func (f *Factory) getsPlace(ctx context.Context, item string) bool {
+func (f *Factory) getsPlace(ctx context.Context, a engine.Action) bool {
+	if a.NoPlace {
+		for f.runsQuick() != "" && ctx.Err() == nil {
+			wait(ctx, every)
+		}
+		return ctx.Err() == nil
+	}
 	p := f.pool()
 	for p != nil && ctx.Err() == nil {
-		if began, _ := p.begins(f.Root, item, time.Now(), func() (bool, error) { return ctx.Err() == nil, nil }); began {
+		if began, _ := p.begins(f.Root, a.Item, time.Now(), func() (bool, error) { return ctx.Err() == nil, nil }); began {
 			return true
 		}
 		wait(ctx, every)

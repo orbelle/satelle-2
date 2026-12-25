@@ -43,7 +43,10 @@ func TestTheLoadOnMachinesIsOnlyTheBarsOfTheGroups(t *testing.T) {
 func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.apply(func(set *engine.Set) { set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}} })
+	w.apply(func(set *engine.Set) {
+		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}}
+		set.Workflows["quick"] = engine.Workflow{Name: "quick", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", NoPlace: true, Pass: "swept"}, "swept": {End: true}}}
+	})
 	host := func(id int64, name, short string) cloud.Host {
 		return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 3, 6, fmt.Sprintf(`,"short":%q`, short))}
 	}
@@ -55,8 +58,14 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T)
 		w.must(w.book.Do(w.next(id), machine, h.Worker()))
 	}
 	w.must(w.book.StartRemote("rem_comes", "far", "sto_1 waits", engine.Actor{Name: "satelle", Kind: machine.Kind}))
+	w.create("sto_quick", engine.Created{Title: "a quick one", Workflow: "quick"})
+	w.must(w.book.Do(w.next("sto_quick"), machine, "host 4"))
 
 	body := w.page(plants)
+	if got := words(between(rowsOf(body)["machine-4"], `<td class="places">`, "</td>")); got != "█ ░░░░░ 1 / 6" {
+		t.Errorf("beside a run without a place the places taken are %q", got)
+	}
+	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
 	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Whose Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}

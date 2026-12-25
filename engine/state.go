@@ -838,7 +838,7 @@ func (f *folder) fold(e ledger.Event) error {
 				r.Took = append(r.Took, v.seq)
 			}
 			if v.Worker != "" {
-				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq}}
+				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq, v.NoPlace}}
 			}
 			it.Place = cmp.Or(v.Worker, it.Place)
 			beside := v.Look != nil || v.Gate == ReviewGate

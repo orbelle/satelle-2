@@ -555,7 +555,7 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 			taken.Agent = cmp.Or(author.Agent, a.Agent)
 			who, full := s.Take(taken)
 			behind = append(behind, full...)
-			if who == "" || slices.Contains(behind, who) && !s.holds(a.Item, who) && !s.keeps(a.Item) {
+			if who == "" || !a.NoPlace && slices.Contains(behind, who) && !s.holds(a.Item, who) && !s.keeps(a.Item) {
 				continue
 			}
 			worker = who

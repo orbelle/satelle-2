@@ -431,7 +431,7 @@ func (l *Live) elsewhere() {
 func (f *Factory) takes(at Taken, h cloud.Host, views []engine.View) Taken {
 	for _, v := range views {
 		for _, e := range v.Entries {
-			if !h.Gone && slices.ContainsFunc(e.Runs, func(w engine.Working) bool { return f.worksAt(w.Worker) == h.ID }) {
+			if !h.Gone && slices.ContainsFunc(e.Runs, func(w engine.Working) bool { return !w.NoPlace && f.worksAt(w.Worker) == h.ID }) {
 				at.Items++
 			}
 		}

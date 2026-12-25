@@ -50,6 +50,7 @@ type Action struct {
 	Command     string     `json:",omitempty"`
 	Agent       string     `json:",omitempty"`
 	Prime       bool       `json:",omitempty"`
+	NoPlace     bool       `json:",omitempty"`
 	Model       string     `json:",omitempty"`
 	Effort      string     `json:",omitempty"`
 	For         string     `json:",omitempty"`
@@ -238,6 +239,8 @@ func (v view) next() []Action {
 		return v.paused()
 	case it.Call != nil:
 		return v.called()
+	case v.overstays():
+		return v.expires()
 	case it.Request != nil:
 		return v.request()
 	case v.step.Park:
@@ -312,6 +315,17 @@ func (v view) next() []Action {
 	due = v.wait("waits in queue %s", v.step.Queue)
 	due[0].Queue = v.step.Queue
 	return due
+}
+
+func (v view) overstays() bool {
+	open := v.it.Open[""]
+	return open.NoPlace && v.over(v.step.placeless(), open.Started)
+}
+
+func (v view) expires() []Action {
+	a := v.base(KindExpire, fmt.Sprintf("the limit of %s for work without a place ran out", v.step.placeless()))
+	a.Attempt = v.it.Open[""].Attempt
+	return []Action{a}
 }
 
 func (v view) called() []Action {
@@ -395,7 +409,7 @@ func (v view) timed() bool {
 	if v.it.Call != nil {
 		return v.step.AgentWait != 0 && len(v.it.Waiting) != 0
 	}
-	timed := v.step.Limit != 0 || v.step.Queue != ""
+	timed := v.step.Limit != 0 || v.step.Queue != "" || v.step.NoPlace
 	for _, open := range v.it.Open {
 		timed = timed || v.set.Gates[open.Gate].Limit != 0
 	}
@@ -464,6 +478,7 @@ func (v view) do() Action {
 	a.Reason = "the step names it"
 	a.Agent = s.Agent
 	a.Prime = s.Prime
+	a.NoPlace = s.NoPlace
 	a.Skill = s.Skill
 	a.Writes = s.Writes
 	a.Commands = s.Commands

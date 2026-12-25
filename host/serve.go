@@ -294,7 +294,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			if p == nil {
 				return begin()
 			}
-			if _, away := f.away(who); away {
+			if _, away := f.away(who); away || a.NoPlace {
 				p.passes(f.Root, a.Item)
 				return begin()
 			}
@@ -375,9 +375,12 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		return err.Error(), false
 	}
 	busy := f.busyHere(c)
-	why, full = f.crowded(ctx, a, busy, here, f.number(c))
+	why, full = f.crowded(ctx, a, busy, f.held()[f.me()], here, f.number(c))
+	if why == "" && a.NoPlace {
+		why = f.runsQuick()
+	}
 	if _, ok := busy[a.Item]; ok || why != "" && !full {
-		if why == "" {
+		if why == "" && !a.NoPlace {
 			why = f.placeless(c, a.Item)
 			return why, why != ""
 		}
@@ -388,7 +391,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 			return err.Error(), false
 		}
 	}
-	if !full {
+	if !full && !a.NoPlace {
 		if why, _ = c.Machine.Pressure.over(); why == "" {
 			why = f.placeless(c, a.Item)
 		}
@@ -402,15 +405,25 @@ func (f *Factory) busyHere(c Config) map[string][]engine.Action {
 	maps.Copy(busy, held)
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	for id := range f.live {
-		busy[id] = held[id]
+	for id, runs := range f.live {
+		if runs > f.quick[id] {
+			busy[id] = held[id]
+		}
 	}
 	return busy
 }
 
-func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string][]engine.Action, who string, items int) (why string, full bool) {
-	if why := f.filled(a, busy, who); why != "" {
+func (f *Factory) crowded(ctx context.Context, a engine.Action, busy, held map[string][]engine.Action, who string, items int) (why string, full bool) {
+	if why := f.filled(a, held, who); why != "" {
 		return why, false
+	}
+	if a.NoPlace {
+		for _, id := range slices.Sorted(maps.Keys(held)) {
+			if slices.ContainsFunc(held[id], needsNoPlace) {
+				return alreadyQuick(id), false
+			}
+		}
+		return "", false
 	}
 	if a.Agent != "" {
 		source, _ := f.sourceOf(a.Item)
@@ -432,14 +445,14 @@ func (f *Factory) crowded(ctx context.Context, a engine.Action, busy map[string]
 	return "", false
 }
 
-func (f *Factory) filled(a engine.Action, busy map[string][]engine.Action, who string) (why string) {
+func (f *Factory) filled(a engine.Action, held map[string][]engine.Action, who string) (why string) {
 	f.Book.View(func(applied engine.Applied, _ engine.State) {
 		for _, g := range applied.Sets[applied.Current].Groups {
 			if g.AtOnce == 0 || !slices.Contains(g.Steps, a.Step) {
 				continue
 			}
 			others := 0
-			for id, open := range busy {
+			for id, open := range held {
 				if id != a.Item && slices.ContainsFunc(open, func(o engine.Action) bool { return slices.Contains(g.Steps, o.Step) }) {
 					others++
 				}
