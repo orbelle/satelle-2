@@ -108,6 +108,11 @@ func (a *assembled) archive(name, tag string, at time.Time, config settings) ([]
 
 	var whole bytes.Buffer
 	out := tar.NewWriter(&whole)
+	for _, folder := range []string{"blobs/", "blobs/sha256/"} {
+		if err := out.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: folder, Mode: 0o755, ModTime: at}); err != nil {
+			return nil, err
+		}
+	}
 	for _, path := range slices.Sorted(maps.Keys(files)) {
 		if err := out.WriteHeader(&tar.Header{Typeflag: tar.TypeReg, Name: path, Mode: 0o644, Size: int64(len(files[path])), ModTime: at}); err != nil {
 			return nil, err
