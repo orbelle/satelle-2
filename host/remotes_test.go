@@ -1046,7 +1046,7 @@ func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *
 	}
 	_, err = a.StartRemote("far", ann)
 	must(t, err)
-	a.until("a person begins again", func() bool { return fl.calls("start", "rem_") == 3 })
+	a.until("a person begins again, and after that Satelle by itself", func() bool { return len(a.remotesNow()) == 4 })
 }
 
 func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {
