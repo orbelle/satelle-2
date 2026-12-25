@@ -42,6 +42,7 @@ func TestTheSlackPageSaysWhoReadsTheAnswersAndWhatSlackRefuses(t *testing.T) {
 	shows("before it is connected", []string{`<a href="https://slack.example/in?a=1">Connect a Slack workspace</a>`}, []string{all, "Disconnect"})
 	w.source.slack.Workspace, w.source.slack.Channels = "Acme", []cloud.SlackChannel{{ID: "C1", Name: "wishes"}}
 	shows("once connected", []string{"The workspace Acme", all, "#wishes", "Disconnect"}, []string{over, "waiting to be posted"})
+	w.has("the opened channel", w.openedAt(at, "channel-C1"), "raises no request", "Stop listening")
 	w.source.slack.Fault, w.source.slack.Since, w.source.slack.Waits = "Slack does not answer", time.Now(), 3
 	shows("while Slack is away", []string{"Slack does not answer", "3 waiting to be posted"}, []string{over})
 	w.source.slack.Fault, w.source.slack.Stopped = "Slack answers token_revoked", true

@@ -7,6 +7,7 @@ import (
 	"log"
 	"maps"
 	"net/http"
+	"net/url"
 	"slices"
 	"strconv"
 	"time"
@@ -15,42 +16,43 @@ import (
 	"github.com/orbelle/satelle/v2/engine"
 )
 
-type clearing struct {
-	Action string
-	Token  string
-	Level  int
-	Name   string
-}
-
 func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 	f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+	key, worse := r.PathValue("issue"), false
 	if err == nil {
-		err = h.clears(r.Context(), f.ID, r.PathValue("issue"), r.PostFormValue("level"))
+		worse, err = h.clears(r.Context(), f.ID, key, r.PostFormValue("level"))
 	}
 	if err != nil {
 		h.site.Fault(w, r, err)
 		return
 	}
-	http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
+	to := Address(f.ID) + atNow
+	if worse {
+		to += "?" + url.Values{"open": {key}, "stays": {key}}.Encode()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (h *Pages) clears(ctx context.Context, factory, key, seen string) error {
+func (h *Pages) clears(ctx context.Context, factory, key, seen string) (worse bool, err error) {
 	level, err := strconv.Atoi(seen)
 	if err != nil || level < 0 || level > slows {
-		return errNotWhole
+		return false, errNotWhole
 	}
 	_, err = h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
 		if err := h.meets(ctx, k); err != nil {
 			return Answer{}, err
 		}
 		found := k.found(time.Now())
-		i := slices.IndexFunc(found, func(i issue) bool { return i.key == key && i.level() <= level })
+		i := slices.IndexFunc(found, func(i issue) bool { return i.key == key })
 		if i < 0 {
+			return Answer{}, nil
+		}
+		if worse = found[i].level() > level; worse {
 			return Answer{}, nil
 		}
 		return Answer{}, h.source.Clear(ctx, factory, cloud.Clear{Key: key, Level: found[i].level()})
 	})
-	return err
+	return worse, err
 }
 
 func (h *Pages) Run(ctx context.Context, log *log.Logger) {

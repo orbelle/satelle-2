@@ -897,3 +897,27 @@ func TestTheRefreshAndARowKeepTheRepository(t *testing.T) {
 	d.Wait(quiet + " && " + stands("s-sto_ode", false))
 	d.is("with the row closed", stays)
 }
+
+func TestANewRequestCanBeTickedAfterARefreshAndATickStays(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.apply(ruled)
+	w.wishes("sto_90", "One gate less", "The critic is slow.", "cy")
+	d := w.desk(wanted)
+	comes := func(id string) {
+		t.Helper()
+		d.change(func() { w.wishes(id, "Another wish", "Soon.", "bo") })
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("once %s was raised the page asks for %q", id, got)
+		}
+		d.is("the list has "+id, "document.querySelector('#s-"+id+"')")
+	}
+	comes("sto_91")
+	d.is("the new request can be ticked", "document.querySelector('#take [value=sto_91]')")
+	d.Click("#take [value=sto_90]")
+	d.is("it is ticked", "document.querySelector('#take [value=sto_90]').checked")
+	d.Run("document.activeElement.blur()", nil)
+	d.requests()
+	comes("sto_92")
+	d.is("the tick stays", "document.querySelector('#take [value=sto_90]').checked && !document.querySelector('#take [value=sto_91]').checked")
+}

@@ -40,7 +40,7 @@ func (w *web) mail(out http.ResponseWriter, r *http.Request, s session) error {
 	if err != nil {
 		return noFactory(err)
 	}
-	v := view{Page: "mail", Session: &s, Factory: factory, Mailbox: held, Writes: w.Mail.Address(held.Name)}
+	v := view{Page: "mail", Session: &s, Factory: factory, Mailbox: held, Writes: w.Mail.Address(held.Name), Open: r.URL.Query().Get("open")}
 	if err := w.pages.Name(r.WithContext(context.WithValue(r.Context(), sessionKey{}, &s)), &v.Layout); err != nil {
 		return err
 	}

@@ -118,29 +118,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Wait("document.URL.includes('q=&') && document.querySelectorAll('tr.row').length === 1 && !document.querySelector('tr.detail')")
 }
 
-const unreadable = `(() => {
-	const canvas = document.createElement('canvas');
-	canvas.width = canvas.height = 1;
-	const ink = canvas.getContext('2d', {willReadFrequently: true});
-	const light = () => {
-		const [r, g, b] = Array.from(ink.getImageData(0, 0, 1, 1).data).map(v => v / 255).map(v => v <= 0.03928 ? v / 12.92 : ((v + 0.055) / 1.055) ** 2.4);
-		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
-	};
-	const fill = colour => { ink.fillStyle = colour; ink.fillRect(0, 0, 1, 1); };
-	const bad = [];
-	for (const e of document.querySelectorAll('.site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *')) {
-		if (![...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())) continue;
-		const over = [];
-		for (let up = e; up; up = up.parentElement) over.unshift(getComputedStyle(up).backgroundColor);
-		over.forEach(fill);
-		const under = light();
-		fill(getComputedStyle(e).color);
-		const text = light();
-		const ratio = (Math.max(text, under) + 0.05) / (Math.min(text, under) + 0.05);
-		if (ratio < 4.5) bad.push(e.className + ' ' + e.textContent.trim() + ' ' + ratio.toFixed(2));
-	}
-	return bad;
-})()`
+var unreadable = fmt.Sprintf(browsertest.Unreadable, ".site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *")
 
 func TestTheListIsReadableAC5(t *testing.T) {
 	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse&open=sto_6")
@@ -1143,18 +1121,24 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 	for _, scheme := range []string{"light", "dark"} {
 		w.source.cleared = nil
 		w.chosen(c, base, home, scheme, 360)
+		c.Wait("!document.querySelector('.issues button:not(.turn), .issues form')")
+		reach("the row", "#issue-away-5 .turn")
+		c.Press("Enter")
+		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 + tr.detail')")
+		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		var at struct {
 			Fits  bool
 			Names []string
 			Bad   []string
 		}
 		c.Run(`(() => {
-			const buttons = [...document.querySelectorAll('.issues .clears button')], bad = [];
+			const buttons = [...document.querySelectorAll('.issues .opened form button')], bad = [];
 			for (const e of buttons) {
+				e.scrollIntoView({block: 'center'});
 				const row = e.closest('tr').getBoundingClientRect(), at = e.getBoundingClientRect();
 				if (at.height < 24 || at.width < 24 || at.left < row.left || at.right > row.right || at.top < row.top || at.bottom > row.bottom) bad.push('it is small or not in its row');
 				if (document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) !== e) bad.push('something lies on it');
-				for (const other of e.closest('tr').querySelectorAll('.says, .updated')) {
+				for (const other of e.closest('tr').querySelectorAll('p, dd')) {
 					const by = other.getBoundingClientRect();
 					if (by.left < at.right && by.right > at.left && by.top < at.bottom && by.bottom > at.top) bad.push('it lies on ' + other.className);
 				}
@@ -1164,7 +1148,7 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		if !at.Fits || len(at.Bad) != 0 {
 			t.Errorf("%s: the page fits the screen: %t, and of the buttons %q", scheme, at.Fits, at.Bad)
 		}
-		w.equal(scheme+": the names of the buttons", at.Names, "Clear nuc-of-the-northern-abbey-and-its-daughter-houses: no answer", "Clear scribe: at its limit")
+		w.equal(scheme+": the names of the buttons", at.Names, "Clear nuc-of-the-northern-abbey-and-its-daughter-houses: no answer")
 		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
 			c.Shoot(filepath.Join(dir, "issues-"+scheme+".png"))
 		}
@@ -1172,12 +1156,12 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
 		}
-		reach("the button Clear", "#issue-away-5 .clears button")
+		reach("the button Clear", "#issue-away-5 + tr.detail form button")
 		c.Press("Enter")
 		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#issue-away-5') && document.querySelector('#issue-limit-scribe')")
 		reach("the link to what was cleared", "a[href='?cleared=1']")
 		c.Press("Enter")
-		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .badge') && !document.querySelector('#issue-away-5 .clears button')")
+		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .waits')?.textContent.startsWith('cleared, ') && !document.querySelector('.issues form button')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s, with what was cleared: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
@@ -1554,5 +1538,68 @@ func TestARepositoryIsChosenAndReadByTheKeyboardWithoutScripts(t *testing.T) {
 		readable("the repository on a phone")
 		is("on a phone", "document.querySelector('h1').innerText === 'Stories of loft' && ['h1', '.tabs a', '#s-sto_ode'].every(e => document.querySelector(e).checkVisibility()) && document.documentElement.scrollWidth <= innerWidth")
 		press("the way back", "e.matches('.picked .chip') && e.innerText.startsWith('repository')", "location.pathname === '"+listed+"' && !new URLSearchParams(location.search).has('repository') && document.querySelector('h1').innerText === 'Stories' && document.querySelector('#s-sto_psalm')")
+	}
+}
+
+func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testing.T) {
+	t.Parallel()
+	for _, scheme := range []string{"light", "dark"} {
+		t.Run(scheme, func(t *testing.T) {
+			t.Parallel()
+			w := stocked(t)
+			answer := w.last().ID
+			c, _ := w.chromium(home)
+			base := originOf(c)
+			c.Scripts(false)
+			reach := func(selector string) {
+				t.Helper()
+				for range 120 {
+					c.Press("Tab")
+					var at struct{ There, Seen bool }
+					c.Run(fmt.Sprintf("(e => ({There: e.matches(%q), Seen: getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2}))(document.activeElement)", selector), &at)
+					if at.There {
+						if !at.Seen {
+							t.Errorf("%s has the keyboard and does not show it", selector)
+						}
+						return
+					}
+				}
+				t.Fatalf("the keyboard does not reach %s", selector)
+			}
+			for _, on := range []struct {
+				path, key, button string
+				reason            bool
+				then              string
+			}{
+				{plants, "schedule-dust", "form:has(.why) button", true, "document.querySelector('#schedule-dust + tr.detail .asked')?.textContent.includes('hold schedule dust')"},
+				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .says')?.textContent.includes('waits for a machine')"},
+				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
+				{needs, answer, ".asked button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
+			} {
+				w.chosen(c, base, on.path, scheme, 360)
+				reach("#" + on.key + " .turn")
+				c.Press("Enter")
+				detail := "#" + on.key + " + tr.detail "
+				c.Wait("document.readyState === 'complete' && document.querySelector('" + detail + "')")
+				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
+				var bad []string
+				if c.Run(unreadable, &bad); len(bad) != 0 {
+					t.Errorf("%s: these are below 4.5:1: %q", on.path, bad)
+				}
+				if c.Run("[document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className)", &bad); len(bad) != 0 {
+					t.Errorf("%s: wider than there is room: %q", on.path, bad)
+				}
+				if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+					c.Shoot(filepath.Join(dir, "opened-"+on.key+"-"+scheme+".png"))
+				}
+				if on.reason {
+					reach(detail + ".why input")
+					c.Type("the broom is away")
+				}
+				reach(detail + on.button)
+				c.Press("Enter")
+				c.Wait("document.readyState === 'complete' && " + on.then)
+			}
+		})
 	}
 }

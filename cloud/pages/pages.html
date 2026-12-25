@@ -41,7 +41,7 @@
 
 {{define "id"}}<span data-id="{{.}}">{{.}}</span>{{end}}
 
-{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{with .Clear}}<form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="level" value="{{.Level}}"><button type="submit" aria-label="Clear {{.Name}}">Clear</button></form>{{end}}{{end}}
+{{define "cell"}}{{with .Tone}}<span class="dot {{.}}" role="img" aria-label="{{$.Text}}" title="{{$.Text}}"></span>{{else}}{{with .Lights}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span> {{end}}{{if .ID}}{{template "id" .ID}}{{else if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else if .Alert}}<span class="{{.Alert}}">{{.Text}}</span>{{else}}{{.Text}}{{end}}{{end}}{{with .Bar}}{{template "bar" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}}{{end}}{{with .Badge}}{{if .Form}}<button class="badge {{.Class}}" name="{{.Name}}" value="{{.Value}}" form="{{.Form}}">{{.Text}}</button>{{else if .Href}}<a class="badge {{.Class}}" href="{{.Href}}">{{.Text}}</a>{{else}}<span class="badge {{.Class}}">{{.Text}}</span>{{end}}{{end}}{{if not .Ago.IsZero}}{{if .Age}}{{template "aged" .}}{{else}}{{template "ago" .Ago}}{{end}}{{end}}{{end}}
 
 {{define "names"}}{{range $i, $name := .}}{{if $i}}, {{end}}{{range $j, $part := $name}}{{if $j}}@{{end}}{{template "chip" $part}}{{end}}{{end}}{{end}}
 
@@ -56,10 +56,14 @@
 {{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button>{{with .Carries}} <small>carries {{.}}</small>{{end}}{{with .Waits}} <span class="quiet waits">{{.}}</span>{{end}}{{with .Says}} <span class="quiet">{{.}}</span>{{end}}</div>{{else}}{{template "cell" .}}{{with .Was}} {{template "was" .}}{{end}}{{end}}</td>
 {{end}}</tr>
 {{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}{{with .Member}}{{template "member" .}}{{end}}{{with .Messages}}{{template "messages" .}}{{end}}</div></td></tr>
+{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Member}}{{template "member" .}}{{end}}{{with .Messages}}{{template "messages" .}}{{end}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
+
+{{define "deeds"}}{{range .}}<p class="quiet">{{.Follows}}</p>
+<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button type="submit" aria-label="{{.Label}}">{{.Button}}</button></form>
+{{end}}{{end}}
 
 {{define "list"}}<div class="list"><form id="{{.Form}}" method="get">{{range .Keeps}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}</form>
 {{template "rows" .}}</div>{{template "cut" .}}{{end}}
@@ -69,7 +73,8 @@
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{with .Issues}}{{if or .Size .Cleared}}<section class="group"><h2>Issues <span class="count">{{.Size}}</span></h2>
-{{if .Rows}}{{template "list" .}}{{end}}{{if .Cleared}}<p class="meta"><a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a></p>
+{{with .Stays}}<p class="meta" role="status">{{.}}</p>
+{{end}}{{if .Rows}}{{template "list" .}}{{end}}{{if .Cleared}}<p class="meta"><a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a></p>
 {{end}}</section>
 {{end}}{{end}}{{range .Content.Groups}}<section class="group"><h2>{{with .Href}}<a href="{{.}}">{{end}}{{.Label}} <span class="count">{{.Size}}</span>{{if .Href}}</a>{{end}}</h2>
 {{template "list" ($page.Entries .)}}</section>
@@ -89,19 +94,13 @@
 {{template "close" .}}{{end}}
 
 {{define "process"}}{{template "open" .}}{{template "find" .}}
-<h1>Requests about the process <span class="count">{{len .Content.Open}}</span></h1>{{$page := .}}{{$takes := .Takes}}
+<h1>Requests about the process <span class="count">{{len .Content.Open}}</span></h1>{{$page := .}}
 <p class="meta">Each waits for somebody with the right manage, and starts nothing by itself.</p>
-{{template "sent" (.Sent "process")}}{{range .Content.Open}}<section class="panel"><h2><a href="{{$page.Story .ID}}">{{$page.Title .ID}}</a></h2>
-<p class="meta">{{.ID}}, asked by {{.Asker}} at {{template "time" .Raised.At}}</p>
-<p>{{$page.Short .Text}}</p>
-{{if $takes}}<p><label><input type="checkbox" name="item" value="{{.ID}}" form="take"> Take it up</label></p>
-{{end}}{{template "sent" ($page.Sent .ID)}}{{range $page.Declines .ID}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
-<label class="why">Reason <input name="reason" autocomplete="off" required></label>
-<button type="submit">Decline</button></form>
-{{end}}</section>
-{{else}}<p class="empty">No request about the process is open.</p>
-{{end}}{{if .Content.Open}}{{range $takes}}<section class="panel"><h2>Take up those that are ticked, as one story</h2>
+{{template "sent" (.Sent "process")}}<section class="group">{{template "list" .Wanted}}</section>
+{{if .Content.Open}}{{range .Takes}}<section class="panel"><h2>Take up those that are ticked, as one story</h2>
 <form class="write" id="take" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+<fieldset class="ticks"><legend>Requests</legend>{{range $page.Content.Open}}<label><input type="checkbox" name="item" value="{{.ID}}"> <span>{{$page.Title .ID}}</span></label>
+{{end}}</fieldset>
 <label>Title, or that of the first <input name="title" autocomplete="off"></label>
 <label>Your own words, above those of each request <textarea name="text" rows="4" maxlength="100000"></textarea></label>
 <label>Reason, which whoever asked reads <input name="reason" autocomplete="off"></label>
@@ -125,13 +124,9 @@
 {{with .Content.Remotes}}<section class="panel"><h2>Remotes</h2>
 {{range .}}<p>{{.Name}}, {{if .On}}on{{else}}off{{end}}, {{.Open}} of {{.Most}} machines</p>
 {{end}}</section>
-{{end}}{{with .Schedules}}<section class="panel"><h2>Schedules</h2>
-{{range .}}<h3>{{.Name}}</h3>
-<p class="meta">{{.When}}, workflow {{.Workflow}}, once for {{if eq .On "machine"}}each machine{{else}}the factory{{end}}</p>
-{{with .Held}}<p class="tone-waiting">on hold by {{.By}} since {{template "time" .At}}: {{.Reason}}</p>
-{{end}}{{range .Rows}}<p>{{with .Machine}}{{$page.On .}}: {{end}}{{with .Running}}<a href="{{$page.Story .Item}}">{{.Item}}</a> goes since {{template "time" .Began}}; {{end}}{{with .Last}}the last run <a href="{{$page.Story .Item}}">{{.Item}}</a> ended at {{template "time" .Ended}}: {{.Result}}{{with .Reason}}: {{$page.Short .}}{{end}}{{else}}no run has ended{{end}}{{if .Due}}; the next is due{{else if not .Next.IsZero}}; the next at {{template "time" .Next}}{{end}}</p>
-{{template "forms" .Do}}{{end}}{{template "sent" .Sent}}{{template "forms" .Do}}{{end}}</section>
-{{end}}{{template "close" .}}{{end}}
+{{end}}{{with .Timetable}}{{if .Rows}}<section class="group"><h2>Schedules</h2>
+{{template "list" .}}</section>
+{{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "agents"}}{{template "open" .}}{{template "find" .}}
 <h1>Agents <span class="count">{{.Crew}}</span></h1>
@@ -185,8 +180,7 @@
 <button type="submit" name="do" value="disconnect">Disconnect</button></form>
 <p class="quiet">What waits to be posted is forgotten when you disconnect.</p></section>
 <section class="panel"><h2>Channels</h2>
-{{$c := .}}{{if .Channels}}<ul class="plain">{{range .Channels}}<li><form method="post" action="{{$c.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="channel" value="{{.ID}}">#{{.Name}} <button type="submit" name="do" value="leave" aria-label="Stop listening in {{.Name}}">Stop listening</button></form></li>
-{{end}}</ul>{{else}}<p>It listens in no channel yet.</p>{{end}}
+{{template "list" $page.Channels}}
 <p>Invite the app to the channel in Slack first.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
 <label>Link or ID of the channel <input name="channel" autocomplete="off" required></label>
@@ -201,7 +195,7 @@
 <button type="submit" name="do" value="{{.Do}}">{{.Says}}</button> <a href="{{$page.Content.At}}">Leave it as it is</a></form></section>
 {{end}}{{end}}
 
-{{define "member"}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
+{{define "member"}}{{template "follows" .}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{.Token}}">{{if .Invitation}}<input type="hidden" name="invitation" value="{{.Invitation}}">
 <button type="submit" name="do" value="withdraw" aria-label="Take back the invitation of {{.Name}}">Take back</button>{{else}}<input type="hidden" name="name" value="{{.Name}}">
 {{if .Person.Roles}}{{$has := .Person.Role}}<label>Role <select name="role">{{range .Person.Roles}}<option{{if eq . $has}} selected{{end}}>{{.}}</option>{{end}}</select></label>
 <button type="submit" name="do" value="role">Give this role</button> {{end}}{{if not .Person.Stays}}<button type="submit" name="do" value="out" aria-label="Take {{.Name}} out">Take out</button>{{end}}{{if and .Person.Service (not .Person.Address)}} <button type="submit" name="do" value="rekey" aria-label="Replace the key of {{.Name}}">Replace the key</button>{{end}}{{end}}</form>
@@ -245,8 +239,9 @@
 {{define "ask"}}<p>{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}
 
-{{define "forms"}}{{range .}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{if eq .To "hold"}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
-{{end}}{{end}}{{if eq .What "schedule"}}<button type="submit">{{.Says}}</button>{{else}}<button type="submit">Start {{.About}}</button>{{end}}</form>
+{{define "forms"}}{{range .}}<p class="quiet">{{.Follows}}</p>
+<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{end}}{{if or (eq .To "hold") (eq .What "decline")}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
+{{end}}<button type="submit">{{if eq .What "schedule"}}{{.Says}}{{else if eq .What "decline"}}Decline{{else}}Start {{.About}}{{end}}</button></form>
 {{end}}{{end}}
 
 {{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
@@ -317,7 +312,7 @@
 
 {{define "became"}}{{if eq .State "waits"}}<span class="tone-waiting">{{if .Back}}is being taken back{{else}}waits for a machine to take it{{end}}</span>, since {{template "time" .Since}}{{if .Beyond}}. No machine of the factory answers now{{end}}{{else if eq .State "refused"}}<span class="tone-held">was refused</span>{{if or (eq .What "reply") (eq .What "answer")}} and does not count{{end}}: {{.Why}}{{else if eq .State "back"}}was taken back{{if and .BackBy (ne .BackBy .By)}} by {{.BackBy}}{{end}}{{else if eq .State "stands"}}<span class="tone-held">stands</span>: {{.Why}}{{else}}was carried out{{template "over" .}}{{end}}{{end}}
 
-{{define "back"}}{{with .Takes}} <form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Take back</button></form>{{end}}{{end}}
+{{define "back"}}{{$sent := .}}{{with .Takes}} <span class="quiet">{{$sent.Undoes}}</span> <form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Take back</button></form>{{end}}{{end}}
 
 {{define "over"}}{{if .Begun}}, and work has begun: {{.Begun}} at {{template "time" .BegunAt}}{{end}}{{end}}
 

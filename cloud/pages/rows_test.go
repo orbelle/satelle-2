@@ -3,6 +3,7 @@ package pages_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/http"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -689,5 +690,116 @@ func TestTheArrowOfAStoryLeadsToItsListWithItsRowOpen(t *testing.T) {
 		if row := rowsOf(list.Body)["s-"+id]; !strings.Contains(row, `<tr class="detail">`) {
 			t.Errorf("the arrow of %s leads to %s, where its row is not open: %s", id, list.URL, words(row))
 		}
+	}
+}
+
+func stocked(t *testing.T) *world {
+	t.Helper()
+	w := laid(t, func(set *engine.Set) {
+		ruled(set)
+		set.Inbox = &engine.Inbox{Workflow: "wish", Status: []engine.InboxStatus{{Name: "unheard", Steps: []string{"heard"}, New: true}, {Name: "over", Steps: []string{"granted", "denied"}}}}
+		set.Epics = &engine.Epics{Tag: "aim", Titles: map[string]string{"web": "A web of words"}}
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "desk"}}
+	})
+	home, nuc := working(4, "home"), working(5, "nuc")
+	home.Agents, nuc.Serves = limited("spare", time.Now().Add(time.Hour)), false
+	w.source.beat(home, nuc)
+	for _, id := range []string{"sto_runs", "sto_queue", "sto_waits"} {
+		w.raise(id, "aim:web")
+	}
+	w.toInking("sto_runs")
+	w.start("sto_runs")
+	w.toInking("sto_waits")
+	w.queued("sto_queue")
+	w.wishes("sto_90", "One gate less", "The critic is slow.", "cy")
+	w.asks("sto_asks", errand)
+	w.asks("sto_told", choosing)
+	if got := w.post(w.reply("sto_told", "Choose")); got.Code != http.StatusSeeOther {
+		t.Fatalf("the answer is answered %d: %s", got.Code, got.Body)
+	}
+	w.source.crew = staffed()
+	w.source.crew.Slack = true
+	w.source.crew.People = append(w.source.crew.People, cloud.Person{Name: "monitor", Role: "reader", Rights: []string{"ask", "follow"}, Roles: []string{"keeper", "reader"}, Service: true})
+	w.source.slack = &cloud.SlackLink{Connect: "https://slack.example/in", Workspace: "Acme", Channels: []cloud.SlackChannel{{ID: "C1", Name: "wishes"}}}
+	return w
+}
+
+var (
+	aListed = regexp.MustCompile(`(?s)<tr\b.*?</tr>|<li\b.*?</li>`)
+	aPress  = regexp.MustCompile(`<button\b[^>]*>`)
+	aFinder = regexp.MustCompile(`<form\b[^>]*>`)
+)
+
+func acting(body string) (all []string) {
+	main := between(body, "<main", "</main>")
+	finds := map[string]bool{}
+	for _, form := range aFinder.FindAllString(main, -1) {
+		if id := between(form, ` id="`, `"`); id != "" && strings.Contains(form, `method="get"`) {
+			finds[id] = true
+		}
+	}
+	for _, line := range aListed.FindAllString(main, -1) {
+		if regexp.MustCompile(`<(form|input|select|textarea)\b`).MatchString(line) {
+			all = append(all, line)
+			continue
+		}
+		for _, button := range aPress.FindAllString(line, -1) {
+			if !strings.Contains(button, `type="button"`) && (strings.Contains(button, "formmethod") || !finds[between(button, ` form="`, `"`)]) {
+				all = append(all, line)
+			}
+		}
+	}
+	return all
+}
+
+func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
+	t.Parallel()
+	w := stocked(t)
+	answer := w.last().ID
+	paths := []string{"/f/", home + "status", home + "slack", listed, listed + "?ended=1", listed + "/sto_queue"}
+	for _, l := range w.everyView() {
+		paths = append(paths, reach(l))
+	}
+	seen := map[string]bool{}
+	for _, path := range paths {
+		body := w.page(path)
+		for _, line := range acting(body) {
+			t.Errorf("a row of %s can change something: %s", path, line)
+		}
+		for key := range rowsOf(body) {
+			seen[key] = true
+		}
+	}
+	for _, key := range []string{"issue-away-5", "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "schedule-dust", "machine-4", "agent-scribe", "epic-web", "repository-desk", "member-bo", "invitation-7", "channel-C1"} {
+		if !seen[key] {
+			t.Errorf("no list of %q has the row %s", paths, key)
+		}
+	}
+
+	for _, c := range []struct{ path, key, button, follows string }{
+		{home, "issue-away-5", "Clear", "It is then gone for you"},
+		{needs, answer, "Take back", "The question is open again"},
+		{needs, "queue-monday", "Start monday", "The queue starts now"},
+		{plants, "schedule-dust", "Start schedule dust on home", "Its task is made now"},
+		{plants, "schedule-dust", "Hold schedule dust", "None is made after it until"},
+		{wanted, "s-sto_90", "Decline", "whoever asked reads the reason"},
+		{membersAt, "member-bo", "Give this role", "The role holds from"},
+		{membersAt, "member-bo", "Take out", "They can open nothing here"},
+		{membersAt, "member-monitor", "Take out", "What it sends is not taken"},
+		{membersAt, "member-monitor", "Replace the key", "the new one is shown once"},
+		{membersAt, "invitation-7", "Take back", "The link lets nobody in"},
+		{home + "slack", "channel-C1", "Stop listening", "raises no request"},
+	} {
+		_, detail, _ := strings.Cut(w.line(opens(c.path, c.key), c.key), `<tr class="detail">`)
+		if says, button := strings.Index(detail, c.follows), strings.Index(detail, ">"+c.button+"</button>"); says < 0 || button < says {
+			t.Errorf("the opened %s has not the button %s after what follows from it: %s", c.key, c.button, detail)
+		}
+	}
+
+	w.source.staffed, w.source.person = true, "cy"
+	own := w.page(home)
+	if lines := acting(own); !strings.Contains(own, "One gate less") || len(lines) != 0 {
+		t.Errorf("the own list of cy lacks the request, or can change something: %q", lines)
 	}
 }

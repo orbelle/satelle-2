@@ -98,19 +98,24 @@ type troubles struct {
 	Cleared int
 	Shown   bool
 	Turn    string
+	Stays   string
 }
 
 func (p page) Issues() troubles {
 	seen, hidden := parted(p.found(), p.cleared)
 	t := troubles{table: p.table("issues", ""), Size: len(seen), Cleared: len(hidden), Shown: p.query.Get("cleared") != ""}
-	t.Class, t.Heads = "issues", []string{"", "Issue", "Where", "What follows", "When", ""}
+	t.Class, t.Heads = "issues", []string{"", "Issue", "Where", "What follows", "When"}
 	turn := maps.Clone(p.query)
+	turn.Del("stays")
 	if turn.Del("cleared"); !t.Shown {
 		turn.Set("cleared", "1")
 	}
 	t.Turn = "?" + turn.Encode()
 	if t.Shown {
 		seen = append(seen, hidden...)
+	}
+	if i := slices.IndexFunc(seen, func(i issue) bool { return i.key == p.query.Get("stays") }); i >= 0 {
+		t.Stays = seen[i].name + " stays: it got worse after the page was shown."
 	}
 	shorts := cloud.Shorts(p.Hosts)
 	for n, i := range seen {
@@ -126,16 +131,18 @@ func (p page) Issues() troubles {
 			who.Text, who.Label = none, ""
 		}
 		i.when.Class = "updated"
-		clears := cell{Class: "clears"}
-		switch {
-		case n >= t.Size:
-			r.Quiet, clears.Badge = true, &chip{Class: toneOff, Text: "cleared"}
-		case i.warns() && p.Account != nil:
-			clears.Clear = &clearing{Action: p.Base + "issues/" + url.PathEscape(i.key) + "/clear", Token: p.Account.Form, Level: i.level(), Name: i.name + ": " + i.badge}
+		cleared := n >= t.Size
+		if cleared {
+			r.Quiet, r.Cells[0].Waits = true, "cleared, "+r.Cells[0].Waits
 		}
-		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when, clears}
+		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when}
 		if r.Open {
 			r.Fields, r.Leads = i.fields, i.leads
+			if !cleared && i.warns() && p.Account != nil {
+				r.Deeds = []deed{{Action: p.Base + "issues/" + url.PathEscape(i.key) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "level", Value: fmt.Sprint(i.level())}},
+					Button: "Clear", Label: "Clear " + i.name + ": " + i.badge,
+					Follows: "It is then gone for you, on each of your devices, and stays for the other members. It comes back when the trouble begins again or gets worse."}}
+			}
 		}
 		t.Rows = append(t.Rows, r)
 	}
