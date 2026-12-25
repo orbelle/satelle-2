@@ -65,6 +65,9 @@ func (s *Server) Known(ctx context.Context) (int, error) { return known(ctx, s.p
 
 func (s *Server) SignIn(ctx context.Context, subject, email string) (string, error) {
 	session := Secret()
+	if _, err := s.pool.Exec(ctx, dropIssues, cloud.IssueLife); err != nil {
+		return "", err
+	}
 	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		if err := lock(ctx, tx, claiming); err != nil {
 			return err
@@ -80,9 +83,6 @@ func (s *Server) SignIn(ctx context.Context, subject, email string) (string, err
 			return err
 		}
 		if _, err := tx.Exec(ctx, dropOld); err != nil {
-			return err
-		}
-		if _, err := tx.Exec(ctx, dropIssues, cloud.IssueLife); err != nil {
 			return err
 		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.sessions (hash, account, expires) VALUES ($1, $2, now() + $3::interval)", hash(session), account, SessionLife)
