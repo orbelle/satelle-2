@@ -177,6 +177,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 	const sound = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"]}`
 	const permission = `{"kind":"allow","title":"Approve it","reason":"it cannot be undone","act":"Delete it","target":"the bucket","command":"rm it","refused":"it stays"}`
 	allow := engine.Call{Kind: "allow", Title: "Approve it", Reason: "it cannot be undone", Act: "Delete it", Target: "the bucket", Command: "rm it", Refused: "it stays"}
+	const moving = `{"kind":"do","title":"Approve it","reason":"only a person may","only":"the account at the bank","steps":["Open it"],"moves":[{"answer":"done","to":"backlog"}]}`
 	for _, program := range []string{"claude", "grok", "agy"} {
 		for name, c := range map[string]struct {
 			action  string
@@ -187,6 +188,7 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 		}{
 			"beside a verdict":    {sound, true, false, "", "s is done"},
 			"for a permission":    {permission, true, false, "", "s is done"},
+			"with a move":         {moving, true, false, "", "s is done"},
 			"with a proposal":     {sound, true, true, "", "s is done"},
 			"with an unknown key": {`{"kind":"do","urgent":true}`, true, false, engine.Failed, "the action cannot be read"},
 			"when it is no field": {sound, false, false, engine.Passed, "s is done"},
@@ -205,6 +207,9 @@ func TestEachProgramCanAskTheOperatorInPlaceOfAVerdict(t *testing.T) {
 					}
 				} else if r.Call != nil && (r.Call.Title != "Approve it" || r.Call.Only != "the account at the bank" || !slices.Equal(r.Call.Steps, []string{"Open it"})) {
 					t.Errorf("%+v", r.Call)
+				}
+				if r.Call != nil && (r.Call.MoveOf("done") == "backlog") != (c.action == moving) {
+					t.Errorf("it moves %+v", r.Call.Moves)
 				}
 				told := strings.Join(adapters[program].args(s), " ")
 				if program == "grok" {

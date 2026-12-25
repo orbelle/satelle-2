@@ -639,7 +639,7 @@ func (c call) reply(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	question := f.Question(action)
+	question, goes := f.Question(action), f.Goes(action, c.args[1])
 	if err := f.Reply(action, c.args[1], strings.Join(c.args[2:], " "), by.Actor); err != nil {
 		return err
 	}
@@ -649,6 +649,13 @@ func (c call) reply(f *host.Factory) error {
 	}
 	given := f.Answered(action)
 	c.say("answered %s: %s", given.Call.Title, given.Says())
+	if given.Call.MoveOf(c.args[1]) != "" {
+		c.say("%s", given.Over)
+		return nil
+	}
+	if goes != "" {
+		c.say("%s", goes)
+	}
 	c.say("satelle take-back %d takes it back, until work on the item goes on", given.Event)
 	return nil
 }

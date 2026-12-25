@@ -110,6 +110,10 @@ func (b *Book) decides(it *Item, question *OpenCall, answer, note string, by Act
 	note = strings.TrimSpace(note)
 	reason := strings.TrimSuffix(fmt.Sprintf("answered %q with %s: %s", question.Title, question.Options[n].Title, note), ": ")
 	e, err := v.admit(v.answers(n+1, reason, by))
+	return e.answering(question, answer, note, err)
+}
+
+func (e entry) answering(question *OpenCall, answer, note string, err error) (entry, error) {
 	if err != nil {
 		return entry{}, err
 	}
@@ -119,8 +123,17 @@ func (b *Book) decides(it *Item, question *OpenCall, answer, note string, by Act
 	return e, nil
 }
 
+func (a *Answered) toAction() bool { return a != nil && a.Question.Station == "" }
+
 func (it *Item) hears(e ledger.Event, at time.Time, v Action) {
 	if a := v.Answered; a != nil {
+		if a.toAction() && it.Call != nil && it.Call.ID == a.ID {
+			it.gives(e, at, reply{a.ID, a.Answer, a.Note})
+			if e.Operation == OpRequested {
+				it.settlesAnswer(it.ID+" asked for the move to "+a.Question.MoveOf(a.Answer), at)
+			}
+			return
+		}
 		it.Replied = &Replied{Call: a.Question, ID: a.ID, Step: it.Step, Answer: a.Answer, Note: a.Note, By: e.Actor, At: at}
 		return
 	}
@@ -130,9 +143,17 @@ func (it *Item) hears(e ledger.Event, at time.Time, v Action) {
 }
 
 func (it *Item) unsays() {
-	if it.Request != nil && it.Request.Answered != nil {
-		it.Replied = nil
+	if it.Request == nil || it.Request.Answered == nil {
+		return
 	}
+	i := it.given(it.Request.seq)
+	if i < 0 {
+		it.Replied = nil
+		return
+	}
+	g := it.Given[i]
+	it.Call, it.Replied, it.Refused = g.call, g.replied, g.refused
+	it.changesLast(func(g *GivenAnswer) { g.undone = true })
 }
 
 func (a Applied) Who(may func(Actor) bool) []string {

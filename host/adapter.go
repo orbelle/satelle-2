@@ -128,7 +128,9 @@ const actionSchema = `{"type":"object","description":"takes the place of the ver
 	`"act":{"type":"string","description":"for allow: exactly what is allowed"},"target":{"type":"string","description":"for allow: what the act is applied to"},` +
 	`"refused":{"type":"string","description":"for allow: what happens if it is refused"},` +
 	`"options":{"type":"array","description":"for decide: at least two, and exactly one is recommended","items":{"type":"object","properties":{"title":{"type":"string"},` +
-	`"follows":{"type":"string","description":"what follows from it"},"recommended":{"type":"boolean"}},"required":["title","follows"],"additionalProperties":false}}},` +
+	`"follows":{"type":"string","description":"what follows from it"},"recommended":{"type":"boolean"}},"required":["title","follows"],"additionalProperties":false}},` +
+	`"moves":{"type":"array","description":"left out unless an answer itself moves the item: the answer, and a step to which the workflow has a route","items":{"type":"object","properties":{"answer":{"type":"string"},` +
+	`"to":{"type":"string"}},"required":["answer","to"],"additionalProperties":false}}},` +
 	`"required":["kind","title","reason"],"additionalProperties":false}`
 
 const (

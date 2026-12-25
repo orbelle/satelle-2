@@ -209,6 +209,17 @@ func (f *Factory) Question(action uint64) (asked *engine.Call) {
 	return asked
 }
 
+func (f *Factory) Goes(action uint64, answer string) (says string) {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for id, it := range state.Items {
+			if it.Call != nil && it.Call.ID == action {
+				says, _ = engine.Goes(applied, state, id, answer, engine.Actor{})
+			}
+		}
+	})
+	return says
+}
+
 func (f *Factory) TakeBackAnswer(answer uint64, reason string, by engine.Actor) (item string, err error) {
 	return f.Book.TakeBack(answer, veil(reason), by)
 }

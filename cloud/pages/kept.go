@@ -86,7 +86,7 @@ type said struct {
 	Kind                                                                                               engine.Kind
 	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version, Who, By string
 	Part                                                                                               int
-	Full                                                                                               bool
+	Full, Withdrawn                                                                                    bool
 	ForMessage                                                                                         uint64
 }
 

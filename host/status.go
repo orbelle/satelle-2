@@ -135,6 +135,21 @@ type Action struct {
 	Review   string `json:",omitempty"`
 
 	Advice *engine.Advice `json:",omitempty"`
+
+	Goes     []string `json:",omitempty"`
+	Declined string   `json:",omitempty"`
+}
+
+func (a *Action) going(applied engine.Applied, state engine.State, it *engine.Item) {
+	for _, m := range a.Moves {
+		says, _ := engine.Goes(applied, state, it.ID, m.Answer, engine.Actor{})
+		a.Goes = append(a.Goes, m.Answer+": "+says)
+	}
+	if len(a.Moves) != 0 {
+		a.Declined = it.Declined
+	} else if says, _ := engine.Goes(applied, state, it.ID, "", engine.Actor{}); says != "" {
+		a.Goes = []string{"any answer: " + says}
+	}
 }
 
 type Load struct {
@@ -273,6 +288,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			if c := it.Call; c != nil && c.For != engine.ForReview {
 				listed[id] = true
 				a := Action{ID: c.ID, Item: id, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark}
+				a.going(applied, state, it)
 				if a.Unmarked && c.Review.Verdict != "" {
 					a.Review = fmt.Sprintf("%s: %s", c.Review.Verdict, c.Review.Reason)
 				}

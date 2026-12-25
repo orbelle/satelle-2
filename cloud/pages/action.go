@@ -34,6 +34,8 @@ type action struct {
 	Who     []string
 	Else    []string
 	Change  string
+
+	Declined string
 }
 
 type choice struct {
@@ -47,6 +49,9 @@ type button struct {
 	Bare    bool
 	Closed  bool
 	Follows string
+	Keeps   bool
+
+	Recommended bool
 }
 
 func (e placed) listed() bool {
@@ -176,9 +181,14 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 			a.Buttons[i].Closed = !p.named || engine.MayAnswer(p.applied, p.state, it.ID, i+1, p.who) != nil
 		}
 	} else if !judged {
-		for i, o := range call.Options {
-			a.Choices = append(a.Choices, choice{o, strconv.Itoa(i + 1)})
+		if len(call.Moves) != 0 {
+			a.Declined = it.Declined
+		} else {
+			for i, o := range call.Options {
+				a.Choices = append(a.Choices, choice{o, strconv.Itoa(i + 1)})
+			}
 		}
+		p.going(a, it)
 	}
 	who := engine.ForOrchestrator
 	if !call.Unmarked() && it.Trial == nil {
@@ -229,6 +239,24 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 		p.elsewhere(a, it)
 	}
 	return a
+}
+
+func (p page) going(a *action, it *engine.Item) {
+	replies := p.named && p.applied.MayReply(p.who, it, a.OpenCall) == nil
+	for i := range a.Buttons {
+		b := &a.Buttons[i]
+		says, err := engine.Goes(p.applied, p.state, it.ID, b.Answer, p.who)
+		if says == "" {
+			continue
+		}
+		if b.Keeps {
+			says = strings.TrimSpace(b.Follows + " " + says)
+		}
+		if b.Closed = replies && err != nil; b.Closed {
+			says += " You cannot give this answer: " + err.Error() + "."
+		}
+		b.Follows = says
+	}
 }
 
 func (p page) elsewhere(a *action, it *engine.Item) {
@@ -305,13 +333,14 @@ func (p page) demand(e placed) *action {
 
 func buttons(c engine.Call, judged bool) []button {
 	back := button{Text: "Send back", Answer: engine.ReplyBack, Follows: "The step begins again with your question, and can ask anew."}
+	none := button{Text: "None of these", Answer: engine.ReplyNone, Follows: "The step begins again, and is told that no option fits, and why."}
+	var options []button
+	for i, o := range c.Options {
+		options = append(options, button{Text: o.Title, Answer: strconv.Itoa(i + 1), Bare: true, Follows: o.Follows, Keeps: true, Recommended: o.Recommended})
+	}
 	switch {
 	case c.Station != "":
-		var all []button
-		for i, o := range c.Options {
-			all = append(all, button{Text: o.Title, Answer: strconv.Itoa(i + 1), Bare: true, Follows: o.Follows})
-		}
-		return all
+		return options
 	case judged:
 		return []button{{Text: capital(engine.ReplyYes), Answer: engine.ReplyYes, Bare: true, Follows: c.Options[0].Follows}, {Text: capital(engine.ReplyNo), Answer: engine.ReplyNo, Follows: c.Options[1].Follows}}
 	case c.Kind == engine.CallDo:
@@ -323,12 +352,14 @@ func buttons(c engine.Call, judged bool) []button {
 	case c.Kind == engine.CallAllow:
 		return []button{
 			{Text: "Allow once", Answer: engine.ReplyOnce, Bare: true, Follows: "The step begins again, and may do this in that one run."},
-			{Text: "Always allow", Answer: engine.ReplyAlways, Bare: true, Follows: "This one run may do it, and it asks for a rule of the factory, which comes into force only once it is reviewed."},
-			{Text: "Refuse", Answer: engine.ReplyNo, Follows: c.Refused},
+			{Text: "Always allow", Answer: engine.ReplyAlways, Bare: true, Keeps: true, Follows: "This one run may do it, and it asks for a rule of the factory, which comes into force only once it is reviewed."},
+			{Text: "Refuse", Answer: engine.ReplyNo, Follows: c.Refused, Keeps: true},
 			back,
 		}
+	case len(c.Moves) != 0:
+		return append(options, none, back)
 	}
-	return []button{{Text: "Choose", Bare: true}, {Text: "None of these", Answer: engine.ReplyNone, Follows: "The step begins again, and is told that no option fits, and why."}, back}
+	return []button{{Text: "Choose", Bare: true}, none, back}
 }
 
 func (a action) Names() string { return cmp.Or(a.Value, "Reason") }
@@ -336,7 +367,7 @@ func (a action) Names() string { return cmp.Or(a.Value, "Reason") }
 func (a action) Needed() string {
 	var names []string
 	for _, b := range a.Buttons {
-		if !b.Bare {
+		if !b.Bare && !b.Closed {
 			names = append(names, b.Text)
 		}
 	}
@@ -388,9 +419,12 @@ func (k *kept) replied(about string, action uint64) (r engine.Replied, at uint64
 			if at != 0 && json.Unmarshal([]byte(e.Evidence), &back) == nil && back.Reply == at {
 				r, at = engine.Replied{Call: asks}, 0
 			}
-		case e.Operation == engine.OpDeclined && at != 0 && at == asksToMove:
+		case at != 0 && at == asksToMove && (e.Operation == engine.OpDeclined || e.Operation == engine.OpReworded && read(e).Withdrawn):
 			r, at = engine.Replied{Call: asks}, 0
 		default:
+			if e.Operation == engine.OpMoved {
+				asksToMove = 0
+			}
 			if said := answeredIn(e); said != nil && said.ID == action {
 				asks, asksToMove = said.Question, 0
 				r, at = engine.Replied{Call: asks, ID: said.ID, Step: e.Station, Answer: said.Answer, Note: said.Note, By: e.Actor}, e.Sequence

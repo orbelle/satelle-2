@@ -1316,6 +1316,10 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   from it. One press moves the item, and a note can go with it. When the workflow gives none, the page says that it
   cannot be answered there and names the command that decides. See "The answers at a step that waits for a person" in
   [The files of a factory](SUBSTRATE.md).
+- An action can name a move for an answer. The page then says beside that answer where it moves the item, and which gates
+  judge the move first. One press gives the answer and makes the move. A decision with moves has one button for each
+  option. Who may not make the move by the workflow has no button for that answer, reads why, and can give the others.
+  At a parked step every other answer says that it moves nothing.
 - An opened action has the question first, then its tags, why it is asked, what the orchestrator recommends, what
   follows from each answer, one field for the reason, and the buttons. The tags say whose turn it is, the kind, the
   story, how long it waits since it was asked, and `reviewed:orchestrator` when the orchestrator passed it on.
@@ -1340,7 +1344,12 @@ For both ways:
   limit of the step.
 - Each answer closes the action, and the step runs again with the action, the answer and the note, unless it is taken
   back before. `back` does so too: the step answers the question, with a new action if it still needs one.
-- An answer that moved the item from a step where it waited is taken back only on the web, until a machine has it.
+- An answer that names a move makes it in place of running the step again, as `satelle move` would, in the name of who
+  gave it. `satelle status` and `satelle reply` say where it moves the item. When the move cannot be made, as while the
+  item is on hold, the answer is refused and the action stays open. When a gate of the route says no, or new words for
+  the item end the wish to move, the action opens again with its number. After a no it says why the move was declined.
+- An answer that moved the item, or asked for a move, is taken back only on the web, until a machine has it.
+- An answer without a move at a parked step moves nothing: the item stays there until it is moved.
 - Any other answer can be taken back until work on the item goes on. `satelle take-back` names it by the number that
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
@@ -1406,7 +1415,7 @@ Update every machine of the factory and its server to a release that knows actio
 program refuses a ledger with a record that it does not know. The same holds for the review of actions: update every
 machine and the server before the first one. An answer on the page needs a prime of a release that knows it: an earlier
 one refuses it, and the page shows that reason. The same holds for taking an answer back:
-update every machine and the server before the first time.
+update every machine and the server before the first time. It holds too for the first action whose answer moves the item.
 
 ### When you are asked for permission
 

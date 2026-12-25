@@ -285,6 +285,7 @@
 {{define "action"}}<div class="action"><h3 class="question">{{.Title}}</h3>
 <p class="tags">{{range .Tags}}{{template "chip" .}} {{end}}</p>
 {{with .Reason}}<p class="text">{{.}}</p>
+{{end}}{{with .Declined}}<p class="text">The last move was declined: {{.}}</p>
 {{end}}{{if .Asker}}<p class="quiet">Asked by {{template "names" .Asker}}, as action {{template "id" .ID}}</p>
 {{end}}{{if .Act}}<p class="quiet">What exactly will happen</p>
 <p class="text">{{.Act}}</p>
@@ -313,7 +314,7 @@
 {{end}}{{with .Change}}<p>Or use Change it on <a href="{{.}}">the page of the story</a>.</p>
 {{end}}</div>{{end}}
 
-{{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b> <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
+{{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
 {{end}}{{end}}
 
 {{define "write"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="seed" value="{{.Seed}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">{{end}}

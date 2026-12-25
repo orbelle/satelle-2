@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -223,8 +224,9 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 	m.makeFactory("trial", map[string]string{
 		"workflows/voyage.toml": "name = \"voyage\"\nstart = \"quay\"\nstuck = \"asked\"\n[steps.quay]\n[steps.asked]\npark = true\nfor = \"person\"\n" +
 			"[[steps.asked.answers]]\ntitle = \"Sail\"\nfollows = \"The ship leaves today.\"\nto = \"sea\"\n[[steps.asked.answers]]\ntitle = \"Scuttle\"\nfollows = \"The ship is given up.\"\nto = \"sunk\"\n" +
-			"[steps.sea]\ncommand = \"sail\"\npass = \"home\"\n[steps.home]\nend = true\n[steps.sunk]\nend = true\n" +
-			"[[route]]\nfrom = [\"quay\"]\nto = \"asked\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sea\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sunk\"\n",
+			"[steps.dock]\npark = true\n[steps.sea]\ncommand = \"sail\"\npass = \"home\"\n[steps.home]\nend = true\n[steps.sunk]\nend = true\n" +
+			"[[route]]\nfrom = [\"quay\"]\nto = \"asked\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sea\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sunk\"\n" +
+			"[[route]]\nfrom = [\"quay\"]\nto = \"dock\"\n[[route]]\nfrom = [\"dock\"]\nto = \"sea\"\nby = [\"reader\"]\n",
 		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"voyage\"\ncategory = \"voyage\"\n[[workflows.rule]]", 1),
 		"scripts/sail":         "#!/bin/sh\nset -eu\n{ grep -m 1 '^title' \"$SATELLE_ASKED\"; echo \"answer $SATELLE_REPLY: $SATELLE_REPLY_NOTE\"; } > logbook\ngit add logbook\ngit commit -q -m \"$(cat logbook)\"\n",
 	})
@@ -252,5 +254,25 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 	}
 	if said := git(t, m.factory, "log", "--all", "--format=%B"); !regexp.MustCompile(`title = .Shall the brig leave\?.\s+answer 1: mind the reef`).MatchString(said) {
 		t.Errorf("the script at sea was not given the question and its answer:\n%s", said)
+	}
+
+	id = m.raise("The barge", "She lies at the dock", `category = "voyage"`)
+	m.ok("move", id, "dock", "She waits for her papers.")
+	file := filepath.Join(m.home, "papers.toml")
+	writeFile(t, file, "kind = \"do\"\ntitle = \"Sign her papers\"\nreason = \"Only a person can sign.\"\nsteps = [\"Sign them\"]\n[[moves]]\nanswer = \"done\"\nto = \"sea\"\n")
+	number := strings.TrimSpace(m.ok("ask", id, file))
+	form = regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]+)">.*?value="done"[^>]*>Done</button>`)
+	w.await("the page asks for the papers", func() bool {
+		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		action = form.FindStringSubmatch(page.Body)
+		return action != nil
+	})
+	if said := shown(page.Body); !strings.Contains(said, "Done It moves "+id+" from dock to sea.") {
+		t.Errorf("before the press the page says:\n%s", said)
+	}
+	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"answer": {"done"}}))
+	w.await("the page shows the barge at its end", func() bool { return w.pageShows(id, "home") })
+	if said := m.ok("log", id); !regexp.MustCompile(`ann .*moved to sea .*answered action ` + number + `, "Sign her papers", with done`).MatchString(said) {
+		t.Errorf("satelle log does not say that ann moved it by the answer:\n%s", said)
 	}
 }
