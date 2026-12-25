@@ -200,6 +200,7 @@ type Gate struct {
 	Combine     string
 	OtherFamily bool `toml:"other_family"`
 	Carry       bool
+	CarryPaths  bool `toml:"carry_paths" json:",omitempty"`
 	Limit       Duration
 	Every       Duration `json:",omitempty"`
 	Room        Duration `json:",omitempty"`

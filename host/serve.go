@@ -321,6 +321,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		},
 		Keeps: f.keeps,
 		Code:  func(a engine.Action) (string, error) { return f.code(ctx, a) },
+		Shows: f.shows,
 		Goes:  f.goes,
 		Had:   func(a engine.Action) (*engine.Report, engine.Action, bool) { return f.had(ctx, a) },
 		Leave: func(jobs []engine.Action) bool {

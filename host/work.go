@@ -328,8 +328,15 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 				return engine.Revision{}, err
 			}
 		}
-		list, err := p.git(ctx, "ls-tree", "-r", "-z", "--name-only", files)
-		return engine.Revision{ID: files, Paths: names(list)}, err
+		list, err := p.git(ctx, "ls-tree", "-r", "-z", files)
+		r := engine.Revision{ID: files, Paths: []string{}}
+		for _, line := range names(list) {
+			about, path, _ := strings.Cut(line, "\t")
+			of := strings.Fields(about)
+			r.Paths = append(r.Paths, path)
+			r.Files = append(r.Files, engine.FileChange{To: of[2], Patch: of[0] + " " + of[2]})
+		}
+		return r, err
 	}
 	out, err := p.git(ctx, "rev-parse", "HEAD", p.onto(ctx), p.base())
 	if err != nil {
@@ -360,14 +367,17 @@ func (f *Factory) look(ctx context.Context, id string) (engine.Revision, error) 
 		}
 	}
 	r := engine.Revision{ID: head, Base: base}
-	if r.Change, err = p.change(ctx, base, head); err != nil {
+	diff, err := p.diff(ctx, base, head)
+	if err != nil {
 		return r, err
 	}
+	r.Change = digest(diff)
 	list, err := p.git(ctx, "diff-tree", "-r", "-z", "--name-only", "--no-renames", base, head)
 	if err != nil {
 		return r, err
 	}
 	r.Paths = names(list)
+	r.Files = byPath(diff, len(r.Paths))
 	return keep(r)
 }
 
@@ -387,15 +397,45 @@ func (t tree) diff(ctx context.Context, base, head string, paths ...string) (str
 	return t.git(ctx, append([]string{"diff-tree", "-r", "-p", "--binary", "--full-index", "--no-renames", "--no-ext-diff", "--no-textconv", "--no-color", base, head, "--"}, paths...)...)
 }
 
-var movesWithTheBase = regexp.MustCompile(`(?m)^(index [0-9a-f]+\.\.[0-9a-f]+|@@ -[0-9,]+ \+[0-9,]+ @@.*)`)
+var (
+	movesWithTheBase = regexp.MustCompile(`(?m)^(index [0-9a-f]+\.\.[0-9a-f]+|@@ -[0-9,]+ \+[0-9,]+ @@.*)`)
+	blobs            = regexp.MustCompile(`(?m)^index ([0-9a-f]+)\.\.([0-9a-f]+)`)
+	fileStarts       = regexp.MustCompile(`(?m)^diff --git .*$`)
+)
 
 func (t tree) change(ctx context.Context, base, head string, paths ...string) (string, error) {
 	diff, err := t.diff(ctx, base, head, paths...)
-	if err != nil || diff == "" {
-		return "", err
+	return digest(diff), err
+}
+
+func digest(diff string) string {
+	if diff == "" {
+		return ""
 	}
 	sum := sha256.Sum256([]byte(movesWithTheBase.ReplaceAllString(diff, "")))
-	return hex.EncodeToString(sum[:]), nil
+	return hex.EncodeToString(sum[:])
+}
+
+func byPath(diff string, count int) (files []engine.FileChange) {
+	starts := fileStarts.FindAllStringIndex(diff, -1)
+	for i := 0; i < len(starts); {
+		from, header := starts[i][0], diff[starts[i][0]:starts[i][1]]
+		for i++; i < len(starts) && diff[starts[i][0]:starts[i][1]] == header; i++ {
+		}
+		to := len(diff)
+		if i < len(starts) {
+			to = starts[i][0]
+		}
+		file := engine.FileChange{Patch: digest(diff[from:to])}
+		if found := blobs.FindAllStringSubmatch(diff[from:to], -1); len(found) != 0 {
+			file.From, file.To = found[0][1], found[len(found)-1][2]
+		}
+		files = append(files, file)
+	}
+	if len(files) != count {
+		return nil
+	}
+	return files
 }
 
 func (p place) restore(ctx context.Context) error {

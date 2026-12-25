@@ -771,6 +771,7 @@ A gate is one of `command`, `review` with `agents`, `person`, or `ask` with `ans
 | `gates.NAME.labels` | The gate is given only to a machine that carries one of these labels. Without it the gate follows its step. Not for a gate with `person`, nor for the one that `look.gate` names. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.label_wait` | The same as `steps.NAME.label_wait`, for the `labels` of the gate itself. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `gates.NAME.carry` | A pass stands for a later revision that makes the same change. |
+| `gates.NAME.carry_paths` | With `true`, a yes stands for a later revision of the same item in which the files that `when.paths` matches are changed in the same way, whatever else has changed. Only for a gate with `person` and `when.paths`. See "When a yes stands for a later revision". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `gates.NAME.when.category` | The gate is skipped, on the record, unless the item has this category. |
 | `gates.NAME.when.tag` | The same for a tag. |
 | `gates.NAME.when.repository` | The same for the repository of the item. |
@@ -794,7 +795,7 @@ when = { paths = ["deploy/**"] }
   `no file` when there is none. Nothing else in braces is taken.
 - With these words the gate opens an action of the kind `decide` when it asks. Its title is the question, its options
   are `yes` and `no` with what follows from each, and its reason names the gate and the revision.
-- The answer is the verdict of the gate, for that revision only: `yes` passes it and `no` fails it, with the note as the
+- The answer is the verdict of the gate, for that revision only, unless the gate has `carry` or `carry_paths`: `yes` passes it and `no` fails it, with the note as the
   reason. Only the person or role that `person` names gives it, by `satelle reply` or `satelle answer`. It needs the
   right `change` where the factory describes roles, or `contribute` for a story of their own, and cannot be taken back.
 - No option is recommended at first. With `first = "orchestrator"` under `actions` the question waits for the
@@ -809,6 +810,34 @@ when = { paths = ["deploy/**"] }
   factory, and the gate asks at once.
 - A gate with `person` and without these words can still be applied. `satelle check` says that they are missing, and
   `satelle status` shows the text of the change that the gate judges, file by file.
+
+### When a yes stands for a later revision
+
+A person who said yes to a gate is asked again at the next revision, also when only other files were changed. With
+`carry_paths = true` they are asked only when there is something new to decide:
+
+```toml
+[gates.must-hold]
+person = "owner"
+when = { paths = ["deploy/**"] }
+carry_paths = true
+```
+
+- The files that `when.paths` matches are compared with those of the revision that got the last yes. When they are the same
+  files, changed in the same way, the yes stands. The ledger then holds the event `stood`, which names the answer, its
+  revision and its time. `satelle story show` and the page of the story name them at the gate too.
+- A file is changed in the same way when the lines of its patch are the same. A rebase that only moves them makes no
+  difference. When lines right beside them changed, or the same lines are changed at another place on the same base, the
+  file is changed otherwise.
+- When one of the files is changed otherwise, one more is changed or one is no longer changed, the gate asks again. Its
+  question names those files and shows which lines of the change are new, with `+`, or gone, with `-`, since the last yes.
+  What a rebase brought in is not among them. A binary file is only named. When the lines cannot be had, the question says
+  why.
+- A no never stands for a later revision. After a no for the same files, an earlier yes does not stand either.
+- When the item is worded anew, or the gate itself is changed, the gate asks again.
+- The gate of a route asks for each move that is asked for: only a yes to that move stands.
+- `carry` is another rule: the whole change must be the same, and it is for any gate. `carry_paths` looks only at the files
+  of `when.paths`, and is only for a person. When a gate has both, `carry_paths` decides.
 
 ### A verdict for each criterion
 

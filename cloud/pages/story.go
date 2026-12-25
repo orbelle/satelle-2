@@ -140,7 +140,7 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 	for _, key := range slices.Compact(names) {
 		j := k.judges[it.ID][key]
 		o := it.Results[key]
-		g := gate{strings.TrimSuffix(key, "#0"), j.Who, string(o.Verdict), o.Reason + o.Rule, j.At}
+		g := gate{strings.TrimSuffix(key, "#0"), j.Who, string(o.Verdict), o.Says(), j.At}
 		if open, ok := it.Open[key]; ok {
 			g = gate{g.Name, cmp.Or(open.Person, open.Agent, open.Command), "under way", "", open.Started}
 		}

@@ -3,6 +3,8 @@ package host
 import (
 	"context"
 	"fmt"
+	"slices"
+	"strings"
 
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -67,4 +69,99 @@ func (t tree) byFile(ctx context.Context, r engine.Revision) (change Judged, err
 		change.Files = append(change.Files, Changed{Path: veil(path), Text: veil(text)})
 	}
 	return change, nil
+}
+
+func (f *Factory) shows(ctx context.Context, a engine.Action) string {
+	text, err := f.unlike(ctx, a)
+	if err != nil {
+		text = "the lines cannot be shown: " + err.Error()
+	}
+	return veil(text)
+}
+
+func (f *Factory) unlike(ctx context.Context, a engine.Action) (string, error) {
+	p, err := f.place(ctx, a.Item)
+	if err != nil {
+		return "", err
+	}
+	at := p.tree
+	if p.hasCommits() {
+		at = p.repository.tree()
+	}
+	if _, err := at.git(ctx, "update-ref", p.left(a.Revision.ID), a.Revision.ID); err != nil {
+		return "", err
+	}
+	paths := a.Last.Paths()
+	if a.Last.Event == 0 || len(paths) == 0 {
+		return "", nil
+	}
+	was := a.Last.Revision
+	if p.hasCommits() {
+		asked, cancel := context.WithTimeout(ctx, trying)
+		defer cancel()
+		if err := p.repository.fetch(asked, p.id, was.ID); err != nil {
+			return "", err
+		}
+	}
+	if err := f.hasWork(ctx, p, was.ID); err != nil {
+		return "", err
+	}
+	was.Paths = paths
+	then, err := at.byFile(ctx, was)
+	if err != nil {
+		return "", err
+	}
+	a.Revision.Paths = paths
+	now, err := at.byFile(ctx, a.Revision)
+	if err != nil {
+		return "", err
+	}
+	var said []string
+	for i, path := range paths {
+		lines, err := at.between(ctx, then.Files[i].Text, now.Files[i].Text)
+		if err != nil {
+			return "", err
+		}
+		said = append(said, path+":\n"+lines)
+	}
+	return strings.Join(said, "\n"), nil
+}
+
+func (t tree) between(ctx context.Context, was, now string) (string, error) {
+	if slices.ContainsFunc([]string{was, now}, func(text string) bool { return strings.Contains(text, "\nBinary files ") }) {
+		return "it is binary, and its bytes are not shown", nil
+	}
+	was, now = unplaced(was), unplaced(now)
+	if was == now {
+		return "the same lines are changed at another place", nil
+	}
+	var ids []string
+	for _, text := range []string{was, now} {
+		out, err := t.feed(ctx, text, "hash-object", "-w", "--stdin")
+		if err != nil {
+			return "", err
+		}
+		ids = append(ids, strings.TrimSpace(out))
+	}
+	diff, err := t.git(ctx, "diff", "--no-ext-diff", "--no-textconv", "--no-color", ids[0], ids[1])
+	if err != nil {
+		return "", err
+	}
+	_, lines, _ := strings.Cut(diff, "\n@@")
+	_, lines, _ = strings.Cut(lines, "\n")
+	return strings.TrimRight(strings.ReplaceAll(unplaced(lines), "\n@@\n", "\n"), "\n"), nil
+}
+
+func unplaced(patch string) string {
+	var kept []string
+	for line := range strings.Lines(patch) {
+		switch {
+		case strings.HasPrefix(line, "index "):
+		case strings.HasPrefix(line, "@@ "):
+			kept = append(kept, "@@\n")
+		default:
+			kept = append(kept, line)
+		}
+	}
+	return strings.Join(kept, "")
 }

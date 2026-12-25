@@ -121,6 +121,7 @@ type Line struct {
 	Trial  bool       `json:",omitempty"`
 	Action *Action    `json:",omitempty"`
 	Change *Judged    `json:",omitempty"`
+	Unlike string     `json:",omitempty"`
 }
 
 type Action struct {
@@ -661,6 +662,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
+		line.Unlike = open.Unlike
 		answer := open.Gate
 		if answer == "" {
 			answer = it.Step

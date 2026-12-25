@@ -230,6 +230,81 @@ func TestTheChangeIsTheSameAfterARebaseAndAnotherAfterAnyEdit(t *testing.T) {
 	}
 }
 
+func (w *trial) fileOf(id, path string) engine.FileChange {
+	w.t.Helper()
+	r := w.revision(id)
+	i := slices.Index(r.Paths, path)
+	if i < 0 || len(r.Files) != len(r.Paths) {
+		w.t.Fatalf("it is not known how %s of %s is changed: %+v", path, id, r)
+	}
+	return r.Files[i]
+}
+
+func TestAFileIsChangedInTheSameWayAfterARebaseAndNotAfterItsLinesMoved(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	w.apply()
+	far, twice := strings.Repeat("far\n", 9), strings.Repeat("same\n", 20)
+	w.commitChild(map[string]string{"long": far + "one\ntwo\nthree\nfour\n", "twice": twice, "link": "x\n", "tool": "x\n"})
+	p := w.story("sto_1", "child")
+	commits := func(what string) {
+		t.Helper()
+		git(t, p.dir, "add", "--all")
+		git(t, p.dir, "commit", "--quiet", "-m", what)
+	}
+	insertAt := func(line int) {
+		write(t, filepath.Join(p.dir, "twice"), strings.Repeat("same\n", line)+"new\n"+strings.Repeat("same\n", 20-line))
+	}
+	write(t, filepath.Join(p.dir, "long"), far+"one\ntwo\nthree\nfour\nfive\n")
+	write(t, filepath.Join(p.dir, "image"), "\x00\x01")
+	must(t, os.Remove(filepath.Join(p.dir, "link")))
+	must(t, os.Symlink("long", filepath.Join(p.dir, "link")))
+	must(t, os.Chmod(filepath.Join(p.dir, "tool"), 0o755))
+	insertAt(8)
+	commits("Change")
+	paths := []string{"image", "link", "long", "tool", "twice"}
+	before := map[string]engine.FileChange{}
+	for _, path := range paths {
+		before[path] = w.fileOf("sto_1", path)
+	}
+	w.commitChild(map[string]string{"long": "above\n" + far + "one\ntwo\nthree\nfour\n"})
+	git(t, p.dir, "rebase", "--quiet", "main")
+	for _, path := range paths {
+		if now := w.fileOf("sto_1", path); now.Patch != before[path].Patch || (path == "long") != (now.From != before[path].From && now.To != before[path].To) {
+			t.Errorf("after a rebase %s is changed as %+v, and before it as %+v", path, now, before[path])
+		}
+	}
+	insertAt(12)
+	commits("The same lines at another place")
+	if was, now := before["twice"], w.fileOf("sto_1", "twice"); now.Patch != was.Patch || now.From != was.From || now.To == was.To {
+		t.Errorf("the lines moved, and it is changed as %+v and was as %+v", now, was)
+	}
+	write(t, filepath.Join(p.dir, "long"), "above\n"+far+"one\ntwo\nthree\nfour\nsix\n")
+	write(t, filepath.Join(p.dir, "image"), "\x00\x02")
+	must(t, os.Remove(filepath.Join(p.dir, "link")))
+	must(t, os.Symlink("tool", filepath.Join(p.dir, "link")))
+	write(t, filepath.Join(p.dir, "tool"), "y\n")
+	commits("Edits")
+	for _, path := range paths[:4] {
+		if now := w.fileOf("sto_1", path); now.Patch == before[path].Patch {
+			t.Errorf("after an edit %s is still changed as %+v", path, now)
+		}
+	}
+
+	q := w.story("sto_2", "")
+	write(t, filepath.Join(q.dir, "article"), "x\n")
+	write(t, filepath.Join(q.dir, "other"), "x\n")
+	was := w.fileOf("sto_2", "article")
+	write(t, filepath.Join(q.dir, "other"), "y\n")
+	if now := w.fileOf("sto_2", "article"); now != was {
+		t.Errorf("the edit of another file changed %+v to %+v", was, now)
+	}
+	write(t, filepath.Join(q.dir, "article"), "y\n")
+	if now := w.fileOf("sto_2", "article"); now.Patch == was.Patch || now.To == was.To {
+		t.Errorf("after an edit it is still changed as %+v", now)
+	}
+}
+
 func read(t *testing.T, dir, name string) string {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join(dir, name))

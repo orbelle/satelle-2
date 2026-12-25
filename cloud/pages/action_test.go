@@ -785,3 +785,34 @@ func TestAnOpenedActionOffersNoMoveAndNoHoldAndLeadsToItsStory(t *testing.T) {
 		}
 	}
 }
+
+func TestTheStoryPageNamesTheAnswerThatStandsAndAGateWithoutWordsSaysWhatDiffers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.Gates["patron"] = engine.Gate{Person: "patron", CarryPaths: true, When: engine.When{Paths: []string{"nave/**"}}}
+	})
+	revises := func(id string, files ...string) {
+		t.Helper()
+		r := engine.Revision{ID: id}
+		for _, file := range files {
+			path, patch, _ := strings.Cut(file, " ")
+			r.Paths, r.Files = append(r.Paths, path), append(r.Files, engine.FileChange{Patch: patch})
+		}
+		w.must(w.book.Revise("sto_1", r, patron))
+	}
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	revises("rev-1", "nave/arch higher")
+	w.finish(w.toPatron("sto_1"), engine.Passed, "it is sound", patron)
+	revises("rev-2", "nave/arch higher", "notes new")
+	w.finish(w.start("sto_1"), engine.Passed, "it scans", machine)
+	if a := w.start("sto_1"); a.Kind != engine.KindStand {
+		t.Fatalf("the yes does not stand: %+v", a)
+	}
+	const at = "/f/fac_1/stories/sto_1"
+	w.shows(at, "patron ann passed it is sound; stands from answer ", " of ann, revision rev-1, ", "stood patron", "the yes of ann stands: answer ")
+	revises("rev-3", "nave/arch lower", "nave/door new")
+	w.finish(w.start("sto_1"), engine.Passed, "it scans", machine)
+	w.start("sto_1")
+	w.has("the opened question", words(w.detail("sto_1")), "ann last said yes to revision rev-1 at ", "since then: changed otherwise: nave/arch; changed now and not then: nave/door")
+}

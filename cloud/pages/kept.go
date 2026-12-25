@@ -88,6 +88,7 @@ type said struct {
 	Part                                                                                               int
 	Full                                                                                               bool
 	ForMessage                                                                                         uint64
+	Stood                                                                                              *engine.Stood
 }
 
 type visit struct {
@@ -352,7 +353,7 @@ func moment(e ledger.Event) time.Time {
 }
 
 func (k *kept) judged(e ledger.Event) {
-	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped}, e.Operation) {
+	if !slices.Contains([]string{engine.OpStarted, engine.OpFinished, engine.OpSkipped, engine.OpStood}, e.Operation) {
 		return
 	}
 	s := read(e)
@@ -369,6 +370,8 @@ func (k *kept) judged(e ledger.Event) {
 		j.asked = s
 	case engine.OpSkipped:
 		j.Who, j.At = e.Actor, moment(e)
+	case engine.OpStood:
+		j.Who, j.At = s.Stood.By, s.Stood.At
 	case engine.OpFinished:
 		j.Who, j.At = e.Actor, moment(e)
 		if person := k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate].Person; person != "" && k.applied.Answers(e, person) {
@@ -641,6 +644,9 @@ func personal(it *engine.Item, open engine.Attempt) line {
 	l.Why, l.Ask = open.Reason, open.Event()
 	if r := it.Request; r != nil {
 		l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
+	}
+	if open.Unlike != "" {
+		l.Why += "\n" + open.Unlike
 	}
 	return l
 }

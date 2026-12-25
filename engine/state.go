@@ -27,6 +27,7 @@ const (
 	OpFinished  = "engine.finished"
 	OpLapsed    = "engine.lapsed"
 	OpSkipped   = "engine.skipped"
+	OpStood     = "engine.stood"
 	OpRequested = "engine.requested"
 	OpDeclined  = "engine.declined"
 	OpMoved     = "engine.moved"
@@ -81,15 +82,26 @@ func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a
 
 type Revision struct {
 	ID     string
-	Base   string   `json:",omitempty"`
-	Change string   `json:",omitempty"`
-	Paths  []string `json:",omitempty"`
+	Base   string       `json:",omitempty"`
+	Change string       `json:",omitempty"`
+	Paths  []string     `json:",omitempty"`
+	Files  []FileChange `json:",omitempty"`
+}
+
+type FileChange struct {
+	From  string `json:",omitempty"`
+	To    string `json:",omitempty"`
+	Patch string
+}
+
+func (c FileChange) same(o FileChange) bool {
+	return c.Patch == o.Patch && (c.From != o.From || c.To == o.To)
 }
 
 func (r Revision) bare() bool { return r.ID != "" && r.ID == r.Base }
 
 func (r Revision) equal(o Revision) bool {
-	return r.ID == o.ID && r.Base == o.Base && r.Change == o.Change && slices.Equal(r.Paths, o.Paths)
+	return r.ID == o.ID && r.Base == o.Base && r.Change == o.Change && slices.Equal(r.Paths, o.Paths) && slices.Equal(r.Files, o.Files)
 }
 
 type Applied struct {
@@ -225,6 +237,7 @@ type Item struct {
 	Failures map[string]int
 	Open     map[string]Attempt
 	Results  map[string]Outcome
+	Yes      map[string]Yes
 	Criteria map[string]Judged
 	Work     *Outcome
 	Queued   *Outcome
@@ -338,6 +351,7 @@ type Author struct {
 	For     string
 	Reason  string
 	Code    string
+	Shows   string
 }
 
 type Attempt struct {
@@ -358,6 +372,34 @@ type Outcome struct {
 	Backlog  *Backlog `json:",omitempty"`
 	Answer   string   `json:",omitempty"`
 	Again    bool     `json:",omitempty"`
+	Stood    *Stood   `json:",omitempty"`
+}
+
+type Stood struct {
+	Event    uint64
+	Revision string
+	By       string
+	At       time.Time
+}
+
+func (s Stood) answer() string {
+	return fmt.Sprintf("answer %d of %s, revision %s, %s", s.Event, s.By, s.Revision, s.At.UTC().Format(time.RFC3339))
+}
+
+func (o Outcome) Says() string {
+	said := o.Reason + o.Rule
+	if o.Stood != nil {
+		said = strings.TrimPrefix(said+"; stands from "+o.Stood.answer(), "; ")
+	}
+	return said
+}
+
+type Yes struct {
+	Outcome
+	Event uint64
+	By    string
+	At    time.Time
+	Over  bool
 }
 
 type Chosen struct {
@@ -759,6 +801,7 @@ func (f *folder) fold(e ledger.Event) error {
 		return with(e, func(v Created) {
 			it.Title, it.Text, it.Category, it.Tags = v.Title, v.Text, v.Category, v.Tags
 			it.Results, it.Worded, it.Declined = map[string]Outcome{}, e.Sequence, ""
+			it.yesIsOver()
 			it.Leads = ""
 			it.Origin = it.Origin.With(v.Origin)
 			if v.Withdrawn {
@@ -772,6 +815,7 @@ func (f *folder) fold(e ledger.Event) error {
 			f.leavesPark(it, at)
 			if v.Repository != it.Repository {
 				it.Revision, it.Branch, it.revisions, it.Draft = Revision{}, nil, nil, nil
+				it.Yes = nil
 				it.Fresh = f.fresh(v.Repository, e.Sequence, at)
 			}
 			it.Workflow, it.Version, it.Repository = v.Workflow, v.Version, v.Repository
@@ -800,7 +844,7 @@ func (f *folder) fold(e ledger.Event) error {
 				f.reviewed(it, e, at, v)
 				return
 			}
-			f.finished(it, e.Sequence, at, v)
+			f.finished(it, e, at, v)
 		})
 	case OpLimited:
 		return with(e, func(v Result) { f.limited(it, e.Sequence, at, v) })
@@ -839,7 +883,7 @@ func (f *folder) fold(e ledger.Event) error {
 		}
 		return it.takenBack(e, at, v.Reply)
 	}
-	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
+	if !slices.Contains([]string{OpStarted, OpLapsed, OpSkipped, OpStood, OpRequested, OpDeclined, OpMoved, OpStayed, OpAdopted, OpWaited, OpResumed, OpPaused, OpUnpaused, OpEnded}, e.Operation) {
 		return errors.New("this version does not know the operation")
 	}
 	return with(e, func(v Action) {
@@ -925,6 +969,10 @@ func (f *folder) fold(e ledger.Event) error {
 		case OpSkipped:
 			it.judged(at)
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
+		case OpStood:
+			it.judged(at)
+			yes := it.Yes[k]
+			it.Results[k] = Outcome{Verdict: Passed, Reason: yes.Reason, Revision: it.Revision, Version: it.Version, Seq: yes.Seq, Stood: v.Stood}
 		case OpRequested:
 			it.resume(at)
 			it.hears(e, at, v)
@@ -1276,7 +1324,29 @@ func include(list []string, name string) []string {
 	return append(list, name)
 }
 
-func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
+func (it *Item) yesIsOver() {
+	for k, yes := range it.Yes {
+		yes.Over = true
+		it.Yes[k] = yes
+	}
+}
+
+func (it *Item) answered(k string, g Gate, now Outcome, e ledger.Event, at time.Time) {
+	yes, had := it.Yes[k]
+	switch {
+	case now.Verdict == Passed:
+		if it.Yes == nil {
+			it.Yes = map[string]Yes{}
+		}
+		it.Yes[k] = Yes{Outcome: now, Event: e.Sequence, By: e.Actor, At: at}
+	case now.Verdict == Failed && had && g.alike(yes.Revision, now.Revision):
+		yes.Over = true
+		it.Yes[k] = yes
+	}
+}
+
+func (f *folder) finished(it *Item, e ledger.Event, at time.Time, v Result) {
+	seq := e.Sequence
 	k := key(v.Gate, v.Part)
 	open := it.Open[k]
 	f.state.ends(seq, open)
@@ -1306,6 +1376,9 @@ func (f *folder) finished(it *Item, seq uint64, at time.Time, v Result) {
 	it.judged(at)
 	if v.Gate != "" {
 		it.Results[k] = Outcome{Verdict: v.Verdict, Reason: v.Reason, Revision: it.Revision, Version: it.Version, Seq: open.seq, Backlog: open.Backlog, Answer: v.Answer}
+		if open.Kind == KindPerson {
+			it.answered(k, f.applied.set(it.Version).Gates[v.Gate], it.Results[k], e, at)
+		}
 		return
 	}
 	if v.After != nil {

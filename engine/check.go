@@ -440,6 +440,12 @@ func (c *checker) gate(name string, g Gate) {
 	if !slices.Contains([]string{"all", "any", "majority"}, g.Combine) && (g.Combine != "" || len(g.Agents) > 1) {
 		c.faults.add("%s: it does not say how its agents combine: all, any or majority", at)
 	}
+	if g.CarryPaths && len(g.When.Paths) == 0 {
+		c.faults.add("%s: it has carry_paths and no when.paths, so there are no files to compare", at)
+	}
+	if g.CarryPaths && g.Person == "" {
+		c.faults.add("%s: it has carry_paths, and no person answers it", at)
+	}
 	c.words(at, g)
 	c.principles(at, g.Principles, g.Review != "")
 	c.labels(at, g.Labels, g.LabelWait)

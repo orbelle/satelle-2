@@ -24,6 +24,7 @@ const (
 	KindEarly   Kind = "early"
 	KindMove    Kind = "move"
 	KindSkip    Kind = "skip"
+	KindStand   Kind = "stand"
 	KindStay    Kind = "stay"
 	KindExpire  Kind = "expire"
 	KindDecline Kind = "decline"
@@ -98,6 +99,9 @@ type Action struct {
 	Question    *Call      `json:",omitempty"`
 	First       bool       `json:",omitempty"`
 	Answered    *Answered  `json:",omitempty"`
+	Stood       *Stood     `json:",omitempty"`
+	Unlike      string     `json:",omitempty"`
+	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     bool
 }
@@ -425,8 +429,10 @@ func (d decider) over(limit Duration, since time.Time) bool {
 }
 
 func (v view) base(kind Kind, reason string) Action {
+	revision := v.it.Revision
+	revision.Files = nil
 	return Action{Kind: kind, Item: v.it.ID, Workflow: v.it.Workflow, Version: v.it.Version, Source: v.set.Source,
-		Step: v.it.Step, Visit: v.it.Visit, Revision: v.it.Revision, Reason: reason}
+		Step: v.it.Step, Visit: v.it.Visit, Revision: revision, Reason: reason}
 }
 
 func (v view) wait(format string, args ...any) []Action {
@@ -579,6 +585,10 @@ func (v view) gate(name string, since uint64, fresh bool) (Verdict, string, []Ac
 		}
 		r, ok := v.it.Results[k]
 		if !ok || !v.stands(name, g, r, since, fresh) {
+			if yes := v.it.Yes[k]; v.yesStands(name, g, yes, since, fresh) {
+				due = append(due, v.stand(name, yes))
+				continue
+			}
 			if left, limit, set := v.patience(name, part, fresh); len(g.Agents) != 0 && set && left <= 0 {
 				count[Cannot]++
 				reasons = append(reasons, outwaited(g.Agents[part], limit))
@@ -622,7 +632,20 @@ func (v view) stands(name string, g Gate, r Outcome, since uint64, fresh bool) b
 	if !reflect.DeepEqual(v.applied.set(r.Version).Gates[name], g) {
 		return false
 	}
-	return r.Revision.ID == v.it.Revision.ID || g.Carry && r.Revision.Change != "" && r.Revision.Change == v.it.Revision.Change
+	return r.Revision.ID == v.it.Revision.ID || !g.CarryPaths && g.Carry && r.Revision.Change != "" && r.Revision.Change == v.it.Revision.Change
+}
+
+func (v view) yesStands(name string, g Gate, yes Yes, since uint64, fresh bool) bool {
+	return g.CarryPaths && yes.Event != 0 && !yes.Over && (!fresh || yes.Seq > since) &&
+		reflect.DeepEqual(v.applied.set(yes.Version).Gates[name], g) && g.alike(yes.Revision, v.it.Revision)
+}
+
+func (v view) stand(name string, yes Yes) Action {
+	stood := Stood{yes.Event, yes.Revision.ID, yes.By, yes.At}
+	a := v.base(KindStand, fmt.Sprintf("the yes of %s stands: answer %d for revision %s at %s; the files that when.paths matches are changed in the same way",
+		stood.By, stood.Event, stood.Revision, stood.At.UTC().Format(time.RFC3339)))
+	a.Gate, a.Stood = name, &stood
+	return a
 }
 
 func (v view) ask(name string, part int, g Gate) Action {
@@ -639,6 +662,9 @@ func (v view) ask(name string, part int, g Gate) Action {
 		a.Families = v.it.Families
 	case g.Person != "":
 		a.Kind, a.Person = KindPerson, g.Person
+		if g.CarryPaths {
+			a.Last = g.last(v.it.Yes[key(name, part)], v.it.Revision)
+		}
 	case g.Ask != "":
 		a.Kind, a.Command = KindAsk, g.Ask
 	default:
