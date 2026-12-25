@@ -883,6 +883,10 @@ func textOf(a host.Action) []detail {
 		}
 		under = append(under, line)
 	}
+	under = append(under, a.Goes...)
+	if a.Declined != "" {
+		under = append(under, "the last move was declined: "+a.Declined)
+	}
 	return append([]detail{first}, plainly(under...)...)
 }
 

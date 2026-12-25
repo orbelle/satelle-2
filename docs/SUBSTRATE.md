@@ -2028,6 +2028,9 @@ person and its words opens one by itself: see "The question of a gate". The orch
 | `act` | For `allow`: what exactly will be done. |
 | `target` | For `allow`: to what it will be done. |
 | `refused` | For `allow`: what happens if it is refused. |
+| `moves` | May be left out: the answers that move the item, each with a step. |
+| `moves.answer` | One of the answers of this action: `done`, `cannot`, the number of an option, `none` or `no`. |
+| `moves.to` | The step that the item moves to. The workflow has a route to it from the step where the item stands. |
 
 ```toml
 kind = "do"
@@ -2062,6 +2065,29 @@ reason = "Fly gives a token only to who is signed in to the account."
 only = "the account of the organisation at Fly"
 steps = ["Sign in at Fly", "Make a token for deploys", "Put it in the store of secrets as FLY_TOKEN"]
 ```
+
+An answer can make a move of the item, so that a person who alone may move it needs no terminal:
+
+```toml
+kind = "do"
+title = "Sign the contract"
+reason = "Only the owner can sign, and only the owner moves the story on."
+steps = ["Sign it"]
+[[moves]]
+answer = "done"
+to = "backlog"
+```
+
+- An action that names a step to which no route leads from where the item stands is refused, and the refusal names the
+  steps that there are. `to` is the name of the step, and `@prior` is not taken.
+- `back` names no move, because it asks a question. `once` and `always` name none, because they permit an act in one
+  run of the step, and a move ends that run. No answer has two moves.
+- The move is the same as with `satelle move`: the route says who may make it, and its gates judge it first. Who gives
+  the answer needs the right to answer and the right to make the move. At a step with `for = "person"` only a person
+  gives such an answer.
+- The move is recorded in the name of who answered, and its reason names the number of the action.
+- An answer without a move is as before. At a parked step it moves nothing.
+- Update every machine and the server to a release that knows `moves` before the first such action.
 
 - A command writes the action to the file that `SATELLE_ACTION` names, and ends with 0. With any other exit code the
   file is ignored. An empty file is no action.

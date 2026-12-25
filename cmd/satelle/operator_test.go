@@ -133,6 +133,41 @@ func TestAnOperatorTakesAnAnswerBackAndAnswersAgain(t *testing.T) {
 	w.stop()
 }
 
+func TestAReplyAtATerminalSaysWhereItMovesTheStoryOrThatItMovesNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	file := filepath.Join(w.stage, "action.toml")
+	stands := func(title, moves string) (id, action string) {
+		id = w.story(title, part(title, "2", "2"))
+		w.ok("move", id, "blocked", "it waits for a key")
+		w.write(file, toCopy+moves)
+		return id, w.ok("ask", id, file)
+	}
+	goes, first := stands("Part goes", "[[moves]]\nanswer = \"done\"\nto = \"backlog\"\n[[moves]]\nanswer = \"cannot\"\nto = \"cancelled\"\n")
+	rests, second := stands("Part rests", "")
+	asks, third := stands("Part asks", "[[moves]]\nanswer = \"cannot\"\nto = \"cancelled\"\n")
+	status := w.ok("status")
+	for _, want := range []string{
+		"    done: It moves " + goes + " from blocked to backlog.\n    cannot: It moves " + goes + " from blocked to cancelled once these gates pass: cancel-review.\n",
+		"    any answer: It moves nothing: " + rests + " stays at blocked.\n",
+	} {
+		if !strings.Contains(status, want) {
+			t.Errorf("status does not say\n%s\nbut\n%s", want, status)
+		}
+	}
+	if said := w.ok("reply", first, "done"); said != "answered Run the script: done\n"+goes+" moved to backlog" {
+		t.Errorf("an answer that moves says %q", said)
+	}
+	w.at("backlog", goes)
+	if said := w.ok("reply", second, "done"); !strings.Contains(said, "\nIt moves nothing: "+rests+" stays at blocked.\nsatelle take-back ") {
+		t.Errorf("an answer that moves nothing says %q", said)
+	}
+	w.at("blocked", rests)
+	if said := w.ok("reply", third, "cannot"); said != "answered Run the script: cannot\n"+asks+" asked for the move to cancelled" {
+		t.Errorf("an answer whose move is judged says %q", said)
+	}
+}
+
 func TestOnlyTheOperatorRepliesAndNoStepAsksThroughTheCommandLine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

@@ -53,6 +53,8 @@ type Call struct {
 	By      string   `toml:"-" json:",omitempty"`
 	Gate    string   `toml:"-" json:",omitempty"`
 	Station string   `toml:"-" json:",omitempty"`
+
+	Moves []CallMove `toml:"moves,omitempty" json:",omitempty"`
 }
 
 type Option struct {
@@ -181,16 +183,29 @@ func (c Call) Changed(change func(string) string) *Call {
 	for i, o := range c.Options {
 		c.Options[i].Title, c.Options[i].Follows = change(o.Title), change(o.Follows)
 	}
+	c.Moves = slices.Clone(c.Moves)
+	for i, m := range c.Moves {
+		c.Moves[i] = CallMove{Answer: change(m.Answer), To: change(m.To)}
+	}
 	return &c
 }
 
 func severalLines(text string) bool { return strings.ContainsAny(strings.TrimSpace(text), "\r\n") }
 
+func wrong(format string, args ...any) error {
+	return refuse("the action does not fit: "+format, args...)
+}
+
+func blank(text string) bool { return strings.TrimSpace(text) == "" }
+
 func (c Call) fault() error {
-	blank := func(text string) bool { return strings.TrimSpace(text) == "" }
-	wrong := func(format string, args ...any) error {
-		return refuse("the action does not fit: "+format, args...)
+	if err := c.misfit(); err != nil {
+		return err
 	}
+	return c.movesFit()
+}
+
+func (c Call) misfit() error {
 	switch {
 	case !slices.Contains(CallKinds, c.Kind):
 		return wrong("its kind is %q, and not %s, %s or %s", c.Kind, CallDo, CallDecide, CallAllow)
@@ -309,11 +324,11 @@ func (c Call) sameAct(other Call) bool {
 	return strings.EqualFold(words(c.Act), words(other.Act)) && strings.EqualFold(words(c.Target), words(other.Target)) && words(c.Command) == words(other.Command)
 }
 
-func (it *Item) mayAsk(c Call) error {
-	if err := c.fault(); err != nil || c.Kind != CallAllow {
+func (v view) mayAsk(c Call) error {
+	if err := cmp.Or(c.fault(), v.hasRoutes(c)); err != nil || c.Kind != CallAllow {
 		return err
 	}
-	for _, g := range slices.Backward(it.Given) {
+	for _, g := range slices.Backward(v.it.Given) {
 		if !g.undone && g.Call.Kind == CallAllow && g.Answer == ReplyNo && g.Call.sameAct(c) {
 			return refuse("%s", strings.TrimSuffix(fmt.Sprintf("the same act was refused before: %s answered action %d with %s at %s: %s", g.By, g.ID, g.Answer, g.At.UTC().Format(time.RFC3339), g.Note), ": "))
 		}
@@ -360,7 +375,10 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 		if open := v.it.Call; open != nil {
 			return entry{}, refuse("%s has an open action already, %d: %s", id, open.ID, open.Title)
 		}
-		if err := v.it.mayAsk(c); err != nil {
+		if r := v.it.Request; r != nil && r.Answered.toAction() {
+			return entry{}, refuse("the answer to action %d asks to move %s to %s, and the gates of that move are judged first", r.Answered.ID, id, r.To)
+		}
+		if err := v.mayAsk(c); err != nil {
 			return entry{}, err
 		}
 		c.By, c.Only = by.Name, strings.TrimSpace(c.Only)
@@ -413,6 +431,13 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 			return entry{}, refuse("an action is sent back with a note that says what is asked")
 		case !person && blank:
 			return entry{}, refuse("the orchestrator answers with its reason, and the note holds it")
+		}
+		if to := it.Call.MoveOf(answer); to != "" {
+			v, err := b.view(it.ID)
+			if err != nil {
+				return entry{}, err
+			}
+			return v.moves(answer, note, to, by)
 		}
 		return entry{OpReplied, it.ID, it.Step, reply{action, answer, note}}, nil
 	}))
@@ -517,31 +542,16 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 	if err := with(events[0], func(v Result) { asked = v }); err != nil || !asked.First {
 		return nil, false, cmp.Or(err, none)
 	}
-	gone, answer := none, uint64(0)
-	for _, e := range events {
-		if e.Subject != events[0].Subject {
-			continue
-		}
-		switch e.Operation {
-		case OpReplied:
-			err = with(e, func(v reply) {
-				if v.ID == action {
-					answer = e.Sequence
-					gone = refuse("%v: %s answered it first, with %s", none, e.Actor, Replied{Call: *asked.Call, Answer: v.Answer}.Says())
-				}
-			})
-		case OpTakenBack:
-			err = with(e, func(v takenBack) {
-				if v.Reply == answer {
-					gone = none
-				}
-			})
-		}
-		if err != nil {
-			return nil, false, err
+	given, err := answersIn(events)
+	if err != nil {
+		return nil, false, err
+	}
+	for _, g := range slices.Backward(given) {
+		if g.ID == action {
+			return nil, true, refuse("%v: %s answered it first, with %s", none, g.By, Replied{Call: *asked.Call, Answer: g.Answer}.Says())
 		}
 	}
-	return nil, true, gone
+	return nil, true, none
 }
 
 func (it *Item) notNow() error {
@@ -613,32 +623,59 @@ func (it *Item) settles(op, only string) (entry, error) {
 	return entry{op, it.ID, it.Step, ruling{ID: it.Call.ID, Kind: it.Call.Kind, Only: only}}, nil
 }
 
-func Dealt(events []ledger.Event, n int) (dealt []Replied, err error) {
+func Dealt(events []ledger.Event, n int) ([]Replied, error) {
+	dealt, err := answersIn(events)
+	if err != nil {
+		return nil, err
+	}
+	slices.Reverse(dealt)
+	return dealt[:min(n, len(dealt))], nil
+}
+
+func answersIn(events []ledger.Event) (given []Replied, err error) {
 	var said []uint64
-	asked, back := map[uint64]Call{}, map[uint64]bool{}
+	asked, wishes := map[uint64]Call{}, map[string]uint64{}
+	drops := func(answer uint64) {
+		if i := slices.Index(said, answer); i >= 0 {
+			said, given = slices.Delete(said, i, i+1), slices.Delete(given, i, i+1)
+		}
+	}
 	for _, e := range events {
+		answered := func(c Call, v reply) {
+			said = append(said, e.Sequence)
+			given = append(given, Replied{Call: c, ID: v.ID, Step: e.Station, Answer: v.Answer, Note: v.Note, By: e.Actor, Orchestrator: e.ActorKind == ledger.KindAgent})
+		}
 		switch e.Operation {
 		case OpAsked:
 			err = with(e, func(v Result) { asked[e.Sequence] = *v.Call })
 		case OpReplied:
-			err = with(e, func(v reply) {
-				said = append(said, e.Sequence)
-				dealt = append(dealt, Replied{Call: asked[v.ID], ID: v.ID, Step: e.Station, Answer: v.Answer, Note: v.Note, By: e.Actor, Orchestrator: e.ActorKind == ledger.KindAgent})
-			})
+			err = with(e, func(v reply) { answered(asked[v.ID], v) })
 		case OpTakenBack:
-			err = with(e, func(v takenBack) { back[v.Reply] = true })
+			err = with(e, func(v takenBack) { drops(v.Reply) })
+		case OpMoved, OpRequested:
+			err = with(e, func(v Action) {
+				delete(wishes, e.Subject)
+				if a := v.Answered; a.toAction() {
+					answered(a.Question, reply{a.ID, a.Answer, a.Note})
+					if e.Operation == OpRequested {
+						wishes[e.Subject] = e.Sequence
+					}
+				}
+			})
+		case OpDeclined:
+			drops(wishes[e.Subject])
+		case OpReworded:
+			err = with(e, func(v Created) {
+				if v.Withdrawn {
+					drops(wishes[e.Subject])
+				}
+			})
 		}
 		if err != nil {
 			return nil, err
 		}
 	}
-	for i, answer := range slices.Backward(said) {
-		if back[answer] {
-			dealt = slices.Delete(dealt, i, i+1)
-		}
-	}
-	slices.Reverse(dealt)
-	return dealt[:min(n, len(dealt))], nil
+	return given, nil
 }
 
 func (open Attempt) calls(r Result) (*Call, error) {
@@ -752,11 +789,15 @@ func (it *Item) again(seq uint64, at time.Time) {
 }
 
 func (it *Item) replied(e ledger.Event, at time.Time, v reply) {
+	it.gives(e, at, v)
+	it.again(e.Sequence, at)
+}
+
+func (it *Item) gives(e ledger.Event, at time.Time, v reply) {
 	said := Replied{Call: it.Call.Call, ID: v.ID, Step: it.Step, Answer: v.Answer, Note: v.Note, By: e.Actor, At: at, Orchestrator: e.ActorKind == ledger.KindAgent}
 	it.Given = append(slices.Clone(it.Given), GivenAnswer{Event: e.Sequence, Replied: said, call: it.Call, replied: it.Replied, refused: it.Refused, work: it.Work})
 	it.Replied = &said
 	it.Refused = nil
-	it.again(e.Sequence, at)
 }
 
 func (r *Replied) at(step string) *Replied {

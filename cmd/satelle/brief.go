@@ -25,6 +25,7 @@ FILE is a TOML file with one of three kinds:
 - kind = "do", for something that the operator does: title, reason, steps, a list. The answers: %s.
 - kind = "decide", for a choice: title, reason, and two or more tables [[options]], each with title and follows, and exactly one with recommended = true. The answers: the number of an option, %s.
 - kind = "allow", for one act that needs a yes: title, reason, act, target, refused, which says what happens without it. The answers: %s.
+An answer moves the item only where the file has a table [[moves]] with answer, one of those answers but back, once and always, and to, a step to which the workflow has a route from where the item stands. Any other answer moves nothing.
 `
 
 func briefUsage() (text string) {

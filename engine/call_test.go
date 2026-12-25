@@ -55,6 +55,7 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 	parts := []string{"kind = \"allow\"\n", "title = \"t\"\n", "reason = \"r\"\n", "act = \"a\"\n", "target = \"b\"\n", "refused = \"c\"\n"}
 	allow := strings.Join(parts, "")
 	without := func(i int) string { return strings.Join(slices.Delete(slices.Clone(parts), i, i+1), "") }
+	move := func(answer, to string) string { return "[[moves]]\nanswer = \"" + answer + "\"\nto = \"" + to + "\"\n" }
 	for text, want := range map[string]string{
 		allow:                                  "",
 		allow + "command = \"make\"\n":         "",
@@ -96,11 +97,22 @@ func TestAnActionThatDoesNotFitSaysWhatIsWrong(t *testing.T) {
 		decide + redOne:                        "with one option this is no decision, and the work goes on with that option: red",
 		decide + redOne + redOne:               "exactly one option is recommended, and here 0 are",
 		decide + redOne + best + redOne + best: "exactly one option is recommended, and here 2 are",
-		decide + redOne + best + "[[options]]\ntitle = \"blue\"\n":   "option 2 does not have both a title and what follows from it",
-		decide + redOne + best + "[[options]]\nfollows = \"slow\"\n": "option 2 does not have both a title and what follows from it",
-		do + "steps = [\"a\"]\nby = \"ann\"\n":                       "unknown key by",
-		do + "steps = [\"a\"]\nurgent = true\n":                      "unknown key urgent",
-		do + "steps = \"a\"\n":                                       "the action cannot be read",
+		decide + redOne + best + "[[options]]\ntitle = \"blue\"\n":           "option 2 does not have both a title and what follows from it",
+		decide + redOne + best + "[[options]]\nfollows = \"slow\"\n":         "option 2 does not have both a title and what follows from it",
+		do + "steps = [\"a\"]\nby = \"ann\"\n":                               "unknown key by",
+		do + "steps = [\"a\"]\nurgent = true\n":                              "unknown key urgent",
+		do + "steps = \"a\"\n":                                               "the action cannot be read",
+		do + "steps = [\"a\"]\n" + move("done", "x") + move("cannot", "y"):   "",
+		decide + redOne + best + redOne + move("2", "x") + move("none", "y"): "",
+		allow + move("no", "x"):                                              "",
+		do + "steps = [\"a\"]\n" + move("1", "x"):                            "a move is for the answer \"1\", and the answers are done, cannot, back",
+		decide + redOne + best + redOne + move("3", "x"):                     "a move is for the answer \"3\", and the answers are 1, 2, none, back",
+		do + "steps = [\"a\"]\n" + move("done", " "):                         "the move of the answer done names no step in to",
+		do + "steps = [\"a\"]\n" + move("done", "x") + move("done", "y"):     "the answer done has two moves",
+		do + "steps = [\"a\"]\n" + move("back", "x"):                         "the answer back asks a question, and moves nothing",
+		allow + move("once", "x"):                                            "the answer once permits an act in one run of the step",
+		allow + move("always", "x"):                                          "the answer always permits an act in one run of the step",
+		do + "steps = [\"a\"]\n[[moves]]\nanswer = \"done\"\nat = \"x\"\n":   "unknown key moves.at",
 	} {
 		call, err := ReadCall([]byte(text))
 		if err == nil {
