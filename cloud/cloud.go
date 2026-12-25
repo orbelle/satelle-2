@@ -86,6 +86,7 @@ const (
 	ActChange      = "change"
 	ActRemote      = "remote"
 	ActSchedule    = "schedule"
+	ActSetting     = "setting"
 	ActMember      = "member"
 	ActHold        = "hold"
 	ActUnhold      = "unhold"
@@ -680,13 +681,28 @@ type Act struct {
 
 	Process bool     `json:"process,omitempty"`
 	Items   []string `json:"items,omitempty"`
+
+	Settings []Setting `json:"settings,omitempty"`
 }
+
+type Setting struct {
+	Key string `json:"key"`
+	To  string `json:"to,omitempty"`
+}
+
+const AboutMachines = "machines"
+
+func AboutMachine(name string) string { return "machine " + name }
+func AboutRemote(name string) string  { return "remote " + name }
 
 func (a Act) Waiting() bool { return a.Proposed != "" && a.Proposed == a.By }
 
 func (a Act) Whole() bool {
 	texts := []string{a.About, a.To, a.At, a.Answer, a.Reason}
 	texts = append(texts, a.Items...)
+	for _, s := range a.Settings {
+		texts = append(texts, s.Key, s.To)
+	}
 	if s := a.Story; s != nil {
 		texts = append(texts, s.texts()...)
 	}
@@ -724,6 +740,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && slices.Contains([]string{RemoteStart, RemoteStop, RemoteOff, RemoteOn}, a.To)
 	case ActSchedule:
 		return a.About != "" && slices.Contains([]string{ScheduleStart, ScheduleHold, ScheduleUnhold}, a.To) && (a.To != ScheduleHold || a.Reason != "")
+	case ActSetting:
+		return a.About != "" && strings.TrimSpace(a.Reason) != "" && len(a.Settings) != 0 && !slices.ContainsFunc(a.Settings, func(s Setting) bool { return s.Key == "" })
 	case ActNew:
 		return a.About == "" && a.For == 0 && a.Story != nil
 	case ActRequest:

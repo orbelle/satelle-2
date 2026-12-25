@@ -88,6 +88,8 @@ func (s sent) Says() string {
 		return remoteAct(s.Act)
 	case cloud.ActSchedule:
 		return scheduleAct(s.Act)
+	case cloud.ActSetting:
+		return settingAct(s.Act)
 	case cloud.ActHold:
 		return "hold"
 	case cloud.ActUnhold:
@@ -386,6 +388,14 @@ func posted(r *http.Request) (cloud.Act, error) {
 		a.Reason = plainLines(a.Reason)
 	case a.What == cloud.ActWording:
 		a.Story = postedDraft(r)
+	case a.What == cloud.ActSetting:
+		a.Settings = postedSettings(r)
+		switch {
+		case len(a.Settings) == 0:
+			return a, cloud.Refuse(http.StatusBadRequest, "Nothing is changed. Go back and enter a value, or choose one to take back.")
+		case a.Reason == "":
+			return a, cloud.Refuse(http.StatusBadRequest, "A change of a setting needs a reason. Go back and say why.")
+		}
 	case a.What == cloud.ActTake:
 		a.Items = r.PostForm["item"]
 		a.Story = &cloud.Story{Title: strings.TrimSpace(r.PostFormValue("title")), Text: strings.TrimSpace(r.PostFormValue("text"))}
@@ -421,6 +431,10 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			http.Redirect(w, r, Address(f.ID)+cloud.StoryAt(r.PostFormValue("about"))+atMessages, http.StatusSeeOther)
 			return
 		}
+		if row := r.PostFormValue("row"); sees && r.PostFormValue("what") == cloud.ActSetting && row != "" {
+			http.Redirect(w, r, page{Base: Address(f.ID)}.opened(url.Values{"open": {row}}, row), http.StatusSeeOther)
+			return
+		}
 		if home && sees {
 			h.remember(w, f.ID, append([]string{unseen + act}, without(sentBy(r), act)...))
 			http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
@@ -441,7 +455,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
-	if a.What == cloud.ActTell || a.What == cloud.ActContributor {
+	if slices.Contains([]string{cloud.ActTell, cloud.ActContributor, cloud.ActSetting}, a.What) {
 		if err := h.names(ctx, factory); err != nil {
 			return false, err
 		}

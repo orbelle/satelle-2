@@ -239,7 +239,7 @@
         var first = Math.max(0, Array.from(field.options).findLastIndex(function (o) { return o.defaultSelected; }));
         return field === document.activeElement || field.selectedIndex !== first;
       }
-      if (field.type === 'radio') {
+      if (/^(radio|checkbox)$/.test(field.type)) {
         return field === document.activeElement || field.checked !== field.defaultChecked;
       }
       return (field.tagName === 'TEXTAREA' || field.tagName === 'INPUT' && !/^(hidden|submit|button)$/.test(field.type)) &&

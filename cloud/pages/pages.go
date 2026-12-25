@@ -432,6 +432,9 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	if template == "act" && p.Asked().State == stateWaits {
 		p.Layout.Again = again
 	}
+	if template == "machines" {
+		p.Layout.Again = p.follows()
+	}
 	if template == "now" {
 		p.issues = h.source.Issues(r.Context(), f.ID)
 	}

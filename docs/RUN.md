@@ -516,6 +516,12 @@ satelle setting remotes.box.on=false "The provider is down"
 
 - Run it on the machine that is prime, as a person with the right `answer`. No agent
   may do it. The reason is needed, and `satelle log` keeps it.
+- The page Machines does the same: open the machine or the remote there, enter the new value and the reason, and press
+  Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
+  value that was set, takes it back. The opened machine also has the values that hold for every machine without one of
+  its own. `parallel.limit`, and a first value for every machine, are set with the command.
+- A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the opened
+  machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
 - Settings that hold only together are set together, as `machine.load.cpu=70
@@ -651,12 +657,19 @@ these views, by the first that holds:
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit and the load of the groups, a bar for each with its
-count and its state. Its table has a line for each machine: the name, the alias, whose it is, the
-version, the role, the places and when it was last seen. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
-`code@home`, and a machine without one has a dash there. No line of the table opens. Why a
+count and its state. Its table has a line for each machine: the name, the alias, Dynamic, Most stories, whose it is, the
+version, the role, the places and when it was last seen. Dynamic says whether the load of the machine decides how many
+stories it takes, and Most stories how many it takes at most. Both are the values in force, wherever they were changed,
+and a dash until the prime has taken over those of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
+`code@home`, and a machine without one has a dash there. A click on a line, or Enter on its name, opens the machine
+with its [running settings](#change-how-much-runs): each value, whether it is that of this machine, that of every
+machine or the usual one, and who set it, when and why. They are changed and taken back there, and no line has a button
+or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
+up to three. Why a
 machine takes more or fewer items, how many stories wait to start and how many may, and why the
-backlog is full are in `satelle status`. Under the table each remote has one line: its name, on
-or off, how many of its machines there are and the most there may be, as in `far, on, 2 of 3 machines`.
+backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
+or off, how many of its machines there are, and its limit. It opens in the same way, says who or what switched it off
+and when, and there it is switched on or off and given another limit.
 The page also lists each schedule with its last
 run, how that ended, when the next is due, and the forms to start it, put it
 on hold and take it off. A task that found nothing to do is in no view: the last run links to
@@ -694,8 +707,8 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` in an
 opened row leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, whose it is, how many items it takes and the rest of its line on
-the page Machines, and here a click opens it. A machine that is not seen or that is in trouble, and an
+the page Agents. A machine has its short name, whose it is, how many items it takes, its version, role
+and places and when it was last seen, and a click opens it. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -1788,14 +1801,15 @@ docker rm --volumes "$SATELLE_REMOTE"
   recorded the server refuses it, so it hands nothing back itself, and what it
   worked on goes on elsewhere once it has ended. The other machines keep theirs.
 - `satelle remote start NAME` starts one by hand, and `satelle remote stop ID`
-  stops one. No page starts, stops or switches them.
+  stops one. No page starts or stops one. The page Machines changes whether a remote is on
+  and its limit.
 - `satelle remote off` is the quick stop: it starts no more of any remote and stops
   each machine once it has no work. `satelle remote on` ends that. It does not
-  switch on a remote whose setting `remotes.NAME.on` is `false`, and says so: only
-  `satelle setting remotes.NAME.on=true REASON` does.
-- The page Machines says of each remote whether it is on and how many machines it has.
-  `satelle status` also says who or what switched one off and when. It lists the machines, as the
-  page Status does, with why each was started, how long it has run and what it does.
+  switch on a remote whose setting `remotes.NAME.on` is `false`, and says so: that
+  takes `satelle setting remotes.NAME.on=true REASON` or the opened remote on the page Machines.
+- The page Machines says of each remote whether it is on, how many machines it has and
+  its limit. An opened one also says who or what switched it off and when, and so does
+  `satelle status`. That lists the machines, as the page Status does, with why each was started, how long it has run and what it does.
   `satelle log` keeps when each was started and ended.
 - A provider that pauses a quiet machine would pause it in the middle of a long
   step. Its `check` must keep it awake while `SATELLE_REMOTE_ITEMS` is not empty,

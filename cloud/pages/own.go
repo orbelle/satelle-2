@@ -210,6 +210,14 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		return nil
 	case cloud.ActTalk, cloud.ActWording, cloud.ActRaise:
 		return h.judgeTalk(ctx, factory, a, access)
+	case cloud.ActSetting:
+		if !access.May(engine.RightAnswer) {
+			return lacks(engine.RightAnswer)
+		}
+		_, err := h.read(ctx, factory, engine.RightAnswer, func(_ Factory, k *kept) (Answer, error) {
+			return Answer{}, k.judgeSettings(a)
+		})
+		return err
 	case cloud.ActHandIn:
 		if access.May(engine.RightChange) {
 			return nil

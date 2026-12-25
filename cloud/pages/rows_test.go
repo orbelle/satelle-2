@@ -113,6 +113,7 @@ var everyList = map[string][]string{
 	home:                    {"s-sto_3", "s-sto_6", "s-sto_4"},
 	filter("hold"):          {"s-sto_7"},
 	filter("start/idea"):    {"s-sto_5"},
+	home + "machines":       {"machine-4"},
 	home + "agents":         {"agent-scribe"},
 	home + "status":         {"machine-4", "agent-scribe"},
 	home + "members":        {"member-bo", "invitation-7"},
@@ -593,7 +594,7 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	}
 
 	dir := os.Getenv("SATELLE_TEST_SHOTS")
-	paths := []string{home, home + "machines"}
+	paths := []string{home}
 	for path, keys := range everyList {
 		if !strings.HasPrefix(path, listed+"?q=") {
 			for _, key := range keys {
