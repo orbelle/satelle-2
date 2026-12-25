@@ -92,6 +92,7 @@ func NewChromium(t testing.TB, switches ...string) *Chromium {
 	cmd := exec.Command(path, append(switches, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+home, "--no-sandbox", "--no-first-run",
 		"--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-gpu",
 		"--disable-dev-shm-usage", "--hide-scrollbars", "about:blank")...)
+	cmd.Dir, cmd.Env = home, append(os.Environ(), "TMPDIR=.")
 	cmd.ExtraFiles = []*os.File{theirIn, theirOut}
 	must(cmd.Start())
 	theirIn.Close()
