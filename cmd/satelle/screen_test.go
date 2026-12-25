@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"syscall"
 	"testing"
@@ -498,5 +500,27 @@ func TestTheListOfMachinesHasBothNames(t *testing.T) {
 		if !strings.Contains(programs.String(), want) {
 			t.Errorf("AC6: programs do not read %s:\n%s", want, programs.String())
 		}
+	}
+}
+
+func TestTheListOfMachinesNamesTheLabelsOfEach(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
+	s.Joined.Labels = map[int64][]string{1: {"signer", "desk"}, 2: {"heavy"}}
+	var people, programs bytes.Buffer
+	call{out: &people}.print(s)
+	_, list, _ := strings.Cut(people.String(), "\nmachines\n")
+	rows := strings.Split(list, "\n")
+	if len(rows) < 3 || !regexp.MustCompile(`^  nuc .*  labels signer, desk  `).MatchString(rows[0]) || !regexp.MustCompile(`^  box .*  labels heavy  `).MatchString(rows[1]) ||
+		!strings.HasPrefix(rows[2], "  attic ") || strings.Contains(rows[2], "labels") {
+		t.Errorf("the machines are\n%s", list)
+	}
+	if err := (call{out: &programs}).encode(s); err != nil {
+		t.Fatal(err)
+	}
+	var read host.Status
+	if err := json.Unmarshal(programs.Bytes(), &read); err != nil || !maps.EqualFunc(read.Joined.Labels, s.Joined.Labels, slices.Equal) {
+		t.Errorf("programs read the labels %+v: %v", read.Joined, err)
 	}
 }

@@ -533,8 +533,10 @@ func TestLabelsAreRefusedWhereNoMachineCouldTakeTheWork(t *testing.T) {
 		{"factory.toml", "[gates.vet]", labels + "\nlabel_wait = \"1h\"", ""},
 		{"factory.toml", "[gates.legal]", labels, ""},
 		{"substrate.toml", "[steps.propose]", labels, ""},
-		{"delivery.toml", "[steps.code]", "\nlabels = [\"heavy\", \"havy\"]", `workflow delivery, step code: it names label "havy", which no remote has`},
-		{"factory.toml", "[gates.vet]", "\nlabels = [\"havy\"]", `gate vet: it names label "havy", which no remote has`},
+		{"delivery.toml", "[steps.code]", "\nlabels = [\"heavy\", \"havy\"]", `workflow delivery, step code: it names label "havy", which no machine and no remote has`},
+		{"factory.toml", "[gates.vet]", "\nlabels = [\"havy\"]", `gate vet: it names label "havy", which no machine and no remote has`},
+		{"delivery.toml", "[steps.code]", "\nlabels = [\"signer\"]", ""},
+		{"factory.toml", "[gates.vet]", "\nlabels = [\"signer\"]", ""},
 		{"delivery.toml", "[steps.code]", "\nlabel_wait = \"1h\"", "workflow delivery, step code: it has label_wait, and no labels to wait for"},
 		{"factory.toml", "[gates.vet]", "\nlabel_wait = \"1h\"", "gate vet: it has label_wait, and no labels to wait for"},
 		{"delivery.toml", "[steps.done]", labels, "workflow delivery, step done: " + nowhere},
@@ -546,6 +548,7 @@ func TestLabelsAreRefusedWhereNoMachineCouldTakeTheWork(t *testing.T) {
 	} {
 		set := loaded(t, edited(t, c.file, c.at, c.at+c.more))
 		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "other": {}}
+		set.Machines = map[string][]string{"nuc": {"signer"}}
 		set.Applies = &Applies{Workflow: "substrate", By: []string{"owner"}}
 		got := ""
 		if _, err := Check(set); err != nil {

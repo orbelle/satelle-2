@@ -162,6 +162,25 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 	says("with a prime", "no machine", "no machine")
 }
 
+func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.withLabels()
+	name, err := os.Hostname()
+	must(t, err)
+	w.put(map[string]string{machinesFile: fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n", name)})
+	far := w.role.known()[1]
+	far.Machine = "far"
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true}, far, {ID: 3, Machine: "attic"}, {ID: 4, Machine: "bare"}}}
+	}))
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64][]string{1: {"signer", "desk"}, 2: {"x"}, 3: {"old"}}; !maps.EqualFunc(s.Joined.Labels, want, slices.Equal) {
+		t.Errorf("the labels of the machines are %v, and not %v", s.Joined.Labels, want)
+	}
+}
+
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

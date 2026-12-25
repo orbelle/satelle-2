@@ -1911,9 +1911,10 @@ away:
   names none, or the label of another remote, never goes there.
 - A gate that names no labels follows its step. One that needs docker at such a step
   must name the label of a remote that has docker.
-- A worker that is started by hand, as above, has no label and takes every step
-  that names none. Do not use one for a factory with steps that need docker, unless
-  each of those names the label of a remote that has it and no `label_wait`.
+- A worker that is started by hand, as above, takes every step that names no label,
+  also when `machines.toml` gives it labels: those only add work. Do not use one for
+  a factory with steps that need docker, unless each of those names a label that only
+  machines with docker have, and no `label_wait`.
 
 ## Remotes
 

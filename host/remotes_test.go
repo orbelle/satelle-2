@@ -195,7 +195,7 @@ func TestCheckRefusesARemoteThatIsNotWhole(t *testing.T) {
 	holds(t, err, "remotes.toml: unknown key remotes.far.most")
 }
 
-func TestCheckFailsForALabelThatNoRemoteOfTheSubstrateHas(t *testing.T) {
+func TestCheckFailsForALabelThatNoMachineAndNoRemoteHas(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + labelled(farAway, "heavy")}
@@ -209,8 +209,12 @@ func TestCheckFailsForALabelThatNoRemoteOfTheSubstrateHas(t *testing.T) {
 		t.Errorf("a label that a remote has: %v", err)
 	}
 	w.edit("workflows/small.toml", "heavy", "havy")
-	if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), `step first: it names label "havy", which no remote has`) {
-		t.Errorf("a label that no remote has: %v", err)
+	if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), `step first: it names label "havy", which no machine and no remote has`) {
+		t.Errorf("a label that nothing has: %v", err)
+	}
+	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"havy\"]\n"})
+	if _, err := Check(w.Root); err != nil {
+		t.Errorf("a label that only a machine has: %v", err)
 	}
 }
 

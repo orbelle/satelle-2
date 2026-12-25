@@ -95,10 +95,10 @@ Change one thing, and watch it for a day before the next.
 
    Without the file the factory that allows the most decides for all. See
    [Several factories on one machine](SUBSTRATE.md#several-factories-on-one-machine).
-5. **Which step goes to which machine.** A remote has labels, `remotes.NAME.labels`, and a step or a gate names the ones
-   that it needs, `steps.NAME.labels` or `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to a
-   machine without labels. Only machines that were started from a remote carry labels, so this moves heavy steps to
-   remotes, and does not choose between machines that joined by themselves. See
+5. **Which step goes to which machine.** A remote has labels, `remotes.NAME.labels`, and so can a machine that joined by
+   itself, `machines.NAME.labels`. A step or a gate names the ones that it needs, `steps.NAME.labels` or
+   `gates.NAME.labels`. `steps.NAME.label_wait` says after how long it may go to a machine without labels. The labels of a
+   remote keep other work away from it. Those of a machine that joined by itself only add work. See
    [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 
 ## How a busy machine shows

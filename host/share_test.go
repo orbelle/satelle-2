@@ -1915,6 +1915,96 @@ func TestAMachineThatTookItsNumberOfItemsIsPassedOverAlsoForAnItemItHolds(t *tes
 	}
 }
 
+func (w *trial) waitsLonger(d time.Duration) {
+	w.labelled.Range(func(of, found any) bool {
+		l := found.(labelWait)
+		l.since = l.since.Add(-d)
+		w.labelled.Store(of, l)
+		return true
+	})
+}
+
+func (w *trial) besideMachines(names ...string) (all []cloud.Host) {
+	w.t.Helper()
+	must(w.t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	text, err := json.Marshal(offer{Items: 9, Has: has})
+	must(w.t, err)
+	all = []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
+	for i, name := range names {
+		all = append(all, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
+	}
+	w.role.know(all)
+	return all
+}
+
+func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"signer\"]\n"})
+	all := w.besideMachines("nuc", "attic")
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	gate, check := step, step
+	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
+	goes := func(what string, a engine.Action, want, because string) {
+		t.Helper()
+		if who, why, _ := w.assign(t.Context(), a); who != want || !strings.Contains(why, because) {
+			t.Errorf("%s goes to %q, and not to %q: %s", what, who, want, why)
+		}
+	}
+	signed := map[string]engine.Action{"the step": step, "a gate": gate, "a look for an answer": check}
+	for what, a := range signed {
+		a.Labels = []string{"other", "signer"}
+		goes(what+" with its label", a, "host 2", "")
+	}
+	w.role.know(all[:2])
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	goes("work without a label", step, "host 2", "")
+	other := step
+	other.Labels = []string{"other"}
+	goes("work with another label", other, "", "nuc: "+noLabel)
+	other.LabelWait = engine.Duration(time.Hour)
+	goes("work with another label before its time", other, "", "nuc: "+noLabel)
+	w.waitsLonger(time.Hour)
+	goes("work with another label after its time", other, "host 2", "")
+
+	w.put(map[string]string{machinesFile: "[machines.nuc]\nalias = \"desk\"\n"})
+	for what, a := range signed {
+		a.Labels = []string{"signer"}
+		goes(what+" once the machine has no label", a, "", noLabel)
+	}
+}
+
+func TestTheTimeOfALabelBeginsAnewOnceAMachineThatIsNoRemoteHasTakenTheWork(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"signer\"]\n[machines.attic]\nlabels = [\"other\"]\n"})
+	all := w.besideMachines("nuc", "attic")
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Labels: []string{"signer"}, LabelWait: engine.Duration(time.Hour)}
+	goes := func(what, want string) {
+		t.Helper()
+		if who, why, _ := w.assign(t.Context(), a); who != want {
+			t.Errorf("%s: it goes to %q, and not to %q: %s", what, who, want, why)
+		}
+	}
+	attic := []cloud.Host{all[0], all[2]}
+	w.role.know(attic)
+	goes("at once", "")
+	w.waitsLonger(time.Hour)
+	goes("after its time", "host 3")
+	goes("the machine with another label ends no wait", "host 3")
+	w.role.know(all[:2])
+	goes("the machine with the label is there", "host 2")
+	w.role.know(attic)
+	goes("it is gone again", "")
+}
+
 func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
@@ -1928,14 +2018,7 @@ func TestWorkWithALabelGoesToAMachineWithoutOneOnlyAfterItsTime(t *testing.T) {
 			t.Errorf("%s: it goes to %q, and not to %q: %s", what, who, want, why)
 		}
 	}
-	passes := func(d time.Duration) {
-		w.labelled.Range(func(of, found any) bool {
-			l := found.(labelWait)
-			l.since = l.since.Add(-d)
-			w.labelled.Store(of, l)
-			return true
-		})
-	}
+	passes := w.waitsLonger
 	goes("at once", "")
 	passes(30 * time.Minute)
 	goes("before its time", "")

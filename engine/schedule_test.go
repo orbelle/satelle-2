@@ -246,6 +246,7 @@ func TestTheTaskOfEachMachineIsRefusedWhereALabelKeepsAMachineFromIt(t *testing.
 	} {
 		set := scheduling(t, c.text)
 		set.Remotes = map[string]Remote{"box": {Labels: []string{"heavy"}}, "safe": {Labels: []string{"signer"}}, "plain": {}}
+		set.Machines = map[string][]string{"nuc": {"desk"}}
 		got := ""
 		if _, err := Check(set); err != nil {
 			got = err.Error()

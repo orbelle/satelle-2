@@ -484,7 +484,11 @@ func head(s host.Status) []string {
 	}
 	j := s.Joined
 	if j == nil {
-		return append(lines, "no server: this machine works alone")
+		lines = append(lines, "no server: this machine works alone")
+		if len(s.Labels) != 0 {
+			lines = append(lines, "this machine: "+labelsOf(s.Labels))
+		}
+		return lines
 	}
 	who := "signed in as " + j.SignedIn + with(j.Key)
 	if j.SignedIn == "" {
@@ -1042,13 +1046,20 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
 	if len(hosts) > 1 {
 		c.say("the prime hands the work out, and each machine that serves does what it is there for")
 	}
+}
+
+func labelsOf(labels []string) string {
+	if len(labels) == 0 {
+		return ""
+	}
+	return "labels " + strings.Join(labels, ", ")
 }
 
 func (c call) remotes(all host.Remotes, runs []host.Line, hosts []cloud.Host) {

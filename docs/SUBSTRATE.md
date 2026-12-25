@@ -3,7 +3,7 @@
 A factory's substrate is the `.satelle` folder of its repository:
 
     .satelle/satelle.toml      the machine, the repositories, the people and the secrets
-    .satelle/machines.toml     the machines: what each is called
+    .satelle/machines.toml     the machines: what each is called, and its labels
     .satelle/remotes.toml      the remotes: the machines that Satelle starts and stops, and how
     .satelle/agents.toml       the agents
     .satelle/tools.toml        the tools that every machine needs
@@ -548,6 +548,7 @@ The machines of the factory with their settings, a table for each. The file may 
 | Key | What it says |
 |---|---|
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine has none. See "What a machine is called". |
+| `machines.NAME.labels` | The labels that the machine carries. They only add work: it is given the work that names one of them, and still takes work that names none. May be left out: then the machine has none. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.dynamic` | Taken over once as the running setting `machine.dynamic` of this machine, and then without effect: see "Running settings". |
 
 ```toml
@@ -556,10 +557,11 @@ alias = "home"
 
 [machines."nuc.lan"]
 alias = "nuc"
+labels = ["signer"]
 ```
 
 - NAME is the full name of the machine, in quotes when it holds a dot.
-- A machine that the file does not name has no alias.
+- A machine that the file does not name has no alias and no labels.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine
@@ -703,7 +705,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `labels`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
-| `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote or a machine of `machines.toml` has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to one without a label. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.needs` | Gates that must have passed before the work starts. |
 | `steps.NAME.gates` | Gates on the work, in order. Those in an inner list run together. |
@@ -941,12 +943,19 @@ gate lists, and do not refuse it.
 
 ### Which machine a step goes to
 
-A label is a name that a remote carries. With labels a heavy step runs in a sandbox, and what needs the sign-ins of a
-person stays on that person's machines. In `remotes.toml`:
+A label is a name that a remote carries, or a machine of `machines.toml`. With labels a heavy step runs in a sandbox, and
+what needs the sign-ins of a person stays on that person's machines. In `remotes.toml`:
 
 ```toml
 [remotes.box]
 labels = ["heavy"]
+```
+
+In `machines.toml`:
+
+```toml
+[machines."nuc.lan"]
+labels = ["signer"]
 ```
 
 In a workflow:
@@ -964,12 +973,16 @@ labels = ["signer"]
 ```
 
 Here `build` and its gate `test` go to a machine from `box`, and after half an hour also to one without a label. The gate
-`signed` waits for a machine with the label `signer`, which another remote must have.
+`signed` waits for a machine with the label `signer`, which is `nuc.lan`. That machine still takes other work.
 
-- A machine carries the labels that its remote had when it was started. Applying other labels does not change a machine
-  that is there. A machine that was not started from a remote has none.
-- A machine with labels takes only work that names one of them, also when it is prime. A machine without takes work that
-  names none, or whose `label_wait` is over. No work ever goes to a machine that has only other labels.
+- A machine that was started from a remote carries the labels that its remote had then, and no others. Applying other
+  labels does not change a machine that is there.
+- Any other machine carries the labels that `machines.toml` gives to its full name, and none without them. Applying other
+  labels changes them at once.
+- The labels of a remote keep other work away: its machine takes only work that names one of them, also when it is prime.
+  Work that names only other labels never goes there.
+- The labels of a machine in `machines.toml` only add work. Beside the work that names one of them it takes what a
+  machine without labels takes: work that names none, or whose `label_wait` is over.
 - A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
   gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`
   are gates like any other.
@@ -979,7 +992,8 @@ Here `build` and its gate `test` go to a machine from `box`, and after half an h
 - The work of a step with `prime`, the gate of `look`, and the command that applies the substrate never leave the prime, and
   so take no labels. A gate of a step with `prime` may name them.
 - The task that a schedule with `on = "machine"` gives a machine needs labels that fit each machine. See "Schedules".
-- `satelle status` says for work that waits which label it waits for. `satelle check` fails for a label that no remote has.
+- `satelle status` names the labels of each machine, and says for work that waits which label it waits for.
+  `satelle check` fails for a label that no machine and no remote has.
 - The `answer` of a gate with `ask` needs such a machine at each look. While a person takes days to answer, a remote can be
   started for it again and again. Put such a gate at a step of its own, without labels.
 
@@ -1040,7 +1054,8 @@ not as one that waits, and not in the history of `parallel`. The workflow of a s
 no step with `queue` or `branches`, and is not the one that applies the substrate. With `on = "machine"` it has no
 step with `prime` either. Labels hold for such a task too, and no other machine can do it: when a remote has labels, each
 step and gate that a machine does names one label of every such remote, and has a `label_wait`, after which the machines
-without a label do theirs. `satelle check` and `satelle apply` refuse what does not fit.
+without a label do theirs. A machine with labels from `machines.toml` counts there as one without a label, and does at
+once what names one of its own. `satelle check` and `satelle apply` refuse what does not fit.
 
 When a run is due:
 
