@@ -125,7 +125,7 @@ func Start(ctx context.Context) (string, func(), error) {
 		return "", nil, err
 	}
 	password := hex.EncodeToString(b[:])
-	id, port, stop, err := Publish(ctx, nil, "satelle-test-postgres-", 5432, append([]string{"--rm", "--label", "satelle-test-postgres=1",
+	id, port, stop, err := publish(ctx, "satelle-test-postgres-", 5432, append([]string{"--rm", "--label", "satelle-test-postgres=1",
 		"--tmpfs", DataMount, "-e", "POSTGRES_PASSWORD=" + password,
 		"--entrypoint", "sh", Image, "-c", tied, "sh", "postgres"}, Settings...)...)
 	if err != nil {
@@ -163,7 +163,7 @@ func Start(ctx context.Context) (string, func(), error) {
 	}
 }
 
-func Publish(ctx context.Context, env []string, prefix string, inner int, args ...string) (id string, port int, remove func(), err error) {
+func publish(ctx context.Context, prefix string, inner int, args ...string) (id string, port int, remove func(), err error) {
 	low := ephemeralStart(portRangeFile)
 	for attempt := 1; ; attempt++ {
 		if port, err = freePort(low); err != nil {
@@ -173,7 +173,7 @@ func Publish(ctx context.Context, env []string, prefix string, inner int, args .
 		if _, err := rand.Read(n[:]); err != nil {
 			return "", 0, nil, err
 		}
-		id, remove, err = Run(ctx, env, prefix+hex.EncodeToString(n[:]), append([]string{"-p", fmt.Sprintf("127.0.0.1:%d:%d", port, inner)}, args...)...)
+		id, remove, err = run(ctx, prefix+hex.EncodeToString(n[:]), append([]string{"-p", fmt.Sprintf("127.0.0.1:%d:%d", port, inner)}, args...)...)
 		if err == nil {
 			return id, port, remove, nil
 		}

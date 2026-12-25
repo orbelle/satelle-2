@@ -138,6 +138,7 @@ type service struct {
 	w       *world
 	name    string
 	env     []string
+	at      string
 	program *testutil.Program
 }
 
@@ -149,7 +150,8 @@ func (s *service) start() {
 	s.w.await(s.name+" says where it listens", func() bool {
 		at := regexp.MustCompile(`requests listening on (\S+)\n`).FindStringSubmatch(s.program.Said())
 		if at != nil {
-			s.PassTo(at[1])
+			s.at = at[1]
+			s.PassTo(s.at)
 		}
 		return at != nil
 	})
