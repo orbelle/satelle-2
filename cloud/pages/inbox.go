@@ -61,6 +61,24 @@ func from(it *engine.Item) string {
 	return strings.Join(strings.Fields(origin.Source+" "+origin.Name+" "+origin.Link), " ")
 }
 
+func (k *kept) class(it *engine.Item) string {
+	in := k.applied.Inbox()
+	if in == nil || in.Class == "" {
+		return ""
+	}
+	for _, e := range slices.Backward(k.log[it.ID]) {
+		if e.Subject != it.ID || e.Operation != engine.OpFinished || e.Station != in.Class {
+			continue
+		}
+		s := read(e)
+		if s.Gate == "" && (s.Verdict == string(engine.Passed) || s.Verdict == string(engine.Failed)) {
+			first, _, _ := strings.Cut(strings.TrimSpace(s.Reason), "\n")
+			return strings.TrimSpace(first)
+		}
+	}
+	return ""
+}
+
 func inbox(k *kept, r *http.Request) (string, any, bool) {
 	in := k.applied.Inbox()
 	if in == nil {
@@ -140,10 +158,15 @@ func (p page) wished(it *engine.Item) []field {
 		{Label: "ID", Class: "narrow", Copy: it.ID},
 		{Label: "Source", Text: it.Source(cloud.Means).Source},
 		{Label: "Progress", Text: p.kept.done(it)},
-		{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},
-		{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At},
-		{Label: "From", Text: from(it)},
 	}
+	if class := p.kept.class(it); class != "" {
+		fields = append(fields, field{Label: "Class", Text: class})
+	}
+	fields = append(fields,
+		field{Label: "Request", Class: "text", Text: cmp.Or(it.Text, it.Title)},
+		field{Label: "Asked by", Text: it.Raised.By + " " + p.through(it) + ", ", At: it.Raised.At},
+		field{Label: "From", Text: from(it)},
+	)
 	fields = append(fields, p.Alerted(it)...)
 	if it.Process {
 		fields = append(fields, field{Label: "The process", Text: engine.Became(p.state, it)})

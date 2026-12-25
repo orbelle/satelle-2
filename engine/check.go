@@ -862,6 +862,9 @@ func (c *checker) inbox(in *Inbox) {
 	if r := c.set.Requests; r != nil && r.Workflow != in.Workflow {
 		c.faults.add("inbox: workflow is %s, and requests come to workflow %s", in.Workflow, r.Workflow)
 	}
+	if _, ok := w.Steps[in.Class]; in.Class != "" && !ok {
+		c.faults.add("inbox: class names step %q, which workflow %s does not have", in.Class, in.Workflow)
+	}
 	named, first, begins := map[string]bool{}, map[string]string{}, 0
 	for _, s := range in.Status {
 		at := fmt.Sprintf("inbox: status %q", s.Name)
