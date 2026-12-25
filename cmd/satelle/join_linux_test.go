@@ -12,7 +12,10 @@ import (
 func (w *world) servesUntilAllIsSent() {
 	w.t.Helper()
 	w.serve()
-	w.until("this machine is prime and everything is sent", func() bool {
+	w.until("this machine is prime, has taken the settings over and everything is sent", func() bool {
+		if len(w.entries("", "running.taken")) == 0 {
+			return false
+		}
 		var s host.Status
 		w.json(&s, "status")
 		h, known := thisHost(s.Joined)
