@@ -1,0 +1,90 @@
+package integration
+
+import (
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/internal/testutil"
+)
+
+func (m *machine) keyOfAPerson(name string) (private string) {
+	m.w.t.Helper()
+	vault := filepath.Join(m.home, "vault")
+	made := m.command("key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
+	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
+	m.w.confirmed(made)
+	return strings.TrimSpace(readIf(m.w.t, vault))
+}
+
+func (w *world) container(name, key string, more ...string) *machine {
+	w.t.Helper()
+	m := w.machine(name, w.newer)
+	cloned := filepath.Join(m.home, "trial")
+	starts := m.command("worker", "--start")
+	starts.Env = append(append(slices.Clone(starts.Env), "SATELLE_SERVER="+w.server, "SATELLE_AGENT_SIGNIN_KEY="+key,
+		"SATELLE_FACTORY_URL="+filepath.Join(w.remotes, "trial.git"), "SATELLE_FACTORY="+cloned), more...)
+	m.serving = w.run(starts)
+	w.await(name+" has joined", func() bool { return strings.Contains(m.serving.Said(), "start: join: ready") })
+	m.factory = cloned
+	return m
+}
+
+func (m *machine) entries() (all []string) {
+	m.w.t.Helper()
+	var raw []json.RawMessage
+	m.reads(&raw, "log")
+	for _, e := range raw {
+		all = append(all, string(e))
+	}
+	return all
+}
+
+func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	person := w.machine("laptop", w.newer)
+	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\"")})
+	person.login()
+	person.ok("join", "--as", "lead", "--no-service")
+	key := person.keyOfAPerson("containers")
+	const leads = "SATELLE_DOES=lead"
+
+	lost := w.container("lost", key, leads)
+	w.await("the container that leads is prime", func() bool { return lost.status().prime() })
+	other := w.container("other", key)
+	client := w.client()
+	raises := func(name string) string {
+		return client.raises(map[string]any{"key": name, "title": name, "text": "Do it\nmake " + name + " made | changed", "repository": "trial"})
+	}
+	ids := []string{raises("one")}
+	w.await("the first story ends", func() bool { return lost.ended(ids...) })
+	goOn := w.pauses("first")
+	ids = append(ids, raises("two"), raises("three"))
+	var sent []string
+	w.await("each container works on a story, and the server has every event", func() bool {
+		sent = lost.entries()
+		now := lost.status()
+		return now.prime() && now.workers() == 2 && now.Joined.Unsent == 0
+	})
+
+	w.kill(lost.serving)
+	testutil.KillUnder(t, lost.home, w.said)
+	lost.factory = ""
+	if err := os.RemoveAll(lost.home); err != nil {
+		t.Fatal(err)
+	}
+	w.await("the other container is prime meanwhile", func() bool { return other.status().prime() })
+	next := w.container("next", key, leads)
+	w.await("the new container is prime", func() bool { return next.status().prime() })
+	goOn()
+	w.await("the three stories end", func() bool { return next.ended(ids...) })
+	w.endedOnce(next.log(), ids...)
+	if now := next.entries(); len(now) < len(sent) || !slices.Equal(now[:len(sent)], sent) {
+		t.Errorf("the server had\n%s\nand the new container holds\n%s", strings.Join(sent, "\n"), strings.Join(now, "\n"))
+	}
+}

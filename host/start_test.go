@@ -105,6 +105,57 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a.until("the person's machine works", func() bool { return a.ended("sto_1") })
 }
 
+func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkOut(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	stage := t.TempDir()
+	w := newSmall(t)
+	bare := w.remote("")
+	w.edit(configFile, "items = 2", "items = 1")
+	w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "\"small\"\npass", "\"hold\"\npass", 1), "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
+	back := s.member(w, false)
+	of := w.clone()
+	git(t, of.child, "remote", "set-url", "origin", bare)
+	leads, _ := s.withKey(of, false)
+	must(t, Start{Server: back.server, Root: back.Root}.join(t.Context()))
+	back.trial.starts(begun{})
+	back.serve()
+	back.says("this machine is prime under number")
+
+	must(t, Start{Server: leads.server, Root: leads.Root, Lead: true}.join(t.Context()))
+	leads.trial.starts(begun{})
+	leads.serve()
+	leads.says("this machine is prime under number")
+	leads.raise("sto_1")
+	leads.raise("sto_2")
+	leads.until("each machine works on a story", func() bool {
+		one, two := leads.runs("sto_1"), leads.runs("sto_2")
+		return one != "" && two != "" && one != two
+	})
+	write(t, filepath.Join(stage, "open-sto_1"), "")
+	write(t, filepath.Join(stage, "open-sto_2"), "")
+	leads.until("both stories end", func() bool { return leads.ended("sto_1") && leads.ended("sto_2") })
+}
+
+func TestAContainerSignedInOnlyForWorkSaysThatItCannotLeadAndDoesNotJoin(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	w := newSmall(t)
+	w.apply()
+	person := s.member(w, false)
+	_, err := person.Join(t.Context(), person.server, "")
+	must(t, err)
+	work, _ := s.forWork(w.clone())
+	err = Start{Server: work.server, Root: work.Root, Lead: true}.join(t.Context())
+	holds(t, err, "this sign-in is only for work and cannot lead")
+	if j, err := work.Joined(); j != nil || err != nil {
+		t.Errorf("a join that was refused is kept: %+v %v", j, err)
+	}
+	if hosts, err := person.askHosts(t.Context(), person.server, "trial"); err != nil || len(hosts) != 1 {
+		t.Errorf("the machines of the factory are %+v %v", hosts, err)
+	}
+}
+
 func TestNothingIsTakenBeforeTheFirstChecksHaveEnded(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	atHome(t)

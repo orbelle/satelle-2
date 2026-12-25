@@ -646,12 +646,17 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 
 func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
 	s.t.Helper()
+	return s.withKey(w, true)
+}
+
+func (s *site) withKey(w *trial, work bool) (m *member, b *browsertest.Browser) {
+	s.t.Helper()
 	m = s.member(w, false)
 	b = s.SignIn(m.server, cloudtest.Ann)
 	at, err := client.SignedIn(m.server)
 	must(s.t, err)
 	var private string
-	_, err = at.NewKey(s.t.Context(), "remotes", "trial", true, func(_ string, args ...any) {
+	_, err = at.NewKey(s.t.Context(), "remotes", "trial", work, func(_ string, args ...any) {
 		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
 	}, func(text string) error { private = text; return nil })
 	must(s.t, err)

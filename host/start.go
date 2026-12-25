@@ -14,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud/client"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -33,6 +34,7 @@ type Start struct {
 	Remote string
 	From   string
 	Root   string
+	Lead   bool
 }
 
 type Starting struct {
@@ -185,10 +187,7 @@ func (s Start) join(ctx context.Context) error {
 		return err
 	}
 	defer f.Close()
-	if _, err := f.Join(ctx, s.Server, ""); err != nil {
-		return err
-	}
-	if err := f.HandBack(ctx); err != nil {
+	if err := s.takesUp(ctx, f); err != nil {
 		return err
 	}
 	source, err := f.source()
@@ -199,6 +198,24 @@ func (s Start) join(ctx context.Context) error {
 		return err
 	}
 	_, err = f.Config(ctx)
+	return err
+}
+
+func (s Start) takesUp(ctx context.Context, f *Factory) error {
+	if !s.Lead {
+		if _, err := f.Join(ctx, s.Server, ""); err != nil {
+			return err
+		}
+		return f.HandBack(ctx)
+	}
+	signed, err := client.Which(s.Server)
+	if err != nil {
+		return err
+	}
+	if signed.Work {
+		return errors.New("this sign-in is only for work and cannot lead: SATELLE_DOES=lead needs a key of a person with the right manage, made without --work")
+	}
+	_, err = f.Join(ctx, s.Server, staff.Lead)
 	return err
 }
 
