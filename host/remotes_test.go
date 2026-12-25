@@ -1021,7 +1021,8 @@ func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *
 	l.decides("AC3: it can do nothing of what waits", "end rem_1 failed")
 
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, strings.NewReplacer(`silent = "1h"`, `silent = "2s"`, "tries = 1", "tries = 2").Replace(farAway))
+	twice := strings.Replace(farAway, "tries = 1", "tries = 2", 1)
+	fl := s.far(1, strings.Replace(twice, `silent = "1h"`, `silent = "2s"`, 1))
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -1039,9 +1040,11 @@ func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *
 	if text := now.Remotes.Names[0].String(); !strings.Contains(text, "failed 2 times in a row, so none is started by itself") || !strings.HasSuffix(text, "it was not ready for work in 2s") {
 		t.Errorf("AC3: status says %s", text)
 	}
-	_, err = a.StartRemote("far", ann)
+	config := read(t, filepath.Join(a.Root, folder), configFile)
+	a.put(map[string]string{configFile: strings.Replace(config, `silent = "2s"`, `silent = "1h"`, 1)})
+	id, err := a.StartRemote("far", ann)
 	must(t, err)
-	a.until("a person begins again", func() bool { return fl.calls("start", "rem_") == 3 })
+	a.until("a person begins again", func() bool { return fl.calls("start", id) == 1 })
 }
 
 func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {

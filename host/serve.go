@@ -162,6 +162,9 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	})
 	often(looking, func() { f.supply(tidying, tell) })
 	often(looking, func() {
+		if f.lacks(tidying) != nil {
+			return
+		}
 		if err := f.measure(tidying, time.Now()); err != nil && tidying.Err() == nil && f.lacks(tidying) == nil {
 			tell("the load of this machine is not known: " + err.Error())
 		}
