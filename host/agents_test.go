@@ -687,7 +687,7 @@ func TestAFaultOfAnAgentIsNamedWithWhatMendsIt(t *testing.T) {
 		write(t, path, c.settings)
 		var said []Step
 		w := &newWorker{handedTo: handedTo{Machine: "nuc"}, steps: steps{say: func(s Step) { said = append(said, s) }}, home: home, root: c.root}
-		w.judge("coder", a, c.kept, c.now)
+		w.judge("coder", a, c.kept, c.now, "")
 		if len(said) != 1 || !strings.Contains(said[0].Fault, c.fault) || said[0].Fix != c.fix {
 			t.Errorf("%s: it says %+v", c.name, said)
 		}

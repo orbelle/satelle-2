@@ -194,6 +194,28 @@ type Agent struct {
 	Checked  time.Time `json:"checked,omitzero"`
 }
 
+var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in(to)?\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
+
+func SignedOut(reason string) bool { return signedOut.MatchString(reason) }
+
+func StandIn(agents []Agent, name string) string {
+	named := func(name string) Agent {
+		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name == name })
+		if i < 0 {
+			return Agent{}
+		}
+		return agents[i]
+	}
+	a := named(name)
+	if a.Fallback == "" || a.State != Failing || !SignedOut(a.Reason) {
+		return ""
+	}
+	if other := named(a.Fallback); other.State != Working && other.State != AtLimit {
+		return ""
+	}
+	return a.Fallback
+}
+
 const (
 	IssueLife = 90 * 24 * time.Hour
 

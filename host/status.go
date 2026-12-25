@@ -659,6 +659,11 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.toolless(ctx, a); why != "" {
 		return why, false
 	}
+	name, why := f.doneAlone(ctx, a)
+	if why != "" {
+		return why, false
+	}
+	a.Agent = name
 	return f.room(ctx, a)
 }
 
