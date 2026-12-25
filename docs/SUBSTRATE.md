@@ -1928,6 +1928,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE` | The program itself. |
 | `SATELLE_FACTORY` | The root of the factory. |
 | `SATELLE_ITEM` | The ID of the story or task. |
+| `SATELLE_AGENT` | The name of the agent in `agents.toml` that the work was given to. Empty for a script that Satelle runs itself. |
 | `SATELLE_TITLE` | Its title. Until a script names it, it is empty for a task that a queue started, and the name of the schedule for one that a schedule started. |
 | `SATELLE_STORY` | A file with its text. The text is empty for a task until a script gives it one. |
 | `SATELLE_CATEGORY` | Its category. |
@@ -1980,6 +1981,17 @@ whose name looks like one (token, secret, key, password, credential) is taken ou
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
+
+An agent of a step or a gate may run `"$SATELLE" raise`, which tells the orchestrator of a blocker or a limit and prints the
+ID of the action. The work of the agent goes on:
+
+```sh
+"$SATELLE" raise limit --mends "a faster disk" "The tests take an hour"
+```
+
+It is about the item that the agent works on. See [What holds the factory back](RUN.md#what-holds-the-factory-back). An
+agent that may run only listed scripts needs one in `steps.NAME.commands` that calls it. A script of a step or gate that
+Satelle runs itself may not raise one.
 
 The script of a step may run `"$SATELLE" story new FILE`, which prints the ID, and `"$SATELLE" story revise ID FILE`.
 With `"$SATELLE" request` it [asks in plain words](RUN.md#ask-for-something-in-plain-words). All of them work in

@@ -78,6 +78,13 @@ var usage = `satelle COMMAND
   ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
                                     in the file proposes what only the operator has for it
+  raise blocker|limit [--story ID] [--same ACTION] [--mends WHAT] [--for NUMBER] [WRONG]
+                                    for an agent at its work, the orchestrator or a person of the factory: raise what
+                                    holds work back, and go on; WRONG says what is wrong, as one argument or on
+                                    standard input, and its first line is the title; WHAT is one line on what would
+                                    mend it; ACTION is the open blocker or limit with the same cause, which it then
+                                    joins; an agent raises it about its own story, and the others name one with
+                                    --story, or none for the factory; it prints the ID of the action
   reply ACTION done|cannot|NUMBER|none|once|always|yes|no|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question;
@@ -448,6 +455,7 @@ var commands = map[string]command{
 	"order":             {1, -1, call.order},
 	"answer":            {4, -1, call.answer},
 	"ask":               {2, 2, call.ask},
+	"raise":             {0, -1, call.raise},
 	"reply":             {2, -1, call.reply},
 	"take-back":         {1, -1, call.takeBack},
 	"seen":              {1, 1, call.seen},

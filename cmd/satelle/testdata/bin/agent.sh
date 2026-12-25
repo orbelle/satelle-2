@@ -110,6 +110,10 @@ if test -n "$writes"; then
 			env -u SATELLE_SESSION -u SATELLE_ITEM "$SATELLE" brief && echo "ended with $?"
 		} > "$STAGE/briefed.part" 2>&1
 		mv "$STAGE/briefed.part" "$STAGE/briefed" ;;
+	raise)
+		"$SATELLE" raise limit --mends "$(order mends)" "$(order wrong)" > "$STAGE/raised.part" 2>&1 || true
+		mv "$STAGE/raised.part" "$STAGE/raised"
+		while test -e "$STAGE/pause-raised"; do sleep 0.1; done ;;
 	meddle)
 		{
 			"$SATELLE" answer "$item" "$(order gate)" yes "I am sure" || true
