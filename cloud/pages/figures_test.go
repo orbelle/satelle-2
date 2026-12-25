@@ -125,10 +125,12 @@ func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 		w.finish(asked[id], engine.Passed, "", patron)
 		w.start(id)
 	}
-	w.must(w.book.Do(w.offer(), patron, ""))
-	w.work("tsk_1")
-	w.start("tsk_1")
-	for _, id := range carried {
+	for i, id := range carried {
+		run := w.offer()
+		run.Item = fmt.Sprintf("tsk_%d", i+1)
+		w.must(w.book.Do(run, patron, ""))
+		w.work(run.Item)
+		w.start(run.Item)
 		w.start(id)
 	}
 
@@ -144,7 +146,7 @@ func TestEachRepositoryHasItsOwnFiguresOfThePeriod(t *testing.T) {
 	w.figures(performance, "loft", "3.0h", "2", "none", "none", "2", "0", "1", "none", "100%", "none", "none")
 	w.figures(performance, "quiet", "6.0h", "1", "none", "none", "1", "0", "0", "none", "100%", "none", "none")
 	w.figures(performance, "barn", "2.5d", "1", "none", "none", "1", "0", "0", "none", "100%", "none", "none")
-	w.figures(performance, "Scriptorium", "6.0h", "1", "none", "none", "2", "0", "0", "none", "100%", "none", "none")
+	w.figures(performance, "Scriptorium", "6.0h", "2", "none", "none", "2", "0", "0", "none", "100%", "none", "none")
 	w.leaf("sto_one", "leaf", "loft", 20, 13, 13, 14)
 	w.figures(performance, "loft", "2.0h", "3", "none", "none", "3", "0", "1", "none", "100%", "none", "none")
 	w.figures(performance+"?days=1", "loft", "1.0h", "1", "none", "none", "1", "0", "1", "none", "100%", "none", "none")

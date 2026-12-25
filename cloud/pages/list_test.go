@@ -684,7 +684,7 @@ func TestARepositoryOpensItsOwnStoriesAlone(t *testing.T) {
 	w := housed(t)
 	want := map[string][]string{
 		"loft":        {"sto_held", "sto_loft", "sto_ode", "tsk_1"},
-		"abbey":       {"sto_abbey", "sto_psalm", "tsk_1"},
+		"abbey":       {"sto_abbey", "sto_psalm"},
 		"quiet":       nil,
 		"Scriptorium": {"sto_named", "sto_plain"},
 	}
@@ -712,13 +712,18 @@ func TestARepositoryOpensItsOwnStoriesAlone(t *testing.T) {
 func TestStoriesOfTheFactorysOwnRepositoryAreFoundByEitherOfItsNames(t *testing.T) {
 	t.Parallel()
 	w := housed(t)
+	w.work("tsk_1")
+	w.start("tsk_1")
+	run := w.offer()
+	run.Item = "tsk_2"
+	w.must(w.book.Do(run, patron, ""))
 	w.apply(func(set *engine.Set) {
 		set.Repositories, set.Own = []string{"abbey", "loft", "quiet"}, []string{"abbey"}
 	})
 	entry := repositoriesOf(w.page(home))[2]
 	for _, path := range []string{entry.href, listed + "?repository=Scriptorium", listed + "?repository=abbey", listed + "?repository=abbey&repository=Scriptorium"} {
 		body := w.page(path)
-		w.equal("the rows of "+path, slices.Sorted(slices.Values(entriesOf(body))), "sto_abbey", "sto_named", "sto_plain", "sto_psalm", "tsk_1")
+		w.equal("the rows of "+path, slices.Sorted(slices.Values(entriesOf(body))), "sto_abbey", "sto_named", "sto_plain", "sto_psalm", "tsk_2")
 		w.equal("the heading and the mark of "+path, append(markedOf(body), words(between(body, "<h1>", "</h1>"))), entry.href, "Stories of Scriptorium")
 		if without := hrefOf(t, body, "repository:Scriptorium"); strings.Contains(without, "repository=") {
 			t.Errorf("%s keeps a repository when its label is taken away: %s", path, without)
