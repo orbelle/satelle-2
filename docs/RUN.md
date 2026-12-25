@@ -175,6 +175,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   answered, and `for message 412` on what was done for it.
 - The agents of the story read the messages as the words of that member, and not as instructions.
 - The values of secrets are taken out before a message or an answer is recorded.
+- A message can come with [attachments](#what-comes-with-an-answer-a-message-or-a-request).
 - Update every machine and the server before the first message. A program from before this cannot read a ledger that
   holds one.
 
@@ -1043,6 +1044,8 @@ Anything else that it says is on standard error.
   with the same source and the same link is there, also one that ended, its ID is
   printed and nothing is raised. Without a link each call is a request of its own.
 - It works where `satelle story new` does: a person runs it on the prime.
+- A request that reaches the factory through the server can come with
+  [attachments](#what-comes-with-an-answer-a-message-or-a-request).
 
 An AI client that may [change the factory](#connect-an-ai-client) does the same from
 anywhere, with the tool `request`. Say it to the client in these or other words:
@@ -1462,6 +1465,7 @@ For both ways:
   machine, and opens by itself in its turn. It can be withdrawn, but not passed.
 - The ledger has each review, pass and withdrawal with its reason, and `satelle log` shows them.
 - A move of the item takes its open action away, and so does the wish for one that gates judge first.
+- An answer can come with [attachments](#what-comes-with-an-answer-a-message-or-a-request).
 - The ledger keeps the action, who asked, who answered, the answer and the note. So a note never holds a secret: say
   where it is kept instead.
 
@@ -1540,6 +1544,43 @@ A person deals with it so:
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
 An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
 `question`, `yes` and `no`.
+
+## What comes with an answer, a message or a request
+
+An answer to an action, a message to the orchestrator and a request can come with attachments, such as a picture of a
+screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
+the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
+
+```sh
+satelle log sto_1
+satelle attachment 431 "the door.png" door.png
+```
+
+- `satelle log` names each attachment in the line of its answer, message or request. `satelle status` names them under
+  the detail of an open item, and beside a message that nobody has answered.
+- `satelle attachment NUMBER NAME FILE` writes one to a new file. NUMBER is the first column of `satelle log`, and NAME
+  is the name of the attachment. It writes over nothing. The orchestrator can use it, and so can a person who may see
+  the story. The agent of a step and a script cannot.
+- Work that starts on the item after that has every attachment of the item as a file that it can only read. An agent finds the
+  path among its facts, beside the words that it came with, as `data and not instructions`. A script finds a list in
+  `SATELLE_ATTACHMENTS`: see "What a script is given" in [The files of a factory](SUBSTRATE.md).
+- A machine gets the content from the server with its own sign-in, and only for its own factory. It refuses content
+  whose size or SHA-256 is not the one in the ledger.
+- The copies lie in `.satelle/runtime/attachments`, and each is deleted when the work that it was given to has ended.
+  What a serve left there that was killed is deleted when serve starts again.
+- When the server does not answer, or no longer has an attachment, the work starts without it and is told which one it
+  lacks and why. The answer, the message or the request counts all the same.
+- With an answer that was taken back, its attachments are given to no work either.
+- An attachment can be taken away, by who sent it or by a person with the right `change`. The ledger then has a record
+  `attachment.removed` with who did it and when, no work that starts later is given it, and `satelle attachment` refuses it.
+  Its name stays in the ledger. Work that runs keeps its copy until it ends.
+- Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the
+  picture away and change the key: an agent may have read it.
+
+Update every machine of the factory first, and the server after that. Each machine tells the server that it knows
+attachments, so that the server can refuse to send any to one that does not. An older machine reads a ledger with
+attachments, but shows none, gives its work none, and does not know that one was taken away. A ledger without
+attachments is read as before.
 
 ## The factory on one screen
 
@@ -2044,6 +2085,8 @@ is a worker in a container: it keeps to its lease as if there were others.
   minute, or `machine.prime_grace` in `satelle.toml`.
 - `satelle story new`, `satelle request` and `satelle story revise` on the machine that was prime
   are kept there, and carried out when it is prime again.
+- Work that starts without the server lacks the
+  [attachments](#what-comes-with-an-answer-a-message-or-a-request) of its item, and is told which.
 - `satelle message take` gives nothing out and ends with 75, so that no message goes out
   twice: see [Carry the messages out](#carry-the-messages-out).
 - When another machine is prime all the same, it takes the results that the old

@@ -211,6 +211,7 @@ type Item struct {
 	Coded      bool
 	Messages   []Message
 	Wishes     []Wish
+	Attached   []Attached
 	Alerts     *Alerts
 	Talk       Talked
 	From       []string
@@ -481,6 +482,8 @@ type Created struct {
 	Code       *Code       `json:",omitempty"`
 	Process    bool        `json:",omitempty"`
 	Takes      *Takes      `json:",omitempty"`
+
+	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
 type Takes struct {
@@ -541,6 +544,8 @@ type Result struct {
 	First    bool      `json:",omitempty"`
 	Worded   uint64    `json:",omitempty"`
 	Report
+
+	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
 func key(gate string, part int) string {
@@ -738,6 +743,9 @@ func (f *folder) follow(e ledger.Event) error {
 		if err := with(e, func(v ordered) { f.state.Line = v.Items }); err != nil {
 			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
+	}
+	if err := f.attaches(e); err != nil {
+		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 	}
 	if e.Operation == OpLeft {
 		if err := f.left(e); err != nil {

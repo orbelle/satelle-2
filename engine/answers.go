@@ -21,6 +21,8 @@ type Answered struct {
 	Answer   string
 	Note     string `json:",omitempty"`
 	Question Call
+
+	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
 func Opening(text string) string {
@@ -128,7 +130,7 @@ func (a *Answered) toAction() bool { return a != nil && a.Question.Station == ""
 func (it *Item) hears(e ledger.Event, at time.Time, v Action) {
 	if a := v.Answered; a != nil {
 		if a.toAction() && it.Call != nil && it.Call.ID == a.ID {
-			it.gives(e, at, reply{a.ID, a.Answer, a.Note})
+			it.gives(e, at, reply{ID: a.ID, Answer: a.Answer, Note: a.Note})
 			if e.Operation == OpRequested {
 				it.settlesAnswer(it.ID+" asked for the move to "+a.Question.MoveOf(a.Answer), at)
 			}

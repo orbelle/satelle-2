@@ -42,6 +42,8 @@ type member struct {
 	cancel context.CancelFunc
 	over   chan error
 	next   string
+
+	contents sync.Map
 }
 
 type site struct {
@@ -75,6 +77,10 @@ func (s *site) member(w *trial, asDevice bool) *member {
 		}
 		if asked := m.asked.Load(); asked != nil {
 			(*asked)(r)
+		}
+		if sum, content := strings.CutPrefix(r.URL.Path, cloud.AttachmentsPath); content {
+			m.answersContent(w, r, sum)
+			return
 		}
 		forward.ServeHTTP(w, r)
 	}))

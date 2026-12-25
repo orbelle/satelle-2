@@ -248,3 +248,46 @@ func TestAC5TwoMachinesNeverShareAShortName(t *testing.T) {
 	short(t, []cloud.Host{calls("one", "x"), calls("two", "x"), calls("three", "one")}, "one", "two", "three")
 	short(t, []cloud.Host{calls("a-nuc", ""), calls("a-nuc", ""), calls("a-mac", "")}, "a-nuc (machine 1)", "a-nuc (machine 2)", "mac")
 }
+
+func TestAnActNamesAttachmentsOnlyWhereAPersonAddsThem(t *testing.T) {
+	t.Parallel()
+	door := ledger.Attachment{Name: "the door.png", Type: "image/png", Size: 3, SHA256: strings.Repeat("0a", 32)}
+	id := "act_" + strings.Repeat("0a", 16)
+	for _, c := range []struct {
+		act   cloud.Act
+		whole bool
+	}{
+		{cloud.Act{ID: id, What: cloud.ActReply, About: "sto_1", For: 7, Answer: "done"}, true},
+		{cloud.Act{ID: id, What: cloud.ActTell, About: "sto_1", Reason: "look"}, true},
+		{cloud.Act{ID: id, What: cloud.ActRequest, Story: &cloud.Story{Text: "a door"}}, true},
+		{cloud.Act{ID: id, What: cloud.ActMove, About: "sto_1", For: 7, To: "code"}, false},
+		{cloud.Act{ID: id, What: cloud.ActTalk, About: "sto_1", Reason: "look"}, false},
+		{cloud.Act{ID: id, What: cloud.ActHold, About: "sto_1", Reason: "wait"}, false},
+	} {
+		if !c.act.Whole() {
+			t.Fatalf("%s is not whole without attachments", c.act.What)
+		}
+		plain, err := json.Marshal(c.act)
+		if err != nil || strings.Contains(string(plain), "attachments") {
+			t.Errorf("%s without attachments is sent as %s %v", c.act.What, plain, err)
+		}
+		c.act.Attachments = []ledger.Attachment{door}
+		if c.act.Whole() != c.whole {
+			t.Errorf("%s with an attachment is whole: %t", c.act.What, !c.whole)
+		}
+		c.act.Attachments = []ledger.Attachment{door, {Name: "a/b"}}
+		if c.act.Whole() {
+			t.Errorf("%s names an attachment that cannot stand", c.act.What)
+		}
+	}
+	away := cloud.Act{ID: id, What: cloud.ActDetach, About: "sto_1", For: 7, At: door.Name}
+	if !away.Whole() {
+		t.Error("an attachment cannot be taken away")
+	}
+	for _, lacks := range []func(*cloud.Act){func(a *cloud.Act) { a.About = "" }, func(a *cloud.Act) { a.For = 0 }, func(a *cloud.Act) { a.At = "" }} {
+		a := away
+		if lacks(&a); a.Whole() {
+			t.Errorf("%+v takes an attachment away", a)
+		}
+	}
+}

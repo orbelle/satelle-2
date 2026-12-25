@@ -52,6 +52,8 @@ const (
 	RequestsPath  = "/v1/requests"
 	HookPath      = "/hooks/resend"
 
+	AttachmentsPath = "/v1/attachments/"
+
 	SlackEventsPath    = "/slack/events"
 	SlackConnectedPath = "/slack/connected"
 
@@ -106,6 +108,7 @@ const (
 	ActHeard       = "heard"
 	ActCarried     = "carried"
 	ActSlack       = "slack"
+	ActDetach      = "detach"
 	Yes            = "yes"
 	No             = "no"
 
@@ -683,6 +686,8 @@ type Act struct {
 	Items   []string `json:"items,omitempty"`
 
 	Settings []Setting `json:"settings,omitempty"`
+
+	Attachments []ledger.Attachment `json:"attachments,omitempty"`
 }
 
 type Setting struct {
@@ -715,6 +720,9 @@ func (a Act) Whole() bool {
 	if !ActID(a.ID) || !sound(texts) {
 		return false
 	}
+	if len(a.Attachments) != 0 && (!slices.Contains([]string{ActReply, ActTell, ActRequest}, a.What) || ledger.AttachmentsFault(a.Attachments) != nil) {
+		return false
+	}
 	switch a.What {
 	case ActMove:
 		return a.About != "" && a.For != 0 && a.To != ""
@@ -724,6 +732,8 @@ func (a Act) Whole() bool {
 		return a.About != "" && a.For != 0 && a.Answer != ""
 	case ActTakeBack:
 		return a.About != "" && a.For != 0
+	case ActDetach:
+		return a.About != "" && a.For != 0 && a.At != ""
 	case ActStart, ActUnhold:
 		return a.About != ""
 	case ActWording:
@@ -909,6 +919,8 @@ type Beat struct {
 	Services bool `json:"services,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
+
+	Attachments bool `json:"attachments,omitempty"`
 }
 
 type Naming struct {

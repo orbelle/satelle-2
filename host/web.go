@@ -15,7 +15,11 @@ import (
 	"github.com/orbelle/satelle/v2/staff"
 )
 
-type askedAgain struct{ Source, Link string }
+type askedAgain struct {
+	Source, Link string
+
+	Attachments []ledger.Attachment `json:",omitempty"`
+}
 
 type slackChange struct{ Did, What string }
 
@@ -111,7 +115,7 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		}
 		return f.Book.Finish(asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason)), by)
 	case cloud.ActReply:
-		return f.Reply(a.For, a.Answer, a.Reason, by)
+		return f.Book.ReplyWith(a.For, a.Answer, veil(a.Reason), veiledAttachments(a.Attachments), by)
 	case cloud.ActTakeBack:
 		if a.To != "" {
 			_, answer, made, err := f.Book.Made(a.To)
@@ -173,8 +177,10 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		_, err := f.WriteMessage(a.About, a.Reason, by)
 		return err
 	case cloud.ActTell:
-		_, err := f.Tell(a.About, a.Reason, by)
+		_, err := f.Book.TellWith(a.About, veil(a.Reason), veiledAttachments(a.Attachments), by)
 		return err
+	case cloud.ActDetach:
+		return f.detach(a, by)
 	case cloud.ActMail:
 		return f.takeMail(ctx, a, by)
 	case cloud.ActLetter:
@@ -203,12 +209,16 @@ func (f *Factory) takeRequest(a cloud.Act, by engine.Actor) error {
 	if a.Story == nil {
 		return engine.Refusal("this act holds no request")
 	}
-	id, before, err := f.request(Story(*a.Story), a.Code, a.Process, by, f.Book.Request)
+	attachments := veiledAttachments(a.Attachments)
+	id, before, err := f.request(Story(*a.Story), a.Code, a.Process, by, func(id string, c engine.Created, by engine.Actor) (string, uint64, error) {
+		c.Attachments = attachments
+		return f.Book.Request(id, c, by)
+	})
 	if err != nil || before == 0 {
 		return err
 	}
 	s := Story(*a.Story).veiled()
-	return f.Book.Act(engine.RightAsk, cloud.OpAskedAgain, id, askedAgain{s.Source, s.Link}, by)
+	return f.Book.Act(engine.RightAsk, cloud.OpAskedAgain, id, askedAgain{s.Source, s.Link, attachments}, by)
 }
 
 func (f *Factory) takeAlert(a cloud.Act, by engine.Actor) error {

@@ -465,7 +465,7 @@ func (b *Book) raise(id string, c Created, by Actor, person string, ahead int) (
 	set := b.f.applied.set(b.f.applied.Current)
 	n := Created{Workflow: cmp.Or(c.Workflow, set.Choose(c.Category, c.Tags, c.Repository)), Version: b.f.applied.Current,
 		Category: c.Category, Tags: c.Tags, Revision: c.Revision, Reason: c.Reason,
-		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert, Code: c.Code, Process: c.Process, Takes: c.Takes}
+		Title: c.Title, Text: c.Text, Repository: c.Repository, Origin: c.Origin, From: c.From, For: person, Alert: c.Alert, Code: c.Code, Process: c.Process, Takes: c.Takes, Attachments: c.Attachments}
 	flow, ok := set.Workflows[n.Workflow]
 	if !ok {
 		return entry{}, refuse("%s has no workflow: %q is not an applied one", id, n.Workflow)

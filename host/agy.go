@@ -34,6 +34,9 @@ func agyFolders(s session) []string {
 	if s.git != "" {
 		folders = append(folders, s.git)
 	}
+	if s.attached != "" {
+		folders = append(folders, s.attached)
+	}
 	return folders
 }
 
@@ -122,7 +125,7 @@ var agy = adapter{
 		return slices.Concat([]string{"--input-format", "stream-json", "--output-format", "stream-json", "--json-schema", s.schema()},
 			s.option("--model", s.model), s.option("--effort", s.effort),
 			[]string{"--mode", s.mode("accept-edits", "accept-edits", "auto"), "--settings", string(settings), "--disable-slash-commands", "--no-server"},
-			s.option("--add-dir", s.facts))
+			s.option("--add-dir", s.facts), s.option("--add-dir", s.attached))
 	},
 	out: func(line []byte, a *answer) {
 		var m struct {

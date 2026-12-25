@@ -47,6 +47,8 @@ type wordsOfWish struct {
 	Text    string
 	Affects string `json:",omitempty"`
 	ByRole  string `json:",omitempty"`
+
+	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
 func As(name, role string) string {
@@ -86,6 +88,13 @@ func (s State) wish(id uint64) (*Item, *Wish) {
 }
 
 func (b *Book) Tell(id, text string, by Actor) (message uint64, err error) {
+	return b.TellWith(id, text, nil, by)
+}
+
+func (b *Book) TellWith(id, text string, with []ledger.Attachment, by Actor) (message uint64, err error) {
+	if err := attachable(with); err != nil {
+		return 0, err
+	}
 	err = b.record(by, RightAsk, func() (entry, error) {
 		it, err := b.held(id)
 		if err != nil {
@@ -95,7 +104,7 @@ func (b *Book) Tell(id, text string, by Actor) (message uint64, err error) {
 			return entry{}, err
 		}
 		message = b.f.head.Sequence + 1
-		return entry{OpWishTold, id, it.Step, wordsOfWish{Text: text}}, nil
+		return entry{OpWishTold, id, it.Step, wordsOfWish{Text: text, Attachments: with}}, nil
 	})
 	return message, err
 }

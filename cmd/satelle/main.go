@@ -184,6 +184,8 @@ var usage = `satelle COMMAND
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail
   log [ID]                          the ledger
+  attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
+                                    NUMBER is the one that the log shows for it, and NAME that of the attachment
   brief                             for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts
@@ -420,7 +422,7 @@ var outside = map[string]func(call, string) error{
 	installBrief:      call.installBrief,
 }
 
-var onlyRead = []string{"story ls", "story show", "status", "log"}
+var onlyRead = []string{"story ls", "story show", "status", "log", "attachment"}
 
 type command struct {
 	least, most int
@@ -473,6 +475,7 @@ var commands = map[string]command{
 	"serve":             {0, 0, call.serve},
 	"status":            {0, 0, call.status},
 	"log":               {0, 1, call.log},
+	"attachment":        {3, 3, call.attachment},
 	"doctor":            {0, 0, nil},
 
 	"message delivered": {1, 1, call.messageDelivered},

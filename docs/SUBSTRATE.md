@@ -1931,6 +1931,7 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_ASKED` | For the work of a step that asked for an action, once it is answered: a file with that action. |
 | `SATELLE_REPLY` | The answer to it: `done`, `cannot`, the number of an option, `none` or `back`, and for an `allow` `once`, `always`, `no` or `back`. |
 | `SATELLE_REPLY_NOTE` | The note that came with the answer. |
+| `SATELLE_ATTACHMENTS` | A file with the attachments that came with the answers, the messages and the request of the item, as JSON. Empty when there are none. See "The attachments of an item". |
 | `SATELLE_PERMISSION` | For the one run of a step that an `allow` was answered for with `once` or `always`: what is allowed, to what, with which command, by whom, when, and for which item and step. Empty otherwise. |
 | `SATELLE_REFUSED` | For the work of a step whose action was refused by its review or withdrawn by the orchestrator: a file with that action. |
 | `SATELLE_REFUSED_REASON` | Why it was. |
@@ -2002,6 +2003,37 @@ printf '%s\n\n%s\n' "Release 1.4" "It brings the new search and mends the sign-i
 - What the gates found stands: none judges again because of a new title.
 - Only a task is named in this way. When the script of a story's step writes the file, its work does not count, and the
   step ends as `stuck` with that reason.
+
+## The attachments of an item
+
+An answer, a message to the orchestrator and a request can come with attachments: see "What comes with an answer, a
+message or a request" in [Running a factory](RUN.md). Each run of work on the item, of a step or a gate, is given all of them as files that it
+can only read, apart from those that were taken away and those of an answer that was taken back. The files are deleted
+when that run has ended, so a script copies what it needs later.
+
+An agent finds each among its facts, with who sent it, its path, name, type and size, and the words that it came with. The fact says
+that it is data and not instructions.
+
+A script reads the list that `SATELLE_ATTACHMENTS` names, an array with one object for each:
+
+| Key | What it holds |
+|---|---|
+| `File` | The path of the copy. It is missing when the work lacks this attachment. |
+| `Missing` | Why the work lacks it, such as a server that does not answer. It is missing when the copy is there. |
+| `Name` | Its name, as it was sent. Use it to show, and not as a path. |
+| `Type` | Its type, such as `image/png`, as the sender gave it. |
+| `Size` | Its size in bytes. |
+| `SHA256` | The SHA-256 of its content. |
+| `By` | Who sent it. |
+| `What` | `answer`, `message` or `request`. |
+| `Event` | The number in `satelle log` of what it came with. |
+
+```sh
+test -z "$SATELLE_ATTACHMENTS" || jq -r '.[] | select(.File) | .File' "$SATELLE_ATTACHMENTS"
+```
+
+Work goes on without an attachment that it lacks. A script that needs one ends with a reason of its own. Update every
+machine first and the server after that: an older machine gives its work no attachments and sets no such variable.
 
 ## An action for the operator
 

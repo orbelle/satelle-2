@@ -187,7 +187,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	}
 	defer stderr.Close()
 	cmd.Stdout, cmd.Stderr = stdout, stderr
-	c := &child{file: file, agent: agent, session: s.id, answer: answer{calls: map[string]string{}}, doing: activity{Heard: time.Now()}}
+	c := &child{file: file, agent: agent, session: s.id, attached: s.attached, answer: answer{calls: map[string]string{}}, doing: activity{Heard: time.Now()}}
 	if err = c.hears(f, out, faults); err == nil {
 		err = ctx.Err()
 	}
@@ -242,12 +242,14 @@ func (f *Factory) run(ctx context.Context, agent Agent, s session, env []string)
 	if c == nil {
 		var err error
 		if c, err = f.begin(ctx, agent, s, env); err != nil {
+			os.RemoveAll(s.attached)
 			return answer{}, err
 		}
 	}
 	if err := c.wait(ctx); err != nil {
 		return answer{}, err
 	}
+	os.RemoveAll(c.attached)
 	_, err := c.outcome()
 	a := c.answer
 	reach := func(said string) string {
