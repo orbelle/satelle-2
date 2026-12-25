@@ -89,7 +89,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	if !plain {
 		t.Error("AC3: the title is not plain text in the colour of the text")
 	}
-	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .quiet", "#s-sto_6 .turn"} {
+	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .turn"} {
 		c.Click(target)
 		c.Wait(open)
 		c.Click(target)
@@ -1151,7 +1151,7 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#issue-away-5') && document.querySelector('#issue-limit-scribe')")
 		reach("the link to what was cleared", "a[href='?cleared=1']")
 		c.Press("Enter")
-		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .waits')?.textContent.startsWith('cleared, ') && !document.querySelector('.issues form button')")
+		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .stage .cue')?.textContent === 'cleared' && !document.querySelector('.issues form button')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s, with what was cleared: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
@@ -1562,7 +1562,7 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				then              string
 			}{
 				{plants, "schedule-dust", "form:has(.why) button", true, "document.querySelector('#schedule-dust + tr.detail .asked')?.textContent.includes('hold schedule dust')"},
-				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .says')?.textContent.includes('waits for a machine')"},
+				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .who .cue')?.textContent === 'sent'"},
 				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
 				{needs, answer, ".asked button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
 			} {

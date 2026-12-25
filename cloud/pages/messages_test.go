@@ -210,9 +210,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 		if got := words(between(line, `<td class="who" data-label="who">`, "</td>")); strings.ReplaceAll(got, " ", "") != strings.ReplaceAll(who, " ", "") {
 			t.Errorf("WHO of %s is %q, and not %q", id, got, who)
 		}
-		if !strings.Contains(words(line), inLine) {
-			t.Errorf("the line of %s does not say that a message waits: %s", id, words(line))
-		}
+		w.showsField("the opened "+id, rowsOf(w.page(opens(home+"needs", id)))["s-"+id], "Message", inLine)
 	}
 	w.shows(home, "Actions 9")
 	w.shows("/f/", "Actions 9", "Running 0")

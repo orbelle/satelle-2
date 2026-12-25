@@ -498,6 +498,10 @@ func (l line) Says() string {
 	return l.What
 }
 
+func (k *kept) sheet() page {
+	return page{kept: k, Base: Address(k.id), Status: k.status, Hosts: k.hosts, applied: k.applied, state: k.state, settled: k.acts, acts: k.heard, now: time.Now()}
+}
+
 func (k *kept) meet(hosts []cloud.Host) {
 	prime, led := cloud.PrimeOf(hosts)
 	k.hosts, k.waits, k.led = hosts, prime.Waits(), led

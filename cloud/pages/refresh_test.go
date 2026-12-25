@@ -321,7 +321,9 @@ func TestStatusFollowsItsMachinesAndAgentsWithoutAReload(t *testing.T) {
 	if got := d.tick(10 * time.Second); got != "changes" {
 		t.Errorf("after a beat the page asks for %q", got)
 	}
-	follows("once a machine takes less", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, "") }, says("machine-5", "takes 5 of 12"))
+	d.open(opens(home+"status", "machine-5"))
+	follows("once a machine takes less", func() { second.Offer = offers("2.3.32", "0123abcd", 5, 12, "") }, "document.querySelector('#machine-5 + tr.detail').innerText.includes('takes 5 of 12')")
+	d.open(home + "status")
 	follows("once a machine is gone", func() { third.Gone = true }, top+".startsWith('machine-7 machine-4 machine-5 ') && "+says("machine-7", "no answer"))
 	follows("once an agent is at its limit", func() { scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour) },
 		top+".endsWith(' agent-scribe agent-critic') && "+says("agent-scribe", "until "))
@@ -678,7 +680,7 @@ func TestAC9AReasonStaysWithItsEntryWhenThePageRefreshes(t *testing.T) {
 	w.must(err)
 	d := w.desk(home + "needs?open=sto_3")
 	d.Run("(() => { window.reason = document.querySelector('#of-s-sto_3 .detail textarea[name=reason]'); reason.value = 'because I sa'; reason.focus(); })()", nil)
-	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && reason.closest('tbody').querySelector('.turn').textContent === 'Fetch the paper'"
+	const kept = "reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason && reason.closest('tbody').querySelector('.turn').textContent === 'Fetch the paper (Lost limerick)'"
 	refreshed := func(what, count string, do func()) {
 		t.Helper()
 		d.change(do)

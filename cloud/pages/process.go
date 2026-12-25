@@ -40,13 +40,16 @@ func (p page) Wanted() table {
 		if !known {
 			e = placed{it: it}
 		}
-		r, title, step := p.row(it.ID, ""), cell{Class: "says", Says: p.wantedNow(it.ID)}, p.stopped(it, p.label(it, ofStep, it.Step))
-		title.Turn, _ = shorten(p.name(e), longest)
+		r, step := p.row(it.ID, ""), p.stopped(it, p.label(it, ofStep, it.Step))
+		cue, says := p.wantedNow(it.ID)
 		r.Key = "s-" + it.ID
-		r.Cells = []cell{{Class: "id", ID: it.ID}, {Class: "stage", Badge: &step, Label: ofStep.name()}, {Class: "who", Names: p.awaited(e), Label: "who"}, {Class: "source", Text: it.Asker()},
-			title, {Class: "category", Chips: p.category(it)}, {Class: "updated", Ago: it.Raised.At}}
+		r.Cells = []cell{{Class: "id", ID: it.ID}, {Class: "stage", Badge: &step, Label: ofStep.name()}, {Class: "who", Names: p.awaited(e), Label: "who", Cue: cue}, {Class: "source", Text: it.Asker()},
+			{Class: "says", Turn: p.name(e)}, {Class: "category", Chips: p.category(it)}, {Class: "updated", Ago: it.Raised.At}}
 		if r.Open {
 			r.Fields, r.Sent, r.Do = p.wished(it, p.kept.done(it)), p.Sent(it.ID), p.Declines(it.ID)
+			if says != "" {
+				r.Fields = append([]field{{Label: "What was sent", Class: "words", Text: says}}, r.Fields...)
+			}
 			r.Leads = point{Href: p.Story(it.ID), Text: "Open the request"}
 		}
 		t.Rows = append(t.Rows, r)
@@ -54,22 +57,21 @@ func (p page) Wanted() table {
 	return t
 }
 
-func (p page) wantedNow(id string) (says string) {
+func (p page) wantedNow(id string) (cue, says string) {
 	for _, a := range slices.Concat(p.of(cloud.AboutProcess), p.of(id)) {
 		if a.What != cloud.ActDecline && (a.What != cloud.ActTake || !slices.Contains(a.Items, id)) {
 			continue
 		}
 		switch s := p.sent(a); s.State {
 		case stateWaits:
-			says = "waits for a machine: " + s.Says()
+			cue, says = "sent", "waits for a machine: "+s.Says()
 		case stateRefused:
-			says = s.Says() + " was refused: " + s.Why
+			cue, says = "refused", s.Says()+" was refused: "+s.Why
 		default:
-			says = ""
+			cue, says = "", ""
 		}
 	}
-	says, _ = shorten(says, why)
-	return says
+	return cue, says
 }
 
 func (p page) Takes() []form {

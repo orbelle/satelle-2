@@ -639,8 +639,8 @@ queue that a person starts, a task that no machine has taken yet, an item at a p
 an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
 waits for somebody or has a message without an answer: that is under Actions. A trial that cannot go on is not in it either: its story says so. What a machine can take stands first, in the order in
 which it is taken. The rest follows, with what has waited longest first, so the first of a queue
-stands before the others of that queue. A row says what the item waits for, such as `waits for a machine: step code`, and
-for how long. An item in Next is also in one of the views of the page Stories.
+stands before the others of that queue. A row says for how long the item waits, and its opened part for what, such as
+`waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
 
 The page Stories has a filter for each step, queue and state. Every open story and
 task, and each queue that waits for a person or the orchestrator, is in exactly one of
@@ -667,7 +667,9 @@ Below them is a row for each schedule, with whether it waits, runs or is on hold
 the next time. It opens to the run that goes and the last one of each machine or of the factory, how
 that ended, and the forms to start it, put it on hold and take it off. After one of them the page
 shows that schedule open, with what was sent. A task that found nothing to do is in no view: the last
-run links to it. The search looks through all views. A click on a category or a tag opens Stories
+run links to it. The search looks through all views, and also through what an opened entry says of what runs, why it waits, the
+question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
+title says in which part, as in `found in: Why it waits`. A click on a category or a tag opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
 Above the list of the page Stories is one filter for All and one for each view that
@@ -701,13 +703,18 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` in an
 opened row leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, whose it is, how many items it takes and the rest of its line on
-the page Machines, and here a click opens it. A machine that is not seen or that is in trouble, and an
+the page Agents. A machine has its short name and the rest of its line on
+the page Machines, and here a click opens it. Whose it is and how many
+items it takes are in the opened row. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
-Each entry is one line, and two on a narrow screen: the ID, the step, Who, the title with why it
-waits or what runs, the category and the age. Who says how the item stands, in every list, by the first that holds:
+Each entry is one line, and two on a narrow screen: the ID, the step, Who, the title, the category and the age.
+In each list the title has the whole width of its column, with nothing behind it. A title that is longer ends in
+dots, on a narrow screen after its second line. Point at it, or reach it with Tab, and the whole of it shows, over
+the rows below. In an opened entry it is whole too, and so is each name on Performance. All this works without scripts.
+
+Who says how the item stands, in every list, by the first that holds:
 
 - `orchestrator`, when a message about it has no answer, and then whoever works on it or has to answer
 - the agent, gate or command that works on it at which machine, as in `coder@home`
@@ -722,6 +729,18 @@ waits or what runs, the category and the age. Who says how the item stands, in e
 
 On a narrow screen the ID and the category are left out, and Who stays. A queue under Actions says for whom it waits,
 and elsewhere `next` while it holds something. For the colours see "What the colours mean".
+
+Below the name, Who has a word for what was sent about the entry:
+
+| Word | What it says |
+|---|---|
+| `answered` | An answer waits for a machine to take it. |
+| `taking back` | An answer is being taken back. |
+| `sent` | On Active, your own start or move waits for a machine. On Process, taking the request up or declining it does. |
+| `refused` | The newest answer was refused, and the question is still open. On Process, taking the request up or declining it was refused. |
+
+The word goes with a newer answer or a new question. The whole sentence, with who answered and why it was refused, is
+in the opened entry.
 
 A click opens the entry in place.
 The page of a story is reached from the opened entry.
@@ -738,8 +757,10 @@ entry has no ID, and the opened part has it.
 The opened part holds:
 
 - the steps of the workflow, with those that are done and the present one marked
-- the reason, with More when the page of the story holds more of it
-- what it waits for next, with each item that a tag of `depends` still names
+- **Runs now**: the step, gate or command that runs
+- **Why it waits**: the whole reason, or what it waits for next, with each item that a tag of `depends` still names
+- **Message**: that a message about it waits for the orchestrator
+- **Answer**: the answer that waits for a machine, or the one that was refused and why
 - the repository, the tags, and how many items it holds back
 - the stories that a task or a queue carries
 - a link to the story, and the forms for an answer or the start of a queue
@@ -764,13 +785,24 @@ refresh takes the row away. The answer stays in the ledger on the page of the it
 heading of the page, and the list Actions on Active, have the open actions alone. On a narrow screen
 the heading Actions on Active leads to the page Actions.
 
-Each row in Actions has the question or the demand as its title, with the story that waits
-behind it. An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
+The title of each row in Actions says what is asked and about what:
+
+| What is asked | The title of the row |
+|---|---|
+| An action, or a question that a gate or a step asks in words | The question, and the title of the story in brackets when the question does not have it: `Which ink (A letter)` |
+| A gate that asks without words of its own | `A letter: patron is asked to pass it` |
+| A story that was set aside without a question | The title of the story and the reason: `A letter: the ink ran dry` |
+| Anything else that a story waits for | The title of the story and what it waits for |
+| A queue | What the queue waits for |
+
+The names of the gate and the step are in the opened row.
+
+An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
 place of the ID and the step of the item. The age counts from when it was asked. The opened part begins with the
 question, and has a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
 
-The page Status, like `satelle status`, says of each machine whose it is and what it does, how many items it takes at once,
+The page Status, in the opened row, and `satelle status` say of each machine whose it is and what it does, how many items it takes at once,
 of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
 first number is 0 while `machine.pressure` lets the machine take nothing new.
 
@@ -884,9 +916,9 @@ Issues has a row for each machine that does not answer, cannot work, does not
 serve, or lacks a program or a sign-in. It
 also has one for each agent that is at its limit or cannot be reached, with every
 machine where that is so. A row says what follows from it, as which fallback takes
-over, and since when or until when, where that is known. It also says who can mend it:
+over, and since when or until when, where that is known. The opened row begins with who can mend it:
 the operator, the orchestrator or nobody, as with an agent whose limit ends at its
-time. It opens to the whole reason, and links to the machine on Status or to the agent.
+time. Then it has the whole reason, and links to the machine on Status or to the agent.
 
 Each row starts with the ID of the issue, such as `iss_1a2b3c4d`. The server gives it when the trouble
 begins. It is the same on every page, for every member and after a restart of the server, until the
@@ -922,8 +954,8 @@ others read. A trouble that ends and begins again between two looks of the serve
 machine is prime, no trouble counts as ended. When the trouble got worse after the page was shown,
 the row stays, open, and a line above the list says why.
 
-Below the list a link shows the cleared rows again, last, each with `cleared` and who can mend it,
-and hides them again. They come into view with `cleared=1` in the address.
+Below the list a link shows the cleared rows again, last, each with `cleared` under Issue,
+and hides them again. Opened, each says who can mend it. They come into view with `cleared=1` in the address.
 
 The heading and the tile of the factory count the rows that you see, without the cleared ones.
 
@@ -938,9 +970,8 @@ while items wait. Without that key it is never there. An item that waits for ano
 story, for a person, for a hold, for an agent at its limit or for the limit of the
 factory does not count, and neither does one that no machine could do if it had a place.
 
-The row says how many items wait and since when, which machines are full, and whether
-processors, memory or disk limits each. It opens to what
-goes on by itself and what would help. Nothing has to be done: work goes on, and another
+The row says how many items wait and since when, and which machines are full. It opens to whether
+processors, memory or disk limits each, what goes on by itself and what would help. Nothing has to be done: work goes on, and another
 machine or a remote would only let more run at once. The row goes at the first refresh
 after no such item waits.
 
@@ -1166,7 +1197,8 @@ it, and why.
 
 Somebody with `manage` finds the open ones on the page Process. A request opens to its words and to
 Decline, which needs a reason. The form below the list takes up those that are ticked there as one
-story. While that waits for a machine, or when a decline was refused, the row says so. In a shell:
+story. While that waits for a machine, or when it was refused, the row says so in a word under Who, and the
+opened request says it whole. In a shell:
 
 ```sh
 satelle process ls

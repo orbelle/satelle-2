@@ -18,7 +18,7 @@ const (
 	longest  = 200
 	most     = 10
 	why      = 160
-	clipped  = 100
+	clipped  = 400
 	hues     = 9
 	firstHue = 170
 	hueStep  = 10
@@ -358,16 +358,54 @@ func (l *list) changed(change func(url.Values)) string {
 	return "?" + q.Encode()
 }
 
-func (l *list) fits(k *kept, e placed) bool {
+func (l *list) fits(p page, e placed) bool {
+	k := p.kept
 	if l.Mine && (e.it == nil || !e.it.Contributes(l.who)) {
 		return false
 	}
 	if l.Words == "" && len(l.Picked) == 0 {
 		return true
 	}
-	var all []chip
+	text, all, asked := l.reads(k, e)
+	for _, one := range l.Picked {
+		if one.Name != ofRepository.name() && !slices.Contains(all, one.chip) {
+			return false
+		}
+	}
+	if len(asked) == 0 {
+		return true
+	}
+	for _, f := range append(p.heads(e), p.parts(e)...) {
+		text += "\n" + strings.ToLower(f.Text)
+	}
+	text += "\n" + strings.ToLower(p.headline(e))
+	return !slices.ContainsFunc(asked, func(word string) bool { return !strings.Contains(text, word) })
+}
+
+func (p page) foundIn(e placed) string {
+	l, ok := p.Content.(*list)
+	if !ok || l.Words == "" {
+		return ""
+	}
+	_, _, asked := l.reads(p.kept, e)
+	seen := strings.ToLower(p.headline(e))
+	if e.it != nil {
+		seen += "\n" + strings.ToLower(e.it.ID)
+	}
+	parts := append(p.heads(e), p.parts(e)...)
+	var named []string
+	for _, word := range asked {
+		i := slices.IndexFunc(parts, func(f field) bool { return strings.Contains(strings.ToLower(f.Text), word) })
+		if i >= 0 && !strings.Contains(seen, word) && !slices.Contains(named, parts[i].Label) {
+			named = append(named, parts[i].Label)
+		}
+	}
+	return strings.Join(named, ", ")
+}
+
+func (l *list) reads(k *kept, e placed) (text string, all []chip, asked []string) {
 	var whole []string
-	text := e.queue
+	text = e.queue
 	if it := e.it; it != nil {
 		all, text = k.chips(it), it.ID+"\n"+it.Title+"\n"+it.Text
 		for _, c := range all {
@@ -396,19 +434,13 @@ func (l *list) fits(k *kept, e placed) bool {
 			text += "\n" + said.What + "\n" + said.Why
 		}
 	}
-	for _, p := range l.Picked {
-		if p.Name != ofRepository.name() && !slices.Contains(all, p.chip) {
-			return false
-		}
-	}
-	text = strings.ToLower(text)
-	asked := spaced(l.Words)
+	left := spaced(l.Words)
 	for _, label := range whole {
-		for label = spaced(label); strings.Contains(asked, label); {
-			asked = strings.Replace(asked, label, " ", 1)
+		for label = spaced(label); strings.Contains(left, label); {
+			left = strings.Replace(left, label, " ", 1)
 		}
 	}
-	return !slices.ContainsFunc(strings.Fields(asked), func(word string) bool { return !strings.Contains(text, word) })
+	return strings.ToLower(text), all, strings.Fields(left)
 }
 
 func spaced(text string) string {
@@ -423,6 +455,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 	q := r.URL.Query()
 	l := &list{names: k.opens(q["open"]...), at: k.to(atStories), who: who}
 	views, backlog := slices.Clone(k.views), k.backlog()
+	p := k.sheet()
 	l.read(k, q, append(views, backlog))
 	if name := l.repository(); name != "" {
 		l.at = k.to(inRepository(name))
@@ -454,7 +487,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 			if listed {
 				l.All++
 			}
-			if !l.fits(k, e) {
+			if !l.fits(p, e) {
 				continue
 			}
 			g.Count++
@@ -486,7 +519,7 @@ func stories(k *kept, r *http.Request, who string) (string, any, bool) {
 		if every.Active {
 			l.All++
 		}
-		if !l.fits(k, e) {
+		if !l.fits(p, e) {
 			continue
 		}
 		ended.Count++
@@ -558,7 +591,7 @@ func (p page) Found(g found) table {
 			continue
 		}
 		title, _ := shorten(cmp.Or(e.it.Title, e.it.ID), clipped)
-		t.Rows = append(t.Rows, row{Cells: []cell{{Class: "id", ID: e.it.ID}, p.shortly(e.it), {Class: "who", Names: worded(p.awaited(e)), Label: "who"}, {Class: "says", Href: p.Story(e.it.ID), Text: title}, {}, e.age()}})
+		t.Rows = append(t.Rows, row{Cells: []cell{{Class: "id", ID: e.it.ID}, p.shortly(e.it), {Class: "who", Names: worded(p.awaited(e)), Label: "who", Cue: p.cue(e)}, {Class: "says", Href: p.Story(e.it.ID), Title: title, Found: p.foundIn(e)}, {}, e.age()}})
 	}
 	return t
 }

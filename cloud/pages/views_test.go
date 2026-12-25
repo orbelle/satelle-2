@@ -517,7 +517,7 @@ func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
 	body := w.page(home)
 	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1", "Next 2")
 	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs", "sto_waits", "sto_queue")
-	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator set aside from idea: no ink Title of sto_stopped")
+	w.has("what waits for the orchestrator", words(w.line(home, "s-sto_stopped")), "sto_stopped attic orchestrator Title of sto_stopped: no ink 20")
 }
 
 func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
@@ -569,9 +569,8 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 		"sto_outside": "gate ruler waits for an answer from outside", "sto_cellar": "set aside from inking: it is not its turn",
 	} {
 		row := rowsOf(next)["s-"+id]
-		if got := says(row); got != want {
-			t.Errorf("the row of %s says %q, and not %q", id, got, want)
-		}
+		_, detail, _ := strings.Cut(rowsOf(groupOf(w.page(opens(home, id)), "Next"))["s-"+id], `<tr class="detail">`)
+		w.showsField("the row of "+id, detail, "Why it waits", want)
 		if when := `datetime="` + since[id].Format(time.RFC3339) + `"`; !strings.Contains(row, when) {
 			t.Errorf("the row of %s has not %s: %s", id, when, row)
 		}
@@ -608,7 +607,8 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 		w.equal("AC7: "+query, headsOf(w.page(listed+"?"+query)), want...)
 	}
 	w.shows(listed+"?q=nothing", "Nothing fits.")
-	w.shows(listed+"?show=queues%2Fmonday", "queue monday holds nothing")
+	w.shows(listed+"?show=queues%2Fmonday", "Queue — monday")
+	w.shows(listed+"?show=queues%2Fmonday&open=queue-monday", "Why it waits queue monday holds nothing")
 	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse&open=sto_4")), "sto_1", "sto_3", "sto_5", "sto_4")
 	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
 		t.Errorf("AC7: an entry is not opened, or its group does not lead to the view:\n%s", body)

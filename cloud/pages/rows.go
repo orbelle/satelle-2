@@ -62,26 +62,26 @@ type row struct {
 }
 
 type cell struct {
-	Class   string
-	ID      string
-	Turn    string
-	Href    string
-	Text    string
-	Alert   string
-	Tone    string
-	Carries int
-	Waits   string
-	Says    string
-	Badge   *chip
-	Chips   []chip
-	Names   [][]chip
-	Lights  []lit
-	Bar     []stretch
-	Ago     time.Time
-	Age     string
-	Seen    int64
-	Label   string
-	Was     *before
+	Class  string
+	ID     string
+	Turn   string
+	Href   string
+	Text   string
+	Alert  string
+	Tone   string
+	Title  string
+	Cue    string
+	Found  string
+	Badge  *chip
+	Chips  []chip
+	Names  [][]chip
+	Lights []lit
+	Bar    []stretch
+	Ago    time.Time
+	Age    string
+	Seen   int64
+	Label  string
+	Was    *before
 }
 
 type deed struct {
@@ -247,7 +247,7 @@ func (p page) Machines() table {
 	t := p.table("machines", noMachine, "Machine", "Alias", "Whose", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
-		t.Rows = append(t.Rows, row{Key: m.key(), Cells: append([]cell{{Class: "says", Text: m.Called}, {Class: "alias", Text: m.alias()}, {Class: "whose", Text: cmp.Or(m.whose(), none)}}, p.facts(m)...)})
+		t.Rows = append(t.Rows, row{Key: m.key(), Cells: append([]cell{{Class: "says", Title: m.Called}, {Class: "alias", Text: m.alias()}, {Class: "whose", Text: cmp.Or(m.whose(), none)}}, p.facts(m)...)})
 	}
 	return t
 }
@@ -257,7 +257,6 @@ func (p page) plants(all []machine) table {
 	t.Class = "seen standing"
 	for _, h := range all {
 		r := p.row(h.key(), h.Short)
-		r.Cells[0].Says = strings.Join(slices.DeleteFunc([]string{h.whose(), h.takes()}, func(s string) bool { return s == "" }), ", ")
 		r.Cells = append(r.Cells, p.facts(h)...)
 		if r.Open {
 			r.Fields = p.machine(h)
@@ -299,6 +298,9 @@ func (p page) machine(h machine) []field {
 	}
 	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
+	}
+	if h.Principal != "" {
+		fields = append(fields, field{Label: "Whose", Text: h.Principal})
 	}
 	runs := h.Program
 	var works []point

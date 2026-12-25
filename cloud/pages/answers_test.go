@@ -83,12 +83,13 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	}
 	for _, l := range o.Waits.Items {
 		at := map[string][2]string{"sto_4": {"queues/monday", "next"}, "sto_5": {"start/idea", "backlog"}}[l.Story]
-		w.shows(home+at[0], l.Story+" "+l.Step+" "+at[1]+" "+l.Title+" "+strings.TrimPrefix(l.What, "waits for a machine: "))
+		w.shows(home+at[0], l.Story+" "+l.Step+" "+at[1]+" "+l.Title)
+		w.has("what "+l.Story+" waits for", w.openedAt(home+at[0], "s-"+l.Story), "Why it waits "+strings.TrimPrefix(l.What, "waits for a machine: "))
 	}
 	same("what runs", keys(o.Runs, lineOf), "sto_2 inking: the work of the step", "sto_6 "+o.Runs.Items[1].Step+": "+o.Runs.Items[1].What)
 	same("what waits", keys(o.Waits, func(l pages.LineAnswer) string { return l.Story }), "sto_4", "sto_5")
 	same("what needs a person", keys(o.Person, lineOf), "sto_1 inking: gate patron asks patron", "sto_3 limbo: set aside from inking: the ink ran dry", "monday : "+o.Queues.Items[0].What)
-	w.shows(o.Person.Page, "sto_1 inking operator gate patron asks patron Ode to rain", "set aside from inking: the ink ran dry")
+	w.shows(o.Person.Page, "sto_1 inking operator Ode to rain: patron is asked to pass it", "Lost limerick: the ink ran dry")
 	same("the queues", keys(o.Queues, func(q pages.QueueAnswer) string { return fmt.Sprint(q.Queue, " ", q.Carries) }), "monday 1")
 	same("the groups", keys(o.Groups, func(g pages.GroupAnswer) string {
 		return fmt.Sprintf("%s %d of %d, %s", g.Group, g.Items, g.Full, g.State)
@@ -147,7 +148,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	r, page := told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the queues with what they carry", keys(r.Carried, func(c pages.CarriedAnswer) string { return c.Queue + " " + c.Story + " " + c.Title }), "monday sto_4 Ballad")
-	w.shows(page, r.Queues.Items[0].What+" carries 1", "Carries Ballad")
+	w.shows(page, r.Queues.Items[0].What, "Carries 1 Ballad")
 	w.must(w.book.Do(w.offer(), patron, ""))
 	r, page = told[pages.ReleasesAnswer](w)(p.Releases(ctx, "fac_1", 1, 1, 1))
 	same("the tasks", keys(r.Tasks, func(r pages.RowAnswer) string { return fmt.Sprint(r.Story, " ", r.Step, " ", r.Carries) }), "tsk_1 rolling 1")
@@ -181,7 +182,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\ndoes lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}

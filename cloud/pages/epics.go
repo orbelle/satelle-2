@@ -213,9 +213,6 @@ func (p page) Epics() table {
 	for _, e := range p.kept.epics {
 		r := p.row(e.key(), e.title)
 		title := &r.Cells[0]
-		if e.value != "" {
-			title.Says = p.kept.aim().Tag + ":" + e.value
-		}
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {
 			title.Class += fmt.Sprintf(" deep-%d", deep)
 		}
@@ -226,6 +223,9 @@ func (p page) Epics() table {
 			return ok && value == e.value
 		}
 		if r.Open = r.Open || slices.ContainsFunc(p.query["open"], inside) || slices.ContainsFunc(p.query["shut"], inside); r.Open {
+			if e.value != "" {
+				r.Fields = []field{{Label: "Tag", Text: p.kept.aim().Tag + ":" + e.value}}
+			}
 			within := p.within(e)
 			r.Within = &within
 		}

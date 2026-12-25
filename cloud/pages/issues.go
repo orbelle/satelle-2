@@ -91,8 +91,6 @@ func (p page) Issues() troubles {
 	}
 	for n, i := range seen {
 		r, when := p.row(i.Key, i.Follows), p.lasts(i)
-		r.Cells[0].Waits = cmp.Or(mends[i.For], i.For) + " can mend it"
-		r.Cells[0].Says, _ = shorten(engine.Opening(i.Reason), why)
 		stage, who := badge(i.tone(), i.Trouble), cell{Class: "who"}
 		stage.Class, stage.Label = "stage", "issue"
 		for _, m := range i.On {
@@ -104,12 +102,12 @@ func (p page) Issues() troubles {
 		when.Class = "updated"
 		cleared := n >= t.Size
 		if cleared {
-			r.Quiet, r.Cells[0].Waits = true, "cleared, "+r.Cells[0].Waits
+			r.Quiet, stage.Cue = true, "cleared"
 		}
 		r.Cells = []cell{{Class: "id", ID: i.record.ID}, stage, who, r.Cells[0], when}
 		if r.Open {
-			r.Fields, r.Leads = p.dressed(i)
-			r.Fields = append(r.Fields, p.recorded(i.now())...)
+			fields, leads := p.dressed(i)
+			r.Fields, r.Leads = append(i.told(fields), p.recorded(i.now())...), leads
 			r.Fields = append(r.Fields, field{Label: "Address", List: []point{{Href: p.issueAt(i.record.ID), Text: i.record.ID}}})
 			if !cleared && i.warns() && i.Level == i.record.Level && p.Account != nil {
 				r.Deeds = []deed{{Action: p.issueAt(i.record.ID) + "/clear", Token: p.Account.Form, Fields: []chip{{Name: "level", Value: fmt.Sprint(i.Level)}},
@@ -120,6 +118,17 @@ func (p page) Issues() troubles {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (i issue) told(dressed []field) []field {
+	fields := []field{{Label: "Who can mend it", Text: cmp.Or(mends[i.For], i.For)}}
+	holds := func(f field) bool {
+		return strings.Contains(f.Text, i.Reason) || slices.ContainsFunc(f.List, func(at point) bool { return strings.Contains(at.Text, i.Reason) })
+	}
+	if !slices.ContainsFunc(dressed, holds) && i.Reason != "" {
+		fields = append(fields, field{Label: "Why", Text: i.Reason})
+	}
+	return append(fields, dressed...)
 }
 
 func (p page) lasts(i issue) cell {
