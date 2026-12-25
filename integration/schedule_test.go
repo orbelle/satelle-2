@@ -86,12 +86,15 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return len(killed.lastRuns("dust")) == 2 && len(killed.lastRuns("audit")) == 1
 	})
 	w.await("the page shows the last run of each", func() bool {
-		body := w.open("/f/trial/machines?open=schedule-dust&open=schedule-audit")
-		return strings.Contains(body, "<h2>Schedules</h2>") && strings.Count(body, "the last run, ended at") == 3
+		runs := 0
+		for _, name := range []string{"dust", "audit"} {
+			runs += strings.Count(w.item("/f/trial/machines?open=schedule-"+name).Body, "the last run, ended at")
+		}
+		return runs == 3
 	})
 
 	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?>Hold schedule dust</button>`)
-	page := w.browser.Open(w.server + "/f/trial/machines?open=schedule-dust")
+	page := w.item("/f/trial/machines?open=schedule-dust")
 	action := form.FindStringSubmatch(page.Body)
 	if action == nil {
 		t.Fatalf("the page offers no hold:\n%s", page.Body)
@@ -151,12 +154,11 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		row, _, _ = strings.Cut(row, "</tr>")
 		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
 	})
-	page = w.browser.Open(w.server + "/f/trial/?open=" + url.QueryEscape(regexp.MustCompile(`"(issue-[^"]+)`).FindStringSubmatch(one)[1]))
-	_, row, _ := strings.Cut(page.Body, one)
-	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(row)
-	named := regexp.MustCompile(`<td class="id"><span data-id="(iss_[0-9a-f]{8})">`).FindStringSubmatch(row)
+	page = w.item("/f/trial/?open=" + url.QueryEscape(regexp.MustCompile(`"(issue-[^"]+)`).FindStringSubmatch(one)[1]))
+	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(page.Body)
+	named := regexp.MustCompile(`<span data-id="(iss_[0-9a-f]{8})">`).FindStringSubmatch(page.Body)
 	if clears == nil || named == nil {
-		t.Fatalf("Active offers no clear of the issue, or gives it no ID:\n%s", page.Body)
+		t.Fatalf("the issue offers no clear, or Active gives it no ID:\n%s", page.Body)
 	}
 	if left := w.browser.Follow(w.browser.Submit(page, clears[1], nil)); strings.Contains(left.Body, one) || !strings.Contains(left.Body, "Show 1 cleared") {
 		t.Errorf("once its issue was cleared Active is\n%s", left.Body)
@@ -193,7 +195,7 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 	killed.serve()
 	record := "/f/trial/issues/" + named[1]
 	w.await("the issue has ended once the first machine works again", func() bool {
-		return strings.Contains(w.open("/f/trial/issues"), `href="`+record+`"`) && !strings.Contains(w.open("/f/trial/"), one)
+		return strings.Contains(w.open("/f/trial/issues"), `href="`+record) && !strings.Contains(w.open("/f/trial/"), one)
 	})
 	found := w.browser.Follow(w.browser.Open(w.server + "/f/trial/stories?q=" + named[1]))
 	if text := shown(found.Body); found.URL.Path != record || !strings.Contains(text, "no answer") || !strings.Contains(text, "cleared by ann") || !strings.Contains(text, "Ended 20") {

@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"net/http"
 	"net/url"
 	"slices"
@@ -178,17 +177,7 @@ func (l labels) First() []label { return l.all[:l.first] }
 
 func (l labels) Others() []label { return l.all[l.first:] }
 
-func filterAt(show, open string) string {
-	q := url.Values{"show": {show}}
-	if open != "" {
-		q.Set("open", open)
-	}
-	return atStories + "?" + q.Encode()
-}
-
-func queueAt(name string) string {
-	return filterAt(cloud.ViewAt(engine.InQueue, name), queueKey(name))
-}
+func filterAt(show string) string { return atStories + "?" + url.Values{"show": {show}}.Encode() }
 
 func inRepository(name string) string {
 	return atStories + "?" + url.Values{ofRepository.name(): {name}}.Encode()
@@ -199,13 +188,13 @@ func (k *kept) to(path string) string { return Address(k.id) + path }
 func (k *kept) leads(key string) string {
 	for _, f := range k.views {
 		if slices.ContainsFunc(f.entries, func(e placed) bool { return e.key() == key }) {
-			if f.at == atActions {
-				return f.at + "?" + url.Values{"open": {key}}.Encode()
-			}
-			return filterAt(f.show, key)
+			return f.at
 		}
 	}
-	return ""
+	if name, ok := strings.CutPrefix(key, queueKey("")); ok {
+		return filterAt(cloud.ViewAt(engine.InQueue, name))
+	}
+	return atStories + "?ended=1"
 }
 
 func (k *kept) view(kind string) *folder {
@@ -235,7 +224,7 @@ func (k *kept) sort(due []engine.Action) {
 			f.Empty = "Nothing runs."
 		}
 		if v.Kind != engine.InActions {
-			f.at = filterAt(f.show, "")
+			f.at = filterAt(f.show)
 		}
 		for _, e := range v.Entries {
 			if e.ID == "" {
@@ -325,7 +314,7 @@ func (k *kept) coming(due []engine.Action) folder {
 }
 
 func (k *kept) backlog() folder {
-	f := folder{Label: "Backlog", kind: engine.InStart, show: engine.InStart, at: filterAt(engine.InStart, "")}
+	f := folder{Label: "Backlog", kind: engine.InStart, show: engine.InStart, at: filterAt(engine.InStart)}
 	in, next := k.applied.Inbox(), map[string]bool{}
 	for _, e := range k.next.entries {
 		next[e.key()] = true
@@ -444,38 +433,10 @@ func (k *kept) entry(key string) (placed, bool) {
 }
 
 func pointed[T any](q url.Values, list []T, key func(T) string) int {
-	for _, name := range []string{"open", "shut"} {
-		for _, value := range slices.Backward(q[name]) {
-			if i := slices.IndexFunc(list, func(e T) bool { return key(e) == value }); i >= 0 {
-				return i
-			}
-		}
+	if !q.Has(atItem) {
+		return -1
 	}
-	return -1
-}
-
-func (k *kept) opens(keys ...string) (names []string) {
-	for _, key := range keys {
-		names = append(names, k.about(key)...)
-	}
-	return names
-}
-
-func (k *kept) about(key string) []string {
-	if _, id, ok := nested(key); ok {
-		key = id
-	}
-	it := k.state.Items[key]
-	if e, ok := k.entry(key); ok {
-		if e.it == nil {
-			return []string{e.about()}
-		}
-		it = e.it
-	}
-	if it == nil {
-		return nil
-	}
-	return append(k.answer(it), it.ID)
+	return slices.IndexFunc(list, func(e T) bool { return key(e) == q.Get(atItem) })
 }
 
 func (k *kept) labels(repository string, categories, tags map[string]int, rare func(tag string) bool) (l labels) {
@@ -514,7 +475,6 @@ type viewed struct {
 	Param   string
 	Href    string
 	entries []placed
-	names   []string
 	answers int
 	part
 }
@@ -530,18 +490,11 @@ func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
 	if f.at != "" {
 		v.Href = k.to(f.at)
 	}
-	for _, key := range q["open"] {
-		if slices.ContainsFunc(f.entries, func(e placed) bool { return e.key() == key }) {
-			v.names = append(v.names, k.about(key)...)
-		}
-	}
 	v.entries, v.part = cut(f.entries, some, q, param)
 	return v
 }
 
 func (v viewed) here() string { return v.Href }
-
-func (v viewed) about() []string { return v.names }
 
 type current struct {
 	base   string
@@ -555,9 +508,6 @@ func (c current) about() (names []string) {
 	for _, id := range c.sent {
 		names = append(names, withBack(strings.TrimPrefix(id, unseen))...)
 	}
-	for _, v := range c.Groups {
-		names = append(names, v.about()...)
-	}
 	return names
 }
 
@@ -567,13 +517,17 @@ func now(k *kept, r *http.Request) (string, any, bool) {
 	}}, true
 }
 
-func actions(k *kept, r *http.Request) (string, any, bool) {
+func (k *kept) answerable() folder {
 	f := *k.view(engine.InActions)
 	f.entries = slices.Clone(f.entries)
 	for i, a := range k.backs {
 		f.entries = append(f.entries, placed{it: k.state.Items[a.About], answer: &k.backs[i]})
 	}
-	v := k.viewed(f, r, "page")
+	return f
+}
+
+func actions(k *kept, r *http.Request) (string, any, bool) {
+	v := k.viewed(k.answerable(), r, "page")
 	v.answers = len(k.backs)
 	return v.Label, v, true
 }
@@ -705,40 +659,26 @@ func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
 	t.Name, t.part = v.Label, v.part
 	t.part.query = t.query
-	return p.entries(t, "", v.entries)
+	return p.entries(t, v.entries)
 }
 
-func (p page) Calls(it *engine.Item) table {
-	t := p.table("action", "")
+func (p page) Called(it *engine.Item) *action {
 	if e := p.kept.placed[it.ID]; e.action() {
-		return p.entries(t, "", []placed{e})
+		return p.action(e.it, e.it.Call)
 	}
-	return t
+	return nil
 }
 
-func (p page) entries(t table, prefix string, all []placed) table {
+func (p page) entries(t table, all []placed) table {
 	t.lists()
 	for _, e := range all {
 		if e.answer != nil {
 			t.Rows = append(t.Rows, p.given(e))
 			continue
 		}
-		r := p.row(prefix+e.key(), "")
-		if prefix == "" && e.it != nil {
-			r.Key = "s-" + r.Key
-		}
-		r.Cells = p.closed(e)
-		if r.Open {
-			p.unfold(&r, e, t)
-			if _, waits := p.pending(e); waits {
-				if _, active := p.Content.(current); active {
-					r.Do = nil
-				}
-				for _, a := range r.Actions {
-					a.Form = nil
-				}
-			}
-		}
+		r := p.row(e.key(), p.kept.viewAt(e), p.headline(e))
+		r.Key = rowKey(e)
+		r.Cells = p.closed(e, r.Cells[0])
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -750,18 +690,11 @@ func (p page) given(e placed) row {
 	if s.What == cloud.ActAnswer {
 		s.Asks = p.asked(e.it, s.For)
 		s.Chose = s.Asks + ": " + s.Answer
-		if (p.mine(s.Act) || p.access.May(engine.RightChange)) && p.kept.mayTakeBack(s.Act, p.who) == nil {
-			s.Takes = p.back(s.Act)
-		}
 	}
 	chose := strings.TrimPrefix(strings.TrimPrefix(s.Chose, s.Asks), ": ")
-	r, title := p.row(e.key(), ""), cell{Turn: p.questioned(e.it, s.For, s.Asks) + ": " + chose}
+	r := p.row(e.key(), p.kept.viewAt(e), p.questioned(e.it, s.For, s.Asks)+": "+chose)
 	r.Quiet = true
-	r.Cells = inPlaces(cell{ID: fmt.Sprint(s.For)}, plain(chip{Text: says}), cell{Names: [][]chip{{{Look: "name", Text: s.By}}}}, title, p.age(s.Made))
-	if r.Open {
-		r.Fields = p.categorised(e.it)
-		r.Sent, r.Leads = []sent{s}, point{Href: p.leads(e), Text: "Open the story: " + p.Title(e.it.ID)}
-	}
+	r.Cells = inPlaces(cell{ID: fmt.Sprint(s.For)}, plain(chip{Text: says}), cell{Names: [][]chip{{{Look: "name", Text: s.By}}}}, r.Cells[0], p.age(s.Made))
 	return r
 }
 
@@ -775,7 +708,7 @@ func (p page) entry(key string) (placed, bool) { return p.kept.entry(key) }
 
 func (p page) leads(e placed) string {
 	if e.it == nil {
-		return p.Base + queueAt(e.queue)
+		return p.Base + filterAt(cloud.ViewAt(engine.InQueue, e.queue))
 	}
 	return p.Story(e.it.ID)
 }
@@ -961,93 +894,55 @@ func (p page) name(e placed) string {
 	return cmp.Or(e.it.Title, e.it.ID)
 }
 
-func (p page) closed(e placed) []cell {
+func (p page) closed(e placed, title cell) []cell {
 	var id, state cell
+	title.Found = p.foundIn(e)
 	if it := e.it; it != nil {
 		id, state = cell{ID: it.ID}, plain(p.stopped(it, p.label(it, ofStep, it.Step)))
 	} else {
-		id, state = cell{Href: p.leads(e), Text: "Queue"}, queued(e.carries())
+		id, state = cell{Href: p.link(p.kept.viewAt(e)), Text: "Queue"}, queued(e.carries())
 	}
 	if e.listed() {
 		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "" || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
 			id.ID, state = fmt.Sprint(call.ID), plain(chip{Text: call.Kind})
 		}
 	}
-	return inPlaces(id, state, cell{Names: p.awaited(e), Cue: p.cue(e)}, cell{Turn: p.headline(e), Found: p.foundIn(e)}, p.age(p.kept.stood(e)))
+	return inPlaces(id, state, cell{Names: p.awaited(e), Cue: p.cue(e)}, title, p.age(p.kept.stood(e)))
 }
 
-func (p page) told(e placed, label, text string) field {
-	f := field{Label: label, Class: "lines"}
-	var more bool
-	if f.Text, more = shorten(text, glimpse); more {
-		f.More = p.leads(e)
+func (p page) Standing(it *engine.Item) (fields []field) {
+	add := func(f field) { fields = append(fields, f) }
+	e, open := p.kept.placed[it.ID]
+	if !open {
+		e = placed{it: it}
 	}
-	return f
-}
-
-func (p page) unfold(r *row, e placed, t table) {
-	add := func(f field) { r.Fields = append(r.Fields, f) }
-	it := e.it
-	if p.opensCalls(e) {
-		r.Actions = p.Questions(it)
+	if i := slices.IndexFunc(p.kept.next.entries, func(n placed) bool { return n.it != nil && n.it.ID == it.ID }); i >= 0 {
+		e = p.kept.next.entries[i]
 	}
-	r.Fields = p.parts(e)
-	if e.listed() && len(r.Actions) != 0 {
-		if _, here := p.Content.(told); here {
-			return
-		}
-		r.Fields = append(r.Fields, p.categorised(it)...)
-		r.Sent, r.Messages = p.Sent(it.ID), p.Messages(it, false)
-		r.Leads = point{Href: p.leads(e), Text: "Open the story that waits: " + p.Title(it.ID)}
-		return
+	fields = p.parts(e)
+	if checks := p.kept.checks(it); checks != "" {
+		add(field{Label: "Checks", Text: checks})
 	}
-	if e.listed() {
-		r.Actions = []*action{p.demand(e)}
+	if _, waits := p.replying(e); !waits {
+		add(p.next(it))
 	}
-	if it != nil {
-		r.Stand = p.Stand(it)
-		if checks := p.kept.checks(it); checks != "" {
-			add(field{Label: "Checks", Text: checks})
-		}
-		_, waits := p.replying(e)
-		if next := p.next(it); next.Text != "" && !waits {
-			add(next)
-		}
-		if e.holds != 0 {
-			add(field{Label: "Holds back", Text: fmt.Sprint(e.holds)})
-		}
-		add(field{Label: "Tags", Chips: p.Labelled(it, p.kept.tags(it))})
+	if e.holds != 0 {
+		add(field{Label: "Holds back", Text: fmt.Sprint(e.holds)})
 	}
-	if carries := e.carries(); len(carries) != 0 {
-		add(p.carried(carries, r, t))
-	}
-	if it == nil {
-		r.Leads, r.Sent = point{Href: p.leads(e), Text: "Open the queue"}, p.Sent(e.queue)
-		for _, l := range e.lines {
-			r.Do = append(r.Do, p.Starts(l)...)
-		}
-		return
+	if open && !it.Ended {
+		add(field{Label: "Who", Names: p.awaited(e)})
 	}
 	for _, l := range e.runs() {
 		add(field{Label: "Machine", Text: p.On(l.Worker) + ", since ", At: l.Since})
 	}
 	if h := e.held; h != nil {
 		add(field{Label: "Raised", Text: "by " + h.Raised.By + " through " + p.Means(h.Raised) + ", ", At: h.Raised.At})
-		if h.Said != "" {
-			add(p.told(e, "Judged", h.Said))
-		}
+		add(field{Label: "Judged", Class: "words text", Text: h.Said})
 		if h.Declined != "" {
 			add(field{Label: "Last move", Text: "was declined: " + h.Declined})
 		}
 	}
-	if mark := p.kept.mark(it); mark != "" {
-		add(field{Label: "Factory", Text: mark})
-	}
-	add(field{Label: "ID", Copy: it.ID})
-	if who := p.awaited(e); len(who) != 0 && !e.listed() {
-		add(field{Label: "Who", Class: "narrow", Names: who})
-	}
-	r.Leads, r.Sent, r.Messages = point{Href: p.leads(e), Text: "Open the story"}, p.Sent(it.ID), p.Messages(it, false)
+	return filledIn(fields...)
 }
 
 func (p page) next(it *engine.Item) field {
@@ -1065,14 +960,11 @@ func (p page) next(it *engine.Item) field {
 	return f
 }
 
-func (p page) carried(all []engine.Carried, r *row, t table) field {
+func (p page) carried(all []engine.Carried) field {
 	f := field{Label: "Carries", Text: fmt.Sprint(len(all))}
 	var shown []engine.Carried
 	shown, f.part = cut(all, some, p.query, "carried")
-	f.part.query = url.Values{}
-	maps.Copy(f.part.query, t.query)
-	f.part.query.Set("open", r.Value)
-	f.at = "#" + url.PathEscape(r.Key)
+	f.part.query, f.at = p.keptIn(), "#carried"
 	for _, c := range shown {
 		f.List = append(f.List, point{Href: p.Story(c.Item), Text: p.Title(c.Item)})
 	}

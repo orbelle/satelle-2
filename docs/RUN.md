@@ -133,10 +133,10 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
 
 - `tell` prints the number of the message, here 412. Whoever has the right `ask` can leave one for any story, task or
   request, open or ended. The words are one argument or standard input.
-- On the web, the opened entry of a story and its page have the field **Message the orchestrator about this story** and
+- On the web, the page of a story has the field **Message the orchestrator about this story** and
   the button Send. Whoever has the right `ask` sees the field, and whoever may see the factory reads the messages. After
   Send the message stands on the page of the story with its time and `waits for the orchestrator`, until the answer is
-  below it. The opened entry has those without an answer and the newest that was answered, the page has all.
+  below it.
 - A story with a message that nobody has answered is under Actions, with `orchestrator` under Who and
   `a message waits for the orchestrator` in its line. After the answer it is back in its view.
 - No page moves, cancels or holds a story, except by an answer that the process gives. The orchestrator does that, and
@@ -520,10 +520,10 @@ satelle setting remotes.box.on=false "The provider is down"
   may do it. The reason is needed, and `satelle log` keeps it.
 - The page Machines does the same: open the machine or the remote there, enter the new value and the reason, and press
   Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
-  value that was set, takes it back. The opened machine also has the values that hold for every machine without one of
+  value that was set, takes it back. The view of the machine also has the values that hold for every machine without one of
   its own. `parallel.limit`, and a first value for every machine, are set with the command.
-- A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the opened
-  machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
+- A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the view of
+  the machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
 - Settings that hold only together are set together, as `machine.load.cpu=70
@@ -631,8 +631,8 @@ you may not open it. The list works by keyboard as the menu of the person does, 
 has the names only, and the page Factories has the numbers. Of a factory in which you only follow your own requests the list says
 nothing but the name. If you have one factory there is no list, and its name leads to Active.
 
-No row of a list has a button that changes something, on any page. A row opens, copies its ID or
-filters the list by a label. What can be done is in the opened row, and a sentence before each
+No row of a list has a button that changes something, on any page. A row leads to its item, copies its ID or
+filters the list by a label. What can be done is in the [view of the item](#an-opened-item), and a sentence before each
 button says what follows from it. This works without scripts, by keyboard, on a narrow screen and in
 both themes.
 
@@ -646,7 +646,7 @@ queue that a person starts, a task that no machine has taken yet, an item at a p
 an item whose answer waits for the machine that is prime. What is on hold is not in it, nor what
 waits for somebody or has a message without an answer: that is under Actions. A trial that cannot go on is not in it either: its story says so. What a machine can take stands first, in the order in
 which it is taken. The rest follows, with what has waited longest first, so the first of a queue
-stands before the others of that queue. A row says for how long the item waits, and its opened part for what, such as
+stands before the others of that queue. A row says for how long the item waits, and the page of the item for what, such as
 `waits for a machine: step code`. An item in Next is also in one of the views of the page Stories.
 
 The page Stories has a filter for each step, queue and state. Every open story and
@@ -675,15 +675,15 @@ or a field for it. All this works without scripts, by keyboard and on a narrow s
 up to three. Why a
 machine takes more or fewer items, how many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
-or off, how many of its machines there are, and its limit. It opens in the same way, says who or what switched it off
+or off, how many of its machines there are, and its limit. Its view says who or what switched it off
 and when, and there it is switched on or off and given another limit.
 Below them is a row for each schedule, with whether it waits, runs or is on hold, when it is due and
-the next time. It opens to the run that goes and the last one of each machine or of the factory, how
-that ended, and the forms to start it, put it on hold and take it off. After one of them the page
-shows that schedule open, with what was sent. A task that found nothing to do is in no view: the last
-run links to it. The search looks through all views, and also through what an opened entry says of what runs, why it waits, the
+the next time. Its view has the run that goes and the last one of each machine or of the factory, how
+that ended, and the forms to start it, put it on hold and take it off. After one of them you
+are in that view again, with what was sent. A task that found nothing to do is in no view: the last
+run links to it. The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
-title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an opened entry opens Stories
+title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
 
 Above the list of the page Stories is one filter for All and one for each view that
@@ -708,17 +708,17 @@ repository alone. All this works without scripts.
 Epics is there when the table `epics` of the substrate names the tag of the
 epics. Each epic is one row with a bar of its stories: done, waits for a
 release, in work and not started. The menu counts the epics that have an open
-story, and those come first. A click opens an epic in place with its open
+story, and those come first. A click opens an epic with its open
 stories, and the tag on the page of a story leads there. See "Epics" in
 [SUBSTRATE.md](SUBSTRATE.md).
 
 On a screen narrower than 820 pixels the page of a factory shows only Active, without
 the menu, the search and the labels. Every other address still opens there, and has
-a link to Active. That includes the address of a repository, to which the label `repository` in an
-opened row leads. Beside its heading Active has one entry there, Status, at
+a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
+story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, its version, role and places and when it was last seen,
-and a click opens it. Whose it is and how many items it takes are in the opened row. A machine that is not seen or that is in trouble, and an
+and a click opens it. Whose it is and how many items it takes are in its view. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with the mark that Issues gives it, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -735,7 +735,7 @@ one line with five places, always in this order and at the same left edges, and 
 
 A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
 its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the opened entry. The tags in the menu still filter by category. Performance, Machines and Remotes are tables of
+in the view of the item. The tags in the menu still filter by category. Performance, Machines and Remotes are tables of
 figures and settings, and keep their headings.
 
 On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
@@ -743,7 +743,7 @@ themes and without scripts. With scripts the age counts on, and without them it 
 
 In each list the title has the whole width of its place, with nothing behind it. A title that is longer ends in
 dots, on a narrow screen after its second line. Point at it, or reach it with Tab, and the whole of it shows, over
-the rows below. In an opened entry it is whole too, and so is each name on Performance. All this works without scripts.
+the rows below. In the view of the item it is whole too, and so is each name on Performance. All this works without scripts.
 
 Who says how the item stands, in every list, by the first that holds:
 
@@ -771,20 +771,47 @@ Below the name, Who has a word for what was sent about the entry:
 | `refused` | The newest answer was refused, and the question is still open. On Process, taking the request up or declining it was refused. |
 
 The word goes with a newer answer or a new question. The whole sentence, with who answered and why it was refused, is
-in the opened entry.
+in the view of the item.
 
-A click opens the entry in place.
-The page of a story is reached from the opened entry.
-
-A click on the ID of a story, a task, a request or an action copies it, and neither opens
-nor closes the entry. By keyboard Enter or Space does the same. This holds in the lists, in
-an opened entry and on the page of a story, also for an ID in a sentence. The ID says
+A click on the ID of a story, a task, a request or an action copies it, and does not
+open it. By keyboard Enter or Space does the same. This holds in the lists, in
+the view of an item and on the page of a story, also for an ID in a sentence. The ID says
 `Copied` for a moment. When the browser does not allow it, the ID is selected instead, so
 that you can copy it by hand. In a tag whose value is an ID, such as `story:sto_10b042ea`,
 the topic before the colon is the link or the filter, and the ID copies. A link to a story
 stays a link. Without scripts an ID is plain text to select.
 
-The opened part holds:
+#### An opened item
+
+A click on a row, or Enter on its title, shows the item in place of the list, as a mail program does. Each item has an
+address of its own, which can be kept and sent. Above its title an arrow leads back to the list, and beside it are the
+item before and the item after in that list, also across its pages. Back leads to the same list, with the same filter
+and at the same height, by the arrow and by the button of the browser. The item before or after takes the place of
+the one that is shown, so that the button of the browser still leads to the list. The address names the list in `in`. Without it, or when
+the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
+
+| Item | What its view has |
+|---|---|
+| Action, gate or parked step | the question, why it is asked, what follows from each answer, the answers, and a link to the story that waits |
+| Answer | what was answered, by whom, and Take back while it can be taken back |
+| Issue | who can mend it, what it means, since when, its record, and Clear where it can be cleared |
+| Story | its page: its text, where it is, its checks, its history and a message to the orchestrator |
+| Task | its page, with the stories that it carries |
+| Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
+| Queue | what it waits for, what it holds, and the form that starts it |
+| Machine, remote | its state, its work and its running settings |
+| Schedule | its runs, and the forms to start it, put it on hold and take it off |
+| Agent | the machines that have it, and what is wrong there |
+| Member, invitation, Slack channel | what can be changed of it |
+| Epic | its open stories |
+| Repository on Performance | each part of the period |
+
+A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
+open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
+this works without scripts, where the button of the browser goes back through each item that was shown, and by keyboard,
+at 360 pixels and in both themes. A screen reader hears the title first.
+
+The page of a story holds, among the rest:
 
 - the steps of the workflow, with those that are done and the present one marked
 - **Runs now**: the step, gate or command that runs
@@ -792,8 +819,8 @@ The opened part holds:
 - **Message**: that a message about it waits for the orchestrator
 - **Answer**: the answer that waits for a machine, or the one that was refused and why
 - the category, the repository, the tags, and how many items it holds back
-- the stories that a task or a queue carries
-- a link to the story, and the forms for an answer or the start of a queue
+- the stories that a task carries
+- the forms for an answer
 - the messages to the orchestrator about it, and the field for a new one
 
 Active also has the address `/f/FACTORY/now`. After an answer or the start of a queue the
@@ -809,7 +836,7 @@ its place.
 An answer to an action or to the question of a gate has no such line, unless it was refused or
 could not be taken back. For as long as it can be taken back it has a row on the page Actions, below
 the open actions and in the quiet colour. The row says `answered`, by whom, the option that was chosen
-and how long ago, and opens to the button Take back. Everybody who sees the factory sees the row, and
+and how long ago, and its view has the button Take back. Everybody who sees the factory sees the row, and
 whoever may take the answer back has the button. Once the answer can no longer be taken back, the next
 refresh takes the row away. The answer stays in the ledger on the page of the item. The number in the
 heading of the page, and the list Actions on Active, have the open actions alone. On a narrow screen
@@ -825,21 +852,20 @@ The title of each row in Actions says what is asked and about what:
 | Anything else that a story waits for | The title of the story and what it waits for |
 | A queue | What the queue waits for |
 
-The names of the gate and the step are in the opened row.
+The names of the gate and the step are in the view of the action.
 
 An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
 place of the ID and the step of the item. The age counts from when it was asked, and that of a queue from when the first
-story in it began to wait. The opened part begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
+story in it began to wait. Its view begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
 
-The page Status, in the opened row, and `satelle status` say of each machine whose it is and what it does, how many items it takes at once,
+The view of a machine and `satelle status` say whose it is and what it does, how many items it takes at once,
 of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
 first number is 0 while `machine.pressure` lets the machine take nothing new.
 
 A machine shows a light for each of its places, up to 15, and an agent the
-machines that have it. A click on the machine of a story or of an agent, or in an opened row on a category or a tag,
-opens the search with it. So does "Its stories" in the opened row of an agent, or of a machine
-on Status. `stories?machine=NAME` finds what a machine works on, as the
+machines that have it. A click on the machine of a story or of an agent, or in the view of an item on a category or a tag,
+opens the search with it. So does "Its stories" in the view of an agent or of a machine. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the part `find` does for an AI client.
 
 Performance is experimental. It has a row for each repository of the factory and
@@ -867,14 +893,14 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. The opened row says how many complied, and lists
+past a step that was not done is one. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
 
 A commit that reached the branch without a story counts in Compliance as one more that did
 not comply, and in no other figure. It counts in the period in which the ledger recorded it,
 since git keeps no time of a push: that is within a minute or so, and later when `satelle serve`
-was off or an open story may have brought it. The opened row lists each one with its subject,
+was off or an open story may have brought it. The view of the repository lists each one with its subject,
 commit, author and the time of the commit, or says that there was none. `satelle explain`
 takes it out of the score, and the row then shows the reason. `satelle seen` does not.
 
@@ -882,7 +908,7 @@ Unaided is the share of the stories that count which never were at a step of
 `workflows.help`, rounded down. Asking for help is not a fault, so the figure has no
 colour of good or bad. The key now in force judges the stories that finished before
 it was applied too. A step that the workflow skips by a condition does not count as help,
-and neither does a hold or a question that a story asks at its own step. The opened row
+and neither does a hold or a question that a story asks at its own step. The view of the repository
 says how many were unaided, and lists the ten newest that had help and the number of the
 rest. Each has the step that it left for help, and whether it was moved by Satelle or by
 hand. By hand is a move that somebody asked for, an adoption that somebody asked
@@ -892,8 +918,8 @@ Criteria is the share of acceptance criteria that an independent check found met
 could tell, rounded down. The key `criteria.check` names the check, and without it the column says none.
 It says none too when nothing was checked in the period, or nothing could be told. A check counts in the period in which it
 was made, for a story that counts, also when that story finished earlier. When a story was checked more than once in a
-period, the newest check counts. The explanation of the column, for all repositories, and the opened row, for its own, say how many
-stories were checked and how many finished, and how many criteria were checked and how many could not be told. The opened row
+period, the newest check counts. The explanation of the column, for all repositories, and the view of a repository, for its own, say how many
+stories were checked and how many finished, and how many criteria were checked and how many could not be told. The view of the repository
 lists each criterion that is not met, the newest check first, with its story, the words of the reviewer and the
 bugs that came of it. [SUBSTRATE.md](SUBSTRATE.md) describes the key under "The independent check".
 
@@ -931,7 +957,7 @@ themes. Whoever may see only their own requests has neither the entry nor the pa
 In a factory with an inbox the requests are grouped by status, the newest first. A row has the five
 places of every list: the ID, the status as its state, Who, the title, and how long ago it was raised.
 
-A click opens the row in place. The opened part holds the source, how many of its stories are done,
+A click opens the page of the request. It holds the source, how many of its stories are done,
 the words of the request, who asked and from where, and its stories, each with its step and its repository and a link to its
 page. The page of a story names the request that it came from and links to it.
 
@@ -950,7 +976,7 @@ limit ends at its time. The title begins with where it is, as in `nuc: Takes no 
 and then says what follows, as which fallback takes over. Where it is, is the ID of the story, or else the
 machine, or each of them. Only what stands still at a queue or a parked step, or a full backlog, has neither,
 and begins with the name of the queue or the step. The age counts from when the server first saw the trouble.
-The opened row begins with who can mend it. Then it has the whole reason, when the machine last answered or
+The view of an issue begins with who can mend it. Then it has the whole reason, when the machine last answered or
 until when a limit lasts, where that is known, and links to the machine on Status or to the agent.
 
 Each row starts with the ID of the issue, such as `iss_1a2b3c4d`. The server gives it when the trouble
@@ -960,8 +986,8 @@ seconds, also when no page is open, so a new trouble is listed after its next lo
 
 The server keeps a record of each issue: its kind, where it is, what it says, when it began, when it got
 worse or better, which member cleared it and when, and when it ended. "Began" is when the server first
-saw it. The opened row shows the record with the last 10 entries, and the address
-`/f/FACTORY/issues/iss_1a2b3c4d` shows all of it, also after the issue has ended. The
+saw it. Its view, at the address
+`/f/FACTORY/issues/iss_1a2b3c4d`, shows the record, also after the issue has ended. The
 search finds an issue by its whole ID. **Ended issues** on Active opens the list of those that ended, the
 one that ended last first. Their state is `ended`, Who is `nobody`, and the age still counts from when they began.
 When one ended is on its page. An issue is kept for 90 days after its end, and then deleted.
@@ -978,18 +1004,18 @@ What is under Actions has no row in Issues as well, whoever the action is for: a
 was not sent, a step that no machine can do, and what stands still at a queue or a parked step.
 The row is there again once the action is over and the trouble is not.
 
-A row that only slows work or costs nothing is a warning, and opens to the button Clear. It is then
+A row that only slows work or costs nothing is a warning, and its view has the button Clear. It is then
 gone for you, on each of your devices, and stays for the other members. Nothing changes in the
-factory, and nothing is written to its ledger. A row that stops work has no such button. A
+factory, and nothing is written to its ledger. An issue that stops work has no such button. A
 cleared row comes back when its trouble has ended and begins again, or when it gets worse: it
 stops work now, or it slows work and cost nothing before. Other words, another number or another machine in
 the same row do not bring it back. That you cleared it is an entry in the record of the issue, which the
 others read. A trouble that ends and begins again between two looks of the server is one trouble. While no
 machine is prime, no trouble counts as ended. When the trouble got worse after the page was shown,
-the row stays, open, and a line above the list says why.
+the view stays, and a line in it says why.
 
 Below the list a link shows the cleared rows again, last, each with `cleared` below its state,
-and hides them again. Opened, each says who can mend it. They come into view with `cleared=1` in the address.
+and hides them again. They come into view with `cleared=1` in the address.
 
 The heading and the tile of the factory count the rows that you see, without the cleared ones.
 
@@ -1004,13 +1030,13 @@ while items wait. Without that key it is never there. An item that waits for ano
 story, for a person, for a hold, for an agent at its limit or for the limit of the
 factory does not count, and neither does one that no machine could do if it had a place.
 
-The row says how many items wait and since when, and which machines are full. It opens to whether
+The row says how many items wait and since when, and which machines are full. Its view says whether
 processors, memory or disk limits each, what goes on by itself and what would help. Nothing has to be done: work goes on, and another
 machine or a remote would only let more run at once. The row goes at the first refresh
 after no such item waits.
 
 One row, "full", is there while the backlog is full and stories wait to get in. It says
-how many wait and what makes room, and opens to the first in line. It is there both when
+how many wait and what makes room, and its view names the first in line. It is there both when
 a gate with `room` said that there is no room and when the table `waiting` is at its limit.
 A story whose move by hand was refused does not wait, and is not counted.
 
@@ -1234,7 +1260,7 @@ it, and why.
 Somebody with `manage` finds the open ones on the page Process. A request opens to its words and to
 Decline, which needs a reason. The form below the list takes up those that are ticked there as one
 story. While that waits for a machine, or when it was refused, the row says so in a word under Who, and the
-opened request says it whole. In a shell:
+page of the request says it whole. In a shell:
 
 ```sh
 satelle process ls
@@ -1283,8 +1309,8 @@ the person yourself. It works once, for 7 days, and only for a sign-in with that
 The page lists the members and the open invitations, with what each role may do, how each
 comes in and when they were last here: when they last opened a page of this factory, sent a
 form there or had their AI client call a tool for it. An open tab that refreshes itself and
-the work of a machine do not count. A row opens to take an invitation back, give a member
-another role, or take one out. Before somebody is taken out, or is given or invited to a role
+the work of a machine do not count. The view of each has what takes an invitation back, gives a member
+another role, or takes one out. Before somebody is taken out, or is given or invited to a role
 with `manage`, the page asks once more. A change holds for their next request. A machine that
 they signed in does no more than the role allows, see [Sign a machine in](#sign-a-machine-in).
 It no longer reaches the factory once they may not even `see` it.
@@ -1398,7 +1424,7 @@ Or answer it on the page of the factory, in the view Actions, where a click open
   judge the move first. One press gives the answer and makes the move. A decision with moves has one button for each
   option. Who may not make the move by the workflow has no button for that answer, reads why, and can give the others.
   At a parked step every other answer says that it moves nothing.
-- An opened action has the question first, then its tags, why it is asked, what the orchestrator recommends, what
+- The view of an action has the question first, then its tags, why it is asked, what the orchestrator recommends, what
   follows from each answer, one field for the reason, and the buttons. The tags say whose turn it is, the kind, the
   story, how long it waits since it was asked, and `reviewed:orchestrator` when the orchestrator passed it on.
 - The field is needed for the buttons that turn something down: No, None of these, Cannot do it, Refuse and Send back.
@@ -1432,8 +1458,8 @@ For both ways:
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
-- On the web the button Take back is under Actions: open the row of the answer, below the open actions. It is also in the
-  opened row of the item, on the page of the item and on the page of the answer. An answer that was given in a terminal
+- On the web the button Take back is under Actions: open the row of the answer, below the open actions. It is also
+  on the page of the item. An answer that was given in a terminal
   has no row there, and is taken back with `satelle take-back`. The button works before a machine has taken
   the answer and after it. You are back at Active, and there the action is in the list at once. It has its form again
   once no machine holds the answer any more. When work began before the page knew it, a line at the top of Active says that it is too
@@ -1558,7 +1584,7 @@ A person deals with it so:
 - The first answer holds, unless it is taken back before work on the item goes on. Whoever comes second is told who was
   first, and with what. An action that is open again after that keeps its mark, or waits for the orchestrator as before.
 - The page of the factory lists those with and without the mark under Actions, the marked ones first. Who says `operator`
-  for a marked one and `orchestrator` for the others, as `satelle status` and the screen do. Opened, a marked one that was passed on says after the reason what only the operator has
+  for a marked one and `orchestrator` for the others, as `satelle status` and the screen do. In its view, a marked one that was passed on says after the reason what only the operator has
   for it, and one without the mark says that the first answer counts, or, for a story that only somebody with the right `manage` leads, that the
   orchestrator can only pass it on.
 
@@ -1974,9 +2000,9 @@ docker rm --volumes "$SATELLE_REMOTE"
 - `satelle remote off` is the quick stop: it starts no more of any remote and stops
   each machine once it has no work. `satelle remote on` ends that. It does not
   switch on a remote whose setting `remotes.NAME.on` is `false`, and says so: that
-  takes `satelle setting remotes.NAME.on=true REASON` or the opened remote on the page Machines.
+  takes `satelle setting remotes.NAME.on=true REASON` or the view of the remote, from the page Machines.
 - The page Machines says of each remote whether it is on, how many machines it has and
-  its limit. An opened one also says who or what switched it off and when, and so does
+  its limit. The view of one also says who or what switched it off and when, and so does
   `satelle status`. That lists the machines, as the page Status does, with why each was started, how long it has run and what it does.
   `satelle log` keeps when each was started and ended.
 - A provider that pauses a quiet machine would pause it in the middle of a long
@@ -2276,7 +2302,7 @@ leaves the alerts waiting on the server.
 
 Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a service",
 types its name and chooses the role. The key is shown only then. On the same page "Replace
-the key", in the opened row of the service, gives it a new one, and the old one ends at once.
+the key", in the view of the service, gives it a new one, and the old one ends at once.
 Taking the service out ends its key too, and the page asks once more before it does.
 
 Keep the key in a file that only the user of the service can read, as the line that is

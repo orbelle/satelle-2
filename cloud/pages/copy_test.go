@@ -3,6 +3,7 @@ package pages_test
 import (
 	"encoding/json"
 	"fmt"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -89,18 +90,14 @@ func TestAClickOnAnIDInAListCopiesItAndLeavesTheRowAsItIs(t *testing.T) {
 		{listed, "s-sto_1", "sto_1"},
 		{listed + "?kind=task", "s-tsk_1", "tsk_1"},
 		{asked, "s-ask_1", "ask_1"},
-		{epics + "?open=epic-web", "in-web:sto_1", "sto_1"},
+		{epics + "/epic-web", "s-sto_1", "sto_1"},
 	} {
 		what := c.path + " " + c.key
 		d.open(c.path)
 		row := fmt.Sprintf("[id=%q]", c.key)
 		id := row + " .id [data-id]"
-		d.copies(what+" while it is closed", id, c.id)
-		d.is(what+" stays closed", "!"+one(row+" + tr.detail")+" && "+one(row+" .turn")+".ariaExpanded === 'false'")
-		d.Click(row + " td:last-child")
-		d.Wait(one(row+" + tr.detail") + " && " + quiet)
-		d.copies(what+" while it is open", id, c.id)
-		d.is(what+" stays open", one(row+" + tr.detail")+" && "+one(row+" .turn")+".ariaExpanded === 'true'")
+		d.copies(what, id, c.id)
+		d.is(what+" stays the list", "Boolean("+one(row)+")")
 	}
 }
 
@@ -132,7 +129,7 @@ func TestAnIDInAnOpenedPartOrOnThePageOfAStoryIsCopiedAndALinkToAStoryStaysALink
 		{opens(needs, ode), ".tags .chip a", listed + "/" + ode},
 		{opens(needs, ode), ".open-story", listed + "/" + ode},
 		{listed + "/tsk_1", ".fields dd > a[href$='/sto_4']", listed + "/sto_4"},
-		{opens(listed+"?q=sonnet", sonnet), fmt.Sprintf(".fields .chip button[value=%q]", "depends-on:"+ballad), listed},
+		{opens(listed+"?q=sonnet", sonnet), fmt.Sprintf(".fields .chip a[href*=%q]", url.QueryEscape("depends-on:"+ballad)), listed},
 	} {
 		d.open(c.path)
 		d.Click(c.link)
@@ -239,7 +236,7 @@ func TestARefreshLeavesTheMessageOfACopiedIDAndCopiesNothing(t *testing.T) {
 		change func()
 		so     string
 	}{
-		"its row has a new title":      {func() { w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron)) }, "document.querySelector('#s-sto_5 .turn').textContent === 'A haiku with a new name' && node.isConnected"},
+		"its row has a new title":      {func() { w.must(w.book.Reword("sto_5", engine.Created{Title: "A haiku with a new name"}, patron)) }, "document.querySelector('#s-sto_5 .title').textContent === 'A haiku with a new name' && node.isConnected"},
 		"the row goes to another list": {func() { w.toInking("sto_5") }, "!node.isConnected"},
 	} {
 		d.open(listed)
@@ -278,9 +275,9 @@ func TestAnIDIsPlainTextWithoutScripts(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)
-	c.Open(base + opens(needs, ode))
-	c.Wait("location.pathname === '" + needs + "'")
-	for _, id := range [][2]string{{".id", action}, {".tags .chip", ode}, {".action .quiet", action}} {
+	c.Open(base + w.itemOf(needs, ode))
+	c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')")
+	for _, id := range [][2]string{{".tags .chip", ode}, {".action .quiet", action}} {
 		var is struct {
 			Text, Selected, Selects, Cursor string
 			Plain                           bool

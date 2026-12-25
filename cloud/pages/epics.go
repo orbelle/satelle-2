@@ -44,12 +44,10 @@ type epic struct {
 
 func (e epic) key() string {
 	if e.value == "" {
-		return "no-epic"
+		return noEpic
 	}
-	return "epic-" + e.value
+	return kindEpic + "-" + e.value
 }
-
-func (e epic) prefix() string { return among + e.value + ":" }
 
 func (e epic) share() int {
 	return 100 * e.counts[partEnded] / (e.counts[partEnded] + len(e.open))
@@ -183,17 +181,15 @@ func (k *kept) counted() (all []epic) {
 
 func parent(value string) string { return value[:max(0, strings.LastIndex(value, "/"))] }
 
-type aimed struct {
-	at    string
-	names []string
+func aims(k *kept, _ *http.Request) (string, any, bool) {
+	return "Epics", plant{at: k.to(atEpics)}, k.aim() != nil
 }
 
-func (a aimed) here() string { return a.at }
-
-func (a aimed) about() []string { return a.names }
-
-func aims(k *kept, r *http.Request) (string, any, bool) {
-	return "Epics", aimed{k.to(atEpics), k.opens(r.URL.Query()["open"]...)}, k.aim() != nil
+func (k *kept) epicOf(key string) *epic {
+	if i := slices.IndexFunc(k.epics, func(e epic) bool { return e.key() == key }); i >= 0 {
+		return &k.epics[i]
+	}
+	return nil
 }
 
 func (p page) Aims() (n int) {
@@ -211,37 +207,34 @@ func (p page) Epics() table {
 	t := p.table("epics", "No story is counted yet.", "Epic", "Progress", "Share", "Stories")
 	t.Class, t.query = "epics", url.Values{}
 	for _, e := range p.kept.epics {
-		r := p.row(e.key(), e.title)
+		r := p.row(e.key(), viewAt(atEpics, e.key()), e.title)
 		title := &r.Cells[0]
 		if deep := min(strings.Count(e.value, "/"), deepest); deep != 0 {
 			title.Class += fmt.Sprintf(" deep-%d", deep)
 		}
 		r.Cells = append(r.Cells, cell{Class: "progress", Bar: e.bar()}, cell{Class: "share", Text: fmt.Sprintf("%d%%", e.share())},
-			cell{Class: "numbers", Text: fmt.Sprintf("%d done, %d open", e.counts[partEnded], len(e.open))})
-		inside := func(key string) bool {
-			value, _, ok := nested(key)
-			return ok && value == e.value
-		}
-		if r.Open = r.Open || slices.ContainsFunc(p.query["open"], inside) || slices.ContainsFunc(p.query["shut"], inside); r.Open {
-			if e.value != "" {
-				r.Fields = []field{{Label: "Tag", Text: p.kept.aim().Tag + ":" + e.value}}
-			}
-			within := p.within(e)
-			r.Within = &within
-		}
+			cell{Class: "numbers", Text: e.numbers()})
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (p page) within(e epic) table {
+func (e epic) numbers() string {
+	return fmt.Sprintf("%d done, %d open", e.counts[partEnded], len(e.open))
+}
+
+func (p page) showEpic(v *item, e epic) {
+	if v.Title = e.title; e.value != "" {
+		v.Fields = []field{{Label: "Tag", Text: p.kept.aim().Tag + ":" + e.value}}
+	}
+	v.Fields = append(v.Fields, field{Label: "Stories", Text: e.numbers()})
 	t := p.table("page", "No story is open.")
-	if i := pointed(p.query, e.open, func(s placed) string { return e.prefix() + s.key() }); i >= 0 {
+	if i := pointed(p.query, e.open, placed.key); i >= 0 {
 		t.query.Set("page", fmt.Sprint(i/some+1))
 	}
 	var shown []placed
 	shown, t.part = cut(e.open, some, t.query, "page")
-	t.Name = e.title
-	t.part.query, t.part.at = url.Values{"open": {e.key()}}, "#"+url.PathEscape(e.key())
-	return p.entries(t, e.prefix(), shown)
+	t.Name, t.part.query = e.title, p.keptIn()
+	t = p.entries(t, shown)
+	v.Within = &t
 }

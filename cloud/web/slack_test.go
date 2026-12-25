@@ -253,7 +253,7 @@ func TestAMentionRaisesARequestAndItsThreadBelongsToIt(t *testing.T) {
 	if posts := c.Slack.Posts(wishes, ""); len(posts) != 2 {
 		t.Errorf("the channel holds %q", posts)
 	}
-	if page := c.ann.Open(c.server + "/f/north/inbox?open=" + request); !strings.Contains(page.Body, slacktest.Permalink(wishes, thread)) {
+	if page := c.ann.Follow(c.ann.Open(c.server + "/f/north/inbox?open=" + request)); !strings.Contains(page.Body, slacktest.Permalink(wishes, thread)) {
 		t.Errorf("the inbox does not lead to the message in Slack:\n%s", page.Body)
 	}
 }

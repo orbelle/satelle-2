@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"math"
 	"net/http"
 	"net/url"
@@ -526,7 +525,8 @@ func (p page) Performance() table {
 		t.Tells[len(columns)-1].How += ". " + sum.sample()
 	}
 	for _, name := range p.kept.homes() {
-		r, of := p.row("repository-"+name, name), records[name]
+		key, of := kindRepository+"-"+name, records[name]
+		r := p.row(key, viewAt(atPerformance, key)+"?days="+fmt.Sprint(b.days), name)
 		for _, c := range columns {
 			made := cell{Class: "figure", Label: c.Name, Text: noneOf}
 			switch {
@@ -544,23 +544,24 @@ func (p page) Performance() table {
 			}
 			r.Cells = append(r.Cells, made)
 		}
-		if r.Open {
-			p.period(&r, of, t.query)
-		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
-func (p page) period(r *row, of *record, query url.Values) {
-	b := p.Content.(board)
-	q := maps.Clone(query)
-	q.Set("open", r.Key)
+func (p page) showRepository(r *item, name string) {
+	_, content, _ := performance(p.kept, &http.Request{URL: &url.URL{RawQuery: p.query.Encode()}})
+	b, q := content.(board), p.keptIn()
+	of := p.kept.records(b.days)[name]
+	q.Set("days", fmt.Sprint(b.days))
 	for _, name := range []string{"strays", "past", "unmet"} {
-		q.Set(name, p.query.Get(name))
+		if p.query.Has(name) {
+			q.Set(name, p.query.Get(name))
+		}
 	}
+	r.Fields = []field{{Label: "Period", Text: "the last " + many(b.days, "day")}}
 	if !b.Ends {
-		r.Fields = []field{{Label: "Finished", Text: noneOf}, past(of, q, r.Key)}
+		r.Fields = append(r.Fields, past(of, q))
 		return
 	}
 	top := 0
@@ -582,12 +583,12 @@ func (p page) period(r *row, of *record, query url.Values) {
 	if b.Faults {
 		raised = fmt.Sprint(of.now.raised)
 	}
-	r.Fields = []field{{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, {Label: "Faults raised", Text: raised},
-		{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.judged())}}
+	r.Fields = append(r.Fields, field{Label: "Finished", Text: fmt.Sprint(of.now.finished)}, field{Label: "Faults raised", Text: raised},
+		field{Label: "Complied", Text: fmt.Sprintf("%d of %d", of.now.complied, of.now.judged())})
 	if len(of.strays) != 0 {
-		r.Fields = append(r.Fields, p.strays(of, q, r.Key))
+		r.Fields = append(r.Fields, p.strays(of, q))
 	}
-	r.Fields = append(r.Fields, past(of, q, r.Key))
+	r.Fields = append(r.Fields, past(of, q))
 	if !b.Help {
 		r.Fields = append(r.Fields, field{Label: "Unaided", Text: noneOf})
 	} else {
@@ -600,15 +601,15 @@ func (p page) period(r *row, of *record, query url.Values) {
 		r.Fields = append(r.Fields, field{Label: "Checked", Text: of.now.sample()})
 	}
 	if len(of.unmet) != 0 {
-		r.Fields = append(r.Fields, p.unmet(of, q, r.Key))
+		r.Fields = append(r.Fields, p.unmet(of, q))
 	}
 }
 
-func (p page) unmet(of *record, q url.Values, key string) field {
+func (p page) unmet(of *record, q url.Values) field {
 	list := field{Label: "Not met"}
 	var shown []unmet
 	shown, list.part = cut(of.unmet, some, q, "unmet")
-	list.at = "#" + key
+	list.at = "#unmet"
 	bugs := map[string][]chip{}
 	if tag := p.kept.check().Bug; tag != "" {
 		for _, id := range p.kept.state.Order {
@@ -639,19 +640,19 @@ func (p page) listed(it *engine.Item, notes []string) point {
 	return point{Href: p.Story(it.ID), Text: cmp.Or(it.Title, it.ID), Note: strings.Join(notes, "; ")}
 }
 
-func (p page) strays(of *record, q url.Values, key string) field {
+func (p page) strays(of *record, q url.Values) field {
 	lastFirst(of.strays)
 	strays := field{Label: "Did not comply"}
 	var shown []*engine.Item
 	shown, strays.part = cut(of.strays, some, q, "strays")
-	strays.at = "#" + key
+	strays.at = "#strays"
 	for _, it := range shown {
 		strays.List = append(strays.List, p.listed(it, missing(p.kept.breaches(it))))
 	}
 	return strays
 }
 
-func past(of *record, q url.Values, key string) field {
+func past(of *record, q url.Values) field {
 	f := field{Label: "Without a story"}
 	if len(of.past) == 0 {
 		f.Text = "nothing reached the branch without a story"
@@ -662,7 +663,7 @@ func past(of *record, q url.Values, key string) field {
 	})
 	var shown []engine.Stray
 	shown, f.part = cut(of.past, some, q, "past")
-	f.at = "#" + key
+	f.at = "#past"
 	for _, s := range shown {
 		note := fmt.Sprintf("commit %.12s by %s at %s", s.Commit, s.Author, utc(s.At))
 		if s.Explained != "" {

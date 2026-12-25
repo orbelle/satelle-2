@@ -61,12 +61,12 @@ func TestTheRequestsAboutTheProcessAreOneListThatThoseWithManageTakeFrom(t *test
 
 	w.source.person = "bo"
 	w.shows(wanted, list...)
-	w.has("the opened request", w.openedAt(wanted, "s-sto_90"), "The critic is *slow*.", "Asked by", "Open the request")
+	w.has("the opened request", w.openedAt(wanted, "s-sto_90"), "The critic is slow .", "Asked by")
 	opened := w.unfoldedAt(wanted, "sto_90")
 	w.showsField("the opened request", opened, "Who asked", "cy")
-	w.showsField("the opened request", opened, "Category", "verse")
+	w.has("the opened request", words(opened), "Tags category :verse")
 	w.shows(home+"now", "Process 3", "Actions 3")
-	if body := w.get(opens(wanted, "sto_90"), "Person", "bo").Body.String(); !strings.Contains(body, "One gate less") || strings.Contains(body, "<form class=\"write\"") || strings.Contains(body, "checkbox") || strings.Contains(body, "Decline") {
+	if body := w.viewAs("bo", wanted, "sto_90"); !strings.Contains(body, "One gate less") || strings.Contains(body, "<form class=\"write\"") || strings.Contains(body, "checkbox") || strings.Contains(body, "Decline") {
 		t.Errorf("whoever has not the right manage gets a form:\n%s", words(body))
 	}
 	w.same("a story of the process, for bo", w.offers(home+"stories/sto_80", "bo"), "Name Add")
@@ -218,8 +218,8 @@ func TestTheAnswerToAGateOfAProcessStoryIsTakenBackOnlyByThoseWithManage(t *test
 	}
 	verdict := w.last()
 	for person, may := range map[string]bool{"ann": true, "bo": false} {
-		row := rowsOf(w.as(person, opens(needs, verdict.ID)))[verdict.ID]
-		w.has("the row under Actions for "+person, words(row), "answered ann")
+		row := w.viewAs(person, needs, verdict.ID)
+		w.has("the row under Actions for "+person, words(row), "ann asked this at")
 		for where, body := range map[string]string{"the row under Actions": row, "the page of the answer": w.as(person, home+"acts/"+verdict.ID)} {
 			if offersBack(body, verdict) != may {
 				t.Errorf("%s lets %s take the answer back: %t", where, person, !may)

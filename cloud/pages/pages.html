@@ -49,15 +49,15 @@
 
 {{define "stand"}}<div class="where">{{template "chip" .Step}}{{with .Place}} <span>{{.}}</span>{{end}}{{with .Next}} {{template "chip" .}}{{end}}</div>{{end}}
 
-{{define "fields"}}<dl class="fields">{{range .}}<dt{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .More}} <a href="{{.}}">More</a>{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}</dl>{{end}}
+{{define "fields"}}<dl class="fields">{{range .}}{{template "field" .}}{{end}}</dl>{{end}}
+
+{{define "field"}}<dt{{with .ID}} id="{{.}}"{{end}}{{with .Class}} class="{{.}}"{{end}}>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{if .Text}}<span>{{.Text}}</span>{{end}}{{with .Copy}}{{template "id" .}}{{end}}{{template "names" .Names}}{{range .Chips}}{{template "chip" .}} {{end}}{{if .Age}} {{.Age}} ago{{else if not .At.IsZero}}{{if .Seen}}<span data-seen="{{.Seen}}">{{template "time" .At}}</span>{{else}}{{template "time" .At}}{{end}}{{end}}{{if .List}}<ul class="plain">{{range .List}}<li>{{if .Href}}<a href="{{.Href}}">{{.Text}}</a>{{else}}{{.Text}}{{end}}{{with .Note}} <small>{{.}}</small>{{end}}{{range .Chips}} {{template "chip" .}}{{end}}</li>{{end}}</ul>{{template "cut" .}}{{end}}</dd>{{end}}
 
 {{define "rows"}}{{if .Rows}}<div class="table-scroll" tabindex="0" role="region" aria-label="{{.Name}}"><table class="rows {{.Class}}">{{if .Listed}}<colgroup>{{range .Heads}}<col>{{end}}</colgroup>{{end}}
 <thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
-{{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if or .Key $.Listed}} class="row"{{end}}{{with .Key}} id="{{.}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<span class="whole"><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button></span></div>{{else if .Title}}<div><span class="whole">{{if .Href}}<a href="{{.Href}}" class="title">{{.Title}}</a>{{else}}<span class="title" tabindex="0">{{.Title}}</span>{{end}}</span></div>{{else}}{{template "cell" .}}{{with .Cue}}<small class="cue">{{.}}</small>{{end}}{{with .Was}} {{template "was" .}}{{end}}{{end}}{{with .Found}}<small class="found">found in: {{.}}</small>{{end}}</td>
+{{range .Rows}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if or .Key $.Listed}} class="row"{{end}}{{with .Key}} id="{{.}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Title}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<span class="whole"><a class="title" href="{{.Href}}">{{.Title}}</a></span></div>{{else}}{{template "cell" .}}{{with .Cue}}<small class="cue">{{.}}</small>{{end}}{{with .Was}} {{template "was" .}}{{end}}{{end}}{{with .Found}}<small class="found">found in: {{.}}</small>{{end}}</td>
 {{end}}</tr>
-{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Member}}{{template "member" .}}{{end}}{{with .Messages}}{{template "messages" .}}{{end}}</div></td></tr>
-{{end}}</tbody>
+</tbody>
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
@@ -65,26 +65,48 @@
 <form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button type="submit" aria-label="{{.Label}}">{{.Button}}</button></form>
 {{end}}{{end}}
 
-{{define "list"}}<div class="list"><form id="{{.Form}}" method="get">{{range .Keeps}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}</form>
-{{template "rows" .}}</div>{{template "cut" .}}{{end}}
+{{define "list"}}<div class="list">{{template "rows" .}}</div>{{template "cut" .}}{{end}}
 
 {{define "now"}}{{template "open" .}}{{template "find" .}}
 <div class="heading"><h1>Active</h1> <a class="to-status" href="{{.Base}}status">Status</a>{{if .Manages}} <a class="to-status" href="{{.Base}}members">Members</a>{{end}}{{$page := .}}{{$issues := .Issues}}{{$listed := or $issues.Size $issues.Cleared}}{{if not $listed}} <a href="{{.Base}}issues" class="to-status past">Ended issues</a>{{end}}</div>
 {{range .Lines}}<div class="meta asked" id="{{.ID}}"><span>Sent for {{.For}}: <a href="{{.Href}}">{{.Says}}</a> {{template "became" .}}</span></div>
 {{end}}{{if not .Seen}}<p class="meta"><a href="{{.Base}}machines">No machine has been seen yet.</a></p>
 {{end}}{{if $listed}}{{with $issues}}<section class="group"><h2>Issues <span class="count">{{.Size}}</span></h2>
-{{with .Stays}}<p class="meta" role="status">{{.}}</p>
-{{end}}{{if .Rows}}{{template "list" .}}{{end}}<p class="meta">{{if .Cleared}}<a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a> {{end}}<a href="{{$page.Base}}issues">Ended issues</a></p>
+{{if .Rows}}{{template "list" .}}{{end}}<p class="meta">{{if .Cleared}}<a href="{{.Turn}}">{{if .Shown}}Hide cleared{{else}}Show {{.Cleared}} cleared{{end}}</a> {{end}}<a href="{{$page.Base}}issues">Ended issues</a></p>
 </section>
 {{end}}{{end}}{{range .Content.Groups}}<section class="group"><h2>{{with .Href}}<a href="{{.}}">{{end}}{{.Label}} <span class="count">{{.Size}}</span>{{if .Href}}</a>{{end}}</h2>
 {{template "list" ($page.Entries .)}}</section>
 {{end}}{{template "close" .}}{{end}}
 
 {{define "issue"}}{{template "open" .}}{{template "find" .}}
-<h1>Issue {{template "id" .Content.ID}}</h1>
-<section class="panel">{{template "fields" .Record}}</section>
-<p class="meta"><a href="{{.Base}}issues">Ended issues</a></p>
+{{template "way" .Way}}{{with .Trouble}}{{template "title" .Title}}
+{{if not .Over.IsZero}}<p class="over" role="status">This issue is over, since {{template "time" .Over}}.</p>
+{{end}}{{with .Stays}}<p class="over" role="status">{{.}}</p>
+{{end}}<section class="panel">{{template "fields" .Fields}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{template "deeds" .Deeds}}</section>{{end}}
 {{template "close" .}}{{end}}
+
+{{define "way"}}<nav class="to-items" aria-label="The list of this item"><a class="back" href="{{.Back}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a>{{with .Before}} <a rel="prev" href="{{.}}" aria-label="The item before">Before</a>{{end}}{{with .After}} <a rel="next" href="{{.}}" aria-label="The item after">After</a>{{end}}</nav>
+{{end}}
+
+{{define "title"}}<h1 class="item-title" tabindex="-1" autofocus>{{.}}</h1>{{end}}
+
+{{define "item"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+{{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
+{{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
+{{else}}<section class="panel">{{range .Actions}}{{template "action" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Member}}{{template "member" .}}{{end}}</section>
+{{with .Within}}<section class="group">{{template "list" .}}</section>
+{{end}}{{end}}{{end}}{{template "close" .}}{{end}}
+
+{{define "asking"}}{{template "open" .}}{{template "find" .}}
+{{template "way" .Way}}{{with .Inquiry}}{{template "title" .Title}}
+{{with .Over}}<p class="over" role="status">{{.}}</p>
+{{end}}<section class="panel">{{with .First}}<div class="action">{{with .Over}}<p class="over" role="status">{{.}}</p>
+{{end}}{{template "asked" .}}</div>{{end}}{{range .More}}{{template "action" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}
+<p><a class="open-story" href="{{.Story.Href}}">{{.Story.Text}}</a></p>
+{{template "sent" .Sent}}</section>
+{{end}}{{template "close" .}}{{end}}
 
 {{define "issues"}}{{template "open" .}}{{template "find" .}}
 <h1>Ended issues</h1>
@@ -96,8 +118,7 @@
 {{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
 <p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
-{{else}}<div class="list"><form id="list-inbox" method="get">{{if .Ended}}<input type="hidden" name="ended" value="1">{{end}}</form>
-<div class="picked">{{template "turn" .}}</div>
+{{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
 {{range .Groups}}<section class="group"><h2>{{.Label}} <span class="count">{{.Count}}</span></h2>
 {{template "rows" ($page.Requests .)}}</section>
 {{else}}<p class="empty">No request is open.</p>{{end}}</div>
@@ -289,7 +310,9 @@
 {{define "option"}}<b>{{.Title}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span>{{.Follows}}</span>{{end}}
 
 {{define "action"}}<div class="action"><h3 class="question">{{.Title}}</h3>
-<p class="tags">{{range .Tags}}{{template "chip" .}} {{end}}</p>
+{{template "asked" .}}</div>{{end}}
+
+{{define "asked"}}<p class="tags">{{range .Tags}}{{template "chip" .}} {{end}}</p>
 {{with .Reason}}<p class="text">{{.}}</p>
 {{end}}{{with .Declined}}<p class="text">The last move was declined: {{.}}</p>
 {{end}}{{if .Asker}}<p class="quiet">Asked by {{template "names" .Asker}}, as action {{template "id" .ID}}</p>
@@ -318,7 +341,7 @@
 {{end}}{{if .Else}}<p>This cannot be answered here. A command at a terminal decides it:</p>
 <ul class="plain">{{range .Else}}<li><code>{{.}}</code></li>{{end}}</ul>
 {{end}}{{with .Change}}<p>Or use Change it on <a href="{{.}}">the page of the story</a>.</p>
-{{end}}</div>{{end}}
+{{end}}{{end}}
 
 {{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
 {{end}}{{end}}
@@ -353,13 +376,13 @@
 {{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back">Decline</button></p></form>{{end}}
 
 {{define "act"}}{{template "open" .}}{{template "find" .}}
-{{$page := .}}{{with .Asked}}<h1>{{.Says}}</h1>
+{{template "way" .Way}}{{$page := .}}{{with .Asked}}{{template "title" .Says}}
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
 {{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request") (eq .What "take")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
-{{template "back" .}}</section>
+{{with $page.Subject .}}{{template "fields" .}}{{end}}{{template "back" .}}</section>
 {{if and (eq .What "move") (eq .State "person")}}<section class="panel"><h2>Only a person may do this</h2>
 <p>No page moves a story. Whoever may do it runs <code>satelle move {{.About}} {{.To}}{{with .At}} --at {{.}}{{end}}</code> at a terminal.</p>
 {{with .Reason}}<p>Reason: {{.}}</p>
@@ -467,14 +490,16 @@
 {{template "close" .}}{{end}}
 
 {{define "story"}}{{template "open" .}}{{template "find" .}}
-{{$page := .}}{{$content := .Content}}{{with .Content}}<a class="back" href="{{$page.Back .Item}}" aria-label="Back to the list" title="Back to the list"><span aria-hidden="true">←</span></a>
-<h1>{{or .Item.Title .Item.ID}}</h1>
+{{$page := .}}{{$content := .Content}}{{with .Content}}{{template "way" $page.Way}}{{template "title" (or .Item.Title .Item.ID)}}
 {{template "stand" ($page.Stand .Item)}}
-{{$calls := $page.Calls .Item}}{{if $calls.Rows}}<section class="group"><h2>Action</h2>
-{{template "list" $calls}}</section>
-{{end}}{{range .Person}}{{if not (and .Aside $calls.Rows)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
-{{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{if .Now}}<section class="panel"><h2>Now</h2><ul class="plain">{{range .Now}}<li>{{if .Who}}<span title="{{$page.On .Worker}}">{{$page.Who .}}</span>{{with .Gate}} gate {{.}}{{end}}{{else}}{{$page.Says .}}{{end}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</li>{{end}}</ul></section>
-{{end}}{{with $page.Messages .Item true}}<section class="panel" id="messages"><h2>Messages to the orchestrator</h2>
+{{if .Item.Ended}}<p class="over" role="status">{{.Kind}} ended at {{.Item.Step}}, {{template "time" .Item.Entered}}.</p>
+{{end}}{{$called := $page.Called .Item}}{{with $called}}<section class="panel"><h2>Action</h2>
+{{template "action" .}}</section>
+{{end}}{{range .Person}}{{if not (and .Aside $called)}}<section class="panel"><h2>Needs a person</h2>{{with $page.Question .}}{{template "action" .}}{{else}}{{template "ask" .}}{{end}}</section>
+{{end}}{{end}}{{template "sent" ($page.Sent .Item.ID)}}{{with $page.Wished .Item}}<section class="panel" id="request"><h2>Request</h2>{{template "fields" .}}
+{{template "forms" ($page.Declines $content.Item)}}</section>
+{{end}}{{with $page.Standing .Item}}<section class="panel"><h2>Now</h2>{{template "fields" .}}</section>
+{{end}}{{with $page.Messages .Item}}<section class="panel" id="messages"><h2>Messages to the orchestrator</h2>
 {{template "messages" .}}</section>
 {{end}}<section class="panel"><h2>About</h2><dl class="fields">
 <dt>ID</dt><dd>{{template "id" .Item.ID}}</dd>
@@ -490,7 +515,7 @@
 {{end}}{{with .Item.Queue}}<dt>Queue</dt><dd>{{.}}</dd>
 {{end}}{{with .Item.Task}}<dt>Carried by</dt><dd><a href="{{$page.Story .}}">{{.}}</a></dd>
 {{end}}{{range $page.Alerted .Item}}<dt>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{.Text}}{{if not .At.IsZero}}{{template "time" .At}}{{end}}{{range .List}}<a href="{{.Href}}">{{.Text}}</a>{{end}}</dd>
-{{end}}{{if .Carries}}<dt>Carries</dt><dd>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
+{{end}}{{if .Carries}}<dt>Carries</dt><dd>{{.Carried.Count}}<br>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
 {{if .Spoken}}{{template "exchange" .Spoken}}{{else}}{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
 {{end}}{{end}}{{range $page.Writes .Item}}<section class="panel" id="write"><h2>Write to whoever asked</h2>
@@ -528,7 +553,7 @@
 <table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="?page={{$content.Number}}#e{{.Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="?event={{.Sequence}}#e{{.Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}

@@ -39,7 +39,7 @@ type overs struct {
 	part
 }
 
-func (p page) issueAt(id string) string { return p.Base + atIssues + "/" + url.PathEscape(id) }
+func (p page) issueAt(id string) string { return p.Base + viewAt(atIssues, id) }
 
 func (i issue) kind() string {
 	switch {
@@ -67,14 +67,14 @@ func (i issue) now() cloud.Issue {
 
 func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 	f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
-	id, stays := r.PathValue("issue"), ""
+	id, stays := r.PathValue("issue"), false
 	if err == nil {
 		level, unread := strconv.Atoi(r.PostFormValue("level"))
 		if err = errNotWhole; unread == nil && level >= 0 && level <= slows {
 			err = h.source.Clear(r.Context(), f.ID, id, level)
 		}
 		if err == nil {
-			stays, err = h.stays(r.Context(), f.ID, id)
+			stays, err = h.stays(r, id, level)
 		}
 	}
 	if err != nil {
@@ -82,24 +82,31 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	to := Address(f.ID) + atNow
-	if stays != "" {
-		to += "?" + url.Values{"open": {stays}, "stays": {stays}}.Encode()
+	if stays {
+		at, _ := url.Parse(sameView(r, Address(f.ID)+viewAt(atIssues, id)))
+		q := at.Query()
+		q.Set("stays", "1")
+		at.RawQuery = q.Encode()
+		to = at.String()
 	}
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (h *Pages) stays(ctx context.Context, factory, id string) (key string, err error) {
-	_, err = h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
-		if err := h.meets(ctx, k); err != nil {
+func (h *Pages) stays(r *http.Request, id string, level int) (stays bool, err error) {
+	record, err := h.recorded(r, id)
+	if err != nil || !record.Ended.IsZero() {
+		return false, err
+	}
+	record.Cleared = record.Level <= level
+	_, err = h.read(r.Context(), r.PathValue("factory"), engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
+		if err := h.meets(r.Context(), k); err != nil {
 			return Answer{}, err
 		}
-		seen, _ := parted(k.found(time.Now()), h.source.Issues(ctx, factory))
-		if i := slices.IndexFunc(seen, func(i issue) bool { return i.record.ID == id }); i >= 0 {
-			key = seen[i].Key
-		}
+		seen, _ := parted(k.found(time.Now()), []cloud.Issue{record})
+		stays = len(seen) != 0
 		return Answer{}, nil
 	})
-	return key, err
+	return stays, err
 }
 
 func (h *Pages) recorded(r *http.Request, id string) (i cloud.Issue, err error) {
@@ -114,12 +121,44 @@ func (h *Pages) recorded(r *http.Request, id string) (i cloud.Issue, err error) 
 }
 
 func (h *Pages) issue(w http.ResponseWriter, r *http.Request) {
-	i, err := h.recorded(r, r.PathValue("issue"))
+	c, err := h.trouble(r)
 	if err != nil {
 		h.site.Fault(w, r, err)
 		return
 	}
-	h.page("issue", func(*kept, *http.Request) (string, any, bool) { return i.ID, i, true })(w, r)
+	h.page("issue", func(*kept, *http.Request) (string, any, bool) { return c.ID, c, true })(w, r)
+}
+
+func (h *Pages) trouble(r *http.Request) (c trouble, err error) {
+	factory, id := r.PathValue("factory"), r.PathValue("issue")
+	if h.source.Access(r.Context(), factory).May(engine.RightSee) {
+		open := h.source.Issues(r.Context(), factory)
+		if n := slices.IndexFunc(open, func(i cloud.Issue) bool { return i.ID == id }); n >= 0 {
+			return trouble{Issue: open[n], open: true}, nil
+		}
+	}
+	if c.Issue, err = h.recorded(r, id); err != nil {
+		return c, err
+	}
+	in := address{path: atIssues, query: url.Values{}}
+	if a, ok := (&kept{}).listIn(r.URL.Query().Get(inList)); ok {
+		in = a
+	}
+	if in.path != atIssues {
+		return c, nil
+	}
+	first := max(0, (pageOf(in.query)-1)*rows-1)
+	all, err := h.source.Ended(r.Context(), factory, first, rows+2)
+	n := slices.IndexFunc(all, func(i cloud.Issue) bool { return i.ID == id })
+	c.before, c.after = around(n, len(all), func(i int) string {
+		return listedIn(viewAt(atIssues, all[i].ID), address{atIssues, url.Values{"page": {strconv.Itoa((first+i)/rows + 1)}}}.String())
+	})
+	return c, err
+}
+
+func pageOf(q url.Values) int {
+	at, _ := strconv.Atoi(q.Get("page"))
+	return min(max(at, 1), 1<<20)
 }
 
 func (h *Pages) ended(w http.ResponseWriter, r *http.Request) {
@@ -128,8 +167,7 @@ func (h *Pages) ended(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, ErrNotFound)
 		return
 	}
-	at, _ := strconv.Atoi(query.Get("page"))
-	at = min(max(at, 1), 1<<20)
+	at := pageOf(query)
 	all, err := h.source.Ended(r.Context(), factory, (at-1)*rows, rows+1)
 	if err != nil {
 		h.site.Fault(w, r, err)
@@ -178,15 +216,13 @@ func (page) recorded(i cloud.Issue) []field {
 	return fields
 }
 
-func (p page) Record() []field { return p.recorded(p.Content.(cloud.Issue)) }
-
 func (p page) Past() table {
 	t, all := p.table("ended", fmt.Sprintf("No issue has ended in the last %d days.", cloud.IssueLife/day)), p.Content.(overs)
 	t.lists()
 	t.part = all.part
 	for _, i := range all.issues {
-		t.Rows = append(t.Rows, row{Key: i.ID, Cells: inPlaces(cell{ID: i.ID}, plain(chip{Text: issueEnded}), cell{Names: [][]chip{named(mendNobody)}},
-			cell{Href: p.issueAt(i.ID), Title: i.Place + ": " + i.Words}, p.age(i.Began))})
+		t.Rows = append(t.Rows, row{Key: i.ID, Value: i.ID, path: viewAt(atIssues, i.ID), Cells: inPlaces(cell{ID: i.ID}, plain(chip{Text: issueEnded}), cell{Names: [][]chip{named(mendNobody)}},
+			cell{Href: p.link(viewAt(atIssues, i.ID)), Title: i.Place + ": " + i.Words}, p.age(i.Began))})
 	}
 	return t
 }

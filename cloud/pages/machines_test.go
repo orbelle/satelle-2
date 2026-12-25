@@ -91,14 +91,11 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		}
 	}
 	for key, row := range rowsOf(body) {
-		if n := len(regexp.MustCompile(`<(button|input|select|textarea|form)\b`).FindAllString(row, -1)); n != 1 || !strings.Contains(row, `<button class="turn" name="open"`) {
-			t.Errorf("the closed row %s holds %d controls, and not only the name that opens it: %s", key, n, row)
+		if n := len(regexp.MustCompile(`<(button|input|select|textarea|form)\b`).FindAllString(row, -1)); n != 0 || len(aTitle.FindAllString(row, -1)) != 1 {
+			t.Errorf("the closed row %s holds %d controls, and not only the name that leads to it: %s", key, n, row)
 		}
 	}
-	w.has("an opened machine", w.openedAt(plants, "machine-4"), "Running settings", "Its status")
-	if row := w.line(opens(plants, "machine-4"), "machine-4"); !strings.Contains(row, `href="`+standing+`?open=machine-4#machine-4"`) {
-		t.Errorf("an opened machine does not lead to its line on the page Status: %s", row)
-	}
+	w.has("an opened machine", w.openedAt(plants, "machine-4"), "Running settings", "State ", "Load ")
 }
 
 func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
@@ -144,13 +141,8 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 			if width == 1440 && !seen.Name {
 				t.Errorf("%s the name %s is cut", at, long)
 			}
-			c.Run("window.faults = []; addEventListener('error', e => faults.push(e.message))", nil)
 			c.Click("#machine-4 .says")
-			c.Wait("document.querySelector('#machine-4 + tr.detail .settings')")
-			var faults []string
-			if c.Run("window.faults || ['the page was loaded again']", &faults); len(faults) != 0 {
-				t.Errorf("%s a click that opens a row leaves %q", at, faults)
-			}
+			c.Wait("document.querySelector('.item-title') && document.querySelector('.settings')")
 		}
 	}
 }

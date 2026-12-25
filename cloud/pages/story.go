@@ -13,6 +13,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -22,6 +23,8 @@ type part struct {
 	name, at                    string
 	query                       url.Values
 }
+
+func (p part) ID() string { return p.name }
 
 func (p part) To(page int) string {
 	q := maps.Clone(p.query)
@@ -41,22 +44,35 @@ func cut[T any](list []T, size int, query url.Values, name string) ([]T, part) {
 
 func (t told) Stands(i int) bool { return i == len(t.Way)-1 }
 
-func (p page) Back(it *engine.Item) string {
-	at := p.kept.leads(it.ID)
-	if at == "" {
-		at = atStories + "?" + url.Values{"ended": {"1"}, "open": {it.ID}}.Encode()
+func (t told) event(q url.Values, sequence uint64) string {
+	if in := t.part.query.Get(inList); in != "" {
+		q.Set(inList, in)
 	}
-	return p.Base + at + "#s-" + url.PathEscape(it.ID)
+	return "?" + q.Encode() + "#e" + strconv.FormatUint(sequence, 10)
 }
 
-func (t told) about() []string { return append(t.answer, t.Item.ID) }
+func (t told) Opens(sequence uint64) string {
+	return t.event(url.Values{"event": {strconv.FormatUint(sequence, 10)}}, sequence)
+}
+
+func (t told) Closes(sequence uint64) string {
+	return t.event(url.Values{"page": {strconv.Itoa(t.Number)}}, sequence)
+}
+
+func (t told) Kind() string { return "This " + kindOf(t.Item) }
+
+func (t told) about() []string {
+	if t.Item.Process {
+		return append(t.answer, t.Item.ID, cloud.AboutProcess)
+	}
+	return append(t.answer, t.Item.ID)
+}
 
 type told struct {
 	Item     *engine.Item
 	Mark     string
 	Way      []visit
 	Last     string
-	Now      []line
 	Person   []line
 	Gates    []gate
 	Criteria []engine.Judged
@@ -103,30 +119,17 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		}
 	}
 	mine := func(l line) bool { return l.Item == it.ID }
-	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold) {
-		if mine(l) {
-			t.Now = append(t.Now, l)
-		}
-	}
 	for _, l := range k.status.waiting() {
-		switch e := k.placed[it.ID]; {
-		case !mine(l):
-		case e.listed() && k.turn(e) == engine.Operator:
+		if e := k.placed[it.ID]; mine(l) && e.listed() && k.turn(e) == engine.Operator {
 			if question := k.station(it); question != nil {
 				l.Ask = question.ID
 			}
 			t.Person = append(t.Person, l)
-		default:
-			t.Now = append(t.Now, l)
 		}
 	}
 	moves := len(k.calls(k.placed[it.ID].it)) == 0 && engine.Mover(k.applied, k.state, it.ID) == engine.Orchestrator
 	for _, l := range k.status.Person {
-		switch {
-		case !mine(l):
-		case l.Aside && moves:
-			t.Now = append(t.Now, l)
-		default:
+		if mine(l) && !(l.Aside && moves) {
 			t.Person = append(t.Person, l)
 		}
 	}

@@ -115,12 +115,12 @@ func TestTheLastWhoManagesIsToldWhyTheyStay(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.source.crew = staffed()
-	row := w.line(opens(membersAt, "member-ann"), "member-ann")
+	row := w.viewed(membersAt, "member-ann")
 	w.has("the last who manages", words(row), lastOne, "Give this role")
 	if strings.Contains(row, `value="out"`) || strings.Count(row, "<option") != 1 || !strings.Contains(row, "<option selected>keeper</option>") {
 		t.Errorf("the last who manages is offered to leave or to be lowered: %s", row)
 	}
-	if other := w.line(opens(membersAt, "member-bo"), "member-bo"); !strings.Contains(other, `value="out"`) || strings.Count(other, "<option") != 3 {
+	if other := w.viewed(membersAt, "member-bo"); !strings.Contains(other, `value="out"`) || strings.Count(other, "<option") != 3 {
 		t.Errorf("another member is offered %s", other)
 	}
 }
@@ -189,15 +189,15 @@ func TestPeopleAndServicesAreAddedChangedAndTakenOutOnAPhoneWithoutScriptsByTheK
 	did(cloud.CrewChange{Do: pages.DoInvite, Name: "eve" + long, Role: "mute", Address: "eve@example.com"})
 	readable("the link")
 
-	press("#member-bo .turn", "document.querySelector('#member-bo + tr.detail')")
-	readable("the open row")
-	reach("#member-bo + tr.detail select")
+	press("#member-bo .title", "document.querySelector('.item-title')?.textContent === 'bo'")
+	readable("the member")
+	reach(".entries select")
 	c.Press("ArrowUp")
-	press("#member-bo + tr.detail button[value=role]", "!document.querySelector('tr.detail') && !document.querySelector('.sure')")
+	press(".entries button[value=role]", "!document.querySelector('.item-title') && document.querySelector('#member-ann') && !document.querySelector('.sure')")
 	did(cloud.CrewChange{Do: pages.DoRole, Name: "bo", Role: "mute"})
 
-	press("#member-bo .turn", "document.querySelector('#member-bo + tr.detail')")
-	press("#member-bo + tr.detail button[value=out]", "document.querySelector('.sure h2')?.innerText === 'Take bo out of Scriptorium?'")
+	press("#member-bo .title", "document.querySelector('.item-title')?.textContent === 'bo'")
+	press(".entries button[value=out]", "document.querySelector('.sure h2')?.innerText === 'Take bo out of Scriptorium?'")
 	readable("the question")
 	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
 	did(cloud.CrewChange{Do: pages.DoOut, Name: "bo", Role: "reader"})
@@ -215,7 +215,7 @@ func TestPeopleAndServicesAreAddedChangedAndTakenOutOnAPhoneWithoutScriptsByTheK
 		}
 	}
 	c.Look(360, 800, "light", "reduce")
-	const adds, row = ".panel .filters ", "#member-monitor + tr.detail "
+	const adds, row = ".panel .filters ", ".entries .panel "
 	reach(adds + "[name=name]")
 	c.Type("sensor" + long)
 	reach(adds + "[name=role]")
@@ -224,20 +224,20 @@ func TestPeopleAndServicesAreAddedChangedAndTakenOutOnAPhoneWithoutScriptsByTheK
 	did(cloud.CrewChange{Do: pages.DoService, Name: "sensor" + long, Role: "mute"})
 	readable("the key")
 
-	press("#member-monitor .turn", "document.querySelector('"+row+"')")
-	readable("the open row of a service")
+	press("#member-monitor .title", "document.querySelector('.item-title')?.textContent === 'monitor'")
+	readable("a service")
 	reach(row + "select")
 	c.Press("ArrowUp")
-	press(row+"button[value=role]", "!document.querySelector('tr.detail') && !document.querySelector('.sure')")
+	press(row+"button[value=role]", "!document.querySelector('.item-title') && document.querySelector('#member-ann') && !document.querySelector('.sure')")
 	did(cloud.CrewChange{Do: pages.DoRole, Name: "monitor", Role: "keeper"})
 
-	press("#member-monitor .turn", "document.querySelector('"+row+"')")
+	press("#member-monitor .title", "document.querySelector('.item-title')?.textContent === 'monitor'")
 	press(row+"button[value=rekey]", "document.querySelector('.sure h2')?.innerText === 'Replace the key of monitor in Scriptorium?'")
 	readable("the question about the key")
 	press(".sure button", "document.querySelector('#key')?.innerText === 'the-key-of-monitor'")
 	did(cloud.CrewChange{Do: pages.DoRekey, Name: "monitor", Role: "reader"})
 
-	press("#member-monitor .turn", "document.querySelector('"+row+"')")
+	press("#member-monitor .title", "document.querySelector('.item-title')?.textContent === 'monitor'")
 	press(row+"button[value=out]", "document.querySelector('.sure h2')?.innerText === 'Take monitor out of Scriptorium?'")
 	press(".sure button", "!document.querySelector('.sure') && document.querySelector('#member-ann')")
 	did(cloud.CrewChange{Do: pages.DoOut, Name: "monitor", Role: "reader"})
@@ -262,7 +262,7 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 	row := w.openedAt(membersAt, "member-monitor")
 	w.has("a service", row, "Kind kind :service", "May "+posts, "Comes in with a key", "Last posted "+posted.UTC().Format("2006-01-02 15:04"), "Give this role", "Take out", "Replace the key")
 	w.has("a service that never posted", w.openedAt(membersAt, "member-silent"), "Last posted not posted yet")
-	person := words(w.line(opens(membersAt, "member-bo"), "member-bo"))
+	person := words(w.viewed(membersAt, "member-bo"))
 	if strings.Contains(row, "Has now") || strings.Contains(row, "Last here") || strings.Contains(person, "Replace the key") || strings.Contains(person, "kind :service") {
 		t.Errorf("a service or a person is shown what is not theirs: %s, %s", row, person)
 	}

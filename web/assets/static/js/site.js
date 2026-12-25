@@ -1,7 +1,7 @@
 // The only script: it applies the saved colour theme before first paint,
 // then shows the theme toggle and the copy buttons, makes each ID on the pages
-// of the factories copy itself, counts ages on, opens a row of a list where it
-// is without moving it, leads back to the place in a list, reads the numbers
+// of the factories copy itself, counts ages on, lets a press anywhere on a row
+// of a list open its item, leads back to the place in a list, reads the numbers
 // of the list of factories and refreshes their pages.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
@@ -220,14 +220,14 @@
     }
   }
 
-  function unfold(event) {
+  function openRow(event) {
     var row = event.target.closest('tr.row');
-    if (!row || event.target.closest('a, button, [data-id]') || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey || String(getSelection())) {
+    if (!row || event.target.closest('a, button, [data-id]') || !plain(event) || String(getSelection())) {
       return;
     }
-    var turn = row.querySelector('.turn');
-    if (turn) {
-      turn.click();
+    var title = row.querySelector('a.title');
+    if (title) {
+      title.click();
     }
   }
 
@@ -269,8 +269,7 @@
       case 'A':
         return name + node.getAttribute('href');
       case 'BUTTON':
-        // The button of a row has another name once the row is open.
-        return name + (node.classList.contains('turn') ? '' : node.name) + '|' + node.value;
+        return name + node.name + '|' + node.value;
       case 'INPUT':
         return name + node.type + '|' + node.name;
     }
@@ -379,14 +378,13 @@
     kept = scrollY;
   }
 
-  // Changes the page, and leaves what is read where it is: the line, if one is given.
-  function still(change, line) {
-    if (!scrollY && !line) {
+  // Changes the page, and leaves what is read where it is.
+  function still(change) {
+    if (!scrollY) {
       change();
       document.getElementById('main').style.minHeight = '';
       return;
     }
-    var place = line && line.getBoundingClientRect().top;
     var seen = [];
     document.querySelectorAll('main h1, main h2, main h3, main p, main li, main dt, main tr, main form').forEach(function (e) {
       var at = e.getBoundingClientRect();
@@ -395,10 +393,6 @@
       }
     });
     change();
-    if (line && line.isConnected) {
-      reach(scrollY + line.getBoundingClientRect().top - place);
-      return;
-    }
     // Most of what was in view stays; one row alone may have gone elsewhere.
     var moved = seen.filter(function (e) { return e[0].getClientRects().length; })
       .map(function (e) { return e[0].getBoundingClientRect().top - e[1]; })
@@ -409,21 +403,34 @@
     kept = scrollY;
   }
 
-  // The place in the last list of this tab, which its story leads back to.
-  function lastPlace() {
+  // The places in the last lists of this tab, which their items lead back to.
+  function places() {
     try {
-      return JSON.parse(sessionStorage.getItem('satelle-place'));
+      return JSON.parse(sessionStorage.getItem('satelle-places')) || [];
     } catch (e) {
-      return null;
+      return [];
     }
   }
 
-  function save(place) {
+  function save(all) {
     try {
-      sessionStorage.setItem('satelle-place', JSON.stringify(place));
+      sessionStorage.setItem('satelle-places', JSON.stringify(all.slice(0, 10)));
     } catch (e) {
       /* the way back leads to the list, and not to the place in it */
     }
+  }
+
+  // The address of a list, without the item that it is asked for and the order of its filters.
+  function listAt(address) {
+    var at = new URL(address, document.URL);
+    at.searchParams.delete('in');
+    at.searchParams.delete('at');
+    at.searchParams.sort();
+    return at.pathname.replace(/\/now$/, '/') + '?' + at.searchParams;
+  }
+
+  function plain(event) {
+    return !(event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey);
   }
 
   function here() {
@@ -433,50 +440,60 @@
 
   function leave() {
     var rows = Array.from(document.querySelectorAll('tr.row[id]'));
-    if (!rows.length || document.querySelector('.back')) {
+    if (!rows.length) {
       return;
     }
     function top(row) { return row.getBoundingClientRect().top; }
     var row = rows.find(function (e) { return top(e) >= 0; }) || rows[rows.length - 1];
-    save({ at: here(), row: row.id, top: top(row) });
+    var at = listAt(here());
+    save([{ at: at, row: row.id, top: top(row) }].concat(places().filter(function (place) { return place.at !== at; })));
   }
 
   function come(event) {
     if (event.persisted) {
       return;
     }
-    var place = lastPlace();
+    var all = places();
+    var place = all.find(function (e) { return e.at === listAt(here()); });
     var way = performance.getEntriesByType('navigation')[0];
     var again = place && place.back || way && /^(reload|back_forward)$/.test(way.type);
     if (place && place.back) {
       delete place.back;
-      save(place);
+      save(all);
     }
-    var row = again && place && place.at === here() && document.getElementById(place.row);
-    if (row) {
-      reach(scrollY + row.getBoundingClientRect().top - place.top);
+    var row = again && place && document.getElementById(place.row);
+    if (!row) {
       return;
     }
-    var at = new URL(document.URL);
-    var open = at.searchParams.getAll('open').pop();
-    var turn = Array.from(document.querySelectorAll('.turn[name=shut]')).find(function (e) { return e.value === open; });
-    row = !at.hash && turn && turn.closest('tr');
-    if (row && row.getBoundingClientRect().bottom > innerHeight * 2 / 3) {
-      row.scrollIntoView({ behavior: 'instant' });
+    reach(scrollY + row.getBoundingClientRect().top - place.top);
+    var item = document.querySelector('tr.row:target');
+    var at = item && item.getBoundingClientRect();
+    if (at && (at.top < 0 || at.bottom > innerHeight)) {
+      item.scrollIntoView({ behavior: 'instant', block: 'center' });
       kept = scrollY;
     }
   }
 
   function goBack(event) {
     var arrow = event.target.closest('a.back');
-    var place = lastPlace();
-    if (!arrow || !place || event.button || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey ||
-      place.at.indexOf(new URL('.', arrow.href).pathname) !== 0) {
+    if (!arrow || !plain(event)) {
       return;
     }
-    place.back = true;
-    save(place);
-    arrow.href = place.at;
+    var all = places();
+    all.forEach(function (place) {
+      place.back = place.at === listAt(arrow.href);
+    });
+    save(all);
+  }
+
+  // The item before or after takes the place of the one that is shown, so that
+  // the browser goes back to the list.
+  function goBeside(event) {
+    var to = event.target.closest('.to-items a[rel]');
+    if (to && plain(event)) {
+      event.preventDefault();
+      location.replace(to.href);
+    }
   }
 
   function request(address) {
@@ -596,9 +613,9 @@
       return Boolean(String(s)) && s.containsNode(main, true);
     }
 
-    // Shows a page that was fetched, once no text is selected or a line was pressed.
-    function put(line) {
-      if (!held || !line && selected()) {
+    // Shows a page that was fetched, once no text is selected.
+    function put() {
+      if (!held || selected()) {
         return false;
       }
       var now = held;
@@ -609,25 +626,18 @@
         for (var e = document.activeElement; e && e !== document.body; e = e.parentElement) {
           ring.push(e);
         }
-        // What was typed in a row goes with it once the person closes it.
-        main.querySelectorAll('.turn[name=open]').forEach(function (turn) {
-          var detail = turn.closest('tr').nextElementSibling;
-          if (detail) {
-            detail.remove();
-          }
-        });
         changed = children(main, now.getElementById('main'));
         changed = children(document.querySelector('.site-header nav'), now.querySelector('.site-header nav')) || changed;
         if (last.node && !last.node.isConnected) {
           claim(last.node);
         }
-        var focus = ring.find(function (e) { return e.isConnected && e.tabIndex >= 0; }) || ring.length && main;
+        var focus = ring.find(function (e) { return e.isConnected && (e.tabIndex >= 0 || e.autofocus); }) || ring.length && main;
         if (focus && focus !== document.activeElement) {
           focus.focus({ preventScroll: true });
         }
         copies();
         shown();
-      }, line);
+      });
       document.title = now.title;
       bar.setAttribute('data-ask', now.getElementById('refresh').getAttribute('data-ask'));
       var token = now.querySelector('#account input[name=form]');
@@ -737,48 +747,8 @@
       });
     }
 
-    // Opens or closes a row in the page that is shown, and leaves its line where it is.
-    function turn(event) {
-      var by = event.submitter;
-      if (!by || !by.classList.contains('turn')) {
-        return;
-      }
-      event.preventDefault();
-      var line = by.closest('tr');
-      var asked = new URLSearchParams();
-      Array.from(by.form.elements).forEach(function (field) {
-        if (field.tagName === 'INPUT' && field.name) {
-          asked.append(field.name, field.defaultValue);
-        }
-      });
-      document.querySelectorAll('.turn[name=shut]').forEach(function (other) {
-        if (!line.parentNode.contains(other)) {
-          asked.append('open', other.value);
-        }
-      });
-      asked.append(by.name, by.value);
-      var address = new URL(by.form.action);
-      address.search = asked;
-      address.hash = by.getAttribute('formaction');
-      history.replaceState(history.state, '', address);
-      by.setAttribute('aria-expanded', by.name === 'open');
-      by.name = by.name === 'open' ? 'shut' : 'open';
-      begin();
-      get(link.href).then(function (page) {
-        mark = take(page);
-        put(line);
-        good();
-        end('');
-      }).catch(function (error) {
-        // The row opens with the next page that comes.
-        mark = '';
-        end(bad(error));
-      });
-    }
-
     button.hidden = false;
     link.hidden = true;
-    document.addEventListener('submit', turn);
     button.addEventListener('click', press);
     ['mousedown', 'click', 'keydown', 'keyup', 'wheel', 'touchstart', 'touchmove'].forEach(function (sign) {
       document.addEventListener(sign, use, { capture: true, passive: true });
@@ -849,8 +819,9 @@
       document.addEventListener('click', clickId);
       document.addEventListener('keydown', pressId);
     }
-    document.addEventListener('click', unfold);
+    document.addEventListener('click', openRow);
     document.addEventListener('click', goBack);
+    document.addEventListener('click', goBeside);
     addEventListener('pagehide', leave);
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');

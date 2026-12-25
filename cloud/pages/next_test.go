@@ -85,11 +85,11 @@ func TestAC3AnAIClientReadsAllThatIsToBeFinishedNext(t *testing.T) {
 	if !strings.Contains(known[" full"], nasty(90)) || known["new_0 above"] != nasty(90) {
 		t.Errorf("AC4: the reasons are not told in whole: %d and %d bytes", len(known[" full"]), len(known["new_0 above"]))
 	}
-	walk(w, "what to finish next", func(n pages.NextAnswer) string { return n.Story }, func(n pages.NextAnswer) string { return `id="s-` + n.Story + `"` }, func(page int) (pages.List[pages.NextAnswer], string) {
+	walk(w, "what to finish next", func(n pages.NextAnswer) string { return n.Story }, func(n pages.NextAnswer) string { return `data-id="` + n.Story + `"` }, func(page int) (pages.List[pages.NextAnswer], string) {
 		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, page, 1, 1))
 		return o.Next, at
 	})
-	walk(w, "what was let in above the limit", func(a pages.AboveAnswer) string { return a.Story }, func(a pages.AboveAnswer) string { return `id="s-` + a.Story + `"` }, func(page int) (pages.List[pages.AboveAnswer], string) {
+	walk(w, "what was let in above the limit", func(a pages.AboveAnswer) string { return a.Story }, func(a pages.AboveAnswer) string { return `data-id="` + a.Story + `"` }, func(page int) (pages.List[pages.AboveAnswer], string) {
 		o, at := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, page, 1))
 		return o.Above, at
 	})

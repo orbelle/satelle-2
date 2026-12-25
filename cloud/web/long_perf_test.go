@@ -66,7 +66,7 @@ func TestPerformanceOfALargeFactoryAnswersWithinASecond(t *testing.T) {
 	if got := l.fetch("/f/north/", ""); got.status != http.StatusOK {
 		t.Fatalf("the first page answers %d", got.status)
 	}
-	const path = "/f/north/performance?days=28&open=repository-north"
+	const path = "/f/north/performance/repository-north?days=28"
 	ask := func(when string) {
 		t.Helper()
 		began := time.Now()

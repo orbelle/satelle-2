@@ -59,8 +59,8 @@ func (w *world) offers(path string, person ...string) (texts []string) {
 func (w *world) offersOpened(path string, person ...string) (texts []string) {
 	w.t.Helper()
 	w.same("the closed entries of "+path, w.offers(path, person...))
-	for _, key := range entriesOf(w.page(path)) {
-		texts = append(texts, w.offers(opens(path, key), person...)...)
+	for _, to := range leadsOf(w.page(path)) {
+		texts = append(texts, w.offers(to, person...)...)
 	}
 	return texts
 }
@@ -81,8 +81,8 @@ func (w *world) form(path, text string) offered {
 	w.t.Helper()
 	body := w.page(path)
 	all := forms(body)
-	for _, key := range entriesOf(body) {
-		all = append(all, forms(w.page(opens(path, key)))...)
+	for _, to := range leadsOf(body) {
+		all = append(all, forms(w.page(to))...)
 	}
 	i := slices.IndexFunc(all, func(o offered) bool { return strings.Contains(o.text, text) })
 	if i < 0 {
@@ -262,7 +262,7 @@ func TestAC3OnlyAPersonTheFactoryNamesSeesTheActsTheyMayDo(t *testing.T) {
 	w.same("AC3: bo, who has no role", w.offers("/f/fac_1/stories/sto_1", "bo"))
 	w.same("AC3: bo", w.offersOpened(home+"needs", "bo"), "Start monday")
 	w.same("AC3: bo", w.offers(home+"queues/monday", "bo"), "Start monday")
-	for _, path := range []string{home, home + "needs", home + "needs?open=sto_3", home + "needs?open=queue-monday", home + "queues/monday", "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
+	for _, path := range []string{home, home + "needs", home + "needs?open=sto_3", home + "queues/monday", filter("queues/monday"), "/f/fac_1/stories/sto_1", "/f/fac_1/stories/sto_3"} {
 		w.same("AC3: eve, whom the factory does not name", w.offers(path, "eve"))
 		w.hides(path, "satelle move", "satelle answer", "satelle start", "REASON")
 	}

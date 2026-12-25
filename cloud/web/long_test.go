@@ -231,6 +231,9 @@ var routes = map[string]string{
 	"/f/north/machines":             "GET /f/{factory}/machines",
 	"/f/north/performance":          "GET /f/{factory}/performance",
 	"/f/north/stories/sto_00000000": "GET /f/{factory}/stories/{item}",
+	"/f/north/stories/sto_00000001?in=stories%3Fq%3Dstory": "GET /f/{factory}/stories/{item}",
+	"/f/north/needs/sto_00000002":                          "GET /f/{factory}/needs/{item}",
+	"/f/north/performance/repository-north":                "GET /f/{factory}/performance/{key}",
 }
 
 func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
@@ -279,8 +282,9 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 
 	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
 	key, id := l.issue()
-	for _, path := range []string{home, home + "?open=" + key} {
-		if got := l.ask(path, routes[home], ""); got.status != http.StatusOK || !strings.Contains(got.body, id) || got.rows > quiet.rows+1 || got.statements != quiet.statements {
+	machine := strings.Replace(key, "issue-lacks", "machine", 1)
+	for path, route := range map[string]string{home: routes[home], home + "issues/" + id: "GET /f/{factory}/issues/{issue}", home + "machines/" + machine: "GET /f/{factory}/machines/{key}"} {
+		if got := l.ask(path, route, ""); got.status != http.StatusOK || !strings.Contains(got.body, id) && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+1 || got.statements != quiet.statements {
 			t.Errorf("AC2: with an issue %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
 	}
@@ -341,7 +345,7 @@ func TestTheServerKeepsNoMoreThanItsSettingAC6(t *testing.T) {
 func (l *large) sizes() {
 	l.t.Helper()
 	const most = 300 << 10
-	story := regexp.MustCompile(`(?:href="/f/north/stories/|name="open" value=")(sto_[0-9a-f]+)`)
+	story := regexp.MustCompile(`href="/f/north/(?:stories|needs)/(sto_[0-9a-f]+)`)
 	stories := map[string]bool{}
 	visited := map[string]bool{}
 	todo := slices.Sorted(maps.Keys(routes))
@@ -387,7 +391,7 @@ func (l *large) sizes() {
 		l.t.Errorf("AC4: the pages of stories lead to %d stories, and not %d", len(stories), manyStories)
 	}
 	script := browsertest.New(l.t, nil).Open(l.server + assets.Path("js/site.js"))
-	if script.Status != http.StatusOK || strings.Count(script.Body, "fetch(") != 1 || regexp.MustCompile(`XMLHttpRequest|EventSource|WebSocket|sendBeacon|setInterval|location`).MatchString(script.Body) {
+	if script.Status != http.StatusOK || strings.Count(script.Body, "fetch(") != 1 || regexp.MustCompile(`XMLHttpRequest|EventSource|WebSocket|sendBeacon|setInterval|location(\.href)?\s*=|location\.(reload|assign)`).MatchString(script.Body) {
 		l.t.Errorf("AC3: the script of the pages asks the server in another way than by its one short request, or is not there: %d", script.Status)
 	}
 }

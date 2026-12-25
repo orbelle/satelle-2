@@ -54,7 +54,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 		t.Errorf("after it was sent the message does not stand on the page:\n%s", stands)
 	}
 	w.await("the letter is under Actions with its message", func() bool {
-		return strings.Contains(shown(w.open("/f/trial/needs?open="+id)), "Message a message waits for the orchestrator")
+		return strings.Contains(shown(w.item("/f/trial/needs?open="+id).Body), "Message a message waits for the orchestrator")
 	})
 	var asked struct{ Wishes []struct{ ID uint64 } }
 	m.reads(&asked, "status")
@@ -70,7 +70,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if page := w.open("/f/trial/stories/" + id); !strings.Contains(page, "on hold until it is taken off: the stamps are gone") {
 		t.Errorf("the page does not say what ends the hold:\n%s", page)
 	}
-	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</button>") {
+	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</a>") {
 		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
 	who := func(show string) string {
@@ -94,7 +94,7 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {
 		t.Errorf("the page does not say that the letter complied:\n%s", said)
 	}
-	if stories := w.browser.Click(letter, "category:letter"); stories.URL.Path != "/f/trial/stories" || !strings.Contains(stories.Body, ">A letter</button>") {
+	if stories := w.browser.Click(letter, "category:letter"); stories.URL.Path != "/f/trial/stories" || !strings.Contains(stories.Body, ">A letter</a>") {
 		t.Errorf("the category of the letter leads to %s, which shows:\n%s", stories.URL, shown(stories.Body))
 	}
 	list := w.browser.Open(w.server + "/f/")
@@ -152,14 +152,14 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 	}
 	w.await("this machine is prime", func() bool { return m.status().prime() })
 	row := m.shownAs()
-	at := w.server + "/f/trial/machines?open=" + row
+	at := "/f/trial/machines?open=" + row
 	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?name="set\.machine\.items"`)
 	change := func(values url.Values) *browsertest.Page {
 		t.Helper()
 		var page *browsertest.Page
 		var action []string
 		w.await("the opened machine has a form", func() bool {
-			page = w.browser.Open(at)
+			page = w.item(at)
 			action = form.FindStringSubmatch(page.Body)
 			return action != nil
 		})
@@ -180,18 +180,18 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 
 	m.ok("setting", "machine.items=5", "--machine", name, "I work at it")
 	w.await("the page shows what was changed at the terminal", func() bool { return most() == "5" })
-	if said := shown(w.browser.Open(at).Body); !strings.Contains(said, "I work at it") {
+	if said := shown(w.item(at).Body); !strings.Contains(said, "I work at it") {
 		t.Errorf("the opened machine does not say why it was changed at the terminal:\n%s", said)
 	}
 
 	w.browser.Follow(change(url.Values{"set.machine.load.cpu": {"70"}, "reason": {"it is hot"}}))
 	w.await("the opened machine says why a limit alone is refused", func() bool {
-		return regexp.MustCompile(`set machine\.load\.cpu to 70 on \S+ was refused ?: .*it needs down and up`).MatchString(shown(w.browser.Open(at).Body))
+		return regexp.MustCompile(`set machine\.load\.cpu to 70 on \S+ was refused ?: .*it needs down and up`).MatchString(shown(w.item(at).Body))
 	})
 
 	w.browser.Follow(change(url.Values{"back": {"machine.items"}, "reason": {"I am away"}}))
 	w.await("the opened machine says that the value was taken back", func() bool {
-		return regexp.MustCompile(`take back machine\.items on \S+ was carried out`).MatchString(shown(w.browser.Open(at).Body))
+		return regexp.MustCompile(`take back machine\.items on \S+ was carried out`).MatchString(shown(w.item(at).Body))
 	})
 	if said := set(); strings.Contains(said, "I work at it") || most() == "5" {
 		t.Errorf("after it was taken back the line says %q, and satelle setting:\n%s", most(), said)
@@ -214,11 +214,11 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	var page *browsertest.Page
 	var action []string
 	w.await("the page asks for the decision", func() bool {
-		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	if said := shown(page.Body); !regexp.MustCompile(`operator Which ink \(A letter\) .*Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back`).MatchString(said) {
+	if said := shown(page.Body); !regexp.MustCompile(`Which ink who ?: ?operator kind ?: ?decide story ?: ?` + id + ` waiting ?: ?.*Both cost money.*Black It is dear Blue recommended It fades.*Reason Needed for None of these and Send back Choose None of these Send back Open the story that waits: A letter`).MatchString(said) {
 		t.Errorf("the page shows the decision as:\n%s", said)
 	}
 	if said := m.ok("status"); !regexp.MustCompile(`(?m)^  ` + id + ` +\S+ +operator +A letter `).MatchString(said) {
@@ -235,7 +235,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	if row == nil {
 		t.Fatalf("Actions does not list the answer:\n%s", shown(w.open("/f/trial/needs")))
 	}
-	opened := w.browser.Open(w.server + "/f/trial/needs?open=" + row[1])
+	opened := w.item("/f/trial/needs?open=" + row[1])
 	back := regexp.MustCompile(`<form method="post" action="([^"]+/back)">`).FindStringSubmatch(opened.Body)
 	if back == nil || !strings.Contains(shown(opened.Body), "Which ink: 2: Blue") {
 		t.Fatalf("Actions does not offer to take the answer back:\n%s", shown(opened.Body))
@@ -249,7 +249,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	})
 	m.ok("unhold", id)
 	w.await("the page asks for the decision again", func() bool {
-		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
@@ -297,11 +297,11 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 	var page *browsertest.Page
 	var action []string
 	w.await("the page asks whether the brig leaves", func() bool {
-		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})
-	if said := shown(page.Body); !regexp.MustCompile(`operator Shall the brig leave\? \(The brig\) .*Shall the brig leave\?.*Sail The ship leaves today\. Scuttle The ship is given up\.`).MatchString(said) {
+	if said := shown(page.Body); !regexp.MustCompile(`Shall the brig leave\? who.*Sail The ship leaves today\. Scuttle The ship is given up\. .*Open the story that waits: The brig`).MatchString(said) {
 		t.Errorf("the page shows the question as:\n%s", said)
 	}
 	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"answer": {"1"}, "reason": {"mind the reef"}}))
@@ -323,7 +323,7 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 	number := strings.TrimSpace(m.ok("ask", id, file))
 	form = regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]+)">.*?value="done"[^>]*>Done</button>`)
 	w.await("the page asks for the papers", func() bool {
-		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
 		return action != nil
 	})

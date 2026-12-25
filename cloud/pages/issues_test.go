@@ -110,8 +110,8 @@ func TestActiveSaysWhichMachinesAreInTroubleAndWhatFollows(t *testing.T) {
 	w.source.hosts = []cloud.Host{lacks}
 	w.shows("/f/", "Actions 0 Issues 1 Running 0")
 	w.equal("the views of a factory with an issue", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Machines 1", "Members", "Scriptorium 0")
-	if row := w.line(opens(home, "issue-lacks-5"), "issue-lacks-5"); !strings.Contains(row, `class="detail"`) || strings.Contains(row, "<form") || w.source.about != 0 {
-		t.Errorf("an open issue asks for an answer, or for %d acts: %s", w.source.about, row)
+	if view := w.viewed(home, "issue-lacks-5"); strings.Contains(view, "<form") || w.source.about != 0 {
+		t.Errorf("an open issue asks for an answer, or for %d acts: %s", w.source.about, view)
 	}
 }
 
@@ -191,30 +191,25 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 	w.source.hosts = []cloud.Host{first, second, third}
 	until := "at its limit until " + at.UTC().Format("2006-01-02 15:04") + " UTC: "
 	for _, c := range []struct {
-		key, to, row, text string
-		where, badge       string
-		says               []string
+		key, to, text string
+		where, badge  string
+		says          []string
 	}{
-		{"issue-limit-scribe", home + "agents?open=agent-scribe", "agent-scribe", "Open the agent scribe", "home, nuc", "at its limit", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
-		{"issue-lacks-5", home + "status?open=machine-5", "machine-5", "Open the machine nuc", "nuc", "lacks something", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
-		{"issue-away-7", home + "status?open=machine-7", "machine-7", "Open the machine attic", "attic", "no answer", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
+		{"issue-limit-scribe", home + "agents/agent-scribe", "Open the agent scribe", "home, nuc", "at its limit", []string{"home " + until + long, "nuc " + until + "the week is full", "Fallback spare"}},
+		{"issue-lacks-5", home + "machines/machine-5", "Open the machine nuc", "nuc", "lacks something", []string{"Why it has not got secret ONE: " + long, "Load not reported", "Last answered 20"}},
+		{"issue-away-7", home + "machines/machine-7", "Open the machine attic", "attic", "no answer", []string{"Why the machine or its serve is off, or it does not reach the server", "Last answered 20"}},
 	} {
 		if closed := w.closed(c.key); strings.Contains(closed, "to the end") {
 			t.Errorf("the closed row %s holds the whole reason: %s", c.key, closed)
 		}
 		w.has(c.key, w.opened(c.key), append(c.says, "Kind a", "Where "+c.where, "Says "+c.badge, "Costs ", "Began 20")...)
-		row := w.line(opens(home, c.key), c.key)
-		id := issueIn(row)
-		if links := linksOf(between(row, `class="opened"`, "</tr>")); !slices.Equal(links, []link{{id, home + "issues/" + id}}) {
-			t.Errorf("%s of the ID %q has the plain links %v", c.key, id, links)
-		}
-		to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">([^<]*)</a>`).FindStringSubmatch(row)
+		view := w.viewed(home, c.key)
+		w.has(c.key, words(view), "ID "+issueIn(w.line(home, c.key)))
+		to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">([^<]*)</a>`).FindStringSubmatch(view)
 		if to == nil || to[1] != c.to || to[2] != c.text {
 			t.Fatalf("%s leads to %q, and not to %s", c.key, to, c.to)
 		}
-		if opened := w.line(to[1], c.row); !strings.Contains(opened, `class="detail"`) {
-			t.Errorf("%s does not open %s", to[1], c.row)
-		}
+		w.page(to[1])
 	}
 	w.source.beat(w.source.hosts...)
 	w.clears("ann", "issue-away-7")
@@ -226,7 +221,7 @@ func TestAnIssueOpensToItsWholeReasonAndLeadsToItsPage(t *testing.T) {
 	first.Agents = limited("", at)
 	first.Agents[0].Fallback = "spare"
 	w.source.beat(first, second, third)
-	w.has("one that others cleared", words(between(w.pageOf("bo", opens(home, "issue-away-7")), `class="opened"`, "</tr>")), "Since then cleared by ann 20")
+	w.has("one that others cleared", words(w.viewed(home, "issue-away-7", "bo")), "Since then cleared by ann 20")
 	w.has("one that got worse", w.opened("issue-limit-scribe"), "Since then got better: it costs nothing now 20", "got worse: it stops the work 20")
 }
 
@@ -298,7 +293,7 @@ func TestNowSaysInOneRowThatReadyWorkWaitsForAPlace(t *testing.T) {
 	w.equal("one row for the factory", issuesOf(w.page(home)), "issue-room")
 	w.issue("two full machines", "issue-room", "waiting", "short of room nobody home, nuc: 3 items wait for a place, the first since "+at)
 	w.has("the open row", w.opened("issue-room"), "Who can mend it nobody Why Full: home by its disk, nuc by its processors Full home by its disk nuc by its processors", "What goes on Work goes on", "Nothing has to be done.", "What would help Another machine or a remote would let more run at once.")
-	row := w.line(opens(home, "issue-room"), "issue-room")
+	row := w.viewed(home, "issue-room")
 	if strings.Count(row, "<form") != strings.Count(row, "/clear\">") || !strings.Contains(row, `<a class="open-story" href="`+home+`machines">Open the machines</a>`) {
 		t.Errorf("the open row asks for something, or does not lead to the machines: %s", row)
 	}
@@ -358,8 +353,8 @@ func TestAStepThatNoMachineCanDoIsAnIssue(t *testing.T) {
 	w.equal("while no machine can do it, the issues", issuesOf(w.page(home)), key)
 	w.issue("while no machine can do it", key, "held", "cannot be done orchestrator sto_waits: Title of sto_waits waits at inking")
 	w.has("the open issue", w.opened(key), "Who can mend it the orchestrator Why "+why)
-	row := w.line(opens(home, key), key)
-	if !strings.Contains(row, `<a class="open-story" href="`+home+`stories?open=sto_waits">Open sto_waits</a>`) {
+	row := w.viewed(home, key)
+	if !strings.Contains(row, `<a class="open-story" href="`+home+`stories/sto_waits">Open sto_waits</a>`) {
 		t.Errorf("the issue does not lead to its story: %s", row)
 	}
 	says("")
@@ -432,10 +427,10 @@ func TestAQueueOrAParkedStepThatStandsStillIsAnIssueAfterTheTimeTheFactoryGives(
 		time.Sleep(time.Hour)
 		w.equal("after the time of the step", issuesOf(w.page(home)), "issue-parked-essay-cellar", "issue-queue-monday")
 		w.issue("one that is parked", "issue-parked-essay-cellar", "waiting", "nothing moves nobody cellar: 1 waits at cellar of essay, none has moved on since "+at+", and it holds no others back")
-		for key, row := range map[string]string{"issue-queue-monday": "queue-monday", "issue-parked-essay-cellar": "s-sto_3"} {
-			to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">`).FindStringSubmatch(w.line(opens(home, key), key))
-			if to == nil || !strings.Contains(w.line(strings.ReplaceAll(to[1], "&amp;", "&"), row), `class="detail"`) {
-				t.Errorf("%s leads to %q, which does not open %s", key, to, row)
+		for key, title := range map[string]string{"issue-queue-monday": "Queue monday", "issue-parked-essay-cellar": "Title of sto_3"} {
+			to := regexp.MustCompile(`<a class="open-story" href="([^"]*)">`).FindStringSubmatch(w.viewed(home, key))
+			if to == nil || !strings.HasPrefix(words(viewIn(w.page(to[1]))), title) {
+				t.Errorf("%s leads to %q, which does not show %s", key, to, title)
 			}
 		}
 		w.apply(func(set *engine.Set) {
@@ -495,8 +490,8 @@ func TestEachIssueSaysWhoCanMendIt(t *testing.T) {
 		const operator, orchestrator, nobody = "the operator", "the orchestrator", "nobody"
 		says := func(w *world, when, key, who string) {
 			t.Helper()
-			closed, detail, _ := strings.Cut(w.line(opens(home, key), key), `<tr class="detail">`)
-			w.showsField(when, detail, "Who can mend it", who)
+			closed := w.line(home, key)
+			w.showsField(when, w.viewed(home, key), "Who can mend it", who)
 			if got := "the " + whoIn(closed); got != who && whoIn(closed) != who {
 				t.Errorf("%s: under Who the closed row of %s says %q, and not %q", when, key, whoIn(closed), who)
 			}
@@ -596,7 +591,7 @@ func TestAMessageThatWaitsWithAReasonIsAnIssue(t *testing.T) {
 		key := fmt.Sprint("issue-message-", n)
 		w.issue("a message that waits", key, "waiting", "not sent nobody sto_90: A message to whoever asked for A lamp waits")
 		w.has("a message that waits", w.opened(key), "Who can mend it nobody Why "+reason)
-		if row := w.line(opens(home, key), key); !strings.Contains(row, `href="`+home+`stories/sto_90"`) {
+		if row := w.viewed(home, key); !strings.Contains(row, `href="`+home+`stories/sto_90"`) {
 			t.Errorf("the issue does not lead to the request: %s", row)
 		}
 		w.shows(home+"stories/sto_90", ": waits", reason)
@@ -622,14 +617,15 @@ func (w *world) pageOf(person, path string) string {
 
 func (w *world) clears(person, key string, seen ...string) (left string) {
 	w.t.Helper()
-	row := rowsOf(w.pageOf(person, opens(home, key)))[key]
-	action, level := html.UnescapeString(between(row, `<form class="filters" method="post" action="`, `"`)), between(row, `name="level" value="`, `"`)
-	if action == "" || !strings.Contains(row, ">Clear</button>") {
-		w.t.Fatalf("%s cannot clear %s: %s", person, key, row)
+	w.notes()
+	view := w.viewAs(person, home, key)
+	action, level := html.UnescapeString(between(view, `<form class="filters" method="post" action="`, `"`)), between(view, `name="level" value="`, `"`)
+	if action == "" || !strings.Contains(view, ">Clear</button>") {
+		w.t.Fatalf("%s cannot clear %s: %s", person, key, view)
 	}
 	to := atNow
 	for _, change := range seen {
-		level, to = change, atNow+"?open="+key+"&stays="+key
+		level, to = change, strings.TrimSuffix(action, "/clear")+"?stays=1"
 	}
 	r := httptest.NewRequest("POST", action, strings.NewReader(url.Values{"level": {level}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
@@ -828,21 +824,20 @@ func TestAnIssueThatGotWorseSinceThePageWasShownIsNotCleared(t *testing.T) {
 	w.source.beat(first, works)
 	const stays = "scribe stays: it got worse after the page was shown."
 	left := w.clears("ann", "issue-limit-scribe", "0")
-	w.equal("after a clear of what cost nothing when it was shown", issuesOf(left), "issue-limit-scribe")
-	w.has("the list after it", words(left), stays)
-	if next := between(left, `<form id="list-issues"`, "</form>"); strings.Contains(next, "stays") {
-		t.Errorf("the next click keeps the line: %s", next)
+	w.has("the issue after a clear of what cost nothing when it was shown", words(viewIn(left)), stays, "Clear")
+	w.equal("the issues after it", issuesOf(w.page(home)), "issue-limit-scribe")
+	if view := w.opened("issue-limit-scribe"); strings.Contains(view, stays) {
+		t.Errorf("the issue that is opened later says so still: %s", view)
 	}
-	w.hides(home, stays)
 
 	shown := w.form(opens(home, "issue-limit-scribe"), "Clear")
 	works.Agents, first.Agents = nil, limited("", time.Now().Add(time.Hour))
 	w.source.beat(first)
 	rec := w.post(shown)
-	if to := rec.Header().Get("Location"); to != atNow+"?open=issue-limit-scribe&stays=issue-limit-scribe" {
+	if to := rec.Header().Get("Location"); to != strings.TrimSuffix(shown.action, "/clear")+"?stays=1" {
 		t.Fatalf("a clear of what got worse before the server recorded it leads to %q", to)
 	}
-	w.has("the list after it", words(w.alone(rec.Header().Get("Location"))), stays)
+	w.has("the issue after it", words(w.alone(rec.Header().Get("Location"))), stays)
 }
 
 func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
@@ -862,24 +857,25 @@ func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
 	if !strings.Contains(body, turned+"2 cleared</a>") {
 		t.Fatalf("there is no link to the cleared issues: %s", body)
 	}
-	for _, path := range []string{home + "?cleared=1", opens(home+"?cleared=1", "issue-away-5")} {
-		body = w.page(path)
-		w.equal(path+", the rows", issuesOf(body), "issue-away-5", "issue-limit-scribe")
-		w.equal(path+", the first group", headsOf(body)[:1], "Issues 0")
-		for key, who := range map[string]string{"issue-away-5": "the orchestrator", "issue-limit-scribe": "nobody"} {
-			row := rowsOf(body)[key]
-			w.has(key, words(row), "cleared")
-			w.has(key, w.openedAt(home+"?cleared=1", key), "Who can mend it "+who)
-			if strings.Contains(row, ">Clear</button>") {
-				t.Errorf("%s can be cleared again: %s", key, row)
-			}
+	const path = home + "?cleared=1"
+	body = w.page(path)
+	w.equal("the rows with the cleared", issuesOf(body), "issue-away-5", "issue-limit-scribe")
+	w.equal("the first group with the cleared", headsOf(body)[:1], "Issues 0")
+	for key, who := range map[string]string{"issue-away-5": "the orchestrator", "issue-limit-scribe": "nobody"} {
+		w.has(key, words(rowsOf(body)[key]), "cleared")
+		view := w.viewed(path, key)
+		w.has(key, words(view), "Who can mend it "+who)
+		if strings.Contains(view, ">Clear</button>") {
+			t.Errorf("%s can be cleared again: %s", key, view)
 		}
-		if !strings.Contains(between(body, `<form id="list-issues"`, "</form>"), `name="cleared" value="1"`) {
-			t.Errorf("a row that is opened on %s hides the cleared issues", path)
-		}
-		if !strings.Contains(body, ">Hide cleared</a>") {
-			t.Errorf("%s has no link that hides them again", path)
-		}
+	}
+	if !strings.Contains(body, ">Hide cleared</a>") {
+		t.Errorf("%s has no link that hides them again", path)
+	}
+	b, start := w.browse(path)
+	way := rowsOf(b.Click(b.Open(start.URL.Scheme+"://"+start.URL.Host+leadsOf(body)[0]), "←").Body)
+	if way["issue-away-5"] == "" || way["issue-limit-scribe"] == "" {
+		t.Error("the way back from a cleared issue hides the cleared issues")
 	}
 }
 
@@ -949,7 +945,7 @@ func TestAnEndedIssueIsFoundByItsIDItsAddressAndTheListOfTheEnded(t *testing.T) 
 	w.source.beat(well)
 	w.equal("once it is over, the issues", issuesOf(w.page(home)))
 	w.shows(list+"/"+id, "a machine takes no work", "nuc", "not serving", "cleared by ann", "Ended 20")
-	if row := rowsOf(w.page(list))[id]; !strings.HasPrefix(words(row), id+" ended nobody nuc: ") || issueIn(row) != id || !slices.Contains(linksOf(row), link{"nuc: not serving: Takes no work, it goes on at home: its serve does not run", list + "/" + id}) {
+	if row := rowsOf(w.page(list))[id]; !strings.HasPrefix(words(row), id+" ended nobody nuc: ") || issueIn(row) != id || !strings.Contains(words(row), " nuc: not serving: Takes no work, it goes on at home: its serve does not run ") || !slices.Equal(leadsOf(row), []string{list + "/" + id + "?in=issues"}) {
 		t.Errorf("the list of the ended ones has the row %s", row)
 	}
 	for _, words := range []string{id, "%20" + strings.ToUpper(id) + "+"} {

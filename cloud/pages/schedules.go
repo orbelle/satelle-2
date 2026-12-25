@@ -67,26 +67,20 @@ func (p page) Schedules() (all []timetable) {
 	return all
 }
 
-func scheduleKey(name string) string { return "schedule-" + name }
+func scheduleKey(name string) string { return kindSchedule + "-" + name }
 
 func (p page) Timetable() table {
 	t := p.table("schedules", "", "Schedule", "State", "When", "Next")
 	t.Class = "schedules"
 	for _, s := range p.Schedules() {
-		r, state, next := p.row(scheduleKey(s.Name), s.Name), badge(toneOff, stateWaits), time.Time{}
-		due, runs := false, false
+		r, next, due := p.row(scheduleKey(s.Name), viewAt(atMachines, scheduleKey(s.Name)), s.Name), time.Time{}, false
 		for _, of := range s.Rows {
-			due, runs = due || of.Due, runs || of.Running != nil
+			due = due || of.Due
 			if next.IsZero() || !of.Next.IsZero() && of.Next.Before(next) {
 				next = of.Next
 			}
 		}
-		switch {
-		case s.Held != nil:
-			state = badge(toneSome, "on hold")
-		case runs:
-			state = badge(toneGood, "runs")
-		}
+		state := s.state()
 		state.Class, state.Label = "state", "state"
 		at := cell{Class: "next", Text: none}
 		switch {
@@ -96,16 +90,28 @@ func (p page) Timetable() table {
 			at.Text = utc(next)
 		}
 		r.Cells = append(r.Cells, state, cell{Class: "when", Text: s.When}, at)
-		if r.Open {
-			r.Fields, r.Sent = p.scheduled(s), s.Sent
-			for _, of := range s.Rows {
-				r.Do = append(r.Do, of.Do...)
-			}
-			r.Do = append(r.Do, s.Do...)
-		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (s timetable) state() cell {
+	switch {
+	case s.Held != nil:
+		return badge(toneSome, "on hold")
+	case slices.ContainsFunc(s.Rows, func(of timed) bool { return of.Running != nil }):
+		return badge(toneGood, "runs")
+	}
+	return badge(toneOff, stateWaits)
+}
+
+func (p page) showSchedule(v *item, s timetable) {
+	v.Title, v.Sent = s.Name, s.Sent
+	v.Fields = append([]field{{Label: "State", Text: s.state().Badge.Text}, {Label: "When", Text: s.When}}, p.scheduled(s)...)
+	for _, of := range s.Rows {
+		v.Do = append(v.Do, of.Do...)
+	}
+	v.Do = append(v.Do, s.Do...)
 }
 
 func (p page) scheduled(s timetable) []field {

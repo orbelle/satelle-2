@@ -88,7 +88,7 @@ func TestEveryItemForTheOperatorShowsWhatIsAskedAndItsAnswersWhenOpened(t *testi
 		"queue-monday": {[]string{"queue monday holds 1 and waits to be started by person", "Start monday"}, nil},
 	} {
 		w.has("the closed "+key, words(w.line(needs, key)), " operator ")
-		detail := w.line(opens(needs, key), key)
+		detail := w.viewed(needs, key)
 		w.has("the opened "+key, words(detail), c.asks...)
 		w.equal("the buttons of "+key, buttonsOf(detail), c.buttons...)
 		if key == "queue-monday" && len(forms(detail)) != 1 {
@@ -114,7 +114,7 @@ func TestAParkedStepIsAnsweredWithOnePressInTheWordsOfItsProcess(t *testing.T) {
 		if a := w.source.acts[0]; a.What != cloud.ActReply || a.About != "sto_limbo" || a.For != n || a.Answer != "2" || a.Reason != "" {
 			t.Errorf("it sent %+v", a)
 		}
-		detail := w.line(opens(needs, "s-sto_limbo"), "s-sto_limbo")
+		detail := w.viewed(needs, "s-sto_limbo")
 		w.has("the row while its answer waits", words(detail), fmt.Sprintf("ann asked: answer action %d, Shall it dry?: 2: Burn it waits", n))
 		if got := buttonsOf(detail); len(got) != 0 {
 			t.Errorf("it can be answered a second time with %q", got)
@@ -138,13 +138,13 @@ func TestWhoMayNotAnswerReadsTheQuestionAndWhoCan(t *testing.T) {
 		"s-sto_porch":  {"Take it in It waits for its turn.", "ann"},
 		"queue-monday": {"queue monday holds 1", "ann, bo"},
 	} {
-		detail := rowsOf(w.as("eve", opens(needs, key)))[key]
+		detail := w.viewAs("eve", needs, key)
 		w.has(key+" for eve", words(detail), c.asks, "Who can answer: "+c.who)
 		if strings.Contains(detail, "<form") {
 			t.Errorf("eve is offered a form for %s: %s", key, words(detail))
 		}
 	}
-	bo := rowsOf(w.as("bo", opens(needs, "s-sto_limbo")))["s-sto_limbo"]
+	bo := w.viewAs("bo", needs, "s-sto_limbo")
 	w.equal("bo, whom the route to the bin leaves out", buttonsOf(bo), "Dry it")
 	w.has("what bo reads", words(bo), "Burn it Nothing is left of it.")
 
@@ -158,7 +158,7 @@ func TestWhoMayNotAnswerReadsTheQuestionAndWhoCan(t *testing.T) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.toLimbo("sto_1")
 	w.source.staffed, w.source.person = true, "bo"
-	w.has("the question for a clerk", words(w.line(opens(needs, "s-sto_1"), "s-sto_1")), "the ink ran dry")
+	w.has("the question for a clerk", words(w.viewed(needs, "s-sto_1")), "the ink ran dry")
 	sent := w.post(offered{home + "acts/" + idOf(1), url.Values{"what": {cloud.ActReply}, "about": {"sto_1"}, "for": {fmt.Sprint(w.entered("sto_1"))}, "answer": {"1"}}, ""})
 	if sent.Code != http.StatusForbidden || len(w.source.acts) != 0 {
 		t.Errorf("the answer of a clerk is answered with %d, and sent %+v", sent.Code, w.source.acts)
@@ -196,7 +196,7 @@ func TestAStepThatAsksStillSaysThatAFaultStoppedTheWork(t *testing.T) {
 	for _, path := range []string{home, needs, listed} {
 		w.has("the closed row on "+path, words(w.line(path, "s-sto_1")), "sto_1 ! limbo operator ")
 	}
-	w.equal("the buttons of a story that a fault stopped", buttonsOf(w.line(opens(needs, "s-sto_1"), "s-sto_1")), "Dry it", "Burn it")
+	w.equal("the buttons of a story that a fault stopped", buttonsOf(w.viewed(needs, "s-sto_1")), "Dry it", "Burn it")
 }
 
 func TestTheRowsOfTheListsOfferNoAnswerUntilTheyAreOpened(t *testing.T) {
@@ -232,7 +232,7 @@ func TestAnAnswerAtAParkedStepIsTakenBackUntilAMachineHasIt(t *testing.T) {
 	if got := w.post(offered{back, url.Values{}, ""}); got.Code != http.StatusSeeOther {
 		t.Fatalf("taking it back is answered with %d: %s", got.Code, got.Body)
 	}
-	w.equal("the buttons after it was taken back", buttonsOf(w.line(opens(needs, "s-sto_limbo"), "s-sto_limbo")), "Dry it", "Burn it")
+	w.equal("the buttons after it was taken back", buttonsOf(w.viewed(needs, "s-sto_limbo")), "Dry it", "Burn it")
 
 	w.source.acts = nil
 	w.post(w.reply("sto_limbo", "Dry it"))

@@ -135,7 +135,7 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 			return Answer{}, err
 		})
 		if err != nil {
-			h.site.Fault(w, r, err)
+			h.fault(w, r, err)
 			return
 		}
 		answer(w, r, body, tagOf(body))

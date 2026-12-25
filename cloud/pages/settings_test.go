@@ -103,7 +103,7 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	w.sets(patron, "all of them", "", "machine.load.cpu=70", "machine.load.down=1m", "machine.load.up=3m")
 	const own, every, follows = "machine nuc", cloud.AboutMachines, `http-equiv="refresh"`
 	open := func(person string) string {
-		return between(w.lands(opens(plants, "machine-4"), "Person", person).Body.String(), `<tr class="detail">`, "</tr>")
+		return w.viewAs(person, plants, "machine-4")
 	}
 	for person, may := range map[string]bool{"ann": true, "bo": false, "eve": false} {
 		text := open(person)
@@ -136,9 +136,9 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	}
 
 	o, _ := w.formOfSettings("machine-4", own, "ann")
-	at := opens(plants, "machine-4")
+	at := plants + "/machine-4"
 	got := w.post(o, "set.machine.items", " 2 ", "set.machine.dynamic", "", "set.machine.load.cpu", "", "reason", "it is hot")
-	if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != at+"#machine-4" || len(w.source.acts) != 1 {
+	if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != at || len(w.source.acts) != 1 {
 		t.Fatalf("the press answers %d, leads to %s, and stored is %+v", got.Code, to, w.source.acts)
 	}
 	first := w.last()
@@ -190,11 +190,11 @@ func TestAnOpenedRemoteIsSwitchedAndItsLimitIsChangedThere(t *testing.T) {
 	row("with a limit", "near", "near on 0 2")
 	const about, key = "remote far", "remote-far"
 	w.has("the opened remote", w.openedAt(plants, key), "On yes the usual value", "Limit not set")
-	if text := between(w.lands(opens(plants, key), "Person", "bo").Body.String(), `<tr class="detail">`, "</tr>"); aControl.MatchString(text) || !strings.Contains(words(text), "On yes") {
+	if text := w.viewAs("bo", plants, key); aControl.MatchString(text) || !strings.Contains(words(text), "On yes") {
 		t.Errorf("somebody without the right reads %s", text)
 	}
 	o, _ := w.formOfSettings(key, about, "ann")
-	if got := w.post(o, "set.remotes.far.on", "false", "set.remotes.far.limit", "3", "reason", "The provider is down"); got.Header().Get("Location") != opens(plants, key)+"#"+key {
+	if got := w.post(o, "set.remotes.far.on", "false", "set.remotes.far.limit", "3", "reason", "The provider is down"); got.Header().Get("Location") != plants+"/"+key {
 		t.Errorf("the press answers %d and leads to %s", got.Code, got.Header().Get("Location"))
 	}
 	if a := w.last(); fmt.Sprint(a.Settings) != "[{remotes.far.limit 3} {remotes.far.on false}]" || a.About != about || a.At != "" {
@@ -271,12 +271,12 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 	}
 	for n, scheme := range []string{"light", "dark"} {
 		w.chosen(c, base, plants, scheme, 360)
-		reach("the machine", "#machine-4 .turn")
+		reach("the machine", "#machine-4 .title")
 		c.Press("Enter")
-		c.Wait("document.querySelector('#machine-4 + tr.detail .settings button')")
+		c.Wait("document.querySelector('.item-title') && document.querySelector('.settings button')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		var wide []string
-		c.Run(`[document.documentElement, ...document.querySelectorAll('.opened, .opened *')].filter(e => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth || getComputedStyle(e).display !== 'inline' && e.localName !== 'option' && e.scrollWidth > e.clientWidth + 1)).map(e => e.localName + '.' + e.className + ' ' + e.textContent.trim().slice(0, 40))`, &wide)
+		c.Run(`[document.documentElement, ...document.querySelectorAll('.entries, .entries .panel, .entries .panel *')].filter(e => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth || getComputedStyle(e).display !== 'inline' && e.localName !== 'option' && e.scrollWidth > e.clientWidth + 1)).map(e => e.localName + '.' + e.className + ' ' + e.textContent.trim().slice(0, 40))`, &wide)
 		if len(wide) != 0 {
 			t.Errorf("%s: at 360 pixels these are cut or too wide: %q", scheme, wide)
 		}
@@ -294,12 +294,12 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		c.Type("w")
 		reach("the button", ".settings button")
 		c.Press("Enter")
-		c.Wait("location.hash === '#machine-4' && document.readyState === 'complete' && document.querySelector('.opened').textContent.includes('waits')")
+		c.Wait("location.pathname.endsWith('/machines/machine-4') && document.readyState === 'complete' && document.querySelector('.settings')?.textContent.includes('waits')")
 		a := w.last()
 		if len(w.source.acts) != n+1 || fmt.Sprint(a.Settings) != "[{machine.items "+value+"}]" || a.Reason != "w" {
 			t.Fatalf("%s: the press sent %+v", scheme, w.source.acts)
 		}
 		w.carriesOut(a)
-		c.Wait("document.querySelector('.opened')?.textContent.includes('was carried out') && document.querySelector('#machine-4 .most').textContent === '" + value + "'")
+		c.Wait("document.querySelector('.settings')?.textContent.includes('was carried out')")
 	}
 }

@@ -11,6 +11,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 func pictured(t *testing.T, path string) image.Image {
@@ -128,7 +129,7 @@ func TestActiveAndTheWaitingStoriesLookAsKept(t *testing.T) {
 	}
 }
 
-func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
+func TestEachKindOfItemLooksAsKeptInItsListAndOpened(t *testing.T) {
 	w := laid(t, func(set *engine.Set) {
 		monday := set.Queues["monday"]
 		monday.AtOnce = 0
@@ -173,42 +174,36 @@ func TestEachKindOfRowLooksAsKeptClosedAndOpen(t *testing.T) {
 		"story": {home, "s-sto_ode"}, "waits": {home, "s-sto_ballad"}, "task": {listed + "?kind=task", "s-tsk_1"},
 		"queue": {home + "needs", "queue-monday"}, "machine": {home + "machines", "machine-4"}, "agent": {home + "agents", "agent-scribe"},
 	} {
-		opened := opens(at[0], at[1])
-		if name == "machine" {
-			opened = opens(standing, at[1])
-		}
-		for state, path := range map[string]string{"closed": at[0], "open": opened} {
-			for _, width := range []int{1440, 400} {
-				for _, scheme := range []string{"light", "dark"} {
-					w.chosen(c, base, path, scheme, width)
-					c.Run(fmt.Sprintf(stilled, scheme), nil)
-					w.looksAsKept(path, fmt.Sprintf("row-%s-%s-%d-%s.png", name, state, width, scheme), func(to string) { c.ShootOf("#of-"+at[1], to) })
-				}
-			}
+		w.looksInItsListAndOpened(c, base, name, at[0], at[1])
+	}
+}
+
+func (w *world) looksInItsListAndOpened(c *browsertest.Chromium, base, name, list, key string) {
+	w.t.Helper()
+	item := w.itemOf(list, key)
+	for _, width := range []int{1440, 400} {
+		for _, scheme := range []string{"light", "dark"} {
+			w.chosen(c, base, list, scheme, width)
+			c.Run(fmt.Sprintf(stilled, scheme), nil)
+			w.looksAsKept(list, fmt.Sprintf("row-%s-closed-%d-%s.png", name, width, scheme), func(to string) { c.ShootOf("#of-"+key, to) })
+			w.chosen(c, base, item, scheme, width)
+			c.Run(fmt.Sprintf(stilled, scheme), nil)
+			w.looksAsKept(item, fmt.Sprintf("view-%s-%d-%s.png", name, width, scheme), func(to string) { c.ShootOf(".entries", to) })
 		}
 	}
 }
 
-func TestAnEpicLooksAsKeptClosedAndOpen(t *testing.T) {
+func TestAnEpicLooksAsKeptInItsListAndOpened(t *testing.T) {
 	w := pressed(t)
 	c, _ := w.chromium(epics)
-	base := originOf(c)
-	for state, path := range map[string]string{"closed": epics, "open": epics + "?open=epic-web"} {
-		for _, width := range []int{1440, 400} {
-			for _, scheme := range []string{"light", "dark"} {
-				w.chosen(c, base, path, scheme, width)
-				c.Run(fmt.Sprintf(stilled, scheme), nil)
-				w.looksAsKept(path, fmt.Sprintf("row-epic-%s-%d-%s.png", state, width, scheme), func(to string) { c.ShootOf("#of-epic-web", to) })
-			}
-		}
-	}
+	w.looksInItsListAndOpened(c, originOf(c), "epic", epics, "epic-web")
 }
 
 func TestThePerformancePageLooksAsKept(t *testing.T) {
 	w := aided(t)
 	w.leaf("sto_7", "leaf", "loft", 23, 0, 0, 1)
 	w.leaf("sto_8", "leak", "loft", 23, 2, 2, 3)
-	path := opens(performance, "repository-loft")
+	const path = performance
 	c, _ := w.chromium(path)
 	base := originOf(c)
 	for _, width := range []int{1440, 400} {

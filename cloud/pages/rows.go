@@ -3,7 +3,6 @@ package pages
 import (
 	"cmp"
 	"fmt"
-	"maps"
 	"net/url"
 	"slices"
 	"strings"
@@ -31,7 +30,6 @@ const (
 
 type table struct {
 	Name   string
-	Form   string
 	Class  string
 	Heads  []string
 	Listed bool
@@ -44,29 +42,16 @@ type table struct {
 }
 
 type row struct {
-	Key      string
-	Value    string
-	Cells    []cell
-	Open     bool
-	Quiet    bool
-	Stand    *stand
-	Slots    []slot
-	Fields   []field
-	Within   *table
-	Leads    point
-	Actions  []*action
-	Sent     []sent
-	Do       []form
-	Deeds    []deed
-	Member   *member
-	Messages *messages
-	Settings []settings
+	Key   string
+	Value string
+	Cells []cell
+	Quiet bool
+	path  string
 }
 
 type cell struct {
 	Class  string
 	ID     string
-	Turn   string
 	Href   string
 	Text   string
 	Alert  string
@@ -99,7 +84,6 @@ type field struct {
 	Label string
 	Class string
 	Text  string
-	More  string
 	Copy  string
 	Names [][]chip
 	Chips []chip
@@ -117,15 +101,8 @@ type point struct {
 	Chips []chip
 }
 
-func (t table) Keeps() (kept []chip) {
-	for _, name := range slices.Sorted(maps.Keys(t.query)) {
-		kept = append(kept, chip{Name: name, Value: t.query.Get(name)})
-	}
-	return kept
-}
-
 func (p page) table(name, empty string, heads ...string) table {
-	t := table{Name: name, Form: "list-" + name, Heads: heads, Empty: empty, query: url.Values{}}
+	t := table{Name: name, Heads: heads, Empty: empty, query: url.Values{}}
 	for _, name := range []string{"actions", "running", "coming", "page", "ended", "days", "cleared"} {
 		if value := p.query.Get(name); value != "" {
 			t.query.Set(name, value)
@@ -134,8 +111,8 @@ func (p page) table(name, empty string, heads ...string) table {
 	return t
 }
 
-func (p page) row(key, name string) row {
-	return row{Key: key, Value: key, Open: slices.Contains(p.query["open"], key), Cells: []cell{{Class: "says", Turn: name}}}
+func (p page) row(key, path, name string) row {
+	return row{Key: key, Value: key, path: path, Cells: []cell{{Class: "says", Title: name, Href: p.link(path)}}}
 }
 
 func badge(tone, text string) cell { return cell{Badge: &chip{Class: tone, Text: text}} }
@@ -146,7 +123,7 @@ func (p page) Held(lines []line) table {
 		e, _ := p.entry(queueKey(l.Queue))
 		all = append(all, e)
 	}
-	return p.entries(table{Name: "queues", Form: finds, query: p.Content.(*list).query}, "", all)
+	return p.entries(table{Name: "queues", query: p.Content.(*list).query}, all)
 }
 
 type machine struct {
@@ -247,14 +224,10 @@ func (p page) Machines() table {
 	t := p.table("machines", noMachine, "Machine", "Alias", "Dynamic", "Most stories", "Whose", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
-		r := p.row(m.key(), m.Called)
+		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
 		dynamic, most := p.running(m)
 		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "dynamic", Label: "dynamic", Text: dynamic}, cell{Class: "most", Label: "most stories", Text: most}, cell{Class: "whose", Text: cmp.Or(m.whose(), none)})
 		r.Cells = append(r.Cells, p.facts(m)...)
-		if r.Open {
-			r.Settings = p.settingsOf(m)
-			r.Leads = point{Href: p.Base + atStatus + "?" + url.Values{"open": {r.Key}}.Encode() + "#" + url.PathEscape(r.Key), Text: "Its status"}
-		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -271,11 +244,9 @@ func (p page) Remotes() table {
 		if s.Most != 0 {
 			limit = fmt.Sprint(s.Most)
 		}
-		r := p.row("remote-"+s.Name, s.Name)
+		key := kindRemote + "-" + s.Name
+		r := p.row(key, viewAt(atMachines, key), s.Name)
 		r.Cells = append(r.Cells, cell{Class: "state", Label: "state", Text: state}, cell{Class: "there", Label: "machines", Text: fmt.Sprint(s.Open)}, cell{Class: "limit", Label: "limit", Text: limit})
-		if r.Open {
-			r.Settings = p.settingsOfRemote(r.Key, s)
-		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
@@ -285,17 +256,18 @@ func (p page) plants(all []machine) table {
 	t := p.table("machines", noMachine, "Machine", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen standing"
 	for _, h := range all {
-		r := p.row(h.key(), h.Short)
+		r := p.row(h.key(), viewAt(atMachines, h.key()), h.Short)
 		r.Cells = append(r.Cells, p.facts(h)...)
-		if r.Open {
-			r.Fields = p.machine(h)
-			if h.ID != 0 {
-				r.Leads = point{Href: p.search(ofMachine, h.Called), Text: "Its stories"}
-			}
-		}
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func (p page) showMachine(v *item, m machine) {
+	v.Title, v.Fields, v.Settings = m.Called, p.machine(m), p.settingsOf(m)
+	if m.ID != 0 {
+		v.Leads = point{Href: p.search(ofMachine, m.Called), Text: "Its stories"}
+	}
 }
 
 func (p page) facts(m machine) []cell {
@@ -350,7 +322,10 @@ func (p page) machine(h machine) []field {
 	if h.Principal != "" {
 		signed = h.Principal + " (" + signed + ")"
 	}
-	fields = append(append(fields, p.remote(h.Remote)...), []field{{Label: "Signed in by", Text: signed}, {Label: "Does", Text: h.DoesNow()}, {Label: "Version", List: version}}...)
+	if fields = append(fields, p.remote(h.Remote)...); signed != "" {
+		fields = append(fields, field{Label: "Signed in by", Text: signed})
+	}
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
@@ -386,35 +361,13 @@ func (p page) crew(all []query.Agent) table {
 	t := p.table("agents", "No agent is known yet.", "Agent", "State", "Machines", "Program", "Model")
 	t.Class = "crew"
 	for _, a := range all {
-		r := p.row("agent-"+a.Name, a.Name)
-		if r.Open {
-			r.Fields = []field{{Label: "Effort", Text: cmp.Or(a.Effort, none)}, {Label: "Fallback", Text: cmp.Or(a.Fallback, none)}}
-			r.Leads = point{Href: p.search(ofAssignee, a.Name), Text: "Its stories"}
-		}
-		found, serving, on := map[string]int{}, 0, cell{Class: "on"}
-		for i, h := range p.Hosts {
-			if h.Serves && !h.Gone && h.Cannot() == "" {
-				serving++
-				found[a.On[i].State]++
-			}
+		r, on := p.row(agentKey(a.Name), viewAt(atAgents, agentKey(a.Name)), a.Name), cell{Class: "on"}
+		for _, h := range p.Hosts {
 			if !h.Gone && slices.ContainsFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name }) {
 				on.Names = append(on.Names, []chip{p.called(ofMachine, cloud.NameOf(p.Hosts, h.ID), cloud.Shorts(p.Hosts)[h.ID])})
 			}
-			if r.Open {
-				r.Fields = append(r.Fields, p.agent(h, a.On[i]))
-			}
 		}
-		all := badge(toneOff, "not checked yet")
-		switch works := found[cloud.Working]; {
-		case works != 0 && works == serving:
-			all = badge(toneGood, "works")
-		case works != 0:
-			all = badge(toneSome, "works on some")
-		case found[cloud.AtLimit] != 0:
-			all = badge(toneSome, "at its limit")
-		case found[cloud.Failing] != 0:
-			all = badge(toneBad, "fails")
-		}
+		all := p.over(a)
 		all.Class, all.Label = "state", "state"
 		if on.Label = ofMachine.name(); len(on.Names) == 0 {
 			on.Text, on.Label = none, ""
@@ -423,6 +376,42 @@ func (p page) crew(all []query.Agent) table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
+}
+
+func agentKey(name string) string { return kindAgent + "-" + name }
+
+func (p page) over(a query.Agent) cell {
+	found, serving := map[string]int{}, 0
+	for i, h := range p.Hosts {
+		if h.Serves && !h.Gone && h.Cannot() == "" {
+			serving++
+			found[a.On[i].State]++
+		}
+	}
+	switch works := found[cloud.Working]; {
+	case works != 0 && works == serving:
+		return badge(toneGood, "works")
+	case works != 0:
+		return badge(toneSome, "works on some")
+	case found[cloud.AtLimit] != 0:
+		return badge(toneSome, "at its limit")
+	case found[cloud.Failing] != 0:
+		return badge(toneBad, "fails")
+	}
+	return badge(toneOff, "not checked yet")
+}
+
+func (p page) showAgent(v *item, a query.Agent) {
+	v.Title, v.Leads = a.Name, point{Href: p.search(ofAssignee, a.Name), Text: "Its stories"}
+	v.Fields = filledIn(field{Label: "State", Text: p.over(a).Badge.Text}, field{Label: "Program", Text: a.Program}, field{Label: "Model", Text: a.Model},
+		field{Label: "Effort", Text: a.Effort}, field{Label: "Fallback", Text: a.Fallback})
+	for i, h := range p.Hosts {
+		v.Fields = append(v.Fields, p.agent(h, a.On[i]))
+	}
+}
+
+func filledIn(fields ...field) []field {
+	return slices.DeleteFunc(fields, func(f field) bool { return f.Text == "" && f.At.IsZero() && len(f.Names)+len(f.Chips)+len(f.List) == 0 })
 }
 
 func (p page) agent(h cloud.Host, on cloud.Agent) field {

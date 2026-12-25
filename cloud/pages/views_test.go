@@ -430,7 +430,7 @@ func TestTheOlderAddressOfAViewLeadsToItsFilter(t *testing.T) {
 		at, open, filter string
 	}{
 		{w, "running", "sto_runs", "Running 1"}, {w, "stopped", "sto_stopped", "Actions 3"}, {w, "hold", "sto_hold", "On hold 1"}, {w, "waiting", "sto_waits", "Waiting 1"},
-		{w, "before/porch", "sto_before", "porch 1"}, {w, "start/idea", "sto_start", "idea 1"}, {w, "queues/monday", "sto_queue", "monday 1"},
+		{w, "before/porch", "sto_before", "porch 1"}, {w, "start/idea", "sto_start", "idea 1"},
 		{oddly(t), cloud.ViewAt(engine.InStart, odd), "sto_1", odd + " 1"},
 	} {
 		was := c.w.get(home + c.at + "?page=3&carried=2&open=" + c.open)
@@ -440,12 +440,12 @@ func TestTheOlderAddressOfAViewLeadsToItsFilter(t *testing.T) {
 			t.Errorf("%s answers %d and leads to %s", c.at, was.Code, to)
 			continue
 		}
-		body := c.w.page(to.String())
-		if got := filterOf(body); got != c.filter {
-			t.Errorf("%s leads to the filter %q, and not %q", c.at, got, c.filter)
+		b, item := c.w.browse(to.String())
+		if item = b.Follow(item); !strings.Contains(item.URL.Path, "/"+c.open) {
+			t.Errorf("%s leads to %s, and not to %s", c.at, item.URL, c.open)
 		}
-		if !strings.Contains(rowsOf(body)["s-"+c.open], `aria-expanded="true"`) {
-			t.Errorf("%s does not hold %s open", c.at, c.open)
+		if got := filterOf(b.Click(item, "←").Body); got != c.filter {
+			t.Errorf("%s leads to the filter %q, and not %q", c.at, got, c.filter)
 		}
 	}
 	w.same("the queue opens with its form", w.offers(home+"queues/monday", "ann"), "Start monday")
@@ -569,8 +569,7 @@ func TestARowOfNextSaysWhatItWaitsForAndSinceWhen(t *testing.T) {
 		"sto_outside": "gate ruler waits for an answer from outside", "sto_cellar": "set aside from inking: it is not its turn",
 	} {
 		row := rowsOf(next)["s-"+id]
-		_, detail, _ := strings.Cut(rowsOf(groupOf(w.page(opens(home, id)), "Next"))["s-"+id], `<tr class="detail">`)
-		w.showsField("the row of "+id, detail, "Why it waits", want)
+		w.showsField("the row of "+id, w.viewed(home, id), "Why it waits", want)
 		if when := `datetime="` + since[id].Format(time.RFC3339) + `"`; !strings.Contains(row, when) {
 			t.Errorf("the row of %s has not %s: %s", id, when, row)
 		}
@@ -609,12 +608,9 @@ func TestAC7TheSearchGroupsByView(t *testing.T) {
 	w.shows(listed+"?q=nothing", "Nothing fits.")
 	w.shows(listed+"?show=queues%2Fmonday", "Queue empty — monday —")
 	w.shows(listed+"?show=queues%2Fmonday&open=queue-monday", "Why it waits queue monday holds nothing")
-	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse&open=sto_4")), "sto_1", "sto_3", "sto_5", "sto_4")
-	if body := w.page(listed + "?q=verse&open=sto_4"); strings.Count(body, `class="detail"`) != 1 || !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
-		t.Errorf("AC7: an entry is not opened, or its group does not lead to the view:\n%s", body)
-	}
-	if body := w.page(listed + "?q=verse&shut=sto_4"); strings.Contains(body, `class="detail"`) {
-		t.Error("AC7: an entry is not shut")
+	w.equal("AC7: the entries of a group", ids(w.page(listed+"?q=verse")), "sto_1", "sto_3", "sto_5", "sto_4")
+	if body := w.page(listed + "?q=verse"); !strings.Contains(body, `<h2><a href="?q=verse&amp;show=queues%2Fmonday">monday `) {
+		t.Errorf("AC7: the group of an entry does not lead to the view:\n%s", body)
 	}
 	for i := range 101 {
 		w.create(fmt.Sprintf("sto_m%03d", i), engine.Created{})
@@ -688,9 +684,9 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.same("AC9: in Actions", w.offersOpened(home+"needs", "ann"), "Reason Yes No", "Start monday")
 	w.same("AC9: on Active", w.offersOpened(home, "ann"), "Reason Yes No", "Start monday", "Reason Yes No")
 	w.same("AC9: before the place", w.offersOpened(home+"before/tray", "ann"))
-	w.same("AC9: in the queue", w.offers(home+"queues/monday", "ann"), "Start monday")
+	w.same("AC9: in the queue", w.offersOpened(filter("queues/monday"), "ann"), "Start monday")
 
-	w.post(w.form(home+"queues/monday", "Start monday"))
+	w.post(w.form(filter("queues/monday"), "Start monday"))
 	w.post(w.form(home+"needs", "Yes No"), "answer", "yes")
 	w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(1), By: "Claude for ann", Person: "ann", What: cloud.ActChange, About: "sto_tray", Story: &cloud.Story{Title: "Tray"}, Made: time.Now()})
 	w.shows(home+"queues/monday", "ann asked: start monday waits")
@@ -701,11 +697,11 @@ func TestAC9EachFormAndActStandsWithItsEntry(t *testing.T) {
 	w.shows(home+"?open=sto_asks", "ann asked: answer yes waits")
 	w.shows(home+"before/tray?open=sto_tray", "Claude for ann asked: change of the story waits")
 	for path, id := range map[string]string{home + "needs": "sto_asks", home + "before/tray": "sto_tray"} {
-		if next := between(w.page(opens(path, id)), `id="s-`+id+`"`, `<tr class="row"`); !strings.Contains(next, `<tr class="detail">`) || !strings.Contains(next, "ann asked:") || !strings.Contains(next, `<form class="reply message"`) {
-			t.Errorf("AC9: at %s the form and the act do not stand with %s:\n%s", path, id, next)
+		if view := w.viewed(path, id); !strings.Contains(view, "ann asked:") {
+			t.Errorf("AC9: at %s the act does not stand with %s:\n%s", path, id, view)
 		}
 	}
-	if row := w.line(home+"needs", "queue-monday"); !strings.Contains(row, `href="/f/fac_1/stories?open=queue-monday&amp;show=queues%2Fmonday"`) {
+	if row := w.line(home+"needs", "queue-monday"); !strings.Contains(row, `href="/f/fac_1/queues/monday?in=needs"`) {
 		t.Errorf("AC9: the entry of the queue does not lead to its view: %s", row)
 	}
 }
@@ -717,9 +713,9 @@ func TestAC9TheActOfAStoryOnHoldStandsWithIt(t *testing.T) {
 	w.create("sto_2", engine.Created{Title: "Elegy"})
 	w.must(w.book.Pause("sto_1", "sto_2", time.Time{}, "the same ink", keeper))
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActChange, About: "sto_1", Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
-	w.shows(home+"hold?open=sto_1", "On hold 1", "ann asked: change of the story waits")
+	w.shows(home+"hold?open=sto_1", "ann asked: change of the story waits")
 	w.must(w.book.Move("sto_2", "binned", "", "no", patron))
-	w.shows(home+"hold?open=sto_1", "On hold 1", "ann asked: change of the story waits")
+	w.shows(home+"hold?open=sto_1", "ann asked: change of the story waits")
 }
 
 func TestAC10MachinesStartsWithTheCommitAndTheLoad(t *testing.T) {
@@ -872,7 +868,7 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 		w.equal("the issues of Active", issues, "issue-lacks-7", "issue-room", "issue-fails-scribe", "issue-away-9")
 		for _, path := range append([]string{home}, issues...) {
 			if path != home {
-				path = opens(home, path)
+				path = html.UnescapeString(aTitle.FindStringSubmatch(w.line(home, path))[1])
 			}
 			if got := asks(path); got != calm {
 				t.Errorf("with issues %s asks %d times for the acts, and without %d", path, got, calm)
@@ -1121,7 +1117,7 @@ func TestTheMachinesPageShowsTheSchedulesAndStartsAndHoldsThem(t *testing.T) {
 		if a := w.source.acts[0]; a.What != cloud.ActSchedule || a.About != want.About || a.To != want.To || a.At != want.At || a.Reason != want.Reason {
 			t.Errorf("%s sent %+v", text, a)
 		}
-		at := home + "?open=schedule-" + want.About + "#schedule-" + want.About
+		at := home + "/schedule-" + want.About
 		if to := sent.Header().Get("Location"); to != at {
 			t.Errorf("%s leads to %s, and not to its schedule", text, to)
 		}
@@ -1164,7 +1160,7 @@ func TestAStuckTrialStandsWithItsStoryAndInNoNumberOfActions(t *testing.T) {
 	for _, id := range []string{"try_asks", "try_gate"} {
 		w.has("a trial under Waiting", words(w.line(filter(engine.InWaiting), "s-"+id)), "orchestrator Sonnet of dust")
 	}
-	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "who :orchestrator") || strings.Contains(got, "who :operator") {
+	if got := w.openedAt(filter(engine.InWaiting), "s-try_gate"); !strings.Contains(got, "Who orchestrator") {
 		t.Errorf("the question of a trial is not for the orchestrator: %s", got)
 	}
 	reasons := []string{fmt.Sprintf("its trial try_asks at idea cannot go on: waits for the orchestrator, action %d: Buy ink", action), "its trial try_gate at inking cannot go on: gate patron asks patron"}

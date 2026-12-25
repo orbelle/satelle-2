@@ -77,54 +77,42 @@ func TestTheAgeCountsOnAC1(t *testing.T) {
 func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse")
 	const (
-		says = " && document.querySelector('#s-sto_6 .turn').ariaExpanded === "
-		open = "document.URL.includes('open=sto_6') && document.querySelector('#s-sto_6 + tr.detail')" + says + "'true'"
-		none = "!document.querySelector('tr.detail')" + says + "'false'"
-		shut = "document.URL.includes('shut=sto_6') && " + none
+		list = "location.pathname === '" + listed + "' && document.querySelector('#s-sto_6') && !document.querySelector('.item-title')"
+		open = "location.pathname === '" + listed + "/sto_6' && document.readyState === 'complete' && document.querySelector('.item-title') && !document.querySelector('#s-sto_6')"
 	)
-	c.Wait(none)
+	c.Wait(list)
 	var plain bool
-	c.Run(`(() => { const row = document.querySelector('#s-sto_6'), title = getComputedStyle(row.querySelector('.turn'));
-		return !row.querySelector('.says a') && !/[▸▾]/.test(row.textContent) && title.color === getComputedStyle(document.body).color && title.textDecorationLine === 'none'; })()`, &plain)
+	c.Run(`(() => { const row = document.querySelector('#s-sto_6'), title = getComputedStyle(row.querySelector('.title'));
+		return !/[▸▾]/.test(row.textContent) && title.color === getComputedStyle(document.body).color && title.textDecorationLine === 'none'; })()`, &plain)
 	if !plain {
 		t.Error("AC3: the title is not plain text in the colour of the text")
 	}
-	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .turn"} {
+	for _, target := range []string{"#s-sto_6 .updated", "#s-sto_6 .says", "#s-sto_6 .title"} {
 		c.Click(target)
 		c.Wait(open)
-		c.Click(target)
-		c.Wait(shut)
+		c.Click(".back")
+		c.Wait(list)
 	}
-	c.Run("document.querySelector('#s-sto_6 .turn').focus()", nil)
+	c.Run("document.querySelector('#s-sto_6 .title').focus()", nil)
 	c.Press("Enter")
 	c.Wait(open)
-	first := ""
-	c.Run("(e => e.textContent + ' ' + e.getAttribute('href'))(document.querySelector('.opened .open-story'))", &first)
-	if first != "Open the story /f/fac_1/stories/sto_6" {
-		t.Errorf("AC3: the opened part leads to %q", first)
-	}
 	c.Run("window.before = true; setTimeout(() => location.reload())", nil)
 	c.Wait("!window.before && " + open)
-	c.Run("document.querySelector('#s-sto_6 .turn').focus()", nil)
-	c.Press("Enter")
-	c.Wait(shut)
-	c.Click("#s-sto_6 .turn")
-	c.Wait(open)
 	c.Run("navigator.clipboard.writeText = text => { window.copied = text; return Promise.resolve(); }", nil)
 	const field = ".fields dd > [data-id=sto_6]"
 	c.Click(field)
 	c.Wait("window.copied === 'sto_6' && document.querySelector('" + field + "[data-copied]').textContent === 'sto_6' && " + open)
-	c.Click(`.opened .chip[value="epic:night"]`)
-	c.Wait("document.URL.includes('tag=epic%3Anight') && document.URL.includes('category=verse') && document.querySelectorAll('tr.row').length === 1")
+	c.Click(`.fields a.chip[href*="epic%3Anight"]`)
+	c.Wait("document.URL.includes('tag=epic%3Anight') && document.querySelectorAll('tr.row').length === 1")
 	c.Run("document.querySelector('input[name=q]').focus()", nil)
 	c.Press("Enter")
-	c.Wait("document.URL.includes('q=&') && document.querySelectorAll('tr.row').length === 1 && !document.querySelector('tr.detail')")
+	c.Wait("document.URL.includes('q=&') && document.querySelectorAll('tr.row').length === 1")
 }
 
 var unreadable = fmt.Sprintf(browsertest.Unreadable, ".site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .where *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *")
 
 func TestTheListIsReadableAC5(t *testing.T) {
-	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse&open=sto_6")
+	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse")
 	dir, err := filepath.Abs(cmp.Or(os.Getenv("SATELLE_TEST_SHOTS"), t.TempDir()))
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +144,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 		}
 	}
 	c.Run("document.querySelector('#main').focus()", nil)
-	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "turn": true, "chip kv-category": true, "word at-step": true}
+	missing := map[string]bool{"INPUT": true, "chip standard": true, "chip clear": true, "table-scroll": true, "copies": true, "title": true, "chip kv-category": true, "word at-step": true}
 	for range 80 {
 		c.Press("Tab")
 		var at struct {
@@ -221,7 +209,7 @@ const compared = `(looks => {
 })(%s)`
 
 const measured = `(() => {
-	const sizes = {row: '#s-sto_1', step: '.where .chip', chip: '.rows .chip', word: '.rows .word', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Age: '.updated'};
+	const sizes = {row: '#s-sto_1', word: '.rows .word', ID: '.id', Step: '.stage', Who: '.who', Title: '.says', Age: '.updated'};
 	return Object.entries(sizes).map(([name, selector]) => {
 		const r = document.querySelector(selector).getBoundingClientRect();
 		return name + ' ' + r.width.toFixed(1) + ' × ' + r.height.toFixed(1);
@@ -229,7 +217,7 @@ const measured = `(() => {
 })()`
 
 type palette struct {
-	ink, muted, ours, line, chip, hover, expand, accent, fault string
+	ink, muted, ours, line, chip, hover, fault string
 }
 
 func mixed(colour, share, with string) string {
@@ -240,13 +228,13 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 	w := gallery(t)
 	w.create("sto_7", engine.Created{Title: "Dropped couplet", Category: "verse", Tags: []string{"long"}})
 	w.must(w.book.Move("sto_7", "binned", "", "no", patron))
-	c, _ := w.chromium(listed + "?ended=1&open=sto_7")
+	c, _ := w.chromium(listed + "?ended=1")
 	base := ""
 	c.Run("location.origin", &base)
 	const mono = "ui-monospace, SFMono-Regular, Menlo, monospace"
 	palettes := map[string]palette{
-		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", expand: "#fafbfc", accent: "#2f6f4f", fault: "#b42318"},
-		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", expand: "#121418", accent: "#5fae86", fault: "#f47067"},
+		"light": {ink: "#16181d", muted: "#6b7280", ours: "#626976", line: "#e5e7eb", chip: "#f0f1ef", hover: "#f6f7f6", fault: "#b42318"},
+		"dark":  {ink: "#e6e8eb", muted: "#9aa1ab", ours: "#9aa1ab", line: "#2a2d34", chip: "#1b1e23", hover: "#1a1d22", fault: "#f47067"},
 	}
 	for scheme, p := range palettes {
 		if p.ours != p.muted {
@@ -266,24 +254,23 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			{".rows tr.row td:not(.updated)", map[string]string{"padding": "9px 10px", "border-bottom": "1px solid " + p.line, "vertical-align": "middle", "text-align": "left"}},
 			{".rows td.id", map[string]string{"font-size": "12.5px"}},
 			{".rows td.updated", map[string]string{"font-size": "12px"}},
-			{".rows .opened", map[string]string{"padding": "14px 16px 18px 32px"}},
 		}
 		table := []look{
 			{".rows", map[string]string{"font-size": "15px", "line-height": "1.5", "table-layout": "fixed", "min-width": "auto", "border-collapse": "collapse"}},
 			{".rows td.id", map[string]string{"font-family": mono, "color": p.ours, "white-space": "nowrap"}},
-			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
 			{".rows td.updated", map[string]string{"font-family": mono, "text-align": "right", "color": p.ours, "white-space": "nowrap"}},
-			{".rows .turn", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
-			chip(".rows .chip.kv-category", "#b9863f"),
-			chip(`.rows .chip[name="tag"]`, "#6a9fb5"),
-			chip(".where .chip.at-step", p.ours),
+			{".rows .title", map[string]string{"font-size": "15px", "font-weight": "400", "padding": "0", "color": p.ink, "border-width": "0", "background-color": "transparent"}},
 			word("at-step:not(.tone-held)", p.ours),
 			word("at-step.tone-held", mixed(p.fault, "62%", p.ink)),
-			{".rows .detail > td", map[string]string{"padding": "0", "background-color": p.expand}},
-			{".rows .open-story", map[string]string{"font-size": "12.5px", "font-weight": "600", "color": p.accent}},
 			{".search input", map[string]string{"font-size": "13.5px"}},
 			{".search", map[string]string{"padding-right": "10px"}},
 			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
+		}
+		item := []look{
+			chip(".where .chip.at-step", p.ours),
+			{".fields .copies", map[string]string{"font-family": mono, "font-size": "12.5px", "color": p.ink, "padding": "1px 3px", "border-radius": "4px"}},
+			chip(".fields .chip.kv-category", "#b9863f"),
+			chip(`.fields a.chip[href*="tag=long"]`, "#6a9fb5"),
 		}
 		filters := []look{
 			{".picked", map[string]string{"margin-top": "8px", "margin-bottom": "12px", "gap": "6px"}},
@@ -303,13 +290,13 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 					t.Errorf("%s:\n%s", at, strings.Join(bad, "\n"))
 				}
 			}
-			for query, looks := range map[string][]look{"?ended=1&open=sto_7": table, "?category=verse&open=sto_6": filters} {
+			for query, looks := range map[string][]look{"?ended=1": table, "?category=verse": filters, "/sto_7": item} {
 				c.Look(width, 1000, scheme, "reduce")
 				c.Open(base + listed + query)
-				c.Wait("location.search === '" + query + "' && document.querySelector('tr.detail')")
+				c.Wait("(location.pathname + location.search).endsWith('" + query + "') && document.readyState === 'complete' && document.querySelector('tr.row, .item-title')")
 				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 				compare(looks...)
-				if width == 1600 {
+				if width == 1600 && query != "/sto_7" {
 					compare(wide...)
 				}
 				var bad []string
@@ -320,18 +307,22 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 				if c.Run("document.documentElement.scrollWidth > innerWidth", &sideways); sideways {
 					t.Errorf("%s: %s scrolls sideways", at, query)
 				}
-				if query == "?ended=1&open=sto_7" {
+				if query == "?ended=1" {
 					sizes := ""
 					c.Run(measured, &sizes)
 					t.Logf("%s: %s", at, sizes)
 				}
 			}
+			c.Open(base + listed + "/sto_7")
+			c.Wait("location.pathname.endsWith('/sto_7') && document.querySelector('.copies')")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+			c.Hover(".entries .fields dd > .copies")
+			compare(look{".entries .fields dd > .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
+			c.Open(base + listed)
+			c.Wait("location.pathname === '" + listed + "' && document.querySelector('#s-sto_3')")
+			c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 			c.Hover("#s-sto_3 .updated")
 			compare(look{"#s-sto_3", map[string]string{"background-color": p.hover, "cursor": "pointer"}})
-			c.Hover(".opened .fields dd > .copies")
-			compare(look{".opened .fields dd > .copies", map[string]string{"background-color": p.chip, "color": p.ink}})
-			c.Hover(".opened [name=tag]")
-			compare(look{".opened [name=tag]:hover", map[string]string{"filter": "brightness(1.12)"}})
 		}
 	}
 }
@@ -509,8 +500,8 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 			c.Open(base + path)
 			c.Wait(fmt.Sprintf("document.URL === %q && document.querySelector('#refresh button:not([hidden])')", base+path))
 		}
-		for _, path := range []string{home, opens(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet", listed + "?repository=Scriptorium", listed + "?repository=" + strings.Repeat("unbroken", 20),
-			home + "machines", opens(home+"agents", s.agent), opens(home+"members", "member-bo"), home + "status", opens(home+"status", "machine-4"), opens(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
+		for _, path := range []string{home, s.w.itemOf(filter("running"), "s-"+s.story), filter("start/idea"), filter("start/" + strings.Repeat("unbroken", 20)), listed + "?tag=mood:wet", listed + "?repository=Scriptorium", listed + "?repository=" + strings.Repeat("unbroken", 20),
+			home + "machines", s.w.itemOf(home+"agents", s.agent), s.w.itemOf(home+"members", "member-bo"), home + "status", s.w.itemOf(home+"status", "machine-4"), s.w.itemOf(home+"status", s.agent), listed + "/" + s.story, home + "acts/" + act.ID} {
 			open(path)
 			menu := []string{"a Active"}
 			if path == home {
@@ -526,14 +517,9 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 						t.Errorf("%s: of the menu, the labels and the search %q is shown, and not %q", at, shown, menu)
 					}
 					var over []string
-					c.Run(`[document.documentElement, ...document.querySelectorAll('.table-scroll')].filter(e => e.scrollWidth > e.clientWidth)
-						.concat([...document.querySelectorAll('.opened')].filter(e => e.getBoundingClientRect().right > innerWidth)).map(e => e.localName + '.' + e.className)`, &over)
+					c.Run(`[document.documentElement, ...document.querySelectorAll('.table-scroll')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className)`, &over)
 					if len(over) != 0 {
 						t.Errorf("%s: wider than the screen: %q", at, over)
-					}
-					var opened int
-					if c.Run("document.querySelectorAll('.opened').length", &opened); (opened == 1) != strings.Contains(path, "open=") {
-						t.Errorf("%s: %d rows are open", at, opened)
 					}
 					if path != home {
 						continue
@@ -554,7 +540,7 @@ func TestOnANarrowScreenAFactoryIsActiveAndEveryOtherPageLeadsToIt(t *testing.T)
 						t.Errorf("%s: it shows %+v", at, now)
 					}
 				}
-				c.Run("window.passed = new Set()", nil)
+				c.Run("window.passed = new Set(); document.querySelector('.skip').focus()", nil)
 				reached, refresh := []string(nil), false
 				for {
 					c.Press("Tab")
@@ -672,8 +658,9 @@ func TestStatusIsReadOnAPhoneWithoutScriptsAndByTheKeyboard(t *testing.T) {
 		}
 	}
 	press(".to-status", "location.pathname === '"+home+"status' && document.querySelector('#agent-scribe')")
-	press("#machine-4 .turn", "document.querySelector('#machine-4 + tr.detail')?.innerText.includes('Works on')")
-	press("#agent-scribe .turn", "document.querySelector('#agent-scribe + tr.detail')?.innerText.includes('Fallback') && !document.querySelector('#machine-4 + tr.detail')")
+	press("#machine-4 .title", "document.querySelector('.item-title') && document.querySelector('.fields')?.innerText.includes('Works on')")
+	press(".back", "location.pathname === '"+home+"status' && document.querySelector('#agent-scribe')")
+	press("#agent-scribe .title", "document.querySelector('.item-title') && document.querySelector('.fields')?.innerText.includes('Fallback')")
 	press(".views a", "location.pathname === '"+home+"' && document.querySelector('h1').innerText === 'Active'")
 }
 
@@ -825,11 +812,14 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 		w.source.acts = nil
 		c.Wait("location.pathname === '" + home + "' && document.querySelector('#s-" + s.id + "') && document.querySelector('#refresh button:not([hidden])')")
 		c.Click("#s-" + s.id + " td:last-child")
-		c.Wait("document.querySelector('#s-" + s.id + " + tr.detail .reply')")
-		var at struct{ Path, Text string }
-		c.Run("({Path: location.pathname, Text: document.querySelector('.opened').innerText})", &at)
-		if at.Path != home {
-			t.Errorf("%s opens at %s, and not in its place", s.id, at.Path)
+		c.Wait("document.readyState === 'complete' && document.querySelector('.reply')")
+		var at struct {
+			Text string
+			Fits bool
+		}
+		c.Run("({Text: document.querySelector('.entries').innerText, Fits: document.documentElement.scrollWidth <= innerWidth})", &at)
+		if !at.Fits {
+			t.Errorf("the view of %s is wider than the screen", s.id)
 		}
 		for _, want := range append(s.says, s.button) {
 			if !strings.Contains(at.Text, want) {
@@ -852,9 +842,7 @@ func TestAnActionIsReadAndAnsweredFromActiveOnANarrowScreen(t *testing.T) {
 		if c.Run(menuShown, &shown); len(shown) != 0 {
 			t.Errorf("after the answer to %s Active shows %q of the menu, the labels and the search", s.id, shown)
 		}
-		c.Open(base + opens(needs, w.last().ID))
-		c.Wait("document.querySelector('.opened .asked a')")
-		c.Click(".opened .asked a")
+		c.Open(base + w.itemOf(needs, w.last().ID))
 		c.Wait("location.pathname.includes('/acts/') && document.querySelector('.views')")
 		if c.Run(menuShown, &shown); !slices.Equal(shown, []string{"a Active"}) {
 			t.Errorf("on the page of the answer to %s the way on is %q, and not Active alone", s.id, shown)
@@ -873,7 +861,7 @@ func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *t
 	base := originOf(c)
 	c.Scripts(false)
 	c.Look(360, 800, "light", "reduce")
-	c.Open(base + needs + "?open=sto_1")
+	c.Open(base + w.itemOf(needs, "sto_1"))
 	c.Wait("document.querySelector('.reply')")
 	c.Click(".reply button")
 	fits := func(when string) {
@@ -897,7 +885,7 @@ func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *t
 	c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#s-sto_1')")
 	reply := w.last()
 	w.carries(reply)
-	for _, path := range []string{listed + "/sto_1", home + "acts/" + reply.ID, opens(listed, "sto_1"), opens(needs, reply.ID)} {
+	for _, path := range []string{listed + "/sto_1", home + "acts/" + reply.ID, w.itemOf(listed, "sto_1"), w.itemOf(needs, reply.ID)} {
 		c.Open(base + path)
 		c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.querySelector('form[action$=\"/back\"] button')", path))
 		fits(path)
@@ -908,15 +896,15 @@ func TestAnAnswerIsTakenBackOnANarrowScreenWithTheKeyboardAndWithoutScripts(t *t
 	c.Press("Enter")
 	c.Wait("location.pathname === '" + needs + "' && document.querySelector('#" + reply.ID + "')")
 	fits("with the row closed")
-	reach("#" + reply.ID + " .turn")
+	reach("#" + reply.ID + " .title")
 	c.Press("Enter")
-	c.Wait("document.querySelector('.opened form button')")
-	reach(".opened form button")
+	c.Wait("document.querySelector('.item-title') && document.querySelector('form[action$=\"/back\"] button')")
+	reach("form[action$='/back'] button")
 	c.Press("Enter")
 	c.Wait("location.pathname === '" + atNow + "' && document.querySelector('#s-sto_1')")
 	fits("once it was pressed")
 	w.carries(w.last())
-	c.Open(base + opens(atNow, "s-sto_1"))
+	c.Open(base + w.itemOf(atNow, "s-sto_1"))
 	c.Wait("document.querySelectorAll('.reply input[type=radio]').length === 3")
 	fits("after it was taken back")
 }
@@ -976,7 +964,6 @@ const whoseTurn = `(() => {
 		names[row.id.slice(2)] = name.innerText;
 	}
 	for (const e of [document.documentElement, ...document.querySelectorAll('.table-scroll')]) if (e.scrollWidth > e.clientWidth) bad.push(e.localName + ' is wider than the screen');
-	for (const e of document.querySelectorAll('.opened')) if (box(e).right > innerWidth) bad.push('the opened row is wider than the screen');
 	return {Names: names, Bad: bad};
 })()`
 
@@ -994,8 +981,7 @@ func TestWhoIsWholeOnEveryWidthAndAmberForTheOperator(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	all := map[string]string{"sto_1": "operator", "sto_2": "operator", "sto_3": engine.ForOrchestrator, "sto_4": engine.ForOrchestrator}
-	for path, want := range map[string]map[string]string{home: all, opens(home, "sto_1"): all, needs: all, opens(needs, "sto_3"): all,
-		listed + "/sto_1": {"sto_1": "operator"}, listed + "/sto_4": {"sto_4": engine.ForOrchestrator}} {
+	for path, want := range map[string]map[string]string{home: all, needs: all, w.itemOf(home, "sto_1"): {}, listed + "/sto_4": {}} {
 		for _, width := range []int{360, 820, 1440} {
 			for _, scheme := range []string{"light", "dark"} {
 				w.chosen(c, base, path, scheme, width)
@@ -1046,17 +1032,17 @@ func TestAnActionIsAnsweredByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t
 	for _, scheme := range []string{"light", "dark"} {
 		w.source.acts = nil
 		w.chosen(c, base, home, scheme, 360)
-		reach("the question", "#s-sto_1 .turn")
+		reach("the question", "#s-sto_1 .title")
 		c.Press("Enter")
-		c.Wait("document.querySelector('.opened .reply')")
+		c.Wait("document.querySelector('.item-title') && document.querySelector('.reply')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		var at struct {
 			Fits, Kind bool
 			Largest    []string
 		}
-		c.Run(`(() => { const size = e => parseFloat(getComputedStyle(e).fontSize), all = [...document.querySelectorAll('.opened *, #s-sto_1 *')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())),
+		c.Run(`(() => { const size = e => parseFloat(getComputedStyle(e).fontSize), all = [...document.querySelectorAll('.entries *')].filter(e => [...e.childNodes].some(n => n.nodeType === 3 && n.textContent.trim())),
 			most = Math.max(...all.map(size));
-			return {Fits: document.documentElement.scrollWidth <= innerWidth, Kind: (e => e.scrollWidth <= e.clientWidth)(document.querySelector('#s-sto_1 .stage')), Largest: all.filter(e => size(e) === most).map(e => e.textContent)}; })()`, &at)
+			return {Fits: document.documentElement.scrollWidth <= innerWidth, Kind: [...document.querySelectorAll('.entries .chip')].every(e => e.scrollWidth <= e.clientWidth), Largest: all.filter(e => size(e) === most).map(e => e.textContent)}; })()`, &at)
 		if !at.Fits || !at.Kind || !slices.Equal(at.Largest, []string{"Does Title of sto_1 please?"}) {
 			t.Errorf("%s: the opened action fits the screen: %t, its kind is whole: %t, and its largest type is %q", scheme, at.Fits, at.Kind, at.Largest)
 		}
@@ -1111,10 +1097,10 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 	for _, scheme := range []string{"light", "dark"} {
 		w.source.issues = nil
 		w.chosen(c, base, home, scheme, 360)
-		c.Wait("!document.querySelector('.issues button:not(.turn), .issues form')")
-		reach("the row", "#issue-away-5 .turn")
+		c.Wait("!document.querySelector('.issues button, .issues form')")
+		reach("the row", "#issue-away-5 .title")
 		c.Press("Enter")
-		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 + tr.detail')")
+		c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		var at struct {
 			Fits  bool
@@ -1122,13 +1108,13 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 			Bad   []string
 		}
 		c.Run(`(() => {
-			const buttons = [...document.querySelectorAll('.issues .opened form button')], bad = [];
+			const buttons = [...document.querySelectorAll('.entries .panel form button')], bad = [];
 			for (const e of buttons) {
 				e.scrollIntoView({block: 'center'});
-				const row = e.closest('tr').getBoundingClientRect(), at = e.getBoundingClientRect();
+				const row = e.closest('.panel').getBoundingClientRect(), at = e.getBoundingClientRect();
 				if (at.height < 24 || at.width < 24 || at.left < row.left || at.right > row.right || at.top < row.top || at.bottom > row.bottom) bad.push('it is small or not in its row');
 				if (document.elementFromPoint(at.left + at.width / 2, at.top + at.height / 2) !== e) bad.push('something lies on it');
-				for (const other of e.closest('tr').querySelectorAll('p, dd')) {
+				for (const other of e.closest('.panel').querySelectorAll('p, dd')) {
 					const by = other.getBoundingClientRect();
 					if (by.left < at.right && by.right > at.left && by.top < at.bottom && by.bottom > at.top) bad.push('it lies on ' + other.className);
 				}
@@ -1146,7 +1132,7 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
 		}
-		reach("the button Clear", "#issue-away-5 + tr.detail form button")
+		reach("the button Clear", ".panel form button")
 		c.Press("Enter")
 		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#issue-away-5') && document.querySelector('#issue-limit-scribe')")
 		reach("the link to what was cleared", "a[href='?cleared=1']")
@@ -1318,7 +1304,7 @@ func lengthy(t *testing.T) *world {
 }
 
 const recorded = `document.addEventListener('click', e => {
-	const line = e.target.closest('tbody')?.querySelector('tr.row');
+	const line = e.target.closest('tr.row');
 	if (line) sessionStorage.setItem('line', JSON.stringify({id: line.id, top: line.getBoundingClientRect().top, at: location.pathname + location.search}));
 }, true)`
 
@@ -1337,94 +1323,6 @@ func unmoved(t *testing.T, c *browsertest.Chromium, what string) {
 	}
 }
 
-func stands(key string, open bool) string {
-	return fmt.Sprintf(`(row => row?.querySelector('.turn').ariaExpanded === '%t' && Boolean(row.nextElementSibling?.matches('.detail')) === %[1]t)(document.getElementById('%s'))`, open, key)
-}
-
-func TestAPressedLineStaysWhereItIsInEveryList(t *testing.T) {
-	t.Parallel()
-	w := lengthy(t)
-	c, _ := w.chromium(home)
-	base := originOf(c)
-	c.Before(recorded)
-	c.Look(1200, 500, "light", "no-preference")
-	for path, keys := range map[string][]string{
-		home:            {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_24"},
-		needs:           {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_24"},
-		listed:          {"s-sto_12", "s-sto_15", "s-sto_09", "s-sto_29"},
-		epics:           {"epic-14", "in-14:sto_12", "in-14:sto_05", "epic-29"},
-		performance:     {"repository-shelf-12", "repository-shelf-15", "repository-shelf-09", "repository-shelf-29"},
-		home + "agents": {"agent-scribe-12", "agent-scribe-15", "agent-scribe-09", "agent-scribe-29"},
-	} {
-		c.Open(base + path)
-		c.Wait("location.pathname === '" + path + "' && document.querySelector('#refresh button:not([hidden])') && !document.querySelector('.detail')")
-		c.Run("window.stays = true", nil)
-		press := func(key string, open bool) {
-			t.Helper()
-			c.Click(`[id="` + key + `"] td:last-child`)
-			c.Wait(settled + " && " + stands(key, open))
-			what := fmt.Sprintf("%s: %s, open %t", path, key, open)
-			unmoved(t, c, what)
-			fits := false
-			if c.Run(fmt.Sprintf(`(row => { const at = row.getBoundingClientRect(), detail = row.nextElementSibling;
-				return stays && scrollY > 0 && at.top >= 0 && at.bottom <= innerHeight && (!%t || Math.abs(detail.getBoundingClientRect().top - at.bottom) <= 1); })(document.getElementById('%s'))`, open, key), &fits); !fits {
-				t.Errorf("%s: the line is not in view on the same page with its row below it", what)
-			}
-		}
-		middle, last := keys[0], keys[len(keys)-1]
-		for _, key := range keys {
-			press(key, true)
-		}
-		for _, key := range keys {
-			c.Wait(stands(key, true))
-		}
-		press(last, false)
-		press(middle, false)
-	}
-}
-
-func TestALinkToAnOpenRowShowsItBelowTheLinesBeforeIt(t *testing.T) {
-	t.Parallel()
-	w := lengthy(t)
-	c, _ := w.chromium(listed)
-	base := originOf(c)
-	c.Look(1200, 500, "light", "no-preference")
-	const row = "s-sto_14"
-	seen := func(what string, open bool) {
-		t.Helper()
-		c.Wait("scrollY > 0 && " + stands(row, open))
-		c.Run("document.fonts.ready.then(() => true)", nil)
-		in := false
-		if c.Run(`(() => { const rows = [...document.querySelectorAll('tr.row')], i = rows.findIndex(e => e.id === '`+row+`'), at = rows[i].getBoundingClientRect();
-			return rows[i - 2].getBoundingClientRect().top >= 0 && at.top > innerHeight / 10 && at.bottom < innerHeight * 9 / 10; })()`, &in); !in {
-			t.Errorf("%s: the row is not in view below the lines before it", what)
-		}
-	}
-	c.Click("#" + row + " .turn")
-	c.Wait(stands(row, true))
-	address := ""
-	if c.Run("document.URL", &address); !strings.Contains(address, "open=sto_14") {
-		t.Fatalf("the address %s does not name the open row", address)
-	}
-	follow := func(to string) {
-		t.Helper()
-		c.Open(base + home + "agents")
-		c.Wait("location.pathname.endsWith('/agents')")
-		c.Open(to)
-	}
-	follow(address)
-	seen("the address of the open row", true)
-	follow(base + opens(listed, row))
-	seen("an address without a fragment", true)
-	c.Scripts(false)
-	follow(address)
-	seen("without scripts the address of the open row", true)
-	c.Click("#" + row + " .turn")
-	seen("without scripts a row that is closed", false)
-	c.Click("#" + row + " .turn")
-	seen("without scripts a row that is opened", true)
-}
-
 func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
 	t.Parallel()
 	w := lengthy(t)
@@ -1438,44 +1336,52 @@ func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
 			c.Open(base + listed + "?tag=aim:14")
 			ready := "location.pathname === '" + listed + "' && document.querySelector('#refresh button:not([hidden])') && " + settled
 			c.Wait(ready)
-			press := func(key string, open bool) {
+			opens := func(what, key string) {
 				t.Helper()
-				c.Click("#" + key + " .turn")
-				c.Wait(settled + " && " + stands(key, open))
-			}
-			there := func(what string) {
-				t.Helper()
-				c.Run("document.querySelector('#s-sto_14 + .detail .open-story').click()", nil)
-				c.Wait("location.pathname.endsWith('/stories/sto_14') && document.querySelector('.back')")
+				c.Click("#" + key + " .title")
+				c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')?.textContent === 'Fetch the paper' && location.pathname.includes('/needs/" + key[2:] + "/')")
 				above := false
-				if c.Run("document.querySelector('.back').getBoundingClientRect().bottom <= document.querySelector('h1').getBoundingClientRect().top && !document.querySelector('#s-sto_12')", &above); !above {
-					t.Errorf("%s: the page of the story does not stand alone with the arrow above its title", what)
+				if c.Run("document.querySelector('.back').getBoundingClientRect().bottom <= document.querySelector('h1').getBoundingClientRect().top && !document.querySelector('tr.row') && scrollY === 0", &above); !above {
+					t.Errorf("%s: the item does not stand alone with the arrow above its title", what)
 				}
+			}
+			beside := func(what, rel, key string) {
+				t.Helper()
+				c.Click(".to-items [rel=" + rel + "]")
+				c.Wait("document.readyState === 'complete' && location.pathname.includes('/needs/" + key + "/')")
 			}
 			back := func(what string) {
 				t.Helper()
-				c.Wait(ready + " && " + stands("s-sto_14", true))
+				c.Wait(ready + " && document.querySelector('tr.row')")
 				unmoved(t, c, what)
 				same := false
-				if c.Run("location.pathname + location.search === JSON.parse(sessionStorage.getItem('line')).at", &same); !same {
+				if c.Run("(at => at.pathname === '"+listed+"' && at.searchParams.get('tag') === 'aim:14' && document.querySelectorAll('tr.row').length === 30)(new URL(document.URL))", &same); !same {
 					t.Errorf("%s: it is another list", what)
 				}
 			}
-			both := func(what string) {
+			both := func(what, key string) {
 				t.Helper()
-				there(what)
+				opens(what, key)
 				c.Click(".back")
 				back(what + ", by the arrow")
-				there(what)
+				opens(what, key)
 				c.Run("setTimeout(() => history.back())", nil)
 				back(what + ", by the browser")
 			}
-			press("s-sto_14", true)
-			c.Run("scrollBy({top: 37, behavior: 'instant'})", nil)
-			both("from the middle")
-			press("s-sto_29", true)
-			press("s-sto_29", false)
-			both("from below the end of the list")
+			c.Run("document.querySelector('#s-sto_14').scrollIntoView({block: 'center', behavior: 'instant'}); scrollBy({top: 37, behavior: 'instant'})", nil)
+			both("from the middle", "s-sto_14")
+			opens("before its neighbours", "s-sto_14")
+			beside("before", "prev", "sto_13")
+			beside("after", "next", "sto_14")
+			beside("after", "next", "sto_15")
+			c.Click(".back")
+			back("from the one after, by the arrow")
+			opens("before its neighbours", "s-sto_14")
+			beside("after", "next", "sto_15")
+			c.Run("setTimeout(() => history.back())", nil)
+			back("from the one after, by the browser")
+			c.Run("scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})", nil)
+			both("from the end of the list", "s-sto_29")
 		})
 	}
 }
@@ -1523,7 +1429,7 @@ func TestARepositoryIsChosenAndReadByTheKeyboardWithoutScripts(t *testing.T) {
 		press("the entry of loft", "e.matches('.views a') && e.innerText.startsWith('loft')", "location.search === '?repository=loft' && document.querySelector('.views [aria-current]')?.innerText.startsWith('loft') && document.querySelector('h1').innerText === 'Stories of loft'")
 		w.chosen(c, base, loft, scheme, 1440)
 		readable("the repository")
-		press("a row", "e.matches('#s-sto_ode .turn')", "document.querySelector('#s-sto_ode + tr.detail') && new URLSearchParams(location.search).get('repository') === 'loft'")
+		press("a row", "e.matches('#s-sto_ode .title')", "document.querySelector('.item-title') && new URLSearchParams(location.search).get('in').includes('repository=loft')")
 		w.chosen(c, base, loft, scheme, 360)
 		readable("the repository on a phone")
 		is("on a phone", "document.querySelector('h1').innerText === 'Stories of loft' && ['h1', '.tabs a', '#s-sto_ode'].every(e => document.querySelector(e).checkVisibility()) && document.documentElement.scrollWidth <= innerWidth")
@@ -1561,16 +1467,15 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				reason            bool
 				then              string
 			}{
-				{plants, "schedule-dust", "form:has(.why) button", true, "document.querySelector('#schedule-dust + tr.detail .asked')?.textContent.includes('hold schedule dust')"},
+				{plants, "schedule-dust", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
 				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .who .cue')?.textContent === 'sent'"},
-				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
-				{needs, answer, ".asked button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
+				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('.item-title') && !document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
+				{needs, answer, "form[action$='/back'] button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},
 			} {
 				w.chosen(c, base, on.path, scheme, 360)
-				reach("#" + on.key + " .turn")
+				reach("#" + on.key + " .title")
 				c.Press("Enter")
-				detail := "#" + on.key + " + tr.detail "
-				c.Wait("document.readyState === 'complete' && document.querySelector('" + detail + "')")
+				c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')")
 				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"'); document.fonts.ready.then(() => true)", nil)
 				var bad []string
 				if c.Run(unreadable, &bad); len(bad) != 0 {
@@ -1583,10 +1488,10 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 					c.Shoot(filepath.Join(dir, "opened-"+on.key+"-"+scheme+".png"))
 				}
 				if on.reason {
-					reach(detail + ".why input")
+					reach(".why input")
 					c.Type("the broom is away")
 				}
-				reach(detail + on.button)
+				reach(".entries " + on.button)
 				c.Press("Enter")
 				c.Wait("document.readyState === 'complete' && " + on.then)
 			}

@@ -29,7 +29,7 @@ func placeOf(r *http.Request) string {
 
 func filters(q url.Values) bool {
 	for name, values := range q {
-		if !slices.Contains([]string{"open", "shut", "page"}, name) && strings.Join(values, "") != "" {
+		if !slices.Contains([]string{atItem, "page"}, name) && strings.Join(values, "") != "" {
 			return true
 		}
 	}

@@ -100,7 +100,7 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	}
 	posts(`{"title":"The disk has room","text":"40 % is used","kind":"resolved","mark":"disk"}`)
 	w.await("the inbox shows how often it alerted and that it is resolved", func() bool {
-		page := shown(w.open("/f/trial/inbox?open=" + id))
+		page := shown(w.item("/f/trial/inbox?open=" + id).Body)
 		return strings.Contains(page, "The disk is full") && strings.Contains(page, "2 times, last at") && strings.Contains(page, "Resolved")
 	})
 	w.await("satelle story show does so too", func() bool {
@@ -110,10 +110,10 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	const members = "/f/trial/members"
 	row := func() *browsertest.Page {
 		t.Helper()
-		return w.browser.Open(w.server + members + "?open=member-monitor")
+		return w.item(members + "?open=member-monitor")
 	}
 	page := row()
-	if says := shown(page.Body); !strings.Contains(says, "with a key kind :service posted ") || !strings.Contains(says, "Last posted 2") {
+	if says := shown(page.Body); !strings.Contains(says, "Kind kind :service") || !strings.Contains(says, "Last posted 2") {
 		t.Errorf("Members does not show the service and when it last posted:\n%s", says)
 	}
 	asked := w.browser.Submit(page, members, url.Values{"do": {"rekey"}, "name": {"monitor"}})

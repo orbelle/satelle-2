@@ -92,7 +92,7 @@ func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) 
 	}
 	s.Issuer.SignIn(annIdentity)
 	page := b.Follow(b.Open(server + asked))
-	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</button>") {
+	if page.URL.RequestURI() != asked || page.Status != http.StatusOK || !strings.Contains(page.Body, ">Ode to rain</a>") {
 		t.Errorf("AC9: the sign-in came back at %s with %d:\n%s", page.URL, page.Status, page.Body)
 	}
 	if page := b.Open(server + "/f/"); page.Status != http.StatusOK || !strings.Contains(page.Body, `<a href="/f/a%20&amp;%20b%2Fc/">a &amp; b/c</a>`) {
@@ -188,7 +188,7 @@ func TestAFactoryOfAnotherAccountIsNotThereAC11(t *testing.T) {
 		}
 	}
 	for who, page := range map[string]*browsertest.Page{"ann": ann.Open(server + "/f/same/stories"), "bob": other.Open(bobs + "/f/same/stories")} {
-		if !strings.Contains(page.Body, ">of "+who+"</button>") || strings.Count(page.Body, ">of ") != 1 {
+		if !strings.Contains(page.Body, ">of "+who+"</a>") || strings.Count(page.Body, ">of ") != 1 {
 			t.Errorf("AC11: %s reads of two factories with one name:\n%s", who, page.Body)
 		}
 	}

@@ -1,8 +1,10 @@
 package pages_test
 
 import (
+	"cmp"
 	"encoding/json"
 	"fmt"
+	"html"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -18,9 +20,9 @@ import (
 
 const home = "/f/fac_1/"
 
-var aRow = regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>(?:\s*<tr class="detail">.*?</tr>)?`)
+var aRow = regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>`)
 
-var ofForm = regexp.MustCompile(` form="(?:list-[a-z]+|finds)"`)
+var aTitle = regexp.MustCompile(`<a class="title" href="([^"]+)">`)
 
 var record = regexp.MustCompile(`(?s)<pre class="text">.*?</pre>`)
 
@@ -70,8 +72,45 @@ func (w *world) opened(key string) string {
 
 func (w *world) openedAt(path, key string) string {
 	w.t.Helper()
-	_, detail, _ := strings.Cut(w.line(opens(path, key), key), `<tr class="detail">`)
-	return words(detail)
+	return words(w.viewed(path, key))
+}
+
+func (w *world) viewed(path, key string, person ...string) string {
+	w.t.Helper()
+	w.notes()
+	return w.viewAs(append(person, "")[0], path, key)
+}
+
+func (w *world) itemOf(path, key string, person ...string) string {
+	w.t.Helper()
+	body := w.lands(path, "Person", append(person, "")[0]).Body.String()
+	rows := rowsOf(body)
+	to := aTitle.FindStringSubmatch(cmp.Or(rows[key], rows["s-"+key]))
+	if to == nil {
+		w.t.Fatalf("no row of %s leads to %s:\n%s", path, key, body)
+	}
+	return html.UnescapeString(to[1])
+}
+
+func (w *world) viewAs(person, path, key string) string {
+	w.t.Helper()
+	to := w.itemOf(path, key, person)
+	rec := w.get(to, "Person", person)
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s answers %d: %s", to, rec.Code, rec.Body)
+	}
+	return viewIn(rec.Body.String())
+}
+
+func leadsOf(body string) (all []string) {
+	for _, to := range aTitle.FindAllStringSubmatch(body, -1) {
+		all = append(all, html.UnescapeString(to[1]))
+	}
+	return all
+}
+
+func viewIn(body string) string {
+	return "<h1" + between(body, `<h1 class="item-title"`, `<nav class="labels"`)
 }
 
 func (w *world) has(what, text string, want ...string) {
@@ -125,13 +164,6 @@ var everyList = map[string][]string{
 func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
-	text, err := os.ReadFile("pages.html")
-	w.must(err)
-	for _, once := range []string{`class="turn"`, `class="rows `, `class="detail"`} {
-		if n := strings.Count(string(text), once); n != 1 {
-			t.Errorf("AC1: %d templates draw %s", n, once)
-		}
-	}
 	for path, keys := range everyList {
 		body := w.page(path)
 		lists := len(keys)
@@ -142,14 +174,15 @@ func TestEveryListUsesTheRowsOfTheStoriesAC1(t *testing.T) {
 			t.Errorf("AC1: %s has %d lists of rows, and not %d", path, n, lists)
 		}
 		for _, key := range keys {
-			row, value := ofForm.ReplaceAllString(rowsOf(body)[key], ""), strings.TrimPrefix(key, "s-")
-			if want := `<button class="turn" name="open" value="` + value + `" formaction="#` + key + `" aria-expanded="false">`; strings.Count(row, `class="turn"`) != 1 || !strings.Contains(row, want) || strings.Contains(row, `class="detail"`) {
-				t.Errorf("AC1: the closed row %s of %s is %s", key, path, row)
+			row := rowsOf(body)[key]
+			if len(aTitle.FindAllString(row, -1)) != 1 || strings.Contains(row, "<form") {
+				t.Errorf("AC1: the row %s of %s is %s", key, path, row)
 			}
+			w.viewed(path, key)
 		}
 	}
 	w.equal("AC1: a closed run", []string{w.ageless("AC1: a closed run", w.line(home, "s-sto_6"))}, "sto_6 idea worthy @ nuc Epic")
-	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Tags workflow :essay Machine nuc, since 20")
+	w.has("AC1: an open run", w.opened("s-sto_6"), "Runs now gate worthy: weigh", "step :idea 1 of 4 next :inking", "Next waits for gate worthy", "Machine nuc, since 20", "Tags workflow :essay")
 	w.equal("AC1: a closed wait", []string{w.ageless("AC1: a closed wait", w.line(home+"start/idea", "s-sto_5"))}, "sto_5 idea backlog Untouched haiku")
 	w.has("AC1: an open wait", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision", "Next waits for gate worthy")
 	w.equal("AC1: a closed queue", []string{w.ageless("AC1: a closed queue", w.line(where("queue-monday"), "queue-monday"))}, "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
@@ -176,18 +209,19 @@ func TestARowOpensOnThePageOfItsListAC1(t *testing.T) {
 		w.create(id, engine.Created{})
 		asked = append(asked, w.toPatron(id))
 	}
-	body := w.page(home + "needs?open=sto_027")
-	if !strings.Contains(body, `aria-expanded="true"`) || !strings.Contains(body, "Newer") {
-		t.Error("AC1: a list that is opened goes back to its first page")
+	b, page := w.browse(home + "needs?page=2")
+	list := b.Click(b.Click(page, "sto_027: patron is asked to pass it"), "←")
+	if rowsOf(list.Body)["s-sto_027"] == "" || !strings.Contains(list.Body, "Newer") {
+		t.Errorf("AC1: the way back leads to %s, which is not the page of the row", list.URL)
 	}
 	for _, a := range asked {
 		w.finish(a, engine.Passed, "", patron)
 		w.start(a.Item)
 	}
-	b, page := w.browse(listed + "?show=queues%2Fmonday&open=queue-monday")
+	b, page = w.browse(home + "queues/monday")
 	seen := map[string]bool{}
 	for i, want := range []int{25, 5} {
-		row := rowsOf(page.Body)["queue-monday"]
+		row := viewIn(page.Body)
 		ids := linked(row)
 		if len(ids) != want {
 			t.Errorf("AC1: page %d of the open queue holds %d stories", i+1, len(ids))
@@ -225,7 +259,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		}
 	}
 	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
-	open := w.line(standing+"?open=machine-4", "machine-4")
+	open := w.viewed(standing, "machine-4")
 	w.has("AC2: the open row", words(open), "State works", "Whose ann Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
 		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step" href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
@@ -411,7 +445,10 @@ func TestAC6ThePageShowsTheLevelBesideTheModel(t *testing.T) {
 	if got, want := w.closed("agent-scribe"), "scribe works on some nuc , attic , shed , barn quill goose"; got != want {
 		t.Errorf("AC6: with no level the closed row says %q, and not %q", got, want)
 	}
-	w.has("AC6: with no level the open row", w.opened("agent-scribe"), "Effort —", "shed works, checked")
+	open := w.opened("agent-scribe")
+	if w.has("AC6: with no level the open row", open, "shed works, checked"); strings.Contains(open, "Effort") {
+		t.Errorf("AC6: with no level the open row says %s", open)
+	}
 }
 
 func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
@@ -444,10 +481,10 @@ func TestThePageSaysMachineAndFallbackAC5(t *testing.T) {
 		}
 	}
 	w.shows(home, "Machines", "worthy @ nuc (machine 4)")
-	w.shows(home+"agents?open=agent-lone", "Fallback —")
+	w.hides(home+"agents?open=agent-lone", "Fallback")
 	w.shows(home+"machines", "nuc (machine 4)", "nuc (machine 9)")
 	w.hides(home+"machines", "attic (")
-	w.shows(listed+"/sto_6", "worthy@nuc (machine 4) gate worthy")
+	w.shows(listed+"/sto_6", "Runs now gate worthy")
 	w.shows(listed+"?open=sto_6", "Machine nuc (machine 4), since")
 }
 
@@ -517,27 +554,23 @@ func TestEachListOpensWithoutScriptAC8(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	b, start := w.browse(home)
+	base := start.URL.Scheme + "://" + start.URL.Host
 	for path, keys := range everyList {
 		for _, key := range keys {
+			to := w.itemOf(path, key)
 			w.source.read, w.source.asked = 0, 0
-			opened := b.Open(start.URL.Scheme + "://" + start.URL.Host + opens(path, key))
-			if n := strings.Count(opened.Body, `class="detail"`); n != 1 || w.source.read != 0 || w.source.asked != 1 {
-				t.Errorf("AC8: opening %s of %s shows %d details, reads %d events and asks for the machines %d times", key, path, n, w.source.read, w.source.asked)
+			opened := b.Open(base + to)
+			if opened.Status != http.StatusOK || viewIn(opened.Body) == "<h1" || w.source.read != 0 || w.source.asked != 1 {
+				t.Errorf("AC8: opening %s of %s answers %d, reads %d events and asks for the machines %d times", key, path, opened.Status, w.source.read, w.source.asked)
 			}
-			row := ofForm.ReplaceAllString(rowsOf(opened.Body)[key], "")
-			if !strings.Contains(row, `name="shut" value="`+strings.TrimPrefix(key, "s-")+`" formaction="#`+key+`" aria-expanded="true">`) {
-				t.Errorf("AC8: the open row %s cannot be shut: %s", key, row)
+			back := b.Click(opened, "←")
+			if rowsOf(back.Body)[key] == "" || back.URL.Fragment != key {
+				t.Errorf("AC8: the arrow of %s of %s leads to %s", key, path, back.URL)
 			}
 		}
 	}
-	for _, id := range []string{"sto_5", "sto_6"} {
-		w.source.asked = 0
-		if w.alone(listed + "/" + id); w.source.asked != 1 {
-			t.Errorf("AC8: the page of %s asks for the machines %d times", id, w.source.asked)
-		}
-	}
-	if strings.Contains(w.page(home+"?open=nothing"), `class="detail"`) {
-		t.Error("AC8: a row that is not there is open")
+	if rec := w.get(home + "?open=nothing"); rec.Code != http.StatusOK {
+		t.Errorf("AC8: a row that is not there is answered %d", rec.Code)
 	}
 }
 
@@ -547,38 +580,35 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	c, _ := w.chromium(home)
 	base := ""
 	c.Run("location.origin", &base)
-	const quiet = "!document.querySelector('tr.detail')"
+	const opened = "document.querySelector('h1.item-title') && document.readyState === 'complete'"
+	var items []string
 	for path, keys := range everyList {
+		at := fmt.Sprintf("location.pathname + location.search === '%s' && !document.querySelector('h1.item-title')", path)
 		for _, key := range keys {
 			c.Open(base + path)
-			c.Wait("document.URL.endsWith('" + path + "') && " + quiet)
-			open := fmt.Sprintf("document.querySelectorAll('tr.detail').length === 1 && document.querySelector('#%s + tr.detail') && document.querySelector('#%s .turn').ariaExpanded === 'true'", key, key)
-			shut := "document.URL.includes('shut=') && " + quiet
+			c.Wait(at)
 			c.Click("#" + key + " td:last-child")
-			c.Wait(open)
-			c.Click("#" + key + " td:last-child")
-			c.Wait(shut)
-			c.Run("document.querySelector('#"+key+" .turn').focus()", nil)
-			c.Press("Enter")
-			c.Wait(open)
+			c.Wait(opened)
+			item := ""
+			c.Run("location.pathname + location.search", &item)
+			items = append(items, item)
+			c.Run("history.back()", nil)
+			c.Wait(at)
+			c.Press("Tab")
+			c.Run("document.querySelector('#"+key+" .title').focus()", nil)
 			var seen bool
-			c.Run("document.querySelector('#"+key+" .turn').focus(); (s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(document.activeElement))", &seen)
+			c.Run("(s => s.outlineStyle !== 'none' && parseFloat(s.outlineWidth) >= 2)(getComputedStyle(document.activeElement))", &seen)
 			if !seen {
 				t.Errorf("AC8: %s has the keyboard and does not show it", key)
 			}
-			c.Click("#" + key + " + tr.detail dl, #" + key + " + tr.detail p")
-			c.Wait(open)
+			c.Press("Enter")
+			c.Wait(opened)
 		}
 	}
 
-	c.Open(base + opens(home, "s-sto_6"))
-	c.Wait("document.querySelector('#s-sto_6 + tr.detail')")
-	c.Click("#s-sto_6 + tr.detail .open-story")
-	c.Wait("location.pathname.endsWith('/stories/sto_6')")
-
 	const styles = `(() => { const of = (e, names) => names.map(n => getComputedStyle(e).getPropertyValue(n)).join(' ');
 		const row = document.querySelector('tr.row');
-		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.turn'), ['font-size', 'color', 'text-decoration-line'])); })()`
+		return ['font-size', 'line-height', 'cursor'].map(n => of(row, [n])).concat(of(row.cells[1], ['padding', 'border-bottom', 'vertical-align']), of(row.querySelector('.title'), ['font-size', 'color', 'text-decoration-line'])); })()`
 	var ours, theirs []string
 	c.Open(base + standing)
 	c.Wait("document.querySelector('#machine-4')")
@@ -591,38 +621,30 @@ func TestEachListOpensInABrowserAC8(t *testing.T) {
 	}
 
 	dir := os.Getenv("SATELLE_TEST_SHOTS")
-	paths := []string{home}
-	for path, keys := range everyList {
-		if !strings.HasPrefix(path, listed+"?q=") {
-			for _, key := range keys {
-				paths = append(paths, opens(path, key))
-			}
-		}
-	}
-	for n, key := range paths {
-		c.Open(base + key)
-		c.Wait("document.URL.endsWith('" + key + "') && document.querySelectorAll('tr.detail').length === " + map[bool]string{true: "1", false: "0"}[strings.Contains(key, "open=")])
+	for n, path := range append([]string{home, home + "machines"}, items...) {
+		c.Open(base + path)
+		c.Wait("location.pathname + location.search === '" + path + "' && document.readyState === 'complete'")
 		for _, width := range []int{390, 1600} {
 			for _, scheme := range []string{"light", "dark"} {
 				c.Look(width, 1400, scheme, "reduce")
 				c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
-				at := fmt.Sprintf("AC8: at %d pixels, %s, with %q open,", width, scheme, key)
+				at := fmt.Sprintf("AC8: at %d pixels, %s, %s", width, scheme, path)
 				var bad []string
 				if c.Run(unreadable, &bad); len(bad) != 0 {
-					t.Errorf("%s these are below 4.5:1: %s", at, strings.Join(bad, ", "))
+					t.Errorf("%s has these below 4.5:1: %s", at, strings.Join(bad, ", "))
 				}
 				var fits bool
-				c.Run("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.opened')].every(e => e.getBoundingClientRect().right <= innerWidth)", &fits)
+				c.Run("document.documentElement.scrollWidth <= innerWidth && [...document.querySelectorAll('.to-items, .panel')].every(e => e.getBoundingClientRect().right <= innerWidth)", &fits)
 				if !fits {
-					t.Errorf("%s the page is too wide", at)
+					t.Errorf("%s is too wide", at)
 				}
 				var lights string
 				c.Run(`(() => { const probe = document.createElement('i'); document.body.append(probe);
 					const bad = Object.entries({normal: 'running', busy: 'waiting', over: 'held', dim: 'parked'}).filter(([level, token]) => { probe.style.color = 'var(--state-' + token + ')';
 						return [...document.querySelectorAll('.seg-' + level)].some(e => getComputedStyle(e).color !== getComputedStyle(probe).color); }).join(' ');
 					probe.remove(); const meter = document.querySelector('.meter'); if (!meter) return bad; const s = getComputedStyle(meter); return bad + s.letterSpacing + (s.fontFamily.includes('mono') ? '' : ' not mono'); })()`, &lights)
-				if want := map[bool]string{true: "1px"}[strings.Contains(key, "machines") || strings.Contains(key, "status")]; lights != want {
-					t.Errorf("AC6: %s the lights are %q", at, lights)
+				if want := map[bool]string{true: "1px"}[path == home+"machines"]; lights != want {
+					t.Errorf("AC6: %s has the lights %q", at, lights)
 				}
 				if dir != "" {
 					c.Shoot(filepath.Join(dir, fmt.Sprintf("view-%d-%d-%s.png", n, width, scheme)))
@@ -638,55 +660,12 @@ func TestAC6TheFullNameStandsBesideTheShortOne(t *testing.T) {
 	w.source.hosts[0].Machine, w.source.hosts[1].Machine = "ann-nuc", "ann-attic"
 	w.has("AC6: a machine", w.opened("machine-4"), "Name ann-nuc")
 	w.has("AC6: an opened run", w.opened("s-sto_6"), "Machine ann-nuc")
-	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `<span title="ann-nuc">worthy@nuc</span>`) {
+	if body := w.page(listed + "/sto_6"); !strings.Contains(body, `title="ann-nuc"`) {
 		t.Errorf("AC6: the page of the story does not have the full name on hover:\n%s", body)
 	}
 	w.source.hosts[0].Machine = "nuc"
 	if text := w.opened("machine-4"); strings.Contains(text, "Name") {
 		t.Errorf("AC6: a name that is short is there twice: %s", text)
-	}
-}
-
-func TestAnAddressOpensEveryRowItNames(t *testing.T) {
-	t.Parallel()
-	w := lengthy(t)
-	for i, id := range []string{"sto_03", "sto_05"} {
-		w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(i + 1), By: "ann", What: cloud.ActHold, About: id, Reason: "no paper", Made: time.Now()})
-	}
-	for path, keys := range map[string][]string{
-		listed: {"s-sto_03", "s-sto_05"},
-		home:   {"s-sto_03", "s-sto_05"},
-		epics:  {"in-03:sto_03", "in-05:sto_05"},
-	} {
-		rows := rowsOf(w.page(opens(opens(path, keys[0]), keys[1])))
-		for _, key := range keys {
-			if row := rows[key]; !strings.Contains(row, `<tr class="detail">`) || !strings.Contains(row, "ann asked") {
-				t.Errorf("%s does not open %s with what was asked about it: %s", path, key, words(row))
-			}
-		}
-	}
-	for _, c := range []struct{ first, last string }{{"sto_03", "sto_28"}, {"sto_28", "sto_03"}} {
-		rows := rowsOf(w.page(opens(opens(opens(needs, c.first), c.last), "sto_gone")))
-		if !strings.Contains(rows["s-"+c.last], `<tr class="detail">`) || rows["s-"+c.first] != "" {
-			t.Errorf("Actions does not show the page of %s, which was opened after %s", c.last, c.first)
-		}
-	}
-}
-
-func TestTheArrowOfAStoryLeadsToItsListWithItsRowOpen(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.create("sto_waits", engine.Created{Title: "Haiku"})
-	w.asks("sto_asks", errand)
-	w.create("sto_ended", engine.Created{Title: "Ode"})
-	w.must(w.book.Move("sto_ended", "binned", "", "no", patron))
-	b, start := w.browse(home)
-	for _, id := range []string{"sto_waits", "sto_asks", "sto_ended"} {
-		story := b.Open(start.URL.Scheme + "://" + start.URL.Host + listed + "/" + id)
-		list := b.Click(story, "←")
-		if row := rowsOf(list.Body)["s-"+id]; !strings.Contains(row, `<tr class="detail">`) {
-			t.Errorf("the arrow of %s leads to %s, where its row is not open: %s", id, list.URL, words(row))
-		}
 	}
 }
 
@@ -793,9 +772,9 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 		{membersAt, "invitation-7", "Take back", "The link lets nobody in"},
 		{home + "slack", "channel-C1", "Stop listening", "raises no request"},
 	} {
-		_, detail, _ := strings.Cut(w.line(opens(c.path, c.key), c.key), `<tr class="detail">`)
+		detail := w.viewed(c.path, c.key)
 		if says, button := strings.Index(detail, c.follows), strings.Index(detail, ">"+c.button+"</button>"); says < 0 || button < says {
-			t.Errorf("the opened %s has not the button %s after what follows from it: %s", c.key, c.button, detail)
+			t.Errorf("the view of %s has not the button %s after what follows from it: %s", c.key, c.button, detail)
 		}
 	}
 

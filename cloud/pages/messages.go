@@ -37,7 +37,7 @@ func unanswered(it *engine.Item) bool {
 	return it != nil && slices.ContainsFunc(it.Wishes, func(w engine.Wish) bool { return w.State == engine.WishOpen })
 }
 
-func (p page) Messages(it *engine.Item, all bool) *messages {
+func (p page) Messages(it *engine.Item) *messages {
 	m := &messages{}
 	for _, w := range it.Wishes {
 		m.All = append(m.All, message{From: engine.As(w.From, w.Role), At: w.At, Text: w.Text, Open: w.State == engine.WishOpen,
@@ -60,21 +60,6 @@ func (p page) Messages(it *engine.Item, all bool) *messages {
 		m.All = append(m.All, shown)
 	}
 	slices.SortStableFunc(m.All, func(a, b message) int { return a.At.Compare(b.At) })
-	if !all {
-		newest := -1
-		for i, one := range m.All {
-			if !one.Open {
-				newest = i
-			}
-		}
-		var shown []message
-		for i, one := range m.All {
-			if one.Open || i == newest {
-				shown = append(shown, one)
-			}
-		}
-		m.All = shown
-	}
 	if p.may(engine.RightAsk) {
 		m.Form = p.formOf(cloud.Act{What: cloud.ActTell, About: it.ID})
 	}
