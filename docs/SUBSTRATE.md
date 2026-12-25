@@ -949,14 +949,18 @@ Here `build` and its gate `test` go to a machine from `box`, and after half an h
 
 | Key | What it says |
 |---|---|
-| `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. A task carries stories of one branch: those of another wait for a task of their own, and `min`, `max` and `wait` count for each branch by itself. |
+| `queues.NAME.workflow` | The workflow of the task that takes the waiting items on together. A task carries stories of one repository and one branch: those of another repository or branch wait for a task of their own, and `min`, `max` and `wait` count for each repository and branch by itself. Stories without a repository go together. |
 | `queues.NAME.start` | Who starts it: `auto`, `orchestrator` or `person`. |
 | `queues.NAME.by` | With `start = "auto"`, the people and roles that may start it with `satelle start` before `min` or `wait` is reached. Without it anybody may. |
 | `queues.NAME.min` | How many items must wait. |
 | `queues.NAME.max` | The most that one task starts with. |
-| `queues.NAME.at_once` | How many of its tasks may be open. |
+| `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch that is ready and has the longest waiting story goes first. |
 | `queues.NAME.wait` | How long to wait for more items. |
 | `queues.NAME.issue_after` | How long nothing may leave the queue, while items wait in it, before that is an issue on Active, as in `4h`. It counts from the later of two times: when a task last took items from the queue, and when the longest waiting of those there came. A newcomer does not start the time anew. It starts no task. Without it, or with `0s`, nothing is listed. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+
+A task of an earlier release that carries stories of several repositories and has not begun is ended by itself. Its
+stories wait in their queue again, and the ledger says why. A machine or server of an earlier release does not know that
+end and goes on showing the task as open, so update all of them.
 
 ### Schedules
 

@@ -669,7 +669,7 @@ func TestARepositoryOpensItsOwnStoriesAlone(t *testing.T) {
 	w := housed(t)
 	want := map[string][]string{
 		"loft":        {"sto_held", "sto_loft", "sto_ode", "tsk_1"},
-		"abbey":       {"sto_abbey", "sto_psalm", "tsk_1"},
+		"abbey":       {"sto_abbey", "sto_psalm"},
 		"quiet":       nil,
 		"Scriptorium": {"sto_named", "sto_plain"},
 	}
