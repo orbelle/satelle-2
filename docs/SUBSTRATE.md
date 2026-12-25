@@ -344,6 +344,8 @@ the factory and are given, besides their secrets:
 
   - A key that was not given is not refused: the machine joins, and does not get the steps that need it. The same holds
     for a git token that only reads. An agent at its limit has not refused its key.
+  - The `fallback` of an agent whose key was not given does its steps there, when it works. A refused key ends the remote
+    also when the agent has a fallback.
   - An agent that fails in another way has neither accepted nor refused its key. The machine tries it again each minute,
     and when `silent` is over the remote has failed, with what the agent said. A git address that is "not found" does not
     say whether the token is wrong: that remote also ends when `silent` is over, if it cannot clone the factory.

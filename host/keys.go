@@ -87,7 +87,7 @@ func (f *Factory) judgeKeys(c Config, agents map[string]Agent) (refused, waits s
 			continue
 		}
 		called := strings.Join(given, " or ")
-		if signedOut.MatchString(said) {
+		if cloud.SignedOut(said) {
 			return fmt.Sprintf("%s was refused by %s, for agent %s: %s", called, a.Program, name, said), ""
 		}
 		if waits == "" && slices.ContainsFunc(given, func(given string) bool { return !accepted[key{a.Program, given}] }) {

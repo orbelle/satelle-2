@@ -330,7 +330,7 @@ func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndWithATokenThatOnlyReads(t *t
 func TestARemoteWhoseAgentIsAtItsLimitJoins(t *testing.T) {
 	t.Setenv(farLogin, loginValue)
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.keyed(signsInWith("coder", farLogin)+signsInWith("other", otherLogin), nil)
+	fl := s.keyed(signsInWith("coder", farLogin)+signsInWith("other", otherLogin)+"fallback = \"coder\"\n", nil)
 	runsAs(t, "far-coder", fails("You've hit your 5-hour limit, please log in to raise it"))
 	runsAs(t, "far-other", fails("Invalid API key $"+otherLogin))
 	a := fl.hosts[0]
