@@ -2634,7 +2634,9 @@ Each command takes the full commit. `RELEASE_BRANCH` names the released branch
    satelle-server, satelle-hub and the worker, and `release.json`: the
    commit, the version and each image's kind, archive, the sha256 of that archive
    and the digest by which a registry knows the image. It needs go,
-   docker, git and jq.
+   git, jq, tar, xz and gpgv, and neither docker nor the rights of root. It reads
+   Debian's base image from Docker Hub and packages from `deb.debian.org`, and keeps
+   what it read in `~/.cache/satelle-2-images` until it is unused for 30 days.
 2. `scripts/release/publish.sh COMMIT` makes the GitHub release `vX.Y.Z` at the
    commit with `gh`. It is a draft until every file is there, so neither the
    release nor its tag is seen before. Then it starts

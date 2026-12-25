@@ -1,0 +1,68 @@
+[debian]
+base = "https://registry-1.docker.io/library/debian:bookworm-slim"
+keyring = "/usr/share/keyrings/debian-archive-keyring.gpg"
+suites = [
+	"https://deb.debian.org/debian bookworm main",
+	"https://deb.debian.org/debian bookworm-updates main",
+	"https://deb.debian.org/debian-security bookworm-security main",
+]
+scripts = ["ca-certificates", "git", "libgssapi-krb5-2", "openssl", "perl", "perl-base", "procps", "xz-utils"]
+
+[images.server]
+roots = "/etc/ssl/certs/ca-certificates.crt"
+folders = { "/tmp" = "1777" }
+program = { path = "/satelle-server", owner = "0:0" }
+user = "10001:10001"
+folder = "/"
+environment = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+ports = ["8080/tcp"]
+entrypoint = ["/satelle-server", "serve"]
+command = ["--behind-proxy", "--addr", "private:8080", "--metrics-addr", "private:9091"]
+
+[images.hub]
+roots = "/etc/ssl/certs/ca-certificates.crt"
+program = { path = "/satelle-hub", owner = "0:0" }
+user = "10001:10001"
+folder = "/"
+environment = ["PATH=/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin"]
+ports = ["8080/tcp"]
+entrypoint = ["/satelle-hub", "serve"]
+command = ["--behind-proxy", "--addr", "private:8080", "--metrics-addr", "private:9091"]
+
+[images.worker]
+packages = ["ca-certificates", "git", "procps", "tini", "xz-utils"]
+account = { name = "satelle", id = 10001, home = "/home/satelle", shell = "/bin/bash" }
+program = { path = "/home/satelle/.local/bin/satelle", owner = "10001:10001" }
+user = "10001:10001"
+folder = "/home/satelle"
+environment = [
+	"PATH=/home/satelle/.local/bin:/usr/local/bin:/usr/bin:/bin",
+	"HOME=/home/satelle",
+	"SATELLE_FACTORY=/home/satelle/work/factory",
+]
+entrypoint = ["/usr/bin/tini", "--", "/home/satelle/.local/bin/satelle", "worker", "--start"]
+
+[images.worker.labels]
+"org.opencontainers.image.revision" = "{commit}"
+"org.opencontainers.image.version" = "{version}"
+
+[images.worker.alternatives]
+lzma = "xz"
+unlzma = "unxz"
+lzcat = "xzcat"
+lzcmp = "xzcmp"
+lzdiff = "xzdiff"
+lzegrep = "xzegrep"
+lzfgrep = "xzfgrep"
+lzgrep = "xzgrep"
+lzless = "xzless"
+lzmore = "xzmore"
+
+[images.worker.files]
+"/etc/gitconfig" = '''
+[user]
+	name = Satelle
+	email = satelle@localhost
+[credential]
+	helper = "!f() { test \"$1\" = get && test -n \"$SATELLE_GIT_TOKEN\" || return 0; protocol= host=; while IFS== read -r name value; do case \"$name\" in protocol) protocol=$value;; host) host=$value;; esac; done; case \"$protocol $SATELLE_FACTORY_URL\" in \"https https://$host/\"*) printf \"username=x-access-token\\npassword=%s\\n\" \"$SATELLE_GIT_TOKEN\";; esac; }; f"
+'''

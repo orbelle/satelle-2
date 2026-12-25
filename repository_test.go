@@ -45,8 +45,6 @@ var repositoryChecks = []string{
 	"TestAC1NoWorkflowScriptTestHelperOrBuildConstraintUsesTheRaceDetector",
 	"TestAC1RaceSettingMatchesEveryFormItIsSearchedFor",
 	"TestDotVersionHoldsTheReleaseLineAC1",
-	"TestAC3SatelleHubImageContract",
-	"TestSatelleServerImageContract",
 	"TestSatelleDevImageContract",
 	"TestAC5TheHostingPageNamesARetiredImageOnlyAsRetired",
 	"TestTheDocumentsNameTwoServicesAC10",

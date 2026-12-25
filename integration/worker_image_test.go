@@ -26,6 +26,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -128,8 +129,8 @@ func dockerRun(t *testing.T, named []string, args ...string) (id string) {
 func (w *world) workerImage() (image string) {
 	t := w.t
 	t.Helper()
-	context := t.TempDir()
-	if err := os.Link(w.newer.program, filepath.Join(context, "satelle-linux-amd64")); err != nil {
+	programs, out := t.TempDir(), t.TempDir()
+	if err := os.Link(w.newer.program, filepath.Join(programs, "satelle")); err != nil {
 		t.Fatal(err)
 	}
 	_, port, remove, err := pgtest.Publish(t.Context(), dockerCommand().Env, "satelle-registry-test-", 5000,
@@ -147,9 +148,18 @@ func (w *world) workerImage() (image string) {
 		said.Body.Close()
 		return said.StatusCode == http.StatusOK
 	})
-	image = registry + "/satelle-2-worker:" + strings.ToLower(rand.Text())
-	dockerOK(t, "build", "--quiet", "--platform", "linux/"+runtime.GOARCH, "--file", filepath.Join(repoRoot(t), "satelle-worker.Dockerfile"), "--tag", image, context)
-	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
+	name := strings.ToLower(rand.Text())
+	image = registry + "/satelle-2-worker:" + name
+	build := toolchainCommand("go", "run", "./cmd/images", "-programs", programs, "-commit", name, "-version", "2.3.0", "-created", time.Now().Format(time.RFC3339),
+		"-arch", runtime.GOARCH, "-out", out, "worker")
+	build.Dir = repoRoot(t)
+	if said, err := build.CombinedOutput(); err != nil {
+		t.Fatalf("the image cannot be built: %v\n%s", err, said)
+	}
+	dockerOK(t, "load", "--input", filepath.Join(out, "satelle-2-worker-"+name+".oci.tar"))
+	t.Cleanup(func() { docker(t, "rmi", "--force", "satelle-2-worker:"+name, image) })
+	dockerOK(t, "tag", "satelle-2-worker:"+name, image)
+	dockerOK(t, "rmi", "satelle-2-worker:"+name)
 	dockerOK(t, "push", "--quiet", image)
 	dockerOK(t, "rmi", image)
 	if out, err := docker(t, "image", "inspect", image); err == nil {

@@ -28,7 +28,7 @@ var areas = []area{
 	{"Server, hub and sign-in", []string{"cloud", "cloud/client", "cloud/post", "cloud/service", "cloud/slack", "cloud/store", "cmd/satelle-server", "cmd/satelle-hub"}},
 	{"The ledger", []string{"ledger"}},
 	{"Whole paths, from the first command to the result", []string{"integration"}},
-	{"Releases", []string{"cmd/dist", "cmd/validate-release"}},
+	{"Releases", []string{"cmd/dist", "cmd/images", "cmd/validate-release"}},
 }
 
 var apart = []string{".", "internal", "cloud/oidctest", "cmd/with-postgres", "cmd/behaviours", "cmd/overlap", "integration/env_test.go"}

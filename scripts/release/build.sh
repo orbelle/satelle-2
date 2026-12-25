@@ -2,7 +2,7 @@
 . "$(dirname -- "$0")/lib.sh"
 start build "$@"
 build_dir
-need git go docker jq tar sha256sum
+need git go jq tar sha256sum xz gpgv
 
 if [ -f "$DIR/$RECORD" ]; then
 	check_build
@@ -22,20 +22,20 @@ mkdir -p "$PART"
 say "building the program at $COMMIT"
 TAG=$(cd "$SRC" && go run ./cmd/dist -release -branch "$BRANCH" -out "$PART" 2>"$SCRATCH/log") || fail "building the program" "$(reason "$SCRATCH/log")"
 
-mkdir "$SCRATCH/worker"
-cp "$PART/satelle-linux-amd64" "$SCRATCH/worker/"
+say "building the images at $TAG"
+mkdir "$SCRATCH/programs"
+cp "$PART/satelle-linux-amd64" "$SCRATCH/programs/satelle"
+for kind in $KINDS; do
+	(cd "$SRC" && GOOS=linux GOARCH=amd64 VERSION="${TAG#v}" COMMIT="$COMMIT" sh "$SRC/scripts/build-satelle-$kind.sh" "$SCRATCH/programs/satelle-$kind") >"$SCRATCH/log" 2>&1 ||
+		fail "building satelle-$kind" "$(reason "$SCRATCH/log")"
+done
+(cd "$SRC" && go run ./cmd/images -programs "$SCRATCH/programs" -commit "$COMMIT" -version "${TAG#v}" \
+	-created "$(git show -s --format=%cI "$COMMIT")" -arch amd64 -out "$PART" $IMAGES) >"$SCRATCH/log" 2>&1 ||
+	fail "building the images" "$(reason "$SCRATCH/log")"
 for kind in $IMAGES; do
-	context=$SRC
-	[ "$kind" != worker ] || context=$SCRATCH/worker
-	image=satelle-2-$kind:$COMMIT
 	archive=satelle-2-$kind-$COMMIT.oci.tar
-	say "building $image at $TAG"
-	BUILDX_NO_DEFAULT_ATTESTATIONS=1 docker build --platform linux/amd64 -f "$SRC/satelle-$kind.Dockerfile" \
-		--build-arg COMMIT="$COMMIT" --build-arg VERSION="${TAG#v}" -t "$image" "$context" >"$SCRATCH/log" 2>&1 ||
-		fail "building the $kind image" "$(reason "$SCRATCH/log")"
-	docker save -o "$PART/$archive" "$image" >"$SCRATCH/log" 2>&1 || fail "saving the $kind image" "$(reason "$SCRATCH/log")"
 	digest=$(tar -xOf "$PART/$archive" index.json 2>/dev/null | jq -r '.manifests[0].digest' 2>/dev/null) || digest=''
-	printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || fail "saving the $kind image" "$archive is not an OCI archive that names a digest"
+	printf '%s\n' "$digest" | grep -Eqx 'sha256:[0-9a-f]{64}' || fail "reading the $kind image" "$archive is not an OCI archive that names a digest"
 	sum=$(sha256sum "$PART/$archive")
 	jq -n --arg kind "$kind" --arg archive "$archive" --arg sha256 "${sum%% *}" --arg digest "$digest" \
 		'{kind: $kind, archive: $archive, sha256: $sha256, digest: $digest}' >>"$SCRATCH/images"

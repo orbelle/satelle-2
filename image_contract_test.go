@@ -46,8 +46,6 @@ func TestNoFlyConfigInRepo(t *testing.T) {
 	}
 }
 
-// TestVersionFileContract pins .version as the single version source for the
-// satelle-hub image and build targets (Makefile, Dockerfile).
 func TestVersionFileContract(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -307,13 +305,6 @@ func TestTheDocumentsNameTwoServicesAC10(t *testing.T) {
 	slices.Sort(images)
 	if got := allOf("(?m)^\\| `satelle-2-([a-z]+):<commit>` \\|", hosting); !slices.Equal(got, images) {
 		t.Errorf("AC10: docs/HOSTING.md lists the images %q, and the release builds %q", got, images)
-	}
-	if got := allOf("(?m)^\\|[^|]*\\| `satelle-([a-z]+)\\.Dockerfile` \\|", hosting); !slices.Equal(got, images) {
-		t.Errorf("AC10: docs/HOSTING.md lists the Dockerfiles of %q, not of %q", got, images)
-	}
-	files, err := filepath.Glob(filepath.Join(root, "*.Dockerfile"))
-	if err != nil || len(files) != len(images) {
-		t.Errorf("AC10: the repository holds the Dockerfiles %q (%v)", files, err)
 	}
 
 	_, public, _ := strings.Cut(hosting, "\n## The public pages\n")

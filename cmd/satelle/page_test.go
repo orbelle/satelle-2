@@ -258,7 +258,7 @@ func TestWhatACommandDoesIsSaidOnlyInTheHelp(t *testing.T) {
 
 func variablesOfTheProgram(t *testing.T) (found []string) {
 	t.Helper()
-	files := []string{"../../scripts/install.sh", "../../satelle-worker.Dockerfile"}
+	files := []string{"../../scripts/install.sh", "../../images.toml"}
 	for _, dir := range []string{".", "../../host", "../../engine"} {
 		names, err := filepath.Glob(filepath.Join(dir, "*.go"))
 		if err != nil || len(names) == 0 {

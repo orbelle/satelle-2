@@ -69,8 +69,8 @@ curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install
 
 `make build` and `make dist` produce only the CLI. `make build-server` builds
 `satelle-server`, and `satelle-hub` for those who still run two services, and `make dist-server` packages the hub.
-[Hosting](docs/HOSTING.md) describes the image contract. This repository keeps
-the Dockerfiles (versioned from `.version`). satelle-2 builds and publishes
+[Hosting](docs/HOSTING.md) describes the image contract. `images.toml` says what the
+images hold (versioned from `.version`). satelle-2 builds and publishes
 its release on the factory's machine with `scripts/release/`: `build.sh`,
 `publish.sh` and `live.sh`
 ([Publish a release](docs/RUN.md#publish-a-release)). `publish.sh` has

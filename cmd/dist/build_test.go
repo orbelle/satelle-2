@@ -13,12 +13,15 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"runtime"
+	"runtime/debug"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/web"
+	"github.com/orbelle/satelle/v2/internal/imagetest"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -59,21 +62,12 @@ func git(t *testing.T, dir string, args ...string) string {
 	return ran(t, dir, fixtureEnv(), "git", args...)
 }
 
-func buildAsTheDockerfileDoes(t *testing.T, src, name string, named ...string) string {
+func buildAsTheReleaseDoes(t *testing.T, src, name string, named ...string) string {
 	t.Helper()
 	bin := filepath.Join(t.TempDir(), name)
 	env := fixtureEnv(append([]string{"GOFLAGS=", "COMMIT=", "GIT_CEILING_DIRECTORIES=" + filepath.Dir(src)}, named...)...)
 	ran(t, src, env, "sh", "scripts/build-"+name+".sh", bin)
 	return ran(t, src, env, bin, "version")
-}
-
-func serverFixture(t *testing.T) string {
-	t.Helper()
-	dockerfile := string(readBytes(t, filepath.Join("..", "..", "satelle-server.Dockerfile")))
-	if !strings.Contains(dockerfile, testutil.ServerBuildStep) {
-		t.Fatalf("satelle-server.Dockerfile does not build the server with %q", testutil.ServerBuildStep)
-	}
-	return copyRepoTree(t)
 }
 
 func land(t *testing.T, src, message string) string {
@@ -104,36 +98,29 @@ func TestAC2TheReleaseIsSatelleForLinuxAndMacOS(t *testing.T) {
 	saysVersion(t, filepath.Join(dir, release.Asset(fixturePlatform(t))), "satelle "+testutil.PublishedLine+".0 commit "+git(t, src, "rev-parse", "HEAD")+" release")
 }
 
-const dockerStandIn = `#!/bin/sh
-set -eu
-echo "$*" >>"$DOCKER_CALLS"
-case $1 in
-build) ;;
-save)
-	dir=$(mktemp -d)
-	printf '{"manifests":[{"digest":"sha256:%s"}]}' "$(printf %s "$4" | sha256sum | cut -c 1-64)" >"$dir/index.json"
-	tar -cf "$3" -C "$dir" index.json
-	;;
-*) exit 1 ;;
-esac
-`
+const refusedProgram = "#!/bin/sh\necho \"$0 $*\" >>\"$CALLS\"\nexit 1\n"
 
 func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.T) {
 	src := copyRepoTree(t)
+	imagetest.New(t, "amd64").Describe(t, filepath.Join(src, "images.toml"), filepath.Join(src, "images.toml"))
+	git(t, src, "commit", "-q", "-a", "--amend", "-m", "release fixture")
 	git(t, src, "checkout", "-q", "-b", "released")
 	land(t, src, "landing 1")
 	commit := land(t, src, "landing 2")
 	version := testutil.PublishedLine + ".2"
 
 	bin, calls := t.TempDir(), filepath.Join(t.TempDir(), "calls")
-	if err := os.WriteFile(filepath.Join(bin, "docker"), []byte(dockerStandIn), 0o755); err != nil {
-		t.Fatal(err)
+	for _, name := range []string{"docker", "podman", "buildah", "unshare", "bwrap", "sudo"} {
+		if err := os.WriteFile(filepath.Join(bin, name), []byte(refusedProgram), 0o755); err != nil {
+			t.Fatal(err)
+		}
 	}
+	cached := ran(t, src, fixtureEnv(), "go", "env", "GOCACHE")
 	built := builtRelease{dir: filepath.Join(t.TempDir(), "release"), version: version, line: "satelle " + version + " commit " + commit + " release"}
 	build := func() string {
 		t.Helper()
 		cmd := exec.Command("sh", filepath.Join(src, "scripts", "release", "build.sh"), commit)
-		cmd.Env = fixtureEnv("PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "DOCKER_CALLS="+calls, "RELEASE_DIR="+built.dir, "RELEASE_BRANCH=released")
+		cmd.Env = fixtureEnv("PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"), "CALLS="+calls, "GOCACHE="+cached, "XDG_CACHE_HOME="+t.TempDir(), "RELEASE_DIR="+built.dir, "RELEASE_BRANCH=released")
 		out, err := cmd.CombinedOutput()
 		if err != nil {
 			t.Fatalf("AC2: build.sh: %v\n%s", err, out)
@@ -153,20 +140,30 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	if record.Commit != commit || record.Version != "v"+version || len(record.Images) != 3 {
 		t.Fatalf("AC2: the record is %+v, not of v%s at %s", record, version, commit)
 	}
-	docker := string(readBytes(t, calls))
 	for i, kind := range []string{"server", "hub", "worker"} {
 		image := record.Images[i]
 		sum := fmt.Sprintf("%x", sha256.Sum256(readBytes(t, filepath.Join(built.dir, image.Archive))))
 		if image.Kind != kind || image.SHA256 != sum {
 			t.Errorf("AC2: the record names %+v for %s, whose sha256 is %s", image, kind, sum)
 		}
-		if named := digest([]byte("satelle-2-" + kind + ":" + commit)); image.Digest != named {
-			t.Errorf("the record names the digest %q for the image %s, whose archive names %s", image.Digest, kind, named)
+		held := imagetest.Read(t, filepath.Join(built.dir, image.Archive))
+		if image.Digest != held.Digest {
+			t.Errorf("the record names the digest %q for the image %s, whose archive names %s", image.Digest, kind, held.Digest)
+		}
+		program := filepath.Join(t.TempDir(), kind)
+		path := map[string]string{"server": "satelle-server", "hub": "satelle-hub", "worker": "home/satelle/.local/bin/satelle"}[kind]
+		if err := os.WriteFile(program, []byte(held.Files[path].Text), 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if info, err := buildinfo.ReadFile(program); err != nil || !slices.Contains(info.Settings, debug.BuildSetting{Key: "GOOS", Value: "linux"}) || !slices.Contains(info.Settings, debug.BuildSetting{Key: "GOARCH", Value: "amd64"}) {
+			t.Errorf("AC2: the program of the image %s is no program for linux/amd64 (%v)", kind, err)
+		}
+		if runtime.GOOS+"/"+runtime.GOARCH == "linux/amd64" {
+			if says := ran(t, t.TempDir(), fixtureEnv(), program, "version"); !strings.Contains(says, version) || !strings.Contains(says, commit) {
+				t.Errorf("AC2: the program of the image %s says %q", kind, says)
+			}
 		}
 		want = append(want, image.Archive)
-		if step := "satelle-" + kind + ".Dockerfile --build-arg COMMIT=" + commit + " --build-arg VERSION=" + version + " "; !strings.Contains(docker, step) {
-			t.Errorf("AC2: docker did not build %q:\n%s", step, docker)
-		}
 	}
 	entries, err := os.ReadDir(built.dir)
 	if err != nil {
@@ -180,9 +177,18 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 	if !slices.Equal(names, want) {
 		t.Errorf("AC2: the directory holds %q, not %q", names, want)
 	}
-	if out := build(); !strings.Contains(out, "is already built") || string(readBytes(t, calls)) != docker {
+	if out := build(); !strings.Contains(out, "is already built") {
 		t.Errorf("AC2: a second run built again:\n%s", out)
 	}
+	if called, err := os.ReadFile(calls); !os.IsNotExist(err) {
+		t.Errorf("the build called what starts a container or needs the rights of root: %s (%v)", called, err)
+	}
+	s := newStage(t)
+	s.world.Commit, s.tag, s.build = commit, "v"+version, built.dir
+	s.published()
+	sum, manifest := s.worker()
+	out, err := s.run("push", s.tag, sum)
+	must(t, "AC2", out, err, "pushed ghcr.io/orbelle/satelle-2-worker:"+commit+"@"+manifest)
 
 	fixturePlatform(t)
 	srv := serveRelease(t, built)
@@ -198,7 +204,7 @@ func TestAC2AC9AReleaseIsBuiltInOneDirectoryAndInstalledIntoANewHome(t *testing.
 
 func TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI(t *testing.T) {
 	t.Parallel()
-	src := serverFixture(t)
+	src := copyRepoTree(t)
 	land(t, src, "landing 1")
 	git(t, src, "checkout", "-q", "-b", "story/fixture")
 	commit := land(t, src, "unlanded change")
@@ -207,30 +213,30 @@ func TestAC4ServerOffMainReportsTheSameDevVersionAsTheSatelleCLI(t *testing.T) {
 	if cliVersion != testutil.PublishedLine+".1-dev" {
 		t.Fatalf("AC4: the satelle CLI's version off main is %q, want %s.1-dev", cliVersion, testutil.PublishedLine)
 	}
-	if server := buildAsTheDockerfileDoes(t, src, "satelle-server"); server != "satelle-server version "+cliVersion+" commit "+commit {
+	if server := buildAsTheReleaseDoes(t, src, "satelle-server"); server != "satelle-server version "+cliVersion+" commit "+commit {
 		t.Errorf("AC4: satelle-server off main reports %q, the satelle CLI %s commit %s", server, cliVersion, commit)
 	}
 }
 
 func TestAC3ServerBuiltWithoutReleaseInformationReportsADevVersionNamingTheCommit(t *testing.T) {
 	t.Parallel()
-	src := serverFixture(t)
+	src := copyRepoTree(t)
 	dev := testutil.PublishedLine + ".0-dev"
 	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
 		t.Fatal(err)
 	}
 	const given = "d542f57c0ffee0123456789abcdef0123456789a"
-	if got := buildAsTheDockerfileDoes(t, src, "satelle-server", "COMMIT="+given); got != "satelle-server version "+dev+" commit "+given {
+	if got := buildAsTheReleaseDoes(t, src, "satelle-server", "COMMIT="+given); got != "satelle-server version "+dev+" commit "+given {
 		t.Errorf("AC3: a build with no history and COMMIT=%s reports %q, want %s commit %s", given, got, dev, given)
 	}
-	if got := buildAsTheDockerfileDoes(t, src, "satelle-server"); got != "satelle-server version "+dev {
+	if got := buildAsTheReleaseDoes(t, src, "satelle-server"); got != "satelle-server version "+dev {
 		t.Errorf("AC3: a build with no history and no commit reports %q, want %s", got, dev)
 	}
 }
 
 func TestAC1ReleaseBuildStampsThePassedVersionWhenTheBuildContextHasNoReadableHistory(t *testing.T) {
 	t.Parallel()
-	src := serverFixture(t)
+	src := copyRepoTree(t)
 	commit := git(t, src, "rev-parse", "HEAD")
 	if err := os.RemoveAll(filepath.Join(src, ".git")); err != nil {
 		t.Fatal(err)
@@ -238,67 +244,34 @@ func TestAC1ReleaseBuildStampsThePassedVersionWhenTheBuildContextHasNoReadableHi
 	if err := os.WriteFile(filepath.Join(src, ".git"), []byte("gitdir: "+filepath.Join(t.TempDir(), "gone", ".git", "worktrees", "src")+"\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	got := buildAsTheDockerfileDoes(t, src, "satelle-server", "VERSION=9.8.7", "COMMIT="+commit)
+	got := buildAsTheReleaseDoes(t, src, "satelle-server", "VERSION=9.8.7", "COMMIT="+commit)
 	if want := "satelle-server version 9.8.7 commit " + commit; got != want {
 		t.Errorf("AC1: satelle-server built from a release worktree's context reports %q, want %q", got, want)
 	}
 }
 
-func TestAC3HubAndServerBuiltByTheirDockerfileStepsFromOneCommitReportTheSameReleaseVersionAndCommit(t *testing.T) {
+func TestAC3HubAndServerBuiltByTheirScriptsFromOneCommitReportTheSameReleaseVersionAndCommit(t *testing.T) {
 	t.Parallel()
-	src := serverFixture(t)
+	src := copyRepoTree(t)
 	land(t, src, "landing 1")
 	land(t, src, "landing 2")
 	commit := land(t, src, "landing 3")
 	want := testutil.PublishedLine + ".3"
 
-	hubLine := buildAsTheDockerfileDoes(t, src, "satelle-hub")
-	serverLine := buildAsTheDockerfileDoes(t, src, "satelle-server")
+	hubLine := buildAsTheReleaseDoes(t, src, "satelle-hub")
+	serverLine := buildAsTheReleaseDoes(t, src, "satelle-server")
 	if hubLine != "satelle-hub version "+want+" commit "+commit {
-		t.Errorf("AC3: satelle-hub built by its Dockerfile's step reports %q, want version %s commit %s", hubLine, want, commit)
+		t.Errorf("AC3: satelle-hub built by its script reports %q, want version %s commit %s", hubLine, want, commit)
 	}
 	if serverLine != "satelle-server version "+want+" commit "+commit {
-		t.Errorf("AC3: satelle-server built by its Dockerfile's step reports %q, want version %s commit %s", serverLine, want, commit)
+		t.Errorf("AC3: satelle-server built by its script reports %q, want version %s commit %s", serverLine, want, commit)
 	}
 
 	const given = "d542f57c0ffee0123456789abcdef0123456789a"
-	hubLine = buildAsTheDockerfileDoes(t, src, "satelle-hub", "COMMIT="+given)
-	serverLine = buildAsTheDockerfileDoes(t, src, "satelle-server", "COMMIT="+given)
+	hubLine = buildAsTheReleaseDoes(t, src, "satelle-hub", "COMMIT="+given)
+	serverLine = buildAsTheReleaseDoes(t, src, "satelle-server", "COMMIT="+given)
 	if strings.TrimPrefix(hubLine, "satelle-hub ") != strings.TrimPrefix(serverLine, "satelle-server ") || !strings.HasSuffix(hubLine, " commit "+given) {
 		t.Errorf("AC3: from COMMIT=%s satelle-hub reports %q and satelle-server %q", given, hubLine, serverLine)
-	}
-}
-
-func TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps(t *testing.T) {
-	t.Parallel()
-	set := regexp.MustCompile(`git config --system (credential\.helper '.*')`).FindStringSubmatch(string(readBytes(t, filepath.Join("..", "..", "satelle-worker.Dockerfile"))))
-	if set == nil {
-		t.Fatal("AC5: the image sets no credential helper")
-	}
-	config := filepath.Join(t.TempDir(), "gitconfig")
-	ran(t, ".", fixtureEnv(), "sh", "-c", `git config --file "$0" `+set[1], config)
-	for _, c := range []struct {
-		factory, protocol, host string
-		given                   bool
-	}{
-		{"https://git.example.com/team/factory.git", "https", "git.example.com", true},
-		{"https://git.example.com:8443/factory.git", "https", "git.example.com:8443", true},
-		{"https://git.example.com/team/factory.git", "http", "git.example.com", false},
-		{"https://git.example.com/team/factory.git", "https", "git.example.com:8443", false},
-		{"https://git.example.com/team/factory.git", "https", "git.example", false},
-		{"https://git.example.com/team/factory.git", "https", "other.example.com", false},
-		{"https://git.example.com/team/factory.git", "https", "*", false},
-		{"http://git.example.com/team/factory.git", "http", "git.example.com", false},
-	} {
-		ask := exec.Command("git", "credential", "fill")
-		ask.Dir = t.TempDir()
-		ask.Env = fixtureEnv("GIT_CONFIG_GLOBAL="+config, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
-			"SATELLE_FACTORY_URL="+c.factory, "SATELLE_GIT_TOKEN=the-token")
-		ask.Stdin = strings.NewReader("protocol=" + c.protocol + "\nhost=" + c.host + "\n\n")
-		out, err := ask.CombinedOutput()
-		if given := strings.Contains(string(out), "password=the-token\n"); given != c.given || given != (err == nil) {
-			t.Errorf("AC5: for the factory %s, %s://%s is given the token: %t (%v)\n%s", c.factory, c.protocol, c.host, given, err, out)
-		}
 	}
 }
 

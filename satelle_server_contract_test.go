@@ -6,8 +6,6 @@ import (
 	"regexp"
 	"strings"
 	"testing"
-
-	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 const modulePath = "github.com/orbelle/satelle/v2/"
@@ -23,68 +21,6 @@ func deps(t *testing.T, root, pkg string) []string {
 	return strings.Fields(string(out))
 }
 
-func TestSatelleServerImageContract(t *testing.T) {
-	t.Parallel()
-	root := repoRoot(t)
-	raw, err := os.ReadFile(filepath.Join(root, "satelle-server.Dockerfile"))
-	if err != nil {
-		t.Fatalf("read satelle-server.Dockerfile: %v", err)
-	}
-	dockerfile := string(raw)
-	for _, want := range []string{
-		"\nFROM scratch\n",
-		"COPY --from=build /etc/ssl/certs/ca-certificates.crt /etc/ssl/certs/ca-certificates.crt\n",
-		"COPY --from=build /satelle-server /satelle-server\n",
-		"\nUSER 10001:10001\n",
-		"\nEXPOSE 8080\n",
-		"\nENTRYPOINT [\"/satelle-server\", \"serve\"]\n",
-		`CMD ["--behind-proxy", "--addr", "private:8080", "--metrics-addr", "private:9091"]`,
-		"RUN mkdir -p /rootfs && mkdir -m 1777 /rootfs/tmp\n",
-		"COPY --from=build /rootfs/ /\n",
-		"\nARG COMMIT=\"\"\n",
-		testutil.ServerBuildStep,
-	} {
-		if !strings.Contains(dockerfile, want) {
-			t.Errorf("AC7: satelle-server.Dockerfile missing %q", want)
-		}
-	}
-	if i := strings.LastIndex(dockerfile, "\nFROM "); i < 0 || !strings.HasPrefix(dockerfile[i:], "\nFROM scratch\n") {
-		t.Error("AC7: the final stage of satelle-server.Dockerfile must be FROM scratch")
-	}
-	if strings.Contains(dockerfile, "--data") || strings.Contains(dockerfile, "VOLUME") {
-		t.Error("AC6: satelle-server.Dockerfile passes --data or declares a volume: satelle-server keeps no local data")
-	}
-	if strings.Contains(executableYAML(dockerfile), "satelle-hub") {
-		t.Error("AC7: satelle-server.Dockerfile must not build or stamp satelle-hub")
-	}
-
-	version, err := os.ReadFile(filepath.Join(root, ".version"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if regexp.MustCompile(`(?m)^satelle-server\.version:`).Match(version) {
-		t.Error("AC1: .version holds a satelle-server.version line: the server's version is the release version of its commit, never a fixed string")
-	}
-	ignore, err := os.ReadFile(filepath.Join(root, ".dockerignore"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, line := range strings.Split(string(ignore), "\n") {
-		if strings.TrimSpace(line) == ".git" {
-			t.Error("AC1: .dockerignore leaves out .git, so satelle-server.Dockerfile cannot count the landings since the line tag")
-		}
-	}
-	script, err := os.ReadFile(filepath.Join(root, "scripts", "build-satelle-server.sh"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, want := range []string{"go run ./cmd/dist -version", "-X main.Version=$version -X main.Commit=$commit", "./cmd/satelle-server"} {
-		if !strings.Contains(string(script), want) {
-			t.Errorf("AC1: scripts/build-satelle-server.sh missing %q", want)
-		}
-	}
-}
-
 func TestSatelleDevImageContract(t *testing.T) {
 	t.Parallel()
 	root := repoRoot(t)
@@ -93,14 +29,8 @@ func TestSatelleDevImageContract(t *testing.T) {
 			t.Errorf("AC3: %s must be gone (stat: %v)", retired, err)
 		}
 	}
-	for _, rel := range []string{".version", "satelle-server.Dockerfile"} {
-		raw, err := os.ReadFile(filepath.Join(root, rel))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if strings.Contains(string(raw), "satelle-dev") {
-			t.Errorf("AC3: %s still names satelle-dev", rel)
-		}
+	if strings.Contains(mustRead(t, filepath.Join(root, ".version")), "satelle-dev") {
+		t.Error("AC3: .version still names satelle-dev")
 	}
 	workflows, err := filepath.Glob(filepath.Join(root, ".github", "workflows", "*.yml"))
 	if err != nil {
