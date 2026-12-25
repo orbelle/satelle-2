@@ -37,6 +37,8 @@ type Source interface {
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error
+	Files(ctx context.Context) []ledger.Attachment
+	Keep(ctx context.Context, factory string) error
 	TakeBack(ctx context.Context, factory, act string) error
 	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
 	LookAll(ctx context.Context) func(context.Context) (Seen, error)
@@ -63,6 +65,7 @@ type Source interface {
 
 type Site struct {
 	Base   string
+	Files  bool
 	Layout func(r *http.Request) assets.Layout
 	Fault  func(w http.ResponseWriter, r *http.Request, err error)
 }
@@ -125,6 +128,7 @@ type page struct {
 	issues  []cloud.Issue
 	query   url.Values
 	now     time.Time
+	files   bool
 
 	machines, agents int
 }
@@ -428,7 +432,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	}
 	l.Title = title + " · " + f.Name
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, query: r.URL.Query(), now: time.Now()}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, query: r.URL.Query(), now: time.Now(), files: h.site.Files}
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
 	}

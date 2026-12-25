@@ -37,6 +37,7 @@ type form struct {
 	cloud.Act
 	Action string
 	Token  string
+	Attach *attach
 }
 
 type sent struct {
@@ -50,6 +51,7 @@ type sent struct {
 	Asks   string
 	Beyond bool
 	Takes  *form
+	Came   []attached
 
 	Begun   string
 	BegunAt time.Time
@@ -182,7 +184,7 @@ func (p page) form(a cloud.Act) form {
 	}
 	sum := sha256.Sum256([]byte(strings.Join([]string{p.who.Name, a.What, a.About, a.To + a.At, strconv.FormatUint(a.For, 10), last}, "\x00")))
 	a.ID = "act_" + hex.EncodeToString(sum[:16])
-	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form}
+	return form{Act: a, Action: p.address(a.ID), Token: p.Account.Form, Attach: p.attach(a)}
 }
 
 func (p page) Known(id string) bool { return p.state.Items[id] != nil }
@@ -260,6 +262,7 @@ func (p page) sent(a cloud.Act) sent {
 	if settled && p.Known(e.Subject) {
 		s.Item = e.Subject
 	}
+	s.Came = p.attached(a.ID, p.state.Items[e.Subject], e.Sequence, a.Attachments)
 	if a.What == cloud.ActReply {
 		p.answers(&s, e.Sequence)
 		p.reply(&s, e.Sequence)
@@ -386,7 +389,7 @@ func (p page) proposed(s sent) []form {
 	if !p.works(p.state.Items[s.About]) || s.State != statePerson {
 		return nil
 	}
-	return []form{{Act: s.Act, Action: s.Href, Token: p.Account.Form}}
+	return []form{{Act: s.Act, Action: s.Href, Token: p.Account.Form, Attach: p.attach(s.Act)}}
 }
 
 func later(acts []cloud.Act, head uint64) bool {
@@ -489,11 +492,26 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err != nil {
 		return false, err
 	}
+	if a.Attachments = h.source.Files(ctx); len(a.Attachments) != 0 && (!replies(a) || !a.Whole()) {
+		return false, errNotWhole
+	}
 	if err := h.judge(ctx, factory, a); err != nil {
 		return false, err
 	}
 	if slices.Contains([]string{cloud.ActTell, cloud.ActContributor, cloud.ActSetting}, a.What) {
 		if err := h.names(ctx, factory); err != nil {
+			return false, err
+		}
+	}
+	if len(a.Attachments) != 0 {
+		hosts, err := h.source.Hosts(ctx, factory)
+		if err != nil {
+			return false, err
+		}
+		if prime, found := cloud.PrimeOf(hosts); !found || !prime.Attachments {
+			return false, cloud.ErrNoFiles
+		}
+		if err := h.source.Keep(ctx, factory); err != nil {
 			return false, err
 		}
 	}

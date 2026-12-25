@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/engine"
@@ -81,6 +82,8 @@ func newLetters(t *testing.T) *trial {
 func newDesk(t *testing.T) *desk {
 	t.Helper()
 	d := &desk{site: newSite(t, cloudtest.Migrated(t))}
+	d.Store = blobtest.New(t)
+	d.hub = d.StartServer(cloudtest.Ann, "").URL
 	w := newLetters(t)
 	d.a, d.b = d.member(w, false), d.member(w.clone(), false)
 	_, err := d.a.Join(t.Context(), d.a.server, "")
@@ -98,6 +101,13 @@ func newDesk(t *testing.T) *desk {
 
 func (d *desk) send(by string, a cloud.Act) {
 	d.t.Helper()
+	if len(a.Attachments) != 0 {
+		d.a.until("the prime says that it takes files", func() bool {
+			hosts, err := d.held.Hosts(d.t.Context(), d.account, "trial")
+			prime, found := cloud.PrimeOf(hosts)
+			return err == nil && found && prime.Attachments
+		})
+	}
 	must(d.t, d.held.Send(d.t.Context(), store.Account{ID: d.account, Principal: by}, "trial", a))
 	d.a.share.hurry.Store(true)
 }
@@ -333,6 +343,22 @@ func TestThePrimeRecordsAnAnswerToAnActionFromTheWeb(t *testing.T) {
 	}
 	reply("bo", "act_late", engine.ReplyCannot, "")
 	d.refused("act_late", "there is no open action")
+}
+
+func TestThePrimeRecordsWhatCameWithTheAnswerToAGate(t *testing.T) {
+	t.Parallel()
+	conceal("the-word-of-the-door")
+	d := newDesk(t)
+	d.a.serve()
+	d.a.raise("sto_1")
+	_, asked := d.a.asks("sto_1")
+	d.send("ann", cloud.Act{ID: "act_yes", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.Yes, Reason: "as shown", Attachments: []ledger.Attachment{attachmentOf("the-word-of-the-door.png", "a door")}})
+	e := d.settled("act_yes")
+	it, err := d.a.item("sto_1")
+	must(t, err)
+	if door := attachmentOf("", "a door"); e.Operation != engine.OpFinished || len(it.Attached) != 1 || it.Attached[0].SHA256 != door.SHA256 || it.Attached[0].Name != "[hidden].png" || it.Attached[0].Event != e.Sequence {
+		t.Errorf("after %+v the story holds the attachments %+v", e, it.Attached)
+	}
 }
 
 func TestAPersonTakesAnAttachmentAwayFromTheWeb(t *testing.T) {

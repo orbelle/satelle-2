@@ -227,6 +227,9 @@ func (w *web) fault(out http.ResponseWriter, r *http.Request, f cloud.Fault) {
 			who = &s
 		}
 	}
+	if f.Status == http.StatusServiceUnavailable {
+		out.Header().Set("Retry-After", "5")
+	}
 	if err := w.show(out, f.Status, view{Page: "fault", Session: who, Text: f.Text}); err != nil {
 		w.Log.Print(err)
 	}

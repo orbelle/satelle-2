@@ -20,7 +20,7 @@ const (
 
 type turns struct{ held, work chan struct{} }
 
-func newTurns() turns {
+func newTurns(atWork, atWait int) turns {
 	return turns{held: make(chan struct{}, atWork+atWait), work: make(chan struct{}, atWork)}
 }
 

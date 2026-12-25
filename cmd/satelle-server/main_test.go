@@ -16,6 +16,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
@@ -175,6 +177,54 @@ func TestTheServerStartsWithoutMailUntilItsSettingsAreThere(t *testing.T) {
 			t.Errorf("with a %s that cannot be right: %v", name, err)
 		}
 		os.Setenv(name, was)
+	}
+}
+
+func TestTheServerStartsWithoutAttachmentsUntilItsSettingsAreThere(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	held := blobtest.New(t)
+	settings := map[string]string{"SATELLE_SERVER_ATTACHMENTS_BUCKET": held.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT": held.Endpoint,
+		"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID": held.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY": held.Secret}
+	for name := range settings {
+		t.Setenv(name, "")
+	}
+	serves := func() (serves bool, said string) {
+		t.Helper()
+		var logged cloudtest.Log
+		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(&logged, "", 0)})
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer work.Close()
+		w := httptest.NewRecorder()
+		work.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, cloud.AttachmentsPath+strings.Repeat("0a", 32)+"?factory=north", nil))
+		if said = logged.String(); strings.Contains(said, held.Secret) {
+			t.Errorf("the log holds the secret: %s", said)
+		}
+		return w.Code == http.StatusUnauthorized, said
+	}
+	if on, said := serves(); on || strings.Contains(said, "add files") {
+		t.Errorf("with none of the settings content is served: %t, and the log says %q", on, said)
+	}
+	for name, value := range settings {
+		os.Setenv(name, value)
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
+	for name, value := range settings {
+		os.Setenv(name, "")
+		if on, said := serves(); on || !strings.Contains(said, "nobody can add files to an answer: not set is "+name) {
+			t.Errorf("without %s content is served: %t, and the log says %q", name, on, said)
+		}
+		os.Setenv(name, value)
+	}
+	if on, said := serves(); !on || strings.Contains(said, "add files") {
+		t.Errorf("with all of the settings content is served: %t, and the log says %q", on, said)
+	}
+	os.Setenv("SATELLE_SERVER_ATTACHMENTS_ENDPOINT", "http://store.example")
+	if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_ATTACHMENTS_ENDPOINT: it must be https") {
+		t.Errorf("a store without TLS: %v", err)
 	}
 }
 

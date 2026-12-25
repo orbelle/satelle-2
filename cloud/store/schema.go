@@ -481,6 +481,8 @@ CREATE TABLE cloud.issue_turns (
 	factory bigint PRIMARY KEY REFERENCES cloud.factories,
 	turn bigint NOT NULL
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN attachments boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string

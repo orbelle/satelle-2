@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"slices"
@@ -140,6 +141,13 @@ func machineIn(ctx context.Context, q querier, account int64, factory string) (A
 		err = cloud.ErrNotFound
 	}
 	return a, err
+}
+
+func (a Access) Content(sum string) string { return fmt.Sprintf("%d/%s", a.id, sum) }
+
+func (h *Hub) Content(ctx context.Context, who Machine, factory, sum string) (key string, err error) {
+	a, err := machineIn(ctx, h.pool, who.Account, factory)
+	return a.Content(sum), err
 }
 
 func (a Access) duties() []string {
