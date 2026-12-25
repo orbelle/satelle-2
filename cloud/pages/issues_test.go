@@ -19,7 +19,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
-	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -971,48 +970,19 @@ func TestAnEndedIssueIsFoundByItsIDItsAddressAndTheListOfTheEnded(t *testing.T) 
 	}
 }
 
-func TestAQuestionGetsTheIssuesThatThePageShows(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		w := slowed(t, func(set *engine.Set) {
-			monday := set.Queues["monday"]
-			monday.Min = 5
-			set.Queues["monday"] = monday
-		})
-		for _, id := range []string{"sto_1", "sto_2", "sto_attic"} {
-			w.raise(id)
-		}
-		w.queued("sto_1", "sto_2")
-		w.must(w.book.Move("sto_attic", "attic", "", "no ink", patron))
-		home4, nuc, shed := working(4, "home"), working(5, "nuc"), working(6, "shed")
-		home4.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.AtLimit, Until: time.Now().Add(5 * time.Hour)}}
-		nuc.Gone, nuc.Serves = true, false
-		shed.Offer = json.RawMessage(`{"lacks":{"tool quill":"it is not installed"}}`)
-		w.source.hosts = []cloud.Host{home4, nuc, shed}
-		question, err := query.Read([]byte(`{"version":1,"parts":{"issues":{"give":["trouble","for"]}}}`))
-		w.must(err)
-		asked := func() (keys []string) {
-			f := &query.Facts{At: time.Now(), Hosts: w.source.hosts, Due: w.book.Due, Reads: func(string) error { return nil }}
-			w.book.View(func(applied engine.Applied, state engine.State) { f.Applied, f.State = applied, state })
-			line, err := question.Tell().Whole(f)
-			w.must(err)
-			for _, text := range line.Parts["issues"].Rows {
-				var row struct{ ID, Trouble, For string }
-				w.must(json.Unmarshal(text, &row))
-				if row.Trouble == "" || row.For == "" {
-					t.Errorf("an issue is given as %s", text)
-				}
-				keys = append(keys, row.ID)
-			}
-			return keys
-		}
-		early := asked()
-		w.equal("the issues at first", early, issuesOf(w.page(home))...)
-		time.Sleep(4 * time.Hour)
-		late := asked()
-		w.equal("the issues four hours later", late, issuesOf(w.page(home))...)
-		if len(early) < 3 || len(late) <= len(early) {
-			t.Errorf("there are too few issues to compare: %v and %v", early, late)
-		}
-		time.Sleep(time.Hour)
-	})
+func TestATroubleOfTheLedgerIsOnThePagesUnderIssuesAlone(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	home4 := working(4, "home")
+	home4.Offer = json.RawMessage(`{"items":2,"lacks":{"tool quill":"it is not installed"}}`)
+	w.source.hosts = []cloud.Host{home4}
+	before := entriesOf(w.page(home))
+	w.must(w.book.Troubled([]engine.Trouble{{Key: "lacks-tool quill", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Items: []string{"sto_waits"}}},
+		func(engine.Trouble) bool { return true }, machine))
+	body := w.page(home)
+	w.equal("the rows of Active", entriesOf(body), before...)
+	w.equal("the issues", issuesOf(body), "issue-lacks-4")
+	if actions := w.page(needs); strings.Contains(actions, "tool quill") {
+		t.Errorf("the page Actions has it too:\n%s", words(actions))
+	}
 }

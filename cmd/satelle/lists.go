@@ -638,7 +638,7 @@ func (c call) views(s host.Status) {
 			if !e.Since.IsZero() {
 				since = age(time.Since(e.Since))
 			}
-			rows = append(rows, []string{e.ID + e.Queue, e.Step, whoOf(e), e.Line(), since})
+			rows = append(rows, []string{idOf(e), e.Step, whoOf(e), e.Line(), since})
 		}
 	}
 	lines := aligned(rows)
@@ -692,7 +692,41 @@ func (c call) apart(s host.Status, placed map[string]bool) {
 
 func onlyHere(l host.Line) bool { return strings.HasPrefix(l.Do, "seen ") }
 
+func idOf(e engine.Entry) string {
+	if e.Trouble != nil {
+		return fmt.Sprint(e.Trouble.ID)
+	}
+	return cmp.Or(e.ID, e.Queue)
+}
+
+func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
+	lasts := "raised by " + t.By + ", since " + clock(t.Since)
+	if !t.Until.IsZero() {
+		lasts += ", until " + clock(t.Until)
+	}
+	under := append([]string{t.Follows}, strings.Split(t.Reason, "\n")...)
+	under = append(under, lasts)
+	if len(t.Machines) != 0 {
+		under = append(under, "machines: "+t.Named(func(name string) string { return cloud.Called(name, hosts) }))
+	}
+	if len(t.Items) != 0 {
+		under = append(under, stopsOf(t))
+	}
+	return plainly(under...)
+}
+
+func stopsOf(t engine.Trouble) string {
+	holds := "slows "
+	if t.Kind == engine.KindBlocker {
+		holds = "stops "
+	}
+	return holds + strings.Join(t.Items, ", ")
+}
+
 func details(s host.Status, e engine.Entry) (lines []detail) {
+	if e.Trouble != nil {
+		return troubleOf(*e.Trouble, machinesIn(s))
+	}
 	if e.ID == "" {
 		for _, l := range slices.Concat(s.Person, s.Orchestrator) {
 			if l.Queue == e.Queue {
@@ -1347,6 +1381,23 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		said.Reason = plain(said.Text)
 	case engine.OpWishDeclined:
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
+	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
+		var t engine.Trouble
+		var was struct{ Was string }
+		json.Unmarshal(e.Evidence, &t)
+		json.Unmarshal(e.Evidence, &was)
+		_, act, _ := strings.Cut(e.Did, ".")
+		what = []string{act, t.Kind}
+		if was.Was != "" && was.Was != t.Kind {
+			what = []string{act, "from", was.Was, "to", t.Kind}
+		}
+		what = append(what, "for", t.For+":", plain(t.Title))
+		if e.Did != engine.OpTroubleEnded {
+			said.Reason = strings.TrimSuffix(t.Follows+": "+t.Reason, ": ")
+			if len(t.Items) != 0 {
+				said.Reason += "; " + stopsOf(t)
+			}
+		}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))
 		if marked = said.Only != ""; marked {

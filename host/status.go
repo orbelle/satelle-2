@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -35,7 +36,8 @@ type Status struct {
 	Runs         []Line
 	Places       []Line
 	Waits        []Line
-	Actions      []Action `json:",omitempty"`
+	Actions      []Action         `json:",omitempty"`
+	Troubles     []engine.Trouble `json:",omitempty"`
 	Person       []Line
 	Orchestrator []Line
 	OnHold       []Line
@@ -159,6 +161,17 @@ type Load struct {
 	Group string
 	Items int
 	State string
+}
+
+func troubled(views []engine.View, troubles []engine.Trouble) []engine.View {
+	for i := range views {
+		if views[i].Kind == engine.InActions {
+			for _, t := range troubles {
+				views[i].Entries = append(views[i].Entries, t.Entry())
+			}
+		}
+	}
+	return views
 }
 
 func Serves(root string) string {
@@ -341,6 +354,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Wishes = engine.UnansweredWishes(state)
 		s.Views = engine.Views(applied, state, due, time.Now(), gone)
 		linked(s.Views, state)
+		s.Troubles = query.Listed(applied, state, due, time.Now(), gone)
+		s.Views = troubled(s.Views, s.Troubles)
 		if c.Parallel != nil {
 			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
 			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}

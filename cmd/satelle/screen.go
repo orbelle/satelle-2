@@ -519,6 +519,9 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 				n.title, n.waits = []cell{{text: e.Title}}, cell{text: e.What}
 				awaits, longest = max(awaits, cells(plain(e.What))), max(longest, cells(plain(e.Title)))
 			}
+			if e.Trouble != nil {
+				n.id = cell{text: idOf(e)}
+			}
 			if e.ID != "" {
 				n.id = cell{text: e.ID, to: to(cloud.StoryAt(e.ID))}
 			}

@@ -97,9 +97,14 @@ func Read(data []byte) (*Question, error) {
 		}
 	}
 	names := Names()
-	asked, err := object(whole["parts"], "parts", names...)
+	asked, err := object(whole["parts"], "parts")
 	if err != nil {
 		return nil, err
+	}
+	for name := range asked {
+		if !slices.Contains(names, name) {
+			return nil, NoPart(name, names)
+		}
 	}
 	if len(asked) == 0 {
 		return nil, fmt.Errorf("the question names no part: the parts are %s", strings.Join(names, ", "))
@@ -160,7 +165,7 @@ func object(data json.RawMessage, what string, keys ...string) (map[string]json.
 		return nil, fmt.Errorf("%s is not one JSON object: %w", what, orNull(err))
 	}
 	for name := range said {
-		if !slices.Contains(keys, name) {
+		if len(keys) != 0 && !slices.Contains(keys, name) {
 			return nil, unknown(what, name, keys)
 		}
 	}
@@ -169,6 +174,13 @@ func object(data json.RawMessage, what string, keys ...string) (map[string]json.
 
 func unknown(what, name string, names []string) error {
 	return fmt.Errorf("%s has no %q: there is %s", what, name, strings.Join(names, ", "))
+}
+
+func NoPart(name string, names []string) error {
+	if name == "issues" {
+		return fmt.Errorf("parts has no %q any more: what holds the factory back is in the part actions, with the kind blocker or limit: there is %s", name, strings.Join(names, ", "))
+	}
+	return unknown("parts", name, names)
 }
 
 func ReadMark(data json.RawMessage) (*Mark, error) {
@@ -594,8 +606,7 @@ func (t *Telling) rows(a ask, f *Facts, whole bool) (given []told, err error) {
 		fit = append(fit, one)
 		return !a.part.stream || !whole || a.most == 0 || !a.byID() || len(fit) < a.most
 	}
-	turns := func(at time.Time) { *turn = sooner(*turn, at, f.At) }
-	if err := a.part.each(f, looking{a, whole, see, turns}); err != nil {
+	if err := a.part.each(f, looking{a, whole, see}); err != nil {
 		return nil, err
 	}
 	slices.SortStableFunc(fit, func(x, y chosen) int {

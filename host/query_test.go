@@ -135,15 +135,15 @@ func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 				{ID: 1, Machine: "desk", This: true, Serves: true}, {ID: 2, Machine: "nuc", Serves: nuc}, {ID: 3, Machine: "attic", Serves: attic}}}
 		}))
 	}
-	const parts = `"machines":{"where":{"serves":false},"give":["name"]},"issues":{"give":["trouble","machines"]}`
+	const parts = `"machines":{"where":{"serves":false},"give":["name"]}`
 	serve(true, true)
 	next, end := w.streams(nil, parts)
-	if l := next("the answer"); len(l.Parts["machines"].Rows)+len(l.Parts["issues"].Rows) != 0 {
+	if l := next("the answer"); len(l.Parts["machines"].Rows) != 0 {
 		t.Fatalf("all serve, and it says %+v", l)
 	}
 	serve(false, true)
 	stopped := next("that a machine stopped serving")
-	if l := stopped; !slices.Equal(l.ids("machines"), []string{"2"}) || !slices.Equal(l.ids("issues"), []string{"issue-away-2"}) || l.Parts["machines"].Whole {
+	if l := stopped; !slices.Equal(l.ids("machines"), []string{"2"}) || l.Parts["machines"].Whole {
 		t.Errorf("when the nuc stops it says %+v", l)
 	}
 	end()
@@ -152,11 +152,11 @@ func TestAStreamSaysWhichMachineStoppedServingAlsoAfterARestart(t *testing.T) {
 	}
 	serve(true, false)
 	next, end = w.streams(stopped.Last, parts)
-	if l := next("what changed meanwhile"); !slices.Equal(l.ids("machines"), []string{"3"}) || !slices.Equal(l.ids("issues"), []string{"issue-away-3"}) || !l.Parts["machines"].Whole {
+	if l := next("what changed meanwhile"); !slices.Equal(l.ids("machines"), []string{"3"}) || !l.Parts["machines"].Whole {
 		t.Errorf("of another machine that stopped meanwhile it says %+v", l)
 	}
 	serve(true, true)
-	if l := next("that all serve again"); fmt.Sprint(l.Parts["machines"].Gone, l.Parts["issues"].Gone) != "[3] [issue-away-3]" {
+	if l := next("that all serve again"); fmt.Sprint(l.Parts["machines"].Gone) != "[3]" {
 		t.Errorf("when all serve again it says %+v", l)
 	}
 	end()

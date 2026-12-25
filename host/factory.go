@@ -202,6 +202,8 @@ type Factory struct {
 	waits    sync.Map
 	gaveBack sync.Map
 	labelled sync.Map
+	tried    sync.Map
+	troubles troubles
 	restarts atomic.Uint64
 
 	endedTrials, endedHanded endings

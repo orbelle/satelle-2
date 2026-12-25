@@ -90,7 +90,7 @@ func TestReadingAListAStatusOrTheLogOfOneStoryReadsNoMoreOfALongerLedger(t *test
 		g.notes(b, "sto", 5, "said", false)
 		g.notes(b, "old", 5, "said", true)
 	})
-	const parts = `"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"issues":{},"events":{"where":{"item":"sto_00000001"}}`
+	const parts = `"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"events":{"where":{"item":"sto_00000001"}}`
 	one := append(reads("sto_00000001"), []string{"query", question(parts)})
 	all := append(slices.Clone(one), []string{"log"})
 	waits := func() int { return w.bytesOf("query", "--wait", "0s", since(w.query(question(parts)), parts)) }

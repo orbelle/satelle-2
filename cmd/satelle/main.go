@@ -183,7 +183,7 @@ var usage = `satelle COMMAND
   service run                       be the service; systemd or launchd runs this
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail
-  log [ID]                          the ledger
+  log [ID]                          the ledger, or what it has of an item, or of a blocker or limit by its number
   attachment NUMBER NAME FILE       write what somebody added to an answer, a message or a request to the new file FILE;
                                     NUMBER is the one that the log shows for it, and NAME that of the attachment
   brief                             for an agent session that opens here: which factory this is, what waits for the

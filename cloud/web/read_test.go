@@ -371,7 +371,7 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	c := newCaller(t)
 	list := reads(t, c.session, object{"help": []string{}}).Data.Help
 	parts, acts := slices.Sorted(maps.Keys(list.Parts)), slices.Sorted(maps.Keys(list.Acts))
-	if len(parts) != 16 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
+	if len(parts) != 15 || !slices.Equal(acts, slices.Sorted(maps.Keys(changesOf))) {
 		t.Fatalf("help names the parts %q and the acts %q", parts, acts)
 	}
 	for name, says := range list.Parts {
@@ -430,6 +430,7 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	}{
 		{"read", object{"part": object{}}, []string{`"part"`, "factories", "parts", "after", "wait", "help"}},
 		{"read", object{"parts": object{"storys": object{}}}, append([]string{`"storys"`}, parts...)},
+		{"read", object{"parts": object{"issues": object{}}}, append([]string{"in the part actions, with the kind blocker or limit"}, parts...)},
 		{"read", object{"parts": object{"stories": object{"give": []string{"titel"}}}}, []string{`"titel"`, "title", "raised_by"}},
 		{"read", object{"parts": object{"stories": object{"limit": 3}}}, []string{`"limit"`, "where, give, order, most, skip, from"}},
 		{"read", object{"parts": object{"story": object{"id": "sto_1"}}}, []string{`"id"`, "story (text, needed: the ID of the story)"}},

@@ -59,7 +59,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 		{"see", []string{"status"}},
 		{"see", []string{"log"}},
 		{"see", []string{"query", question(`"machines":{}`)}},
-		{"see", []string{"query", question(`"stories":{},"issues":{}`)}},
+		{"see", []string{"query", question(`"stories":{},"machines":{}`)}},
 		{"see", []string{"log", other}},
 		{"see", []string{"story", "show", other}},
 		{"change", []string{"move", own, "blocked", "stop"}},

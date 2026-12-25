@@ -1,0 +1,297 @@
+package query
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	TroubleRoom = "room"
+
+	ofLack    = "lacks-"
+	ofAway    = "away-"
+	ofLimit   = "limit-"
+	ofFailing = "fails-"
+	ofStep    = "step-"
+	ofMessage = "message-"
+	ofQueue   = "queue-"
+	ofParked  = "parked-"
+	ofFull    = "full-"
+)
+
+type Nowhere struct {
+	Why   string
+	Needs []string
+}
+
+func LackOf(t engine.Trouble) (need string, is bool) { return strings.CutPrefix(t.Key, ofLack) }
+
+func IsOfStep(t engine.Trouble) bool { return strings.HasPrefix(t.Key, ofStep) }
+
+type equipped struct {
+	Has   []string
+	Lacks map[string]string
+}
+
+func equipmentOf(h cloud.Host) (e equipped) {
+	json.Unmarshal(h.Offer, &e)
+	return e
+}
+
+func (e equipped) knows(need string) bool {
+	return slices.Contains(e.Has, need) || e.Lacks[need] != ""
+}
+
+func recorded(h cloud.Host) string {
+	if h.ID == 0 {
+		return h.Machine
+	}
+	return h.Name()
+}
+
+func agentKey(kind string, a cloud.Agent) string {
+	return kind + a.Name + " " + a.Program + " " + a.Model
+}
+
+func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due []engine.Action) (found []engine.Trouble) {
+	f.Acted = func(string, string) bool { return false }
+	all := Machines(f.Hosts, f.State)
+	works := Able(all)
+	waits := map[string][]string{}
+	var everything []string
+	for _, a := range due {
+		if a.Item == "" || !a.Works() {
+			continue
+		}
+		everything = with(everything, a.Item)
+		if a.Agent != "" {
+			waits[a.Agent] = with(waits[a.Agent], a.Item)
+		}
+	}
+	for item, n := range nowhere {
+		for _, need := range n.Needs {
+			if name, is := strings.CutPrefix(need, cloud.OfAgent); is {
+				waits[name] = with(waits[name], item)
+			}
+		}
+	}
+	add := func(t engine.Trouble, stops bool, i Issue) {
+		t.Kind, t.For, t.Follows, t.Reason, t.Until = engine.KindLimit, i.For, i.Follows, i.Reason, i.Until
+		if t.Since.IsZero() {
+			t.Since = i.Since
+		}
+		if t.Title == "" {
+			t.Title = i.Name + ": " + i.Trouble
+		}
+		if stops && len(t.Items) != 0 {
+			t.Kind = engine.KindBlocker
+		}
+		if t.For != engine.ForNobody {
+			t.For = engine.ForOrchestrator
+		}
+		for _, m := range i.On {
+			t.Machines = with(t.Machines, recorded(m.Host))
+		}
+		found = append(found, t)
+	}
+
+	for _, m := range all {
+		for _, i := range OfMachine(m, works) {
+			if i.away() {
+				t := engine.Trouble{Key: fmt.Sprintf("%s%d", ofAway, m.ID)}
+				if i.Level == Stops {
+					t.Items = everything
+				}
+				add(t, i.Level == Stops, i)
+			}
+		}
+	}
+	f.lacking(all, works, open, nowhere, add)
+	crew := Agents(f.Hosts, f.At)
+	for _, a := range crew {
+		for _, i := range f.OfAgent(a, crew, works) {
+			t := engine.Trouble{Key: agentKey(ofFailing, a.Agent)}
+			if i.limits() {
+				t.Key = agentKey(ofLimit, a.Agent)
+			}
+			if i.Level == Stops {
+				t.Items = waits[a.Name]
+			}
+			t.Machines = f.kept(open, t.Key)
+			add(t, i.Level == Stops, i)
+		}
+	}
+	for _, i := range shortOfRoom(f.Hosts, all) {
+		i.Follows = "Items that are ready wait for a place on a machine"
+		add(engine.Trouble{Key: TroubleRoom, Title: "short of room"}, false, i)
+	}
+	f.unplaced(open, nowhere, add)
+	for _, i := range f.fullBacklog() {
+		i.Follows = "Stories wait to get in at " + f.Full.Step + ", and room comes when one there starts or ends"
+		add(engine.Trouble{Key: ofFull + f.Full.Step, Items: sorted(i.Waits)}, false, i)
+	}
+	for _, s := range f.Stalls {
+		if Late(s) > f.At.Unix() {
+			continue
+		}
+		t, at := engine.Trouble{Key: ofQueue + s.Queue, Queue: s.Queue, Items: sorted(s.Waits), Title: "queue " + s.Queue + ": nothing moves"}, "in queue "+s.Queue
+		if s.Queue == "" {
+			at = "at " + s.Step + " of " + s.Workflow
+			t.Key, t.Title = ofParked+s.Workflow+"-"+s.Step, s.Step+" of "+s.Workflow+": nothing moves"
+		}
+		add(t, false, Issue{For: engine.ForOrchestrator, Since: s.Since, Follows: "What waits " + at + " has not moved on since " + utc(s.Since)})
+	}
+	for _, id := range f.State.Order {
+		it := f.State.Items[id]
+		for _, m := range it.Messages {
+			for _, i := range f.ofMessage(it, m) {
+				add(engine.Trouble{Key: fmt.Sprintf("%s%d", ofMessage, m.ID), Items: []string{id}}, false, i)
+			}
+		}
+	}
+	return found
+}
+
+func (f Finder) lacking(all, works []Machine, open []engine.Trouble, nowhere map[string]Nowhere, add func(engine.Trouble, bool, Issue)) {
+	on, items, whys := map[string][]Machine{}, map[string][]string{}, map[string][]string{}
+	var needs []string
+	for _, m := range all {
+		if !m.counts() {
+			continue
+		}
+		for _, l := range m.Lacks() {
+			needs = with(needs, l.What)
+			on[l.What] = append(on[l.What], m)
+			whys[l.What] = append(whys[l.What], m.Short+": "+l.Why)
+		}
+	}
+	for item, n := range nowhere {
+		for _, need := range n.Needs {
+			if !strings.HasPrefix(need, cloud.OfAgent) {
+				needs = with(needs, need)
+				items[need] = with(items[need], item)
+			}
+		}
+	}
+	for _, need := range needs {
+		t := engine.Trouble{Key: ofLack + need, Items: items[need], Title: need + ": missing"}
+		t.Machines = f.kept(open, t.Key)
+		i := Issue{For: engine.ForOrchestrator, On: on[need], Reason: strings.Join(whys[need], "; ")}
+		if i.Reason == "" {
+			at := slices.IndexFunc(open, func(o engine.Trouble) bool { return o.Key == t.Key })
+			if at >= 0 {
+				i.Reason = open[at].Reason
+			} else {
+				i.Reason = nowhere[items[need][0]].Why
+			}
+		}
+		has := slices.DeleteFunc(slices.Clone(works), func(m Machine) bool { return equipmentOf(m.Host).Lacks[need] != "" })
+		switch {
+		case len(t.Items) != 0:
+			i.Follows = "No machine can do the work that needs it"
+		case len(has) != 0:
+			i.Follows = "The work that needs it goes on at " + shortsOf(has)
+		default:
+			i.Follows = "No machine has it, and no work waits for it now"
+		}
+		add(t, true, i)
+	}
+}
+
+func (f Finder) unplaced(open []engine.Trouble, nowhere map[string]Nowhere, add func(engine.Trouble, bool, Issue)) {
+	of := map[string][]string{}
+	var whys []string
+	for item, n := range nowhere {
+		if len(n.Needs) == 0 {
+			whys = with(whys, n.Why)
+			of[n.Why] = with(of[n.Why], item)
+		}
+	}
+	used := map[string]bool{}
+	for _, why := range whys {
+		items := of[why]
+		key := ofStep + items[0]
+		for _, o := range open {
+			if IsOfStep(o) && !used[o.Key] && slices.ContainsFunc(o.Items, func(id string) bool { return slices.Contains(items, id) }) {
+				key = o.Key
+				break
+			}
+		}
+		for used[key] {
+			key += "+"
+		}
+		used[key] = true
+		title := f.title(items[0])
+		if len(items) > 1 {
+			title = fmt.Sprintf("%d items", len(items))
+		}
+		add(engine.Trouble{Key: key, Items: items, Title: title + ": cannot be done"}, true,
+			Issue{For: engine.ForOrchestrator, Follows: "The work waits, for no machine can do it", Reason: why})
+	}
+}
+
+func (f Finder) kept(open []engine.Trouble, key string) (machines []string) {
+	for _, t := range open {
+		for _, name := range t.Machines {
+			if t.Key == key && f.unsure(t, name) {
+				machines = with(machines, name)
+			}
+		}
+	}
+	return machines
+}
+
+func (f Finder) Stays(t engine.Trouble) bool {
+	return slices.ContainsFunc(t.Machines, func(name string) bool { return f.unsure(t, name) })
+}
+
+func (f Finder) unsure(t engine.Trouble, name string) bool {
+	i := slices.IndexFunc(f.Hosts, func(h cloud.Host) bool { return recorded(h) == name })
+	if i < 0 || f.Hosts[i].Stopped() || f.Hosts[i].TakesNone() {
+		return false
+	}
+	h := f.Hosts[i]
+	away := h.Gone || !h.Serves || h.Cannot() != ""
+	if need, is := LackOf(t); is {
+		at := slices.IndexFunc(f.Hosts, func(h cloud.Host) bool { return h.This })
+		if at < 0 || !equipmentOf(f.Hosts[at]).knows(need) {
+			return false
+		}
+		return away || !equipmentOf(h).knows(need)
+	}
+	if !t.Until.IsZero() && !t.Until.After(f.At) {
+		return false
+	}
+	return slices.ContainsFunc(Agents(f.Hosts, f.At), func(a Agent) bool {
+		return (t.Key == agentKey(ofLimit, a.Agent) || t.Key == agentKey(ofFailing, a.Agent)) && (away || StateOf(h, a.Agent, f.At).State == cloud.Unchecked)
+	})
+}
+
+func Listed(applied engine.Applied, state engine.State, due []engine.Action, now time.Time, gone []string) []engine.Trouble {
+	if len(state.Troubles) == 0 {
+		return nil
+	}
+	acted := actedOn(applied, state, due, now, gone)
+	return slices.DeleteFunc(slices.Clone(state.Troubles), func(t engine.Trouble) bool {
+		if t.Queue != "" && acted[actedKey("", t.Queue)] {
+			return true
+		}
+		return slices.ContainsFunc([]string{ofStep, ofMessage, ofQueue, ofParked}, func(kind string) bool { return strings.HasPrefix(t.Key, kind) }) &&
+			!slices.ContainsFunc(t.Items, func(id string) bool { return !acted[actedKey(id, "")] })
+	})
+}
+
+func with(list []string, name string) []string {
+	if i, is := slices.BinarySearch(list, name); !is {
+		return slices.Insert(slices.Clone(list), i, name)
+	}
+	return list
+}
+
+func sorted(list []string) []string { return slices.Sorted(slices.Values(list)) }

@@ -46,6 +46,8 @@ type Entry struct {
 	Call   *OpenCall `json:"-"`
 	Fault  bool      `json:"-"`
 
+	Trouble *Trouble `json:",omitempty"`
+
 	Origin  Origin   `json:",omitzero"`
 	From    []string `json:",omitempty"`
 	Stories []Linked `json:",omitempty"`
@@ -54,6 +56,9 @@ type Entry struct {
 func (e Entry) Line() string {
 	if e.Call != nil && e.Call.Gate != "" {
 		return e.Call.Title
+	}
+	if e.Trouble != nil {
+		return e.Trouble.Heading()
 	}
 	return cmp.Or(e.Title, e.What)
 }

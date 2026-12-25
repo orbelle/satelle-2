@@ -182,9 +182,9 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 	action, message := w.asksFor(blocked, "Which of the two?"), w.ok("message", "tell", blocked, "Hold it")
 	w.onMachines(`{"id":1,"machine":"desk","this":true,"prime":true,"serves":true},{"id":2,"machine":"attic","gone":true}`)
 	before := w.entries("", "")
-	asked := question(`"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"issues":{},"events":{}`)
+	asked := question(`"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"events":{}`)
 	got := w.query(asked)
-	if len(got.Parts) != 8 || got.event(t) != uint64(len(before)) {
+	if len(got.Parts) != 7 || got.event(t) != uint64(len(before)) {
 		t.Fatalf("it has %d parts as of event %d, and the ledger has %d events", len(got.Parts), got.event(t), len(before))
 	}
 	for part, want := range map[string]map[string]any{
@@ -194,7 +194,6 @@ func TestOneQuestionGetsAllItsPartsAsOfOneMoment(t *testing.T) {
 		"releases": {"queue": "release", "ended": true, "cause": "pass", "step": "done"},
 		"runs":     {"item": slow, "step": "backlog", "gate": "story-shape", "attempt": 1.0},
 		"machines": {"name": "attic", "gone": true, "this": false, "lacks": []any{}, "agents": []any{}},
-		"issues":   {"id": "issue-away-2", "trouble": "no answer", "level": "slows", "for": "person", "machines": []any{"attic"}},
 		"events":   {"did": "moved", "item": blocked, "reason": "it lacks a word", "actor_kind": "person"},
 	} {
 		if !got.Parts[part].Whole || !slices.ContainsFunc(got.Parts[part].Rows, func(row map[string]any) bool {

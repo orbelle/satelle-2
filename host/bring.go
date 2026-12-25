@@ -563,6 +563,12 @@ func (f *Factory) forgets() {
 			return true
 		})
 	}
+	f.tried.Range(func(of, _ any) bool {
+		if _, over := f.ended(of.(piece).item); over {
+			f.tried.Delete(of)
+		}
+		return true
+	})
 }
 
 type endings struct {

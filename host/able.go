@@ -63,6 +63,7 @@ type able struct {
 	by     string
 	unread string
 	whole  bool
+	looked bool
 	hub    string
 	noting sync.Mutex
 	kept   string
@@ -158,12 +159,31 @@ func (a *able) forget(need string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.found, need)
+	a.looked = false
 }
 
 func (a *able) forgetTools() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return strings.HasPrefix(need, ofTool) })
+	a.looked = false
+}
+
+func (a *able) sees(known map[string]bool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.looked = true
+	for need := range known {
+		if _, found := a.found[need]; !found {
+			a.looked = false
+		}
+	}
+}
+
+func (a *able) hasLooked() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.looked
 }
 
 func (o offer) hasNot(needs []string) (why string, surely bool) {
@@ -176,6 +196,10 @@ func (o offer) hasNot(needs []string) (why string, surely bool) {
 		}
 	}
 	return "", false
+}
+
+func (o offer) missing(needs []string) []string {
+	return slices.DeleteFunc(slices.Clone(needs), func(need string) bool { return o.Lacks[need] == "" })
 }
 
 func (a *able) learn(need string, good, bad time.Duration, look func() error) {
@@ -261,6 +285,7 @@ func (f *Factory) learnAlone(ctx context.Context) error {
 		look(repositoryOf(name), again, again, func() error { return c.Repositories[name].there(ctx) })
 	}
 	f.able.keepOnly(known)
+	f.able.sees(known)
 	return f.noteLacks()
 }
 
@@ -354,6 +379,7 @@ func (f *Factory) learn(ctx context.Context) error {
 		f.learnTrials(ctx, c, agents, look)
 	}
 	f.able.keepOnly(known)
+	f.able.sees(known)
 	f.able.mu.Lock()
 	f.able.whole = f.able.whole || ctx.Err() == nil
 	f.able.mu.Unlock()

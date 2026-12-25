@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -224,6 +225,7 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), gone), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
+		l.Views = troubled(l.Views, query.Listed(applied, state, due, time.Now(), gone))
 		l.Inbox = engine.NewRequests(applied, state)
 		l.Wishes = wished(applied, state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())
