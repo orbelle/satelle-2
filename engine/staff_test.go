@@ -4,6 +4,7 @@ import (
 	"errors"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/staff"
 )
@@ -65,5 +66,85 @@ func TestARequestThatFindsNoRoomIsRefusedAsOneAndSaysForWhomAClientRaised(t *tes
 	var plain Refusal
 	if err := error(Crowded{"no new story is taken: 3"}); !errors.As(err, &plain) || !strings.Contains(plain.Error(), "no new story") {
 		t.Error("a refusal for lack of room does not count as a refusal")
+	}
+}
+
+func TestAFactoryOfItsMakerAndServicesGivesUpItsRolesAndTheServicesOnlyAsk(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, staffed("one"))
+	ann := w.person("ann")
+	w.must(w.book.Member(staff.Joined, staff.Membership{Who: "monitor", Role: "keeper", Maker: "ann", Service: true}, ann))
+	w.must(w.book.Member(staff.Changed, staff.Membership{Who: "ann", Role: "keeper", Maker: "ann"}, ann))
+	w.must(w.book.Member(staff.Joined, staff.Membership{Who: "di", Role: "user"}, ann))
+	bare := func(source string) *Set {
+		set := staffed(source)
+		set.Roles = nil
+		return set
+	}
+	const members = "has members, and each has a role that the settings describe"
+	w.refused(w.book.MayBring(bare("two"), Brought{}, ann), members)
+	_, err := w.book.Apply(bare("two"), ann)
+	w.refused(err, members)
+	w.must(w.book.Member(staff.Left, staff.Membership{Who: "di", Was: "user"}, ann))
+	w.must(w.book.MayBring(bare("two"), Brought{}, ann))
+	kept, err := w.book.Keep()
+	w.must(err)
+	shelf := &inMemory{items: map[string]KeptItem{}, sets: map[string][]byte{}}
+	shelf.puts(kept)
+	restored, err := Restore(w.store, shelf, "host-1", w.now)
+	w.must(err)
+	w.must(restored.MayBring(bare("two"), Brought{}, ann))
+	_, err = w.book.Apply(bare("two"), ann)
+	w.must(err)
+
+	ann = w.person("ann")
+	for _, id := range []string{"plain", "asked", "told"} {
+		w.must(w.book.Create(id, Created{}, ann))
+	}
+	w.must(w.book.Move("asked", "yard", "", "", ann))
+	w.must(w.book.Do(w.due(KindPerson, "asked")[0], satelle, ""))
+	_, err = w.book.Ask("told", *toDecide(), ann)
+	w.must(err)
+	monitor := w.person("monitor")
+	b, store := w.copy()
+	_, _, err = b.Request("new", Created{Title: "The disk is full"}, monitor)
+	w.must(err)
+	if got := roleOf(t, store); got != "" {
+		t.Errorf("a factory that describes no role names %q", got)
+	}
+	applied, _ := w.fold()
+	w.refused(applied.May(monitor, RightSee), "this needs the right see, and monitor is a service")
+	w.must(applied.May(monitor, RightFollow))
+	for _, act := range []struct {
+		name, right string
+		do          func(b *Book, by Actor) error
+	}{
+		{"revise", RightChange, func(b *Book, by Actor) error { return b.Revise("plain", Revision{ID: "r"}, by) }},
+		{"move", RightChange, func(b *Book, by Actor) error { return b.Move("plain", "yard", "", "", by) }},
+		{"hold", RightChange, func(b *Book, by Actor) error { return b.Pause("plain", "", time.Time{}, "why", by) }},
+		{"answer a gate", RightChange, func(b *Book, by Actor) error {
+			for _, open := range w.item("asked").Open {
+				return b.Finish(open.Answer(Passed, ""), by)
+			}
+			return nil
+		}},
+		{"answer an action", RightAnswer, func(b *Book, by Actor) error { return b.Reply(w.called("told").ID, "1", "", by) }},
+		{"let a request in", RightManage, func(b *Book, by Actor) error {
+			_, _, err := b.LetIn("new", Created{Title: "t"}, by)
+			return err
+		}},
+		{"apply", RightManage, func(b *Book, by Actor) error {
+			_, err := b.Apply(bare("three"), by)
+			return err
+		}},
+	} {
+		b, store := w.copy()
+		w.refused(act.do(b, monitor), "this needs the right "+act.right+", and monitor is a service")
+		if len(store.events) != len(w.store.events) {
+			t.Errorf("%s was refused, and is in the ledger", act.name)
+		}
+		if err := act.do(b, w.person("both")); err != nil || len(store.events) != len(w.store.events)+1 {
+			t.Errorf("%s by one of the people adds %d events: %v", act.name, len(store.events)-len(w.store.events), err)
+		}
 	}
 }

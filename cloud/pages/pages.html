@@ -160,20 +160,20 @@
 <fieldset><legend>Role</legend>{{$c := .}}{{range .Roles}}<label><input type="radio" name="role" value="{{.}}" required> <span><b>{{.}}</b> <span>{{$c.May .}}</span></span></label>
 {{end}}</fieldset>
 <p><button type="submit" name="do" value="invite">Invite</button></p></form></section>
-<section class="panel"><h2>Add a service</h2>
-<p>A service, such as one that watches your machines, posts alerts with a key. Whatever its role, it can only raise requests and read what became of its own.</p>
+{{else}}<p>The settings of this factory describe no role, so nobody can be invited until they do: describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force. A service needs no role.</p>
+{{end}}<section class="panel"><h2>Add a service</h2>
+<p>A service, such as one that watches your machines, posts alerts with a key. {{if .Roles}}Whatever its role, it{{else}}It{{end}} can only raise requests and read what became of its own.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
-<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
-<button type="submit" name="do" value="service">Add the service</button></form></section>
+{{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
+{{end}}<button type="submit" name="do" value="service">Add the service</button></form></section>
 {{if .Mail}}<section class="panel"><h2>Register a service</h2>
 <p>A service that writes by mail needs no key and no sign-in. It asks from the address that you give here, and may do no more than a service with a key.</p>
 <form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
 <label>Address <input name="address" type="email" autocomplete="off" required></label>
 <label>Name that the others see <input name="name" autocomplete="off" required></label>
-<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
-<button type="submit" name="do" value="register">Register</button></form></section>
-{{end}}{{else}}<p>The settings of this factory describe no role, so no member can be added. Describe the roles under <code>roles</code> in <code>satelle.toml</code>, and bring that into force.</p>
+{{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
+{{end}}<button type="submit" name="do" value="register">Register</button></form></section>
 {{end}}{{with .SlackPage}}<p><a href="{{.}}">Requests from Slack</a></p>
 {{end}}{{end}}{{template "close" .}}{{end}}
 

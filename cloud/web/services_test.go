@@ -133,6 +133,22 @@ func (c *club) carriesOut() {
 	}
 }
 
+func (c *club) opensNothingElse(key string) {
+	c.t.Helper()
+	for path, method := range map[string]string{"/mcp": http.MethodPost, cloud.KeysPath: http.MethodGet, cloud.EventsPath + "?factory=north": http.MethodGet} {
+		r, _ := http.NewRequestWithContext(c.t.Context(), method, c.server+path, nil)
+		r.Header.Set("Authorization", "Bearer "+key)
+		resp, err := http.DefaultClient.Do(r)
+		if err != nil {
+			c.t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusUnauthorized {
+			c.t.Errorf("%s takes the key of a service: %d", path, resp.StatusCode)
+		}
+	}
+}
+
 var full = cloud.Post{Title: "The disk is full", Text: "95 %", Mark: "disk", Link: "https://watch.example/1"}
 
 func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) {
@@ -160,18 +176,7 @@ func TestAServiceKeyIsShownOnceAndEndsWhenItIsReplacedOrTakenAway(t *testing.T) 
 	if tables == 0 || held != 0 {
 		t.Errorf("%d of %d tables hold the key", held, tables)
 	}
-	for path, method := range map[string]string{"/mcp": http.MethodPost, cloud.KeysPath: http.MethodGet, cloud.EventsPath + "?factory=north": http.MethodGet} {
-		r, _ := http.NewRequestWithContext(t.Context(), method, c.server+path, nil)
-		r.Header.Set("Authorization", "Bearer "+first)
-		resp, err := http.DefaultClient.Do(r)
-		if err != nil {
-			t.Fatal(err)
-		}
-		resp.Body.Close()
-		if resp.StatusCode != http.StatusUnauthorized {
-			t.Errorf("%s takes the key of a service: %d", path, resp.StatusCode)
-		}
-	}
+	c.opensNothingElse(first)
 	stranger := browsertest.New(t, nil)
 	stranger.SetCookie(c.server, &http.Cookie{Name: "satelle-session", Value: first})
 	if page := stranger.Open(c.server + "/f/north/"); page.Status == http.StatusOK {
@@ -397,6 +402,35 @@ func TestAServiceReadsOnlyWhatBecameOfItsOwnRequests(t *testing.T) {
 	c.carriesOut()
 	if s := c.reads(key, unmarked); s.State != "refused" || !strings.Contains(s.Reason, "names no workflow for requests") {
 		t.Errorf("the refused request is answered %+v", s)
+	}
+}
+
+func TestAServiceKeepsItsKeyAndReachesOnlyItsOwnRequestsOnceTheFactoryDescribesNoRole(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	key := c.service("monitor", "admin")
+	c.posted(key, full)
+	c.carriesOut()
+	set := *c.north.set()
+	set.Roles = nil
+	c.north.applies(&set)
+	other := c.service("sensor", "")
+	own, theirs := c.posted(key, full), c.posted(other, full)
+	c.carriesOut()
+	for name, one := range map[string]struct {
+		key, own, theirs string
+		count            int
+	}{"that had a role": {key, own, theirs, 2}, "without a role": {other, theirs, own, 1}} {
+		if s := c.reads(one.key, one.own); s.status != http.StatusOK || s.State != "open" || s.Step != "idea" || s.Count != one.count {
+			t.Errorf("a service %s reads of its own request %d %+v", name, s.status, s)
+		}
+		none := c.reads(one.key, "sto_none")
+		for whose, id := range map[string]string{"of the other service": one.theirs, "of a person": "sto_1"} {
+			if s := c.reads(one.key, id); s.status != http.StatusNotFound || s.Fault != none.Fault || s.Request != "" {
+				t.Errorf("a service %s reads of the request %s %d %+v", name, whose, s.status, s)
+			}
+		}
+		c.opensNothingElse(one.key)
 	}
 }
 

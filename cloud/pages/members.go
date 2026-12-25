@@ -95,6 +95,13 @@ func mayDo(rights []string) string {
 	return cmp.Or(strings.Join(all, ", "), "nothing")
 }
 
+func held(p cloud.Person) string {
+	if !p.Service && slices.Contains(p.Rights, engine.RightManage) {
+		return cmp.Or(p.Role, "every right")
+	}
+	return cmp.Or(p.Role, "no role")
+}
+
 func (c people) May(role string) string { return mayDo(c.Rights[role]) }
 
 func (p page) Sees() bool { return p.access.May(engine.RightSee) }
@@ -155,7 +162,7 @@ func (p page) People() table {
 				last.Text = unposted
 			}
 		}
-		add(p.row("member-"+who.Name, who.Name), cmp.Or(who.Role, "every right"), may, in, last, now, member{Person: who, Name: who.Name})
+		add(p.row("member-"+who.Name, who.Name), held(who), may, in, last, now, member{Person: who, Name: who.Name})
 	}
 	for _, i := range c.Invitations {
 		r := p.row(fmt.Sprintf("invitation-%d", i.ID), i.Name)

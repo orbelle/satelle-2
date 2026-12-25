@@ -1195,9 +1195,9 @@ of the members with the address filled in. Letting a mail in makes nobody a memb
 from there is held again, unless it answers a request that was let in. What nobody deals with is dropped
 after 14 days.
 
-A service, such as a monitor, writes by mail too. On the page of the members give its address, a
-name and a role that gives `ask` under **Register a service**. It needs no key and no sign-in, and
-may do no more than [a service with a key](#connect-a-monitoring-service).
+A service, such as a monitor, writes by mail too. On the page of the members give its address and a
+name under **Register a service**, and a role that gives `ask` where the factory describes roles. It
+needs no key and no sign-in, and may do no more than [a service with a key](#connect-a-monitoring-service).
 
 What the factory [writes back](#write-with-whoever-asked) goes out by mail from the same address, as an
 answer in the same exchange:
@@ -2269,15 +2269,18 @@ often it is told how long to wait.
 A service that watches your systems can put its alerts into the inbox of a factory by
 itself. It is a member that can only post and read what became of its own posts. The
 factory must take requests, see "The inbox of a factory" in
-[The files of a factory](SUBSTRATE.md), and have a role with `ask` and `follow`.
+[The files of a factory](SUBSTRATE.md). It needs a role with `ask` and `follow` only when it
+describes roles at all. In a factory without roles a service has none: it can raise requests
+and read what became of its own, and everything else is refused to it.
 
 Update the server and every machine of the factory first. A prime with an older satelle
-leaves the alerts waiting on the server.
+leaves the alerts waiting on the server, or refuses them where the factory describes no role.
 
 Whoever has the right `manage` opens `SERVER/f/NAME/members` and, under "Add a service",
-types its name and chooses the role. The key is shown only then. On the same page "Replace
-the key", in the opened row of the service, gives it a new one, and the old one ends at once.
-Taking the service out ends its key too, and the page asks once more before it does.
+types its name and, where the factory describes roles, chooses one. The key is shown only
+then. On the same page "Replace the key", in the opened row of the service, gives it a new
+one, and the old one ends at once. Taking the service out ends its key too, and the page asks
+once more before it does.
 
 Keep the key in a file that only the user of the service can read, as the line that is
 sent, and give curl the file. On the command line other users of the machine could see it:
@@ -2650,7 +2653,7 @@ these paths and no other:
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
 13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
-14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, and it is taken out.
+14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, and it is taken out.
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 16. A developer hands in a commit of a fork, and sees on its request what became of it.
 17. A sender who is a member writes to a factory by mail, is answered, writes again, and the page of the request shows the exchange.

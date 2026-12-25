@@ -297,3 +297,43 @@ func TestAServiceIsAMemberWithAKeyWhoseRoleGivesItNoMoreThanToPost(t *testing.T)
 		t.Errorf("before a service with an address is taken out the page says %s", got)
 	}
 }
+
+func TestMembersOffersOnlyServicesWhereNoRoleIsDescribed(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	posts := []string{"ask", "follow"}
+	w.source.crew = cloud.Crew{People: []cloud.Person{
+		{Name: "ann", Rights: staff.Rights(), Address: "ann@example.com", Stays: lastOne},
+		{Name: "monitor", Rights: posts, Service: true},
+	}}
+	for key, want := range map[string]string{
+		"member-ann":     "ann every right see everything",
+		"member-monitor": "monitor no role raise requests, follow their own requests with a key kind :service",
+	} {
+		if got := words(w.line(membersAt, key)); !strings.HasPrefix(got, want) {
+			t.Errorf("the closed row says %q, and not %q", got, want)
+		}
+	}
+	w.shows(membersAt, "describe no role, so nobody can be invited", "It can only raise requests and read what became of its own.")
+	offered := func() (texts []string) {
+		t.Helper()
+		body := w.page(membersAt)
+		if strings.Contains(body, `value="invite"`) || strings.Contains(body, `name="role"`) {
+			t.Errorf("the page offers to invite, or a role to choose:\n%s", body)
+		}
+		for _, o := range forms(body) {
+			texts = append(texts, o.text)
+		}
+		return texts
+	}
+	w.same("a server without mail", offered(), "Name that the others see Add the service")
+	w.source.crew.Mail = true
+	w.same("a server with mail", offered(), "Name that the others see Add the service", "Address Name that the others see Register")
+	adds := w.form(membersAt, "Add the service")
+	if got := w.post(adds, "do", pages.DoService, "name", "sensor"); got.Code != http.StatusOK || !strings.Contains(got.Body.String(), "the-key-of-sensor") {
+		t.Errorf("the form answers %d %s", got.Code, got.Body)
+	}
+	if want := []cloud.CrewChange{{Do: pages.DoService, Name: "sensor"}}; !slices.Equal(w.source.changed, want) {
+		t.Errorf("it was changed by %+v, and not by %+v", w.source.changed, want)
+	}
+}

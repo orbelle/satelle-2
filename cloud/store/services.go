@@ -36,14 +36,24 @@ func (a Access) posts(role string) error {
 	return nil
 }
 
+func (a Access) serves(role string) error {
+	if len(a.crew.Described()) == 0 {
+		if role != "" {
+			return refused("The settings of this factory describe no role, so a service is added without one.")
+		}
+		return nil
+	}
+	if err := a.takes(role); err != nil {
+		return err
+	}
+	return a.posts(role)
+}
+
 func (s *Server) AddService(ctx context.Context, account int64, factory, name, role string) (string, error) {
 	name = strings.TrimSpace(name)
 	key := Secret()
 	return key, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		if err := by.takes(role); err != nil {
-			return err
-		}
-		if err := by.posts(role); err != nil {
+		if err := by.serves(role); err != nil {
 			return err
 		}
 		if err := by.names(name); err != nil {

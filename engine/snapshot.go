@@ -293,7 +293,7 @@ func (b *Book) Applied() (Applied, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
 	f, err := b.brief()
-	a := Applied{Current: f.applied.Current, Sets: map[string]*Set{}, Members: f.applied.Members, Out: maps.Clone(f.applied.Out)}
+	a := Applied{Current: f.applied.Current, Sets: map[string]*Set{}, Members: f.applied.Members, Out: maps.Clone(f.applied.Out), Maker: f.applied.Maker}
 	if set, ok := f.applied.Sets[a.Current]; ok {
 		a.Sets[a.Current] = set
 	}
@@ -352,7 +352,7 @@ func (b *Book) Keep() (*Kept, error) {
 		return nil, err
 	}
 	f := b.f
-	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out, Running: f.applied.Running},
+	r := rest{Applied: Applied{Current: f.applied.Current, Brought: map[string]Brought{}, Members: f.applied.Members, Out: f.applied.Out, Maker: f.applied.Maker, Running: f.applied.Running},
 		State: f.state, At: f.at, Called: slices.Sorted(maps.Keys(f.called)), Placed: slices.Sorted(maps.Keys(f.placed)), Hands: map[string]string{}}
 	if how, ok := f.applied.Brought[f.applied.Current]; ok {
 		r.Applied.Brought[f.applied.Current] = how

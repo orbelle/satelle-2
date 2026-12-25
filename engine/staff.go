@@ -8,13 +8,17 @@ import (
 )
 
 func (a Applied) StaffOf(set *Set) staff.Staff {
-	return staff.Staff{Roles: set.Roles, People: set.People, Members: a.Members, Out: a.Out}
+	return staff.Staff{Roles: set.Roles, People: set.People, Members: a.Members, Out: a.Out, Maker: a.Maker}
 }
 
 func (a Applied) staff() staff.Staff { return a.StaffOf(a.set(a.Current)) }
 
 func (a Applied) madeBy(maker string) Applied {
-	if maker != "" && !a.Out[maker] && !slices.ContainsFunc(a.Members, func(m staff.Member) bool { return m.Name == maker }) {
+	if maker == "" {
+		return a
+	}
+	a.Maker = maker
+	if !a.Out[maker] && !slices.ContainsFunc(a.Members, func(m staff.Member) bool { return m.Name == maker }) {
 		a.Members = append([]staff.Member{{Name: maker}}, a.Members...)
 	}
 	return a

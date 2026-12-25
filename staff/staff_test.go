@@ -2,6 +2,7 @@ package staff_test
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/staff"
@@ -89,5 +90,27 @@ func TestAServiceOnlyAsksAndFollowsWhateverItsRole(t *testing.T) {
 	s.Members[0].Role = "user"
 	if s.Managed() || s.May("monitor", staff.Manage) {
 		t.Error("a factory in which only a service has a role with manage counts as managed")
+	}
+}
+
+func TestAServiceAsksAndFollowsAndNothingElseWhereNoRoleIsDescribed(t *testing.T) {
+	t.Parallel()
+	posts := []string{staff.Ask, staff.Follow}
+	s := staff.Staff{Out: map[string]bool{"gone": true}, Maker: "ann",
+		Members: []staff.Member{{Name: "ann", Role: "admin"}, {Name: "bo", Role: "admin"}, {Name: "monitor", Role: "admin", Service: true}, {Name: "sensor", Service: true}}}
+	for name, want := range map[string][]string{"ann": staff.Rights(), "bo": nil, "monitor": posts, "sensor": posts, "gone": nil} {
+		if got := s.Rights(name); !slices.Equal(got, want) {
+			t.Errorf("without roles %s has the rights %v, and not %v", name, got, want)
+		}
+	}
+	if !s.Named("monitor") || !s.Named("sensor") || !s.Managed() {
+		t.Errorf("without roles the factory knows %v, and managed is %t", s.Names(), s.Managed())
+	}
+	if notes := s.Lessened(); len(notes) != 1 || !strings.HasPrefix(notes[0], "bo is a member as admin") {
+		t.Errorf("without roles the notes are %q", notes)
+	}
+	s.Roles = crew().Roles
+	if got := s.Rights("sensor"); !slices.Equal(got, posts) || s.RoleOf(s.Members[3]) != "" || len(s.RolesOf("sensor")) != 0 || s.By("sensor", staff.Ask) != "" {
+		t.Errorf("once roles are described a service without one has the rights %v and the roles %q", got, s.RolesOf("sensor"))
 	}
 }
