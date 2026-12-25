@@ -356,6 +356,9 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 	if a.Look != nil || a.Prime || f.applies(a) || !f.role.hiring() {
 		return false
 	}
+	if a.NoPlace && len(f.Book.Begun(needsNoPlace)) != 0 {
+		return false
+	}
 	c, err := f.Config(ctx)
 	if err != nil {
 		return false
@@ -403,7 +406,7 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 		if target, err := f.target(a.Item); err != nil || target == "" || f.unsent(a, target) != "" {
 			continue
 		}
-		if !check && !working[a.Item] {
+		if !check && !a.NoPlace && !working[a.Item] {
 			if free <= 0 {
 				continue
 			}

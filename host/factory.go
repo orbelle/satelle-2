@@ -180,6 +180,7 @@ type Factory struct {
 	staffed readings[map[string]Agent]
 	mu      sync.Mutex
 	live    map[string]int
+	quick   map[string]int
 	syncing sync.Mutex
 	role    role
 	checks  map[string]int
@@ -280,7 +281,7 @@ func mainCheckout(root string) string {
 }
 
 func Look(root, exports string) (*Factory, error) {
-	f := &Factory{Root: root, exports: exports, live: map[string]int{}, checks: map[string]int{}}
+	f := &Factory{Root: root, exports: exports, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}}
 	path := f.runtime("ledger.db")
 	if !exists(path) {
 		return nil, errNothingApplied
@@ -300,7 +301,7 @@ func readsAll(f *Factory, host string) (err error) {
 func Open(root string) (*Factory, error) { return open(root, readsAll) }
 
 func open(root string, read func(f *Factory, host string) error) (*Factory, error) {
-	f := &Factory{Root: root, live: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
+	f := &Factory{Root: root, live: map[string]int{}, quick: map[string]int{}, checks: map[string]int{}, share: share{tasks: map[int64]*task{}}, able: able{found: map[string]finding{}}}
 	if err := errors.Join(os.MkdirAll(f.runtime(), 0o700), os.Chmod(f.runtime(), 0o700)); err != nil {
 		return nil, err
 	}

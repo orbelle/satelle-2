@@ -25,7 +25,7 @@ kept in the ledger, which is in the database of the factory and which every mach
 
 | Key | What it says | Without it |
 |---|---|---|
-| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit`. An item that only waits for a person or for an answer from outside takes no place. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". | `parallel.limit`, and 1 when that is not set |
+| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit`. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". | `parallel.limit`, and 1 when that is not set |
 | `machine.dynamic` | Whether the load of the machine decides how many items it takes. With `false` it always takes up to `machine.items`: neither `machine.load`, `machine.pressure` nor the limits that `parallel.limit` brings count for it. `parallel.limit` and the history still do. | `true` |
 | `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". | with `parallel.limit` 85, else none |
 | `machine.load.memory` | The least free memory, in percent. | with `parallel.limit` 10, else none |
@@ -387,6 +387,8 @@ several factories share the machine, it still gets no more than the places of th
 A machine that takes fewer items than its most is no issue. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
 
+The command of a step with `no_place` is not counted here, and starts also on a machine that is full.
+
 ```sh
 satelle setting machine.items=4 "The machines have room for more"
 satelle setting machine.load.cpu=70 machine.load.memory=10 machine.load.down=1m machine.load.up=3m --machine nuc "I work at it too"
@@ -426,6 +428,7 @@ up = "3m"
 - Work that runs is not stopped for another factory, nor when the number falls. Its place goes to another when it is
   free. After the service started, nothing new begins until each factory has said what still runs, for at most 30
   seconds.
+- The command of a step with `no_place` takes none of these places and waits for none.
 - A `satelle serve` started by hand, and the service of another user, do not share these places and are not counted.
 
 ### How many stories a factory runs
@@ -459,6 +462,7 @@ An item is at work from the start of a step to the end of it, with its gates. It
 answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
 example because a secret is missing, keeps its place for a minute, also when another machine becomes prime, and then gives
 it up: `satelle log` has that as `parallel.left`, with what is in the way. A task counts as one item.
+The command of a step with `no_place` is not at work in this sense: it is not counted, and no number holds it back.
 When the number falls, or the limit is lowered, what is at work goes on to the end of its step and is parked there.
 Parked stories go on before new ones start. Of the stories that have left the step at which they wait to start and are
 not at work, each one above `parallel.waiting` lowers the number for new ones by one; one new story can always start
@@ -696,7 +700,8 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
-| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `labels`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.labels` | The step is given only to a machine that carries one of these labels. A label is one that a remote has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to one without a label. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -708,7 +713,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.stuck` | The step to go to when the work or a gate could not be done. |
 | `steps.NAME.hold.rounds` | The failure at which the item goes to `hold.to` and not to `fail`. |
 | `steps.NAME.hold.to` | That step. |
-| `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. |
+| `steps.NAME.limit` | How long the step may take, or how long the item may wait in the queue. The time it waits for an agent at its limit does not count. For a step with `no_place` it is also the most that its command may run, counted from the start of the command, and that is 2 minutes without this key. |
 | `steps.NAME.agent_wait` | How long the item may wait in all, in one stay at the step, while an agent of its work, `needs` or `gates`, or the one that reviews its action, is at its limit, also when that limit came in the middle of the work. A fallback is tried first. After that, what this agent should do could not be done, which is no failure. The gates of a route do not count. `satelle status` shows how long is left. Without it, or with `0s`, the wait has no end of its own. |
 | `steps.NAME.when.category` | The step is skipped unless the item has this category. All that `when` names must fit. |
 | `steps.NAME.when.tag` | The same for a tag. |

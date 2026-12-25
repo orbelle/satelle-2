@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"context"
 	"fmt"
+	"slices"
 	"strings"
 	"time"
 
@@ -68,8 +69,17 @@ func (f *Factory) keeps(id string) bool {
 	return ok
 }
 
+func needsNoPlace(a engine.Action) bool { return a.NoPlace }
+
 func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 	busy := f.held()
+	for _, items := range busy {
+		for id, open := range items {
+			if items[id] = slices.DeleteFunc(open, needsNoPlace); len(items[id]) == 0 {
+				delete(items, id)
+			}
+		}
+	}
 	if c.Parallel == nil {
 		return busy
 	}
@@ -83,7 +93,7 @@ func (f *Factory) busy(c Config) map[string]map[string][]engine.Action {
 }
 
 func (f *Factory) has(c Config) map[string]map[string][]engine.Action {
-	has := f.busy(c)
+	has, held := f.busy(c), f.held()
 	add := func(who, id string) {
 		if has[who] == nil {
 			has[who] = map[string][]engine.Action{}
@@ -92,14 +102,18 @@ func (f *Factory) has(c Config) map[string]map[string][]engine.Action {
 	}
 	me := f.me()
 	f.mu.Lock()
-	for id := range f.live {
-		add(me, id)
+	for id, runs := range f.live {
+		if runs > f.quick[id] {
+			add(me, id)
+		}
 	}
 	f.mu.Unlock()
 	for _, h := range f.role.known() {
 		if o, _ := offered(h); !h.This && !h.Gone {
 			for _, id := range o.Drains {
-				add(h.Worker(), id)
+				if open := held[h.Worker()][id]; !slices.ContainsFunc(open, needsNoPlace) || len(has[h.Worker()][id]) != 0 {
+					add(h.Worker(), id)
+				}
 			}
 		}
 	}
@@ -124,7 +138,7 @@ func (f *Factory) paced(c Config, a engine.Action) string {
 }
 
 func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
-	if c.Parallel == nil {
+	if c.Parallel == nil || a.NoPlace {
 		return "", false
 	}
 	for _, items := range f.busy(c) {

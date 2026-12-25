@@ -451,6 +451,39 @@ func TestIssueAfterIsRefusedOnAStepThatIsNotParked(t *testing.T) {
 	}
 }
 
+func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
+	const fault = ": it has no_place, and only a step with a command can go without a place"
+	for _, c := range []struct{ step, want string }{
+		{"pr", ""},
+		{"code", fault + ": the work of an agent is long and loads the machine, so it waits for a place"},
+		{"unit-tests", fault},
+		{"done", fault},
+		{"blocked", fault},
+	} {
+		at := "[steps." + c.step + "]"
+		set := loaded(t, edited(t, "delivery.toml", at, at+"\nno_place = true"))
+		if !set.Workflows["delivery"].Steps[c.step].NoPlace {
+			t.Errorf("%s: the key is not read", c.step)
+		}
+		got, want := "", c.want
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if want != "" {
+			want = "workflow delivery, step " + c.step + want
+		}
+		if got != want {
+			t.Errorf("%s: %q, want %q", c.step, got, want)
+		}
+	}
+	if _, err := Check(loaded(t, edited(t, "delivery.toml", "command = \"pr\"", "person = \"reader\"\nno_place = true"))); err == nil || !strings.Contains(err.Error(), "step pr"+fault) {
+		t.Errorf("the work of a person: %v", err)
+	}
+	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nno_place = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.no_place") {
+		t.Errorf("a gate: %v", err)
+	}
+}
+
 func TestAC5PrimeIsOnlyForTheWorkOfAStep(t *testing.T) {
 	const fault = ": it has prime, and only the work of an agent or a command is given to a machine"
 	for _, c := range []struct{ step, want string }{

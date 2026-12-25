@@ -79,6 +79,7 @@ func (w *trial) liveView() *LiveView {
 func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	t.Parallel()
 	w := newGated(t)
+	w.put(map[string]string{"workflows/small.toml": noPlace})
 	name, err := os.Hostname()
 	must(t, err)
 	must(t, w.setJoined(func(*joined) *joined {
@@ -91,6 +92,8 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 	}))
 	w.gated("sto_two", worker, 2)
 	w.gated("sto_far", "host 2", 1)
+	must(t, w.Book.Create("sto_quick", engine.Created{Title: "quick", Repository: "child", Workflow: "small"}, ann))
+	w.begin("sto_quick", worker)
 	l := w.lives(w.liveView())
 	if want := []Taken{{"desk", 1, 2, "", "lead"}, {"nuc", 1, 3, "ann", "lead"}, {"attic", 0, 0, "bo", "own"}, {"pad", 0, 0, "bo", "watch"}}; !slices.Equal(l.Machines, want) {
 		t.Errorf("the places are %+v, and not %+v", l.Machines, want)
@@ -106,7 +109,7 @@ func TestTheLiveViewCountsThePlacesTakenOnEachMachine(t *testing.T) {
 			}
 		}
 	}
-	if !slices.Equal(runs["sto_two"], []string{"left@desk", "right@desk"}) || len(runs["sto_far"]) != 1 || runs["sto_far"][0] != "left@nuc" {
+	if !slices.Equal(runs["sto_two"], []string{"left@desk", "right@desk"}) || len(runs["sto_far"]) != 1 || runs["sto_far"][0] != "left@nuc" || !slices.Equal(runs["sto_quick"], []string{"small@desk"}) {
 		t.Errorf("who runs is %v", runs)
 	}
 }

@@ -38,6 +38,9 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 		count = f.check
 	}
 	count(a.Item, 1)
+	if a.NoPlace {
+		f.tally(f.quick, a.Item, 1)
+	}
 	found, _ := f.turns.LoadOrStore(a.Item, &turn{})
 	t := found.(*turn)
 	if a.Kind == engine.KindAgent {
@@ -52,6 +55,9 @@ func (f *Factory) occupy(a engine.Action) (free func()) {
 		} else {
 			t.files.RUnlock()
 			t.work.RUnlock()
+		}
+		if a.NoPlace {
+			f.tally(f.quick, a.Item, -1)
 		}
 		count(a.Item, -1)
 	}
@@ -146,6 +152,19 @@ func (f *Factory) tally(of map[string]int, id string, by int) {
 	if of[id] == 0 {
 		delete(of, id)
 	}
+}
+
+func (f *Factory) runsQuick() string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	for id := range f.quick {
+		return alreadyQuick(id)
+	}
+	return ""
+}
+
+func alreadyQuick(id string) string {
+	return fmt.Sprintf("it already runs %s, which needs no place, and does one of those at a time", id)
 }
 
 func (f *Factory) working(id string) bool {

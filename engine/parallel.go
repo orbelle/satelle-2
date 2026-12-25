@@ -182,12 +182,30 @@ func (it *Item) AtWork() bool {
 	return false
 }
 
+func (it *Item) usesPlace() bool {
+	for _, open := range it.Open {
+		if open.Worker != "" && !open.NoPlace {
+			return true
+		}
+	}
+	return false
+}
+
+func (v view) needsNoPlace() bool {
+	if !v.step.NoPlace || v.it.Place != "" {
+		return false
+	}
+	needsNone := func(a Action) bool { return a.NoPlace }
+	return needsNone(v.it.Open[""].Action) || slices.ContainsFunc(v.item(v.it), needsNone)
+}
+
 func (a Applied) Flow(state State, now time.Time) (f Flow) {
 	d := deciding(a, state, now)
 	for _, id := range state.Live {
 		it := state.Items[id]
 		v := d.view(it)
 		switch {
+		case v.needsNoPlace():
 		case it.AtWork():
 			f.Runs++
 		case !v.left():
@@ -226,7 +244,7 @@ func (f *folder) left(e ledger.Event) error {
 }
 
 func (f *folder) places(it *Item, operation string) {
-	if it.Place != "" && !it.AtWork() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
+	if it.Place != "" && !it.usesPlace() && (slices.Contains([]string{OpLapsed, OpWaited, OpLeft}, operation) || !f.goesOn(it)) {
 		it.Place = ""
 	}
 	if it.Place == "" {
@@ -236,7 +254,9 @@ func (f *folder) places(it *Item, operation string) {
 	}
 }
 
-func (a Action) advances() bool { return a.Works() && a.Look == nil && a.Gate != ReviewGate }
+func (a Action) advances() bool {
+	return a.Works() && !a.NoPlace && a.Look == nil && a.Gate != ReviewGate
+}
 
 func (f *folder) goesOn(it *Item) bool {
 	return slices.ContainsFunc(deciding(f.applied, f.state, f.at).item(it), func(a Action) bool {

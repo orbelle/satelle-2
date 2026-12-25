@@ -483,6 +483,7 @@ type line struct {
 	Carries []engine.Carried
 	Ask     uint64
 	Aside   bool
+	NoPlace bool
 	due     engine.Action
 }
 
@@ -632,7 +633,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func lineIn(it *engine.Item, open engine.Attempt) line {
-	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command}
+	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command, NoPlace: open.NoPlace}
 }
 
 func personal(it *engine.Item, open engine.Attempt) line {

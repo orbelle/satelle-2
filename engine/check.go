@@ -229,6 +229,13 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if s.Prime && s.Agent == "" && s.Command == "" {
 		c.faults.add("%s: it has prime, and only the work of an agent or a command is given to a machine", at)
 	}
+	if s.NoPlace && s.Command == "" {
+		why := ""
+		if s.Agent != "" {
+			why = ": the work of an agent is long and loads the machine, so it waits for a place"
+		}
+		c.faults.add("%s: it has no_place, and only a step with a command can go without a place%s", at, why)
+	}
 	if s.Trials < 0 {
 		c.faults.add("%s: trials is %d, and it is the most trials of one commit, at least 1", at, s.Trials)
 	}

@@ -165,8 +165,13 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 		}
 		m := machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Program: h.Compared(hosts), Remote: r}
 		for _, run := range runs {
-			if !h.Gone && run.Worker == h.Worker() && !slices.ContainsFunc(m.Runs, func(l line) bool { return l.Item == run.Item }) {
+			if h.Gone || run.Worker != h.Worker() {
+				continue
+			}
+			if i := slices.IndexFunc(m.Runs, func(l line) bool { return l.Item == run.Item }); i < 0 {
 				m.Runs = append(m.Runs, run)
+			} else if m.Runs[i].NoPlace {
+				m.Runs[i] = run
 			}
 		}
 		all = append(all, m)
@@ -217,9 +222,14 @@ func (m machine) places() cell {
 	if m.Load() == nil {
 		return c
 	}
-	places := m.Places()
-	c.Text = fmt.Sprintf("%d / %d", len(m.Runs), places)
-	c.Lights = load{Items: min(len(m.Runs), places), Full: places, State: "normal"}.Meter()
+	places, taken := m.Places(), 0
+	for _, run := range m.Runs {
+		if !run.NoPlace {
+			taken++
+		}
+	}
+	c.Text = fmt.Sprintf("%d / %d", taken, places)
+	c.Lights = load{Items: min(taken, places), Full: places, State: "normal"}.Meter()
 	for i, l := range c.Lights {
 		if l.Level == "dim" {
 			c.Lights[i] = lit{"free", strings.ReplaceAll(l.Blocks, light, free)}

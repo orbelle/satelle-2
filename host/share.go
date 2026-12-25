@@ -403,7 +403,7 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 	s.all.Go(func() {
 		defer cancel()
 		h := f.enter(a, l)
-		if l.Turn == attempted && h.at() == nil && h.parcel == nil && !f.getsPlace(ctx, a.Item) {
+		if l.Turn == attempted && h.at() == nil && h.parcel == nil && !f.getsPlace(ctx, a) {
 			f.letGo(h)
 			return
 		}
@@ -1100,8 +1100,8 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if h.This {
 		return crowdedOr(f.room(ctx, a))
 	}
-	why, full := f.crowded(ctx, a, held, "it", o.Items)
-	if _, ok := held[a.Item]; o.Full != "" && !ok && (why == "" || full) {
+	why, full := f.crowded(ctx, a, held, f.held()[h.Worker()], "it", o.Items)
+	if _, ok := held[a.Item]; o.Full != "" && !ok && !a.NoPlace && (why == "" || full) {
 		return o.Full, crowded
 	}
 	return crowdedOr(why, full)

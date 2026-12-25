@@ -393,6 +393,9 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	if waits := w.awaiting(t.Context()); len(waits) != 2 {
 		t.Errorf("AC2: 3 of at most 5 are at work, and %+v seek a machine", waits)
 	}
+	if newSmall(t).seeksForThird(noPlace) {
+		t.Error("a step without a place that waits for its turn seeks a machine")
+	}
 }
 
 func TestARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing.T) {

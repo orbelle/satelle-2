@@ -130,6 +130,7 @@ type Step struct {
 	Principles []string `json:",omitempty"`
 	Command    string
 	Prime      bool     `json:",omitempty"`
+	NoPlace    bool     `toml:"no_place" json:",omitempty"`
 	Trials     int      `json:",omitempty"`
 	Labels     []string `json:",omitempty"`
 	LabelWait  Duration `toml:"label_wait" json:",omitempty"`
@@ -158,6 +159,10 @@ type Step struct {
 	Criteria   bool     `json:",omitempty"`
 	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
 }
+
+const briefly = Duration(2 * time.Minute)
+
+func (s Step) placeless() Duration { return cmp.Or(s.Limit, briefly) }
 
 type Raises struct {
 	Workflows []string
