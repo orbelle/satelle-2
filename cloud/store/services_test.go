@@ -1,9 +1,11 @@
 package store_test
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -26,4 +28,56 @@ func TestAnAlertWaitsForAPrimeThatKnowsIt(t *testing.T) {
 		given[1].ID != "act_alert" || given[1].By != "monitor" || given[1].About != "sto_1" || given[1].Alert == nil || given[1].Story.Text != "95 %" {
 		t.Errorf("a prime that knows services is given %+v", given)
 	}
+}
+
+func TestAFactoryWithoutRolesTakesServicesAndInvitesNobody(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	adds := func(name, role string) (string, error) {
+		return d.server.AddService(t.Context(), d.ann.ID, "trial", name, role)
+	}
+	registers := func(name, role string) error {
+		return d.server.Register(t.Context(), d.ann.ID, "trial", addressOf(name), name, role)
+	}
+	_, err := adds("monitor", "")
+	says(t, err, "describe no role")
+	says(t, registers("letters", ""), "describe no role")
+	must(t, d.server.SwitchMail(t.Context(), d.ann.ID, "trial", true))
+	must(t, d.server.SetRole(t.Context(), d.ann.ID, "trial", "ann", "admin"))
+	open := d.invite("bo", "user")
+
+	d.describes(nil, table{"ann": {"admin"}})
+	key, err := adds("monitor", "")
+	must(t, err)
+	monitor, err := d.server.Service(t.Context(), key)
+	must(t, err)
+	if len(monitor.Access) != 1 || !slices.Equal(monitor.Access[0].Rights, []string{staff.Ask, staff.Follow}) {
+		t.Errorf("a service without a role has the access %+v", monitor.Access)
+	}
+	must(t, registers("letters", ""))
+	d.with(t, d.prime, cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true, Mail: true})
+	m := d.arrives(store.Mail{Sender: addressOf("letters"), Subject: "The lamp"})
+	if a := d.raises("sto_1"); a.What != cloud.ActMail || a.To != cloud.MailAsks || a.By != "letters" || a.Story.Title != m.Subject {
+		t.Errorf("the mail of a service without a role is given as %+v", a)
+	}
+	_, err = adds("sensor", "user")
+	says(t, err, "describe no role")
+	says(t, registers("sensor", "user"), "describe no role")
+	_, err = d.server.Invite(t.Context(), d.ann.ID, "trial", addressOf("cy"), "cy", "user")
+	says(t, err, "describe no role")
+
+	bo, _ := d.signedIn("bo")
+	_, err = d.server.Accept(t.Context(), bo.ID, open)
+	says(t, err, "describe no role any more")
+	crew, err := d.server.Members(t.Context(), d.ann.ID, "trial")
+	must(t, err)
+	if len(crew.People) != 3 || len(crew.Invitations) != 1 {
+		t.Fatalf("the members are %+v, and the open invitations %+v", crew.People, crew.Invitations)
+	}
+	for _, p := range crew.People {
+		if p.Role != "" || p.Service == slices.Contains(p.Rights, staff.Manage) {
+			t.Errorf("%s is listed as %+v", p.Name, p)
+		}
+	}
+	must(t, d.server.Withdraw(t.Context(), d.ann.ID, "trial", crew.Invitations[0].ID))
 }

@@ -150,7 +150,7 @@ func (a Applied) toAnswer(by Actor, orchestrators bool) string {
 
 func (a Applied) role(by Actor, right string) (string, error) {
 	set := a.set(a.Current)
-	if right == "" || by.Kind == ledger.KindSatelle || len(set.Roles) == 0 {
+	if right == "" || by.Kind == ledger.KindSatelle || len(set.Roles) == 0 && !a.Service(by.person()) {
 		return "", nil
 	}
 	name := by.Name

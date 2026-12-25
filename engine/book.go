@@ -14,6 +14,7 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/ledger"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 type Refusal string
@@ -349,10 +350,11 @@ func (b *Book) MayBring(set *Set, how Brought, by Actor) error {
 }
 
 func (b *Book) managed(set *Set) error {
+	needsRole := func(m staff.Member) bool { return !m.Service && m.Role != "" && m.Name != b.f.applied.Maker }
 	switch {
 	case len(b.f.applied.Members) == 0:
 		return nil
-	case len(set.Roles) == 0:
+	case len(set.Roles) == 0 && slices.ContainsFunc(b.f.applied.Members, needsRole):
 		return refuse("this factory has members, and each has a role that the settings describe: these describe none")
 	case !b.f.applied.StaffOf(set).Managed():
 		return refuse("by these settings no member of the factory has the right %s", RightManage)

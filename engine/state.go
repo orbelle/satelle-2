@@ -110,6 +110,7 @@ type Applied struct {
 	Brought map[string]Brought
 	Members []staff.Member
 	Out     map[string]bool
+	Maker   string
 	Running Running
 }
 

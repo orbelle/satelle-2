@@ -54,6 +54,7 @@ type Staff struct {
 	People  map[string][]string
 	Members []Member
 	Out     map[string]bool
+	Maker   string
 }
 
 type Membership struct {
@@ -72,8 +73,13 @@ func (s Staff) member(name string) (Member, bool) {
 	return s.Members[i], true
 }
 
+func (s Staff) onlyAsks(m Member) bool {
+	_, named := s.People[m.Name]
+	return m.Service && (len(s.Roles) == 0 || m.Role == "" && !named)
+}
+
 func (s Staff) RoleOf(m Member) string {
-	if m.Role != "" {
+	if m.Role != "" || m.Service {
 		return m.Role
 	}
 	for _, role := range append(slices.Clone(s.People[m.Name]), s.Described()...) {
@@ -89,9 +95,9 @@ func (s Staff) Described() []string {
 }
 
 func (s Staff) Named(name string) bool {
-	_, member := s.member(name)
+	m, member := s.member(name)
 	_, named := s.People[name]
-	return member && len(s.Roles) != 0 || named && !s.Out[name]
+	return member && (len(s.Roles) != 0 || m.Service) || named && !s.Out[name]
 }
 
 func (s Staff) Names() []string {
@@ -109,7 +115,7 @@ func (s Staff) RolesOf(name string) []string {
 	switch {
 	case !member && s.Out[name]:
 		return nil
-	case !member || named && m.Role == "" || len(s.Roles) == 0:
+	case !member || m.Role == "" && (named || m.Service) || len(s.Roles) == 0:
 		return slices.Clone(people)
 	case named && !slices.Contains(people, m.Role):
 		return nil
@@ -153,9 +159,12 @@ func (s Staff) Managed() bool {
 }
 
 func (s Staff) May(name, right string) bool {
-	if len(s.Roles) == 0 {
-		m, _ := s.member(name)
-		return m.Role == "" && !s.Out[name]
+	m, _ := s.member(name)
+	switch {
+	case s.onlyAsks(m):
+		return right == Ask || right == Follow
+	case len(s.Roles) == 0:
+		return !s.Out[name] && (m.Role == "" || name == s.Maker)
 	}
 	return s.common(name, right) || right == Manage && name != "" && s.keeper() == name
 }
@@ -170,6 +179,9 @@ func (s Staff) Rights(name string) (has []string) {
 }
 
 func (s Staff) By(name, right string) string {
+	if len(s.Roles) == 0 {
+		return ""
+	}
 	for _, role := range s.judged(name) {
 		if Gives(s.Roles[role], right) {
 			return role
@@ -181,7 +193,10 @@ func (s Staff) By(name, right string) string {
 
 func (s Staff) Lacks(name, right string) string {
 	roles := s.judged(name)
+	m, _ := s.member(name)
 	switch {
+	case s.onlyAsks(m):
+		return "is a service, which may only raise requests and read what became of its own"
 	case len(roles) == 0:
 		return "has no role"
 	case slices.ContainsFunc(roles, func(role string) bool { return Gives(s.Roles[role], right) }):
@@ -192,7 +207,7 @@ func (s Staff) Lacks(name, right string) string {
 
 func (s Staff) Lessened() (notes []string) {
 	for _, m := range s.Members {
-		if m.Role == "" {
+		if m.Role == "" || len(s.Roles) == 0 && (m.Service || m.Name == s.Maker) {
 			continue
 		}
 		if _, ok := s.Roles[m.Role]; !ok {

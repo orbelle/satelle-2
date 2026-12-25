@@ -82,6 +82,7 @@ func reachOf(maker string) string {
 
 func (r reach) access(account int64) (a Access, ok bool) {
 	a = Access{Factory: r.Factory, Maker: r.Account, Out: map[string]bool{}, id: r.ID}
+	maker := r.Maker
 	a.makes = !slices.ContainsFunc(r.Members, func(m row) bool { return m.Account == r.Account })
 	if a.makes {
 		a.Members = append(a.Members, staff.Member{Name: r.Maker})
@@ -90,6 +91,9 @@ func (r reach) access(account int64) (a Access, ok bool) {
 		a.Name, ok = r.Maker, true
 	}
 	for _, m := range r.Members {
+		if m.Account == r.Account {
+			maker = m.Name
+		}
 		if m.Out {
 			a.Out[m.Name] = true
 			continue
@@ -99,7 +103,7 @@ func (r reach) access(account int64) (a Access, ok bool) {
 			a.Name, ok = m.Name, true
 		}
 	}
-	a.crew = staff.Staff{Roles: r.Roles, People: r.People, Members: a.Members, Out: a.Out}
+	a.crew = staff.Staff{Roles: r.Roles, People: r.People, Members: a.Members, Out: a.Out, Maker: maker}
 	for _, m := range a.Members {
 		if m.Name == a.Name {
 			a.Role = a.crew.RoleOf(m)
@@ -217,6 +221,9 @@ func (s *Server) Members(ctx context.Context, account int64, factory string) (c 
 	for i, m := range a.Members {
 		p := known[m.Name]
 		p.Name, p.Role, p.Rights, p.Service = m.Name, a.crew.RoleOf(m), a.crew.Rights(m.Name), m.Service
+		if len(c.Roles) == 0 {
+			p.Role = ""
+		}
 		if err := a.without(m.Name, a.left(i)); err != nil {
 			p.Stays = err.Error()
 		}
@@ -314,10 +321,7 @@ func elsewhere(ctx context.Context, q querier, account, factory int64, name stri
 	return slices.ContainsFunc(all, func(r reach) bool { return r.Factory == name && r.ID != factory }), nil
 }
 
-func (a Access) admits(ctx context.Context, tx pgx.Tx, address, name, role string) (known int64, err error) {
-	if err := a.takes(role); err != nil {
-		return 0, err
-	}
+func (a Access) admits(ctx context.Context, tx pgx.Tx, address, name string) (known int64, err error) {
 	if err := a.names(name); err != nil {
 		return 0, err
 	}
@@ -360,7 +364,10 @@ func (s *Server) Invite(ctx context.Context, account int64, factory, address, na
 	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
 	secret := Secret()
 	return secret, s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		if _, err := by.admits(ctx, tx, address, name, role); err != nil {
+		if err := by.takes(role); err != nil {
+			return err
+		}
+		if _, err := by.admits(ctx, tx, address, name); err != nil {
 			return err
 		}
 		if _, err := tx.Exec(ctx, "INSERT INTO cloud.invitations (factory, hash, address, name, role, by, expires) VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp() + $7::interval)",
@@ -374,11 +381,11 @@ func (s *Server) Invite(ctx context.Context, account int64, factory, address, na
 func (s *Server) Register(ctx context.Context, account int64, factory, address, name, role string) error {
 	address, name = strings.TrimSpace(address), strings.TrimSpace(name)
 	return s.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
-		of, err := by.admits(ctx, tx, address, name, role)
-		if err != nil {
+		if err := by.serves(role); err != nil {
 			return err
 		}
-		if err := by.posts(role); err != nil {
+		of, err := by.admits(ctx, tx, address, name)
+		if err != nil {
 			return err
 		}
 		if of == 0 {
@@ -432,11 +439,13 @@ func (s *Server) Accept(ctx context.Context, account int64, secret string) (fact
 			return missing(err)
 		}
 		of, err := s.access(ctx, tx, maker, factory)
-		if errors.Is(err, cloud.ErrNotFound) {
-			of, err = Access{id: id}, nil
-		}
-		if err != nil {
+		switch {
+		case errors.Is(err, cloud.ErrNotFound):
+			of = Access{id: id}
+		case err != nil:
 			return err
+		case len(of.crew.Described()) == 0:
+			return refused("The settings of this factory describe no role any more, so nobody can join it. Ask whoever invited you.")
 		}
 		if is, err := elsewhere(ctx, tx, account, id, factory); err != nil {
 			return err

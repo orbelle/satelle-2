@@ -976,6 +976,32 @@ func TestThePrimeRecordsAnAlertOnceAsItsService(t *testing.T) {
 	}
 }
 
+func TestThePrimeRecordsTheAlertOfAServiceInAFactoryWithoutRoles(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit("workflows/rules.toml", "[workflows]", "[requests]\nworkflow = \"letters\"\n[workflows]")
+	git(t, w.Root, "commit", "--quiet", "-am", "Take requests")
+	w.apply()
+	must(t, w.obey(t.Context(), []cloud.Act{
+		{ID: "act_joins", By: "ann", What: cloud.ActMember, About: "monitor", To: staff.Joined, Maker: "ann", Service: true},
+		{ID: "act_alert", By: "monitor", What: cloud.ActAlert, About: "sto_1", Alert: &cloud.Alert{Kind: cloud.KindAlert, Mark: "disk", Fresh: "sto_1", Count: 1}, Story: &cloud.Story{Title: "The disk is full", Text: "95 %"}},
+	}))
+	before, err := w.item("sto_1")
+	must(t, err)
+	if before.Origin.Source != "monitor" || before.Raised.By != "monitor" || before.Alerts.Count != 1 {
+		t.Errorf("the request is %+v", before)
+	}
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_move", By: "monitor", What: cloud.ActMove, About: "sto_1", For: before.EnteredBy, To: "aside"}}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	if e := events[len(events)-1]; e.Session != "act_move" || e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "this needs the right change, and monitor is a service") {
+		t.Errorf("a move by a service is recorded as %+v", e)
+	}
+	if after, err := w.item("sto_1"); err != nil || after.Step != before.Step {
+		t.Errorf("after the refused move the request is at %s, and was at %s: %v", after.Step, before.Step, err)
+	}
+}
+
 func TestAMessageToTheOrchestratorFromThePageIsRecordedAsThePersonOnce(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)

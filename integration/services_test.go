@@ -5,7 +5,9 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"os/user"
+	"path/filepath"
 	"regexp"
 	"slices"
 	"strings"
@@ -128,6 +130,38 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	if again := posts(full); again != id {
 		t.Errorf("with the new key the alert is in %s, and not in %s", again, id)
 	}
+	at := filepath.Join(m.factory, ".satelle", "satelle.toml")
+	described, err := os.ReadFile(at)
+	if err != nil {
+		t.Fatal(err)
+	}
+	without, _, found := strings.Cut(string(described), "[roles]\n")
+	if !found {
+		t.Fatalf("the settings describe no role:\n%s", described)
+	}
+	writeFile(t, at, without)
+	git(t, m.factory, "commit", "-q", "-am", "Give up the roles")
+	git(t, m.factory, "push", "-q", "origin", "main")
+	m.ok("apply")
+	w.await("Members says that no role is described", func() bool {
+		return strings.Contains(shown(w.open(members)), "describe no role, so nobody can be invited")
+	})
+	if again := posts(full); again != id {
+		t.Errorf("without roles the alert is in %s, and not in %s", again, id)
+	}
+	second := keyOn(t, w.browser.Submit(w.browser.Open(w.server+members), members, url.Values{"do": {"service"}, "name": {"sensor"}}))
+	status, other := w.keyed(http.MethodPost, "/v1/requests", second, `{"title":"The queue is long","text":"900 wait","mark":"queue"}`)
+	if status != http.StatusOK || other.Request == "" || other.Request == id {
+		t.Fatalf("a service without a role is answered %d %+v", status, other)
+	}
+	w.await("each service reads the step of its own request", func() bool {
+		_, first := w.keyed(http.MethodGet, "/v1/requests/"+id, key, "")
+		_, own := w.keyed(http.MethodGet, "/v1/requests/"+other.Request, second, "")
+		return first.State == "open" && first.Count == 4 && own.State == "open" && own.Step == "inbox" && own.Count == 1
+	})
+	if status, a := w.keyed(http.MethodGet, "/v1/requests/"+id, second, ""); status != http.StatusNotFound {
+		t.Errorf("a service without a role reads of the request of another %d %+v", status, a)
+	}
 	sure := w.browser.Submit(row(), members, url.Values{"do": {"out"}, "name": {"monitor"}})
 	if !strings.Contains(sure.Body, "Take monitor out of trial?") {
 		t.Fatalf("nobody is asked once more: %d\n%s", sure.Status, sure.Body)
@@ -138,10 +172,10 @@ func TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory(t *testing.T) {
 	if status, a := w.keyed(http.MethodPost, "/v1/requests", key, full); status != http.StatusUnauthorized {
 		t.Errorf("after it was taken out the service is answered %d %+v", status, a)
 	}
-	if slices.ContainsFunc(m.stories(), func(s story) bool { return s.ID != id }) {
+	if slices.ContainsFunc(m.stories(), func(s story) bool { return s.ID != id && s.ID != other.Request }) {
 		t.Errorf("one fault made the stories %+v", m.stories())
 	}
-	if log := m.ok("log", "--json"); strings.Contains(log, first) || strings.Contains(log, key) {
+	if log := m.ok("log", "--json"); strings.Contains(log, first) || strings.Contains(log, key) || strings.Contains(log, second) {
 		t.Error("the ledger holds a key")
 	}
 }

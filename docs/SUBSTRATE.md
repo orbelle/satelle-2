@@ -89,7 +89,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `repositories.NAME.secrets` | The secrets that the work of this repository may use. |
 | `people.NAME` | The roles of the person with that name: the user name on the machine, or the name in the factory on the web. A person who is neither named here nor a member has no right once `roles` describes any role; before that they only look. See "Members". Once `roles` describes any role, each role here is one of those. |
-| `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `contribute`, `change`, `answer` and `manage`. Without the table `roles` nothing is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `roles.NAME` | The rights of the role with that name: a list of `ask`, `follow`, `see`, `contribute`, `change`, `answer` and `manage`. Without the table `roles` only what a service does is judged by rights. See "What a role may do". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `secrets.NAME.command` | The script that prints the secret. NAME is the variable that a script finds it in. |
 | `trial.ends` | The steps at which a trial ends. See "A trial of a commit". |
 | `trial.secrets` | The secrets that a trial may use. |
@@ -187,8 +187,8 @@ monitor = ["service"]
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
   `manage`. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
-- A service has at most `ask` and `follow`, also when its role gives more. Whoever has `manage` adds it on the page
-  Members, see "Connect a monitoring service" in RUN.md.
+- A service has at most `ask` and `follow`, also when its role gives more. It has exactly these two where the factory
+  describes no role. Whoever has `manage` adds it on the page Members, see "Connect a monitoring service" in RUN.md.
 - Where actions are for the orchestrator first, it answers one without the mark `only you` by its right `change`. An
   answer is taken back by the same right that gives it. An action of the kind `allow` always has the mark, so it is
   answered only with the right `answer`.
@@ -199,13 +199,15 @@ monitor = ["service"]
   workflow, the step of the story applies, and an apply in person needs `manage` beside `apply.by`.
 - `satelle check` refuses a right that is not in the table, a role under `people` that is not described, and a factory in
   which nobody has `manage`.
-- A factory that describes no role works as it did before there were rights.
+- A factory that describes no role works as it did before there were rights, except that a service there raises requests
+  and reads what became of its own, and is refused everything else. See "Members".
 - This is no wall against a program that runs as the same user on a machine: that one can read the files of the ledger,
   and an agent session in the shell of a person has the rights of the orchestrator.
 
 ### Members
 
-A factory on a server has members. Each has one role that `roles` describes, and a sign-in of their own.
+A factory on a server has members. Each has one role that `roles` describes, and a sign-in of their own. A
+service has no sign-in, and needs no role where none is described.
 
 - The account that made the factory is a member. Until somebody gives it a role it keeps what `people` gives it, or else
   a role with `manage`. One member with `manage` always remains: the last one is neither taken out nor given a role
@@ -228,8 +230,8 @@ A factory on a server has members. Each has one role that `roles` describes, and
   by itself, as a sign-in at a provider, is not such a secret.
 - Where a factory is [connected to Slack](RUN.md#ask-a-factory-in-slack), a person there counts as the member whose
   confirmed address their Slack account has, with the rights of that member and no more.
-- A monitoring or alert service is a member too, with a name and a role that gives `ask`. It has no sign-in, but a key
-  for this one factory, of which the server keeps only the hash. It puts in requests and reads what became of its own.
+- A monitoring or alert service is a member too, with a name and, where the factory describes roles, a role
+  that gives `ask`. It has no sign-in, but a key for this one factory, of which the server keeps only the hash. It puts in requests and reads what became of its own.
   Where the server takes mail, a service can be registered with an address in place of a key: it is a member at once,
   and writes by mail. A service opens no page, and is neither an AI client nor a machine. The page Members lists it with
   what it may do, how it comes in and when it last posted. It may raise a story, but adds no contributor and is not
@@ -245,7 +247,14 @@ A factory on a server has members. Each has one role that `roles` describes, and
 - A person under `people` who is no member keeps what `people` gives. Where a member is under `people` too, only what both
   give holds, and `satelle check` names each difference. It reads the members from the ledger on this machine. Who was
   taken out has no right, also when `people` still names them, until they join again.
-- A factory that describes no role can invite nobody.
+- A factory that describes no role can invite nobody, and an invitation that is still open is not accepted there. Whoever
+  has `manage` can add a service with a key, or register one with an address for mail, without a role. It raises requests
+  and reads what became of its own. It can neither read another item nor change, move, approve, answer or apply anything.
+- Settings without roles are applied while the members of the factory are only its maker and services. With another
+  member they are refused: take that one out first. The maker keeps every right, also when somebody gave them a role. A
+  service that was registered with a role keeps its key, and has the two rights of a service without one.
+- A service without a role keeps these two rights when the settings describe roles later, until somebody gives it a role
+  or `people` names it.
 
 ### What a machine is called
 
