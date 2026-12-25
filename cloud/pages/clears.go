@@ -44,11 +44,11 @@ func (h *Pages) clears(ctx context.Context, factory, key, seen string) error {
 			return Answer{}, err
 		}
 		found := k.found(time.Now())
-		i := slices.IndexFunc(found, func(i issue) bool { return i.key == key && i.level() <= level })
+		i := slices.IndexFunc(found, func(i issue) bool { return i.Key == key && i.Level <= level })
 		if i < 0 {
 			return Answer{}, nil
 		}
-		return Answer{}, h.source.Clear(ctx, factory, cloud.Clear{Key: key, Level: found[i].level()})
+		return Answer{}, h.source.Clear(ctx, factory, cloud.Clear{Key: key, Level: found[i].Level})
 	})
 	return err
 }
@@ -117,12 +117,12 @@ func (h *Pages) settle(ctx context.Context, factory, looked string) (at string, 
 
 func settled(cleared []cloud.Clear, found []issue, led bool) (ended, lowered []cloud.Clear) {
 	for _, c := range cleared {
-		i := slices.IndexFunc(found, func(i issue) bool { return i.key == c.Key })
+		i := slices.IndexFunc(found, func(i issue) bool { return i.Key == c.Key })
 		switch {
-		case i < 0 && led, i >= 0 && found[i].level() > c.Level:
+		case i < 0 && led, i >= 0 && found[i].Level > c.Level:
 			ended = append(ended, c)
-		case i >= 0 && found[i].level() < c.Level:
-			c.Level = found[i].level()
+		case i >= 0 && found[i].Level < c.Level:
+			c.Level = found[i].Level
 			lowered = append(lowered, c)
 		}
 	}

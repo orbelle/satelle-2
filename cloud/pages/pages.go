@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/web/assets"
@@ -373,7 +374,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		return nil, "", err
 	}
 	k.meet(hosts)
-	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(agents(hosts, time.Now()))
+	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(query.Agents(hosts, time.Now()))
 	key, err := k.keyOf(l, r, access, seen, known)
 	if err != nil {
 		return nil, "", err

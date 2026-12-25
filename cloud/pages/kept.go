@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -496,7 +497,7 @@ func (l line) Says() string {
 func (k *kept) meet(hosts []cloud.Host) {
 	prime, led := cloud.PrimeOf(hosts)
 	k.hosts, k.waits, k.led = hosts, prime.Waits(), led
-	if gone := goneOf(hosts); !slices.Equal(gone, k.gone) {
+	if gone := query.GoneOf(hosts); !slices.Equal(gone, k.gone) {
 		k.gone = gone
 		k.lists(k.due)
 	}

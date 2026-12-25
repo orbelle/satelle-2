@@ -1,0 +1,192 @@
+package query_test
+
+import (
+	"encoding/json"
+	"fmt"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+var noon = time.Date(2026, 12, 24, 12, 0, 0, 0, time.UTC)
+
+func story(id, step string, since time.Duration, tags ...string) *engine.Item {
+	return &engine.Item{ID: id, Title: "Title of " + id, Workflow: "way", Version: "v", Step: step, Tags: tags, Entered: noon.Add(-since)}
+}
+
+func facts(items ...*engine.Item) *query.Facts {
+	steps := map[string]engine.Step{"open": {}, "shut": {Park: true}}
+	f := &query.Facts{Event: 40, Hash: "sha256:40", At: noon,
+		Applied: engine.Applied{Current: "v", Sets: map[string]*engine.Set{"v": {Workflows: map[string]engine.Workflow{"way": {Steps: steps}}}}},
+		State:   engine.State{Items: map[string]*engine.Item{}},
+		Reads:   func(string) error { return nil },
+		Worker:  func(string) string { return "desk" },
+		Due:     func() ([]engine.Action, error) { return nil, nil },
+	}
+	for _, it := range items {
+		f.State.Items[it.ID], f.State.Order = it, append(f.State.Order, it.ID)
+	}
+	var events []ledger.Event
+	for i := range 6 {
+		subject := []string{"sto_a", "sto_b"}[i%2]
+		events = append(events, ledger.Event{Sequence: uint64(i + 1), At: noon.Add(time.Duration(i-6) * time.Hour).Format(time.RFC3339Nano), Operation: "engine.moved", Subject: subject, Evidence: fmt.Sprintf(`{"Reason":"reason %d"}`, i+1)})
+	}
+	f.Events = func(item string, newest bool, each func(ledger.Event) bool) error {
+		all := slices.Clone(events)
+		if newest {
+			slices.Reverse(all)
+		}
+		for _, e := range all {
+			if (item == "" || e.Subject == item) && !each(e) {
+				break
+			}
+		}
+		return nil
+	}
+	return f
+}
+
+func reads(t *testing.T, parts string) *query.Question {
+	t.Helper()
+	q, err := query.Read([]byte(`{"version":1,"parts":{` + parts + `}}`))
+	if err != nil {
+		t.Fatalf("%s: %v", parts, err)
+	}
+	return q
+}
+
+func TestAQuestionChoosesRowsFieldsOrderAndNumber(t *testing.T) {
+	t.Parallel()
+	held, ended := story("sto_d", "open", 4*time.Hour, "x"), story("sto_e", "shut", 5*time.Hour)
+	held.Paused = &engine.Pause{Reason: "no money"}
+	ended.Ended = true
+	f := facts(story("sto_a", "open", time.Hour, "x", "y"), story("sto_b", "shut", 2*time.Hour, "y"), story("sto_c", "shut", 3*time.Hour), held, ended)
+	f.Hosts = []cloud.Host{{ID: 7, Machine: "desk", Serves: true}, {ID: 2, Machine: "attic", Serves: true}, {ID: 5, Machine: "nuc", Gone: true}}
+	for _, c := range []struct{ part, asks, want string }{
+		{"stories", `{"give":[]}`, `[{"id":"sto_a"},{"id":"sto_b"},{"id":"sto_c"},{"id":"sto_d"},{"id":"sto_e"}]`},
+		{"stories", `{"where":{"parked":true},"give":["step","ended"]}`, `[{"id":"sto_b","step":"shut","ended":false},{"id":"sto_c","step":"shut","ended":false}]`},
+		{"stories", `{"where":{"step":["open","none"],"tags":["y","z"]},"give":["tags"]}`, `[{"id":"sto_a","tags":["x","y"]}]`},
+		{"stories", `{"where":{"on_hold":true},"give":["reason"]}`, `[{"id":"sto_d","reason":"no money"}]`},
+		{"stories", `{"where":{"id":[]},"give":[]}`, `[]`},
+		{"stories", `{"where":{"since":{"older":"3h"}},"give":[],"order":["-id"]}`, `[{"id":"sto_e"},{"id":"sto_d"},{"id":"sto_c"}]`},
+		{"stories", `{"where":{"since":{"newer":"3h"}},"give":["since"]}`, `[{"id":"sto_a","since":"2026-12-24T11:00:00Z"},{"id":"sto_b","since":"2026-12-24T10:00:00Z"}]`},
+		{"stories", `{"where":{"since":{"min":"2026-12-24T08:00:00Z","max":"2026-12-24T09:00:00Z"}},"give":[]}`, `[{"id":"sto_c"},{"id":"sto_d"}]`},
+		{"stories", `{"give":[],"order":["step","-since"],"most":3}`, `[{"id":"sto_a"},{"id":"sto_d"},{"id":"sto_b"}]`},
+		{"machines", `{"where":{"id":{"min":3}},"give":["name"],"order":["id"]}`, `[{"id":5,"name":"nuc"},{"id":7,"name":"desk"}]`},
+		{"events", `{"give":["reason"],"order":["-id"],"most":2}`, `[{"id":6,"reason":"reason 6"},{"id":5,"reason":"reason 5"}]`},
+		{"events", `{"where":{"item":"sto_b"},"give":["did"],"most":2}`, `[{"id":2,"did":"moved"},{"id":4,"did":"moved"}]`},
+		{"events", `{"where":{"at":{"newer":"2h"}},"give":[]}`, `[{"id":6}]`},
+	} {
+		line, err := reads(t, fmt.Sprintf("%q:%s", c.part, c.asks)).Tell().Whole(f)
+		if err != nil {
+			t.Fatalf("%s %s: %v", c.part, c.asks, err)
+		}
+		rows, err := json.Marshal(line.Parts[c.part].Rows)
+		if err != nil || string(rows) != c.want || !line.Parts[c.part].Whole || line.Last.Event != 40 {
+			t.Errorf("%s %s gets\n%s\nand not\n%s", c.part, c.asks, rows, c.want)
+		}
+	}
+}
+
+func TestARowIsToldAtTheMomentItBecomesOldEnoughAndNotTwice(t *testing.T) {
+	t.Parallel()
+	f := facts(story("sto_a", "shut", time.Hour), story("sto_b", "shut", 0), story("sto_c", "open", 90*time.Minute))
+	tells := reads(t, `"stories":{"where":{"step":"shut","since":{"older":"2h","newer":"4h"}},"give":[]}`).Tell()
+	line, err := tells.Whole(f)
+	if err != nil || len(line.Parts["stories"].Rows) != 0 {
+		t.Fatalf("a story of an hour is told as one of two: %+v, %v", line, err)
+	}
+	var said []string
+	for turn := tells.Turn(); !turn.IsZero(); turn = tells.Turn() {
+		f.At = turn
+		line, changed, err := tells.Changes(f)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !changed || !line.Last.At.Equal(turn) {
+			t.Fatalf("at %s nothing is told: %+v", turn, line)
+		}
+		for _, row := range line.Parts["stories"].Rows {
+			said = append(said, fmt.Sprintf("%s %s", turn.Format("15:04"), row))
+		}
+		for _, id := range line.Parts["stories"].Gone {
+			said = append(said, fmt.Sprintf("%s without %s", turn.Format("15:04"), id))
+		}
+		if _, again, err := tells.Changes(f); err != nil || again {
+			t.Errorf("at %s the same is told twice: %v", turn, err)
+		}
+	}
+	if want := []string{`13:00 {"id":"sto_a"}`, `14:00 {"id":"sto_b"}`, `15:00 without sto_a`, `16:00 without sto_b`}; !slices.Equal(said, want) {
+		t.Errorf("it tells %q, and not %q", said, want)
+	}
+}
+
+func TestAnUnknownPartOrFieldIsRefusedWithTheNamesThatThereAre(t *testing.T) {
+	t.Parallel()
+	text, err := query.Parts()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var list query.PartList
+	if err := json.Unmarshal(text, &list); err != nil || len(list.Parts) != 8 || list.Version != 1 {
+		t.Fatalf("the parts are not eight of version 1: %v\n%s", err, text)
+	}
+	var parts []string
+	for _, p := range list.Parts {
+		parts = append(parts, p.Name)
+		var fields []string
+		for _, f := range p.Fields {
+			fields = append(fields, f.Name)
+			if f.Says == "" || f.Kind == "" {
+				t.Errorf("nothing is said of %s of %s", f.Name, p.Name)
+			}
+		}
+		given, _ := json.Marshal(fields)
+		reads(t, fmt.Sprintf(`%q:{"give":%s,"order":["-id"]}`, p.Name, given))
+		for _, asks := range []string{`{"where":{"wrong":1}}`, `{"give":["id","wrong"]}`, `{"order":["-wrong"]}`} {
+			_, err := query.Read([]byte(fmt.Sprintf(`{"version":1,"parts":{%q:%s}}`, p.Name, asks)))
+			if err == nil || !strings.Contains(err.Error(), `"wrong"`) || !strings.Contains(err.Error(), p.Name) || !strings.HasSuffix(err.Error(), strings.Join(fields, ", ")) {
+				t.Errorf("%s of %s is refused with %v, and the fields are %v", asks, p.Name, err, fields)
+			}
+		}
+	}
+	for _, c := range []struct{ asks, want string }{
+		{`"wrong":{}`, `"wrong": there is ` + strings.Join(parts, ", ")},
+		{``, "the parts are " + strings.Join(parts, ", ")},
+		{`"stories":{"which":{}}`, `"which": there is where, give, order, most`},
+		{`"stories":{"where":{"parked":"yes"}}`, "parked is chosen by true or false"},
+		{`"stories":{"where":{"title":{"min":"a"}}}`, "title is chosen by one value or a list of them, each text"},
+		{`"stories":{"where":{"since":{"after":"2h"}}}`, `"after": there is min, max, older, newer`},
+		{`"stories":{"where":{"since":{"older":"long"}}}`, "is not a length of time such as 90s"},
+		{`"stories":{"where":{"since":{}}}`, "names none of min, max, older, newer"},
+		{`"stories":{"order":["tags"]}`, "tags holds a list of texts"},
+		{`"actions":{"where":{"options":"a"}}`, "options holds a list or an object"},
+		{`"stories":{"most":0}`, "most of stories is not a number of 1 or more"},
+		{`"events":{"where":{"at":{"older":"2h"}}}`, "at takes no older"},
+	} {
+		if _, err := query.Read([]byte(`{"version":1,"parts":{` + c.asks + `}}`)); err == nil || !strings.Contains(err.Error(), c.want) {
+			t.Errorf("%s is refused with %v, and not with %q", c.asks, err, c.want)
+		}
+	}
+}
+
+func TestAQuestionOfAnotherVersionIsRefusedWithTheOneThatIsKnown(t *testing.T) {
+	t.Parallel()
+	for asks, want := range map[string]string{
+		`{"version":2,"parts":{"stories":{}},"new":1}`: "answers questions of version 1, and this one has version 2",
+		`{"parts":{"stories":{}}}`:                     "gives no version as a number: this program answers version 1",
+		`{"version":"1","parts":{"stories":{}}}`:       "gives no version as a number: this program answers version 1",
+		`stories`:                                      "is not one JSON object",
+		`{"version":1,"parts":{"stories":{}}} {}`:      "something follows it",
+	} {
+		if _, err := query.Read([]byte(asks)); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s is refused with %v, and not with %q", asks, err, want)
+		}
+	}
+}

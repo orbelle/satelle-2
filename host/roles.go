@@ -5,31 +5,52 @@ import (
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
+type rights struct {
+	f  *Factory
+	by *Caller
+}
+
+func (r *rights) all(applied engine.Applied) (bool, error) {
+	if set := applied.Sets[applied.Current]; set == nil || len(set.Roles) == 0 {
+		return true, nil
+	}
+	if r.by == nil {
+		by, err := r.f.caller()
+		if err != nil {
+			return false, err
+		}
+		r.by = &by
+	}
+	return r.by.Inside != "", nil
+}
+
+func (r *rights) may(applied engine.Applied, raised engine.Raised, found bool) error {
+	by := r.by
+	if found && by.Kind == ledger.KindPerson && (raised.For == by.Name || raised.By == by.Name && raised.Kind == ledger.KindPerson) {
+		return applied.May(by.Actor, engine.RightFollow)
+	}
+	return applied.May(by.Actor, engine.RightSee)
+}
+
 func (f *Factory) Reader() (func(item string) error, error) {
 	applied, err := f.Book.Applied()
 	if err != nil {
 		return nil, err
 	}
-	all := func(string) error { return nil }
-	if set := applied.Sets[applied.Current]; set == nil || len(set.Roles) == 0 {
-		return all, nil
-	}
-	by, err := f.caller()
+	r := &rights{f: f}
+	all, err := r.all(applied)
 	if err != nil {
 		return nil, err
 	}
-	if by.Inside != "" {
-		return all, nil
-	}
 	return func(item string) error {
+		if all {
+			return nil
+		}
 		born, found, err := f.Book.Born(item)
 		if err != nil {
 			return err
 		}
-		if r := born.Raised; found && by.Kind == ledger.KindPerson && (r.For == by.Name || r.By == by.Name && r.Kind == ledger.KindPerson) {
-			return applied.May(by.Actor, engine.RightFollow)
-		}
-		return applied.May(by.Actor, engine.RightSee)
+		return r.may(applied, born.Raised, found)
 	}, nil
 }
 

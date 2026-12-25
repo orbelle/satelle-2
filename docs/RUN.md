@@ -1489,6 +1489,62 @@ to its page, in a terminal that opens links (OSC 8). The heading of Actions lead
 runs, and that of Next to the page Active, where that list stands. Messages, Schedules and Latest have no link. The detail is on the pages
 and in `satelle status`.
 
+## Ask for what you need in one answer
+
+A program that looks after a factory, such as the session that is its orchestrator, puts one question instead of
+running several commands and reading them again. `satelle query --parts` prints what can be asked for. The question
+names its version, and for each part which rows (`where`), which fields (`give`), the order, with `-` for the largest
+or latest first, and how many at most (`most`). All of these can be left out. The answer is one line with all of it
+as of one moment. `last` in it is that moment and the last event of the ledger.
+
+The stories that are blocked, the one that has stood longest first:
+
+```sh
+satelle query '{"version":1,"parts":{"stories":{"where":{"parked":true},"give":["title","step","reason","since"],"order":["since"]}}}'
+```
+
+The actions and messages that wait for somebody:
+
+```sh
+satelle query '{"version":1,"parts":{"actions":{"give":["item","title","for"]},"messages":{"where":{"state":["open","new"]},"give":["item","from","text"]}}}'
+```
+
+The last five releases that ended, and how:
+
+```sh
+satelle query '{"version":1,"parts":{"releases":{"where":{"ended":true},"give":["queue","step","cause","reason"],"order":["-since"],"most":5}}}'
+```
+
+The work that has run for more than two hours:
+
+```sh
+satelle query '{"version":1,"parts":{"runs":{"where":{"since":{"older":"2h"}},"give":["item","step","gate","agent","machine","since"]}}}'
+```
+
+In `where` a field has one value, a list of values of which one is enough, or for a number or a time `min` and `max`.
+A time also has `older` and `newer`, with a length such as `90s`, `15m` or `5d`.
+
+To hear of a change, put the same question with `satelle query --follow` or `satelle query --wait 15m`. Nothing is
+asked again meanwhile: with the last of these questions a line comes at the moment a run is two hours old. A line of
+changes has under each part the `rows` that are new or different, and in `gone` the IDs of those that no longer fit. A
+part with `"whole":true` has all its rows.
+
+To go on where you left off, give `last` of the line that you read last as `after`, as it is:
+
+```sh
+satelle query --wait 15m '{"version":1,"after":{"event":412,"hash":"sha256:0f3a…","at":"2026-12-24T08:00:00Z"},"parts":{"stories":{"where":{"parked":true}}}}'
+```
+
+What came since is given first, and nothing of it is lost. When nothing came in that time, the line has only `last`.
+`"anew":true` says that the last event you had is no longer in the ledger, which happens when another machine took the
+lead with a ledger of its own: that line has everything, so drop what you had.
+
+- Machines and issues are not in the ledger. When you go on, they are given whole if they differ from what you had, and
+  what they were in between is not told.
+- The answer is what this machine holds, so its serve has to run for an answer that is up to date. Update
+  serve before you follow: an older one does not tell a stream that something was recorded.
+- You get what [your roles](SUBSTRATE.md#what-a-role-may-do) let you see. Other rows are left out, and machines and issues need the right `see`.
+
 ## Finish what holds the most back
 
 There is no list of what to finish next. In the views 5 to 8 of the page Stories, and in

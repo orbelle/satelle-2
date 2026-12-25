@@ -5,16 +5,17 @@ import (
 	"slices"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 )
 
 func (p page) MachineStatus() table {
 	all := machines(p.Hosts, p.Status.Runs, p.state)
-	works := able(all)
+	works := query.Able(query.Machines(p.Hosts, p.state))
 	place := func(m machine) int {
 		switch {
 		case m.Gone:
 			return 0
-		case len(p.ofMachine(m, works)) != 0:
+		case len(query.OfMachine(m.Machine, works)) != 0:
 			return 1
 		}
 		return 2
@@ -30,11 +31,11 @@ func (p page) MachineStatus() table {
 	return t
 }
 
-func (p page) stood(m machine, works []machine) chip {
-	found := p.ofMachine(m, works)
+func (p page) stood(m machine, works []query.Machine) chip {
+	found := query.OfMachine(m.Machine, works)
 	switch {
 	case len(found) != 0:
-		return chip{Class: found[0].tone, Text: found[0].badge}
+		return chip{Class: levels[found[0].Level], Text: found[0].Trouble}
 	case m.Remote != nil && !m.Remote.Ending.IsZero():
 		return chip{Class: toneSome, Text: "being stopped"}
 	case m.ID == 0:
@@ -48,17 +49,17 @@ func (p page) stood(m machine, works []machine) chip {
 }
 
 func (p page) AgentStatus() table {
-	all, works := agents(p.Hosts, p.now), able(machines(p.Hosts, nil, p.state))
-	stuck := map[string]issue{}
+	all, works := query.Agents(p.Hosts, p.now), query.Able(query.Machines(p.Hosts, p.state))
+	stuck := map[string]query.Issue{}
 	for _, a := range all {
-		found := p.ofAgent(a, all, works)
-		if len(found) != 0 && !slices.ContainsFunc(works, func(m machine) bool { return state(m.Host, a.Agent, p.now).State == cloud.Working }) {
-			stuck[a.Name] = found[max(0, slices.IndexFunc(found, func(i issue) bool { return i.level() != 0 }))]
+		found := p.kept.finder(p.now).OfAgent(a, all, works)
+		if len(found) != 0 && !slices.ContainsFunc(works, func(m query.Machine) bool { return query.StateOf(m.Host, a.Agent, p.now).State == cloud.Working }) {
+			stuck[a.Name] = found[max(0, slices.IndexFunc(found, func(i query.Issue) bool { return i.Level != query.Harmless }))]
 		}
 	}
 	first := slices.Clone(all)
-	slices.SortStableFunc(first, func(a, b agent) int {
-		place := func(a agent) int {
+	slices.SortStableFunc(first, func(a, b query.Agent) int {
+		place := func(a query.Agent) int {
 			if _, is := stuck[a.Name]; is {
 				return 0
 			}
@@ -72,9 +73,9 @@ func (p page) AgentStatus() table {
 	for i, a := range first {
 		r, until := &t.Rows[i], cell{Class: "until"}
 		if found, is := stuck[a.Name]; is {
-			r.Cells[1].Badge = &chip{Class: found.tone, Text: found.badge}
-			if found.when.Text != none {
-				until.Text = found.when.Text
+			r.Cells[1].Badge = &chip{Class: levels[found.Level], Text: found.Trouble}
+			if !found.Until.IsZero() {
+				until.Text = p.lasts(issue{found}).Text
 			}
 		}
 		r.Cells[0].Tone, r.Cells[0].Text = r.Cells[1].Badge.Class, r.Cells[1].Badge.Text

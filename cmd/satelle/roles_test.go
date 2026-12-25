@@ -37,6 +37,18 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 	if items := w.items(); len(items) != 1 || items[own].Title != "Mine" {
 		t.Errorf("story ls lists %+v", items)
 	}
+	seen := w.query(question(`"stories":{},"actions":{},"messages":{},"runs":{},"events":{}`))
+	for _, part := range []string{"actions", "messages", "runs"} {
+		if rows := seen.Parts[part].Rows; len(rows) != 0 {
+			t.Errorf("query gives them %s of others: %v", part, rows)
+		}
+	}
+	if ids := seen.of("stories", "id"); len(ids) != 1 || ids[0] != own {
+		t.Errorf("query gives them the stories %v", ids)
+	}
+	if items := seen.of("events", "item"); len(items) == 0 || slices.ContainsFunc(items, func(id any) bool { return id != own }) {
+		t.Errorf("query gives them the events of %v", items)
+	}
 	message := w.ok("message", "tell", other, "Please hold it")
 	w.write(w.path("skills/more.md"), "more\n")
 	w.commit(w.factory, "More")
@@ -46,6 +58,8 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 	}{
 		{"see", []string{"status"}},
 		{"see", []string{"log"}},
+		{"see", []string{"query", question(`"machines":{}`)}},
+		{"see", []string{"query", question(`"stories":{},"issues":{}`)}},
 		{"see", []string{"log", other}},
 		{"see", []string{"story", "show", other}},
 		{"change", []string{"move", own, "blocked", "stop"}},
