@@ -239,6 +239,7 @@ type Loop struct {
 	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
+	At        func(a Action, worker string, who Author) (Author, error)
 	Code      func(Action) (string, error)
 	Shows     func(context.Context, Action) string
 	Had       func(Action) (r *Report, start Action, waits bool)
@@ -568,6 +569,14 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 				continue
 			}
 			worker = who
+		}
+		if (a.Kind == KindAgent || a.Kind == KindCold) && s.At != nil {
+			if author, err = s.At(a, worker, author); err != nil {
+				if err := s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err)); err != nil {
+					return changed, err
+				}
+				continue
+			}
 		}
 		if a.Look != nil && s.Code != nil {
 			if author.Code, err = s.Code(a); err != nil {

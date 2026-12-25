@@ -223,7 +223,7 @@ satelle remote start box
   `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
 - The worker must outlive the ssh session that started it. An administrator allows that once with
   `sudo loginctl enable-linger NAME`, where NAME is that user.
-- A step with an agent also needs that agent signed in there. With the label `heavy` the machine takes only the steps and
-  gates that name it. When those are all commands, no agent is needed.
+- A step with an agent also needs that agent, or its fallback, signed in there. With the label `heavy` the machine takes
+  only the steps and gates that name it. When those are all commands, no agent is needed.
 - A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and
   off after it in `box-stop`.

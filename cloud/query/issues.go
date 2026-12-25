@@ -345,6 +345,15 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 	}
 	limited := in(a.Name, cloud.AtLimit)
 	replaced := len(limited) != 0 && a.Fallback != "" && len(in(a.Fallback, cloud.Working)) != 0
+	spared := slices.ContainsFunc(works, func(m Machine) bool {
+		var states []cloud.Agent
+		for _, c := range crew {
+			at := StateOf(m.Host, c.Agent, f.At)
+			at.Name, at.Fallback = c.Name, c.Fallback
+			states = append(states, at)
+		}
+		return cloud.StandIn(states, a.Name) != ""
+	})
 	takesAny := func(m Machine) bool { return m.TakesAny() }
 	free := replaced && (!slices.ContainsFunc(limited, takesAny) || slices.ContainsFunc(in(a.Fallback, cloud.Working), takesAny))
 	idle := !gives(f.Applied, a.Name)
@@ -352,7 +361,7 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 	switch at := in(a.Name, cloud.Working); {
 	case len(at) != 0:
 		follows = a.Name + " still works at " + shortsOf(at)
-	case replaced:
+	case replaced || spared:
 		follows = a.Name + ": the fallback " + a.Fallback + " takes over"
 	case idle:
 		follows = a.Name + ": no work waits for it"

@@ -867,6 +867,11 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
 			}
+			name, why := f.doneAlone(ctx, a)
+			if why != "" {
+				return "", why, nil, nil
+			}
+			a.Agent = name
 			why, crowded := f.room(ctx, a)
 			if crowded {
 				full = []string{f.me()}
@@ -1103,6 +1108,13 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	reads := o.reads(target)
 	if reads && a.Left {
 		return fmt.Sprintf("it only reads repository %s, and this work left a commit on such a machine before", target), wanting
+	}
+	if a.Agent != "" {
+		name, why, is := f.doneBy(ctx, o, a)
+		if why != "" {
+			return why, is
+		}
+		a.Agent = name
 	}
 	needs, err := f.needsAt(ctx, h, o, a, target)
 	if err != nil {

@@ -2108,6 +2108,8 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
   it in as a device, joins it, checks each [tool](SUBSTRATE.md#toolstoml) of the
   factory, starts the service there and checks each agent as the service runs it.
   Each step is shown, and a fault with what mends it.
+- An agent that is not signed in there passes the check when its fallback works
+  there. The line of that agent says that the fallback does its work.
 - It needs ssh without a password to that machine, a git remote for the factory
   and each repository, and access to those remotes from there.
 - The sign-in is confirmed in a browser on any machine. No key, token or

@@ -47,6 +47,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	gone.Gone, gone.Serves, idle.Serves = true, false, false
 	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
 	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
+	signedOut := scribe("clerk", cloud.Failing)
+	signedOut.Reason = "You are not logged into the shop."
 	written := func(reason string) func(*query.Finder) {
 		return func(f *query.Finder) {
 			f.State.Items["sto_a"].Messages = []engine.Message{{ID: 7, State: engine.MessageWaits, Reason: reason, Stood: noon.Add(-time.Hour)}}
@@ -63,21 +65,23 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 	}{
-		"nothing is wrong":               {hosts: []cloud.Host{desk}, want: ""},
-		"a machine does not answer":      {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator nuc: no answer []"},
-		"a serve does not run":           {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator nuc: not serving []"},
-		"a machine cannot work":          {hosts: []cloud.Host{desk, hostWith(2, "nuc", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator nuc: cannot work []"},
-		"no machine takes work":          {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator desk: cannot work [sto_a]"},
-		"a tool that no work waits for":  {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, want: "limit orchestrator tool quill: missing []"},
-		"a tool that work waits for":     {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, nowhere: map[string]query.Nowhere{"sto_a": {Needs: []string{"tool quill"}}}, want: "blocker orchestrator tool quill: missing [sto_a]"},
-		"a sign-in":                      {hosts: []cloud.Host{hostWith(1, "desk", `{"lacks":{"secret ONE":"it is old"}}`)}, want: "limit orchestrator secret ONE: missing []"},
-		"a limit with a fallback":        {hosts: []cloud.Host{scribes(scribe("clerk", cloud.AtLimit), clerk)}, due: waiting("scribe", "sto_a"), want: "limit nobody scribe: at its limit []"},
-		"a limit with no fallback":       {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, due: waiting("scribe", "sto_a"), want: "blocker nobody scribe: at its limit [sto_a]"},
-		"a limit that nothing waits for": {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, want: "limit nobody scribe: at its limit []"},
-		"an agent that fails":            {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, due: waiting("scribe", "sto_b", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a sto_b]"},
-		"an agent that fails unneeded":   {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
-		"a shortage of room":             {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
-		"a step that no machine can do":  {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
+		"nothing is wrong":                                     {hosts: []cloud.Host{desk}, want: ""},
+		"a machine does not answer":                            {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator nuc: no answer []"},
+		"a serve does not run":                                 {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator nuc: not serving []"},
+		"a machine cannot work":                                {hosts: []cloud.Host{desk, hostWith(2, "nuc", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator nuc: cannot work []"},
+		"no machine takes work":                                {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator desk: cannot work [sto_a]"},
+		"a tool that no work waits for":                        {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, want: "limit orchestrator tool quill: missing []"},
+		"a tool that work waits for":                           {hosts: []cloud.Host{hostWith(1, "desk", lacks)}, nowhere: map[string]query.Nowhere{"sto_a": {Needs: []string{"tool quill"}}}, want: "blocker orchestrator tool quill: missing [sto_a]"},
+		"a sign-in":                                            {hosts: []cloud.Host{hostWith(1, "desk", `{"lacks":{"secret ONE":"it is old"}}`)}, want: "limit orchestrator secret ONE: missing []"},
+		"a limit with a fallback":                              {hosts: []cloud.Host{scribes(scribe("clerk", cloud.AtLimit), clerk)}, due: waiting("scribe", "sto_a"), want: "limit nobody scribe: at its limit []"},
+		"a limit with no fallback":                             {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, due: waiting("scribe", "sto_a"), want: "blocker nobody scribe: at its limit [sto_a]"},
+		"a limit that nothing waits for":                       {hosts: []cloud.Host{scribes(scribe("", cloud.AtLimit))}, want: "limit nobody scribe: at its limit []"},
+		"an agent that fails":                                  {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, due: waiting("scribe", "sto_b", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a sto_b]"},
+		"an agent that is signed out where its fallback works": {hosts: []cloud.Host{scribes(signedOut, clerk)}, due: waiting("scribe", "sto_a"), want: "limit orchestrator scribe: unreachable []"},
+		"an agent that is signed out where its fallback does not work": {hosts: []cloud.Host{scribes(signedOut), hostWith(2, "nuc", has, clerk)}, due: waiting("scribe", "sto_a"), want: "blocker orchestrator scribe: unreachable [sto_a]"},
+		"an agent that fails unneeded":                                 {hosts: []cloud.Host{scribes(scribe("", cloud.Failing))}, want: "limit orchestrator scribe: unreachable []"},
+		"a shortage of room":                                           {hosts: []cloud.Host{hostWith(1, "desk", `{"items":2,"room":{"items":3,"since":"2026-12-24T11:00:00Z","full":[1]}}`)}, want: "limit nobody short of room []"},
+		"a step that no machine can do":                                {hosts: []cloud.Host{desk}, nowhere: map[string]query.Nowhere{"sto_a": {Why: "it only reads"}}, want: "blocker orchestrator Title of sto_a: cannot be done [sto_a]"},
 		"a full step": {hosts: []cloud.Host{desk}, change: func(f *query.Finder) {
 			f.Full = &engine.Full{Step: "open", Reason: "12 of 12", Waits: []string{"sto_b"}}
 		}, want: "limit orchestrator open: full [sto_b]"},

@@ -332,6 +332,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			return s.leave(ctx, jobs)
 		},
 		Tell: tell,
+		At: func(a engine.Action, who string, author engine.Author) (engine.Author, error) {
+			return f.authorAt(ctx, a, who, author)
+		},
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			if err != nil {

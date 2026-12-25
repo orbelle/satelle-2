@@ -154,9 +154,13 @@ func (f *Factory) talker(ctx context.Context, source, name string) (string, Agen
 	if err != nil {
 		return "", Agent{}, false, err
 	}
+	var states []cloud.Agent
+	for name, a := range agents {
+		states = append(states, f.agentNow(name, a, kept[name], time.Now()))
+	}
 	for _, name := range []string{name, agents[name].Fallback} {
 		agent, ok := agents[name]
-		if !ok || f.agentNow(name, agent, kept[name], time.Now()).State == cloud.AtLimit {
+		if !ok || f.agentNow(name, agent, kept[name], time.Now()).State == cloud.AtLimit || cloud.StandIn(states, name) != "" {
 			continue
 		}
 		most := agent.AtOnce

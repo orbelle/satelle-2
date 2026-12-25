@@ -306,6 +306,9 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	for name, program := range map[string]string{"keyed": "claude", "limited": "claude", "gone": "grok", "signed-out": "agy", "outside": "agy"} {
 		agents += fmt.Sprintf("[agents.%s]\nprogram = %q\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\n", name, program, name)
 	}
+	for name, fallback := range map[string]string{"signed-out-spared": "keyed", "signed-out-left": "gone"} {
+		agents += fmt.Sprintf("[agents.%s]\nprogram = \"agy\"\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\nfallback = %q\n", name, name, fallback)
+	}
 	r := newReleaseWorld(t, agents)
 	until := time.Now().Add(3 * time.Hour).Truncate(time.Second)
 	r.there("limits/limited", fmt.Sprint(until.Unix()))
@@ -319,8 +322,10 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 		"fault  agent gone: grok is missing\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
 		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nuc 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
 		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nuc --trust\n",
+		"ok     agent signed-out-spared: agy is not signed in, and its fallback keyed does its work here\n",
+		"fault  agent signed-out-left: agy is not signed in: ",
 		"ok     worker: ")
-	if n := strings.Count(out, " agent "); n != 5 {
+	if n := strings.Count(out, " agent "); n != 7 {
 		t.Errorf("AC3: %d agents are named:\n%s", n, out)
 	}
 	asked := func(model string) int {
