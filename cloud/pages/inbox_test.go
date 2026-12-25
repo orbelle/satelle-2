@@ -297,12 +297,14 @@ func TestTheMenuHasTheInboxRightAfterActionsWithTheNumberOfNewRequests(t *testin
 		set.Inbox.Name = "Wishes & more"
 	})
 	at(asked, "Wishes & more", "Wishes & more 1 new")
+	w.must(w.book.Move("ask_4", "spurned", "", "no", patron))
+	at(asked, "Wishes & more", "Wishes & more 0")
 	w.apply(func(set *engine.Set) {
 		wishing(set)
 		set.Inbox = nil
 	})
-	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 1 / 0 / 2", "Actions 1", "Inbox")
-	at(asked, "Inbox", "Inbox")
+	w.equal("with no inbox named", textsOf(viewsOf(w.page(home))[:3]), "Active 1 / 0 / 2", "Actions 1", "Inbox 0")
+	at(asked, "Inbox", "Inbox 0")
 }
 
 func TestAFactoryWithoutAnInboxSaysWhatOneIsForAndWhereItIsDescribed(t *testing.T) {
@@ -319,9 +321,9 @@ func TestAFactoryWithoutAnInboxSaysWhatOneIsForAndWhereItIsDescribed(t *testing.
 }
 
 func TestAFactoryWithoutAnInboxSaysSoWithoutScriptsOnANarrowScreenAndInBothThemes(t *testing.T) {
-	w := layout(t)
+	w := newWorld(t)
 	b, page := w.browse(home)
-	if page = b.Click(page, "Inbox"); page.URL.Path != asked || !strings.Contains(page.Body, "This factory has no inbox yet.") {
+	if page = b.Click(page, "Inbox 0"); page.URL.Path != asked || !strings.Contains(page.Body, "This factory has no inbox yet.") {
 		t.Fatalf("without scripts the entry leads to %s:\n%s", page.URL, page.Body)
 	}
 
@@ -342,6 +344,13 @@ func TestAFactoryWithoutAnInboxSaysSoWithoutScriptsOnANarrowScreenAndInBothTheme
 				Shown: [...document.querySelectorAll('.entries > p')].filter(e => e.checkVisibility() && e.getBoundingClientRect().right <= innerWidth).length}))()`, &seen)
 			if seen.Sideways || seen.Shown != 3 {
 				t.Errorf("%s the page scrolls sideways: %t, and shows %d paragraphs, not 3", at, seen.Sideways, seen.Shown)
+			}
+			if width == 1440 {
+				var actions, inbox []string
+				c.Run(`(() => { const e = document.querySelector('.views a[href$="/needs"] .count > span'), s = getComputedStyle(e); return [e.innerText, s.color, s.fontFamily, s.fontSize, s.fontWeight]; })()`, &actions)
+				c.Run(`(() => { const e = document.querySelector('.views a[href$="/inbox"] .count'), s = getComputedStyle(e); return [e.innerText, s.color, s.fontFamily, s.fontSize, s.fontWeight]; })()`, &inbox)
+				w.equal(at+" the number of Actions", actions[:1], "0")
+				w.equal(at+" the number of Inbox beside that of Actions", inbox, actions...)
 			}
 			var bad []string
 			if c.Run(unreadable, &bad); len(bad) != 0 {
