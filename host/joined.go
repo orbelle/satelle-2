@@ -115,7 +115,11 @@ func (f *Factory) setJoined(change func(now *joined) *joined) error {
 	if err := writeFile(f.runtime("joined.part"), string(data)); err != nil {
 		return err
 	}
-	return os.Rename(f.runtime("joined.part"), f.runtime("joined.json"))
+	if err := os.Rename(f.runtime("joined.part"), f.runtime("joined.json")); err != nil {
+		return err
+	}
+	ring(bellOf(f.runtime("joined.json")))
+	return nil
 }
 
 func (f *Factory) amend(j *joined, change func(now *joined)) error {

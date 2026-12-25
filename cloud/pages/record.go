@@ -48,16 +48,27 @@ type overs struct {
 
 func (p page) issueAt(id string) string { return p.Base + atIssues + "/" + url.PathEscape(id) }
 
+func (i issue) kind() string {
+	switch {
+	case strings.HasPrefix(i.Key, "issue-step-"):
+		return "nowhere"
+	case strings.HasPrefix(i.Key, "issue-queue-"):
+		return "still"
+	}
+	kind, _, _ := strings.Cut(strings.TrimPrefix(i.Key, "issue-"), "-")
+	return kind
+}
+
 func (i issue) now() cloud.Issue {
 	var says []string
-	for _, text := range []string{i.badge, i.follows, i.reason} {
+	for _, text := range []string{i.Trouble, i.Follows, i.Reason} {
 		if text != "" {
 			says = append(says, text)
 		}
 	}
 	now := i.record
-	now.Key, now.Kind, now.Level = i.key, i.kind, i.level()
-	now.Place, now.Words = strings.ReplaceAll(i.name, "\x00", ""), strings.ReplaceAll(strings.Join(says, ": "), "\x00", "")
+	now.Key, now.Kind, now.Level = i.Key, i.kind(), i.Level
+	now.Place, now.Words = strings.ReplaceAll(i.Name, "\x00", ""), strings.ReplaceAll(strings.Join(says, ": "), "\x00", "")
 	return now
 }
 
@@ -238,7 +249,7 @@ func (h *Pages) settle(ctx context.Context, factory string, last looked) (looked
 
 func compared(open []cloud.Issue, found []issue, led bool) (begun, changed, ended []cloud.Issue) {
 	for _, i := range found {
-		n := slices.IndexFunc(open, func(o cloud.Issue) bool { return o.Key == i.key })
+		n := slices.IndexFunc(open, func(o cloud.Issue) bool { return o.Key == i.Key })
 		if n < 0 {
 			begun = append(begun, i.now())
 			continue
@@ -256,7 +267,7 @@ func compared(open []cloud.Issue, found []issue, led bool) (begun, changed, ende
 		changed = append(changed, now)
 	}
 	for _, o := range open {
-		if led && !slices.ContainsFunc(found, func(i issue) bool { return i.key == o.Key }) {
+		if led && !slices.ContainsFunc(found, func(i issue) bool { return i.Key == o.Key }) {
 			ended = append(ended, o)
 		}
 	}

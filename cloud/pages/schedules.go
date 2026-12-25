@@ -31,15 +31,6 @@ func (k *kept) schedules() []engine.Scheduled {
 	return engine.Schedules(k.applied, k.state, time.Now(), there, k.gone)
 }
 
-func goneOf(hosts []cloud.Host) (gone []string) {
-	for _, h := range hosts {
-		if h.Gone {
-			gone = append(gone, h.Worker())
-		}
-	}
-	return gone
-}
-
 func (p page) Schedules() (all []timetable) {
 	may := p.may(engine.RightChange) && engine.MaySchedule(p.who) == nil
 	act := func(name, to, at string) form {

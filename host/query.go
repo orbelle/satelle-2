@@ -1,0 +1,383 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
+)
+
+type Going struct {
+	Follow bool
+	Wait   *time.Duration
+}
+
+type bounded struct {
+	*Store
+	to    uint64
+	fresh []ledger.Event
+}
+
+func (b *bounded) Append([]ledger.Event) error { return errOnlyReads }
+
+func (b *bounded) Read(after uint64) ([]ledger.Event, error) {
+	if after >= b.to {
+		return nil, nil
+	}
+	if len(b.fresh) != 0 && b.fresh[0].Sequence <= after+1 {
+		return b.fresh[after+1-b.fresh[0].Sequence : b.to+1-b.fresh[0].Sequence], nil
+	}
+	return b.query("SELECT event FROM events WHERE sequence > ? AND sequence <= ? ORDER BY sequence", int64(after), int64(b.to))
+}
+
+type inquiry struct {
+	f       *Factory
+	store   *bounded
+	book    *engine.Book
+	at      time.Time
+	rights  rights
+	hosts   []cloud.Host
+	rules   engine.Applied
+	ruled   uint64
+	facts   query.Facts
+	telling *query.Telling
+	tell    func([]byte) error
+	told    bool
+}
+
+func Query(ctx context.Context, root, form string, question *query.Question, goes Going, tell func([]byte) error) error {
+	began := time.Now()
+	f, err := Read(root, form)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	rules, err := f.Book.Applied()
+	if err != nil {
+		return err
+	}
+	if _, err := f.source(); err != nil {
+		return err
+	}
+	ruled, err := f.readTo()
+	if err != nil {
+		return err
+	}
+	bells := []string{f.store.bell}
+	if question.AsksRest() {
+		bells = append(bells, bellOf(f.runtime("joined.json")))
+	}
+	stays := goes.Follow || goes.Wait != nil
+	l := &listener{}
+	if stays {
+		if l, err = listen(bells...); err != nil {
+			return fmt.Errorf("what changes here cannot be watched: %w", err)
+		}
+		defer l.Close()
+	}
+	q := &inquiry{f: f, store: &bounded{Store: f.store}, rights: rights{f: f}, rules: rules, ruled: ruled, telling: question.Tell(), tell: tell}
+	if err := q.meets(); err != nil {
+		return err
+	}
+	shelf, err := q.opens(form, question.After, goes)
+	if shelf != nil {
+		defer shelf.close()
+	}
+	if err != nil {
+		return err
+	}
+	var end time.Time
+	if goes.Wait != nil {
+		end = began.Add(*goes.Wait)
+	}
+	if err := q.begins(question.After, goes.Wait != nil); err != nil {
+		return err
+	}
+	for rang := true; ; {
+		if question.After != nil || stays {
+			if err := q.goesOn(rang); err != nil {
+				return err
+			}
+		}
+		if !goes.Follow && (q.told || !stays || !end.After(time.Now())) {
+			if !q.told {
+				return q.says(q.telling.At(q.now(time.Now())))
+			}
+			return nil
+		}
+		if rang, err = q.waits(ctx, l, end); err != nil || ctx.Err() != nil {
+			return err
+		}
+	}
+}
+
+func (f *Factory) readTo() (uint64, error) {
+	f.keepState()
+	if r := f.reads; r.shelf != nil {
+		r.shelf.close()
+	}
+	f.reads = nil
+	return f.store.last()
+}
+
+func (q *inquiry) opens(form string, after *query.Mark, goes Going) (shelf *stateShelf, err error) {
+	last, err := q.store.last()
+	if err != nil {
+		return nil, err
+	}
+	q.at, q.store.to = time.Now(), last
+	if after != nil {
+		if err := q.after(after, last); err != nil {
+			return nil, err
+		}
+	}
+	host, _ := os.Hostname()
+	clock := func() time.Time { return q.at }
+	if !goes.Follow {
+		if s, err := openShelf(q.f.runtime(stateFile)); err == nil {
+			if s.form == form && s.sequence <= q.store.to && q.store.holds(s.sequence, s.hash) {
+				q.book, err = engine.Restore(q.store, s, host, clock)
+				q.f.Book = q.book
+				return s, err
+			}
+			s.close()
+		}
+	}
+	q.book, err = engine.Open(q.store, host, clock)
+	q.f.Book = q.book
+	return nil, err
+}
+
+func (q *inquiry) after(after *query.Mark, last uint64) error {
+	switch {
+	case after.Hash != "" && !q.store.holds(after.Event, after.Hash):
+		return nil
+	case after.Event > last:
+		return fmt.Errorf("the question goes on from event %d, and the last event is %d", after.Event, last)
+	}
+	q.store.to, q.at = after.Event, after.At
+	if after.At.IsZero() && after.Event != 0 {
+		e, err := q.store.one(after.Event - 1)
+		if err != nil {
+			return err
+		}
+		q.at, _ = time.Parse(time.RFC3339Nano, e.At)
+	}
+	if now := time.Now(); q.at.After(now) {
+		q.at = now
+	}
+	return nil
+}
+
+func (q *inquiry) begins(after *query.Mark, waits bool) error {
+	if after != nil && after.Hash != "" && !q.store.holds(after.Event, after.Hash) {
+		return q.anew()
+	}
+	if err := q.sees(); err != nil {
+		return err
+	}
+	if after != nil {
+		return q.telling.From(&q.facts, after.Rest)
+	}
+	line, err := q.telling.Whole(&q.facts)
+	if err != nil || waits {
+		return err
+	}
+	return q.says(line)
+}
+
+func (q *inquiry) meets() error {
+	j, err := q.f.joined()
+	if err != nil {
+		return err
+	}
+	if q.hosts = nil; j != nil {
+		q.hosts = j.Hosts
+	}
+	q.facts.Hosts = q.hosts
+	q.f.role.know(q.hosts)
+	return nil
+}
+
+func (q *inquiry) machine(worker string) string {
+	id := q.f.worksAt(worker)
+	if id == 0 {
+		name, _ := os.Hostname()
+		return name
+	}
+	return cloud.NameOf(q.hosts, id)
+}
+
+func (q *inquiry) sees() error {
+	var applied engine.Applied
+	var state engine.State
+	q.book.View(func(a engine.Applied, s engine.State) { applied, state = a, s })
+	event, hash := q.book.Head()
+	rules := applied
+	if event < q.ruled {
+		rules = q.rules
+	}
+	all, err := q.rights.all(rules)
+	if err != nil {
+		return err
+	}
+	q.facts = query.Facts{Event: event, Hash: hash, At: q.at, Applied: applied, State: state, Hosts: q.hosts, Due: q.book.Due, Item: q.book.Item, Worker: q.machine, Events: q.events,
+		Reads: func(item string) error {
+			if all {
+				return nil
+			}
+			it := state.Items[item]
+			if it == nil {
+				return q.rights.may(rules, engine.Raised{}, false)
+			}
+			return q.rights.may(rules, it.Raised, true)
+		}}
+	return nil
+}
+
+func (q *inquiry) now(at time.Time) *query.Facts {
+	if at.After(q.at) {
+		q.at = at
+	}
+	q.facts.At = q.at
+	return &q.facts
+}
+
+func (q *inquiry) events(item string, newest bool, each func(ledger.Event) bool) error {
+	text, args := "SELECT event FROM events WHERE sequence <= ?", []any{int64(q.store.to)}
+	if item != "" {
+		text, args = text+" AND json_extract(event, '$.Subject') = ?", append(args, item)
+	}
+	if text += " ORDER BY sequence"; newest {
+		text += " DESC"
+	}
+	return q.store.each(each, text, args...)
+}
+
+func (q *inquiry) says(line query.Line) error {
+	text, err := line.JSON()
+	if err != nil {
+		return err
+	}
+	q.told = true
+	return q.tell(text)
+}
+
+func (q *inquiry) changes(line query.Line, changed bool, err error) error {
+	if err != nil || !changed {
+		return err
+	}
+	return q.says(line)
+}
+
+func (q *inquiry) goesOn(rang bool) error {
+	if rang {
+		if err := q.meets(); err != nil {
+			return err
+		}
+		if err := q.steps(); err != nil {
+			return err
+		}
+	}
+	if err := q.turnsUntil(time.Now()); err != nil {
+		return err
+	}
+	return q.changes(q.telling.Rest(q.now(time.Now())))
+}
+
+func (q *inquiry) steps() error {
+	event, hash := q.book.Head()
+	if event != 0 && !q.store.holds(event, hash) {
+		return q.anew()
+	}
+	fresh, err := q.store.Store.Read(event)
+	if err != nil {
+		return err
+	}
+	q.store.fresh = fresh
+	defer func() { q.store.fresh = nil }()
+	for _, e := range fresh {
+		at, _ := time.Parse(time.RFC3339Nano, e.At)
+		if now := time.Now(); at.After(now) {
+			at = now
+		}
+		if err := q.turnsUntil(at); err != nil {
+			return err
+		}
+		q.now(at)
+		q.store.to = e.Sequence
+		if err := q.book.Follow(); err != nil {
+			return q.anew()
+		}
+		if err := q.sees(); err != nil {
+			return err
+		}
+		q.facts.Fresh = []ledger.Event{e}
+		if err := q.changes(q.telling.Changes(&q.facts)); err != nil {
+			return err
+		}
+		q.facts.Fresh = nil
+	}
+	return nil
+}
+
+func (q *inquiry) turnsUntil(end time.Time) error {
+	for turn := q.telling.Turn(); !turn.IsZero() && !turn.After(end); turn = q.telling.Turn() {
+		if err := q.changes(q.telling.Changes(q.now(turn))); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (q *inquiry) anew() (err error) {
+	if q.store.to, err = q.store.last(); err != nil {
+		return err
+	}
+	q.store.fresh, q.ruled = nil, 0
+	q.now(time.Now())
+	if err := q.book.Restart(); err != nil {
+		return err
+	}
+	if err := q.sees(); err != nil {
+		return err
+	}
+	line, err := q.telling.Whole(&q.facts)
+	if err != nil {
+		return err
+	}
+	line.Anew = true
+	return q.says(line)
+}
+
+func (q *inquiry) waits(ctx context.Context, l *listener, end time.Time) (rang bool, err error) {
+	next := end
+	for _, turn := range []time.Time{q.telling.Turn(), q.telling.RestTurn()} {
+		if !turn.IsZero() && (next.IsZero() || turn.Before(next)) {
+			next = turn
+		}
+	}
+	var over <-chan time.Time
+	if !next.IsZero() {
+		timer := time.NewTimer(time.Until(next))
+		defer timer.Stop()
+		over = timer.C
+	}
+	select {
+	case <-ctx.Done():
+		return false, nil
+	case <-over:
+		return false, nil
+	case _, more := <-l.rings:
+		if !more {
+			return false, errors.New("what changes here can no longer be watched")
+		}
+		return true, nil
+	}
+}

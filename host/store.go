@@ -26,7 +26,8 @@ CREATE INDEX IF NOT EXISTS events_subject ON events(json_extract(event, '$.Subje
 const patience = 30 * time.Second
 
 type Store struct {
-	db *sql.DB
+	db   *sql.DB
+	bell string
 }
 
 func OpenStore(path string) (*Store, error) {
@@ -69,7 +70,7 @@ func openStore(path, mode string) (*Store, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	return &Store{db}, nil
+	return &Store{db, bellOf(path)}, nil
 }
 
 func (s *Store) Close() error { return s.db.Close() }
@@ -100,25 +101,37 @@ func (s *Store) single(text string, args ...any) (e ledger.Event, err error) {
 	return e, err
 }
 
-func (s *Store) query(text string, args ...any) ([]ledger.Event, error) {
-	rows, err := s.db.Query(text, args...)
+func (s *Store) query(text string, args ...any) (events []ledger.Event, err error) {
+	err = s.each(func(e ledger.Event) bool {
+		events = append(events, e)
+		return true
+	}, text, args...)
 	if err != nil {
 		return nil, err
 	}
+	return events, nil
+}
+
+func (s *Store) each(see func(ledger.Event) bool, text string, args ...any) error {
+	rows, err := s.db.Query(text, args...)
+	if err != nil {
+		return err
+	}
 	defer rows.Close()
-	var events []ledger.Event
 	for rows.Next() {
 		var text string
 		if err := rows.Scan(&text); err != nil {
-			return nil, err
+			return err
 		}
 		var e ledger.Event
 		if err := json.Unmarshal([]byte(text), &e); err != nil {
-			return nil, err
+			return err
 		}
-		events = append(events, e)
+		if !see(e) {
+			return nil
+		}
 	}
-	return events, rows.Err()
+	return rows.Err()
 }
 
 func (s *Store) since(operations ...string) (first uint64, err error) {
@@ -169,7 +182,11 @@ func (s *Store) write(do func(tx *sql.Tx, last uint64) error) error {
 	if err := do(tx, last); err != nil {
 		return err
 	}
-	return tx.Commit()
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	ring(s.bell)
+	return nil
 }
 
 func insert(tx *sql.Tx, last uint64, events []ledger.Event) error {

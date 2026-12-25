@@ -118,16 +118,18 @@ func (it *Item) Answerable() bool {
 	return it.Trial == nil && clean(to) && clean(way)
 }
 
-func (it *Item) New() (n int) {
+func (it *Item) New() int { return len(it.NewMessages()) }
+
+func (it *Item) NewMessages() (ids []uint64) {
 	for _, m := range it.Messages {
 		switch {
 		case m.Direction == MessageOut:
-			n = 0
+			ids = nil
 		case m.ID > it.EnteredBy:
-			n++
+			ids = append(ids, m.ID)
 		}
 	}
-	return n
+	return ids
 }
 
 func (b *Book) held(id string) (*Item, error) {

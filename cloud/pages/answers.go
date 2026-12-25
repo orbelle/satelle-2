@@ -12,6 +12,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -781,13 +782,13 @@ func (m machine) whole() string {
 }
 
 type stateOn struct {
-	agent
+	query.Agent
 	host int64
 	on   cloud.Agent
 }
 
 func statesOf(hosts []cloud.Host, now time.Time) (all []stateOn) {
-	for _, a := range agents(hosts, now) {
+	for _, a := range query.Agents(hosts, now) {
 		for i, on := range a.On {
 			all = append(all, stateOn{a, hosts[i].ID, on})
 		}
@@ -808,7 +809,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 					a.Machine = m.Called
 					return a
 				}
-				a.Machine = a.More.part(m.Machine, sizeName, of)
+				a.Machine = a.More.part(m.Host.Machine, sizeName, of)
 				a.Short = a.More.part(m.Short, sizeName, of)
 				a.SignedIn = a.More.part(m.signedInAs(), sizeName, of)
 				a.Program = a.More.part(m.Program.Program, sizeName, of)

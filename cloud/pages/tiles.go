@@ -164,7 +164,7 @@ func (k *kept) measures(now time.Time, record []cloud.Issue) []measure {
 	}
 	issues, _ := parted(k.found(now), record)
 	tone := ""
-	if slices.ContainsFunc(issues, func(i issue) bool { return i.level() >= slows }) {
+	if slices.ContainsFunc(issues, func(i issue) bool { return i.Level >= slows }) {
 		tone = toneSome
 	}
 	actions, running, backlog := k.view(engine.InActions), k.view(engine.InRunning), k.backlog()

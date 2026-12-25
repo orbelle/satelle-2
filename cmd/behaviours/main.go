@@ -22,7 +22,7 @@ type area struct {
 var areas = []area{
 	{"Workflows and stories", []string{"engine", "staff"}},
 	{"Machines and agents", []string{"host"}},
-	{"Commands and the screen", []string{"cmd/satelle"}},
+	{"Commands and the screen", []string{"cmd/satelle", "cloud/query"}},
 	{"The public site", []string{"cloud/blog", "cloud/web/public_test.go", "web/assets"}},
 	{"Pages and AI clients", []string{"cloud/pages", "cloud/web"}},
 	{"Server, hub and sign-in", []string{"cloud", "cloud/client", "cloud/post", "cloud/service", "cloud/slack", "cloud/store", "cmd/satelle-server", "cmd/satelle-hub"}},

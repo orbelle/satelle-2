@@ -187,6 +187,11 @@ var usage = `satelle COMMAND
   brief                             for an agent session that opens here: which factory this is, what waits for the
                                     orchestrator, which messages have no answer, and how a question is put to the
                                     operator; it prints nothing where no factory is, and nothing to what Satelle starts
+  query [QUESTION] [--follow | --wait TIME]
+                                    answer a question in JSON, given as one argument or on standard input, with one
+                                    line of JSON; --follow goes on with a line for each change, until it is ended;
+                                    --wait ends with the first change, or once TIME is over, such as 90s or 15m
+  query --parts                     the parts that a question can name, and the fields of each
 ` + briefUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
@@ -401,6 +406,7 @@ var outside = map[string]func(call, string) error{
 	"login":           call.login,
 	"logout":          call.logout,
 	"update":          call.update,
+	"query":           call.query,
 	"key new":         call.keyNew,
 	"key ls":          call.keyList,
 	"key revoke":      call.keyRevoke,

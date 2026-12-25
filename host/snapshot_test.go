@@ -8,6 +8,7 @@ import (
 	"reflect"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -28,6 +29,19 @@ func (w *trial) saysAll(f *Factory) map[string]any {
 		must(w.t, err)
 		told[it.ID], told["the log of "+it.ID] = whole, log
 	}
+	question := asked(w.t, nil, `"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"issues":{},"events":{}`)
+	last, err := f.store.last()
+	must(w.t, err)
+	q := &inquiry{f: f, store: &bounded{Store: f.store, to: last}, book: f.Book, rights: rights{f: f}, at: time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)}
+	must(w.t, errors.Join(q.meets(), q.sees()))
+	line, err := question.Tell().Whole(&q.facts)
+	must(w.t, err)
+	if len(line.Parts["stories"].Rows) == 0 || len(line.Parts["runs"].Rows) == 0 {
+		w.t.Fatalf("the question gets too little to compare: %+v", line.Parts)
+	}
+	answer, err := line.JSON()
+	must(w.t, err)
+	told["the question"] = string(answer)
 	return told
 }
 

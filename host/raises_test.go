@@ -134,7 +134,7 @@ func TestStoriesOfAResultThatWasSetAsideAreRaisedOnceByTheNextPrime(t *testing.T
 	s.namesAnother(b)
 	a.cut.Store(false)
 	b.until("the next prime takes the result", func() bool { return rests(b) })
-	b.until("both hold one ledger", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) })
+	b.until("both hold one ledger", func() bool { return a.asideCount() == 1 && slices.Equal(a.events0(), b.events0()) && rests(a) })
 	fl.begins("sto_1", 1)
 	for name, m := range map[string]*member{"the prime of before": a, "the next prime": b} {
 		items := m.Items()

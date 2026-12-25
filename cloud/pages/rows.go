@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -140,32 +141,19 @@ func (p page) Held(lines []line) table {
 }
 
 type machine struct {
-	cloud.Host
-	Called  string
-	Short   string
+	query.Machine
 	Program cloud.Compared
 	Runs    []line
-	Remote  *engine.RemoteRun
-}
-
-type agent struct {
-	cloud.Agent
-	On []cloud.Agent
 }
 
 func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machine) {
-	shown, shorts := map[string]bool{}, cloud.Shorts(hosts)
-	for _, h := range hosts {
-		r := state.Remotes[h.Remote()]
-		if r != nil && !r.Ended.IsZero() {
-			continue
+	for _, of := range query.Machines(hosts, state) {
+		m := machine{Machine: of, Program: of.Compared(hosts)}
+		if of.ID == 0 {
+			m.Program = cloud.Compared{}
 		}
-		if r != nil {
-			shown[r.ID] = true
-		}
-		m := machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Program: h.Compared(hosts), Remote: r}
 		for _, run := range runs {
-			if h.Gone || run.Worker != h.Worker() {
+			if of.ID == 0 || m.Gone || run.Worker != m.Worker() {
 				continue
 			}
 			if i := slices.IndexFunc(m.Runs, func(l line) bool { return l.Item == run.Item }); i < 0 {
@@ -176,29 +164,11 @@ func machines(hosts []cloud.Host, runs []line, state engine.State) (all []machin
 		}
 		all = append(all, m)
 	}
-	for _, r := range state.OpenRemotes() {
-		if !shown[r.ID] {
-			all = append(all, machine{Called: r.ID, Short: r.ID, Remote: r})
-		}
-	}
 	return all
 }
 
-func agents(hosts []cloud.Host, now time.Time) (all []agent) {
-	var from cloud.Host
-	for _, h := range hosts {
-		if h.Agents != nil && (from.Agents == nil || h.Prime || !from.Prime && h.Seen.After(from.Seen)) {
-			from = h
-		}
-	}
-	for _, a := range from.Agents {
-		shown := agent{Agent: a}
-		for _, h := range hosts {
-			shown.On = append(shown.On, state(h, a, now))
-		}
-		all = append(all, shown)
-	}
-	return all
+func (p page) machineOf(m query.Machine) machine {
+	return machine{Machine: m, Program: m.Compared(p.Hosts)}
 }
 
 func (m machine) state() cell {
@@ -370,9 +340,9 @@ func (m machine) less() (all []point) {
 	return all
 }
 
-func (p page) Agents() table { return p.crew(agents(p.Hosts, p.now)) }
+func (p page) Agents() table { return p.crew(query.Agents(p.Hosts, p.now)) }
 
-func (p page) crew(all []agent) table {
+func (p page) crew(all []query.Agent) table {
 	t := p.table("agents", "No agent is known yet.", "Agent", "State", "Machines", "Program", "Model")
 	t.Class = "crew"
 	for _, a := range all {
@@ -413,19 +383,6 @@ func (p page) crew(all []agent) table {
 		t.Rows = append(t.Rows, r)
 	}
 	return t
-}
-
-func state(h cloud.Host, a cloud.Agent, now time.Time) cloud.Agent {
-	i := slices.IndexFunc(h.Agents, func(n cloud.Agent) bool { return n.Name == a.Name })
-	if i < 0 {
-		return cloud.Agent{State: cloud.Unchecked}
-	}
-	n := h.Agents[i]
-	if h.Gone || n.Program != a.Program || n.Model != a.Model || n.State == cloud.AtLimit && !n.Until.After(now) ||
-		n.State != cloud.AtLimit && n.Effort != "" && a.Effort != "" && n.Effort != a.Effort {
-		return cloud.Agent{State: cloud.Unchecked, Checked: n.Checked}
-	}
-	return n
 }
 
 func (p page) agent(h cloud.Host, on cloud.Agent) field {

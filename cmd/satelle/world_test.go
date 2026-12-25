@@ -16,8 +16,10 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const patience = testutil.Patience
@@ -330,6 +332,41 @@ func (w *world) onMainOf(dir, path string) string {
 		return "missing"
 	}
 	return strings.TrimSpace(string(out))
+}
+
+type grown struct {
+	*world
+	by     engine.Actor
+	events []ledger.Event
+}
+
+func (g *grown) Read(after uint64) ([]ledger.Event, error) { return g.events[after:], nil }
+
+func (g *grown) Append(events []ledger.Event) error {
+	g.events = append(g.events, events...)
+	return nil
+}
+
+func (w *world) grow(do func(g *grown, b *engine.Book)) {
+	w.t.Helper()
+	w.growAt(time.Now, do)
+}
+
+func (w *world) growAt(now func() time.Time, do func(g *grown, b *engine.Book)) {
+	w.t.Helper()
+	u, err := user.Current()
+	w.must(err)
+	store, err := host.OpenStore(w.path("runtime/ledger.db"))
+	w.must(err)
+	defer store.Close()
+	g := &grown{world: w, by: engine.Actor{Name: u.Username, Kind: ledger.KindPerson}}
+	g.events, err = store.Read(0)
+	w.must(err)
+	n := len(g.events)
+	b, err := engine.Open(g, "host", now)
+	w.must(err)
+	do(g, b)
+	w.must(store.Append(g.events[n:]))
 }
 
 func part(name, first, then string) string {

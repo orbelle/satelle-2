@@ -4,15 +4,14 @@ import (
 	"encoding/json"
 	"fmt"
 	"os/exec"
-	"os/user"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/engine"
-	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -20,36 +19,6 @@ const (
 	noteFlow = "name = \"note\"\nstart = \"first\"\n\n[steps.first]\npass = \"over\"\nperson = \"owner\"\n\n[steps.over]\nend = true\n\n[[route]]\nfrom = [\"*\"]\nto = \"over\"\n"
 	noise    = 64 << 10
 )
-
-type grown struct {
-	*world
-	by     engine.Actor
-	events []ledger.Event
-}
-
-func (g *grown) Read(after uint64) ([]ledger.Event, error) { return g.events[after:], nil }
-
-func (g *grown) Append(events []ledger.Event) error {
-	g.events = append(g.events, events...)
-	return nil
-}
-
-func (w *world) grow(do func(g *grown, b *engine.Book)) {
-	w.t.Helper()
-	u, err := user.Current()
-	w.must(err)
-	store, err := host.OpenStore(w.path("runtime/ledger.db"))
-	w.must(err)
-	defer store.Close()
-	g := &grown{world: w, by: engine.Actor{Name: u.Username, Kind: ledger.KindPerson}}
-	g.events, err = store.Read(0)
-	w.must(err)
-	n := len(g.events)
-	b, err := engine.Open(g, "host", time.Now)
-	w.must(err)
-	do(g, b)
-	w.must(store.Append(g.events[n:]))
-}
 
 func (g *grown) notes(b *engine.Book, prefix string, n int, text string, end bool) {
 	g.t.Helper()
@@ -121,15 +90,21 @@ func TestReadingAListAStatusOrTheLogOfOneStoryReadsNoMoreOfALongerLedger(t *test
 		g.notes(b, "sto", 5, "said", false)
 		g.notes(b, "old", 5, "said", true)
 	})
-	all := append(reads("sto_00000001"), []string{"log"})
-	before := w.readsIn(all)
+	const parts = `"stories":{},"actions":{},"messages":{},"releases":{},"runs":{},"machines":{},"issues":{},"events":{"where":{"item":"sto_00000001"}}`
+	one := append(reads("sto_00000001"), []string{"query", question(parts)})
+	all := append(slices.Clone(one), []string{"log"})
+	waits := func() int { return w.bytesOf("query", "--wait", "0s", since(w.query(question(parts)), parts)) }
+	before, waited := w.readsIn(all), waits()
 	const size = 6 << 20
 	w.grow(func(g *grown, _ *engine.Book) {
 		g.adds(size/8192, "host.checked", "", "", strings.Repeat("x", 4096))
 		g.adds(size/8192, engine.OpTagged, "old_00000001", "over", strings.Repeat("y", 4096))
 	})
 	after := w.readsIn(all)
-	for _, args := range reads("sto_00000001") {
+	if more := waits() - waited; more > noise {
+		t.Errorf("a wait from the last event read %d bytes, and %d more of a ledger that is %d bytes longer", waited, more, size)
+	}
+	for _, args := range one {
 		name := strings.Join(args, " ")
 		if more := after[name] - before[name]; more > noise {
 			t.Errorf("%s read %d bytes, and %d of a ledger that is %d bytes longer", name, before[name], after[name], size)
