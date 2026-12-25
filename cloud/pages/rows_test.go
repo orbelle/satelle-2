@@ -771,7 +771,7 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 			seen[key] = true
 		}
 	}
-	for _, key := range []string{"issue-away-5", "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "schedule-dust", "machine-4", "agent-scribe", "epic-web", "repository-desk", "member-bo", "invitation-7", "channel-C1"} {
+	for _, key := range []string{"issue-away-5", "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "schedule-dust", "machine-4", "agent-scribe", "epic-web", "repository-Scriptorium", "member-bo", "invitation-7", "channel-C1"} {
 		if !seen[key] {
 			t.Errorf("no list of %q has the row %s", paths, key)
 		}
