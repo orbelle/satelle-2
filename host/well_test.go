@@ -6,10 +6,12 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"strings"
 	"testing"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
 func (s Start) isWell(t *testing.T, want string, well bool) {
@@ -54,12 +56,7 @@ func TestAStartedWorkerIsNotWellOnceItsSignInIsRefused(t *testing.T) {
 	m.says("this machine is prime under number")
 	start := Start{Root: m.Root}
 	m.until("it is well and works", func() bool { phase, well := start.Well(); return phase == "working" && well })
-	page := b.Open(m.server + "/keys")
-	mark := regexp.MustCompile(`name="key" value="([^"]+)"`).FindStringSubmatch(page.Body)
-	if mark == nil {
-		t.Fatalf("the page shows no key:\n%s", page.Body)
-	}
-	b.Submit(page, "/keys", url.Values{"key": {html.UnescapeString(mark[1])}})
+	revokes(t, b, m.server)
 	m.until("it is signed out and not well", func() bool { phase, well := start.Well(); return phase == "signed out" && !well })
 }
 
@@ -72,5 +69,21 @@ func TestAWorkerWhoseServeStandsStillIsNotWell(t *testing.T) {
 		then := time.Now().Add(-ago)
 		must(t, os.Chtimes(s.pulseFile(), then, then))
 		s.isWell(t, want, want == "working")
+	}
+}
+
+func revokes(t *testing.T, b *browsertest.Browser, server string) {
+	t.Helper()
+	page := b.Open(server + "/keys")
+	for _, of := range []string{`href="(\?open=key-[^"#]+)#`, `name="key" value="([^"]+)"`} {
+		found := regexp.MustCompile(of).FindStringSubmatch(page.Body)
+		if found == nil {
+			t.Fatalf("the page of the keys has no %s:\n%s", of, page.Body)
+		}
+		if value := html.UnescapeString(found[1]); strings.HasPrefix(value, "?") {
+			page = b.Open(server + "/keys" + value)
+		} else {
+			b.Submit(page, "/keys", url.Values{"key": {value}})
+		}
 	}
 }

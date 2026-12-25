@@ -40,9 +40,6 @@ func issueIn(row string) string {
 func (w *world) issue(when, key, tone, want string) {
 	w.t.Helper()
 	row := w.line(home, key)
-	if tone != "held" {
-		want += " Clear"
-	}
 	if got := words(row); got != issueIn(row)+" "+want || issueIn(row) == "" {
 		w.t.Errorf("%s: %s says %q, and not %q", when, key, got, want)
 	}
@@ -615,22 +612,23 @@ func (w *world) pageOf(person, path string) string {
 
 func (w *world) clears(person, key string, seen ...string) (left string) {
 	w.t.Helper()
-	row := rowsOf(w.pageOf(person, home))[key]
-	action, level := html.UnescapeString(between(row, `<form method="post" action="`, `"`)), between(row, `name="level" value="`, `"`)
+	row := rowsOf(w.pageOf(person, opens(home, key)))[key]
+	action, level := html.UnescapeString(between(row, `<form class="filters" method="post" action="`, `"`)), between(row, `name="level" value="`, `"`)
 	if action == "" || !strings.Contains(row, ">Clear</button>") {
 		w.t.Fatalf("%s cannot clear %s: %s", person, key, row)
 	}
+	to := atNow
 	for _, change := range seen {
-		level = change
+		level, to = change, atNow+"?open="+key+"&stays="+key
 	}
 	r := httptest.NewRequest("POST", action, strings.NewReader(url.Values{"level": {level}}.Encode()))
 	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
 	rec := httptest.NewRecorder()
 	w.handler.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), personKey{}, person)))
-	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != atNow {
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != to {
 		w.t.Fatalf("the clear of %s is answered %d %s: %s", key, rec.Code, rec.Header().Get("Location"), rec.Body)
 	}
-	return w.pageOf(person, atNow)
+	return w.pageOf(person, to)
 }
 
 func (w *world) follows() {
@@ -818,7 +816,23 @@ func TestAnIssueThatGotWorseSinceThePageWasShownIsNotCleared(t *testing.T) {
 	works.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working}}
 	first.Agents = limited("", time.Now().Add(time.Hour))
 	w.source.beat(first, works)
-	w.equal("after a clear of what cost nothing when it was shown", issuesOf(w.clears("ann", "issue-limit-scribe", "0")), "issue-limit-scribe")
+	const stays = "scribe stays: it got worse after the page was shown."
+	left := w.clears("ann", "issue-limit-scribe", "0")
+	w.equal("after a clear of what cost nothing when it was shown", issuesOf(left), "issue-limit-scribe")
+	w.has("the list after it", words(left), stays)
+	if next := between(left, `<form id="list-issues"`, "</form>"); strings.Contains(next, "stays") {
+		t.Errorf("the next click keeps the line: %s", next)
+	}
+	w.hides(home, stays)
+
+	shown := w.form(opens(home, "issue-limit-scribe"), "Clear")
+	works.Agents, first.Agents = nil, limited("", time.Now().Add(time.Hour))
+	w.source.beat(first)
+	rec := w.post(shown)
+	if to := rec.Header().Get("Location"); to != atNow+"?open=issue-limit-scribe&stays=issue-limit-scribe" {
+		t.Fatalf("a clear of what got worse before the server recorded it leads to %q", to)
+	}
+	w.has("the list after it", words(w.alone(rec.Header().Get("Location"))), stays)
 }
 
 func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
@@ -844,7 +858,7 @@ func TestClearedIssuesCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
 		w.equal(path+", the first group", headsOf(body)[:1], "Issues 0")
 		for key, who := range map[string]string{"issue-away-5": "the orchestrator can mend it", "issue-limit-scribe": "nobody can mend it"} {
 			row := rowsOf(body)[key]
-			w.has(key, words(row), who, "cleared")
+			w.has(key, words(row), "cleared, "+who)
 			if strings.Contains(row, ">Clear</button>") {
 				t.Errorf("%s can be cleared again: %s", key, row)
 			}

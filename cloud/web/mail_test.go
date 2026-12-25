@@ -104,8 +104,8 @@ func TestOnlyWhoeverManagesSwitchesTheMailOnAndDealsWithWhatIsHeld(t *testing.T)
 	}
 	page := c.ann.Open(c.server + mailPage)
 	ids := map[string]string{}
-	for _, row := range regexp.MustCompile(`<tr><td>eve@example\.org</td><td data-label="Subject">(\w+) &lt;b&gt;</td><td data-label="When">\d{4}-[^<]+ UTC</td><td data-label="Why it is held">no member of the factory [^<]+</td>.*?name="mail" value="(\d+)"`).FindAllStringSubmatch(page.Body, -1) {
-		ids[row[1]] = row[2]
+	for _, row := range regexp.MustCompile(`<tr id="held-(\d+)"><td><a [^>]*>eve@example\.org</a></td><td data-label="Subject">(\w+) &lt;b&gt;</td><td data-label="When">\d{4}-[^<]+ UTC</td><td data-label="Why it is held">no member of the factory [^<]+</td>`).FindAllStringSubmatch(page.Body, -1) {
+		ids[row[2]] = row[1]
 	}
 	if len(ids) != 3 || !strings.Contains(page.Body, "north@"+c.Mail.Domain) {
 		t.Fatalf("the mail page shows %v:\n%s", ids, page.Body)
@@ -326,7 +326,7 @@ func TestNothingGoesToAnAddressThatBouncedUntilAManagerSaysSo(t *testing.T) {
 		held := writes(asks())
 		until("the next one waits after "+report, held, engine.MessageWaits)
 		page := c.ann.Open(c.server + mailPage)
-		row := regexp.MustCompile(`<tr><td>ann@example\.com</td><td data-label="When">\d{4}-[^<]+ UTC</td><td data-label="Why">[^<]+</td>.*?name="mail" value="(\d+)"><button type="submit" name="do" value="resume">Send again</button>`).FindStringSubmatch(page.Body)
+		row := regexp.MustCompile(`<tr id="stopped-(\d+)"><td><a [^>]*>ann@example\.com</a></td><td data-label="When">\d{4}-[^<]+ UTC</td><td data-label="Why">[^<]+</td>`).FindStringSubmatch(page.Body)
 		if row == nil {
 			t.Fatalf("the page does not list the address:\n%s", page.Body)
 		}

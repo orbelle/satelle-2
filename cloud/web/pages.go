@@ -2,6 +2,7 @@ package web
 
 import (
 	"bytes"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -12,6 +13,11 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/web/assets"
 )
+
+type turn struct {
+	Key  string
+	Open bool
+}
 
 type view struct {
 	Page      string
@@ -30,6 +36,7 @@ type view struct {
 	Invited   cloud.Invitation
 	Mailbox   store.Mailbox
 	Writes    string
+	Open      string
 
 	Layout assets.Layout
 }
@@ -56,6 +63,11 @@ func (view) Authorize() string { return authorizePath }
 
 func (view) Where(redirect string) string { return where(redirect) }
 
+func (v view) Turn(what string, id any) turn {
+	key := fmt.Sprintf("%s-%v", what, id)
+	return turn{key, v.Open == key}
+}
+
 func (view) Time(at time.Time) string {
 	if at.IsZero() {
 		return "not known"
@@ -63,7 +75,7 @@ func (view) Time(at time.Time) string {
 	return at.UTC().Format("2006-01-02 15:04:05 UTC")
 }
 
-var templates = assets.Page("page", `{{template "top" .}}
+var templates = assets.Page("page", `{{define "turn"}}{{if .Open}}<a href="?#{{.Key}}" aria-expanded="true">{{else}}<a href="?open={{.Key}}#{{.Key}}" aria-expanded="false">{{end}}{{end}}{{template "top" .}}
 {{if eq .Page "fault"}}<h1>That did not work</h1>
 <p>{{.Text}}</p>
 <p><a href="{{.Layout.Home}}">Home</a>{{if not .Session}} <a href="{{.SignIn}}">Sign in</a>{{end}}</p>
@@ -85,17 +97,24 @@ var templates = assets.Page("page", `{{template "top" .}}
 <p>A key signs a machine in when nobody is there to confirm it in a browser, such as a remote that is started on demand. Most people need none.</p>
 {{if .Keys}}<p>These keys sign machines in as {{.Session.Principal}}. Revoking one ends the sign-ins that were made with it.</p>
 <section class="panel"><table class="grid-table stack">
-<thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th><th scope="col">Revoke</th></tr></thead>
-<tbody>{{range .Keys}}<tr><td>{{.Name}}</td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td><td><form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
-{{end}}</tbody></table></section>
+<thead><tr><th scope="col">Key</th><th scope="col">Fingerprint</th><th scope="col">Good for</th><th scope="col">Made</th><th scope="col">Last used</th></tr></thead>
+<tbody>{{range .Keys}}{{$turn := $.Turn "key" .Fingerprint}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Name}}</a></td><td data-label="Fingerprint"><code>{{.Fingerprint}}</code></td><td data-label="Good for">{{or .Factory "every factory"}}{{if .Work}}, for work only{{end}}</td><td data-label="Made">{{$.Time .Made}}</td><td data-label="Last used">{{if .Used.IsZero}}never{{else}}{{$.Time .Used}}{{end}}</td></tr>
+{{if $turn.Open}}<tr class="detail"><td class="opened" colspan="5"><p>The machines that it signed in stop.</p>
+<form method="post" action="{{$.KeysPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="key" value="{{.Fingerprint}}" aria-label="Revoke {{.Name}}">Revoke</button></form></td></tr>
+{{end}}{{end}}</tbody></table></section>
 {{else}}<p>You have no key. On a machine that is signed in, run <code>satelle key new NAME --to COMMAND</code>.</p>
 {{end}}{{else if eq .Page "clients"}}<h1>Connected AI clients</h1>
 <p>A connected AI client is a program, such as Claude on the web, that you let read by MCP what you may see.</p>
 {{if .Clients}}<p>These AI clients read what {{.Session.Principal}} may see. One changes a factory only where you let it. Ending one takes all its access away at once.</p>
 <section class="panel"><table class="grid-table stack">
-<thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">May change</th><th scope="col">End</th></tr></thead>
-<tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}<tr><td>{{$name}}</td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td data-label="May change">{{$client := .}}<ul class="plain">{{range $.Factories}}<li>{{if $.May $client .Name}}<form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{$client.ID}}"><input type="hidden" name="factory" value="{{.Name}}">{{.Name}} <button type="submit" name="decision" value="deny" aria-label="End the changes of {{$name}} to {{.Name}}">End</button></form>{{else}}not {{.Name}}: <a href="{{$.ChangeAt $client.ID .Name}}">let it change {{.Name}}</a>{{end}}</li>{{end}}</ul></td><td><form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
-{{end}}</tbody></table></section>
+<thead><tr><th scope="col">Client</th><th scope="col">Answers to</th><th scope="col">Allowed</th><th scope="col">Last renewed</th><th scope="col">May change</th></tr></thead>
+<tbody>{{range .Clients}}{{$name := or .Name "A client that gave no name"}}{{$turn := $.Turn "client" .ID}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{$name}}</a></td><td data-label="Answers to">{{$.Where .Redirect}}</td><td data-label="Allowed">{{$.Time .Made}}</td><td data-label="Last renewed">{{$.Time .Renewed}}</td><td data-label="May change">{{$client := .}}{{$none := true}}{{range $.Factories}}{{if $.May $client .Name}}{{if not $none}}, {{end}}{{$none = false}}{{.Name}}{{end}}{{end}}{{if $none}}no factory{{end}}</td></tr>
+{{if $turn.Open}}<tr class="detail"><td class="opened" colspan="5">{{range $.Factories}}{{if $.May $client .Name}}<p>It still reads, and changes nothing in {{.Name}}.</p>
+<form method="post" action="{{$.Change}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="client" value="{{$client.ID}}"><input type="hidden" name="factory" value="{{.Name}}"><button type="submit" name="decision" value="deny" aria-label="End the changes of {{$name}} to {{.Name}}">End its changes to {{.Name}}</button></form>
+{{else}}<p>It changes nothing in {{.Name}}: <a href="{{$.ChangeAt $client.ID .Name}}">let it change {{.Name}}</a></p>
+{{end}}{{end}}<p>It reads and changes nothing from then on.</p>
+<form method="post" action="{{$.ClientsPage}}"><input type="hidden" name="form" value="{{$.Form}}"><button type="submit" name="client" value="{{.ID}}" aria-label="End {{$name}}">End</button></form></td></tr>
+{{end}}{{end}}</tbody></table></section>
 {{else}}<p>No AI client has access. To connect one, give it the address <code>{{.Asking.Resource}}</code>.</p>
 {{end}}{{else if eq .Page "change"}}{{range .Clients}}<h1>Let {{or .Name "a client that gave no name"}} change {{$.Factory}}?</h1>
 <p>{{if .Name}}The client that calls itself <strong>{{.Name}}</strong>{{else}}The client that gave no name{{end}} and answers to <strong>{{$.Where .Redirect}}</strong> asks to change the factory <strong>{{$.Factory}}</strong> for {{$.As}}. Allow it only if you want that.</p>
@@ -126,9 +145,14 @@ var templates = assets.Page("page", `{{template "top" .}}
 <section class="panel"><h2>Held <span class="count">{{.Mailbox.Waits}}</span></h2>
 {{if .Mailbox.Held}}<p>No agent sees these mails. What nobody deals with is dropped after 14 days.{{if gt .Mailbox.Waits (len .Mailbox.Held)}} The newest {{len .Mailbox.Held}} are shown.{{end}}</p>
 <table class="grid-table stack">
-<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Why it is held</th><th scope="col">Decide</th></tr></thead>
-<tbody>{{range .Mailbox.Held}}<tr><td>{{.Sender}}</td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why it is held">{{.Why}}</td><td><form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="in">Let in</button> <button type="submit" name="do" value="drop">Drop</button></form> <a href="{{$.InviteFrom .ID}}">Invite</a></td></tr>
-{{end}}</tbody></table>{{else}}<p class="empty">No mail is held.</p>{{end}}</section>
+<thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Why it is held</th></tr></thead>
+<tbody>{{range .Mailbox.Held}}{{$turn := $.Turn "held" .ID}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Sender}}</a></td><td data-label="Subject">{{.Subject}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why it is held">{{.Why}}</td></tr>
+{{if $turn.Open}}<tr class="detail"><td class="opened" colspan="4"><p>It becomes a request in your name, or joins the request that it answers.</p>
+<form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="in">Let in</button></form>
+<p>Its words are deleted.</p>
+<form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="drop">Drop</button></form>
+<p><a href="{{$.InviteFrom .ID}}">Invite</a></p></td></tr>
+{{end}}{{end}}</tbody></table>{{else}}<p class="empty">No mail is held.</p>{{end}}</section>
 <section class="panel"><h2>Taken</h2>
 {{if .Mailbox.Taken}}<table class="grid-table stack">
 <thead><tr><th scope="col">Sender</th><th scope="col">Subject</th><th scope="col">When</th><th scope="col">Request</th></tr></thead>
@@ -137,9 +161,11 @@ var templates = assets.Page("page", `{{template "top" .}}
 {{with .Mailbox.Stopped}}<section class="panel"><h2>Stopped <span class="count">{{len .}}</span></h2>
 <p>A mail to these addresses came back, or was marked as spam. Nothing more is sent there until you say so.</p>
 <table class="grid-table stack">
-<thead><tr><th scope="col">Address</th><th scope="col">When</th><th scope="col">Why</th><th scope="col">Decide</th></tr></thead>
-<tbody>{{range .}}<tr><td>{{.Address}}</td><td data-label="When">{{$.Time .At}}</td><td data-label="Why">{{.Why}}</td><td><form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="resume">Send again</button></form></td></tr>
-{{end}}</tbody></table></section>
+<thead><tr><th scope="col">Address</th><th scope="col">When</th><th scope="col">Why</th></tr></thead>
+<tbody>{{range .}}{{$turn := $.Turn "stopped" .ID}}<tr id="{{$turn.Key}}"><td>{{template "turn" $turn}}{{.Address}}</a></td><td data-label="When">{{$.Time .At}}</td><td data-label="Why">{{.Why}}</td></tr>
+{{if $turn.Open}}<tr class="detail"><td class="opened" colspan="3"><p>Mail goes to this address again, also what waits.</p>
+<form method="post" action="{{$.MailPage}}"><input type="hidden" name="form" value="{{$.Form}}"><input type="hidden" name="mail" value="{{.ID}}"><button type="submit" name="do" value="resume">Send again</button></form></td></tr>
+{{end}}{{end}}</tbody></table></section>
 {{end}}{{else if eq .Page "invitation"}}{{with .Invited}}<h1>Join {{.Factory}}?</h1>
 <p>{{.By}} invites you to the factory <strong>{{.Factory}}</strong> as <strong>{{.Role}}</strong>. The others see you there as <strong>{{.Name}}</strong>. The link is good until {{$.Time .Expires}}.</p>
 {{end}}<form method="post" action="{{.InvitationPage .Word}}"><input type="hidden" name="form" value="{{.Form}}"><button type="submit">Join</button></form>

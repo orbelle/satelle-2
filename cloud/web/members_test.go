@@ -400,7 +400,7 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 			}
 		}
 		list, _ := called(t, connected(t, s, c.server, b), "factories", map[string]any{})
-		lists := b.Open(c.server+"/f/").Body + b.Open(c.server+"/clients").Body + list
+		lists := b.Open(c.server+"/f/").Body + opened(t, b, c.server+"/clients", "client").Body + list
 		if !strings.Contains(lists, "north") || strings.Contains(lists, "south") || strings.Contains(lists, "west") {
 			t.Errorf("%s is listed:\n%s", role, lists)
 		}
@@ -493,7 +493,12 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 	for end := time.Now().Add(time.Minute); !row.MatchString(page.Body) && time.Now().Before(end); page = c.ann.Open(c.server + home) {
 		time.Sleep(100 * time.Millisecond)
 	}
-	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(row.FindString(page.Body))
+	key := issued.FindStringSubmatch(page.Body)
+	if key == nil {
+		t.Fatalf("the prime is %+v, and the issue is not there:\n%s", naming, page.Body)
+	}
+	page = c.ann.Open(c.server + home + "?open=" + key[1])
+	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)
 	if action == nil || shows(bo) == "" || shows(phone) == "" {
 		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
 	}
@@ -508,7 +513,7 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 	if shows(bo) == "" {
 		t.Error("it is gone for another member")
 	}
-	if key := issued.FindStringSubmatch(page.Body)[1]; !strings.Contains(bo.Open(c.server+home+"?open="+key).Body, "cleared by ann") {
+	if !strings.Contains(bo.Open(c.server+home+"?open="+key[1]).Body, "cleared by ann") {
 		t.Error("another member does not see who cleared it")
 	}
 	if after := stored(); after != before {

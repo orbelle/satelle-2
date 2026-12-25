@@ -29,13 +29,6 @@ var (
 	costs = []string{"costs nothing now", "slows the work", "stops the work"}
 )
 
-type clearing struct {
-	Action string
-	Token  string
-	Level  int
-	Name   string
-}
-
 type looked struct {
 	at    string
 	lates []int64
@@ -74,17 +67,39 @@ func (i issue) now() cloud.Issue {
 
 func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 	f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+	id, stays := r.PathValue("issue"), ""
 	if err == nil {
 		level, unread := strconv.Atoi(r.PostFormValue("level"))
 		if err = errNotWhole; unread == nil && level >= 0 && level <= slows {
-			err = h.source.Clear(r.Context(), f.ID, r.PathValue("issue"), level)
+			err = h.source.Clear(r.Context(), f.ID, id, level)
+		}
+		if err == nil {
+			stays, err = h.stays(r.Context(), f.ID, id)
 		}
 	}
 	if err != nil {
 		h.site.Fault(w, r, err)
 		return
 	}
-	http.Redirect(w, r, Address(f.ID)+atNow, http.StatusSeeOther)
+	to := Address(f.ID) + atNow
+	if stays != "" {
+		to += "?" + url.Values{"open": {stays}, "stays": {stays}}.Encode()
+	}
+	http.Redirect(w, r, to, http.StatusSeeOther)
+}
+
+func (h *Pages) stays(ctx context.Context, factory, id string) (key string, err error) {
+	_, err = h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
+		if err := h.meets(ctx, k); err != nil {
+			return Answer{}, err
+		}
+		seen, _ := parted(k.found(time.Now()), h.source.Issues(ctx, factory))
+		if i := slices.IndexFunc(seen, func(i issue) bool { return i.record.ID == id }); i >= 0 {
+			key = seen[i].Key
+		}
+		return Answer{}, nil
+	})
+	return key, err
 }
 
 func (h *Pages) recorded(r *http.Request, id string) (i cloud.Issue, err error) {
