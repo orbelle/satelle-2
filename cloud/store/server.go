@@ -18,7 +18,6 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -302,7 +301,7 @@ func (s *Server) Follow(ctx context.Context, account int64, factory string, afte
 	return rows.Err()
 }
 
-func (s *Server) Ledger(ctx context.Context, account int64, factory string, span query.Span, most int, each func(ledger.Event) bool) error {
+func (s *Server) Ledger(ctx context.Context, account int64, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
 	a, err := s.access(ctx, s.pool, account, factory)
 	if err != nil {
 		return err

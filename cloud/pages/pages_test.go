@@ -20,7 +20,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
-	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -153,7 +152,7 @@ func (s *source) Events(ctx context.Context, factory string, after uint64, each 
 	return nil
 }
 
-func (s *source) Ledger(_ context.Context, factory string, span query.Span, most int, each func(ledger.Event) bool) error {
+func (s *source) Ledger(_ context.Context, factory string, span ledger.Span, most int, each func(ledger.Event) bool) error {
 	s.mu.Lock()
 	events := slices.DeleteFunc(slices.Clone(s.events[factory]), func(e ledger.Event) bool { return e.Sequence < span.From || e.Sequence > span.To })
 	s.mu.Unlock()

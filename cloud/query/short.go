@@ -67,8 +67,8 @@ func (q *Question) Asks() (names []string) {
 	return names
 }
 
-func (q *Question) Narrow(name string, allowed ...string) (*Question, error) {
-	some := &Question{size: q.size}
+func (q *Question) Narrow(name, fields string) (*Question, error) {
+	allowed, some := strings.Fields(fields), &Question{size: q.size}
 	for _, a := range q.asks {
 		if a.part.name != name {
 			continue

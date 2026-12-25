@@ -37,13 +37,13 @@ func facts(items ...*engine.Item) *query.Facts {
 		subject := []string{"sto_a", "sto_b"}[i%2]
 		events = append(events, ledger.Event{Sequence: uint64(i + 1), At: noon.Add(time.Duration(i-6) * time.Hour).Format(time.RFC3339Nano), Operation: "engine.moved", Subject: subject, Evidence: fmt.Sprintf(`{"Reason":"reason %d"}`, i+1)})
 	}
-	f.Events = func(span query.Span, each func(ledger.Event) bool) error {
+	f.Events = func(span ledger.Span, each func(ledger.Event) bool) error {
 		all := slices.Clone(events)
 		if span.Newest {
 			slices.Reverse(all)
 		}
 		for _, e := range all {
-			if (span.Item == "" || e.Subject == span.Item) && span.From <= e.Sequence && e.Sequence <= span.To && !each(e) {
+			if (span.Subject == "" || e.Subject == span.Subject) && span.From <= e.Sequence && e.Sequence <= span.To && !each(e) {
 				break
 			}
 		}

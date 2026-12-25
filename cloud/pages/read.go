@@ -29,7 +29,7 @@ const (
 
 var (
 	ownParts = "stories"
-	ownGives = []string{"id", "title", "step", "raised", "since", "ended", "process"}
+	ownGives = "id title step raised since ended process"
 
 	errLeftOut = refuse("It is left out, because this answer is full. Ask for this part alone.")
 )
@@ -149,7 +149,7 @@ func (h *Pages) goesOn(ctx context.Context, r *reading, k *kept, hash string) er
 	if after.Hash != "" {
 		if after.Event != r.event {
 			hash = ""
-			err := h.source.Ledger(ctx, k.id, query.Span{From: after.Event, To: after.Event}, 1, func(e ledger.Event) bool {
+			err := h.source.Ledger(ctx, k.id, ledger.Span{From: after.Event, To: after.Event}, 1, func(e ledger.Event) bool {
 				hash = e.Hash
 				return false
 			})
@@ -207,7 +207,7 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 		if !access.May(engine.RightFollow) {
 			return 0, nil
 		}
-		if question, err = question.Narrow(ownParts, ownGives...); err != nil {
+		if question, err = question.Narrow(ownParts, ownGives); err != nil {
 			return 0, refuse("%v", err)
 		}
 	}
@@ -226,9 +226,9 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 			return lacks(engine.RightSee)
 		},
 		Worker: func(worker string) string { return cloud.Called(worker, k.hosts) },
-		Events: func(span query.Span, each func(ledger.Event) bool) error {
+		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
 			span.To = min(span.To, r.event)
-			if k.state.Items[span.Item] != nil {
+			if k.state.Items[span.Subject] != nil {
 				k.recorded(span, each)
 				return nil
 			}
@@ -282,9 +282,9 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 	return used, nil
 }
 
-func (k *kept) recorded(span query.Span, each func(ledger.Event) bool) {
-	log := slices.DeleteFunc(slices.Clone(k.log[span.Item]), func(e ledger.Event) bool {
-		return e.Subject != span.Item || e.Sequence < span.From || e.Sequence > span.To
+func (k *kept) recorded(span ledger.Span, each func(ledger.Event) bool) {
+	log := slices.DeleteFunc(slices.Clone(k.log[span.Subject]), func(e ledger.Event) bool {
+		return e.Subject != span.Subject || e.Sequence < span.From || e.Sequence > span.To
 	})
 	if span.Newest {
 		slices.Reverse(log)

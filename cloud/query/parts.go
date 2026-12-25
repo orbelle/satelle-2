@@ -36,14 +36,8 @@ type Facts struct {
 	Item    func(id string) (engine.Item, bool, error)
 	Reads   func(item string) error
 	Worker  func(name string) string
-	Events  func(span Span, each func(ledger.Event) bool) error
+	Events  func(span ledger.Span, each func(ledger.Event) bool) error
 	Fresh   []ledger.Event
-}
-
-type Span struct {
-	Item     string
-	From, To uint64
-	Newest   bool
 }
 
 type part struct {
@@ -611,14 +605,14 @@ func eachEvent(f *Facts, look looking) error {
 	return f.Events(look.ask.span(), see)
 }
 
-func (a ask) span() Span {
-	s := Span{Newest: a.newest()}
+func (a ask) span() ledger.Span {
+	s := ledger.Span{Newest: a.newest()}
 	least, most := int64(0), int64(math.MaxInt64)
 	for _, c := range a.where {
 		switch a.part.fields[c.field].name {
 		case "item":
 			if len(c.one) == 1 {
-				s.Item = c.one[0].(string)
+				s.Subject = c.one[0].(string)
 			}
 		case "id":
 			for i, v := range c.one {

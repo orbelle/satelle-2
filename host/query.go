@@ -249,10 +249,10 @@ func (q *inquiry) now(at time.Time) *query.Facts {
 	return &q.facts
 }
 
-func (q *inquiry) events(span query.Span, each func(ledger.Event) bool) error {
+func (q *inquiry) events(span ledger.Span, each func(ledger.Event) bool) error {
 	text, args := "SELECT event FROM events WHERE sequence >= ? AND sequence <= ?", []any{int64(span.From), int64(min(span.To, q.store.to))}
-	if span.Item != "" {
-		text, args = text+" AND json_extract(event, '$.Subject') = ?", append(args, span.Item)
+	if span.Subject != "" {
+		text, args = text+" AND json_extract(event, '$.Subject') = ?", append(args, span.Subject)
 	}
 	if text += " ORDER BY sequence"; span.Newest {
 		text += " DESC"
