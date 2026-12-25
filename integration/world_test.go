@@ -210,16 +210,26 @@ func (w *world) serveThePages() {
 func (w *world) confirmed(cmd *exec.Cmd) {
 	w.t.Helper()
 	p := testutil.Start(w.t, cmd)
+	w.confirms(p)
+	w.endsWell(p)
+}
+
+func (w *world) endsWell(p *testutil.Program) {
+	w.t.Helper()
+	if err := p.Wait(); err != nil {
+		w.t.Fatalf("%v: %v\n%s", p.Cmd.Args, err, p.Said())
+	}
+}
+
+func (w *world) confirms(p *testutil.Program) {
+	w.t.Helper()
 	word := ""
 	testutil.Await(w.t, "satelle shows a code", func() bool {
 		word = regexp.MustCompile(`\b[A-Z]{4}-[A-Z]{4}\b`).FindString(p.Said())
 		return word != ""
-	}, func() string { return fmt.Sprintf("%s%v says:\n%s", w.said(), cmd.Args, p.Said()) }, append(w.runs, p)...)
+	}, func() string { return fmt.Sprintf("%s%v says:\n%s", w.said(), p.Cmd.Args, p.Said()) }, append(w.runs, p)...)
 	if _, done := cloudtest.Confirm(w.browser, w.server, word, "approve"); done.Status != http.StatusOK {
 		w.t.Fatalf("the page answers %d:\n%s", done.Status, done.Body)
-	}
-	if err := p.Wait(); err != nil {
-		w.t.Fatalf("%v: %v\n%s", cmd.Args, err, p.Said())
 	}
 }
 
@@ -333,7 +343,6 @@ type standing struct {
 	Runs    []struct{ Item, Step, Worker string }
 	Joined  struct {
 		Unsent int
-		Until  *time.Time
 		Hosts  []struct {
 			ID                  int
 			Version             string

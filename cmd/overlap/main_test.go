@@ -39,7 +39,7 @@ func TestHalf(t *testing.T) { Both(1) }
 func TestAlone(t *testing.T) {
 	t.Run("beside others", func(t *testing.T) {
 		t.Parallel()
-		time.Sleep(time.Second)
+		time.Sleep(3 * time.Second)
 		Alone()
 	})
 }

@@ -86,18 +86,23 @@ func (s *site) member(w *trial, asDevice bool) *member {
 	}))
 	s.t.Cleanup(hub.Close)
 	m.server = s.StartServer(cloudtest.Ann, hub.URL).URL
-	b := s.SignIn(m.server, cloudtest.Ann)
-	_, err = client.Login(s.t.Context(), m.server, asDevice, func(_ string, args ...any) {
+	s.signsIn(m, m.server, asDevice)
+	return m
+}
+
+func (s *site) signsIn(m *member, pages string, asDevice bool) {
+	s.t.Helper()
+	b := s.SignIn(pages, cloudtest.Ann)
+	_, err := client.Login(s.t.Context(), m.server, asDevice, func(_ string, args ...any) {
 		for _, a := range args {
 			if word, ok := a.(string); ok && regexp.MustCompile(`^[A-Z]{4}-[A-Z]{4}$`).MatchString(word) {
-				if asked, _ := cloudtest.Confirm(b, m.server, word, "approve"); strings.Contains(asked.Body, "as a device") != asDevice {
+				if asked, _ := cloudtest.Confirm(b, pages, word, "approve"); strings.Contains(asked.Body, "as a device") != asDevice {
 					s.t.Errorf("the page does not say how the machine signs in:\n%s", asked.Body)
 				}
 			}
 		}
 	})
 	must(s.t, err)
-	return m
 }
 
 func (m *member) serve() {
@@ -270,6 +275,86 @@ func TestTheOthersStandByFollowTheLedgerAndGoOnWhenThePrimeLeaves(t *testing.T) 
 	b.says("it hands over to a machine that comes first")
 	holds(t, b.MayChange(t.Context(), "story new"), "story new is refused here")
 	a.until("the other host is prime again", func() bool { return strings.Count(a.said.String(), "this machine is prime under number") == 2 })
+}
+
+func (s *site) movable(w *trial) (m *member, deploy func(hub string) (pages string)) {
+	s.t.Helper()
+	var next atomic.Pointer[httputil.ReverseProxy]
+	front := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { next.Load().ServeHTTP(w, r) }))
+	s.t.Cleanup(front.Close)
+	deploy = func(hub string) string {
+		s.t.Helper()
+		pages := s.StartServer(cloudtest.Ann, hub).URL
+		to, err := url.Parse(pages)
+		must(s.t, err)
+		next.Store(httputil.NewSingleHostReverseProxy(to))
+		return pages
+	}
+	m = &member{trial: w, server: front.URL, line: s.line, stop: func() {}}
+	s.signsIn(m, deploy(s.hub), false)
+	_, err := m.Join(s.t.Context(), m.server, "")
+	must(s.t, err)
+	return m, deploy
+}
+
+func neverBothLead(t *testing.T, a, b *member) {
+	t.Helper()
+	over, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			_, first := a.role.may()
+			_, other := b.role.may()
+			_, still := a.role.may()
+			if first && other && still {
+				t.Error("two machines lead at once")
+				return
+			}
+			select {
+			case <-over:
+				return
+			case <-time.After(5 * time.Millisecond):
+			}
+		}
+	}()
+	t.Cleanup(func() { close(over); <-ended })
+}
+
+func TestTwoMachinesNeverLeadAtOnceWhileTheirServerMovesToOneAddress(t *testing.T) {
+	t.Parallel()
+	stage := cloudtest.On(t, cloudtest.Migrated(t))
+	hub := stage.StartHub()
+	s := &site{Stage: stage, t: t, hub: hub.URL, line: "satelle test"}
+	w := newSmall(t)
+	w.apply()
+	a, deployA := s.movable(w)
+	b, deployB := s.movable(w.clone())
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	neverBothLead(t, a, b)
+	moves := func(m *member, deploy func(string) string) {
+		t.Helper()
+		deploy(m.server)
+		if now, err := client.Moved(t.Context(), m.server); err != nil || now.Hub != m.server {
+			t.Fatalf("after the move the machine asks %q and not %q: %v", now.Hub, m.server, err)
+		}
+	}
+	ends := func(id string, leads, follows *member) {
+		t.Helper()
+		leads.raise(id)
+		leads.until("the machine that leads does "+id, func() bool { return leads.ended(id) })
+		follows.until("the other machine follows "+id, func() bool { return follows.ended(id) })
+	}
+	moves(a, deployA)
+	ends("sto_1", a, b)
+	must(t, a.HandBack(t.Context()))
+	b.says("this machine is prime under number")
+	ends("sto_2", b, a)
+	moves(b, deployB)
+	hub.Close()
+	ends("sto_3", b, a)
 }
 
 func operations(events []ledger.Event, id string) (found []string) {

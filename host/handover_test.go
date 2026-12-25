@@ -20,7 +20,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
-	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -149,48 +148,6 @@ func (m *member) once(id string) {
 	}
 }
 
-func TestWhatANewProgramMustKnowIsOnDiskBeforeTheChange(t *testing.T) {
-	t.Parallel()
-	s := newSite(t, cloudtest.Migrated(t))
-	s.hands = true
-	fl := s.fleet(2, "", map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../agents.toml": coder}, nil)
-	a, b := fl.hosts[0], fl.hosts[1]
-	fl.able("coder")
-	goOn := []func(){a.paused("sto_disk1"), a.paused("sto_disk2")}
-	a.raise("sto_disk1")
-	a.atWork("sto_disk1")
-	must(t, a.Book.Create("sto_disk2", engine.Created{Title: "sto_disk2", Repository: "child", Attachments: []ledger.Attachment{b.holdsContent("the door.png", "a door")}}, ann))
-	pid := a.atWork("sto_disk2")
-	lease := column(t, s.Owner, "SELECT id::text FROM cloud.leases WHERE host = 2")
-	r := b.handsOver()
-	if len(r.Work) != 1 || len(lease) != 1 {
-		t.Fatalf("%+v was handed over under %v", r, lease)
-	}
-	e := r.Work[0]
-	if e.Item != "sto_disk2" || e.Visit != 1 || e.Attempt != 1 || e.Step != "first" || e.Lease == nil || fmt.Sprint(e.Lease.ID) != lease[0] || e.Process == nil {
-		t.Fatalf("%+v was handed over, and the lease is %v", e, lease)
-	}
-	if e.Process.ID != keeperOf(pid) || dead(pid) || !exists(e.Process.File) || !exists(e.Process.Output) || e.Process.Deadline.IsZero() || !strings.Contains(e.Process.Output, e.Session) {
-		t.Errorf("the process %d is handed over as %+v", pid, e.Process)
-	}
-	reads := func(when string) {
-		t.Helper()
-		if data, err := os.ReadFile(b.copiesFor(e.Session)[0]); err != nil || string(data) != "a door" {
-			t.Errorf("%s the agent reads %q of what came with its story: %v", when, data, err)
-		}
-	}
-	reads("after the hand-over")
-	b.serveNext(takes)
-	b.says("this machine stands by")
-	reads("under the new program")
-	for _, let := range goOn {
-		let()
-	}
-	a.once("sto_disk1")
-	a.once("sto_disk2")
-	b.noCopies()
-}
-
 func (fl *fleet) able(agent string) {
 	fl.t.Helper()
 	fl.ready()
@@ -279,16 +236,18 @@ func TestWorkOfTheFormBeforeIsTakenOverAndEndedByItsGroup(t *testing.T) {
 
 func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 	t.Parallel()
-	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "8s", 1)))
+	m := alone(t, agentWork(agentsFile, strings.Replace(coder, "5m", "40s", 1)))
 	id := "sto_limit"
 	m.paused(id)
 	m.serveNext(takes)
 	m.raise(id)
 	pid := m.atWork(id)
 	keeper := keeperOf(pid)
+	time.Sleep(15 * time.Second)
 	first := m.handsOver()
 	m.serveNext(takes)
 	second := m.handsOver()
+	last := time.Now()
 	m.serveNext(takes)
 	if a, b := first.Work[0].Process, second.Work[0].Process; !a.Deadline.Equal(b.Deadline) || a.ID != keeper || b.ID != keeper {
 		t.Errorf("the limit was %v and is %v", a.Deadline, b.Deadline)
@@ -302,12 +261,12 @@ func TestTheLimitOfASessionIsNotBegunAgainByAChange(t *testing.T) {
 		when, err := time.Parse(time.RFC3339Nano, e.At)
 		must(t, err)
 		at[e.Operation] = when
-		if e.Operation == engine.OpFinished && !strings.Contains(e.Evidence, "the limit of 8s for one session ran out") {
+		if e.Operation == engine.OpFinished && !strings.Contains(e.Evidence, "the limit of 40s for one session ran out") {
 			t.Errorf("the session ended as %s", e.Evidence)
 		}
 	}
-	if took := at[engine.OpFinished].Sub(at[engine.OpStarted]); took < 7*time.Second || took > 12*time.Second {
-		t.Errorf("the session took %s", took)
+	if took := at[engine.OpFinished].Sub(at[engine.OpStarted]); took < 39*time.Second || !at[engine.OpFinished].Before(last.Add(40*time.Second)) {
+		t.Errorf("the session took %s, and ended at %s, and the last change was at %s", took, at[engine.OpFinished], last)
 	}
 	if !dead(pid) || (group{id: pid}).alive() {
 		t.Error("a process of the session is left")

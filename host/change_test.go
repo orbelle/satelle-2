@@ -20,6 +20,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 type replaceable struct {
@@ -375,12 +376,14 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	a.until("each has two places", func() bool {
 		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
 	})
+	door := a.holdsContent("the door.png", "a door")
+	b.holdsContent("the door.png", "a door")
 	var goOn []func()
 	of := map[string][]string{}
 	for i := range 3 {
 		id := fmt.Sprintf("sto_stand%d", i)
 		goOn = append(goOn, a.paused(id))
-		a.raise(id)
+		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Attachments: []ledger.Attachment{door}}, ann))
 		a.atWork(id)
 		of[a.runs(id)] = append(of[a.runs(id)], id)
 	}
@@ -390,9 +393,20 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	id := of["host 2"][0]
 	leases := leasesOf(t, s, "host = 2")
 	leaves := b.overhears(`"leaves":true`)
-	if r := b.handsOver(); len(r.Work) != 1 || r.Work[0].Item != id {
+	r := b.handsOver()
+	if len(r.Work) != 1 || r.Work[0].Item != id {
 		t.Fatalf("%+v was handed over", r.Work)
 	}
+	if l := r.Work[0].Lease; l == nil || fmt.Sprint(l.ID) != leases[0] {
+		t.Errorf("the work is handed over under the lease %+v and not %s", l, leases[0])
+	}
+	reads := func(when string) {
+		t.Helper()
+		if data, err := os.ReadFile(b.copiesFor(r.Work[0].Session)[0]); err != nil || string(data) != "a door" {
+			t.Errorf("%s the agent reads %q of what came with its story: %v", when, data, err)
+		}
+	}
+	reads("after the hand-over")
 	b.serveNext(takes)
 	a.raise("sto_more")
 	a.until("another is done meanwhile", func() bool { return a.ended("sto_more") })
@@ -402,6 +416,7 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	if now := leasesOf(t, s, "host = 2"); !slices.Contains(now, leases[0]) || leaves.Load() {
 		t.Errorf("the lease was %v and is %v, and the hub was told that the host leaves: %v", leases, now, leaves.Load())
 	}
+	reads("under the new program")
 	write(t, filepath.Join(b.workDir(id), "late"), "x\n")
 	for _, let := range goOn {
 		let()
@@ -409,6 +424,7 @@ func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	for i := range 3 {
 		a.once(fmt.Sprintf("sto_stand%d", i))
 	}
+	b.noCopies()
 	it, err := a.item(id)
 	must(t, err)
 	if got := git(t, a.child, "show", it.Revision.ID+":late"); got != "x" || len(began(id)) != 1 {
