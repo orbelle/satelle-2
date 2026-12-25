@@ -9,6 +9,7 @@ import (
 	"syscall"
 
 	"github.com/orbelle/satelle/v2/host"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func (c call) startWorker() error {
@@ -17,6 +18,15 @@ func (c call) startWorker() error {
 	}
 	host.Withhold("SATELLE_AGENT_SIGNIN_PASS")
 	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY")}
+	switch does := os.Getenv("SATELLE_DOES"); does {
+	case "":
+	case staff.Lead:
+		if s.Lead = true; s.Key == "" {
+			return fmt.Errorf("a worker cannot start: a pass signs in only for work and cannot lead, so SATELLE_DOES=%s needs %s", does, signInKey)
+		}
+	default:
+		return fmt.Errorf("a worker cannot start: SATELLE_DOES is %q, and it can only be %s", does, staff.Lead)
+	}
 	needs := map[string]string{"SATELLE_SERVER": s.Server, "SATELLE_FACTORY_URL": s.From, "SATELLE_FACTORY": s.Root}
 	var lacks []string
 	if s.Key == "" {

@@ -25,6 +25,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/internal/testutil"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
@@ -58,6 +59,15 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 	if said, err := given.CombinedOutput(); err == nil || strings.TrimSpace(string(said)) != "satelle: a worker cannot start: set SATELLE_FACTORY, SATELLE_FACTORY_URL, SATELLE_REMOTE, SATELLE_SERVER" {
 		t.Errorf("with a pass and nothing else it says %v:\n%s", err, said)
 	}
+	w.env = append(slices.Clone(plain), "SATELLE_DOES=work", "SATELLE_AGENT_SIGNIN_KEY=a-key")
+	w.refused(`a worker cannot start: SATELLE_DOES is "work", and it can only be lead`, "worker", "--start")
+	w.env = append(slices.Clone(plain), "SATELLE_DOES=lead")
+	leads := w.command("worker", "--start")
+	leads.Stdin = strings.NewReader("a-pass-on-the-input\n")
+	if said, err := leads.CombinedOutput(); err == nil || strings.TrimSpace(string(said)) != "satelle: a worker cannot start: a pass signs in only for work and cannot lead, so SATELLE_DOES=lead needs SATELLE_AGENT_SIGNIN_KEY" {
+		t.Errorf("with a pass and told to lead it says %v:\n%s", err, said)
+	}
+	w.env = plain
 	out, err := w.run("worker", "nuc")
 	if err == nil {
 		t.Error("a build that is no release makes a worker")
@@ -543,6 +553,38 @@ func TestAWrongKeyIsNamed(t *testing.T) {
 	named(stranger, nil, "SATELLE_AGENT_SIGNIN_KEY="+stranger)
 	const pass = "a-pass-that-is-not-good"
 	named(pass, w.open(pass+"\n"), "SATELLE_REMOTE=rem_1")
+}
+
+func TestAContainerWhosePersonMayNotManageSaysSoAndDoesNotLead(t *testing.T) {
+	t.Parallel()
+	w, c := newWorld(t), newCloud(t)
+	w.ok("login", c.URL)
+	w.ok("join", "--as", "lead", "--no-service")
+	key := c.newKey(t, "container")
+	c.mu.Lock()
+	c.rights = []string{staff.Change, staff.See}
+	c.mu.Unlock()
+	from := w.factory
+	w.factory = w.stage
+	cmd := w.command("worker", "--start")
+	cmd.Env = append(slices.Clone(cmd.Env), "SATELLE_DOES=lead", "SATELLE_AGENT_SIGNIN_KEY="+key, "SATELLE_SERVER="+c.URL,
+		"SATELLE_FACTORY="+filepath.Join(w.stage, "new"), "SATELLE_FACTORY_URL="+from)
+	p := testutil.Start(t, cmd)
+	defer p.Kill()
+	const cause = "lead needs the right manage"
+	w.until("the log names the step and the cause", func() bool {
+		p.Alive()
+		return regexp.MustCompile(`start: join failed, and is tried again in .*` + cause).MatchString(p.Said())
+	})
+	w.until("status names the step and the cause", func() bool {
+		p.Alive()
+		return regexp.MustCompile(`this machine still starts: join\nthat failed, and is tried again: .*` + cause).MatchString(w.ok("status"))
+	})
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.prime != 0 {
+		t.Errorf("machine %d is prime", c.prime)
+	}
 }
 
 func (w *world) open(said string) (in *os.File) {

@@ -1838,7 +1838,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 |---|---|
 | `SATELLE_SERVER` | The address of the server. |
 | `SATELLE_FACTORY_URL` | The git address of the factory. It holds no sign-in. |
-| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. Without it, a pass is read from the standard input. |
+| `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
+| `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
@@ -1847,8 +1848,9 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 - A pass is one line on the standard input, so run the container with
   `--interactive` and without `--detach`. It is good once: a worker that was
   started with one cannot be started again with it.
-- It signs in, clones the factory, joins and hands the role of prime back. Until
-  that works it tries again every 30 seconds.
+- It signs in, clones the factory, joins and hands the role of prime back, unless
+  it is started to [lead](#a-container-that-leads). Until that works it tries again
+  every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
   [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once it
   has checked its agents, tools, repositories and the hub, and only the work
@@ -1859,6 +1861,41 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   container did goes on elsewhere from the record, once `machine.work_grace` is
   over. An item with no repository is not worked on here, because its files would
   be lost.
+
+### A container that leads
+
+A container can be the prime of its factory, so that a factory runs where there
+are only containers:
+
+```sh
+docker run --detach --stop-timeout 30 --env SATELLE_DOES=lead \
+  --env SATELLE_SERVER=https://satelle.example \
+  --env SATELLE_FACTORY_URL=https://git.example.com/team/factory.git \
+  --env SATELLE_AGENT_SIGNIN_KEY --env SATELLE_GIT_TOKEN ghcr.io/orbelle/satelle-2-worker:COMMIT
+```
+
+- Before the first one, apply the factory on the machine of a person, join it there
+  with `satelle join --as lead`, and let it serve until `satelle status` says
+  `0 events still to be sent`. Then end it there, or that machine stays prime. A
+  container starts with an empty disk and has only the ledger that the server has.
+- It needs a key of a person who has the right `manage`, made without `--work`:
+  `satelle key new NAME --factory FACTORY --to COMMAND`. Whoever holds this key
+  signs in as that person in that factory, so keep it as a secret.
+  `satelle key revoke NAME` ends it.
+- With a key for work, or one of a person without `manage`, the container does not
+  join. It stays at the step `join`, and its log and `satelle status` say why. With a
+  pass and no key it does not start.
+- It becomes prime when no other machine is, and it comes before the containers that
+  handed the role back. A second one that leads stands by, and takes over when the
+  first is lost.
+- Lost with its disk are the events and the commits that were not sent yet, the
+  attempts that ran, the files and logs of their sessions, and results that were set
+  aside there. What the server had is not lost.
+- When it is lost, start a new one in the same way. It fetches the ledger from the
+  server, becomes prime once the lease of 20 seconds has ended and no other machine
+  leads, and goes on with the open stories. It starts the lost work again when
+  `machine.work_grace` is over, which is 5 minutes when nothing is set.
+- An item with no repository is not worked on here either.
 
 ### Whether a worker is well
 
@@ -2733,6 +2770,7 @@ these paths and no other:
 19. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
 20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
+22. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
 
 Anything smaller is a unit test, beside the code.
 
