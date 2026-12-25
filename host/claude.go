@@ -114,6 +114,90 @@ func claudeAllow(data []byte, list []string) ([]byte, error) {
 	return made.Bytes(), err
 }
 
+const briefHook = `{"type":"command","command":"satelle brief","timeout":30}`
+
+var claudeOldCall = regexp.MustCompile(`"\$p" (hook(?:-v2)?) (claude) (\w+)`)
+
+func claudeCall(command string) (words []string, ours bool) {
+	if strings.Contains(command, ".satelle/runtime") && strings.Contains(command, "hook-binary") {
+		if m := claudeOldCall.FindStringSubmatch(command); m != nil {
+			return m[1:], true
+		}
+	}
+	return callOf(command)
+}
+
+func claudeHooks(value []byte, brief string, known func([]string) bool) ([]byte, []Hook, error) {
+	events, err := fieldsOf(value)
+	if err != nil {
+		return nil, nil, err
+	}
+	var now []jsonField
+	var taken []Hook
+	adds := json.RawMessage(`{"hooks":[` + briefHook + `]}`)
+	briefed, added := brief == "", false
+	for _, event := range events {
+		var groups, kept []json.RawMessage
+		if err := json.Unmarshal(event.value, &groups); err != nil {
+			return nil, nil, fmt.Errorf("%s is no list: %w", event.name, err)
+		}
+		for _, group := range groups {
+			parts, err := fieldsOf(group)
+			if err != nil {
+				return nil, nil, fmt.Errorf("%s: %w", event.name, err)
+			}
+			always := !slices.ContainsFunc(parts, func(f jsonField) bool { return f.name == "matcher" })
+			at := slices.IndexFunc(parts, func(f jsonField) bool { return f.name == "hooks" })
+			var handlers, stay []json.RawMessage
+			if at < 0 || json.Unmarshal(parts[at].value, &handlers) != nil {
+				return nil, nil, fmt.Errorf("%s has a group without a list of hooks", event.name)
+			}
+			for _, handler := range handlers {
+				var does struct{ Type, Command string }
+				if err := json.Unmarshal(handler, &does); err != nil {
+					return nil, nil, fmt.Errorf("%s: %w", event.name, err)
+				}
+				words, ours := claudeCall(does.Command)
+				ours = ours && does.Type == "command"
+				replaced := ours && !known(words)
+				if ours && brief == event.name && slices.Equal(words, []string{"brief"}) {
+					replaced = briefed || !always || !sameJSON(handler, []byte(briefHook))
+					briefed = briefed || !replaced
+				}
+				if replaced {
+					taken = append(taken, Hook{event.name, strings.Join(append([]string{"satelle"}, words...), " ")})
+				} else {
+					stay = append(stay, handler)
+				}
+			}
+			if len(stay) != len(handlers) {
+				parts[at].value = arrayOf(stay)
+				group = objectOf(parts)
+			}
+			if len(stay) != 0 || len(handlers) == 0 {
+				kept = append(kept, group)
+			}
+		}
+		if event.name == brief && !briefed {
+			kept = append(kept, adds)
+			briefed, added = true, true
+		}
+		if len(kept) != 0 || len(groups) == 0 {
+			now = append(now, jsonField{event.name, arrayOf(kept)})
+		}
+	}
+	if !briefed {
+		now = append(now, jsonField{brief, arrayOf([]json.RawMessage{adds})})
+		added = true
+	}
+	if !added && len(taken) == 0 {
+		return value, nil, nil
+	}
+	var made bytes.Buffer
+	err = json.Indent(&made, objectOf(now), "  ", "  ")
+	return made.Bytes(), taken, err
+}
+
 var claudeVerbs = map[string]string{"Read": reading, "Edit": editing, "Write": editing, "Bash": running}
 
 var claude = adapter{
@@ -129,6 +213,11 @@ var claude = adapter{
 		builtIn: "$defaults",
 		read:    claudeAllows,
 		write:   claudeAllow,
+	},
+	hooks: &hooks{
+		file:   ".claude/settings.json",
+		event:  "SessionStart",
+		change: claudeHooks,
 	},
 	args: func(s session) []string {
 		tools := []string{"Read", "Glob", "Grep"}

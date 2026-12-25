@@ -45,11 +45,16 @@ type Config struct {
 	Remotes      map[string]engine.Remote
 	Apply        *engine.Applies
 	Permits      map[string]string
+	Session      Session
 	Machines     map[string]string
 
 	source  string   `toml:"-"`
 	written []inFile `toml:"-"`
 	rented  string   `toml:"-"`
+}
+
+type Session struct {
+	Skill string
 }
 
 type Named struct {
@@ -230,20 +235,34 @@ type Factory struct {
 
 var errNothingApplied = errors.New("nothing is applied yet: commit " + folder + " and run apply")
 
+type NotInFactory struct{ Dir string }
+
+func (n NotInFactory) Error() string {
+	return fmt.Sprintf("%s is not in a factory: no folder above it holds %s", n.Dir, filepath.Join(folder, configFile))
+}
+
 func Find(dir string) (string, error) {
 	if root := os.Getenv("SATELLE_FACTORY"); root != "" {
 		return filepath.EvalSymlinks(root)
 	}
+	at, err := checkoutOf(dir)
+	if err != nil {
+		return "", err
+	}
+	return mainCheckout(at), nil
+}
+
+func checkoutOf(dir string) (string, error) {
 	dir, err := filepath.EvalSymlinks(dir)
 	if err != nil {
 		return "", err
 	}
 	for at := dir; ; at = filepath.Dir(at) {
 		if exists(filepath.Join(at, folder, configFile)) {
-			return mainCheckout(at), nil
+			return at, nil
 		}
 		if at == filepath.Dir(at) {
-			return "", fmt.Errorf("%s is not in a factory: no folder above it holds %s", dir, filepath.Join(folder, configFile))
+			return "", NotInFactory{dir}
 		}
 	}
 }

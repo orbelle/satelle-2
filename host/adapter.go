@@ -31,6 +31,7 @@ type adapter struct {
 	trust    *trust
 	records  func(dir string) error
 	automode *automode
+	hooks    *hooks
 }
 
 type session struct {

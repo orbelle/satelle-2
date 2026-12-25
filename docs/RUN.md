@@ -1780,6 +1780,45 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
   The command is printed: `sudo loginctl enable-linger NAME`.
 - `satelle worker --here` is the half that ssh runs there, and not for you.
 
+## Tell a session what waits
+
+An agent session that a person opens in the factory knows nothing of Satelle by itself, and may ask its questions only
+in its chat. `satelle brief` prints what it needs to know:
+
+- the name of the factory and its folder,
+- how a question is put to the operator with `satelle ask`, with the three kinds of an action, their keys and their
+  answers,
+- the words of the factory, when it has some: `session.skill` in [The files of a factory](SUBSTRATE.md),
+- what waits for the orchestrator, and which messages, to the orchestrator and from outside, have no answer.
+
+The brief has at most 8,000 characters. Each list says how many entries it has, and each entry is cut at 300 characters.
+Entries that do not fit are counted at the end of their list, as in `and 12 more: satelle status`, and that command shows
+them.
+
+It prints nothing in a folder that is no factory, and nothing to an agent, a script or a gate that Satelle started.
+
+Run this once in the checkout of the factory, so that each session of Claude Code gets the brief:
+
+```sh
+satelle claude install brief
+```
+
+- It writes a hook for `SessionStart` into `.claude/settings.json` of that checkout. Claude Code runs it when a session
+  starts, is resumed or is cleared, and again after its context was compacted.
+- Commit the file. In the worktree of a story the command changes the file of that worktree, which the story can land.
+- Whoever opens the factory needs `satelle` on the `PATH`. When the brief cannot be made, Claude Code shows the reason,
+  and the session goes on.
+- It takes away the hooks of Satelle in that file that call a command which this program does not have, such as those of
+  Satelle 1. What counts as one is a hook that only calls `satelle`, and the line that the installer of an earlier
+  program wrote. Every other hook stays, also a script of yours that calls `satelle` among other things, and so does all
+  else in the file.
+- `satelle check` names each such hook in a note until then.
+- A file that cannot be read as settings, or that is a link to a place outside of the checkout, is left as it is.
+
+For another agent program, have it run `satelle brief` when a session starts and again after its context was compacted,
+where it has a hook for that whose output the session reads. Where it has none, write in the file of instructions that it
+reads at the start, such as `AGENTS.md`, that it runs `satelle brief` first, and again after its context was compacted.
+
 ## Permit what the auto mode refuses
 
 The auto mode of Claude Code refuses some work outside of a repository that a

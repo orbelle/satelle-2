@@ -184,7 +184,10 @@ var usage = `satelle COMMAND
   status                            what needs a person, what is stopped, what runs and what waits, in the categories of
                                     the web, with the detail
   log [ID]                          the ledger
-` + automodeUsage() + `  doctor                            check everything, and change nothing
+  brief                             for an agent session that opens here: which factory this is, what waits for the
+                                    orchestrator, which messages have no answer, and how a question is put to the
+                                    operator; it prints nothing where no factory is, and nothing to what Satelle starts
+` + briefUsage() + automodeUsage() + `  doctor                            check everything, and change nothing
   help, -h, --help                  list the commands
   update                            put the newest release in the place of this program, and keep the one before
                                     beside it; a serve that runs goes on as the new one, and so does what it runs;
@@ -220,6 +223,7 @@ type call struct {
 	key         string
 	forMessage  uint64
 	environment []string
+	knows       func(words []string) bool
 }
 
 func main() {
@@ -254,7 +258,7 @@ func exitCode(err error) int {
 }
 
 func run(ctx context.Context, args []string, out io.Writer) error {
-	c := call{ctx: ctx, out: out, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey)}
+	c := call{ctx: ctx, out: out, colours: isTerminal(os.Stdout), environment: os.Environ(), key: host.Withhold(signInKey), knows: known}
 	if len(args) == 0 {
 		root, err := here()
 		if err != nil || !isTerminal(os.Stdin) || !isTerminal(os.Stdout) {
@@ -267,16 +271,7 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.FindsFiles {
 		return host.Files(out, args)
 	}
-	if slices.Contains(host.Automodes(), name) {
-		if strings.Join(args, " ") != installAutomode {
-			return errUsage
-		}
-		name, args = installAutomode, []string{name}
-	}
-	if (name == "story" || name == "key" || name == "service" || name == "remote" || name == "action" || name == "schedule" || name == "message" || name == "process") && len(args) != 0 {
-		name += " " + args[0]
-		args = args[1:]
-	}
+	name, args = resolved(name, args)
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -328,6 +323,28 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return do.run(c, f)
 }
 
+func resolved(name string, args []string) (string, []string) {
+	does := strings.Join(args, " ")
+	switch {
+	case does == installAutomode && slices.Contains(host.Automodes(), name), does == installBrief && slices.Contains(host.Briefed(), name):
+		return does, []string{name}
+	case slices.Contains(groups, name) && len(args) != 0:
+		return name + " " + args[0], args[1:]
+	}
+	return name, args
+}
+
+func known(words []string) bool {
+	if len(words) == 0 {
+		return true
+	}
+	name, _ := resolved(words[0], words[1:])
+	_, first := anywhere[name]
+	_, second := outside[name]
+	_, third := commands[name]
+	return first || second || third || name == host.FindsFiles
+}
+
 func here() (string, error) {
 	dir, err := os.Getwd()
 	if err != nil {
@@ -369,6 +386,8 @@ func (c call) version() error {
 	return errUsage
 }
 
+var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process"}
+
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
 	"-h":      call.help,
@@ -391,6 +410,8 @@ var outside = map[string]func(call, string) error{
 	"service add":     call.serviceAdd,
 	"service drop":    call.serviceDrop,
 	"service run":     call.serviceRun,
+	"brief":           call.brief,
+	installBrief:      call.installBrief,
 }
 
 var onlyRead = []string{"story ls", "story show", "status", "log"}

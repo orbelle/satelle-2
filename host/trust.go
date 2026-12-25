@@ -24,10 +24,10 @@ func (t *trust) read(home string) (path string, data []byte, err error) {
 	return path, data, err
 }
 
-func (t *trust) list(path string, data []byte) (folders []string, start, end int, err error) {
+func keyAt(path string, data []byte, name string) (start, end int, err error) {
 	var object map[string]json.RawMessage
 	if json.Unmarshal(data, &object) != nil || object == nil {
-		return nil, 0, 0, fmt.Errorf("%s is not plain JSON, and it is left as it is", path)
+		return 0, 0, fmt.Errorf("%s is not plain JSON, and it is left as it is", path)
 	}
 	read := json.NewDecoder(bytes.NewReader(data))
 	read.Token()
@@ -35,12 +35,31 @@ func (t *trust) list(path string, data []byte) (folders []string, start, end int
 		key, _ := read.Token()
 		var value json.RawMessage
 		if err := read.Decode(&value); err != nil {
-			return nil, 0, 0, err
+			return 0, 0, err
 		}
-		if key == t.key {
+		if key == name {
 			end = int(read.InputOffset())
 			start = end - len(value)
 		}
+	}
+	return start, end, nil
+}
+
+func withMember(data []byte, name, value string) string {
+	at := bytes.IndexByte(data, '{') + 1
+	before, after := string(data[:at]), string(data[at:])
+	added := "\n  \"" + name + "\": " + value
+	if strings.TrimSpace(after) != "}" {
+		added += ","
+	} else {
+		added += "\n"
+	}
+	return before + added + after
+}
+
+func (t *trust) list(path string, data []byte) (folders []string, start, end int, err error) {
+	if start, end, err = keyAt(path, data, t.key); err != nil {
+		return nil, 0, 0, err
 	}
 	if start != 0 && json.Unmarshal(data[start:end], &folders) != nil {
 		return nil, 0, 0, fmt.Errorf("%s of %s is no list of folders, and it is left as it is", t.key, path)
@@ -70,25 +89,17 @@ func (t *trust) add(home, dir string) error {
 	if err != nil {
 		return err
 	}
-	before, after, added := "", "", "["+string(name)+"]"
+	made := ""
 	switch {
 	case len(folders) != 0:
 		inner := strings.TrimRight(strings.TrimSuffix(string(data[start:end]), "]"), " \t\r\n")
-		before, after = string(data[:start])+inner, string(data[start:end])[len(inner):]+string(data[end:])
-		added = ", " + string(name)
+		made = string(data[:start]) + inner + ", " + string(name) + string(data[start:end])[len(inner):] + string(data[end:])
 	case start != 0:
-		before, after = string(data[:start]), string(data[end:])
+		made = string(data[:start]) + "[" + string(name) + "]" + string(data[end:])
 	default:
-		at := bytes.IndexByte(data, '{') + 1
-		before, after = string(data[:at]), string(data[at:])
-		added = "\n  \"" + t.key + "\": " + added
-		if strings.TrimSpace(after) != "}" {
-			added += ","
-		} else {
-			added += "\n"
-		}
+		made = withMember(data, t.key, "["+string(name)+"]")
 	}
-	return replaceKept(path, before+added+after)
+	return replaceKept(path, made)
 }
 
 func (t *trust) record(dir string) error {
