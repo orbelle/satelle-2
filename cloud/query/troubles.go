@@ -279,6 +279,9 @@ func Listed(applied engine.Applied, state engine.State, due []engine.Action, now
 	}
 	acted := actedOn(applied, state, due, now, gone)
 	return slices.DeleteFunc(slices.Clone(state.Troubles), func(t engine.Trouble) bool {
+		if t.Call != nil {
+			return false
+		}
 		if t.Queue != "" && acted[actedKey("", t.Queue)] {
 			return true
 		}

@@ -716,7 +716,29 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 	if len(t.Items) != 0 {
 		under = append(under, stopsOf(t))
 	}
-	return plainly(under...)
+	if t.Done != nil {
+		stays := "it stays until its cause is gone"
+		if t.Done.Past {
+			stays = "it got worse since"
+		}
+		under = append(under, fmt.Sprintf("resolved by %s, %s: %s; %s", t.Done.By, clock(t.Done.At), t.Done.Reason, stays))
+	}
+	if t.Answered != nil {
+		under = append(under, answeredBy(*t.Answered)+", "+clock(t.Answered.At))
+	}
+	lines := plainly(under...)
+	if t.Call == nil {
+		return lines
+	}
+	question := host.Action{ID: t.ID, Since: t.Call.At, Call: t.Call.Call, Mark: t.Call.Mark}
+	if !t.Asked() {
+		return append(append(lines, textOf(question)...), plainly(t.Call.NoRoom())...)
+	}
+	return append(lines, asked(question)...)
+}
+
+func answeredBy(r engine.Replied) string {
+	return strings.TrimSuffix(fmt.Sprintf("%s answered %q with %s: %s", r.By, r.Call.Title, r.Says(), r.Note), ": ")
 }
 
 func stopsOf(t engine.Trouble) string {
@@ -1408,6 +1430,27 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 			if len(t.Items) != 0 {
 				said.Reason += "; " + stopsOf(t)
 			}
+		}
+	case engine.OpTroubleResolved, engine.OpTroubleAsked, engine.OpTroubleAnswered:
+		var t engine.TroubleAct
+		json.Unmarshal(e.Evidence, &t)
+		_, act, _ := strings.Cut(e.Did, ".")
+		r := t.Replied()
+		what, said.Reason = []string{act}, t.Reason
+		switch {
+		case t.Ends:
+			what = append(what, "and ended", t.Kind+":", plain(t.Title))
+		case e.Did == engine.OpTroubleResolved:
+			what = append(what, t.Kind+":", plain(t.Title))
+		case e.Did == engine.OpTroubleAsked:
+			what = append(what, r.Call.Kind, "about", t.Kind, "for operator:", plain(r.Call.Title))
+			said.Reason = r.Call.Reason
+			if r.Call.Only != "" {
+				said.Reason += "; " + onlyYou + " have: " + r.Call.Only
+			}
+		default:
+			what = append(what, plain(answerOf(r)))
+			said.Reason = t.Note
 		}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))

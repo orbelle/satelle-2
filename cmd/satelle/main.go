@@ -77,7 +77,9 @@ var usage = `satelle COMMAND
   answer ID GATE yes|no REASON      answer what a person is asked
   ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
-                                    in the file proposes what only the operator has for it
+                                    in the file proposes what only the operator has for it; with the number of a
+                                    blocker or limit in place of ITEM it asks about that, with a do or a decide, and
+                                    prints the same number
   reply ACTION done|cannot|NUMBER|none|once|always|yes|no|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question;
@@ -86,7 +88,8 @@ var usage = `satelle COMMAND
                                     where actions are for the orchestrator first, it answers too, with its reason in
                                     NOTE, until the action is marked only you;
                                     yes and no are for the question of a gate, with the reason in NOTE, and only the
-                                    person that the gate names gives them, as with answer
+                                    person that the gate names gives them, as with answer;
+                                    a blocker or limit takes an answer only while the operator is asked about it
   take-back ANSWER [REASON]         for whoever may answer the action: take back an answer to it, by the number that reply
                                     printed and the log shows, until work on the item goes on; the action is open again
   action pass ID [--for NUMBER] REASON
@@ -99,6 +102,9 @@ var usage = `satelle COMMAND
   action withdraw ID [--for NUMBER] REASON
                                     for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
+  action resolve ID [--for NUMBER] REASON
+                                    for the orchestrator: say what was done about a blocker or limit; one that Satelle
+                                    found stays with that until its cause is gone, and any other ends
   seen N                            say that you saw what status names with this number
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
                                     reached the branch without one; said again, the last word counts
@@ -454,6 +460,7 @@ var commands = map[string]command{
 	"explain":           {3, -1, call.explain},
 	"action pass":       {2, -1, call.actionPass},
 	"action withdraw":   {2, -1, call.actionWithdraw},
+	"action resolve":    {2, -1, call.actionResolve},
 	"message tell":      {1, 2, call.messageTell},
 	"message answer":    {1, 2, call.messageAnswer},
 	"message decline":   {4, -1, call.messageDecline},

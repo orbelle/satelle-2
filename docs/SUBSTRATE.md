@@ -2068,7 +2068,9 @@ The agent or the command of a step can end its work with an action in place of a
 under `people` in `satelle.toml` with the right `answer` where the factory describes roles, does it, decides it or
 permits it, and the step runs again with the answer. The script or the agent of a gate asks for none, and a gate with a
 person and its words opens one by itself: see "The question of a gate". The orchestrator adds one to an open item with a file of the same keys: see "Actions for the operator" in
-[Running a factory](RUN.md).
+[Running a factory](RUN.md). With the same keys the orchestrator asks about a blocker or a limit. That question is a `do`
+or a `decide`, has no `moves`, for there is no item to move, and is not reviewed under `actions.do` or `actions.decide`:
+see "What holds the factory back" there.
 
 | Key | What it says |
 |---|---|
@@ -2296,6 +2298,8 @@ allow_at_once = 1
   did not add the action itself. `satelle action pass` is refused for it, also for the question of a gate. One that is
   still reviewed, that its review left to the orchestrator, or that waits for the orchestrator first, does not count.
   The question of a gate never counts and never waits for room.
+- A question about a blocker or a limit counts as well, and waits for room in the same line. `satelle status` then has
+  the reason under the blocker, which is for the orchestrator until there is room.
 - An action that would go to the operator when the limit is reached waits: one that needs no review, one that passed it,
   and one that `satelle action pass` let through. The operator does not see it and cannot answer it. Its item takes no
   place on a machine. `satelle status` lists it under Stopped, with the reason that the limit is reached.

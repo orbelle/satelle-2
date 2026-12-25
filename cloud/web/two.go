@@ -32,7 +32,7 @@ const (
 	readDoes = `Reads one or more factories in one call, or waits for a change in them. All keys are optional; with none it lists the factories and how much needs a person in each.
 Parts with rows, each asked for as {"where":{FIELD:VALUE or [VALUES] or {"min","max","older":"2h","newer"}},"give":[FIELDS],"order":["-FIELD"],"most":N,"skip":N}, all optional. {} gives short rows. Their fields, the short ones first:
 - stories: id title step since reason; parked ended on_hold category tags repository raised raised_by release
-- actions, the questions to the operator (for=person) or the orchestrator (for=orchestrator), without stories that stand still: id item title kind for since; step gate reason options steps. With kind blocker or limit it is what holds the factory back, also for=nobody, and takes no answer; follows until machines stops
+- actions, the questions to the operator (for=person) or the orchestrator (for=orchestrator), without stories that stand still: id item title kind for since; step gate reason options steps. With kind blocker or limit it is what holds the factory back, also for=nobody, and is answered only in a terminal, while for=person; follows until machines stops question answered resolved
 - runs, the work under way: id item step gate agent machine since; title attempt
 - events, the ledger, newest first: id at actor did item reason; step machine evidence
 - messages, releases, machines

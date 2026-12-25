@@ -180,6 +180,22 @@ func TestATroubleOfAnItemThatAlreadyWaitsAsAnActionIsNotListedAgain(t *testing.T
 	}
 }
 
+func TestATroubleThatWasPassedOnIsListedOnceForTheOperator(t *testing.T) {
+	t.Parallel()
+	f := facts(asksThem("sto_a"))
+	question := engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: "Buy a quill", Reason: "none is left", Steps: []string{"Go to the shop"}}, ID: 21, At: noon, For: engine.ForPerson}
+	f.State.Troubles = []engine.Trouble{{ID: 21, Key: "step-sto_a", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "cannot be done", Reason: "no quill", Items: []string{"sto_a"}, Told: engine.Told{Call: &question}}}
+	f.Due = func() ([]engine.Action, error) {
+		return []engine.Action{{Item: "sto_a", Step: "open", Kind: engine.KindWait}}, nil
+	}
+	rows := rowsOf(t, f, `"actions":{"where":{"kind":"blocker"},"give":["id","for","title","reason","steps","question"]}`)
+	want := map[string]any{"id": 21.0, "for": "person", "title": "cannot be done", "reason": "no quill", "steps": []any{"Go to the shop"},
+		"question": map[string]any{"kind": "do", "title": "Buy a quill", "reason": "none is left"}}
+	if len(rows) != 1 || fmt.Sprint(rows[0]) != fmt.Sprint(want) {
+		t.Errorf("the operator gets %v, and not once %v", rows, want)
+	}
+}
+
 func TestABlockerIsGivenOnlyToWhoMaySeeTheFactory(t *testing.T) {
 	t.Parallel()
 	f := facts(asksThem("sto_mine"), story("sto_theirs", "open", time.Hour))
