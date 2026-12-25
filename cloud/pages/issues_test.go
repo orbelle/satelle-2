@@ -632,7 +632,7 @@ func (w *world) clears(person, key string, seen ...string) (left string) {
 	return w.pageOf(person, atNow)
 }
 
-func (w *world) follows() (stop func()) {
+func (w *world) follows() {
 	ctx, cancel := context.WithCancel(context.Background())
 	done := make(chan struct{})
 	w.still = true
@@ -641,11 +641,16 @@ func (w *world) follows() (stop func()) {
 		w.handler.(*pages.Pages).Run(ctx, log.New(w.t.Output(), "", 0))
 	}()
 	synctest.Wait()
-	return func() {
+	w.t.Cleanup(func() {
 		cancel()
 		<-done
 		time.Sleep(time.Hour)
-	}
+	})
+}
+
+func elapse(after time.Duration) {
+	time.Sleep(after)
+	synctest.Wait()
 }
 
 func limited(fallback string, at time.Time) []cloud.Agent {
@@ -733,19 +738,18 @@ func TestAClearedIssueComesBackWhenItsTroubleBeginsAgainOrGetsWorse(t *testing.T
 		} {
 			w := newWorld(t)
 			w.source.beat(c.first...)
-			stop := w.follows()
+			w.follows()
 			if left := w.clears("ann", c.key); slices.Contains(issuesOf(left), c.key) {
 				t.Errorf("%s: it is not gone once it was cleared", when)
 			}
 			for _, hosts := range c.then {
-				time.Sleep(10 * time.Second)
+				elapse(10 * time.Second)
 				w.source.beat(hosts...)
 			}
-			time.Sleep(10 * time.Second)
+			elapse(10 * time.Second)
 			if !slices.Contains(issuesOf(w.page(home)), c.key) {
 				t.Errorf("%s: the cleared issue did not come back", when)
 			}
-			stop()
 		}
 	})
 }
@@ -763,13 +767,13 @@ func TestAClearedIssueStaysAwayWhileItsTroubleIsTheSame(t *testing.T) {
 		first.Offer = roomIn(first.Offer, `{"items":1,"since":"1999-12-31T22:00:00Z","full":[4]}`)
 		troubled := []cloud.Host{first, second}
 		w.source.beat(troubled...)
-		defer w.follows()()
+		w.follows()
 		message := fmt.Sprint("issue-message-", mail)
 		w.clears("ann", message)
 		w.clears("ann", "issue-room")
 		stays := func(when string) {
 			t.Helper()
-			time.Sleep(10 * time.Second)
+			elapse(10 * time.Second)
 			w.equal(when+", the issues", issuesOf(w.page(home)))
 		}
 		stays("at first")

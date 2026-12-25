@@ -168,7 +168,7 @@ func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 			})
 			w.raise("sto_1")
 			w.queued("sto_1")
-			stop := w.follows()
+			w.follows()
 			var ask, mark string
 			open := func() (body string) {
 				t.Helper()
@@ -189,23 +189,22 @@ func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
 			if body := open(); strings.Contains(body, shown) || told() {
 				t.Errorf("%s: at first it shows the issue, or is told to fetch itself", path)
 			}
-			time.Sleep(2*time.Hour - time.Second)
+			elapse(2*time.Hour - time.Second)
 			if told() {
 				t.Errorf("%s: it is told to fetch itself before the time is over", path)
 			}
-			time.Sleep(time.Second)
+			elapse(time.Second)
 			if !told() {
 				t.Errorf("%s: it is not told to fetch itself once the time is over", path)
 			}
-			time.Sleep(10 * time.Second)
+			elapse(10 * time.Second)
 			if body := open(); !strings.Contains(body, shown) || told() {
 				t.Errorf("%s: the new page does not show the issue, or is told to fetch itself again", path)
 			}
-			time.Sleep(time.Hour)
+			elapse(time.Hour)
 			if told() {
 				t.Errorf("%s: it is told to fetch itself again later", path)
 			}
-			stop()
 		}
 	})
 }
