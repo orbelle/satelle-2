@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
 )
 
 const (
@@ -436,7 +437,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	}
 	l := g.governor.next(now, c.Machine.Load, c.Machine.Items, measures)
 	if c.Machine.steady {
-		l.Why = dynamicKey + " is false for this machine"
+		l.Why = engine.RunningDynamic + " is false for this machine"
 	}
 	return f.keepLoad(l)
 }

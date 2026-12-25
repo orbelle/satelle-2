@@ -20,8 +20,8 @@ How much a machine and the factory take, and whether a remote is on, is in none 
 
 ## Running settings
 
-These are changed while the factory runs, with `satelle setting`, and need no apply, no restart and no story. They are
-kept in the ledger, which is in the database of the factory and which every machine has a copy of.
+These are changed while the factory runs, with `satelle setting` or on the page Machines, and need no apply, no
+restart and no story. They are kept in the ledger, which is in the database of the factory and which every machine has a copy of.
 
 | Key | What it says | Without it |
 |---|---|---|

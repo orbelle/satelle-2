@@ -1,0 +1,305 @@
+package pages_test
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"net/url"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func (w *world) takesOver(changes ...engine.RunningChange) {
+	w.t.Helper()
+	w.must(w.book.TakeRunning(changes, "taken over from satelle.toml", machine))
+}
+
+func (w *world) sets(by engine.Actor, reason, machine string, pairs ...string) {
+	w.t.Helper()
+	var changes []engine.RunningChange
+	for _, pair := range pairs {
+		key, to, _ := strings.Cut(pair, "=")
+		changes = append(changes, engine.RunningChange{Key: key, Machine: machine, To: to})
+	}
+	w.must(w.book.SetRunning(changes, reason, func(engine.Running) error { return nil }, by))
+}
+
+func (w *world) carriesOut(a cloud.Act) {
+	w.t.Helper()
+	var pairs []string
+	for _, s := range a.Settings {
+		pairs = append(pairs, s.Key+"="+s.To)
+	}
+	w.sets(as(a), a.Reason, a.At, pairs...)
+}
+
+func staffedRoles(set *engine.Set) {
+	set.Roles = map[string][]string{"patron": {}, "developer": {"ask", "follow", "see", "change"}, "admin": {"ask", "follow", "see", "change", "answer", "manage"}}
+	set.People = map[string][]string{"ann": {"patron", "admin"}, "bo": {"developer"}}
+}
+
+func settable(t *testing.T) *world {
+	t.Helper()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		staffedRoles(set)
+		set.Remotes = map[string]engine.Remote{"far": {Tries: 1}, "near": {Tries: 1}}
+	})
+	nuc, attic := working(4, "nuc"), working(5, "attic")
+	w.source.beat(nuc, attic)
+	return w
+}
+
+func (w *world) formOfSettings(key, about, person string) (o offered, there bool) {
+	w.t.Helper()
+	for _, o := range forms(w.lands(opens(plants, key), "Person", person).Body.String()) {
+		if o.fields.Get("what") == cloud.ActSetting && o.fields.Get("about") == about {
+			return o, true
+		}
+	}
+	return offered{}, false
+}
+
+var aControl = regexp.MustCompile(`<(?:input|select|textarea)\b[^>]*>|<button type="submit"`)
+
+func TestMachinesShowsTheValuesInForce(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	is := func(when, nuc, attic string) {
+		t.Helper()
+		for key, want := range map[string]string{"machine-4": nuc, "machine-5": attic} {
+			row := w.line(plants, key)
+			if got := words(between(row, `<td class="dynamic"`, `<td class="whose"`)); !strings.HasSuffix(got, want) {
+				t.Errorf("%s the row of %s says %q, and not %q", when, key, got, want)
+			}
+		}
+	}
+	is("before the values of the files are taken over", "— —", "— —")
+	w.has("before that, the opened machine", w.openedAt(plants, "machine-4"), "has not taken over the values of the files yet")
+	w.takesOver(engine.RunningChange{Key: engine.RunningDynamic, Machine: "nuc", To: "false"})
+	is("with a value from the files", "no 1", "yes 1")
+	w.sets(patron, "there is room", "", "machine.items=8")
+	is("with a value for every machine", "no 8", "yes 8")
+	w.sets(patron, "it is hot", "nuc", "machine.items=3", "machine.dynamic=true")
+	is("with one of its own", "yes 3", "yes 8")
+	w.sets(patron, "the accounts bear no more", "", "parallel.limit=5")
+	is("with the limit of the factory below it", "yes 3", "yes 5")
+	w.has("the opened machine that is held down", w.openedAt(plants, "machine-5"), "Most stories 5 instead of 8, held down by parallel.limit, of every machine, set by ann at")
+	w.sets(patron, "it is cool", "nuc", "machine.items=")
+	is("with that taken back", "yes 5", "yes 5")
+}
+
+func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.takesOver()
+	w.sets(patron, "I work at it", "nuc", "machine.items=4")
+	w.sets(patron, "all of them", "", "machine.load.cpu=70", "machine.load.down=1m", "machine.load.up=3m")
+	const own, every, follows = "machine nuc", cloud.AboutMachines, `http-equiv="refresh"`
+	open := func(person string) string {
+		return between(w.lands(opens(plants, "machine-4"), "Person", person).Body.String(), `<tr class="detail">`, "</tr>")
+	}
+	for person, may := range map[string]bool{"ann": true, "bo": false, "eve": false} {
+		text := open(person)
+		w.has("the machine opened by "+person, words(text), "Dynamic yes the usual value", "Most stories 4 of this machine, set by ann at 20", ": I work at it",
+			"machine.load.cpu 70 of every machine, set by ann", "machine.pressure.io not set", "For every machine without a value of its own")
+		if fields := aControl.FindAllString(text, -1); (len(fields) != 0) != may {
+			t.Errorf("%s is offered the fields %q", person, fields)
+		}
+		for _, about := range []string{own, every} {
+			if _, there := w.formOfSettings("machine-4", about, person); there != may {
+				t.Errorf("%s is offered a form about %s: %t", person, about, there)
+			}
+		}
+	}
+	backs := func(about string) string {
+		o, _ := w.formOfSettings("machine-4", about, "ann")
+		body := open("ann")
+		at := strings.Index(body, `action="`+html.EscapeString(o.action)+`"`)
+		var keys []string
+		for _, m := range regexp.MustCompile(`name="back" value="([^"]*)"`).FindAllStringSubmatch(between(body[at:], "", "</form>"), -1) {
+			keys = append(keys, m[1])
+		}
+		return strings.Join(keys, " ")
+	}
+	if got := backs(own); got != "machine.items" {
+		t.Errorf("of the machine %q can be taken back", got)
+	}
+	if got := backs(every); got != "machine.load.cpu machine.load.down machine.load.up" {
+		t.Errorf("of every machine %q can be taken back", got)
+	}
+
+	o, _ := w.formOfSettings("machine-4", own, "ann")
+	at := opens(plants, "machine-4")
+	got := w.post(o, "set.machine.items", " 2 ", "set.machine.dynamic", "", "set.machine.load.cpu", "", "reason", "it is hot")
+	if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != at+"#machine-4" || len(w.source.acts) != 1 {
+		t.Fatalf("the press answers %d, leads to %s, and stored is %+v", got.Code, to, w.source.acts)
+	}
+	first := w.last()
+	if fmt.Sprint(first.Settings) != "[{machine.items 2}]" || first.About != own || first.At != "nuc" || first.Reason != "it is hot" {
+		t.Errorf("the act is %+v", first)
+	}
+	w.shows(at, "ann asked: set machine.items to 2 on nuc waits")
+	if _, there := w.formOfSettings("machine-4", own, "ann"); there || !strings.Contains(w.page(at), follows) || strings.Contains(w.page(plants), follows) {
+		t.Error("while a change waits the opened machine has a form, or does not follow it by itself")
+	}
+	w.carriesOut(first)
+	w.shows(at, "set machine.items to 2 on nuc was carried out", "Most stories 2 of this machine", "it is hot")
+	if strings.Contains(w.page(at), follows) {
+		t.Error("the page asks again when nothing waits")
+	}
+
+	o, there := w.formOfSettings("machine-4", own, "ann")
+	if !there {
+		t.Fatal("after a change the machine has no form")
+	}
+	w.post(o, "back", "machine.items", "reason", "it is cool")
+	if a := w.last(); fmt.Sprint(a.Settings) != "[{machine.items }]" {
+		t.Errorf("taking it back is %+v", a)
+	}
+	w.shows(at, "take back machine.items on nuc waits")
+	w.source.acts[len(w.source.acts)-1].Event = 0
+	w.refuse(w.last(), "the prime will not")
+	w.shows(at, "take back machine.items on nuc was refused : the prime will not", "Most stories 2")
+
+	o, _ = w.formOfSettings("machine-4", every, "ann")
+	w.post(o, "set.machine.load.cpu", "60", "reason", "all are hot")
+	if a := w.last(); a.About != every || a.At != "" || fmt.Sprint(a.Settings) != "[{machine.load.cpu 60}]" {
+		t.Errorf("the change for every machine is %+v", a)
+	}
+	w.shows(opens(plants, "machine-5"), "set machine.load.cpu to 60 waits")
+}
+
+func TestAnOpenedRemoteIsSwitchedAndItsLimitIsChangedThere(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.takesOver(engine.RunningChange{Key: "remotes.near.limit", To: "2"})
+	row := func(when, name, want string) {
+		t.Helper()
+		if got := words(w.line(plants, "remote-"+name)); got != want {
+			t.Errorf("%s the line is %q, and not %q", when, got, want)
+		}
+	}
+	row("with no limit", "far", "far on 0 not set")
+	row("with a limit", "near", "near on 0 2")
+	const about, key = "remote far", "remote-far"
+	w.has("the opened remote", w.openedAt(plants, key), "On yes the usual value", "Limit not set")
+	if text := between(w.lands(opens(plants, key), "Person", "bo").Body.String(), `<tr class="detail">`, "</tr>"); aControl.MatchString(text) || !strings.Contains(words(text), "On yes") {
+		t.Errorf("somebody without the right reads %s", text)
+	}
+	o, _ := w.formOfSettings(key, about, "ann")
+	if got := w.post(o, "set.remotes.far.on", "false", "set.remotes.far.limit", "3", "reason", "The provider is down"); got.Header().Get("Location") != opens(plants, key)+"#"+key {
+		t.Errorf("the press answers %d and leads to %s", got.Code, got.Header().Get("Location"))
+	}
+	if a := w.last(); fmt.Sprint(a.Settings) != "[{remotes.far.limit 3} {remotes.far.on false}]" || a.About != about || a.At != "" {
+		t.Fatalf("the act is %+v", a)
+	}
+	w.carriesOut(w.last())
+	row("switched off here", "far", "far off 0 3")
+	w.has("the opened remote", w.openedAt(plants, key), "was carried out", "On no of the factory, set by ann at", "Limit 3 of the factory, set by ann at", "The provider is down", "Take back")
+	w.must(w.book.SwitchRemotes(false, "a storm", patron))
+	row("with all switched off", "near", "near off 0 2")
+	w.has("the opened remote", w.openedAt(plants, "remote-near"), "near is off: switched off by ann at", "a storm", "On yes the usual value")
+}
+
+func TestAValueThatCannotBeIsRefusedBeforeItIsSent(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.source.staffed = true
+	w.takesOver()
+	form := func() offered {
+		o, there := w.formOfSettings("machine-4", "machine nuc", "ann")
+		if !there {
+			t.Fatal("there is no form")
+		}
+		return o
+	}
+	for _, c := range []struct {
+		fields []string
+		code   int
+		want   string
+	}{
+		{[]string{"set.machine.items", "0", "reason", "why"}, http.StatusBadRequest, `machine.items cannot be "0": it is a whole number of at least 1.`},
+		{[]string{"set.machine.load.cpu", "101", "reason", "why"}, http.StatusBadRequest, "it is a percentage from 0 to 100"},
+		{[]string{"set.machine.colour", "red", "reason", "why"}, http.StatusBadRequest, `"machine.colour" is no running setting`},
+		{[]string{"set.parallel.limit", "3", "reason", "why"}, http.StatusBadRequest, "no machine has one of its own"},
+		{[]string{"set.machine.items", " ", "reason", "why"}, http.StatusBadRequest, "Nothing is changed."},
+		{[]string{"set.machine.items", "3", "reason", " "}, http.StatusBadRequest, "needs a reason"},
+	} {
+		if got := w.post(form(), c.fields...); got.Code != c.code || !strings.Contains(got.Body.String(), c.want) {
+			t.Errorf("%q answers %d: %s", c.fields, got.Code, got.Body)
+		}
+	}
+	w.source.person = "bo"
+	o := offered{action: home + "acts/" + idOf(1), fields: url.Values{"what": {cloud.ActSetting}, "about": {"machine nuc"}, "at": {"nuc"}, "set.machine.items": {"3"}, "reason": {"why"}}}
+	if got := w.post(o); got.Code != http.StatusForbidden || !strings.Contains(got.Body.String(), "the right answer") {
+		t.Errorf("somebody without the right is answered %d: %s", got.Code, got.Body)
+	}
+	if len(w.source.acts) != 0 {
+		t.Errorf("stored is %+v", w.source.acts)
+	}
+}
+
+func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.takesOver()
+	w.sets(patron, "all of them", "", "machine.load.cpu=70", "machine.load.down=1m", "machine.load.up=3m")
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	reach := func(what, selector string) {
+		t.Helper()
+		for range 80 {
+			c.Press("Tab")
+			var at struct{ There, Seen bool }
+			c.Run(fmt.Sprintf("(e => ({There: e.matches(%q), Seen: getComputedStyle(e).outlineStyle !== 'none' && parseFloat(getComputedStyle(e).outlineWidth) >= 2}))(document.activeElement)", selector), &at)
+			if at.There {
+				if !at.Seen {
+					t.Errorf("%s has the keyboard and does not show it", what)
+				}
+				return
+			}
+		}
+		t.Fatalf("the keyboard does not reach %s", what)
+	}
+	for n, scheme := range []string{"light", "dark"} {
+		w.chosen(c, base, plants, scheme, 360)
+		reach("the machine", "#machine-4 .turn")
+		c.Press("Enter")
+		c.Wait("document.querySelector('#machine-4 + tr.detail .settings button')")
+		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+		var wide []string
+		c.Run(`[document.documentElement, ...document.querySelectorAll('.opened, .opened *')].filter(e => e.getClientRects().length && (e.getBoundingClientRect().right > innerWidth || getComputedStyle(e).display !== 'inline' && e.localName !== 'option' && e.scrollWidth > e.clientWidth + 1)).map(e => e.localName + '.' + e.className + ' ' + e.textContent.trim().slice(0, 40))`, &wide)
+		if len(wide) != 0 {
+			t.Errorf("%s: at 360 pixels these are cut or too wide: %q", scheme, wide)
+		}
+		var bad []string
+		if c.Run(unreadable, &bad); len(bad) != 0 {
+			t.Errorf("%s: these are below 4.5:1: %q", scheme, bad)
+		}
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			c.Shoot(filepath.Join(dir, "settings-"+scheme+".png"))
+		}
+		value := fmt.Sprint(n + 2)
+		reach("the field", `[name="set.machine.items"]`)
+		c.Type(value)
+		reach("the reason", ".settings [name=reason]")
+		c.Type("w")
+		reach("the button", ".settings button")
+		c.Press("Enter")
+		c.Wait("location.hash === '#machine-4' && document.readyState === 'complete' && document.querySelector('.opened').textContent.includes('waits')")
+		a := w.last()
+		if len(w.source.acts) != n+1 || fmt.Sprint(a.Settings) != "[{machine.items "+value+"}]" || a.Reason != "w" {
+			t.Fatalf("%s: the press sent %+v", scheme, w.source.acts)
+		}
+		w.carriesOut(a)
+		c.Wait("document.querySelector('.opened')?.textContent.includes('was carried out') && document.querySelector('#machine-4 .most').textContent === '" + value + "'")
+	}
+}

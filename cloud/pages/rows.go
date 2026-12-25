@@ -59,6 +59,7 @@ type row struct {
 	Deeds    []deed
 	Member   *member
 	Messages *messages
+	Settings []settings
 }
 
 type cell struct {
@@ -244,10 +245,39 @@ func (m machine) alias() string {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Whose", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Dynamic", "Most stories", "Whose", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
-		t.Rows = append(t.Rows, row{Key: m.key(), Cells: append([]cell{{Class: "says", Title: m.Called}, {Class: "alias", Text: m.alias()}, {Class: "whose", Text: cmp.Or(m.whose(), none)}}, p.facts(m)...)})
+		r := p.row(m.key(), m.Called)
+		dynamic, most := p.running(m)
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "dynamic", Label: "dynamic", Text: dynamic}, cell{Class: "most", Label: "most stories", Text: most}, cell{Class: "whose", Text: cmp.Or(m.whose(), none)})
+		r.Cells = append(r.Cells, p.facts(m)...)
+		if r.Open {
+			r.Settings = p.settingsOf(m)
+			r.Leads = point{Href: p.Base + atStatus + "?" + url.Values{"open": {r.Key}}.Encode() + "#" + url.PathEscape(r.Key), Text: "Its status"}
+		}
+		t.Rows = append(t.Rows, r)
+	}
+	return t
+}
+
+func (p page) Remotes() table {
+	t := p.table("remotes", "No remote is applied.", "Remote", "State", "Machines", "Limit")
+	t.Class = "remotes"
+	for _, s := range p.Content.(plant).Remotes {
+		state, limit := "off", "not set"
+		if s.On {
+			state = "on"
+		}
+		if s.Most != 0 {
+			limit = fmt.Sprint(s.Most)
+		}
+		r := p.row("remote-"+s.Name, s.Name)
+		r.Cells = append(r.Cells, cell{Class: "state", Label: "state", Text: state}, cell{Class: "there", Label: "machines", Text: fmt.Sprint(s.Open)}, cell{Class: "limit", Label: "limit", Text: limit})
+		if r.Open {
+			r.Settings = p.settingsOfRemote(r.Key, s)
+		}
+		t.Rows = append(t.Rows, r)
 	}
 	return t
 }

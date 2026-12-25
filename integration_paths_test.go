@@ -30,6 +30,7 @@ var paths = []string{
 	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
+	"TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",

@@ -72,7 +72,7 @@ func wordy(t *testing.T) *world {
 	return w
 }
 
-func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
+func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 	w := wordy(t)
 	c, _ := w.chromium(home)
 	base := originOf(c)
@@ -111,7 +111,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 			filter("running"): {entry, "stage who updated|says"},
 			filter("stopped"): {entry, "stage who updated|says"},
 			listed:            {entry, "stage who updated|says"},
-			home + "machines": {"says alias whose version role places updated", "says alias updated|whose version role places"},
+			home + "machines": {"says alias dynamic most whose version role places updated", "says alias updated|whose version role places|dynamic most"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {
@@ -135,7 +135,7 @@ func TestAClosedRowIsOneLineOrTwoOnANarrowScreen(t *testing.T) {
 				t.Errorf("at %d pixels %s fits the page %t and the list %t with %d rows", width, path, at.Page, at.Table, len(at.Rows))
 			}
 			lines := want[0]
-			if width < 820 {
+			if width < 820 || path == home+"machines" && width < 1440 {
 				lines = want[1]
 			}
 			for _, r := range at.Rows {

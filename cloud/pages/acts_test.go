@@ -280,6 +280,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	for name, o := range map[string]offered{
 		"another kind": {fields: url.Values{"what": {"burn"}}}, "no answer": {fields: url.Values{"what": {cloud.ActAnswer}, "answer": {"maybe"}}},
 		"about nothing": {fields: url.Values{"about": {""}}}, "a byte that is no text": {fields: url.Values{"reason": {"\x00"}}}, "another ID": {action: "/f/fac_1/acts/one"},
+		"a setting without a key": {fields: url.Values{"what": {cloud.ActSetting}, "about": {cloud.AboutMachines}, "reason": {"why"}, "back": {""}}},
 	} {
 		f := w.form(story, "Yes No")
 		f.fields.Set("answer", "yes")
@@ -312,7 +313,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	}
 }
 
-func TestMachinesHasOneLineForEachRemoteAndOffersNoAct(t *testing.T) {
+func TestMachinesHasALineForEachRemoteAndNoLineOffersAnAct(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const home = "/f/fac_1/machines"
@@ -350,7 +351,7 @@ func TestMachinesHasOneLineForEachRemoteAndOffersNoAct(t *testing.T) {
 			w.same(when+" for "+person, w.offers(home, person))
 		}
 	}
-	remotes("with remotes on", "far, on, 2 of 3 machines near, on, 0 of 1 machines")
+	remotes("with remotes on", "Remote State Machines Limit far on 2 3 near on 0 1")
 	w.hides(home, "it did not answer", "rem_over")
 	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {
 		t.Error("AC6: a remote that has ended is listed")
@@ -365,14 +366,14 @@ func TestMachinesHasOneLineForEachRemoteAndOffersNoAct(t *testing.T) {
 	}
 
 	w.must(w.book.SwitchRemotes(false, "", patron))
-	remotes("with remotes off", "far, off, 2 of 3 machines near, off, 0 of 1 machines")
+	remotes("with remotes off", "Remote State Machines Limit far off 2 3 near off 0 1")
 
 	w.must(w.book.SwitchRemotes(true, "", patron))
 	w.apply(func(set *engine.Set) {
 		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
 		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1, By: []string{"patron"}}, "near": {Most: 1, Tries: 1, Off: true}}
 	})
-	remotes("with one that the file has off", "far, on, 2 of 3 machines near, off, 0 of 1 machines")
+	remotes("with one that the file has off", "Remote State Machines Limit far on 2 3 near off 0 1")
 }
 
 func TestAPersonIsOfferedOnlyWhatTheirRolesAllow(t *testing.T) {

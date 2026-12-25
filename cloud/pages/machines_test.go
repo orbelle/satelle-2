@@ -40,7 +40,7 @@ func TestTheLoadOnMachinesIsOnlyTheBarsOfTheGroups(t *testing.T) {
 	}
 }
 
-func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T) {
+func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
@@ -66,7 +66,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T)
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Whose Version Role Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Dynamic Most stories Whose Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	active := w.page(home)
@@ -75,7 +75,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T)
 		{"machine-7", "omarchy-ann-barn", "—", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "—", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "—", "— lead"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "— —", c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
 			t.Errorf("the row of %s says %q, and not its name, the alias %s, whose it is, %s, and what it does, %s", c.name, got, c.alias, c.whose, c.does)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
@@ -90,10 +90,14 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatDoesNotOpen(t *testing.T)
 			t.Errorf("Active says %q of the work on %s, and not @ %s", who, c.name, at)
 		}
 	}
-	for _, path := range []string{plants, opens(plants, "machine-4")} {
-		if turns := regexp.MustCompile(`class="(turn|detail)"|name="open"`).FindAllString(w.page(path), -1); len(turns) != 0 {
-			t.Errorf("a row of %s opens: %q", path, turns)
+	for key, row := range rowsOf(body) {
+		if n := len(regexp.MustCompile(`<(button|input|select|textarea|form)\b`).FindAllString(row, -1)); n != 1 || !strings.Contains(row, `<button class="turn" name="open"`) {
+			t.Errorf("the closed row %s holds %d controls, and not only the name that opens it: %s", key, n, row)
 		}
+	}
+	w.has("an opened machine", w.openedAt(plants, "machine-4"), "Running settings", "Its status")
+	if row := w.line(opens(plants, "machine-4"), "machine-4"); !strings.Contains(row, `href="`+standing+`?open=machine-4#machine-4"`) {
+		t.Errorf("an opened machine does not lead to its line on the page Status: %s", row)
 	}
 }
 
@@ -109,6 +113,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	const long = "omarchy-ann-of-the-agents"
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents"`)},
 		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
+	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningDynamic, Machine: long, To: "false"}, engine.RunningChange{Key: engine.RunningItems, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, width := range []int{360, 819, 820, 1440} {
@@ -123,6 +128,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				Wide, Cut []string
 				Name      bool
 				Aliases   string
+				Forces    string
 				Pointer   string
 			}
 			c.Run(`(() => {
@@ -130,9 +136,9 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
 					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
 					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
-					Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
+					Forces: [...document.querySelectorAll('tr.row :is(.dynamic, .most)')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Pointer == "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "no 3 yes 5" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {
@@ -140,13 +146,10 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 			}
 			c.Run("window.faults = []; addEventListener('error', e => faults.push(e.message))", nil)
 			c.Click("#machine-4 .says")
-			var after struct {
-				At     string
-				Faults []string
-			}
-			c.Run("({At: location.pathname + location.search, Faults: window.faults || ['the page was loaded again']})", &after)
-			if after.At != plants || len(after.Faults) != 0 {
-				t.Errorf("%s a click on a row leaves %+v", at, after)
+			c.Wait("document.querySelector('#machine-4 + tr.detail .settings')")
+			var faults []string
+			if c.Run("window.faults || ['the page was loaded again']", &faults); len(faults) != 0 {
+				t.Errorf("%s a click that opens a row leaves %q", at, faults)
 			}
 		}
 	}

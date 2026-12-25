@@ -1,0 +1,214 @@
+package pages
+
+import (
+	"errors"
+	"fmt"
+	"maps"
+	"net/http"
+	"net/url"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	settingField = "set."
+	notTakenYet  = "The prime has not taken over the values of the files yet, so nothing is changed here."
+)
+
+type settings struct {
+	Heading string
+	Says    string
+	Row     string
+	Lines   []setting
+	Sent    []sent
+	Form    *form
+	about   string
+	at      string
+}
+
+type setting struct {
+	Key    string
+	Label  string
+	Value  string
+	Note   string
+	Set    *engine.RunningValue
+	Own    bool
+	Choice bool
+	Hint   string
+}
+
+func yes(value string) string {
+	if value == "true" {
+		return "yes"
+	}
+	return "no"
+}
+
+func (p page) running(m machine) (dynamic, most string) {
+	if m.Host.Machine == "" || !p.applied.Running.Taken {
+		return none, none
+	}
+	return yes(p.applied.Running.Value(engine.RunningDynamic, m.Host.Machine)), fmt.Sprint(p.applied.Running.Most(m.Host.Machine))
+}
+
+func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
+	r := p.applied.Running
+	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
+	if v, set := r.Of(key, machine); set {
+		s.Set, s.Own = &v, v.Machine == machine
+		if s.Note = "of every machine"; machine != "" && s.Own {
+			s.Note = "of this machine"
+		} else if !k.OfMachine() {
+			s.Note = "of the factory"
+		}
+	}
+	if most := fmt.Sprint(r.Most(machine)); key == engine.RunningItems && most != s.Value {
+		s.Note = "instead of " + s.Value + ", held down by " + engine.RunningLimit + ", " + s.Note
+		s.Value = most
+	}
+	switch {
+	case s.Value == "":
+		s.Value, s.Note = "not set", ""
+	case s.Choice:
+		s.Value = yes(s.Value)
+	}
+	return s
+}
+
+func labelOf(key string) string {
+	switch key {
+	case engine.RunningDynamic:
+		return "Dynamic"
+	case engine.RunningItems:
+		return "Most stories"
+	}
+	return key
+}
+
+func (p page) askedToSet(about string) []sent {
+	return slices.DeleteFunc(p.Sent(about), func(s sent) bool { return s.What != cloud.ActSetting })
+}
+
+func waiting(blocks []settings) bool {
+	return slices.ContainsFunc(blocks, func(b settings) bool {
+		return slices.ContainsFunc(b.Sent, func(s sent) bool { return s.State == stateWaits })
+	})
+}
+
+func (p page) offered(row string, blocks ...settings) []settings {
+	for i := range blocks {
+		blocks[i].Row = row
+		blocks[i].Sent = p.askedToSet(blocks[i].about)
+	}
+	blocks = slices.DeleteFunc(blocks, func(s settings) bool { return s.Says == "" && len(s.Lines)+len(s.Sent) == 0 })
+	if waiting(blocks) || !p.may(engine.RightAnswer) {
+		return blocks
+	}
+	for i, b := range blocks {
+		if len(b.Lines) != 0 {
+			f := p.form(cloud.Act{What: cloud.ActSetting, About: b.about, At: b.at})
+			blocks[i].Form = &f
+		}
+	}
+	return blocks
+}
+
+func (p page) settingsOf(m machine) []settings {
+	if m.Host.Machine == "" {
+		return nil
+	}
+	own := settings{Heading: "Running settings", about: cloud.AboutMachine(m.Host.Machine), at: m.Host.Machine}
+	every := settings{Heading: "For every machine without a value of its own", about: cloud.AboutMachines}
+	if !p.applied.Running.Taken {
+		own.Says = notTakenYet
+		return p.offered(m.key(), own)
+	}
+	for _, k := range engine.RunningKeys {
+		if !k.OfMachine() {
+			continue
+		}
+		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine))
+		if _, set := p.applied.Running.Own(k.Name, ""); set {
+			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), ""))
+		}
+	}
+	return p.offered(m.key(), own, every)
+}
+
+func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
+	own := settings{Heading: "Running settings", Says: r.String(), about: cloud.AboutRemote(r.Name)}
+	if !p.applied.Running.Taken {
+		own.Says += ". " + notTakenYet
+		return p.offered(row, own)
+	}
+	for _, k := range engine.RunningKeys {
+		label := map[string]string{engine.RemoteOn(engine.AnyRemote): "On", engine.RemoteLimit(engine.AnyRemote): "Limit"}[k.Name]
+		if label != "" {
+			own.Lines = append(own.Lines, p.setting(k, k.Of([]string{r.Name})[0], label, ""))
+		}
+	}
+	return p.offered(row, own)
+}
+
+func (p page) follows() string {
+	rows := slices.Concat(p.Machines().Rows, p.Remotes().Rows)
+	i := slices.IndexFunc(rows, func(r row) bool { return waiting(r.Settings) })
+	if i < 0 {
+		return ""
+	}
+	q := maps.Clone(p.query)
+	if q.Del("again"); !p.query.Has("again") {
+		q.Set("again", "1")
+	}
+	return again + ";url=" + p.opened(q, rows[i].Key)
+}
+
+func (p page) opened(q url.Values, row string) string {
+	return p.Base + atMachines + "?" + q.Encode() + "#" + url.PathEscape(row)
+}
+
+func postedSettings(r *http.Request) (all []cloud.Setting) {
+	for _, name := range slices.Sorted(maps.Keys(r.PostForm)) {
+		if key, is := strings.CutPrefix(name, settingField); is {
+			if to := strings.TrimSpace(r.PostForm.Get(name)); to != "" {
+				all = append(all, cloud.Setting{Key: key, To: to})
+			}
+		}
+	}
+	for _, key := range r.PostForm["back"] {
+		all = append(all, cloud.Setting{Key: key})
+	}
+	return all
+}
+
+func (k *kept) judgeSettings(a cloud.Act) error {
+	var changes []engine.RunningChange
+	for _, s := range a.Settings {
+		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
+	}
+	_, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	var refused engine.Refusal
+	if errors.As(err, &refused) {
+		return cloud.Refuse(http.StatusBadRequest, "%s.", err)
+	}
+	return err
+}
+
+func settingAct(a cloud.Act) string {
+	var said []string
+	for _, s := range a.Settings {
+		if s.To == "" {
+			said = append(said, "take back "+s.Key)
+		} else {
+			said = append(said, "set "+s.Key+" to "+s.To)
+		}
+	}
+	text := strings.Join(said, ", ")
+	if a.At != "" {
+		text += " on " + a.At
+	}
+	return text
+}

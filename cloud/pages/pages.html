@@ -55,7 +55,7 @@
 <thead>{{if .Over}}{{template "explained" .}}{{else}}<tr>{{range .Heads}}{{if .}}<th scope="col">{{.}}</th>{{else}}<td></td>{{end}}{{end}}</tr>{{end}}</thead>
 {{$wide := len .Heads}}{{$form := .Form}}{{range .Rows}}{{$row := .}}<tbody{{with .Key}} id="of-{{.}}"{{end}}{{if .Quiet}} class="quiet"{{end}}><tr{{if .Key}} class="row" id="{{.Key}}"{{end}}>{{range .Cells}}<td{{with .Class}} class="{{.}}"{{end}}{{with .Label}} data-label="{{.}}"{{end}}>{{if .Turn}}<div{{with .Label}} data-label="{{.}}"{{end}}>{{if .Tone}}{{template "cell" .}} {{end}}<span class="whole"><button class="turn" name="{{if $row.Open}}shut{{else}}open{{end}}" value="{{$row.Value}}" formaction="#{{$row.Key}}" form="{{$form}}" aria-expanded="{{$row.Open}}">{{.Turn}}</button></span></div>{{else if .Title}}<div><span class="whole">{{if .Href}}<a href="{{.Href}}" class="title">{{.Title}}</a>{{else}}<span class="title" tabindex="0">{{.Title}}</span>{{end}}</span></div>{{else}}{{template "cell" .}}{{with .Cue}}<small class="cue">{{.}}</small>{{end}}{{with .Was}} {{template "was" .}}{{end}}{{end}}{{with .Found}}<small class="found">found in: {{.}}</small>{{end}}</td>
 {{end}}</tr>
-{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{if .Open}}<tr class="detail"><td colspan="{{$wide}}"><div class="opened">{{range .Actions}}{{template "action" .}}{{end}}{{with .Stand}}{{template "stand" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{if .Fields}}{{template "fields" .Fields}}{{end}}{{with .Within}}{{template "list" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Member}}{{template "member" .}}{{end}}{{with .Messages}}{{template "messages" .}}{{end}}</div></td></tr>
 {{end}}</tbody>
 {{end}}</table></div>
@@ -132,9 +132,8 @@
 {{range .Status.Load}}<div class="load"><span>{{.Group}}</span>{{with .Meter}}<span class="meter" aria-hidden="true">{{range .}}<span class="seg-{{.Level}}">{{.Blocks}}</span>{{end}}</span>{{end}}<small class="tone-{{.Tone}}">{{.Items}}{{if .Full}} of {{.Full}}{{end}}, {{.State}}</small></div>
 {{else}}<p class="empty">The workflows name no groups.</p>{{end}}</section>
 <section class="group">{{template "list" .Machines}}</section>
-{{with .Content.Remotes}}<section class="panel"><h2>Remotes</h2>
-{{range .}}<p>{{.Name}}, {{if .On}}on{{else}}off{{end}}, {{.Open}} of {{.Most}} machines</p>
-{{end}}</section>
+{{if .Content.Remotes}}<section class="group"><h2>Remotes</h2>
+{{template "list" .Remotes}}</section>
 {{end}}{{with .Timetable}}{{if .Rows}}<section class="group"><h2>Schedules</h2>
 {{template "list" .}}</section>
 {{end}}{{end}}{{template "close" .}}{{end}}
@@ -254,6 +253,18 @@
 <form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .To}}<input type="hidden" name="to" value="{{.To}}">{{end}}{{if eq .What "schedule"}}{{with .At}}<input type="hidden" name="at" value="{{.}}">{{end}}{{end}}{{if or (eq .To "hold") (eq .What "decline")}}<label class="why">Reason <input name="reason" autocomplete="off" required></label>
 {{end}}<button type="submit">{{if eq .What "schedule"}}{{.Says}}{{else if eq .What "decline"}}Decline{{else}}Start {{.About}}{{end}}</button></form>
 {{end}}{{end}}
+
+{{define "settings"}}{{$form := .Form}}<section class="settings"><h3>{{.Heading}}</h3>
+{{with .Says}}<p>{{.}}</p>
+{{end}}{{template "sent" .Sent}}{{with .Form}}<form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}"><input type="hidden" name="at" value="{{.At}}"><input type="hidden" name="row" value="{{$.Row}}">
+{{end}}{{if .Lines}}<dl class="fields">{{range .Lines}}<dt>{{.Label}}</dt><dd><div><b>{{.Value}}</b> <span class="quiet">{{.Note}}{{with .Set}}, set by {{.By}} at {{template "time" .At}}{{with .Reason}}: {{.}}{{end}}{{end}}</span></div>
+{{if $form}}<div class="new">{{if .Choice}}<select name="set.{{.Key}}" aria-label="New value of {{.Label}}"><option value="">leave as it is</option><option value="true">yes</option><option value="false">no</option></select>{{else}}<input name="set.{{.Key}}" aria-label="New value of {{.Label}}, {{.Hint}}" title="{{.Hint}}" placeholder="new value" autocomplete="off">{{end}}{{if .Own}} <label class="undo"><input type="checkbox" name="back" value="{{.Key}}" aria-label="Take back {{.Label}}"> Take back</label>{{end}}</div>{{end}}</dd>
+{{end}}</dl>
+{{end}}{{with .Form}}<p class="quiet">{{.Follows}}</p>
+<label class="why">Reason <input name="reason" autocomplete="off" required></label>
+<button type="submit">Change</button></form>
+{{end}}</section>
+{{end}}
 
 {{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
 <p class="text">{{.Text}}</p>

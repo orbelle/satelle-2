@@ -139,6 +139,12 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.Book.Contributor(a.About, a.At, a.To == cloud.ContributorOut, by)
 	case cloud.ActRemote:
 		return f.actOnRemote(a, by)
+	case cloud.ActSetting:
+		var changes []engine.RunningChange
+		for _, s := range a.Settings {
+			changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
+		}
+		return f.Set(ctx, changes, a.At, a.Reason, by)
 	case cloud.ActSchedule:
 		return f.actOnSchedule(a, by)
 	case cloud.ActNew, cloud.ActChange:

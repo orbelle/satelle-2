@@ -11,6 +11,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -56,8 +57,8 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 
 func TestThePageNamesEveryRunningSettingAndNoOther(t *testing.T) {
 	var keys []string
-	for _, k := range runningKeys {
-		keys = append(keys, k.name)
+	for _, k := range engine.RunningKeys {
+		keys = append(keys, k.Name)
 	}
 	if named := testutil.Documented(testutil.SubstratePage(t), "Running settings"); !slices.Equal(named, keys) {
 		t.Errorf("the page names the settings %q, and the program has %q", named, keys)
@@ -279,8 +280,8 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	known = slices.DeleteFunc(known, func(key string) bool {
 		return strings.Contains(substrate, "\n| `"+key+"` | Taken over once")
 	})
-	for _, key := range runningKeys {
-		known = append(known, key.name)
+	for _, key := range engine.RunningKeys {
+		known = append(known, key.Name)
 	}
 	unknown := func(page string) []string {
 		return slices.DeleteFunc(settingsNamed(page), func(name string) bool {

@@ -455,9 +455,9 @@ func filesIn(dir string) (Config, error) {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
 	case c.Machine.Items < 0:
-		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, count.says)
+		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, engine.RunningCount.Says)
 	case c.Parallel != nil && c.Parallel.Limit < 0:
-		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, count.says)
+		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)

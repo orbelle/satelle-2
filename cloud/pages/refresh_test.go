@@ -853,6 +853,28 @@ func TestARefreshKeepsThePlaceEveryOpenRowAndWhatIsTypedInThem(t *testing.T) {
 	d.is("once the first is closed, the second", stands("s-sto_14", true)+" && "+fmt.Sprintf(typed, "sto_14"))
 }
 
+func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.takesOver()
+	w.sets(patron, "I work at it", "nuc", "machine.items=4")
+	d := w.desk(opens(plants, "machine-4"))
+	const row = "document.querySelector('#machine-4 .most').textContent"
+	const tick = "document.querySelector('.settings [name=back]')"
+	follows := func(what, value, now string) {
+		t.Helper()
+		d.requests()
+		d.change(func() { w.sets(patron, "it is hot", "nuc", "machine.items="+value) })
+		if got := d.tick(10 * time.Second); got != "changes page" {
+			t.Errorf("%s: the page asks for %q", what, got)
+		}
+		d.is(what, row+" === '"+value+"' && "+now)
+	}
+	follows("nobody has touched the form", "3", "document.querySelector('.settings dd b').textContent === '3'")
+	d.Run("document.querySelector('.settings [name=reason]').blur(); "+tick+".click(); "+tick+".blur()", nil)
+	follows("a value is ticked", "2", tick+".checked && document.querySelector('.settings dd b').textContent === '3'")
+}
+
 func TestARowPressedWhileTheServerIsSilentOpensOnceItAnswers(t *testing.T) {
 	t.Parallel()
 	d := lengthy(t).desk(needs)

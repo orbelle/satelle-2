@@ -1,7 +1,6 @@
 package host
 
 import (
-	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -17,96 +16,6 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
-
-const (
-	itemsKey   = "machine.items"
-	dynamicKey = "machine.dynamic"
-	limitKey   = "parallel.limit"
-	loadKeys   = "machine.load."
-	pressKeys  = "machine.pressure."
-	anyRemote  = "NAME"
-)
-
-type kind struct {
-	says  string
-	plain func(value string) (string, bool)
-}
-
-var (
-	count = kind{"a whole number of at least 1", func(value string) (string, bool) {
-		n, err := strconv.Atoi(value)
-		return strconv.Itoa(n), err == nil && n >= 1
-	}}
-	percentage = kind{"a percentage from 0 to 100", func(value string) (string, bool) {
-		n, err := strconv.ParseFloat(value, 64)
-		return strconv.FormatFloat(n, 'f', -1, 64), err == nil && n >= 0 && n <= 100
-	}}
-	length = kind{"a length of time above 0, such as 30s or 5m", func(value string) (string, bool) {
-		var d engine.Duration
-		err := d.UnmarshalText([]byte(value))
-		text := d.String()
-		if strings.HasSuffix(text, "m0s") {
-			text = strings.TrimSuffix(text, "0s")
-		}
-		if strings.HasSuffix(text, "h0m") {
-			text = strings.TrimSuffix(text, "0m")
-		}
-		return text, err == nil && d > 0
-	}}
-	either = kind{"true or false", func(value string) (string, bool) { return value, value == "true" || value == "false" }}
-)
-
-type runningKey struct {
-	name string
-	kind kind
-}
-
-var runningKeys = []runningKey{
-	{itemsKey, count},
-	{dynamicKey, either},
-	{loadKeys + "cpu", percentage},
-	{loadKeys + "memory", percentage},
-	{loadKeys + "pressure.cpu", percentage},
-	{loadKeys + "pressure.memory", percentage},
-	{loadKeys + "pressure.io", percentage},
-	{loadKeys + "down", length},
-	{loadKeys + "up", length},
-	{pressKeys + "cpu", percentage},
-	{pressKeys + "memory", percentage},
-	{pressKeys + "io", percentage},
-	{limitKey, count},
-	{engine.RemoteOn(anyRemote), either},
-	{engine.RemoteLimit(anyRemote), count},
-}
-
-var assumed = map[string]string{loadKeys + "cpu": "85", loadKeys + "memory": "10", loadKeys + "down": "1m", loadKeys + "up": "3m"}
-
-func (k runningKey) ofMachine() bool { return strings.HasPrefix(k.name, "machine.") }
-
-func (k runningKey) of(remotes []string) (names []string) {
-	if !strings.Contains(k.name, anyRemote) {
-		return []string{k.name}
-	}
-	for _, name := range remotes {
-		names = append(names, strings.Replace(k.name, anyRemote, name, 1))
-	}
-	return names
-}
-
-func keyNamed(name string, remotes []string) (runningKey, error) {
-	var known []string
-	for _, k := range runningKeys {
-		if slices.Contains(k.of(remotes), name) {
-			return k, nil
-		}
-		known = append(known, k.name)
-		before, after, _ := strings.Cut(k.name, anyRemote)
-		if rest, ok := strings.CutPrefix(name, before); ok && before != k.name && strings.HasSuffix(rest, after) {
-			return k, engine.Refusal(fmt.Sprintf("%q is not an applied remote", strings.TrimSuffix(rest, after)))
-		}
-	}
-	return runningKey{}, engine.Refusal(fmt.Sprintf("%q is no running setting: they are %s", name, strings.Join(known, ", ")))
-}
 
 type inFile struct {
 	file string
@@ -143,14 +52,14 @@ func writtenIn(dir string) (all []inFile, err error) {
 		}
 		files[file] = table
 	}
-	add := func(file, name string, k runningKey, key, machine string, value any) {
+	add := func(file, name string, k engine.RunningKey, key, machine string, value any) {
 		if value == nil {
 			return
 		}
 		text := fmt.Sprint(value)
-		if plain, ok := k.kind.plain(text); ok {
+		if plain, ok := k.Kind.Plain(text); ok {
 			text = plain
-		} else if text == "0" && k.kind.says == count.says {
+		} else if text == "0" && k.Kind.Says == engine.RunningCount.Says {
 			text = ""
 		}
 		all = append(all, inFile{file, name, engine.RunningChange{Key: key, Machine: machine, To: text}})
@@ -161,17 +70,17 @@ func writtenIn(dir string) (all []inFile, err error) {
 			each(name, of[name])
 		}
 	}
-	for _, k := range runningKeys {
-		switch k.name {
-		case dynamicKey:
+	for _, k := range engine.RunningKeys {
+		switch k.Name {
+		case engine.RunningDynamic:
 			tables(machinesFile, "machines", func(name string, of any) {
-				add(machinesFile, "machines."+name+".dynamic", k, k.name, name, pick(of, "dynamic"))
+				add(machinesFile, "machines."+name+".dynamic", k, k.Name, name, pick(of, "dynamic"))
 			})
-		case engine.RemoteOn(anyRemote):
+		case engine.RemoteOn(engine.AnyRemote):
 			tables(remotesFile, "remotes", func(name string, of any) {
 				add(remotesFile, engine.RemoteOn(name), k, engine.RemoteOn(name), "", pick(of, "on"))
 			})
-		case engine.RemoteLimit(anyRemote):
+		case engine.RemoteLimit(engine.AnyRemote):
 			tables(configFile, "remotes", func(name string, of any) {
 				add(configFile, "remotes."+name+".most", k, engine.RemoteLimit(name), "", pick(of, "most"))
 			})
@@ -179,7 +88,7 @@ func writtenIn(dir string) (all []inFile, err error) {
 				add(remotesFile, engine.RemoteLimit(name), k, engine.RemoteLimit(name), "", pick(of, "limit"))
 			})
 		default:
-			add(configFile, k.name, k, k.name, "", pick(files[configFile], strings.Split(k.name, ".")...))
+			add(configFile, k.Name, k, k.Name, "", pick(files[configFile], strings.Split(k.Name, ".")...))
 		}
 	}
 	return all, nil
@@ -203,57 +112,33 @@ func (f *Factory) inForce(all []inFile) engine.Running {
 	return r
 }
 
-func judges(r engine.Running, machine string) bool {
-	return slices.ContainsFunc(runningKeys, func(k runningKey) bool {
-		_, set := r.Of(k.name, machine)
-		return set && (strings.HasPrefix(k.name, loadKeys) || strings.HasPrefix(k.name, pressKeys))
-	})
-}
-
-func usually(r engine.Running, key, machine string) string {
-	limit, _ := r.Of(limitKey, "")
-	switch {
-	case key == itemsKey:
-		return cmp.Or(limit.Value, "1")
-	case key == dynamicKey || strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
-		return "true"
-	case limit.Value != "" && !judges(r, machine):
-		return assumed[key]
-	}
-	return ""
-}
-
 func (c Config) with(r engine.Running, machine string) (Config, error) {
 	some := false
 	value := func(key string) string {
-		v, set := r.Of(key, machine)
-		if !set {
-			v.Value = usually(r, key, machine)
-		}
-		some = some || v.Value != ""
-		return v.Value
+		v := r.Value(key, machine)
+		some = some || v != ""
+		return v
 	}
 	percent := func(key string) float64 { n, _ := strconv.ParseFloat(value(key), 64); return n }
 	long := func(key string) (d engine.Duration) { d.UnmarshalText([]byte(value(key))); return d }
 	pressure := func(keys string) Pressure {
 		return Pressure{CPU: percent(keys + "cpu"), Memory: percent(keys + "memory"), IO: percent(keys + "io")}
 	}
-	c.Machine.Items, _ = strconv.Atoi(value(itemsKey))
+	c.Machine.Items = r.Most(machine)
 	whole := engine.Parallel{}
 	if c.Parallel != nil {
 		whole = *c.Parallel
 	}
 	c.Parallel = nil
-	if whole.Limit, _ = strconv.Atoi(value(limitKey)); whole.Limit != 0 {
+	if whole.Limit, _ = strconv.Atoi(value(engine.RunningLimit)); whole.Limit != 0 {
 		if fault := assume(&whole); fault != "" {
 			return c, engine.Refusal(fault)
 		}
 		c.Parallel = &whole
-		c.Machine.Items = min(c.Machine.Items, whole.Limit)
 	}
-	c.Machine.Load, c.Machine.Pressure, some = nil, pressure(pressKeys), false
-	l := Limits{CPU: percent(loadKeys + "cpu"), Memory: percent(loadKeys + "memory"), Pressure: pressure(loadKeys + "pressure."),
-		Down: long(loadKeys + "down"), Up: long(loadKeys + "up"), Assumed: !judges(r, machine)}
+	c.Machine.Load, c.Machine.Pressure, some = nil, pressure(engine.RunningPressure), false
+	l := Limits{CPU: percent(engine.RunningLoad + "cpu"), Memory: percent(engine.RunningLoad + "memory"), Pressure: pressure(engine.RunningLoad + "pressure."),
+		Down: long(engine.RunningLoad + "down"), Up: long(engine.RunningLoad + "up"), Assumed: !r.Judges(machine)}
 	if some {
 		if c.Machine.Pressure != (Pressure{}) {
 			return c, engine.Refusal("machine.load and machine.pressure do not go together: write the limits as machine.load.pressure")
@@ -263,7 +148,7 @@ func (c Config) with(r engine.Running, machine string) (Config, error) {
 		}
 		c.Machine.Load = &l
 	}
-	if c.Machine.steady = value(dynamicKey) == "false"; c.Machine.steady {
+	if c.Machine.steady = value(engine.RunningDynamic) == "false"; c.Machine.steady {
 		c.Machine.Load, c.Machine.Pressure = nil, Pressure{}
 	}
 	return c, nil
@@ -355,25 +240,8 @@ func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machi
 			return err
 		}
 	}
-	remotes := slices.Sorted(maps.Keys(c.Remotes))
-	changes = slices.Clone(changes)
-	for i, change := range changes {
-		k, err := keyNamed(change.Key, remotes)
-		if err != nil {
-			return err
-		}
-		if machine != "" && !k.ofMachine() {
-			return engine.Refusal(change.Key + " is a setting of the factory, and no machine has one of its own")
-		}
-		changes[i].Machine = machine
-		if change.To == "" {
-			continue
-		}
-		plain, ok := k.kind.plain(change.To)
-		if !ok {
-			return engine.Refusal(fmt.Sprintf("%s cannot be %q: it is %s", change.Key, change.To, k.kind.says))
-		}
-		changes[i].To = plain
+	if changes, err = engine.PlainRunning(changes, machine, slices.Sorted(maps.Keys(c.Remotes))); err != nil {
+		return err
 	}
 	return f.Book.SetRunning(changes, veil(reason), func(r engine.Running) error {
 		if _, err := c.with(r, ""); err != nil {
@@ -417,12 +285,12 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			return nil, err
 		}
 	}
-	for _, k := range runningKeys {
-		for _, key := range k.of(slices.Sorted(maps.Keys(c.Remotes))) {
+	for _, k := range engine.RunningKeys {
+		for _, key := range k.Of(slices.Sorted(maps.Keys(c.Remotes))) {
 			if v, set := r.Of(key, machine); set {
 				all = append(all, settingOf(v))
 			} else {
-				all = append(all, Setting{Key: key, Value: usually(r, key, machine), Usual: true})
+				all = append(all, Setting{Key: key, Value: r.Usual(key, machine), Usual: true})
 			}
 			if machine != "" {
 				continue
@@ -439,11 +307,11 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 
 func unusual(r engine.Running, remotes []string) (all []Setting) {
 	for _, v := range r.All() {
-		without := usually(r, v.Key, v.Machine)
+		without := r.Usual(v.Key, v.Machine)
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
 			without = of.Value
 		}
-		if _, err := keyNamed(v.Key, remotes); err == nil && v.Value != without {
+		if _, err := engine.RunningNamed(v.Key, remotes); err == nil && v.Value != without {
 			all = append(all, settingOf(v))
 		}
 	}

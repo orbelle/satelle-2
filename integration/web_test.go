@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -135,6 +136,65 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	page := w.browser.Click(w.browser.Open(w.server+"/f/trial/"), "Performance 1")
 	if said := shown(page.Body); !strings.Contains(said, "This page is experimental.") || !regexp.MustCompile(` trial \d+s 1 0% none 1 0 0 0 100% 100% none `).MatchString(said) {
 		t.Errorf("the page Performance does not show one story and one run of the queue for trial:\n%s", said)
+	}
+}
+
+func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", nil)
+	m.works()
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	w.await("this machine is prime", func() bool { return m.status().prime() })
+	row := m.shownAs()
+	at := w.server + "/f/trial/machines?open=" + row
+	form := regexp.MustCompile(`(?s)<form class="filters" method="post" action="([^"]+)">(?:[^<]|<[^/]|</[^f])*?name="set\.machine\.items"`)
+	change := func(values url.Values) *browsertest.Page {
+		t.Helper()
+		var page *browsertest.Page
+		var action []string
+		w.await("the opened machine has a form", func() bool {
+			page = w.browser.Open(at)
+			action = form.FindStringSubmatch(page.Body)
+			return action != nil
+		})
+		return w.browser.Submit(page, action[1], values)
+	}
+	most := func() string {
+		return shown(regexp.MustCompile(`(?s)<td class="most".*?</td>`).FindString(w.open("/f/trial/machines")))
+	}
+	set := func() string { return m.ok("setting", "--machine", name) }
+
+	done := w.carriedOut(change(url.Values{"set.machine.items": {"7"}, "reason": {"it has room"}}))
+	if said := shown(done.Body); !strings.Contains(said, "Most stories 7 of this machine, set by ann at") || !strings.Contains(said, "it has room") {
+		t.Errorf("after the change the opened machine says:\n%s", said)
+	}
+	if said := set(); !regexp.MustCompile(`(?m)machine\.items .*7 +by ann at .*: it has room`).MatchString(said) || most() != "7" {
+		t.Errorf("the line of the machine says %q, and satelle setting:\n%s", most(), said)
+	}
+
+	m.ok("setting", "machine.items=5", "--machine", name, "I work at it")
+	w.await("the page shows what was changed at the terminal", func() bool { return most() == "5" })
+	if said := shown(w.browser.Open(at).Body); !strings.Contains(said, "I work at it") {
+		t.Errorf("the opened machine does not say why it was changed at the terminal:\n%s", said)
+	}
+
+	w.browser.Follow(change(url.Values{"set.machine.load.cpu": {"70"}, "reason": {"it is hot"}}))
+	w.await("the opened machine says why a limit alone is refused", func() bool {
+		return regexp.MustCompile(`set machine\.load\.cpu to 70 on \S+ was refused ?: .*it needs down and up`).MatchString(shown(w.browser.Open(at).Body))
+	})
+
+	w.browser.Follow(change(url.Values{"back": {"machine.items"}, "reason": {"I am away"}}))
+	w.await("the opened machine says that the value was taken back", func() bool {
+		return regexp.MustCompile(`take back machine\.items on \S+ was carried out`).MatchString(shown(w.browser.Open(at).Body))
+	})
+	if said := set(); strings.Contains(said, "I work at it") || most() == "5" {
+		t.Errorf("after it was taken back the line says %q, and satelle setting:\n%s", most(), said)
 	}
 }
 
