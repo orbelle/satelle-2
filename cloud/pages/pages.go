@@ -32,6 +32,7 @@ type Factory struct {
 type Source interface {
 	Factories(ctx context.Context) ([]Factory, error)
 	Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error
+	Ledger(ctx context.Context, factory string, span query.Span, most int, each func(ledger.Event) bool) error
 	Hosts(ctx context.Context, factory string) ([]cloud.Host, error)
 	Acts(ctx context.Context, factory string, about ...string) ([]cloud.Act, error)
 	Send(ctx context.Context, factory string, a cloud.Act) error

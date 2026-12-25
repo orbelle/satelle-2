@@ -23,7 +23,7 @@ const (
 	flows     = 10
 )
 
-var errAct = cloud.Refuse(http.StatusBadRequest, "This act is not whole, and nothing was sent. The tool story gives the number that for asks, an answer is yes or no, what is required may not be empty, and no text may hold a zero byte.")
+var errAct = cloud.Refuse(http.StatusBadRequest, "This act is not whole, and nothing was sent. The answer about the story gives the number that for asks, an answer is yes or no, what is required may not be empty, and no text may hold a zero byte.")
 
 type ActAnswer struct {
 	Act      string    `json:"act"`
@@ -268,7 +268,7 @@ func (s sent) told() ActAnswer {
 		}
 	default:
 		a.State = "waits for a machine"
-		a.Note = "It is sent. Ask the tool act what became of it."
+		a.Note = "It is sent. Read this act by its ID to learn what became of it."
 		if s.Back {
 			a.State = "is being taken back"
 		}

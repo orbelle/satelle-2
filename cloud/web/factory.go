@@ -10,6 +10,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
 	"github.com/orbelle/satelle/v2/cloud/store"
@@ -45,6 +46,10 @@ func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
 
 func (o source) Events(ctx context.Context, factory string, after uint64, each func(ledger.Event) error) error {
 	return o.reader.Follow(ctx, sessionOf(ctx).ID, factory, after, each)
+}
+
+func (o source) Ledger(ctx context.Context, factory string, span query.Span, most int, each func(ledger.Event) bool) error {
+	return o.store.Ledger(ctx, sessionOf(ctx).ID, factory, span, most, each)
 }
 
 func (o source) Hosts(ctx context.Context, factory string) ([]cloud.Host, error) {

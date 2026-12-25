@@ -1069,7 +1069,7 @@ next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
 | `workflows.rule.repository` | The repository. |
 | `workflows.rule.workflow` | The workflow of the stories it fits. |
 | `workflows.rule.urgent` | With `true`, a story that this rule fits, and that is on its workflow, is urgent. |
-| `requests.workflow` | The workflow of what `satelle request` and the tool `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
+| `requests.workflow` | The workflow of what `satelle request` and the act `request` of an AI client raise. No rule is asked. It is not one that a queue or a schedule starts. Without it the factory takes no requests. |
 | `requests.talk.agent` | The agent of `agents.toml` that a member talks a request through with, on its page. When it is at its limit, its `fallback` answers. Without the table `requests.talk` the page has no field for it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `requests.talk.skill` | The skill that says how it talks and what a draft looks like. The same holds for an older program. |
 | `requests.talk.turns` | How many words of members one request takes in 24 hours, at least 1. Each word gets one answer. The same holds for an older program. |
@@ -2387,7 +2387,7 @@ declined = "dropped"
   person. They run `satelle move` at a terminal, as the page of the move says, or decline it on that page.
 - An order by somebody without `manage` leaves those stories at the places that they have.
 - What Satelle does itself goes on: a story that was started runs through its steps and gates as before.
-- Everybody with `ask` can ask for a change: `satelle request --process "TEXT"`, or the tool `request` of an AI client with
+- Everybody with `ask` can ask for a change: `satelle request --process "TEXT"`, or the act `request` of an AI client with
   `process`. Such a request starts no work, is no action for anybody, and takes no place among the stories that wait.
 - Those with `manage` find the open ones as one list, on the page Process and with `satelle process ls`. They take up one
   or several, which raises one story with the words of each and who asked, or decline one with a reason. RUN.md has the

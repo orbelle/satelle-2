@@ -70,7 +70,7 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 
 	client := cys.client()
 	own := client.raises(map[string]any{"key": "one", "title": "A lamp for the hall", "text": "Do it\nmake two made | changed", "repository": "trial"})
-	if text, fault := client.calls("stories", map[string]any{"ended": true}); fault || !strings.Contains(text, own) || strings.Contains(text, other) || strings.Contains(text, "Not for cy") {
+	if text, fault := client.calls("find", map[string]any{"ended": true}); fault || !strings.Contains(text, own) || strings.Contains(text, other) || strings.Contains(text, "Not for cy") {
 		t.Errorf("the client of cy lists %s", text)
 	}
 	if page := cys.open("/f/trial/"); !strings.Contains(page, "A lamp for the hall") || strings.Contains(page, "Not for cy") || strings.Contains(page, "laptop") {

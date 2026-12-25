@@ -124,14 +124,22 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		{"start", map[string]any{"queue": "monday"}, cloud.Act{What: cloud.ActStart, About: "monday"}},
 	}
 	var ids []string
-	for i, call := range calls {
+	for i := range 2 * len(calls) {
+		call := calls[i/2]
 		call.args["factory"], call.args["key"] = "north", fmt.Sprint(call.tool, i)
-		page, data := c.does(call.tool, call.args)
+		tool, args := call.tool, call.args
+		if i%2 == 1 {
+			if link := args["link"]; link != nil {
+				args["link"], call.want.Story.Link = "https://mail.example/2", "https://mail.example/2"
+			}
+			tool, args = "do", viaDo(call.tool, args)
+		}
+		page, data := c.does(tool, args)
 		id, _ := data["act"].(string)
 		ids = append(ids, id)
 		rows := c.rows("acts")
 		if len(rows) != i+1 {
-			t.Fatalf("AC1: after %s %d acts are stored", call.tool, len(rows))
+			t.Fatalf("AC1: after %s %v %d acts are stored", tool, args, len(rows))
 		}
 		got := rows[i]
 		call.want.ID = id
@@ -162,8 +170,9 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 		args := map[string]any{"factory": "north", "key": "wrong " + name}
 		maps.Copy(args, wrong.args)
 		c.refused(wrong.tool, args)
+		c.refused("do", viaDo(wrong.tool, args))
 	}
-	if n := len(c.rows("acts")) + len(c.rows("proposals")); n != len(calls) {
+	if n := len(c.rows("acts")) + len(c.rows("proposals")); n != 2*len(calls) {
 		t.Errorf("AC1: %d acts are stored after what was refused", n)
 	}
 
@@ -181,8 +190,10 @@ func TestAC1EachToolSendsItsAct(t *testing.T) {
 			t.Errorf("AC1: to take back the act of %s is answered with %s", name, said)
 		}
 	}
-	if _, data := c.does("take_back", map[string]any{"factory": "north", "act": ids[0]}); data["state"] != "taken back" {
-		t.Errorf("AC1: an act that was taken back is %v", data)
+	for tool, args := range map[string]map[string]any{"take_back": {"factory": "north", "act": ids[0]}, "do": viaDo("take_back", map[string]any{"factory": "north", "act": ids[1]})} {
+		if _, data := c.does(tool, args); data["state"] != "taken back" {
+			t.Errorf("AC1: an act that was taken back by %s is %v", tool, data)
+		}
 	}
 }
 
@@ -224,6 +235,8 @@ func TestAC2AccessToChangeIsGivenForOneFactoryAndEnded(t *testing.T) {
 		}
 		if said := c.refused(tool, with); !strings.Contains(said, "ann has not let this client change north") {
 			t.Errorf("AC2: %s of a client that only reads answers %s", tool, said)
+		} else if by := c.refused("do", viaDo(tool, with)); by != said {
+			t.Errorf("the act %s of a client that only reads answers %s, and the tool %s", tool, by, said)
 		}
 	}
 	c.does("stories", map[string]any{"factory": "north"})
@@ -254,6 +267,7 @@ func TestAC2AccessToChangeIsGivenForOneFactoryAndEnded(t *testing.T) {
 	c.lets(refusal, "allow")
 	c.does("raise", raise("north"))
 	c.refused("raise", raise("south"))
+	c.refused("do", viaDo("raise", raise("south")))
 
 	list := c.browser.Open(c.server + "/clients")
 	if !strings.Contains(list.Body, "End the changes of Made-up client to north") || strings.Contains(list.Body, "End the changes of Made-up client to south") {
@@ -264,6 +278,7 @@ func TestAC2AccessToChangeIsGivenForOneFactoryAndEnded(t *testing.T) {
 	}
 	c.browser.Submit(list, "/clients/change", url.Values{"decision": {"deny"}})
 	c.refused("raise", map[string]any{"factory": "north", "key": "two", "title": "Ode"})
+	c.refused("do", viaDo("raise", map[string]any{"factory": "north", "key": "two", "title": "Ode"}))
 	c.does("stories", map[string]any{"factory": "north"})
 	if n := len(c.rows("acts")); n != 1 {
 		t.Errorf("AC2: %d acts are stored", n)
@@ -279,7 +294,7 @@ func TestAC4WhatIsForAPersonWaitsOnItsPage(t *testing.T) {
 	}
 	bin := func(key string) (string, string) {
 		t.Helper()
-		page, data := c.does("move", map[string]any{"factory": "north", "key": key, "story": "sto_1", "for": move["for"], "to": "binned", "reason": "it is <dry>\nand old"})
+		page, data := c.does("do", viaDo("move", map[string]any{"factory": "north", "key": key, "story": "sto_1", "for": move["for"], "to": "binned", "reason": "it is <dry>\nand old"}))
 		if data["state"] != "waits for the person" {
 			t.Errorf("AC4: the client is told %v", data)
 		}
@@ -360,8 +375,10 @@ func TestAC6TheSameKeyIsOneAct(t *testing.T) {
 	c := newCaller(t)
 	raise := map[string]any{"factory": "north", "key": "ode", "title": "Ode"}
 	_, first := c.does("raise", raise)
-	if _, again := c.does("raise", raise); again["act"] != first["act"] {
-		t.Errorf("AC6: the same act again is %v, and not %v", again["act"], first["act"])
+	for tool, args := range map[string]map[string]any{"raise": raise, "do": viaDo("raise", raise)} {
+		if _, again := c.does(tool, args); again["act"] != first["act"] {
+			t.Errorf("AC6: the same act again by %s is %v, and not %v", tool, again["act"], first["act"])
+		}
 	}
 	id := first["act"].(string)
 	question := c.question()

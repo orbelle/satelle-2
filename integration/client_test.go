@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"maps"
 	"net/http"
 	"net/url"
 	"path/filepath"
@@ -54,9 +55,37 @@ func (w *world) client() *assistant {
 	return &assistant{w, session}
 }
 
-func (a *assistant) calls(tool string, args map[string]any) (text string, fault bool) {
+type readOf struct {
+	Last      json.RawMessage
+	Parts     map[string]json.RawMessage
+	Unchanged []string
+}
+
+func (a *assistant) calls(name string, args map[string]any) (text string, fault bool) {
 	a.w.t.Helper()
-	args["factory"] = "trial"
+	if !slices.Contains([]string{"story", "find", "act"}, name) {
+		fields := maps.Clone(args)
+		delete(fields, "key")
+		return a.call("do", map[string]any{"factory": "trial", "act": name, "key": args["key"], "fields": fields})
+	}
+	text, fault = a.call("read", map[string]any{"factories": []string{"trial"}, "parts": map[string]any{name: args}})
+	if fault {
+		return text, fault
+	}
+	return string(a.one(text).Parts[name]), false
+}
+
+func (a *assistant) one(text string) readOf {
+	a.w.t.Helper()
+	var got struct{ Data struct{ Factories []readOf } }
+	if err := json.Unmarshal([]byte(text), &got); err != nil || len(got.Data.Factories) != 1 {
+		a.w.t.Fatalf("read answers %s", text)
+	}
+	return got.Data.Factories[0]
+}
+
+func (a *assistant) call(tool string, args map[string]any) (text string, fault bool) {
+	a.w.t.Helper()
 	a.w.await("the client is let in", func() bool {
 		r, err := a.session.CallTool(a.w.t.Context(), &mcp.CallToolParams{Name: tool, Arguments: args})
 		if err != nil {
@@ -153,8 +182,18 @@ func TestAnAIClientRaisesAStoryAndReadsHowItGoes(t *testing.T) {
 	if rows := regexp.MustCompile(`id="repository-([^"]*)"`).FindAllStringSubmatch(w.open("/f/trial/performance"), -1); len(rows) != 1 || rows[0][1] != "trial" {
 		t.Errorf("Performance has the rows %q", rows)
 	}
+	question := map[string]any{"factories": []string{"trial"}, "parts": map[string]any{"stories": map[string]any{"where": map[string]any{"id": raised.Story}, "give": []string{"step"}}}}
+	first, _ := client.call("read", question)
+	question["after"], question["wait"] = map[string]any{"trial": client.one(first).Last}, "50s"
 	goOn()
-	w.await("the client reads that it is done", at("last"))
+	w.await("the client is told that it is done", func() bool {
+		said, fault := client.call("read", question)
+		if fault {
+			t.Fatalf("the wait of the client ends with %s", said)
+		}
+		question["after"] = map[string]any{"trial": client.one(said).Last}
+		return strings.Contains(string(client.one(said).Parts["stories"]), `"step":"last"`)
+	})
 	if !slices.ContainsFunc(m.log(), func(e entry) bool {
 		return e.Item == raised.Story && e.Did == "created" && e.Actor == "Made-up client for ann"
 	}) {

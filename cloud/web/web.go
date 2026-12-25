@@ -68,6 +68,9 @@ type web struct {
 	pages    *pages.Pages
 	limits   limits
 	turns    turns
+	holding  waits
+	over     context.Context
+	stop     context.CancelFunc
 	made     map[string]leaf
 }
 
@@ -76,11 +79,15 @@ type Site struct {
 	web *web
 }
 
-func (s Site) Run(ctx context.Context) { s.web.pages.Run(ctx, s.web.Log) }
+func (s Site) Run(ctx context.Context) {
+	defer context.AfterFunc(ctx, s.web.stop)()
+	s.web.pages.Run(ctx, s.web.Log)
+}
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
 	c.Hub = cmp.Or(c.Hub, c.Base)
-	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns()}
+	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(), holding: waits{of: map[int64]int{}}}
+	w.over, w.stop = context.WithCancel(context.Background())
 	w.pages = w.newPages()
 	w.made = w.newPublic()
 	mux := http.NewServeMux()

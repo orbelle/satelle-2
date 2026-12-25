@@ -16,6 +16,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -411,4 +412,41 @@ func TestFactoriesAreInTheOrderOfTheirNamesWithNumbersByValue(t *testing.T) {
 	_, err := s.hub.Add(t.Context(), machine, "factory-2b", 0, events)
 	must(t, err)
 	ordered("after one went on")
+}
+
+func TestALedgerIsReadFromEitherEndWithinItsSpanByItsAccountAlone(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	var bob int64
+	must(t, connect(t, s.Owner).QueryRow(t.Context(), "INSERT INTO cloud.accounts (namespace, subject, email, principal) VALUES ('stand-in', 'sub-bob', 'bob@example.com', 'bob') RETURNING id").Scan(&bob))
+	events := cloudtest.Ledger(6, "{}")
+	anns := s.host(t, ann)
+	_, err := s.hub.Join(t.Context(), anns, "trial", events[0], "")
+	must(t, err)
+	_, err = s.hub.Add(t.Context(), anns, "trial", 0, events)
+	must(t, err)
+	for _, c := range []struct {
+		span     query.Span
+		most, to int
+		want     []uint64
+	}{
+		{query.Span{To: 1 << 63}, 10, 0, []uint64{1, 2, 3, 4, 5, 6}},
+		{query.Span{From: 2, To: 5}, 10, 0, []uint64{2, 3, 4, 5}},
+		{query.Span{From: 2, To: 5, Newest: true}, 3, 0, []uint64{5, 4, 3}},
+		{query.Span{From: 2, To: 5}, 10, 2, []uint64{2, 3}},
+		{query.Span{From: 7, To: 9}, 10, 0, nil},
+	} {
+		var got []uint64
+		err := s.server.Ledger(t.Context(), ann, "trial", c.span, c.most, func(e ledger.Event) bool {
+			got = append(got, e.Sequence)
+			return len(got) != c.to
+		})
+		if err != nil || !slices.Equal(got, c.want) {
+			t.Errorf("%+v, at most %d, gives %v and not %v: %v", c.span, c.most, got, c.want, err)
+		}
+	}
+	if err := s.server.Ledger(t.Context(), bob, "trial", query.Span{To: 9}, 9, func(ledger.Event) bool { t.Error("another account reads an event"); return false }); !errors.Is(err, cloud.ErrNotFound) {
+		t.Errorf("another account is answered %v", err)
+	}
 }

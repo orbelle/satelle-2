@@ -64,7 +64,7 @@ func TestADeveloperAsksForAChangeOfTheProcessAndTheOwnerDecides(t *testing.T) {
 		refused = client.does("act", map[string]any{"act": sent.Act})
 		return refused.State != "waits for a machine"
 	})
-	if refused.State != "refused" || !strings.Contains(refused.Reason, "for those with the right manage") || !strings.Contains(refused.Reason, "the tool request and process = true") {
+	if refused.State != "refused" || !strings.Contains(refused.Reason, "for those with the right manage") || !strings.Contains(refused.Reason, "the act request and process = true") {
 		t.Fatalf("bo is told %+v", refused)
 	}
 	wish := func(key, text string) string {
