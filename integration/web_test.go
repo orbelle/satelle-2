@@ -71,13 +71,23 @@ func TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb(t *testing.T) 
 	if held := w.browser.Follow(w.browser.Open(w.server + "/f/trial/hold")); held.URL.Path != "/f/trial/stories" || !regexp.MustCompile(`aria-current="page">On hold <span class="count">1<`).MatchString(held.Body) || !strings.Contains(held.Body, ">A letter</button>") {
 		t.Errorf("the older address of what is on hold leads to %s, which shows:\n%s", held.URL, shown(held.Body))
 	}
+	who := func(show string) string {
+		return shown(regexp.MustCompile(`(?s)<td class="who".*?</td>`).FindString(w.open("/f/trial/stories?ended=1&show=" + url.QueryEscape(show) + "&q=letter")))
+	}
+	if said := who("hold"); said != "on hold" {
+		t.Errorf("while it is held the row of the letter says %q under Who", said)
+	}
 	m.ok("unhold", id)
+	w.await("the row of the letter names the operator", func() bool { return who("needs") == "operator" })
 	presses("needs?open="+id, "Yes", url.Values{"answer": {"yes"}})
 	presses("queues/post", "Start post", nil)
 	w.await("the page shows the letter as sent", func() bool { return w.pageShows(id, "sent") })
 	letter := w.browser.Open(w.server + "/f/trial/stories/" + id)
 	if said := shown(letter.Body); !regexp.MustCompile(`Way Step When draft \S+ \S+ UTC bag \S+ \S+ UTC sent \S+ \S+ UTC Gates`).MatchString(said) {
 		t.Errorf("the page does not tell the way of the letter:\n%s", said)
+	}
+	if said := who(""); said != "sent" {
+		t.Errorf("at its end the row of the letter says %q under Who", said)
 	}
 	if said := shown(letter.Body); !strings.Contains(said, "Compliance complied: it passed every step and check of its workflow") {
 		t.Errorf("the page does not say that the letter complied:\n%s", said)

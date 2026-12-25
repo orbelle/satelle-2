@@ -95,7 +95,7 @@ func (s *terminal) draw(text []byte) []byte {
 				s.rows[s.row] = nil
 			case "[?1049h", "[?1049l":
 				s.own = code == "[?1049h"
-			case yellow[1:], magenta[1:], usual[1:]:
+			case red[1:], yellow[1:], magenta[1:], usual[1:]:
 			case "[?25h", "[?25l", "[?7h", "[?7l":
 			default:
 				s.fault = "it writes the sequence " + code

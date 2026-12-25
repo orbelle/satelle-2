@@ -437,7 +437,7 @@ func Failures(applied Applied, state State, gone []string) (all []Entry) {
 				continue
 			}
 			it := state.Items[last.Item]
-			all = append(all, Entry{ID: it.ID, Title: it.Title, Step: it.Step, What: fmt.Sprintf("the last run of schedule %s failed: %s", name, last.Reason), Asks: Orchestrator, Since: last.Ended})
+			all = append(all, Entry{ID: it.ID, Title: it.Title, Step: it.Step, What: fmt.Sprintf("the last run of schedule %s failed: %s", name, last.Reason), Asks: Orchestrator, Since: last.Ended, Stands: Orchestrator, Fault: true})
 		}
 	}
 	return all

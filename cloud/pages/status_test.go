@@ -84,9 +84,9 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 	same := func(when, key, issue, want string) {
 		t.Helper()
 		dot, badge := markOf(w.line(standing, key))
-		theirs, stage := markOf(w.line(home, issue))
-		if dot != want || badge != want || theirs != want || stage != want {
-			t.Errorf("%s: Status marks it with %q and %q, Issues with %q and %q, and not %q", when, dot, badge, theirs, stage, want)
+		_, theirs := markOf(w.line(home, issue))
+		if dot != want || badge != want || theirs != want {
+			t.Errorf("%s: Status marks it with %q and %q, Issues with %q, and not %q", when, dot, badge, theirs, want)
 		}
 	}
 	for _, c := range []struct {

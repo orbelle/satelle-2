@@ -103,7 +103,7 @@ type troubles struct {
 func (p page) Issues() troubles {
 	seen, hidden := parted(p.found(), p.cleared)
 	t := troubles{table: p.table("issues", ""), Size: len(seen), Cleared: len(hidden), Shown: p.query.Get("cleared") != ""}
-	t.Class, t.Heads = "issues", []string{"", "Issue", "Where", "What follows", "When", ""}
+	t.Class, t.Heads = "issues", []string{"Issue", "Where", "What follows", "When", ""}
 	turn := maps.Clone(p.query)
 	if turn.Del("cleared"); !t.Shown {
 		turn.Set("cleared", "1")
@@ -133,7 +133,7 @@ func (p page) Issues() troubles {
 		case i.warns() && p.Account != nil:
 			clears.Clear = &clearing{Action: p.Base + "issues/" + url.PathEscape(i.key) + "/clear", Token: p.Account.Form, Level: i.level(), Name: i.name + ": " + i.badge}
 		}
-		r.Cells = []cell{{Class: "mark", Text: i.badge, Tone: i.tone}, stage, who, r.Cells[0], i.when, clears}
+		r.Cells = []cell{stage, who, r.Cells[0], i.when, clears}
 		if r.Open {
 			r.Fields, r.Leads = i.fields, i.leads
 		}

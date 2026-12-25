@@ -29,6 +29,7 @@ const (
 	headRows = 2
 	newest   = 3
 	below    = 76
+	red      = "\x1b[31m"
 	yellow   = "\x1b[33m"
 	magenta  = "\x1b[35m"
 	usual    = "\x1b[39m"
@@ -510,7 +511,7 @@ func listed(lists []list, to func(string) string, now time.Time, width int) (row
 	for _, l := range lists {
 		var of []line
 		for _, e := range l.Entries[:l.kept] {
-			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: cell{text: e.Step}, who: cell{text: whoOf(e)}}
+			n := line{id: cell{text: e.Queue, to: to(cloud.ViewAt(engine.InQueue, e.Queue))}, title: titleOf(e), step: stepOf(e), who: cell{text: whoOf(e)}}
 			if l.Kind == engine.InActions && n.who.text == engine.Operator {
 				n.who.colour = yellow
 			}
@@ -611,7 +612,7 @@ func headingOf(l list, to func(string) string) []cell {
 		link = to("")
 	}
 	size := cell{text: sizeOf(l.View), to: link}
-	if l.Kind == engine.InActions && slices.ContainsFunc(l.Entries, func(e engine.Entry) bool { return e.Asks == engine.Operator }) {
+	if l.Kind == engine.InActions && slices.ContainsFunc(l.Entries, func(e engine.Entry) bool { return whoOf(e) == engine.Operator }) {
 		size.colour = yellow
 	}
 	return []cell{{text: l.Label + " ", to: link}, size}
@@ -643,6 +644,13 @@ func schedulesOf(schedules []engine.Scheduled, now time.Time, width int) (rows [
 	return rows
 }
 
+func stepOf(e engine.Entry) cell {
+	if e.Fault {
+		return cell{text: "! " + e.Step, colour: red}
+	}
+	return cell{text: e.Step}
+}
+
 func whoOf(e engine.Entry) string {
 	var who []string
 	for _, r := range e.Runs {
@@ -650,7 +658,7 @@ func whoOf(e engine.Entry) string {
 			who = append(who, r.Who)
 		}
 	}
-	return cmp.Or(strings.Join(who, ", "), e.Asks)
+	return cmp.Or(strings.Join(who, ", "), e.Stands, e.Asks)
 }
 
 func sizeOf(v engine.View) string {

@@ -40,7 +40,7 @@ func TestAC4TheViewsShowTheHeldStories(t *testing.T) {
 	w.shows(needs, "Nothing waits for an answer.")
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	w.shows(needs, "Nothing waits for an answer.")
-	w.shows(tray, "tray 1", "sto_1 tray Ode waits for gate worthy, then for a move to idea by patron")
+	w.shows(tray, "tray 1", "sto_1 tray backlog Ode waits for gate worthy, then for a move to idea by patron")
 	w.shows(tray+"?open=sto_1", "Next waits for gate worthy, then for a move to idea by patron", "Raised by ann through the terminal,", "worthy has not judged it yet")
 	w.finish(w.start("sto_1"), engine.Passed, "it is worth it", machine)
 	w.must(w.book.Create("sto_2", engine.Created{Title: "Elegy", Revision: engine.Revision{ID: "rev-2"}}, engine.Actor{Name: "ann", Kind: ledger.KindPerson, Place: cloud.Web}))

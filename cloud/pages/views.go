@@ -30,14 +30,14 @@ const (
 var byName = []string{engine.InBefore, engine.InStart, engine.InQueue}
 
 type placed struct {
-	it    *engine.Item
-	queue string
-	lines []line
-	held  *engine.Held
-	kind  string
-	view  string
-	holds int
-	told  bool
+	it     *engine.Item
+	queue  string
+	lines  []line
+	held   *engine.Held
+	kind   string
+	stands string
+	holds  int
+	told   bool
 
 	answer *cloud.Act
 }
@@ -114,17 +114,6 @@ func (e placed) carries() []engine.Carried {
 		return e.it.Carries
 	}
 	return e.lines[0].Carries
-}
-
-func (e placed) dot() cell {
-	c := cell{Class: "mark", Text: e.view, Tone: toneOff}
-	switch {
-	case e.kind == engine.InRunning:
-		c.Tone = toneGood
-	case e.kind == engine.InHold, e.kind == engine.InBefore:
-		c.Tone = toneSome
-	}
-	return c
 }
 
 func (e placed) age() cell {
@@ -244,7 +233,7 @@ func (k *kept) sort(due []engine.Action) {
 		}
 		for _, e := range v.Entries {
 			if e.ID == "" {
-				f.entries = append(f.entries, placed{queue: e.Queue, lines: offers[v.Kind][:1], kind: v.Kind, view: v.Label})
+				f.entries = append(f.entries, placed{queue: e.Queue, lines: offers[v.Kind][:1], kind: v.Kind, stands: e.Stands})
 				offers[v.Kind] = offers[v.Kind][1:]
 				continue
 			}
@@ -252,7 +241,7 @@ func (k *kept) sort(due []engine.Action) {
 			if held[e.ID] != nil {
 				lines = slices.DeleteFunc(slices.Clone(lines), func(l line) bool { return l.Due })
 			}
-			f.entries = append(f.entries, placed{it: k.state.Items[e.ID], lines: lines, held: held[e.ID], kind: v.Kind, view: v.Label, holds: back[e.ID]})
+			f.entries = append(f.entries, placed{it: k.state.Items[e.ID], lines: lines, held: held[e.ID], kind: v.Kind, stands: e.Stands, holds: back[e.ID]})
 		}
 		k.views = append(k.views, f)
 	}
@@ -263,7 +252,6 @@ func (k *kept) sort(due []engine.Action) {
 		if e.it != nil && e.it.Trial != nil {
 			into = waiting
 		}
-		e.view = into.Label
 		into.entries = append(into.entries, e)
 	}
 	others := func(e placed) int {
@@ -324,7 +312,7 @@ func (k *kept) coming(due []engine.Action) folder {
 	}
 	for _, id := range engine.Coming(k.applied, k.state, due, time.Now(), idle) {
 		e := k.placed[id]
-		e.kind, e.view = f.kind, f.Label
+		e.kind = f.kind
 		f.entries = append(f.entries, e)
 	}
 	return f
@@ -369,7 +357,7 @@ func (k *kept) pull() {
 				f.entries = slices.Delete(f.entries, at, at+1)
 			}
 		}
-		e.told, e.view = true, actions.Label
+		e.told = true
 		actions.entries = append(actions.entries, e)
 	}
 }
@@ -398,12 +386,12 @@ func (k *kept) shift() {
 			return all
 		})
 	}
-	move := func(f *folder, all []placed, place func(e placed) int) {
+	move := func(f *folder, all []placed, stands string, place func(e placed) int) {
 		if len(all) == 0 {
 			return
 		}
 		for _, e := range all {
-			e.kind, e.view = f.kind, f.Label
+			e.kind, e.stands = f.kind, stands
 			f.entries = append(f.entries, e)
 		}
 		slices.SortStableFunc(f.entries, func(a, b placed) int { return place(a) - place(b) })
@@ -413,7 +401,7 @@ func (k *kept) shift() {
 		order[id] = i
 	}
 	needs := slices.IndexFunc(k.views, func(f folder) bool { return f.kind == engine.InActions })
-	move(&k.views[needs], opened, func(e placed) int {
+	move(&k.views[needs], opened, engine.Operator, func(e placed) int {
 		switch {
 		case e.it == nil:
 			return 2 * len(order)
@@ -422,7 +410,7 @@ func (k *kept) shift() {
 		}
 		return len(order) + order[e.it.ID]
 	})
-	move(&k.views[len(k.views)-1], answered, func(e placed) int { return -e.holds })
+	move(&k.views[len(k.views)-1], answered, engine.StandsNext, func(e placed) int { return -e.holds })
 }
 
 func (k *kept) tags(it *engine.Item) []string {
@@ -439,7 +427,11 @@ func (k *kept) entry(key string) (placed, bool) {
 	}
 	for _, l := range k.queues() {
 		if queueKey(l.Queue) == key {
-			return placed{queue: l.Queue, lines: []line{l}, view: l.Queue}, true
+			stands := engine.StandsNext
+			if l.due.Kind == "" {
+				stands = none
+			}
+			return placed{queue: l.Queue, lines: []line{l}, stands: stands}, true
 		}
 	}
 	return placed{}, false
@@ -696,7 +688,7 @@ func (p page) Seen() int { return p.machines }
 
 func (p page) Crew() int { return p.agents }
 
-var entryHeads = []string{"", "ID", "Step", "Who", "Title", "Category", "Age"}
+var entryHeads = []string{"ID", "Step", "Who", "Title", "Category", "Age"}
 
 func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
@@ -754,7 +746,7 @@ func (p page) given(e placed) row {
 	title.Turn, _ = shorten(s.Chose, longest)
 	title.Says, _ = shorten(p.name(e), why)
 	r.Quiet = true
-	r.Cells = []cell{{Class: "mark", Text: says, Tone: toneOff}, {Class: "id", ID: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
+	r.Cells = []cell{{Class: "id", ID: fmt.Sprint(s.For)}, {Class: "stage", Badge: &chip{Text: says}, Label: "action"},
 		{Class: "who", Names: [][]chip{{{Look: "name", Text: s.By}}}, Label: "by"}, title, {Class: "category", Chips: p.category(e.it)}, p.age(s.Made)}
 	if r.Open {
 		r.Sent, r.Leads = []sent{s}, point{Href: p.leads(e), Text: "Open the story: " + p.Title(e.it.ID)}
@@ -802,25 +794,33 @@ func (p page) workers(e placed) (all [][]chip) {
 	return all
 }
 
+func named(who string) []chip {
+	c := chip{Look: "name", Text: who}
+	if who == operator {
+		c.Class = toneSome
+	}
+	return []chip{c}
+}
+
 func (p page) awaited(e placed) [][]chip {
-	orchestrator := chip{Look: "name", Text: engine.ForOrchestrator}
-	who := p.workers(e)
-	if e.listed() || e.kind == engine.InStopped {
-		who = nil
-		switch p.kept.turn(e) {
-		case engine.Operator:
-			who = [][]chip{{{Look: "name", Text: operator, Class: toneSome}}}
-		case engine.Orchestrator:
-			return [][]chip{{orchestrator}}
-		}
+	var who [][]chip
+	turn := p.kept.turn(e)
+	if turn == engine.Orchestrator || unanswered(e.it) {
+		who = [][]chip{named(engine.Orchestrator)}
 	}
-	if unanswered(e.it) {
-		return append([][]chip{{orchestrator}}, who...)
+	switch runs := p.workers(e); {
+	case turn == engine.Operator:
+		return append(who, named(operator))
+	case !e.listed() && len(runs) != 0:
+		return append(who, runs...)
+	case len(who) != 0:
+		return who
+	case e.listed():
+		return [][]chip{named(engine.StandsNext)}
+	case e.it != nil && e.it.Ended:
+		return [][]chip{named(e.it.Step)}
 	}
-	if e.listed() && len(who) == 0 {
-		return [][]chip{{{Look: "name", Text: none}}}
-	}
-	return who
+	return [][]chip{named(e.stands)}
 }
 
 func (p page) reason(e placed) string {
@@ -869,22 +869,16 @@ func (p page) name(e placed) string {
 
 func (p page) closed(e placed) []cell {
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
-	who, title, age := cell{Class: "who", Names: p.awaited(e)}, cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}, e.age()
+	who, title, age := cell{Class: "who", Names: p.awaited(e), Label: "who"}, cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}, e.age()
 	title.Says, _ = shorten(opening(p.reason(e)), why)
 	if it := e.it; it != nil {
 		if unanswered(it) {
 			title.Waits = messageOpen
 		}
-		c := p.label(it, ofStep, it.Step)
-		if e.kind != engine.InStopped && e.kind != engine.InNext {
-			c.Class = p.stands(it)
-		}
+		c := p.stopped(it, p.label(it, ofStep, it.Step))
 		id = cell{Class: "id", ID: it.ID}
 		step.Badge, step.Label, category.Chips = &c, ofStep.name(), p.category(it)
 		title.Turn, _ = shorten(p.name(e), longest)
-	}
-	if e.told || e.listed() {
-		who.Label = "who"
 	}
 	if e.listed() {
 		title.Says = ""
@@ -902,10 +896,8 @@ func (p page) closed(e placed) []cell {
 	if says, waits := p.awaits(e); waits {
 		title.Says = says
 	}
-	return []cell{e.dot(), id, step, who, title, category, age}
+	return []cell{id, step, who, title, category, age}
 }
-
-func (p page) stands(it *engine.Item) string { return p.kept.stands(it) }
 
 func (p page) told(e placed, label, text string) field {
 	f := field{Label: label, Class: "lines"}
@@ -999,7 +991,7 @@ func (p page) next(it *engine.Item) field {
 			f.List = append(f.List, point{Text: id, Note: "is not in the ledger"})
 			continue
 		}
-		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.linked(other, ofStep, other.Step)}})
+		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id), Chips: []chip{p.stopped(other, p.linked(other, ofStep, other.Step))}})
 	}
 	return f
 }

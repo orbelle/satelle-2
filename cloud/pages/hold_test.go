@@ -58,16 +58,13 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.toPatron("sto_1")
 
 	const heads = " ID Step Who Title Category Age "
-	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator gate patron asks patron Ode", "sto_2 limbo orchestrator set aside from inking: the ink ran dry Elegy", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
-	w.shows(hold, "On hold 1"+heads+"sto_3 idea Haiku on hold until it is taken off: no paper")
+	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator gate patron asks patron Ode", "sto_2 ! limbo orchestrator set aside from inking: the ink ran dry Elegy", "Queue orchestrator queue monday holds 1 and waits to be started by orchestrator carries 1")
+	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku on hold until it is taken off: no paper")
 	w.shows("/f/", "Actions 3")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
 	w.same("AC2: ann", w.offers(home+"queues/monday", "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now on hold until it is taken off: no paper, since")
 	w.shows("/f/fac_1/stories/sto_2", "Now set aside from inking: the ink ran dry, since")
-	if page := w.page("/f/fac_1/stories"); strings.Count(page, `st-park`) != 1 {
-		t.Errorf("AC2: the list does not mark what is on hold alone:\n%s", page)
-	}
 
 	var entered uint64
 	w.book.View(func(_ engine.Applied, state engine.State) { entered = state.Items["sto_2"].EnteredBy })

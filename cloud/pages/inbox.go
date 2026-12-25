@@ -117,19 +117,20 @@ func inbox(k *kept, r *http.Request) (string, any, bool) {
 func (p page) Requests(g requests) table {
 	t := p.table("inbox", "")
 	t.Name = g.Label
-	t.lists([]string{"", "ID", "Status", "Source", "Title", "Stories", "Age"})
+	t.lists([]string{"ID", "Status", "Who", "Source", "Title", "Stories", "Age"})
+	t.Class += " wished"
 	for _, it := range g.holds {
 		r := p.row(it.ID, "")
 		r.Key = "s-" + it.ID
 		title, _ := shorten(cmp.Or(it.Title, it.ID), longest)
-		status := badge(p.stands(it), g.Label)
+		status := badge("", g.Label)
 		status.Class, status.Label = "stage", "status"
 		e, listed := p.kept.placed[it.ID]
 		if !listed {
-			e = placed{it: it, view: "Ended"}
+			e = placed{it: it}
 		}
 		done := p.kept.done(it)
-		r.Cells = []cell{e.dot(), {Class: "id", ID: it.ID}, status, {Class: "who", Text: it.Source(cloud.Means).Source},
+		r.Cells = []cell{{Class: "id", ID: it.ID}, status, {Class: "who", Names: p.awaited(e), Label: "who"}, {Class: "source", Text: it.Source(cloud.Means).Source},
 			{Class: "says", Turn: title}, {Class: "category", Text: done}, {Class: "updated", Ago: it.Raised.At}}
 		if r.Open {
 			r.Fields = p.wished(it, done)
@@ -156,7 +157,7 @@ func (p page) wished(it *engine.Item, done string) []field {
 	stories := field{Label: "Stories"}
 	for _, l := range p.state.Linked(it.Stories) {
 		of := p.state.Items[l.ID]
-		labels := []chip{p.linked(of, ofStep, l.Step)}
+		labels := []chip{p.stopped(of, p.linked(of, ofStep, l.Step))}
 		if of.Repository != "" {
 			labels = append(labels, p.linked(of, ofRepository, of.Repository))
 		}
