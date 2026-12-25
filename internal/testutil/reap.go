@@ -148,7 +148,7 @@ func Reap(t testing.TB, dir string) {
 	})
 }
 
-const watchdog = `binary=$1 mark=$2 own=$3
+const watchdog = `binary=$1 mark=$2 own=$3 folder=$4
 while kill -0 "$binary" 2>/dev/null; do sleep 0.5; done
 found=1
 while [ -n "$found" ]; do
@@ -168,13 +168,15 @@ while [ -n "$found" ]; do
 	done
 	[ -z "$found" ] || sleep 0.1
 done
+rm -rf "$folder"
 `
 
-// Main runs the tests with every process they start marked (ReapEnv).
-// After the run it stops what is left and fails the run, naming them
-// (Leftovers); a watchdog outside the binary stops them too when the binary
-// ends without reaching that check, as on a timeout.
 func Main(m interface{ Run() int }) int {
+	folder, err := os.MkdirTemp("", "go-")
+	if err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return 2
+	}
 	mark := fmt.Sprintf("%s=%d-%d", ReapEnv, os.Getpid(), time.Now().UnixNano())
 	k, v, _ := strings.Cut(mark, "=")
 	var env []string
@@ -183,14 +185,24 @@ func Main(m interface{ Run() int }) int {
 			env = append(env, e)
 		}
 	}
-	dog := exec.Command("/bin/sh", "-c", watchdog, watchdogName, strconv.Itoa(os.Getpid()), mark, strconv.Itoa(ownGroup()))
+	dog := exec.Command("/bin/sh", "-c", watchdog, watchdogName, strconv.Itoa(os.Getpid()), mark, strconv.Itoa(ownGroup()), folder)
 	dog.Env = env
 	detach(dog)
 	if err := dog.Start(); err == nil {
 		defer stopWatchdog(dog)
 	}
 	os.Setenv(k, v)
-	code := m.Run()
+	os.Setenv("TMPDIR", folder)
+	os.Setenv("GOTMPDIR", folder)
+	code := stopped(m.Run(), mark, dog)
+	if err := os.RemoveAll(folder); err != nil {
+		fmt.Fprintln(os.Stderr, err)
+		return max(code, 1)
+	}
+	return code
+}
+
+func stopped(code int, mark string, dog *exec.Cmd) int {
 	marked := func() []int {
 		return matching(func(pid int) bool { return carries(pid, mark) && (dog.Process == nil || pid != dog.Process.Pid) })
 	}

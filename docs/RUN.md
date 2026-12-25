@@ -2745,9 +2745,9 @@ the root of the module, which the unit gate runs for every story.
 ### The paths of a user
 
 An integration test follows a path a user takes, from the first command to the
-result they see, through the installed programs or the image of the worker, and
-acts and looks only where a user does. `./integration` holds one test for each of
-these paths and no other:
+result they see, through the installed programs, or the program of the worker as
+its image starts it, and acts and looks only where a user does. `./integration`
+holds one test for each of these paths and no other:
 
 1. A person installs satelle, or replaces an older one, and updates it later.
 2. A person signs a machine in, joins a factory, raises a story, tells the orchestrator on the web what they want of it, reads the answer, and sees it done and released.
@@ -2946,7 +2946,11 @@ The train may use `make check` as is.
 The 15 minute timeout leaves room for a busy machine. The integration package
 takes about a minute on a 16-thread machine. It is the
 [paths of a user](#the-paths-of-a-user). They all run in parallel
-(`t.Parallel()`), and at most two of them start containers. They start, watch
+(`t.Parallel()`). With `SATELLE_TEST_POSTGRES_URL` none of them needs Docker. The
+path of the worker builds its image and runs the program of it without a container.
+It needs what `cmd/images` needs, which is tar, xz, gpgv and the network, git 2.32
+or later in `/usr/local/bin` or `/usr/bin`, and glibc 2.34 or later for the `tini`
+of the image. The paths start, watch
 and end programs through `testutil.Start`, which fails the test at once when a
 program that it needs has ended, and lets no program outlive the test. A server
 gets its address from `testutil.Hold`: the test holds the address until it ends,
@@ -2967,4 +2971,4 @@ A package test waits with `testutil.Until`, which returns as soon as the
 condition holds and gives up only after `testutil.Patience`, so that a busy machine
 fails no test. A package whose tests start programs runs them under
 `testutil.Main`: what a test started ends with the run, also when the run is
-stopped or killed.
+stopped or killed, and the temporary folders of its tests are removed with it.

@@ -70,20 +70,18 @@ func TestAC5TheGuardOfAContainerCarriesNoMark(t *testing.T) {
 	}
 	t.Setenv("PATH", dir+string(os.PathListSeparator)+os.Getenv("PATH"))
 	t.Setenv(testutil.ReapEnv, "the-mark")
-	for name, env := range map[string][]string{"the environment of the process": nil, "one that names the mark": append(os.Environ(), "GIVEN=1")} {
-		_, remove, err := Run(t.Context(), env, "one")
+	_, remove, err := run(t.Context(), "one")
+	if err != nil {
+		t.Fatal(err)
+	}
+	remove()
+	for _, did := range []string{"create", "start", "attach", "rm"} {
+		got, err := os.ReadFile(filepath.Join(dir, did))
 		if err != nil {
 			t.Fatal(err)
 		}
-		remove()
-		for _, did := range []string{"create", "start", "attach", "rm"} {
-			got, err := os.ReadFile(filepath.Join(dir, did))
-			if err != nil {
-				t.Fatal(err)
-			}
-			if strings.Contains(string(got), testutil.ReapEnv+"=") || strings.Contains(string(got), "GIVEN=1") != (env != nil) {
-				t.Errorf("AC5: with %s docker %s is given\n%s", name, did, got)
-			}
+		if strings.Contains(string(got), testutil.ReapEnv+"=") {
+			t.Errorf("AC5: docker %s is given\n%s", did, got)
 		}
 	}
 }
