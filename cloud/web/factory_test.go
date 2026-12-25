@@ -75,6 +75,22 @@ func (f *factory) send() {
 	f.sent = len(f.kept)
 }
 
+func missing(tool, kind string) engine.Trouble {
+	return engine.Trouble{Key: "lacks-tool " + tool, Kind: kind, For: engine.ForOrchestrator, Title: "tool " + tool + ": missing", Follows: "No machine can do the work that needs it", Items: []string{"sto_1"}}
+}
+
+func (f *factory) finds(found ...engine.Trouble) (numbers []uint64) {
+	f.t.Helper()
+	f.must(f.book.Troubled(found, func(engine.Trouble) bool { return false }, machine))
+	f.send()
+	f.book.View(func(_ engine.Applied, state engine.State) {
+		for _, t := range state.Troubles {
+			numbers = append(numbers, t.ID)
+		}
+	})
+	return numbers
+}
+
 func TestAPersonWhoIsNotSignedInComesBackToThePageTheyAskedForAC9(t *testing.T) {
 	t.Parallel()
 	s := cloudtest.New(t)
@@ -258,26 +274,6 @@ func TestEveryCopyAnswersWithWhatTheLedgerHoldsNowAC13(t *testing.T) {
 			if page := b.Open(server + "/f/north/stories"); !strings.Contains(page.Body, want) {
 				t.Errorf("AC13: copy %d does not answer %q: %d", i, want, page.Status)
 			}
-		}
-	}
-}
-
-func TestEveryCopyAndALaterStartShowTheSameIssueID(t *testing.T) {
-	t.Parallel()
-	c := newCounter(t)
-	servers := []string{c.server, c.StartServer(cloudtest.Ann, "https://hub.example").URL}
-	shown := func(server string) string {
-		t.Helper()
-		c.browser.SetCookie(server, c.browser.Cookie(c.server, "satelle-session"))
-		_, id := (&large{Stage: c.Stage, t: t, server: server, browser: c.browser}).issue()
-		return id
-	}
-	(&large{Stage: c.Stage, t: t}).machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
-	first := shown(servers[0])
-	servers = append(servers, c.StartServer(cloudtest.Ann, "https://hub.example").URL)
-	for i, server := range servers {
-		if got := shown(server); got != first {
-			t.Errorf("copy %d shows the ID %s, and the first showed %s", i, got, first)
 		}
 	}
 }

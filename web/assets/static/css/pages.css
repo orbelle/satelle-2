@@ -21,8 +21,6 @@ html { overflow-anchor: none; }
 @keyframes turning { to { transform: rotate(1turn); } }
 @media (prefers-reduced-motion: no-preference) { .fresh [aria-disabled] svg { animation: turning 1s linear infinite; } }
 .to-status { display: none; }
-.heading:has(.past) { display: flex; align-items: baseline; gap: var(--space-4); }
-.past { display: inline-flex; font-size: var(--text-meta); }
 .to-items { display: flex; gap: var(--space-2); margin-bottom: var(--space-2); }
 .to-items a { display: inline-flex; align-items: center; justify-content: center; box-sizing: border-box; min-width: 44px; min-height: 44px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); color: var(--ink); line-height: 1; }
 .to-items a:hover { border-color: var(--muted); filter: none; }

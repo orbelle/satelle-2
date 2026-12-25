@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -38,14 +39,20 @@ type placed struct {
 	holds  int
 	told   bool
 
-	answer *cloud.Act
+	answer  *cloud.Act
+	trouble *trouble
+	silent  *query.Issue
 }
 
 func (e placed) key() string {
-	if e.answer != nil {
+	switch {
+	case e.trouble != nil:
+		return troubleKey(e.trouble.ID)
+	case e.silent != nil:
+		return fmt.Sprintf("%s-%d", kindMachine, e.silent.On[0].ID)
+	case e.answer != nil:
 		return e.answer.ID
-	}
-	if e.it == nil {
+	case e.it == nil:
 		return queueKey(e.queue)
 	}
 	return e.it.ID
@@ -55,6 +62,10 @@ func queueKey(name string) string { return "queue-" + name }
 
 func (k *kept) turn(e placed) string {
 	switch {
+	case e.trouble != nil:
+		return mender(e.trouble.For)
+	case e.silent != nil:
+		return mender(e.silent.For)
 	case e.told, e.kind == engine.InStopped:
 		return engine.Orchestrator
 	case e.kind != engine.InActions:
@@ -79,13 +90,6 @@ func (k *kept) persons(entries []placed) (n int) {
 		}
 	}
 	return n
-}
-
-func (k *kept) tone(entries []placed) string {
-	if k.persons(entries) != 0 {
-		return toneSome
-	}
-	return ""
 }
 
 func (k *kept) stood(e placed) time.Time {
@@ -151,7 +155,11 @@ type folder struct {
 	show    string
 	room    *engine.Intake
 	entries []placed
+	quiet   []placed
+	cleared []placed
 }
+
+func (f folder) all() []placed { return slices.Concat(f.entries, f.quiet) }
 
 func (f folder) Size() string { return fmt.Sprint(f.number()) }
 
@@ -333,8 +341,11 @@ func (k *kept) backlog() folder {
 }
 
 func (k *kept) active() []count {
-	actions := k.view(engine.InActions)
-	return []count{{Label: "open actions", Size: actions.number(), Tone: k.tone(actions.entries)}, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}
+	needs := count{Label: "for the operator", Size: k.persons(k.demands().entries)}
+	if needs.Size != 0 {
+		needs.Tone = toneSome
+	}
+	return []count{needs, {Label: "running", Size: k.view(engine.InRunning).number()}, {Label: "next", Size: k.next.number()}}
 }
 
 func (k *kept) pull() {
@@ -474,23 +485,29 @@ type viewed struct {
 	folder
 	Param   string
 	Href    string
+	Turn    string
+	Shown   bool
 	entries []placed
-	answers int
 	part
 }
 
-func (v viewed) Size() string { return fmt.Sprint(v.number() - v.answers) }
+func (v viewed) Cleared() int { return len(v.cleared) }
 
 func (k *kept) viewed(f folder, r *http.Request, param string) viewed {
-	q := r.URL.Query()
-	if i := pointed(q, f.entries, placed.key); i >= 0 {
+	q, turn := r.URL.Query(), r.URL.Query()
+	if i := pointed(q, f.all(), placed.key); i >= 0 {
 		q.Set(param, fmt.Sprint(i/some+1))
 	}
-	v := viewed{folder: f, Param: param}
+	v := viewed{folder: f, Param: param, Shown: q.Get("cleared") != ""}
 	if f.at != "" {
 		v.Href = k.to(f.at)
 	}
-	v.entries, v.part = cut(f.entries, some, q, param)
+	turn.Del(atItem)
+	if turn.Del("cleared"); !v.Shown {
+		turn.Set("cleared", "1")
+	}
+	v.Turn = "?" + turn.Encode()
+	v.entries, v.part = cut(f.all(), some, q, param)
 	return v
 }
 
@@ -513,22 +530,12 @@ func (c current) about() (names []string) {
 
 func now(k *kept, r *http.Request) (string, any, bool) {
 	return "Active", current{base: k.to(""), sent: sentBy(r), Groups: []viewed{
-		k.viewed(*k.view(engine.InActions), r, "actions"), k.viewed(*k.view(engine.InRunning), r, "running"), k.viewed(k.next, r, "coming"),
+		k.viewed(k.demanded(r.URL.Query(), false), r, "actions"), k.viewed(*k.view(engine.InRunning), r, "running"), k.viewed(k.next, r, "coming"),
 	}}, true
 }
 
-func (k *kept) answerable() folder {
-	f := *k.view(engine.InActions)
-	f.entries = slices.Clone(f.entries)
-	for i, a := range k.backs {
-		f.entries = append(f.entries, placed{it: k.state.Items[a.About], answer: &k.backs[i]})
-	}
-	return f
-}
-
 func actions(k *kept, r *http.Request) (string, any, bool) {
-	v := k.viewed(k.answerable(), r, "page")
-	v.answers = len(k.backs)
+	v := k.viewed(k.demanded(r.URL.Query(), true), r, "page")
 	return v.Label, v, true
 }
 
@@ -604,13 +611,11 @@ func (p page) Views() []section {
 		return []section{{Places: add(own, "Members", atMembers, "")}}
 	}
 	work := add(nil, "Active", "", "")
-	work[0].Counts = p.kept.active()
+	counts := p.kept.active()
+	work[0].Counts = counts
 	f := p.kept.view(engine.InActions)
 	work = add(work, f.Label, f.at, "")
-	work[1].Counts = p.kept.active()[:1]
-	if n := len(p.kept.backs); n != 0 {
-		work[1].Counts = append(work[1].Counts, count{Label: "answers that can still be taken back", Size: n})
-	}
+	work[1].Counts = counts[:1]
 	inbox, fresh := noInbox.Label(), "0"
 	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
 		inbox = asked.Label
@@ -659,7 +664,15 @@ func (p page) Entries(v viewed) table {
 	t := p.table(v.Param, v.Empty)
 	t.Name, t.part = v.Label, v.part
 	t.part.query = t.query
-	return p.entries(t, v.entries)
+	if t = p.entries(t, v.entries); v.kind != engine.InActions {
+		return t
+	}
+	for _, r := range t.Rows {
+		for i, c := range r.Cells[1].Chips {
+			r.Cells[1].Chips[i].Class = strings.TrimSuffix(c.Class, " "+toneBad)
+		}
+	}
+	return t
 }
 
 func (p page) Called(it *engine.Item) *action {
@@ -672,6 +685,10 @@ func (p page) Called(it *engine.Item) *action {
 func (p page) entries(t table, all []placed) table {
 	t.lists()
 	for _, e := range all {
+		if e.trouble != nil || e.silent != nil {
+			t.Rows = append(t.Rows, p.held(e))
+			continue
+		}
 		if e.answer != nil {
 			t.Rows = append(t.Rows, p.given(e))
 			continue

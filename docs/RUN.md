@@ -566,12 +566,11 @@ satelle schedule unhold tidy
 ## The page Factories
 
 Factories has a tile for each factory that you may see. A tile has the name, whether a machine
-serves, when the last event was, and six rows, always in this order:
+serves, when the last event was, and five rows, always in this order:
 
 | Row | Its number | A click opens |
 |---|---|---|
-| Actions | the open actions | the page Actions |
-| Issues | the issues on Active | Active, at its issues |
+| Actions | the actions that need the operator | the page Actions |
 | Running | the items on which a machine works | Stories with the filter Running |
 | Next | what is in Next on Active | Active, at Next |
 | Backlog | what waits to start and is not in Next | Stories with the filter Backlog |
@@ -581,8 +580,7 @@ The names are the same for every factory, whatever its steps and its inbox are c
 both in Next and in Backlog, and a request of the inbox is never in Backlog. A factory without an
 inbox has a dash in the last row, which a screen reader reads as "no inbox", and that row is no link.
 
-A click anywhere else on the tile opens Active. When Actions and Issues are in amber is under
-"What the colours mean". No other row is, and a 0 is quiet. Below the rows stand how many stories were done in the last
+A click anywhere else on the tile opens Active. Actions is in amber while its number is not 0. No other row is, and a 0 is quiet. Below the rows stand how many stories were done in the last
 24 hours and how many machines serve. A tile whose ledger cannot be read says so in place of the rows,
 and one of a factory whose stories you may not see has its name alone.
 
@@ -596,11 +594,10 @@ difference. Connected AI clients and the tool `read` use the same order.
 
 A factory opens on Active. On a wide screen the menu stands on the left:
 
-- Active, with three numbers in the order of the page, as in 1 / 5 / 13: how many actions are open,
-  how many items run and how many come next. The number of issues is not among them. For the
-  colour of the first see "What the colours mean"
-- Actions, with two numbers, as in 0 / 1: how many actions are open, and how many answers can still be
-  taken back. The first has its colour as on Active, and the second is left out when it is 0
+- Active, with three numbers in the order of the page, as in 1 / 5 / 13: how many actions need the operator,
+  how many items run and how many come next. The first is in amber while it is not 0
+- Actions, with one number: how many actions need the operator. It is the first number of Active, and the one on
+  the tile. What is for the orchestrator or for nobody is in the list and not in this number
 - Inbox, with how many requests are new, as in `1 new`, or 0 when none is. A factory that has no
   inbox yet has a 0 too. See "The inbox"
 - Process, with the number of open requests about the process, in a factory that keeps them
@@ -637,9 +634,14 @@ filters the list by a label. What can be done is in the [view of the item](#an-o
 button says what follows from it. This works without scripts, by keyboard, on a narrow screen and in
 both themes.
 
-Active shows Issues, Actions, Running and Next, in this order. Issues is there only while there
-is one, or one that you cleared: see "Issues on Active". The other three are always there,
-and each says so when it holds nothing. The numbers in the menu are those of their rows.
+Active shows Actions, Running and Next, in this order. Each is always there, says how many rows it has, and
+says so when it holds nothing.
+
+Actions is the one list of what somebody has to look at: questions, gates that ask a person, parked steps, queues that
+wait to be started, and the blockers and limits under
+"[What holds the factory back](#what-holds-the-factory-back)". It has no groups: Who says `operator`, `orchestrator`
+or `nobody`. What needs the operator stands first, then the blockers, then the other actions, and the limits last. The page
+Actions has the same rows, and below them the answers that can still be taken back.
 
 Next has what is past the backlog, on which nobody works, and which goes on by itself: once a
 machine has a place, a queue starts, another item ends or it gets its turn. That includes the items of a
@@ -720,16 +722,16 @@ story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, its version, role and places and when it was last seen,
 and a click opens it. Whose it is and how many items it takes are in its view. A machine that is not seen or that is in trouble, and an
-agent that cannot work, stands first with the mark that Issues gives it, and an agent at
+agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 
-Every list of issues, ended issues, actions, requests, stories and tasks looks the same on every page. Each entry is
+Every list of actions, requests, stories and tasks looks the same on every page. Each entry is
 one line with five places, always in this order and at the same left edges, and no line of headings stands above them:
 
 | Place | What it has |
 |---|---|
 | ID | the ID of the item, the number of an action, or `Queue` |
-| State | the step of a story or a task, the status of a request, the kind of an action, or the trouble of an issue. A queue `waits`, or is `empty` |
+| State | the step of a story or a task, the status of a request, or the kind of an action, such as `blocker` or `limit`. A queue `waits`, or is `empty` |
 | Who | who has it, as below |
 | Title | the title, with all the room that is left |
 | Age | since when the item is there, at the right edge, in one short form such as `3h 4m` or `2d 5h`. Only an empty queue has a dash |
@@ -759,7 +761,7 @@ Who says how the item stands, in every list, by the first that holds:
 - `on hold`, when it is at a parked step for another reason
 - `next`, for the rest
 
-An issue has who can mend it under Who: see "Issues on Active". A queue under Actions says for whom it waits,
+A blocker or a limit has under Who whoever can mend it, and `nobody` when it ends by itself. A queue under Actions says for whom it waits,
 and elsewhere `next` while it holds something. For the colours see "What the colours mean".
 
 Below the name, Who has a word for what was sent about the entry:
@@ -795,7 +797,7 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 |---|---|
 | Action, gate or parked step | the question, why it is asked, what follows from each answer, the answers, and a link to the story that waits |
 | Answer | what was answered, by whom, and Take back while it can be taken back |
-| Issue | who can mend it, what it means, since when, its record, and Clear where it can be cleared |
+| Blocker, limit | its number, who can mend it, what follows, why, who raised it, since and until when, the machines and stories, what became of it, and Clear for a limit |
 | Story | its page: its text, where it is, its checks, its history and a message to the orchestrator |
 | Task | its page, with the stories that it carries |
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
@@ -930,12 +932,12 @@ No colour says anything that words do not say too.
 
 | Colour | On the pages | On the screen of `satelle` | The words beside it |
 | --- | --- | --- | --- |
-| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an issue that costs nothing now, or that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, or the trouble of the issue, as a plain word under State |
-| red | the step of an item where work has stopped by a fault: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
-| red | an issue that stops work, a machine that cannot work, an agent that fails, a group that is over its limit | | the trouble or the state, as a plain word |
+| quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under State |
+| red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
+| red | a machine that cannot work, an agent that fails, a group that is over its limit | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
-| amber | `operator` under Who, also of an issue that the operator can mend, and the number of Actions in the menu and on the tile, and of those that wait for a person in the list of factories in the header, while one waits for the operator, and not while only the orchestrator has some. A step is never amber | | `operator` |
-| amber | an issue that only slows work, the number of issues on the tile while one that you did not clear slows or stops work, a machine that is coming or being stopped, an agent at its limit, a group that is busy | | the trouble or the state, as a plain word |
+| amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
+| amber | a machine that is coming or being stopped, an agent at its limit, a group that is busy | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
@@ -965,97 +967,6 @@ page. The page of a story names the request that it came from and links to it.
 Requests that have ended are left out, and a switch above the groups says how many there
 are and shows them. The search finds a request by its words and by its source, as in
 `slack`, `#shop` or `source:slack`.
-
-### Issues on Active
-
-Issues has a row for each machine that does not answer, cannot work, does not
-serve, or lacks a program or a sign-in. It
-also has one for each agent that is at its limit or cannot be reached, with every
-machine where that is so. A row has the five places of every list. Its state is the trouble, such as
-`no answer`. Who says who can mend it: `operator`, `orchestrator` or `nobody`, as with an agent whose
-limit ends at its time. The title begins with where it is, as in `nuc: Takes no work, it goes on at home`,
-and then says what follows, as which fallback takes over. Where it is, is the ID of the story, or else the
-machine, or each of them. Only what stands still at a queue or a parked step, or a full backlog, has neither,
-and begins with the name of the queue or the step. The age counts from when the server first saw the trouble.
-The view of an issue begins with who can mend it. Then it has the whole reason, when the machine last answered or
-until when a limit lasts, where that is known, and links to the machine on Status or to the agent.
-
-Each row starts with the ID of the issue, such as `iss_1a2b3c4d`. The server gives it when the trouble
-begins. It is the same on every page, for every member and after a restart of the server, until the
-trouble has ended. The same trouble later is a new issue with another ID. The server looks every 5
-seconds, also when no page is open, so a new trouble is listed after its next look. Status shows it at once.
-
-The server keeps a record of each issue: its kind, where it is, what it says, when it began, when it got
-worse or better, which member cleared it and when, and when it ended. "Began" is when the server first
-saw it. Its view, at the address
-`/f/FACTORY/issues/iss_1a2b3c4d`, shows the record, also after the issue has ended. The
-search finds an issue by its whole ID. **Ended issues** on Active opens the list of those that ended, the
-one that ended last first. Their state is `ended`, Who is `nobody`, and the age still counts from when they began.
-When one ended is on its page. An issue is kept for 90 days after its end, and then deleted.
-
-What follows, as each row says it, is one of three: work stops, for no other machine or agent can do it;
-it only becomes slower; or it costs nothing now, as with an agent at its
-limit whose fallback works, or an agent in trouble that no work waits for. What stops work
-stands first, and what costs nothing last. An agent at its limit on a machine that takes any work
-costs something while its fallback works only on machines that do `own`, for those take only the
-stories of their member. A row goes at the next refresh once the trouble is over. For the colours see
-"What the colours mean".
-
-The ledger has these troubles too, as actions of the kind `blocker` or `limit`: see
-[What holds the factory back](#what-holds-the-factory-back). Until the pages have one list for both, they show them
-under Issues alone, with the ID of the issue and not with the number of the action.
-
-What is under Actions has no row in Issues as well, whoever the action is for: a message that
-was not sent, a step that no machine can do, and what stands still at a queue or a parked step.
-The row is there again once the action is over and the trouble is not.
-
-A row that only slows work or costs nothing is a warning, and its view has the button Clear. It is then
-gone for you, on each of your devices, and stays for the other members. Nothing changes in the
-factory, and nothing is written to its ledger. An issue that stops work has no such button. A
-cleared row comes back when its trouble has ended and begins again, or when it gets worse: it
-stops work now, or it slows work and cost nothing before. Other words, another number or another machine in
-the same row do not bring it back. That you cleared it is an entry in the record of the issue, which the
-others read. A trouble that ends and begins again between two looks of the server is one trouble. While no
-machine is prime, no trouble counts as ended. When the trouble got worse after the page was shown,
-the view stays, and a line in it says why.
-
-Below the list a link shows the cleared rows again, last, each with `cleared` below its state,
-and hides them again. They come into view with `cleared=1` in the address.
-
-The heading and the tile of the factory count the rows that you see, without the cleared ones.
-
-An issue asks for no
-answer, and is not counted among what needs a person. A machine whose serve was stopped in order, or that was signed
-out, is no issue. Neither is one that takes fewer items than its most.
-
-One row, "short of room", is for the whole factory. It is there when an item that is
-ready has had no machine with a free place for longer than `machine.room_after` in
-`satelle.toml`, or when a machine has taken nothing at all for its load for that long
-while items wait. Without that key it is never there. An item that waits for another
-story, for a person, for a hold, for an agent at its limit or for the limit of the
-factory does not count, and neither does one that no machine could do if it had a place.
-
-The row says how many items wait and since when, and which machines are full. Its view says whether
-processors, memory or disk limits each, what goes on by itself and what would help. Nothing has to be done: work goes on, and another
-machine or a remote would only let more run at once. The row goes at the first refresh
-after no such item waits.
-
-One row, "full", is there while the backlog is full and stories wait to get in. It says
-how many wait and what makes room, and its view names the first in line. It is there both when
-a gate with `room` said that there is no room and when the table `waiting` is at its limit.
-A story whose move by hand was refused does not wait, and is not counted.
-
-A row "nothing moves" is for a queue or a parked step from which nothing has gone on for
-longer than its `issue_after` in the substrate. Without that key it is never there. It
-says how many wait, since when none has moved on, and how many other stories they hold
-back. An open page shows it by itself once the time is over. See "Steps" and "Queues" in
-[SUBSTRATE.md](SUBSTRATE.md).
-
-A message to whoever asked [by mail](#ask-by-mail) has a row, "not sent", while the server holds it
-back with a reason, as at a limit or at a quota. The row names its request. The operator can mend it when the address of the factory is
-switched off, when mail to the reader was stopped, or when Resend does not let the server send.
-Otherwise nobody has to: it goes out by itself after the time of the limit or quota, or once the reader
-has answered.
 
 ### Raising a story
 
@@ -1241,7 +1152,7 @@ answer in the same exchange:
   needs a sign-in is marked with "(needs an account)".
 - A factory sends at most 50 mails within a day, and 5 in one exchange without an answer in between. What
   is above waits, and so does all mail while the quota of Resend is reached. The page of the request and
-  [Issues](#issues-on-active) say why.
+  the limit under [Actions](#what-holds-the-factory-back) say why.
 - After a mail bounced or was marked as spam, nothing more goes to that address. The page of the mail
   lists it with the reason. Open the address, and **Send again** lifts that.
 
@@ -1551,6 +1462,36 @@ the machines, and the stories that it stops or slows.
   prime has looked at its own tools and agents, and while a machine that one names is away or has not said how it is.
 - A trouble that already waits as another action, such as a message that was not sent, is not listed twice.
 - `satelle log 412` says when it was raised, what changed and when it ended, also after its end.
+
+On the pages it is a row of the list Actions with its number, `blocker` or `limit` as its state, and who can mend it
+under Who. Its view, at `/f/FACTORY/needs/412`, has what the ledger has of it, also after its end: what follows, why, the
+machines, the stories or the queue, and each time it became a blocker or a limit. The search finds it by its whole
+number.
+
+A limit is a warning, and its view has the button Clear. The limit is then gone for you, on each of your devices, and
+stays for the other members. Nothing changes in the factory, and nothing is written to its ledger. It comes back when it
+becomes a blocker, also if it is a limit again later, or when it ends and begins again. Other words or another machine do not bring
+it back. A blocker cannot be cleared. When the limit became a blocker after the page was shown, the view stays, and a
+line in it says why. Below the list a link shows the cleared rows again, last, each with `cleared` below its state, and
+hides them again. They come into view with `cleared=1` in the address.
+
+Some are for the whole factory or for a place in it:
+
+- `short of room`: an item that is ready has had no machine with a free place for longer than `machine.room_after`, or a
+  machine has taken nothing at all for its load for that long while items wait. Nothing has to be done. Another machine or
+  a remote would let more run at once. A machine that takes fewer items than its most is no limit.
+- `full`: stories wait to get in at a step that is full.
+- `nothing moves`: nothing has left a queue or a parked step for longer than its `issue_after`.
+- `not sent`: the server holds back a message to whoever asked [by mail](#ask-by-mail), and the view says why.
+
+While no machine is prime, nothing is raised and nothing ends. The pages then say by themselves which machines do not
+answer: each has a row with `no answer`, for the operator, that leads to the machine and cannot be cleared. A machine whose
+serve was stopped in order, or that was signed out, has none. Such a row goes once a machine is prime.
+
+Before this the pages had a list of their own, Issues, and one of the ended issues. An address of one that was open, as
+`/f/FACTORY/issues/iss_1a2b3c4d`, leads to the action that it became. For one that ended before it shows the record that was
+kept, for 90 days after its end, and the search finds it by its ID. The address of the list of ended issues leads to
+Actions. A warning that you had cleared there is shown once more.
 
 Update every machine of the factory and its server before the first one is raised: an earlier program refuses a ledger
 with a record that it does not know.

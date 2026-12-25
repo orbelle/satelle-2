@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"html"
-	"log"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -58,13 +57,11 @@ type source struct {
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
 	slack     *cloud.SlackLink
-	issues    []troubled
-	turn      int64
+	issues    []cloud.Issue
+	cleared   map[string][]uint64
 }
 
 type personKey struct{}
-
-type passedKey struct{}
 
 func (s *source) of(ctx context.Context) string {
 	person, _ := ctx.Value(personKey{}).(string)
@@ -74,21 +71,22 @@ func (s *source) of(ctx context.Context) string {
 func (s *source) Account(ctx context.Context) string { return s.of(ctx) }
 
 func (s *source) Access(ctx context.Context, factory string) pages.Access {
-	if s.rights != nil {
-		return pages.Access{Rights: s.rights}
-	}
-	if !s.staffed {
-		return pages.Access{Rights: staff.Rights()}
-	}
+	access := pages.Access{Rights: s.rights}
 	s.mu.Lock()
 	events := s.events[factory]
+	access.Cleared = slices.Clone(s.cleared[s.of(ctx)])
 	s.mu.Unlock()
-	applied, _, err := engine.Fold(events)
-	set := applied.Sets[applied.Current]
-	if err != nil || set == nil {
-		return pages.Access{}
+	switch {
+	case s.rights != nil:
+	case !s.staffed:
+		access.Rights = staff.Rights()
+	default:
+		applied, _, err := engine.Fold(events)
+		if set := applied.Sets[applied.Current]; err == nil && set != nil {
+			access.Rights = applied.StaffOf(set).Rights(s.of(ctx))
+		}
 	}
-	return pages.Access{Rights: applied.StaffOf(set).Rights(s.of(ctx))}
+	return access
 }
 
 func (s *source) HeldSender(context.Context, string, int64) (string, error) {
@@ -186,101 +184,21 @@ func (s *source) Look(ctx context.Context, factory string) func(context.Context)
 	}
 }
 
-type troubled struct {
-	cloud.Issue
-	clearers map[string]bool
-}
-
-func (s *source) Issues(ctx context.Context, _ string) (open []cloud.Issue) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, i := range s.issues {
-		if i.Ended.IsZero() {
-			i.Cleared = i.clearers[s.of(ctx)]
-			open = append(open, i.Issue)
-		}
-	}
-	return open
-}
-
 func (s *source) Issue(_ context.Context, _, id string) (cloud.Issue, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for _, i := range s.issues {
-		if i.ID == id {
-			return i.Issue, nil
-		}
+	if i := slices.IndexFunc(s.issues, func(i cloud.Issue) bool { return i.ID == id }); i >= 0 {
+		return s.issues[i], nil
 	}
 	return cloud.Issue{}, cloud.ErrNotFound
 }
 
-func (s *source) Ended(_ context.Context, _ string, skip, most int) (all []cloud.Issue, _ error) {
+func (s *source) Clear(ctx context.Context, _ string, event uint64) error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	for _, i := range s.issues {
-		if !i.Ended.IsZero() {
-			all = append(all, i.Issue)
-		}
+	if s.cleared == nil {
+		s.cleared = map[string][]uint64{}
 	}
-	slices.SortStableFunc(all, func(a, b cloud.Issue) int { return b.Ended.Compare(a.Ended) })
-	all = all[min(skip, len(all)):]
-	return all[:min(most, len(all))], nil
-}
-
-func (s *source) Clear(ctx context.Context, _, id string, level int) error {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	for n := range s.issues {
-		if i := &s.issues[n]; i.ID == id && i.Ended.IsZero() && i.Level <= level {
-			i.clearers[s.of(ctx)] = true
-			i.Entries = append(i.Entries, cloud.IssueEntry{At: time.Now(), What: cloud.IssueCleared, Level: i.Level, Who: s.of(ctx)})
-		}
-	}
+	s.cleared[s.of(ctx)] = append(s.cleared[s.of(ctx)], event)
 	return nil
-}
-
-func (s *source) Watched(ctx context.Context, each func(ctx context.Context, factory string)) error {
-	for _, f := range s.factories {
-		each(ctx, f.ID)
-	}
-	if passed, ok := ctx.Value(passedKey{}).(context.CancelFunc); ok {
-		passed()
-	}
-	return nil
-}
-
-func (s *source) Noting(ctx context.Context, factory string) ([]cloud.Issue, int64, error) {
-	s.mu.Lock()
-	turn := s.turn
-	s.mu.Unlock()
-	return s.Issues(ctx, factory), turn, nil
-}
-
-func (s *source) Note(_ context.Context, _ string, turn int64, begun, changed, ended []cloud.Issue) (bool, error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	if turn != s.turn {
-		return false, nil
-	}
-	s.turn++
-	for _, c := range changed {
-		i := &s.issues[slices.IndexFunc(s.issues, func(i troubled) bool { return i.ID == c.ID })]
-		i.Place, i.Words, i.Level = c.Place, c.Words, c.Level
-		for _, e := range c.Entries {
-			e.At = time.Now()
-			if i.Entries = append(i.Entries, e); e.What == cloud.IssueWorse {
-				clear(i.clearers)
-			}
-		}
-	}
-	for _, e := range ended {
-		s.issues[slices.IndexFunc(s.issues, func(i troubled) bool { return i.ID == e.ID })].Ended = time.Now()
-	}
-	for _, i := range begun {
-		i.ID, i.Began = fmt.Sprintf("iss_%08x", len(s.issues)+1), time.Now()
-		s.issues = append(s.issues, troubled{i, map[string]bool{}})
-	}
-	return true, nil
 }
 
 func (s *source) LookAll(context.Context) func(context.Context) (pages.Seen, error) {
@@ -393,8 +311,6 @@ type world struct {
 	source  *source
 	book    *engine.Book
 	handler http.Handler
-
-	still bool
 }
 
 var site = pages.Site{
@@ -530,25 +446,7 @@ func (w *world) lands(path string, header ...string) *httptest.ResponseRecorder 
 	return rec
 }
 
-func (w *world) notes() {
-	h, ok := w.handler.(*pages.Pages)
-	if !ok || w.still {
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-	h.Run(context.WithValue(ctx, passedKey{}, cancel), log.New(w.t.Output(), "", 0))
-}
-
 func (w *world) page(path string) string {
-	w.t.Helper()
-	if !strings.Contains(path, "/changes") {
-		w.notes()
-	}
-	return w.alone(path)
-}
-
-func (w *world) alone(path string) string {
 	w.t.Helper()
 	rec := w.lands(path)
 	if rec.Code != http.StatusOK {
@@ -608,7 +506,7 @@ func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 		"sto_1 inking operator Ode to rain: patron is asked to pass it",
 		"sto_3 ! limbo orchestrator Lost limerick: the ink ran dry",
 		"Queue waits operator queue monday holds 1 and waits to be started by person")
-	w.shows("/f/", "Scriptorium no machine last event", "Actions 3")
+	w.shows("/f/", "Scriptorium no machine last event", "Actions 2")
 	w.shows(listed+"/sto_3", "Last move the ink ran dry")
 	w.hides(listed+"/sto_3", "Needs a person")
 

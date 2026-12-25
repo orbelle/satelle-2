@@ -2,7 +2,6 @@ package web_test
 
 import (
 	"context"
-	"encoding/json"
 	"fmt"
 	"maps"
 	"net/http"
@@ -15,7 +14,6 @@ import (
 
 	"github.com/jackc/pgx/v5"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
@@ -207,22 +205,6 @@ func TestOnlyWhoeverManagesReadsTheAddressesOfMembers(t *testing.T) {
 	}
 }
 
-func (c *club) troubled(factory string, at client.SignIn, b *browsertest.Browser, server ...string) (id string) {
-	c.t.Helper()
-	if _, err := at.Beat(c.t.Context(), factory, cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1,"lacks":{"tool quill":"it is not installed"}}`)}); err != nil {
-		c.t.Fatal(err)
-	}
-	for end := time.Now().Add(time.Minute); id == ""; time.Sleep(100 * time.Millisecond) {
-		if m := issued.FindStringSubmatch(b.Open(append(server, c.server)[0] + "/f/" + factory + "/").Body); m != nil {
-			id = m[2]
-		}
-		if time.Now().After(end) {
-			c.t.Fatalf("the trouble of %s never becomes an issue", factory)
-		}
-	}
-	return id
-}
-
 var viewsOf = []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "inbox", "stories", "stories?q=rain", "stories/sto_1", "changes", "queues/monday", "performance", "members", "issues"}
 
 func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
@@ -236,7 +218,8 @@ func (c *club) sameAsNone(b *browsertest.Browser, who, path string) {
 func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
-	id := c.troubled("north", c.at, c.ann)
+	cloudtest.Exec(t, c.Owner, "INSERT INTO cloud.issues (factory, id, key, kind, place, words, level, ended) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1, clock_timestamp() FROM cloud.factories")
+	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		opens := func(path string, rights ...string) {
@@ -262,8 +245,9 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 			}
 			opens("/f/north/"+path, rights...)
 		}
-		opens("/f/north/issues/"+id, "see")
-		opens("/f/north/stories?q="+id, "see")
+		for _, path := range []string{"issues/iss_00000001", "stories?q=iss_00000001", fmt.Sprintf("needs/%d", number), fmt.Sprintf("stories?q=%d", number)} {
+			opens("/f/north/"+path, "see")
+		}
 
 		invite := url.Values{"do": {"invite"}, "address": {"x-" + role + "@example.com"}, "name": {"x-" + role}, "role": {"user"}}
 		got, none := c.asks(b, "north", invite), c.asks(b, "nowhere", invite)
@@ -276,10 +260,10 @@ func TestEachRightOpensOnlyItsPagesAndTools(t *testing.T) {
 		}
 		settings := b.Open(c.server + "/settings")
 		clears := func(factory string) *browsertest.Page {
-			return b.Post(settings, "/f/"+factory+"/issues/"+id+"/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
+			return b.Post(settings, fmt.Sprintf("/f/%s/needs/%d/clear", factory, number), url.Values{"form": {settings.Field("form")}, "event": {fmt.Sprint(number)}})
 		}
 		if got, none := clears("north"), clears("nowhere"); has(role, "see") && got.Status != http.StatusSeeOther || !has(role, "see") && (got.Status != http.StatusNotFound || got.Body != none.Body) {
-			t.Errorf("%s clears an issue, and is answered %d:\n%s", role, got.Status, got.Body)
+			t.Errorf("%s clears a limit, and is answered %d:\n%s", role, got.Status, got.Body)
 		}
 		start := url.Values{"form": {settings.Field("form")}, "what": {"start"}, "about": {"monday"}}
 		if got := b.Post(settings, "/f/north/acts/act_"+strings.Repeat("1", 32), start); (got.Status == http.StatusForbidden && strings.Contains(got.Body, "This needs the right change")) == has(role, "change") {
@@ -361,18 +345,19 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 	hub := s.StartHub().URL
 	bobs := s.StartServer(bob, hub).URL
 	c := newClub(t, s)
-	c.founded("south")
+	south := c.founded("south")
 	west := joined(t, signedIn(t, bobs, hub, s.SignIn(bobs, bob)), "west", ranked)
 	west.story("sto_1", "Ode to snow")
 	west.send()
-	of := map[string]string{"south": c.troubled("south", c.at, c.ann), "west": c.troubled("west", west.at, s.SignIn(bobs, bob), bobs)}
+	cloudtest.Exec(t, s.Owner, "INSERT INTO cloud.issues (factory, id, key, kind, place, words, level) SELECT id, 'iss_00000001', 'issue-room', 'room', 'desk', 'short of room', 1 FROM cloud.factories")
+	of := map[string]uint64{"south": south.finds(missing("quill", engine.KindLimit))[0], "west": west.finds(missing("quill", engine.KindLimit))[0]}
 
 	for role := range ranks {
 		b := c.member(nameFor(role), role)
 		machine := signedIn(t, c.server, c.hub, b)
 		for _, other := range []string{"south", "west"} {
 			session, second := connected(t, s, c.server, b), connected(t, s, c.server, b)
-			for _, path := range append([]string{"", "issues/" + of[other], "stories?q=" + of[other]}, viewsOf...) {
+			for _, path := range append([]string{"", "issues/iss_00000001", "stories?q=iss_00000001", fmt.Sprintf("needs/%d", of[other]), fmt.Sprintf("stories?q=%d", of[other])}, viewsOf...) {
 				c.sameAsNone(b, role, "/f/"+other+"/"+path)
 			}
 			c.sameAsNone(b, role, "/events?factory="+other)
@@ -382,10 +367,10 @@ func TestAMemberOfOneFactoryGetsNothingOfAnotherWhateverTheirRight(t *testing.T)
 			}
 			settings := b.Open(c.server + "/settings")
 			clears := func(factory string) *browsertest.Page {
-				return b.Post(settings, "/f/"+factory+"/issues/"+of[other]+"/clear", url.Values{"form": {settings.Field("form")}, "level": {"1"}})
+				return b.Post(settings, fmt.Sprintf("/f/%s/needs/%d/clear", factory, of[other]), url.Values{"form": {settings.Field("form")}, "event": {fmt.Sprint(of[other])}})
 			}
 			if got, none := clears(other), clears("nowhere"); got.Status != http.StatusNotFound || got.Body != none.Body {
-				t.Errorf("%s clears an issue of %s, and is answered %d:\n%s", role, other, got.Status, got.Body)
+				t.Errorf("%s clears a limit of %s, and is answered %d:\n%s", role, other, got.Status, got.Body)
 			}
 			for _, calls := range []map[string]map[string]any{callsOf, changesOf} {
 				for tool, given := range calls {
@@ -480,22 +465,16 @@ func TestTakingOutAndGivingManageHappenOnlyAfterASecondQuestionWithTheName(t *te
 	}
 }
 
-func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *testing.T) {
+func TestAClearedLimitIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *testing.T) {
 	t.Parallel()
 	c := newClub(t, cloudtest.New(t))
 	bo := c.member("bo", "seer")
 	phone := c.SignIn(c.server, cloudtest.Ann)
-	naming, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
-	if err != nil {
-		t.Fatal(err)
-	}
-	other := signedIn(t, c.server, c.hub, c.ann)
-	if _, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1,"lacks":{"tool quill":"it is not installed"}}`)}); err != nil {
-		t.Fatal(err)
-	}
+	number := c.north.finds(missing("quill", engine.KindLimit))[0]
 	const home = "/f/north/"
-	row := regexp.MustCompile(`(?s)<tr class="row" id="issue-lacks-\d+">.*?</tr>`)
-	shows := func(b *browsertest.Browser) string { return row.FindString(b.Open(c.server + home).Body) }
+	shows := func(b *browsertest.Browser) bool {
+		return strings.Contains(b.Open(c.server+home).Body, fmt.Sprintf(`<tr class="row" id="trouble-%d">`, number))
+	}
 	asked := func() string {
 		page := phone.Open(c.server + home + "changes?less=1")
 		if page.Status != http.StatusOK {
@@ -515,32 +494,20 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 		}
 		return n
 	}
-	page := c.ann.Open(c.server + home)
-	for end := time.Now().Add(time.Minute); !row.MatchString(page.Body) && time.Now().Before(end); page = c.ann.Open(c.server + home) {
-		time.Sleep(100 * time.Millisecond)
-	}
-	key := issued.FindStringSubmatch(page.Body)
-	if key == nil {
-		t.Fatalf("the prime is %+v, and the issue is not there:\n%s", naming, page.Body)
-	}
-	page = c.ann.Follow(c.ann.Open(c.server + home + "?open=" + key[1]))
-	action := regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)
-	if action == nil || shows(bo) == "" || shows(phone) == "" {
-		t.Fatalf("the prime is %+v, and the issue is not there with its button:\n%s", naming, page.Body)
+	if !shows(c.ann) || !shows(bo) || !shows(phone) {
+		t.Fatal("the limit is not under Actions for each of them")
 	}
 	mark, before := asked(), stored()
-	left := c.ann.Follow(c.ann.Submit(page, action[1], nil))
-	if left.Status != http.StatusOK || left.URL.Path != home+"now" || row.MatchString(left.Body) {
-		t.Errorf("the answer to the clear is %s with %d, and holds %q", left.URL, left.Status, row.FindString(left.Body))
+	action := fmt.Sprintf("%sneeds/%d", home, number)
+	left := c.ann.Follow(c.ann.Submit(c.ann.Open(c.server+action), action+"/clear", nil))
+	if left.Status != http.StatusOK || left.URL.Path != home+"now" || shows(c.ann) {
+		t.Errorf("the answer to the clear is %s with %d, and the limit is there: %t", left.URL, left.Status, shows(c.ann))
 	}
-	if got := shows(phone); got != "" {
-		t.Errorf("on another device it is there still: %s", got)
+	if shows(phone) {
+		t.Error("on another device it is there still")
 	}
-	if shows(bo) == "" {
+	if !shows(bo) {
 		t.Error("it is gone for another member")
-	}
-	if !strings.Contains(bo.Follow(bo.Open(c.server+home+"?open="+key[1])).Body, "cleared by ann") {
-		t.Error("another member does not see who cleared it")
 	}
 	if after := stored(); after != before {
 		t.Errorf("a clear made %d events and acts", after-before)
@@ -549,6 +516,11 @@ func TestAClearedIssueIsGoneForThatMemberOnEachDeviceAndStaysForTheOthers(t *tes
 		if time.Now().After(deadline) {
 			t.Fatal("an open page on another device is not told to fetch itself")
 		}
+	}
+	late := c.StartServer(cloudtest.Ann, c.hub).URL
+	c.ann.SetCookie(late, c.ann.Cookie(c.server, "satelle-session"))
+	if again := c.ann.Open(late + home); !strings.Contains(again.Body, "Show 1 cleared") || strings.Contains(again.Body, fmt.Sprintf(`id="trouble-%d"`, number)) {
+		t.Errorf("a copy of the server that starts later does not know the clear:\n%s", again.Body)
 	}
 }
 

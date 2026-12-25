@@ -197,8 +197,6 @@ type Agent struct {
 const (
 	IssueLife = 90 * 24 * time.Hour
 
-	IssueWorse   = "worse"
-	IssueBetter  = "better"
 	IssueCleared = "cleared"
 )
 
@@ -211,7 +209,6 @@ type Issue struct {
 	Level   int
 	Began   time.Time
 	Ended   time.Time
-	Cleared bool
 	Entries []IssueEntry
 }
 

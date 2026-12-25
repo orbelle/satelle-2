@@ -133,13 +133,19 @@ func TestARowSaysWhetherItsFactoryIsActiveAndHowManyActionsWaitForAPerson(t *tes
 	w.must(err)
 	none.shows("/f/fac_3/", "Actions 1")
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_4", Name: "Cellar"})
-	for word, hosts := range map[string][]cloud.Host{"active": {{ID: 4, Serves: true}}, "no machine": {{ID: 4, Serves: true, Gone: true}}} {
-		w.source.beat(hosts...)
+	for _, c := range []struct {
+		word, first, second, third string
+		host                       cloud.Host
+	}{
+		{"no machine", "3 actions wait", "2 actions wait", "1 action waits", cloud.Host{ID: 4, Serves: true, Gone: true}},
+		{"active", "2 actions wait", "1 action waits", "0 actions wait", cloud.Host{ID: 4, Serves: true}},
+	} {
+		w.source.beat(c.host)
 		var stands []string
 		for _, c := range w.counted(home) {
 			stands = append(stands, c.stand)
 		}
-		if want := []string{word + " 2 actions wait", word + " 1 action waits", word + " 0 actions wait", "its ledger cannot be read now"}; !slices.Equal(stands, want) {
+		if want := []string{c.word + " " + c.first, c.word + " " + c.second, c.word + " " + c.third, "its ledger cannot be read now"}; !slices.Equal(stands, want) {
 			t.Errorf("the rows say %q, and not %q", stands, want)
 		}
 	}
@@ -253,7 +259,6 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	if n := w.reads(home); n != len(w.source.events["fac_1"]) || w.source.listed != 1 {
 		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
 	}
-	w.still = true
 	d := w.desk(listed)
 	d.is("before it opens", numbered+" === 0")
 	d.Click(switcher)

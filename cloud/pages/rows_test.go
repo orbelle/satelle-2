@@ -77,7 +77,6 @@ func (w *world) openedAt(path, key string) string {
 
 func (w *world) viewed(path, key string, person ...string) string {
 	w.t.Helper()
-	w.notes()
 	return w.viewAs(append(person, "")[0], path, key)
 }
 
@@ -683,6 +682,7 @@ func stocked(t *testing.T) *world {
 	home, nuc := working(4, "home"), working(5, "nuc")
 	home.Agents, nuc.Serves = limited("spare", time.Now().Add(time.Hour)), false
 	w.source.beat(home, nuc)
+	w.finds(away(), spent())
 	for _, id := range []string{"sto_runs", "sto_queue", "sto_waits"} {
 		w.raise(id, "aim:web")
 	}
@@ -735,8 +735,7 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 	t.Parallel()
 	w := stocked(t)
 	answer := w.last().ID
-	w.source.issues = append(w.source.issues, troubled{cloud.Issue{ID: "iss_00000099", Kind: "room", Ended: beaten}, nil})
-	paths := []string{"/f/", home + "issues", home + "status", home + "slack", listed, listed + "?ended=1", listed + "/sto_queue"}
+	paths := []string{"/f/", home + "status", home + "slack", listed, listed + "?ended=1", listed + "/sto_queue"}
 	for _, l := range w.everyView() {
 		paths = append(paths, reach(l))
 	}
@@ -750,14 +749,14 @@ func TestNoRowOfAListHoldsAButtonThatChangesSomething(t *testing.T) {
 			seen[key] = true
 		}
 	}
-	for _, key := range []string{"issue-away-5", "iss_00000099", "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "schedule-dust", "machine-4", "remote-far", "agent-scribe", "epic-web", "repository-Scriptorium", "member-bo", "invitation-7", "channel-C1"} {
+	for _, key := range []string{w.rowAt(noServe), "s-sto_asks", answer, "s-sto_runs", "s-sto_waits", "queue-monday", "s-sto_90", "schedule-dust", "machine-4", "remote-far", "agent-scribe", "epic-web", "repository-Scriptorium", "member-bo", "invitation-7", "channel-C1"} {
 		if !seen[key] {
 			t.Errorf("no list of %q has the row %s", paths, key)
 		}
 	}
 
 	for _, c := range []struct{ path, key, button, follows string }{
-		{home, "issue-away-5", "Clear", "It is then gone for you"},
+		{home, w.rowAt(noServe), "Clear", "It is then gone for you"},
 		{needs, answer, "Take back", "The question is open again"},
 		{needs, "queue-monday", "Start monday", "The queue starts now"},
 		{plants, "schedule-dust", "Start schedule dust on home", "Its task is made now"},

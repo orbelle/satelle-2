@@ -82,6 +82,9 @@ func (s *Server) SignIn(ctx context.Context, subject, email string) (string, err
 		if _, err := tx.Exec(ctx, dropOld); err != nil {
 			return err
 		}
+		if _, err := tx.Exec(ctx, dropIssues, cloud.IssueLife); err != nil {
+			return err
+		}
 		_, err = tx.Exec(ctx, "INSERT INTO cloud.sessions (hash, account, expires) VALUES ($1, $2, now() + $3::interval)", hash(session), account, SessionLife)
 		return err
 	})
@@ -121,11 +124,11 @@ func (a *Account) reach(all []reach) {
 func (s *Server) Session(ctx context.Context, session string) (Account, error) {
 	var a Account
 	var all []reach
-	var open []openIn
-	err := s.pool.QueryRow(ctx, "SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+troubles+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
-		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &open)
+	var cleared []clearedIn
+	err := s.pool.QueryRow(ctx, "SELECT a.id, "+called+", a.email, "+isOwner+", "+reaching("a.id", calledMaker)+", "+clears+` FROM cloud.sessions s JOIN cloud.accounts a ON a.id = s.account
+		WHERE s.hash = $1 AND s.expires > now() AND (`+isOwner+" OR "+isMember+" OR "+isGuest+")", hash(session), s.owner.Email).Scan(&a.ID, &a.Principal, &a.Email, &a.Owner, &all, &cleared)
 	a.reach(all)
-	a.troubled(open)
+	a.clears(cleared)
 	return a, missing(err)
 }
 

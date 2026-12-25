@@ -45,6 +45,8 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 	desk := hostWith(1, "desk", has)
 	gone, idle := hostWith(2, "nuc", has), hostWith(2, "nuc", has)
 	gone.Gone, gone.Serves, idle.Serves = true, false, false
+	off, far := gone, gone
+	off.Offer, far.Offer = json.RawMessage(`{"stops":true}`), json.RawMessage(`{"items":1,"remote":"rem_1"}`)
 	scribes := func(agents ...cloud.Agent) cloud.Host { return hostWith(1, "desk", has, agents...) }
 	clerk := cloud.Agent{Name: "clerk", Program: "pen", Model: "steel", State: cloud.Working}
 	written := func(reason string) func(*query.Finder) {
@@ -63,8 +65,12 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		due     []engine.Action
 		want    string
 	}{
-		"nothing is wrong":               {hosts: []cloud.Host{desk}, want: ""},
-		"a machine does not answer":      {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator nuc: no answer []"},
+		"nothing is wrong":           {hosts: []cloud.Host{desk}, want: ""},
+		"a machine does not answer":  {hosts: []cloud.Host{desk, gone}, want: "limit orchestrator nuc: no answer []"},
+		"a machine was switched off": {hosts: []cloud.Host{desk, off}, want: ""},
+		"a remote is being stopped": {hosts: []cloud.Host{desk, far}, change: func(f *query.Finder) {
+			f.State.Remotes = map[string]*engine.RemoteRun{"rem_1": {ID: "rem_1", Ending: noon}}
+		}, want: ""},
 		"a serve does not run":           {hosts: []cloud.Host{desk, idle}, want: "limit orchestrator nuc: not serving []"},
 		"a machine cannot work":          {hosts: []cloud.Host{desk, hostWith(2, "nuc", `{"cannot":"the commit is away"}`)}, want: "limit orchestrator nuc: cannot work []"},
 		"no machine takes work":          {hosts: []cloud.Host{hostWith(1, "desk", `{"cannot":"the commit is away"}`)}, due: waiting("", "sto_a"), want: "blocker orchestrator desk: cannot work [sto_a]"},
@@ -99,6 +105,38 @@ func TestEachKindOfTroubleIsAnActionWithItsKindAndForWhomItIs(t *testing.T) {
 		}
 		if got := strings.Join(said, "; "); got != c.want {
 			t.Errorf("%s: it finds %q, and not %q", name, got, c.want)
+		}
+	}
+}
+
+func TestAnIssueIsTheTroubleOfTheSameCause(t *testing.T) {
+	t.Parallel()
+	key := func(key string) engine.Trouble { return engine.Trouble{Key: key} }
+	at := func(key string, machine string) engine.Trouble {
+		return engine.Trouble{Key: key, Machines: []string{"desk (host 1)", machine}}
+	}
+	of := func(key string, items ...string) engine.Trouble { return engine.Trouble{Key: key, Items: items} }
+	for issue, c := range map[string]struct{ is, another []engine.Trouble }{
+		"issue-away-2":          {[]engine.Trouble{key("away-2")}, []engine.Trouble{key("away-21"), at("lacks-tool quill", "nuc (host 2)")}},
+		"issue-lacks-2":         {[]engine.Trouble{at("lacks-tool quill", "nuc (host 2)"), at("lacks-secret ONE", "nuc (host 2)")}, []engine.Trouble{at("lacks-tool quill", "attic (host 21)"), key("away-2"), at("limit-scribe quill goose", "nuc (host 2)")}},
+		"issue-limit-scribe":    {[]engine.Trouble{key("limit-scribe quill goose")}, []engine.Trouble{key("limit-scribes quill goose"), key("fails-scribe quill goose")}},
+		"issue-fails-scribe":    {[]engine.Trouble{key("fails-scribe quill goose")}, []engine.Trouble{key("limit-scribe quill goose")}},
+		"issue-room":            {[]engine.Trouble{key("room")}, []engine.Trouble{key("full-idea")}},
+		"issue-full":            {[]engine.Trouble{key("full-idea")}, []engine.Trouble{key("room")}},
+		"issue-step-sto_a":      {[]engine.Trouble{of("step-sto_b", "sto_a", "sto_b"), of("lacks-tool quill", "sto_a")}, []engine.Trouble{of("step-sto_b", "sto_b"), of("full-idea", "sto_a")}},
+		"issue-message-7":       {[]engine.Trouble{of("message-7", "sto_a")}, []engine.Trouble{of("message-71", "sto_a")}},
+		"issue-queue-press":     {[]engine.Trouble{key("queue-press")}, []engine.Trouble{key("queue-pressed")}},
+		"issue-parked-way-shut": {[]engine.Trouble{key("parked-way-shut")}, []engine.Trouble{key("parked-way-shuts")}},
+	} {
+		for _, found := range c.is {
+			if !query.Was(issue, found) {
+				t.Errorf("%s did not become %+v", issue, found)
+			}
+		}
+		for _, found := range c.another {
+			if query.Was(issue, found) {
+				t.Errorf("%s became %+v, which is about something else", issue, found)
+			}
 		}
 	}
 }

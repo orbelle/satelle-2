@@ -52,9 +52,13 @@ func (m *machine) shownAs() string {
 	return ""
 }
 
-func (m *machine) issue() string {
-	m.w.t.Helper()
-	return `<tr class="row" id="` + strings.Replace(m.shownAs(), "machine", "issue-away", 1) + `"`
+func rowOf(body, says string) (key, row string) {
+	for _, m := range regexp.MustCompile(`(?s)<tr class="row" id="([^"]+)">.*?</tr>`).FindAllStringSubmatch(body, -1) {
+		if strings.Contains(shown(m[0]), says) {
+			return m[1], shown(m[0])
+		}
+	}
+	return "", ""
 }
 
 func (r record) slots(schedule string) (made map[string]time.Time) {
@@ -138,30 +142,33 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 		return false
 	})
 	before := len(leads.log().slots("dust"))
-	one, two := killed.issue(), next.issue()
+	one, two := killed.shownAs(), next.shownAs()
+	const silent = "no answer"
 	w.await("while both machines work Active says that of neither", func() bool {
-		body := w.open("/f/trial/")
-		return !strings.Contains(body, one) && !strings.Contains(body, two)
+		key, _ := rowOf(w.open("/f/trial/"), silent)
+		return key == ""
 	})
 
 	w.await("the server knows all", func() bool { return killed.status().Joined.Unsent == 0 })
 	w.kill(killed.serving)
 	testutil.KillUnder(t, killed.home, w.said)
 	w.await("the other machine is prime", func() bool { return next.status().prime() })
-	w.await("Active says that the first does not answer, and that the work goes on", func() bool {
-		body := w.open("/f/trial/")
-		_, row, found := strings.Cut(body, one)
-		row, _, _ = strings.Cut(row, "</tr>")
-		return found && strings.Contains(shown(row), "no answer") && strings.Contains(shown(row), "Takes no work, it goes on at") && !strings.Contains(body, two)
+	limit, row := "", ""
+	w.await("Active has the first that does not answer among the actions, as a limit with its number", func() bool {
+		limit, row = rowOf(w.open("/f/trial/"), silent)
+		return strings.HasPrefix(limit, "trouble-")
 	})
-	page = w.item("/f/trial/?open=" + url.QueryEscape(regexp.MustCompile(`"(issue-[^"]+)`).FindStringSubmatch(one)[1]))
-	clears := regexp.MustCompile(`action="(/f/trial/issues/[^"]+)"`).FindStringSubmatch(page.Body)
-	named := regexp.MustCompile(`<span data-id="(iss_[0-9a-f]{8})">`).FindStringSubmatch(page.Body)
-	if clears == nil || named == nil {
-		t.Fatalf("the issue offers no clear, or Active gives it no ID:\n%s", page.Body)
+	number := strings.TrimPrefix(limit, "trouble-")
+	if !strings.HasPrefix(row, number+" limit orchestrator ") {
+		t.Errorf("the row of the first machine says %q", row)
 	}
-	if left := w.browser.Follow(w.browser.Submit(page, clears[1], nil)); strings.Contains(left.Body, one) || !strings.Contains(left.Body, "Show 1 cleared") {
-		t.Errorf("once its issue was cleared Active is\n%s", left.Body)
+	record := "/f/trial/needs/" + number
+	page = w.browser.Open(w.server + record)
+	if text := shown(page.Body); !strings.Contains(text, "Takes no work, it goes on at") {
+		t.Errorf("the opened limit does not say that the work goes on:\n%s", text)
+	}
+	if left := w.browser.Follow(w.browser.Submit(page, record+"/clear", nil)); strings.Contains(left.Body, limit) || !strings.Contains(left.Body, "Show 1 cleared") {
+		t.Errorf("once the limit was cleared Active is\n%s", left.Body)
 	}
 	taken := len(next.log().slots("audit"))
 	testutil.AwaitFor(t, 10*time.Minute, "the task of the factory goes on there", func() bool { return len(next.log().slots("audit")) >= taken+2 }, w.said, w.runs...)
@@ -184,21 +191,25 @@ func TestAFactoryDoesItsRecurringWorkOnEachMachineAndAPersonHoldsIt(t *testing.T
 			t.Errorf("the task %s was done %d times", id, n)
 		}
 	}
-	second := next.shownAs()
 	w.stop(next.serving)
 	w.await("the page Status shows that the second is gone", func() bool {
-		return strings.Contains(w.opened("status", second), "State gone")
+		return strings.Contains(w.opened("status", two), "State gone")
 	})
-	if body := w.open("/f/trial/"); strings.Contains(body, two) || !strings.Contains(body, one) {
+	w.await("with no prime Active says that the first machine does not answer, though its limit was cleared", func() bool {
+		key, row := rowOf(w.open("/f/trial/"), silent)
+		return key == one && strings.Contains(row, "operator")
+	})
+	if body := w.open("/f/trial/"); strings.Contains(body, `id="`+two+`"`) {
 		t.Errorf("once the second was stopped in order Active is\n%s", body)
 	}
 	killed.serve()
-	record := "/f/trial/issues/" + named[1]
-	w.await("the issue has ended once the first machine works again", func() bool {
-		return strings.Contains(w.open("/f/trial/issues"), `href="`+record) && !strings.Contains(w.open("/f/trial/"), one)
+	w.await("nothing of it is under Actions once the first machine works again", func() bool {
+		body := w.open("/f/trial/")
+		key, _ := rowOf(body, silent)
+		return key == "" && !strings.Contains(body, " cleared</a>")
 	})
-	found := w.browser.Follow(w.browser.Open(w.server + "/f/trial/stories?q=" + named[1]))
-	if text := shown(found.Body); found.URL.Path != record || !strings.Contains(text, "no answer") || !strings.Contains(text, "cleared by ann") || !strings.Contains(text, "Ended 20") {
-		t.Errorf("the search for the ended issue leads to %s with\n%s", found.URL, found.Body)
+	found := w.browser.Follow(w.browser.Open(w.server + "/f/trial/stories?q=" + number))
+	if text := shown(found.Body); found.URL.Path != record || !strings.Contains(text, silent) || !strings.Contains(text, "This action is over, since 20") || !strings.Contains(text, "Ended 20") {
+		t.Errorf("the search for the ended limit leads to %s with\n%s", found.URL, found.Body)
 	}
 }

@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"io"
@@ -116,8 +117,6 @@ func many(t *testing.T, size, stories int) (events []ledger.Event) {
 	return events
 }
 
-var issued = regexp.MustCompile(`(?s)<tr class="row" id="(issue-lacks-\d+)">.*?<span data-id="(iss_[0-9a-f]{8})">`)
-
 type large struct {
 	*cloudtest.Stage
 	t       *testing.T
@@ -151,16 +150,16 @@ func (l *large) machine(name, more string) {
 		INSERT INTO cloud.hosts (factory, host, seen, serves, offer) SELECT f.id, made.id, clock_timestamp() + interval '1 hour', clock_timestamp() + interval '1 hour', '{"items":1%s}' FROM made, cloud.factories f`, name, more))
 }
 
-func (l *large) issue() (key, id string) {
+func (l *large) finds(found engine.Trouble) uint64 {
 	l.t.Helper()
-	for end := time.Now().Add(time.Minute); ; time.Sleep(100 * time.Millisecond) {
-		if m := issued.FindStringSubmatch(l.fetch("/f/north/", "").body); m != nil {
-			return m[1], m[2]
-		}
-		if time.Now().After(end) {
-			l.t.Fatal("a trouble never becomes an issue")
-		}
+	number := uint64(len(l.events) + 1)
+	evidence, err := json.Marshal(found)
+	if err != nil {
+		l.t.Fatal(err)
 	}
+	l.events = ledger.Append(l.events, ledger.Event{At: time.Now().UTC().Format(time.RFC3339Nano), Actor: machine.Name, ActorKind: machine.Kind, Operation: engine.OpTroubleRaised, Subject: fmt.Sprint(number), Evidence: string(evidence)})
+	cloudtest.Hold(l.t, l.Server, l.id, l.events[number-1:])
+	return number
 }
 
 func (l *large) metrics() string {
@@ -281,11 +280,12 @@ func TestAPageReadsOnlyWhatIsNewHoweverLargeTheFactoryIs(t *testing.T) {
 	}
 
 	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
-	key, id := l.issue()
-	machine := strings.Replace(key, "issue-lacks", "machine", 1)
-	for path, route := range map[string]string{home: routes[home], home + "issues/" + id: "GET /f/{factory}/issues/{issue}", home + "machines/" + machine: "GET /f/{factory}/machines/{key}"} {
-		if got := l.ask(path, route, ""); got.status != http.StatusOK || !strings.Contains(got.body, id) && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+1 || got.statements != quiet.statements {
-			t.Errorf("AC2: with an issue %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
+	number := l.finds(missing("quill", engine.KindLimit))
+	l.ask(home, routes[home], "")
+	nuc := regexp.MustCompile(`id="(machine-\d+)"`).FindStringSubmatch(l.fetch(home+"machines", "").body)[1]
+	for path, route := range map[string]string{home: routes[home], fmt.Sprintf("%sneeds/%d", home, number): "GET /f/{factory}/needs/{item}", home + "machines/" + nuc: "GET /f/{factory}/machines/{key}"} {
+		if got := l.ask(path, route, ""); got.status != http.StatusOK || path != home && !strings.Contains(got.body, "tool quill") || got.rows > quiet.rows+1 || got.statements != quiet.statements {
+			t.Errorf("AC2: with a limit %s read %d rows in %d statements, and without one %d in %d", path, got.rows, got.statements, quiet.rows, quiet.statements)
 		}
 	}
 

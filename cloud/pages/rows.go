@@ -411,7 +411,9 @@ func (p page) showAgent(v *item, a query.Agent) {
 }
 
 func filledIn(fields ...field) []field {
-	return slices.DeleteFunc(fields, func(f field) bool { return f.Text == "" && f.At.IsZero() && len(f.Names)+len(f.Chips)+len(f.List) == 0 })
+	return slices.DeleteFunc(fields, func(f field) bool {
+		return f.Text+f.Copy == "" && f.At.IsZero() && len(f.Names)+len(f.Chips)+len(f.List) == 0
+	})
 }
 
 func (p page) agent(h cloud.Host, on cloud.Agent) field {

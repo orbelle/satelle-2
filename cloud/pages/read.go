@@ -376,7 +376,7 @@ func (h *Pages) Looks(ctx context.Context, factories []string) (seen string, ok 
 		case err != nil:
 			return "", false
 		default:
-			all = append(all, mark(at, false, true, nil, time.Now()))
+			all = append(all, mark(at, false, true, time.Now()))
 		}
 	}
 	return fmt.Sprint(all), true

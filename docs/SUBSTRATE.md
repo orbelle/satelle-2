@@ -78,7 +78,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.work_grace` | How long the work of a machine that the server does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the server does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
-| `machine.room_after` | How long an item that is ready may find no machine with a free place before the page Active says that the factory is short of room. The same time holds for a machine that takes nothing at all for its load while items wait. Without the key there is no such row; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "Issues on Active" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `machine.room_after` | How long an item that is ready may find no machine with a free place before the list Actions has the limit `short of room`. The same time holds for a machine that takes nothing at all for its load while items wait. Without the key there is no such limit; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "What holds the factory back" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | Taken over once as a running setting, and then without effect: see "Running settings". The other keys of `parallel` stay here, and count only while that setting is set. |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories each of the two groups that are compared needs, and how many must end after a change of the history's number before it is lowered again, at least 3. Without it 5. |
@@ -217,8 +217,8 @@ service has no sign-in, and needs no role where none is described.
   days, and only for a sign-in with that address that the provider of the sign-in has confirmed. It can be taken back.
 - The members and their addresses are on the server and not in the repository. Only who has `manage` opens the page
   Members, which shows them. The server also keeps when each member was last in the factory, only the last time and not
-  in the ledger, and forgets it when they are taken out. An issue that they cleared
-  is no longer cleared for them, and its record keeps their name.
+  in the ledger, and forgets it when they are taken out. The same goes for which
+  limits they cleared.
 - A change holds for the next request of an open page, an AI client, a machine and a key. A machine does for
   the factory what was chosen when it joined, `lead`, `work`, `own` or `watch`, and never more than the person who signed
   it in may: `lead` needs `manage`, `work` needs `change`, `own` needs `contribute` and `watch` needs `see`. See "Sign a
@@ -393,7 +393,7 @@ until it moves.
 A machine for which `machine.dynamic` is `false` takes `machine.items`, whatever its load is. Where
 several factories share the machine, it still gets no more than the places of the machine leave it.
 
-A machine that takes fewer items than its most is no issue. `machine.room_after` says how long work that is ready may
+A machine that takes fewer items than its most is no limit. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
 
 The command of a step with `no_place` is not counted here, and starts also on a machine that is full.
@@ -741,7 +741,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.answers.title` | The words of a button with which a person answers an item that waits at this step for a person, as in `[[steps.asked.answers]]`. See "The answers at a step that waits for a person". |
 | `steps.NAME.answers.follows` | What follows from this answer, on one line. |
 | `steps.NAME.answers.to` | Where the answer takes the item: the `to` of a route that leaves this step, also `@prior`. |
-| `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is an issue on Active, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.issue_after` | How long nothing may leave this parked step, while items wait there, before that is a limit under Actions, as in `2d`. It counts from the later of two times: when an item last left the step, by any move, and when the longest waiting of those there came. A newcomer does not start the time anew. Items on hold and trials do not count. It is read from the applied version, also for items that wait already, and it moves nothing. Without it, or with `0s`, nothing is listed. Only with `park`. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.carried` | At the end of a task: `pass` or `fail` for the items it carries, or `queue` to put them back. |
 
 ### Routes
@@ -1017,7 +1017,7 @@ Here `build` and its gate `test` go to a machine from `box`, and after half an h
 | `queues.NAME.max` | The most that one task starts with. |
 | `queues.NAME.at_once` | How many of its tasks may be open, those of all repositories and branches together. When there is room, the repository and branch that is ready and has the longest waiting story goes first. |
 | `queues.NAME.wait` | How long to wait for more items. |
-| `queues.NAME.issue_after` | How long nothing may leave the queue, while items wait in it, before that is an issue on Active, as in `4h`. It counts from the later of two times: when a task last took items from the queue, and when the longest waiting of those there came. A newcomer does not start the time anew. It starts no task. Without it, or with `0s`, nothing is listed. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `queues.NAME.issue_after` | How long nothing may leave the queue, while items wait in it, before that is a limit under Actions, as in `4h`. It counts from the later of two times: when a task last took items from the queue, and when the longest waiting of those there came. A newcomer does not start the time anew. It starts no task. Without it, or with `0s`, nothing is listed. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 
 A task of an earlier release that carries stories of several repositories and has not begun is ended by itself. Its
 stories wait in their queue again, and the ledger says why. A machine or server of an earlier release does not know that

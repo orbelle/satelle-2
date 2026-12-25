@@ -80,8 +80,8 @@ type Site struct {
 }
 
 func (s Site) Run(ctx context.Context) {
-	context.AfterFunc(ctx, s.web.stop)
-	s.web.pages.Run(ctx, s.web.Log)
+	<-ctx.Done()
+	s.web.stop()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {

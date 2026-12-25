@@ -87,26 +87,42 @@ func (b *Book) Troubled(found []Trouble, stays func(Trouble) bool, by Actor) err
 	})
 }
 
-func (f *folder) troubled(e ledger.Event) error {
+func TroubleIn(e ledger.Event) (t Trouble, was string, ok bool) {
+	if !slices.Contains([]string{OpTroubleRaised, OpTroubleChanged, OpTroubleEnded}, e.Operation) {
+		return t, "", false
+	}
+	v, err := troubleOf(e)
+	return v.Trouble, v.Was, err == nil
+}
+
+func troubleOf(e ledger.Event) (v troubleEvent, err error) {
 	id, err := strconv.ParseUint(e.Subject, 10, 64)
+	if err != nil {
+		return v, err
+	}
+	err = with(e, func(said troubleEvent) { v = said })
+	v.ID = id
+	return v, err
+}
+
+func (f *folder) troubled(e ledger.Event) error {
+	v, err := troubleOf(e)
 	if err != nil {
 		return err
 	}
-	return with(e, func(v troubleEvent) {
-		t, all := v.Trouble, slices.Clone(f.state.Troubles)
-		t.ID = id
-		i := slices.IndexFunc(all, func(o Trouble) bool { return o.ID == id })
-		switch {
-		case e.Operation == OpTroubleRaised:
-			all = append(all, t)
-		case i < 0:
-		case e.Operation == OpTroubleChanged:
-			all[i] = t
-		case e.Operation == OpTroubleEnded:
-			all = slices.Delete(all, i, i+1)
-		}
-		f.state.Troubles = all
-	})
+	t, all := v.Trouble, slices.Clone(f.state.Troubles)
+	i := slices.IndexFunc(all, func(o Trouble) bool { return o.ID == t.ID })
+	switch {
+	case e.Operation == OpTroubleRaised:
+		all = append(all, t)
+	case i < 0:
+	case e.Operation == OpTroubleChanged:
+		all[i] = t
+	case e.Operation == OpTroubleEnded:
+		all = slices.Delete(all, i, i+1)
+	}
+	f.state.Troubles = all
+	return nil
 }
 
 func (s State) trouble(id uint64) (Trouble, bool) {

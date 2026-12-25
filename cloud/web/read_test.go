@@ -454,6 +454,21 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	}
 }
 
+func TestAnAIClientReadsABlockerInThePartActions(t *testing.T) {
+	t.Parallel()
+	c := newCounter(t).caller()
+	number := c.factory.finds(missing("quill", engine.KindBlocker))[0]
+	asks := object{"parts": object{"actions": object{"give": []string{"id", "kind", "for", "title", "follows", "stops"}, "where": object{"kind": "blocker"}}}}
+	want := object{"id": float64(number), "kind": "blocker", "for": "orchestrator", "title": "tool quill: missing", "follows": "No machine can do the work that needs it", "stops": []any{"sto_1"}}
+	if rows := reads(t, c.session, asks).Data.Factories[0].Parts["actions"].Rows; len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
+		t.Errorf("the blockers are %v, and not %v", rows, want)
+	}
+	c.factory.finds()
+	if rows := reads(t, c.session, asks).Data.Factories[0].Parts["actions"].Rows; len(rows) != 0 {
+		t.Errorf("once it ended the blockers are %v", rows)
+	}
+}
+
 func TestOnlyTheTwoToolsAreListedAndTheOldOnesStillAnswerWithTheDateOfTheirEnd(t *testing.T) {
 	t.Parallel()
 	c := newCaller(t)
