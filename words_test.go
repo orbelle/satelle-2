@@ -113,7 +113,7 @@ func TestAC5NoTextForPeopleUsesAnOldWord(t *testing.T) {
 			t.Errorf("AC5: %d files of %s were read: %v", texts, dir, err)
 		}
 	}
-	for _, name := range []string{"PRINCIPLES.md", "SUBSTRATE.md", "RUN.md", "HOSTING.md"} {
+	for _, name := range []string{"PRINCIPLES.md", "SUBSTRATE.md", "RUN.md", "MACHINES.md", "HOSTING.md"} {
 		for _, f := range oldWordsOfDocument(name, read(filepath.Join(root, "docs", name))) {
 			t.Errorf("AC3 AC5: %s", f)
 		}

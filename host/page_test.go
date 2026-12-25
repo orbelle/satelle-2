@@ -237,3 +237,178 @@ func TestTheExampleOfAStoryThatAppliesWorksAsThePageSays(t *testing.T) {
 	run("refresh", 75, "")
 	run("land", 75, "")
 }
+
+func machinesPage(t *testing.T) string { return read(t, "../docs", "MACHINES.md") }
+
+func blocksOf(page, language string) (blocks []string) {
+	for _, m := range regexp.MustCompile("(?ms)^( *)```"+language+"\n(.*?)^ *```").FindAllStringSubmatch(page, -1) {
+		blocks = append(blocks, strings.ReplaceAll("\n"+m[2], "\n"+m[1], "\n")[1:])
+	}
+	return blocks
+}
+
+func settingsNamed(page string) (names []string) {
+	setting := regexp.MustCompile(`^(?:machine|machines|parallel|remotes|steps|gates|agents|tools|repositories)\.[a-z_.A-Z]+$`)
+	named := regexp.MustCompile(`^(machines|remotes|steps|gates|agents|tools|repositories)\.[^.]+`)
+	var said []string
+	for _, block := range blocksOf(page, "sh") {
+		for _, line := range regexp.MustCompile(`(?m)^satelle setting .*$`).FindAllString(block, -1) {
+			for _, m := range regexp.MustCompile(` ([a-z][^ =]*)=`).FindAllStringSubmatch(line, -1) {
+				said = append(said, m[1])
+			}
+		}
+	}
+	prose := regexp.MustCompile("(?ms)^ *```.*?^ *```").ReplaceAllString(page, "")
+	for _, m := range regexp.MustCompile("`([^`]+)`").FindAllStringSubmatch(prose, -1) {
+		said = append(said, m[1])
+	}
+	for _, name := range said {
+		if setting.MatchString(name) && !strings.HasSuffix(name, ".toml") {
+			names = append(names, named.ReplaceAllString(name, "$1.NAME"))
+		}
+	}
+	return names
+}
+
+func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
+	substrate := testutil.SubstratePage(t)
+	var known []string
+	for _, section := range []string{configFile, machinesFile, remotesFile, agentsFile, toolsFile, "The workflow files"} {
+		known = append(known, testutil.Documented(substrate, section)...)
+	}
+	known = slices.DeleteFunc(known, func(key string) bool {
+		return strings.Contains(substrate, "\n| `"+key+"` | Taken over once")
+	})
+	for _, key := range runningKeys {
+		known = append(known, key.name)
+	}
+	unknown := func(page string) []string {
+		return slices.DeleteFunc(settingsNamed(page), func(name string) bool {
+			return slices.ContainsFunc(known, func(key string) bool { return key == name || strings.HasPrefix(key, name+".") })
+		})
+	}
+	page := machinesPage(t)
+	named := settingsNamed(page)
+	for _, name := range []string{"machine.items", "machine.load.cpu", "parallel.limit", "remotes.NAME.limit", "steps.NAME.labels", "gates.NAME.limit"} {
+		if !slices.Contains(named, name) {
+			t.Errorf("%s is not among the settings that were found: %q", name, named)
+		}
+	}
+	if gone := unknown(page); len(gone) != 0 {
+		t.Errorf("the page names %q, which cannot be set", gone)
+	}
+	sample := "Set `machine.colour`, `machine.items` or `machines.nuc.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine.load.cpu=70 \"x\"\n```\n"
+	if gone := unknown(sample); !slices.Equal(gone, []string{"remotes.NAME.paint", "machine.colour", "machines.NAME.dynamic"}) {
+		t.Errorf("of a page with three settings that cannot be set, these are reported: %q", gone)
+	}
+
+	own := filepath.Join(t.TempDir(), "machine.toml")
+	write(t, own, blocksOf(page, "toml")[0])
+	var limits ownLimits
+	if err := decode(own, &limits); err != nil || limits.Items < 1 || limits.Load == nil {
+		t.Errorf("the example of machine.toml gives %+v: %v", limits, err)
+	}
+}
+
+func TestTheExampleOfARemoteOverSSHStartsOneWorkerAndEndsIt(t *testing.T) {
+	page := machinesPage(t)
+	_, example, _ := strings.Cut(page, "\n## What a remote is\n")
+	tables, scripts := blocksOf(example, "toml"), blocksOf(example, "sh")
+	if len(tables) != 1 || len(scripts) != 4 {
+		t.Fatalf("the example has %d tables and %d scripts", len(tables), len(scripts))
+	}
+	root := t.TempDir()
+	at := func(name string) string { return filepath.Join(root, folder, name) }
+	write(t, at(configFile), "name = \"trial\"\n")
+	write(t, at(remotesFile), tables[0])
+	write(t, at("workflows/one.toml"), "name = \"one\"\nstart = \"build\"\n[steps.build]\ncommand = \"build\"\nlabels = [\"heavy\"]\npass = \"done\"\n[steps.done]\nend = true\n")
+	for name, text := range map[string]string{"build": "#!/bin/sh\n", "box-start": scripts[0], "box-check": scripts[1], "box-stop": scripts[2]} {
+		write(t, at("scripts/"+name), text)
+		must(t, os.Chmod(at("scripts/"+name), 0o755))
+	}
+	if notes, err := Check(root); err != nil || len(notes) != 0 {
+		t.Fatalf("%v %v", notes, err)
+	}
+
+	stage := t.TempDir()
+	box, bin := filepath.Join(stage, "box"), filepath.Join(stage, "bin")
+	must(t, os.Mkdir(box, 0o755))
+	write(t, filepath.Join(bin, "ssh"), `#!/bin/sh
+[ ! -e "$STAGE/down" ] || exit 255
+[ "$1" = box ] || exit 1
+echo "$2" >> "$STAGE/asked"
+cd "$STAGE/box"
+unset SATELLE_AGENT_SIGNIN_PASS SATELLE_REMOTE SATELLE_SERVER SATELLE_FACTORY_URL
+HOME=$STAGE/box exec sh -c "$2"
+`)
+	write(t, filepath.Join(bin, "satelle"), `#!/bin/sh
+read -r pass
+{ echo "$*"; env; } > "$STAGE/given"
+echo "$pass" >> "$STAGE/passes"
+exec sleep 600
+`)
+	for _, name := range []string{"ssh", "satelle"} {
+		must(t, os.Chmod(filepath.Join(bin, name), 0o755))
+	}
+	run := func(script string, want int) {
+		t.Helper()
+		cmd := exec.Command(at("scripts/" + script))
+		cmd.Env = append(os.Environ(), "PATH="+bin+":"+os.Getenv("PATH"), "STAGE="+stage, "SATELLE_REMOTE=rem1", "SATELLE_SERVER=https://satelle.example",
+			"SATELLE_FACTORY_URL=https://git.example.com/team/factory.git")
+		if script == "box-start" {
+			cmd.Env = append(cmd.Env, "SATELLE_AGENT_SIGNIN_PASS=pass-of-rem1")
+		}
+		out, _ := cmd.CombinedOutput()
+		if got := cmd.ProcessState.ExitCode(); got != want {
+			t.Fatalf("%s ended with %d and not %d, and said %s", script, got, want, out)
+		}
+	}
+	worker := filepath.Join(box, "satelle/rem1")
+	t.Cleanup(func() {
+		if data, err := os.ReadFile(filepath.Join(worker, "pid")); err == nil {
+			_ = exec.Command("kill", "-9", strings.TrimSpace(string(data))).Run()
+		}
+	})
+
+	run("box-stop", 0)
+	run("box-check", 1)
+	run("box-start", 0)
+	passes := filepath.Join(stage, "passes")
+	testutil.Await(t, "the worker has read its pass", func() bool {
+		data, err := os.ReadFile(passes)
+		return err == nil && strings.HasSuffix(string(data), "\n")
+	}, func() string {
+		data, _ := os.ReadFile(filepath.Join(worker, "log"))
+		return string(data)
+	})
+	pid := read(t, worker, "pid")
+	run("box-check", 0)
+	run("box-start", 0)
+	if again := read(t, worker, "pid"); again != pid || read(t, stage, "passes") != "pass-of-rem1\n" {
+		t.Errorf("a second start made the worker %s beside %s", again, pid)
+	}
+	given := read(t, stage, "given")
+	for _, want := range []string{"worker --start", "SATELLE_REMOTE=rem1", "SATELLE_SERVER=https://satelle.example", "SATELLE_FACTORY_URL=https://git.example.com/team/factory.git", "SATELLE_FACTORY=" + filepath.Join(worker, "factory")} {
+		if !strings.Contains("\n"+given, "\n"+want+"\n") {
+			t.Errorf("the worker was not given %s:\n%s", want, given)
+		}
+	}
+	if strings.Contains(given+read(t, stage, "asked"), "pass-of-rem1") {
+		t.Error("the pass is in an argument or in the environment of the worker")
+	}
+
+	write(t, filepath.Join(stage, "down"), "")
+	run("box-check", 75)
+	run("box-stop", 75)
+	must(t, os.Remove(filepath.Join(stage, "down")))
+	run("box-check", 0)
+	run("box-stop", 0)
+	if exec.Command("kill", "-0", strings.TrimSpace(pid)).Run() == nil {
+		t.Errorf("the worker %s still runs after its stop", pid)
+	}
+	if _, err := os.Stat(worker); !os.IsNotExist(err) {
+		t.Errorf("the folder of the worker is still there: %v", err)
+	}
+	run("box-check", 1)
+	run("box-stop", 0)
+}
