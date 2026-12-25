@@ -266,7 +266,7 @@ func (c call) storyShow(f *host.Factory) error {
 	var gates [][]string
 	for _, name := range slices.Sorted(maps.Keys(s.Results)) {
 		r := s.Results[name]
-		gates = append(gates, []string{strings.TrimSuffix(name, "#0"), string(r.Verdict), r.Reason + r.Rule})
+		gates = append(gates, []string{strings.TrimSuffix(name, "#0"), string(r.Verdict), r.Says()})
 	}
 	c.table(gates)
 	if len(s.Messages) != 0 {
@@ -715,6 +715,7 @@ func details(s host.Status, e engine.Entry) (lines []detail) {
 			lines = slices.Concat(lines, plainly(l.What), textOf(*l.Action), plainly("satelle "+l.Do))
 		default:
 			lines = append(lines, plainly(l.What, l.Do)...)
+			lines = append(lines, plainly(strings.Split(l.Unlike, "\n")...)...)
 			lines = append(lines, plainly(changed(l.Change)...)...)
 		}
 	}
@@ -839,7 +840,7 @@ func asked(a host.Action) []detail {
 
 func textOf(a host.Action) []detail {
 	first := detail{fmt.Sprintf("action %d, %s: %s", a.ID, kindOf(a.Kind, a.Mark, a.Unmarked), a.Title), a.Mark != ""}
-	under := []string{a.Reason}
+	under := strings.Split(a.Reason, "\n")
 	switch {
 	case a.Mark != "":
 		under = append(under, onlyYou+" have: "+a.Mark)

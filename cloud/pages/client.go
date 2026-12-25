@@ -353,9 +353,12 @@ func (k *kept) passed(it *engine.Item, set *engine.Set) bool {
 		}
 		s := read(e)
 		switch e.Operation {
-		case engine.OpFinished, engine.OpSkipped:
+		case engine.OpFinished, engine.OpSkipped, engine.OpStood:
 			if e.Operation == engine.OpSkipped {
 				s.Verdict = string(engine.Skipped)
+			}
+			if e.Operation == engine.OpStood {
+				s.Verdict = string(engine.Passed)
 			}
 			if verdicts[s.Gate] == nil {
 				verdicts[s.Gate] = map[int]string{}

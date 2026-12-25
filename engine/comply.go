@@ -32,6 +32,12 @@ type proof struct {
 	named    bool
 }
 
+type saidYes struct {
+	proof
+	event uint64
+	over  bool
+}
+
 type asking struct {
 	Action
 	facts
@@ -53,6 +59,7 @@ type trail struct {
 	worked                bool
 	open                  map[string]Attempt
 	proofs                map[string]proof
+	yes                   map[string]saidYes
 	request               *asking
 	task                  string
 	carried               Revision
@@ -70,7 +77,7 @@ func (a Applied) Answers(e ledger.Event, person string) bool {
 }
 
 func (a Applied) Breaches(id string, events []ledger.Event, named func(uint64) bool) []Breach {
-	t := &trail{Applied: a, id: id, named: named, proofs: map[string]proof{}}
+	t := &trail{Applied: a, id: id, named: named, proofs: map[string]proof{}, yes: map[string]saidYes{}}
 	for _, e := range events {
 		read := t.follows
 		if e.Subject != id {
@@ -135,7 +142,7 @@ func (t *trail) follows(e ledger.Event) error {
 		})
 	case OpFinished, OpAsked, OpLimited:
 		return with(e, func(v Result) { t.reports(v, e) })
-	case OpStarted, OpLapsed, OpRequested, OpDeclined, OpPaused, OpMoved, OpAdopted:
+	case OpStarted, OpLapsed, OpRequested, OpDeclined, OpPaused, OpMoved, OpAdopted, OpStood:
 		return with(e, func(v Action) {
 			v.seq = e.Sequence
 			t.acts(v, e.Operation)
@@ -146,6 +153,10 @@ func (t *trail) follows(e ledger.Event) error {
 
 func (t *trail) reworded(v Created, e ledger.Event) {
 	t.category, t.tags, t.proofs = v.Category, v.Tags, map[string]proof{}
+	for k, yes := range t.yes {
+		yes.over = true
+		t.yes[k] = yes
+	}
 	if v.Withdrawn {
 		t.request = nil
 	}
@@ -153,7 +164,7 @@ func (t *trail) reworded(v Created, e ledger.Event) {
 		return
 	}
 	if v.Repository != t.repository {
-		t.revision = Revision{}
+		t.revision, t.yes = Revision{}, map[string]saidYes{}
 	}
 	t.workflow, t.version, t.repository = v.Workflow, v.Version, v.Repository
 	t.begins(e.Station, e.Sequence)
@@ -194,6 +205,15 @@ func (t *trail) reports(v Result, e ledger.Event) {
 			p.revision = t.revision
 		}
 		t.proofs[k] = p
+		if open.Kind != KindPerson {
+			return
+		}
+		if yes, had := t.yes[k]; v.Verdict == Passed {
+			t.yes[k] = saidYes{proof: p, event: e.Sequence}
+		} else if had && v.Verdict == Failed && t.set(t.version).Gates[v.Gate].alike(yes.revision, p.revision) {
+			yes.over = true
+			t.yes[k] = yes
+		}
 	}
 }
 
@@ -203,6 +223,12 @@ func (t *trail) acts(v Action, operation string) {
 		t.open[k] = Attempt{Action: v}
 	case OpLapsed:
 		maps.DeleteFunc(t.open, func(of string, open Attempt) bool { return open.Worker == v.Worker && (v.Attempt == 0 || of == k) })
+	case OpStood:
+		yes := t.yes[k]
+		if g := t.set(t.version).Gates[v.Gate]; v.Stood != nil && yes.event != 0 && yes.event == v.Stood.Event && !yes.over && g.CarryPaths && g.alike(yes.revision, t.revision) {
+			yes.revision = t.revision
+			t.proofs[k] = yes.proof
+		}
 	case OpRequested:
 		t.request = &asking{v, t.facts}
 	case OpDeclined:
@@ -328,7 +354,9 @@ func (t *trail) passes(v Action, s Step) {
 	case t.landed.ID != t.revision.ID:
 		t.lacks(v.Step, "%s", strayed(*t.landed))
 	default:
-		t.ends(*t.landed)
+		landed := *t.landed
+		landed.Paths, landed.Files = t.revision.Paths, t.revision.Files
+		t.ends(landed)
 	}
 	t.last = nil
 }
@@ -391,6 +419,9 @@ func (t *trail) unproved(set *Set, name string) string {
 }
 
 func (g Gate) holds(judged, now Revision) bool {
+	if g.CarryPaths {
+		return g.alike(judged, now)
+	}
 	return judged.ID == now.ID || g.Carry && judged.Change != "" && judged.Change == now.Change
 }
 

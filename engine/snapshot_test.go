@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"reflect"
 	"slices"
 	"testing"
@@ -210,6 +211,12 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 		letter.Routes = append(letter.Routes, Route{From: []string{"sent"}, To: "yard"}, Route{From: []string{"*"}, To: "lost"})
 		letter.Steps["lost"] = Step{End: true}
 		s.Workflows["letter"] = letter
+		s.Workflows["guarded"] = Workflow{Name: "guarded", Start: "door", Steps: map[string]Step{"door": {Gates: [][]string{{"guard"}, {"count"}}, Pass: "sent"}, "sent": {End: true}}}
+		s.Gates = maps.Clone(s.Gates)
+		if s.Gates == nil {
+			s.Gates = map[string]Gate{}
+		}
+		s.Gates["guard"], s.Gates["count"] = Gate{Person: "ann", CarryPaths: true, When: When{Paths: []string{"deploy/**"}}}, Gate{Command: "vet"}
 	})
 	if _, err := Check(set); err != nil {
 		t.Fatal(err)
@@ -292,6 +299,11 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.Try("try_1", toProcess("tried"), tried, ann))
 	w.must(w.book.Move("try_1", "burnt", "", "enough", ann))
 	w.must(w.book.Unpause("pro_1", "go on", ann))
+	w.must(w.book.Create("gua_1", Created{Title: "a door", Workflow: "guarded", Revision: changedAs("one", guarded)}, ann))
+	guard := w.starting("gua_1", "guard")
+	w.must(w.book.Do(guard, satelle, ""))
+	w.must(w.book.Finish(guard.Answer(Passed, "it is safe"), ann))
+	w.must(w.book.Revise("gua_1", changedAs("two", guarded, beside), satelle))
 	next := governed(t, "three")
 	w.must(w.book.Note(OpApplied, next.Version(), appliedEvent{Version: next.Version(), Set: next}, satelle))
 	w.pass(time.Hour)

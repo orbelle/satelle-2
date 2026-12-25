@@ -220,6 +220,9 @@ func (f *folder) needs(it *Item) {
 	for _, r := range it.Results {
 		f.fetch(r.Version)
 	}
+	for _, yes := range it.Yes {
+		f.fetch(yes.Version)
+	}
 }
 
 func (f *folder) item(id string) *Item {

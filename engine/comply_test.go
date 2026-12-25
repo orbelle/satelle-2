@@ -158,6 +158,20 @@ func (r *retold) linked() (events []ledger.Event) {
 	return events
 }
 
+func stoodAndKept(t *testing.T) *world {
+	t.Helper()
+	w := guards(t, nil)
+	w.must(w.book.Revise("sto_1", changedAs("two", guarded, beside), satelle))
+	w.decides("sto_1", "yes", "it is safe")
+	w.must(w.book.Revise("sto_1", changedAs("three", "deploy/a base other patch2"), satelle))
+	w.decides("sto_1", "no", "not so")
+	w.must(w.book.Revise("sto_1", changedAs("four", "deploy/a moved result patch"), satelle))
+	w.does(KindStand, "sto_1")
+	w.end(w.startsGate("sto_1", "count"), Passed)
+	w.does(KindMove, "sto_1")
+	return w
+}
+
 func TestEachKindOfBreachIsFoundInTheEvents(t *testing.T) {
 	t.Parallel()
 	sung := singing(t, songs(nil))
@@ -169,6 +183,7 @@ func TestEachKindOfBreachIsFoundInTheEvents(t *testing.T) {
 	binned.end(binned.begin("metre", 0), Passed)
 	binned.end(binned.begin("leave", 0), Passed)
 	binned.took("move")
+	stood := stoodAndKept(t)
 	revision := released.item("sto_1").Revision.ID
 	finished := func(gate, step string, change map[string]any) func(*retold) {
 		return func(r *retold) { r.says(r.find(OpFinished, "sto_1", gate, step), change) }
@@ -181,9 +196,15 @@ func TestEachKindOfBreachIsFoundInTheEvents(t *testing.T) {
 		do   func(*retold)
 		want Breach
 	}{
-		"a gate has no result":               {released, lost(OpFinished, "sto_1", "vet", "code"), Breach{"code", "gate vet has no pass for revision " + revision}},
-		"a gate said no last":                {released, finished("vet", "code", map[string]any{"Verdict": Failed}), Breach{"code", "gate vet has no pass for revision " + revision}},
-		"a gate passed another revision":     {released, finished("vet", "code", map[string]any{"Revision": "elsewhere"}), Breach{"code", "gate vet has no pass for revision " + revision}},
+		"a gate has no result":           {released, lost(OpFinished, "sto_1", "vet", "code"), Breach{"code", "gate vet has no pass for revision " + revision}},
+		"a gate said no last":            {released, finished("vet", "code", map[string]any{"Verdict": Failed}), Breach{"code", "gate vet has no pass for revision " + revision}},
+		"a gate passed another revision": {released, finished("vet", "code", map[string]any{"Revision": "elsewhere"}), Breach{"code", "gate vet has no pass for revision " + revision}},
+		"a yes stood for files that are changed otherwise": {stood, func(r *retold) {
+			r.says(r.find(OpRevised, "sto_1", "", "read"), map[string]any{"Files": []FileChange{{From: "base", To: "other", Patch: "patch3"}}})
+		}, Breach{"read", "gate must-hold has no pass by owner for revision four"}},
+		"another answer stood than the last yes": {stood, func(r *retold) {
+			r.says(r.find(OpStood, "sto_1", "must-hold", "read"), map[string]any{"Stood": Stood{Event: 1}})
+		}, Breach{"read", "gate must-hold has no pass by owner for revision four"}},
 		"one of two reviewers has no result": {sung, lost(OpFinished, "sto_1", "pair", "verse"), Breach{"verse", "gate pair has no pass for revision one"}},
 		"the change is the same, and no carry": {sung, func(r *retold) {
 			r.adds(r.find(OpMoved, "sto_1", "", "chorus"), OpRevised, "chorus", Revision{ID: "two", Change: "same"})
@@ -352,6 +373,7 @@ func TestAStoryThatKeptToItsWorkflowHasNoBreach(t *testing.T) {
 			w.coda()
 			return w
 		},
+		"a yes stood, after a no for other files": stoodAndKept,
 		"reworded on its way": func(t *testing.T) *world {
 			w := singing(t, songs(nil))
 			w.verse()

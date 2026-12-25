@@ -2,6 +2,8 @@ package main
 
 import (
 	"fmt"
+	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"testing"
@@ -86,5 +88,52 @@ func TestAGateWithoutWordsShowsTheChangeByFile(t *testing.T) {
 		}
 	}
 	w.contains(w.ok("status"), "\n    changes parts/one:\n", "\n    +2\n", "\n    changes tests/one.sh:\n", "article.txt:\n", "\n    +A ledger only grows.\n")
+	w.stop()
+}
+
+func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, append([]string{"workflows/factory.toml", "person = \"owner\"\nwhen = { tag = \"risk:high\" }", "person = \"owner\"\ncarry_paths = true\nwhen = { paths = [\"tests/**\"] }",
+		"workflows/delivery.toml", `"security", "owner"]`, `"security", "owner", "editor"]`}, worded...)...)
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	waitsForTheEditor := func(revision string) {
+		t.Helper()
+		w.until("the editor is asked about "+revision, func() bool {
+			var now shown
+			w.json(&now, "story", "show", id)
+			return now.Revision == revision && slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == id && l.Gate == "editor" })
+		})
+	}
+	commits := func(name, text string) string {
+		dir := w.path("runtime/work/" + id)
+		data, _ := os.ReadFile(filepath.Join(dir, name))
+		w.write(filepath.Join(dir, name), string(data)+text)
+		w.commit(dir, "By hand")
+		return w.git(dir, "rev-parse", "HEAD")
+	}
+	first := w.action(id)
+	asked := w.git(w.path("runtime/work/"+id), "rev-parse", "HEAD")
+	w.ok("reply", fmt.Sprint(first.ID), "yes", "it is safe")
+	waitsForTheEditor(asked)
+	waitsForTheEditor(commits("notes", "a word\n"))
+	if open := w.status().Actions; len(open) != 0 {
+		t.Errorf("the owner is asked again: %+v", open)
+	}
+	w.contains(w.ok("story", "show", id), "it is safe; stands from answer ", "revision "+asked)
+	w.logs(id, "stood owner", "for revision "+asked+" at ")
+
+	commits("tests/one.sh", "true\n")
+	again := w.action(id)
+	if again.ID == first.ID || again.Title != "May "+id+" change tests/one.sh?" {
+		t.Errorf("it asks %+v", again)
+	}
+	w.contains(w.ok("status"), "last said yes to revision "+asked, "since then: changed otherwise: tests/one.sh", "\n    tests/one.sh:\n", "\n    ++true\n")
+	w.ok("reply", fmt.Sprint(again.ID), "yes", "that is safe too")
+	w.until("the editor is asked", func() bool {
+		return slices.ContainsFunc(w.status().Person, func(l host.Line) bool { return l.Item == id && l.Gate == "editor" })
+	})
+	w.ok("answer", id, "editor", "yes", "well said")
+	w.at("done", id)
 	w.stop()
 }

@@ -679,7 +679,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 		if !slices.ContainsFunc(v.item(v.it), func(due Action) bool { return reflect.DeepEqual(due, a) }) {
 			return entry{}, refuse("%s for %s is no longer due: it has moved on since", a.Kind, a.Item)
 		}
-		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded, KindAdopt: OpAdopted}[a.Kind]
+		op := map[Kind]string{KindMove: OpMoved, KindSkip: OpSkipped, KindStand: OpStood, KindStay: OpStayed, KindDecline: OpDeclined, KindGoOn: OpUnpaused, KindEnd: OpEnded, KindAdopt: OpAdopted}[a.Kind]
 		n := a
 		n.Revision.Paths = nil
 		switch {
@@ -703,8 +703,16 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 					}
 				}
 				n.Worker = worker
-			} else if n.Question = v.question(a.Gate); n.Question != nil {
-				n.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
+			} else {
+				unlike := ""
+				if a.Last != nil {
+					unlike = strings.TrimSpace(a.Last.String() + "\n" + author.Shows)
+				}
+				if n.Question = v.question(a.Gate, unlike); n.Question != nil {
+					n.First = b.f.applied.set(b.f.applied.Current).Actions.OrchestratorFirst()
+				} else {
+					n.Unlike = unlike
+				}
 			}
 		case op == "":
 			return entry{}, refuse("there is nothing to record for %s", a.Kind)

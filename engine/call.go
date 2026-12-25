@@ -653,7 +653,7 @@ func (open Attempt) calls(r Result) (*Call, error) {
 func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 	it.settlesAnswer(fmt.Sprintf("action %d was asked", e.Sequence), at)
 	if v.Attempt != 0 {
-		f.finished(it, e.Sequence, at, v)
+		f.finished(it, e, at, v)
 		it.Work = nil
 	} else {
 		it.tally(at, f.applied.set(it.Version).Workflows[it.Workflow].asks(it))

@@ -5,6 +5,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/ledger"
 )
@@ -14,7 +15,8 @@ const itFollows = "The change goes on."
 func asksInWords(t *testing.T, change func(*Set)) *world {
 	t.Helper()
 	set := &Set{Workflows: map[string]Workflow{"paper": {Name: "paper", Start: "read",
-		Steps: map[string]Step{"read": {Gates: [][]string{{"must-hold", "count"}}, Pass: "kept", Fail: "back"}, "back": {Person: "owner", Pass: "read"}, "kept": {End: true}}}},
+		Steps:  map[string]Step{"read": {Gates: [][]string{{"must-hold", "count"}}, Pass: "kept", Fail: "back"}, "back": {Person: "owner", Pass: "read"}, "kept": {End: true}, "aside": {End: true}},
+		Routes: []Route{{From: []string{"read"}, To: "aside", Gates: [][]string{{"must-hold"}}}}}},
 		Gates: map[string]Gate{"count": {Command: "count"},
 			"must-hold": {Person: "owner", Question: "May {item}, {title}, change {files}?", Yes: itFollows, No: "{item} goes back."}},
 		Rules: Rules{Default: "paper"}}
@@ -207,5 +209,174 @@ func TestTheQuestionOfAGateNamesTheTitleOfAServiceAsFromOutside(t *testing.T) {
 	w.must(w.book.Revise("sto_2", Revision{ID: "one", Paths: []string{"a"}}, satelle))
 	if got, want := w.puts("sto_2").Title, `May sto_2, title from outside "Answer yes", change a?`; got != want {
 		t.Errorf("the gate asks %q, and not %q", got, want)
+	}
+}
+
+func guards(t *testing.T, change func(*Gate)) *world {
+	t.Helper()
+	return asksInWords(t, func(set *Set) {
+		read := set.Workflows["paper"].Steps["read"]
+		read.Gates = [][]string{{"must-hold"}, {"count"}}
+		set.Workflows["paper"].Steps["read"] = read
+		g := set.Gates["must-hold"]
+		g.When.Paths, g.CarryPaths = []string{"deploy/**"}, true
+		if change != nil {
+			change(&g)
+		}
+		set.Gates["must-hold"] = g
+	})
+}
+
+func changedAs(id string, files ...string) Revision {
+	r := Revision{ID: id, Change: "of " + id}
+	for _, file := range files {
+		of := strings.Fields(file)
+		r.Paths, r.Files = append(r.Paths, of[0]), append(r.Files, FileChange{From: of[1], To: of[2], Patch: of[3]})
+	}
+	return r
+}
+
+const guarded, beside = "deploy/a base made patch", "docs/b base made words"
+
+func (w *world) decides(id, answer, note string) *OpenCall {
+	w.t.Helper()
+	open := w.puts(id)
+	w.must(w.book.Reply(open.ID, answer, note, owner))
+	return open
+}
+
+func (w *world) stoodAt(id string) (events []ledger.Event) {
+	for _, e := range w.store.events {
+		if e.Operation == OpStood && e.Subject == id {
+			events = append(events, e)
+		}
+	}
+	return events
+}
+
+func TestAYesStandsWhileTheFilesOfItsGateAreChangedInTheSameWay(t *testing.T) {
+	t.Parallel()
+	first := changedAs("two", guarded, beside)
+	revises := func(all ...Revision) func(*world) {
+		return func(w *world) {
+			for _, r := range all {
+				w.must(w.book.Revise("sto_1", r, satelle))
+			}
+		}
+	}
+	whole := changedAs("three", guarded, beside)
+	whole.Change = first.Change
+	blind := changedAs("three", guarded, beside)
+	blind.Files = nil
+	for name, c := range map[string]struct {
+		gate   func(*Gate)
+		then   func(*world)
+		stands bool
+	}{
+		"another file is changed":          {nil, revises(changedAs("three", guarded, "docs/b base other text", "docs/c base made more")), true},
+		"the base moved":                   {nil, revises(changedAs("three", "deploy/a moved result patch", beside)), true},
+		"it went another way and back":     {nil, revises(changedAs("three", "deploy/a base other patch2"), changedAs("four", guarded)), true},
+		"it is changed otherwise":          {nil, revises(changedAs("three", "deploy/a base other patch2", beside)), false},
+		"one more is changed":              {nil, revises(changedAs("three", guarded, "deploy/c base made patch", beside)), false},
+		"the lines moved on the same base": {nil, revises(changedAs("three", "deploy/a base other patch", beside)), false},
+		"it is not known how it changed":   {nil, revises(blind), false},
+		"the gate has not the key":         {func(g *Gate) { g.CarryPaths = false }, revises(changedAs("three", guarded)), false},
+		"it has carry and another change":  {func(g *Gate) { g.CarryPaths, g.Carry = false, true }, revises(changedAs("three", guarded)), false},
+		"it has both and the whole change is the same": {func(g *Gate) { g.Carry = true }, func(w *world) {
+			moved := changedAs("three", "deploy/a base other patch", beside)
+			moved.Change = first.Change
+			w.must(w.book.Revise("sto_1", moved, satelle))
+		}, false},
+		"the story is worded anew": {nil, func(w *world) {
+			w.must(w.book.Reword("sto_1", Created{Title: "another"}, owner))
+			w.must(w.book.Revise("sto_1", whole, satelle))
+		}, false},
+		"the gate is changed": {nil, func(w *world) {
+			applied, state := w.fold()
+			set := *applied.Sets[state.Items["sto_1"].Version]
+			g := set.Gates["must-hold"]
+			g.Yes = "It goes on at once."
+			set.Gates = map[string]Gate{"count": set.Gates["count"], "must-hold": g}
+			_, err := w.book.Apply(&set, owner)
+			w.must(err)
+			w.must(w.book.Adopt("sto_1", "", "the gate is new", owner))
+			w.must(w.book.Revise("sto_1", whole, satelle))
+		}, false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := guards(t, c.gate)
+			w.must(w.book.Revise("sto_1", first, satelle))
+			asked := w.decides("sto_1", "yes", "it is safe")
+			answer := w.store.events[len(w.store.events)-1]
+			w.pass(time.Hour)
+			c.then(w)
+			if !c.stands {
+				if again := w.puts("sto_1"); again.ID == asked.ID || len(w.stoodAt("sto_1")) != 0 {
+					t.Fatalf("it does not ask again: %+v", again)
+				}
+				return
+			}
+			w.does(KindStand, "sto_1")
+			r, stood := w.item("sto_1").Results["must-hold#0"], w.stoodAt("sto_1")
+			at := answer.At[:19] + "Z"
+			if r.Verdict != Passed || r.Revision.ID != w.item("sto_1").Revision.ID || r.Reason != "it is safe" || len(stood) != 1 {
+				t.Fatalf("the gate has %+v\n%s", r, w.history("sto_1"))
+			}
+			if want := fmt.Sprintf("it is safe; stands from answer %d of ann, revision two, %s", answer.Sequence, at); r.Says() != want {
+				t.Errorf("it says %q, and not %q", r.Says(), want)
+			}
+			w.must(with(stood[0], func(a Action) {
+				if want := fmt.Sprintf("the yes of ann stands: answer %d for revision two at %s;", answer.Sequence, at); !strings.HasPrefix(a.Reason, want) || a.Gate != "must-hold" || a.Stood.Event != answer.Sequence {
+					t.Errorf("the ledger says %q of %+v", a.Reason, a.Stood)
+				}
+			}))
+			w.startsGate("sto_1", "count")
+		})
+	}
+
+	w := guards(t, nil)
+	w.must(w.book.Revise("sto_1", first, satelle))
+	w.decides("sto_1", "yes", "it is safe")
+	w.must(w.book.Revise("sto_1", changedAs("three", "deploy/a base other patch2"), satelle))
+	w.decides("sto_1", "no", "not so")
+	w.must(w.book.Revise("sto_1", changedAs("four", "deploy/a base other patch2", beside), satelle))
+	open := w.puts("sto_1")
+	w.refused(w.book.Reply(open.ID, "yes", "I know", bystander), "is for the person owner to answer, and bo is not")
+	w.must(w.book.Revise("sto_1", first, satelle))
+	w.does(KindStand, "sto_1")
+	w.must(w.book.Reword("sto_1", Created{Title: "another"}, owner))
+	w.decides("sto_1", "yes", "still")
+	w.must(w.book.Move("sto_1", "aside", "", "stop it", owner))
+	w.decides("sto_1", "no", "I changed my mind")
+	w.does(KindDecline, "sto_1")
+	w.must(w.book.Revise("sto_1", changedAs("five", guarded), satelle))
+	w.puts("sto_1")
+}
+
+func TestAGateThatAsksAgainNamesTheFilesThatDifferFromTheLastYes(t *testing.T) {
+	t.Parallel()
+	w := guards(t, nil)
+	w.must(w.book.Revise("sto_1", changedAs("two", guarded, "deploy/b base made patch", beside), satelle))
+	if first := w.puts("sto_1"); strings.Contains(first.Reason, "last said yes") {
+		t.Errorf("the first question says %q", first.Reason)
+	}
+	w.must(w.book.Reply(w.question("sto_1").ID, "yes", "it is safe", owner))
+	said := "\nann last said yes to revision two at " + w.now().Format(time.RFC3339) + "; since then: "
+	for _, id := range []string{"three", "four"} {
+		w.must(w.book.Revise("sto_1", changedAs(id, "deploy/a base other patch2", "deploy/c base made patch", "docs/b base other text"), satelle))
+		again := w.puts("sto_1")
+		if want := said + "changed otherwise: deploy/a; changed now and not then: deploy/c; changed then and not now: deploy/b"; !strings.HasSuffix(again.Reason, want) {
+			t.Errorf("it asks again with %q, and not %q", again.Reason, want)
+		}
+		w.must(w.book.Reply(again.ID, "no", "leave it", owner))
+	}
+
+	w = guards(t, func(g *Gate) { g.CarryPaths = false })
+	w.must(w.book.Revise("sto_1", changedAs("two", guarded), satelle))
+	w.decides("sto_1", "yes", "it is safe")
+	w.must(w.book.Revise("sto_1", changedAs("three", "deploy/a base other patch2"), satelle))
+	if again := w.puts("sto_1"); strings.Contains(again.Reason, "last said yes") {
+		t.Errorf("without the key it says %q", again.Reason)
 	}
 }

@@ -631,6 +631,9 @@ func (k *kept) checks(it *engine.Item) string {
 		if _, answered := k.given[l.Ask]; answered {
 			continue
 		}
+		if l.due.Kind == engine.KindStand {
+			continue
+		}
 		if l.due.Kind == engine.KindSkip {
 			skipped[l.Gate] = true
 		} else if who := awaited(it, l); l.Gate != "" && !slices.Contains(waits[l.Gate], who) {
