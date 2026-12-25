@@ -214,3 +214,43 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 		t.Errorf("the history of the story says:\n%s", said)
 	}
 }
+
+func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	m := w.machine("laptop", w.newer)
+	m.makeFactory("trial", map[string]string{
+		"workflows/voyage.toml": "name = \"voyage\"\nstart = \"quay\"\nstuck = \"asked\"\n[steps.quay]\n[steps.asked]\npark = true\nfor = \"person\"\n" +
+			"[[steps.asked.answers]]\ntitle = \"Sail\"\nfollows = \"The ship leaves today.\"\nto = \"sea\"\n[[steps.asked.answers]]\ntitle = \"Scuttle\"\nfollows = \"The ship is given up.\"\nto = \"sunk\"\n" +
+			"[steps.sea]\ncommand = \"sail\"\npass = \"home\"\n[steps.home]\nend = true\n[steps.sunk]\nend = true\n" +
+			"[[route]]\nfrom = [\"quay\"]\nto = \"asked\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sea\"\n[[route]]\nfrom = [\"asked\"]\nto = \"sunk\"\n",
+		"workflows/rules.toml": strings.Replace(rules, "[[workflows.rule]]", "[[workflows.rule]]\nworkflow = \"voyage\"\ncategory = \"voyage\"\n[[workflows.rule]]", 1),
+		"scripts/sail":         "#!/bin/sh\nset -eu\n{ grep -m 1 '^title' \"$SATELLE_ASKED\"; echo \"answer $SATELLE_REPLY: $SATELLE_REPLY_NOTE\"; } > logbook\ngit add logbook\ngit commit -q -m \"$(cat logbook)\"\n",
+	})
+	m.works()
+	id := m.raise("The brig", "She is laden", `category = "voyage"`)
+	m.ok("move", id, "asked", "Shall the brig leave?")
+	form := regexp.MustCompile(`(?s)<form class="reply" method="post" action="([^"]+)">.*?value="1"[^>]*>Sail</button>.*?>Scuttle</button>`)
+	var page *browsertest.Page
+	var action []string
+	w.await("the page asks whether the brig leaves", func() bool {
+		page = w.browser.Open(w.server + "/f/trial/needs?open=" + id)
+		action = form.FindStringSubmatch(page.Body)
+		return action != nil
+	})
+	if said := shown(page.Body); !regexp.MustCompile(`operator Shall the brig leave\? The brig .*Shall the brig leave\?.*Sail The ship leaves today\. Scuttle The ship is given up\.`).MatchString(said) {
+		t.Errorf("the page shows the question as:\n%s", said)
+	}
+	w.carriedOut(w.browser.Submit(page, action[1], url.Values{"answer": {"1"}, "reason": {"mind the reef"}}))
+	w.await("the page shows the story at its end", func() bool { return w.pageShows(id, "home") })
+	if said := m.ok("log", id); !regexp.MustCompile(`ann .*moved to sea .*answered "Shall the brig leave\?" with Sail: mind the reef`).MatchString(said) {
+		t.Errorf("satelle log does not say who answered what:\n%s", said)
+	}
+	if said := shown(w.open("/f/trial/stories/" + id)); !regexp.MustCompile(`answered action \d+, Shall the brig leave\?: 1: Sail, which moved it to sea mind the reef`).MatchString(said) {
+		t.Errorf("the history of the story says:\n%s", said)
+	}
+	if said := git(t, m.factory, "log", "--all", "--format=%B"); !regexp.MustCompile(`title = .Shall the brig leave\?.\s+answer 1: mind the reef`).MatchString(said) {
+		t.Errorf("the script at sea was not given the question and its answer:\n%s", said)
+	}
+}

@@ -137,9 +137,10 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   below it. The opened entry has those without an answer and the newest that was answered, the page has all.
 - A story with a message that nobody has answered is under Actions, with `orchestrator` under Who and
   `a message waits for the orchestrator` in its line. After the answer it is back in its view.
-- No page moves, cancels or holds a story. The orchestrator does that, and so does a person at a terminal who has the
-  right.
-- A message changes nothing by itself: no step, no hold and no order, and no work that runs ends.
+- No page moves, cancels or holds a story, except by an answer that the process gives. The orchestrator does that, and
+  so does a person at a terminal who has the right.
+- A message decides nothing, and the page says so beside the field. It changes nothing by itself: no step, no hold and
+  no order, and no work that runs ends.
 - `answer`, `decline` and `--for` are for the orchestrator or a person of the factory with the right `change`. An AI
   client, the agent of a step and a script cannot use them.
 - `--for NUMBER` names the message as the cause of what is done, also to another story than the one that the message is
@@ -1308,6 +1309,10 @@ Or answer it on the page of the factory, in the view Actions, where a click open
 - A request for permission has the buttons Allow once, Always allow, Refuse and Send back. Always allow asks for a rule
   of the factory, which comes into force only after a review.
 - A gate or a step that asks a person has the buttons Yes and No.
+- An item that waits at a step for a person to move it has the buttons that its workflow gives, each with what follows
+  from it. One press moves the item, and a note can go with it. When the workflow gives none, the page says that it
+  cannot be answered there and names the command that decides. See "The answers at a step that waits for a person" in
+  [The files of a factory](SUBSTRATE.md).
 - An opened action has the question first, then its tags, why it is asked, what the orchestrator recommends, what
   follows from each answer, one field for the reason, and the buttons. The tags say whose turn it is, the kind, the
   story, how long it waits since it was asked, and `reviewed:orchestrator` when the orchestrator passed it on.
@@ -1322,8 +1327,9 @@ Or answer it on the page of the factory, in the view Actions, where a click open
 - While no machine is prime, the action stays in the list and is counted. It says who answered it and with what, in
   place of the buttons, and leaves the list as soon as a machine is prime again. It waits for nobody then: Who says
   `next`, and it no longer counts for the colour of Actions.
-- Whoever is not under `people` sees the action without buttons, and so does a person who lacks the right for it
-  where the factory describes roles: see "What a role may do" in [The files of a factory](SUBSTRATE.md).
+- Whoever is not under `people` sees the action without buttons and reads who can answer it, and so does a person who
+  lacks the right for it where the factory describes roles: see "What a role may do" in
+  [The files of a factory](SUBSTRATE.md).
 
 For both ways:
 
@@ -1331,7 +1337,8 @@ For both ways:
   limit of the step.
 - Each answer closes the action, and the step runs again with the action, the answer and the note, unless it is taken
   back before. `back` does so too: the step answers the question, with a new action if it still needs one.
-- An answer can be taken back until work on the item goes on. `satelle take-back` names it by the number that
+- An answer that moved the item from a step where it waited is taken back only on the web, until a machine has it.
+- Any other answer can be taken back until work on the item goes on. `satelle take-back` names it by the number that
   `satelle reply` printed, which is also the first column of `satelle log`. The action is then open again as it was,
   and the step does not start until it is answered again. The answer stays in the ledger, and the taking back is a
   record of its own.
@@ -2397,6 +2404,7 @@ these paths and no other:
 18. Somebody without the right asks for a change of the process, the owner takes several requests into one story, it is applied, and whoever asked reads what became of theirs.
 19. A developer joins a machine for their own stories, another machine judges what it did, and the work goes on there when their role gets smaller.
 20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
+21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
 
 Anything smaller is a unit test, beside the code.
 

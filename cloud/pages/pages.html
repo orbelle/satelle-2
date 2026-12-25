@@ -271,7 +271,7 @@
 {{end}}</article>
 {{end}}{{with .Form}}<form class="reply message" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
 <label>Message the orchestrator about this story <textarea name="reason" rows="2" required></textarea></label>
-<p><button type="submit">Send</button></p></form>
+<p><button type="submit">Send</button> <span class="quiet">A message decides nothing.</span></p></form>
 {{end}}{{end}}
 
 {{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}
@@ -305,9 +305,13 @@
 {{end}}</fieldset>
 {{end}}{{template "follows" .}}<div class="field"><label for="reason-{{.ID}}">{{.Names}}</label> <small id="needed-{{.ID}}">{{.Needed}}</small>
 <textarea id="reason-{{.ID}}" name="reason" rows="2" aria-describedby="needed-{{.ID}}" required></textarea></div>
-<p>{{range .Buttons}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}</p></form>
+<p>{{range .Buttons}}{{if not .Closed}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}{{end}}</p></form>
 {{else}}{{if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
-{{end}}{{template "follows" .}}{{end}}</div>{{end}}
+{{end}}{{template "follows" .}}{{end}}{{if .Who}}<p>Who can answer: {{range $i, $name := .Who}}{{if $i}}, {{end}}{{$name}}{{end}}</p>
+{{end}}{{if .Else}}<p>This cannot be answered here. A command at a terminal decides it:</p>
+<ul class="plain">{{range .Else}}<li><code>{{.}}</code></li>{{end}}</ul>
+{{end}}{{with .Change}}<p>Or use Change it on <a href="{{.}}">the page of the story</a>.</p>
+{{end}}</div>{{end}}
 
 {{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b> <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
 {{end}}{{end}}

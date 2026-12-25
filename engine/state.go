@@ -762,6 +762,7 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Leads = ""
 			it.Origin = it.Origin.With(v.Origin)
 			if v.Withdrawn {
+				it.unsays()
 				it.Request = nil
 			}
 			if v.Workflow == "" {
@@ -926,12 +927,15 @@ func (f *folder) fold(e ledger.Event) error {
 			it.Results[k] = Outcome{Verdict: Skipped, Rule: v.Rule, Revision: it.Revision, Version: it.Version, Seq: v.seq}
 		case OpRequested:
 			it.resume(at)
+			it.hears(e, at, v)
 			it.Request, it.Requested, it.Declined, it.Call = &v, at, "", nil
 			maps.DeleteFunc(it.Asked, func(of string, _ time.Duration) bool { return flow.Look == nil || of != key(flow.Look.Gate, 0) })
 		case OpDeclined:
 			it.resume(at)
+			it.hears(e, at, v)
 			it.Request, it.Declined = nil, v.Reason
 		case OpMoved:
+			it.hears(e, at, v)
 			f.moved(it, at, v)
 		case OpStayed:
 			it.Stay, it.Stayed = v.Reason, true

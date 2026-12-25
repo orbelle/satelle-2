@@ -52,6 +52,7 @@ type Call struct {
 	Refused string   `toml:"refused,omitempty" json:",omitempty"`
 	By      string   `toml:"-" json:",omitempty"`
 	Gate    string   `toml:"-" json:",omitempty"`
+	Station string   `toml:"-" json:",omitempty"`
 }
 
 type Option struct {
@@ -147,6 +148,8 @@ func CallOf(data []byte) (*Call, error) {
 		err = errors.New("unknown key by")
 	case err == nil && c.Gate != "":
 		err = errors.New("unknown key gate")
+	case err == nil && c.Station != "":
+		err = errors.New("unknown key station")
 	}
 	return read(c, err)
 }
@@ -249,6 +252,9 @@ func (c Call) Answers() (answers []string) {
 	}
 	for i := range c.Options {
 		answers = append(answers, strconv.Itoa(i+1))
+	}
+	if c.Station != "" {
+		return answers
 	}
 	return append(answers, ReplyNone, ReplyBack)
 }
@@ -367,12 +373,15 @@ func (b *Book) Ask(id string, c Call, by Actor) (action uint64, err error) {
 
 func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 	var it *Item
-	var question *OpenCall
+	var question, station *OpenCall
 	var first bool
 	var err error
 	may := func() (string, error) {
 		if it, question, err = b.f.question(action); question != nil || err != nil {
 			return b.f.applied.works(by, it)
+		}
+		if it, station = b.f.station(action); station != nil {
+			return b.f.applied.role(by, RightAnswer)
 		}
 		it, first, err = b.asking(action)
 		return b.f.applied.role(by, b.f.applied.toAnswer(by, first && (it == nil || it.Call.orchestrators())))
@@ -380,6 +389,9 @@ func (b *Book) Reply(action uint64, answer, note string, by Actor) error {
 	return b.judged(by, may, one(func() (entry, error) {
 		if question != nil {
 			return b.judges(it, question, answer, note, by)
+		}
+		if station != nil {
+			return b.decides(it, station, answer, note, by)
 		}
 		person, denied := b.f.mayAnswer("an action is answered", first, by)
 		if denied != nil {

@@ -59,6 +59,7 @@ func (c *checker) workflow(name string, w Workflow) {
 		c.step(at+", step "+step, w, step, w.Steps[step])
 		c.branches(at+", step "+step, name, w.Steps[step])
 		c.stepLabels(at+", step "+step, name, w.Steps[step])
+		c.answers(at+", step "+step, name, w, step, w.Steps[step])
 	}
 	for i, r := range w.Routes {
 		c.route(fmt.Sprintf("%s, route %d", at, i+1), name, w, r)

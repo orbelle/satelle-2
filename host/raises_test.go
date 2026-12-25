@@ -119,6 +119,7 @@ func TestStoriesOfAResultThatWasSetAsideAreRaisedOnceByTheNextPrime(t *testing.T
 	fl.works(a, "sto_1")
 	a.sentAll()
 	a.cutOff()
+	s.passes(-time.Hour, a)
 	a.opens("sto_1")
 	rests := func(m *member) bool { it, err := m.item("sto_1"); return err == nil && it.Step == "rest" }
 	a.until("the prime of before ends the step", func() bool { return rests(a) })

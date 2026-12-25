@@ -103,12 +103,24 @@ func story(k *kept, r *http.Request) (string, any, bool) {
 		}
 	}
 	mine := func(l line) bool { return l.Item == it.ID }
-	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold, k.status.waiting()) {
+	for _, l := range slices.Concat(k.status.Runs, k.status.Waits, k.status.Orchestrator, k.status.OnHold) {
 		if mine(l) {
 			t.Now = append(t.Now, l)
 		}
 	}
-	moves := len(calls(k.placed[it.ID].it)) == 0 && engine.Mover(k.applied, k.state, it.ID) == engine.Orchestrator
+	for _, l := range k.status.waiting() {
+		switch e := k.placed[it.ID]; {
+		case !mine(l):
+		case e.listed() && k.turn(e) == engine.Operator:
+			if question := k.station(it); question != nil {
+				l.Ask = question.ID
+			}
+			t.Person = append(t.Person, l)
+		default:
+			t.Now = append(t.Now, l)
+		}
+	}
+	moves := len(k.calls(k.placed[it.ID].it)) == 0 && engine.Mover(k.applied, k.state, it.ID) == engine.Orchestrator
 	for _, l := range k.status.Person {
 		switch {
 		case !mine(l):

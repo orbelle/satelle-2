@@ -236,10 +236,11 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		}
 		_, err := h.read(ctx, factory, engine.RightChange, func(_ Factory, k *kept) (Answer, error) {
 			it := k.state.Items[a.About]
-			if it == nil || it.Call == nil || it.Call.ID != a.For {
+			open := k.asking(it, a.For)
+			if open == nil {
 				return Answer{}, nil
 			}
-			if k.applied.MayReply(h.actors(ctx, k).person, it, it.Call) != nil {
+			if k.applied.MayReply(h.actors(ctx, k).person, it, open) != nil {
 				return Answer{}, lacks(engine.RightAnswer)
 			}
 			return Answer{}, nil

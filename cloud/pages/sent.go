@@ -101,7 +101,7 @@ func (p page) replying(e placed) (first sent, all bool) {
 		return sent{}, false
 	}
 	of := p.of(e.it.ID)
-	for _, question := range questions(e.it) {
+	for _, question := range p.kept.questions(e.it) {
 		i := slices.IndexFunc(of, func(a cloud.Act) bool { return replies(a) && a.For == question && p.sent(a).State == stateWaits })
 		if i < 0 {
 			return sent{}, false

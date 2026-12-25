@@ -438,6 +438,9 @@ func TestOnlyAPersonOfTheFactoryIsOfferedTheAnswers(t *testing.T) {
 		w.has("the decision for "+person, words(decide), choosing.Reason, "Blue recommended It fades.", "Red It shouts.")
 		w.has("the request for permission for "+person, words(allow), permit.Reason, permit.Act, permit.Target, "Command, as ann wrote it", permit.Refused)
 		for _, detail := range []string{do, decide, allow} {
+			if strings.Contains(words(detail), "Who can answer: ann, bo") == may {
+				t.Errorf("%s reads who can answer: %t: %s", person, may, words(detail))
+			}
 			for _, part := range []string{"<form", `type="submit"`, "<textarea"} {
 				if strings.Contains(detail, part) != may {
 					t.Errorf("%s is shown %s: %t", person, part, !may)

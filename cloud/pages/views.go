@@ -63,7 +63,7 @@ func (k *kept) turn(e placed) string {
 	}
 	left := k.left(e.it)
 	switch {
-	case e.it != nil && len(calls(e.it)) == 0:
+	case e.it != nil && len(k.calls(e.it)) == 0:
 		return engine.Mover(k.applied, k.state, e.it.ID)
 	case e.it != nil && len(left) == 0:
 		return ""
@@ -755,8 +755,9 @@ func (p page) given(e placed) row {
 }
 
 func (p page) asked(it *engine.Item, question uint64) string {
-	i := slices.IndexFunc(calls(it), func(c *engine.OpenCall) bool { return c.ID == question })
-	return calls(it)[i].Title
+	all := p.kept.calls(it)
+	i := slices.IndexFunc(all, func(c *engine.OpenCall) bool { return c.ID == question })
+	return all[i].Title
 }
 
 func (p page) entry(key string) (placed, bool) { return p.kept.entry(key) }
@@ -843,21 +844,11 @@ func (p page) reason(e placed) string {
 	return strings.Join(said, between)
 }
 
-func opening(text string) string {
-	text, _, _ = strings.Cut(strings.TrimSpace(text), "\n")
-	for i, r := range text {
-		if strings.ContainsRune(".!?", r) && strings.HasPrefix(text[i+1:], " ") {
-			return text[:i+1]
-		}
-	}
-	return text
-}
-
 func (p page) asks(e placed) string {
 	if call := p.kept.first(e.it); call != nil {
 		return call.Title
 	}
-	return cmp.Or(opening(p.reason(e)), p.name(e))
+	return cmp.Or(engine.Opening(p.reason(e)), p.name(e))
 }
 
 func (p page) name(e placed) string {
@@ -870,7 +861,7 @@ func (p page) name(e placed) string {
 func (p page) closed(e placed) []cell {
 	id, step, category := cell{Class: "id", Href: p.leads(e), Text: "Queue"}, cell{Class: "stage"}, cell{Class: "category"}
 	who, title, age := cell{Class: "who", Names: p.awaited(e), Label: "who"}, cell{Class: "says", Turn: e.queue, Carries: len(e.carries())}, e.age()
-	title.Says, _ = shorten(opening(p.reason(e)), why)
+	title.Says, _ = shorten(engine.Opening(p.reason(e)), why)
 	if it := e.it; it != nil {
 		if unanswered(it) {
 			title.Waits = messageOpen
@@ -889,7 +880,7 @@ func (p page) closed(e placed) []cell {
 		if at := p.kept.stood(e); !at.IsZero() {
 			age = cell{Class: "updated", Ago: at}
 		}
-		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "") {
+		if call := p.kept.first(e.it); call != nil && (call == e.it.Call || call.Gate != "" || call.Station != "" && !engine.Faulted(p.applied, p.state, e.it.ID)) {
 			id.ID, step.Badge, step.Label = fmt.Sprint(call.ID), &chip{Text: call.Kind}, "action"
 		}
 	}

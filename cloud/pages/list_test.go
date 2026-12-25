@@ -88,7 +88,8 @@ func (w *world) checked(when, id, want string) {
 }
 
 func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
-	w := newWorld(t)
+	now := time.Now().Add(-time.Hour)
+	w := newWorldAt(t, func() time.Time { now = now.Add(time.Second); return now })
 	w.create("sto_1", engine.Created{Title: "Ode to rain", Category: "verse", Repository: "attic", Tags: []string{"priority:high", "long"}})
 	w.toInking("sto_1")
 	if said := says(w.row("", "sto_1")); said != "the step names it" {
@@ -103,13 +104,13 @@ func TestAStoryIsOneRowWithItsChipsAC1(t *testing.T) {
 	if got, want := texts(chipped.FindAllStringSubmatch(row, -1)), []string{"verse"}; !slices.Equal(got, want) {
 		t.Errorf("AC1: the chips are %q, and not %q", got, want)
 	}
-	moved := ""
+	began := ""
 	for _, e := range w.source.events["fac_1"] {
-		if e.Operation == engine.OpMoved {
-			moved = e.At[:len("2026-12-22T01:02:03")]
+		if e.Operation == engine.OpStarted {
+			began = e.At[:len("2026-12-22T01:02:03")]
 		}
 	}
-	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + moved + `Z">`} {
+	for _, want := range []string{">Ode to rain</button>", `<span data-id="sto_1">sto_1</span>`, `<time data-ago datetime="` + began + `Z">`} {
 		if !strings.Contains(row, want) {
 			t.Errorf("AC1: the row lacks %s:\n%s", want, row)
 		}

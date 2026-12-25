@@ -194,12 +194,15 @@ func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) err
 }
 
 func (f *Factory) Question(action uint64) (asked *engine.Call) {
-	f.Book.View(func(_ engine.Applied, state engine.State) {
-		for _, it := range state.Items {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for id, it := range state.Items {
 			for _, open := range it.Open {
 				if open.Call != nil && open.Call.ID == action {
 					asked = &open.Call.Call
 				}
+			}
+			if open := engine.Question(applied, state, id); open != nil && open.ID == action {
+				asked = &open.Call
 			}
 		}
 	})
