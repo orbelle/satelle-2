@@ -652,11 +652,14 @@ func (p page) Views() []section {
 	if n := len(p.kept.backs); n != 0 {
 		work[1].Counts = append(work[1].Counts, count{Label: "answers that can still be taken back", Size: n})
 	}
+	inbox, fresh := noInbox.Label(), "0"
 	if asked := engine.NewRequests(p.kept.applied, p.kept.state); asked != nil {
-		work = add(work, asked.Label, atInbox, fmt.Sprintf("%d new", len(asked.Entries)))
-	} else {
-		work = add(work, noInbox.Label(), atInbox, "")
+		inbox = asked.Label
+		if n := len(asked.Entries); n != 0 {
+			fresh = fmt.Sprintf("%d new", n)
+		}
 	}
+	work = add(work, inbox, atInbox, fresh)
 	if open := engine.AboutProcess(p.state); len(open) != 0 || p.applied.TakesProcess() {
 		work = add(work, "Process", atProcess, fmt.Sprint(len(open)))
 	}

@@ -1152,8 +1152,8 @@ of the machine. An address with a sign-in in it, a query, white space or a part 
 
 The table `inbox` names the workflow that holds the requests of the factory. With it the pages of the factory
 have a view of them, which shows every request by its status, and the last line of the terminal screen begins with the
-number of new ones. Without it the page Inbox says that the factory has none yet and names this part, and there is no
-such number.
+number of new ones. Without it the menu has Inbox with a 0, its page says that the factory has none yet and
+names this part, and the last line of the terminal screen has no such number.
 
 | Key | What it says |
 |---|---|

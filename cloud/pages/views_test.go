@@ -170,12 +170,12 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	if len(lists) != 4 {
 		t.Fatalf("the menu has not three lists: %q", lists)
 	}
-	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Inbox", "Stories 8")
+	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Inbox 0", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="open actions: 3, running: 1, next: 2">`)
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox", "Stories 0", "Performance 1", "Members", "Scriptorium 0")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Members", "Scriptorium 0")
 	w.shows(home, "No machine has been seen yet.")
 }
 
