@@ -642,19 +642,19 @@ func TestAMachineWithoutTheServerGoesOnWithTheLastSettings(t *testing.T) {
 	takes := func(f *Factory) int {
 		c, err := f.Config(t.Context())
 		must(t, err)
-		return c.Machine.Items
+		return c.Machine.Most
 	}
-	a.sets("", "machine.items=3")
-	b.until("it has the setting", func() bool { return takes(b.Factory) == 3 })
+	a.sets("", "max_stories=1")
+	b.until("it has the setting", func() bool { return takes(b.Factory) == 1 })
 	b.cutOff()
-	a.sets("", "machine.items=4")
+	a.sets("", "max_stories=2")
 	a.sentAll()
 	again, err := Open(b.Root)
 	must(t, err)
 	defer again.Close()
-	if now, opened := takes(b.Factory), takes(again); now != 3 || opened != 3 {
+	if now, opened := takes(b.Factory), takes(again); now != 1 || opened != 1 {
 		t.Errorf("without the server it takes %d, and %d when it is opened again", now, opened)
 	}
 	b.cut.Store(false)
-	b.until("it has the change once the server answers", func() bool { return takes(b.Factory) == 4 })
+	b.until("it has the change once the server answers", func() bool { return takes(b.Factory) == 2 })
 }

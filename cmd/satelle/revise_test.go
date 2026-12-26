@@ -103,7 +103,7 @@ func TestAStoryRevisedToAnotherRepositoryIsDoneThere(t *testing.T) {
 
 func TestAnItemThatWaitsForAnAnswerTakesNoPlaceAndNoSession(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1",
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1",
 		"workflows/factory.toml", `limit = "5d"`, "limit = \"5d\"\nevery = \"1s\"",
 		"scripts/legal-answer", `test -e "$STAGE/legal-answer"`, "while [ ! -e \"$STAGE/legal-answer\" ]; do echo > \"$STAGE/looking\"; sleep 0.1; done\ntest -e \"$STAGE/legal-answer\"")
 	article := func(name string) string {

@@ -261,8 +261,8 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 		lacks := h.Lacks()
 		if h.ID == this {
 			h.Agents, lacks = agents, nil
-			if !h.TakesNone() {
-				at.Places = cmp.Or(c.Machine.Items, at.Places)
+			if _, most := f.allows(c); !h.TakesNone() {
+				at.Places = cmp.Or(most, at.Places)
 			}
 			if l.Serving {
 				lacks = f.lacking()

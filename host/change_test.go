@@ -79,7 +79,7 @@ func TestAProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	w := newSmall(t)
 	open := filepath.Join(t.TempDir(), "open")
 	w.holds(open)
-	w.edit(configFile, "items = 2", "items = 2\nchange_wait = \"1s\"")
+	w.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
 	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
 	w.apply()
 	raise := func(id string) {
@@ -319,7 +319,7 @@ func TestWhatAHostThatStandsByCutsOffLapsesAndIsStartedAgain(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
 	a := fl.hosts[0]
-	a.edit(configFile, "items = 1", "items = 1\nchange_wait = \"1s\"")
+	a.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
 	git(t, a.Root, "commit", "--quiet", "--all", "-m", "Wait")
 	a.apply()
 	a, b, replace, over := fl.shares()
@@ -370,9 +370,9 @@ func leasesOf(t *testing.T, s *site, where string) []string {
 func TestAHostThatStandsByHandsItsAgentToTheNewProgram(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
+	s.items = 2
 	fl, a, b := s.handing("", agents(""), nil)
 	fl.able("coder")
-	a.sets("", "machine.items=2")
 	a.until("each has two places", func() bool {
 		return !slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { o, _ := a.offerOf(h); return o.Items != 2 })
 	})

@@ -16,7 +16,7 @@ user = ["ask", "follow"]
 admin = ["ask", "follow", "see", "change", "answer", "manage"]
 
 [people]
-boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
+boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`, "machines.toml", "max_stories = 4", "max_stories = 9")
 	u, err := user.Current()
 	w.must(err)
 	env := w.env
@@ -69,7 +69,7 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 		{"change", []string{"message", "answer", message, "I do"}},
 		{"answer", []string{"reply", action, "done", "7"}},
 		{"answer", []string{"claude", "install", "automode"}},
-		{"answer", []string{"setting", "machine.items=2", "why"}},
+		{"answer", []string{"setting", "max_stories=2", "why"}},
 		{"manage", []string{"apply"}},
 	} {
 		w.refused("this needs the right "+c.right, c.args...)

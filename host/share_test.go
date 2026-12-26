@@ -41,7 +41,8 @@ func (s *site) fleet(n int, config string, flows map[string]string, scripts map[
 	git(s.t, w.child, "clone", "--quiet", "--bare", w.child, fl.bare)
 	git(s.t, w.child, "remote", "add", "origin", fl.bare)
 	at := filepath.Join(w.Root, folder)
-	write(s.t, filepath.Join(at, configFile), fmt.Sprintf("name = \"trial\"\n[machine]\nitems = %d\n%s[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n", cmp.Or(s.items, 1), s.grace)+config)
+	write(s.t, filepath.Join(at, configFile), fmt.Sprintf("name = \"trial\"\n[machine]\n%s[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n", s.grace)+config)
+	write(s.t, filepath.Join(at, machinesFile), fmt.Sprintf("max_stories = %d\n", cmp.Or(s.items, 1)))
 	for name, text := range flows {
 		write(s.t, filepath.Join(at, "workflows", name), text)
 	}
@@ -1105,7 +1106,7 @@ func TestASavedCommitIsPushedAgainUntilTheRemoteHasItOrTheLedgerNamesAnother(t *
 
 func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
 	w := newSmall(t)
-	w.edit("satelle.toml", "items = 2", "items = 3")
+	w.edit(machinesFile, "max_stories = 2", "max_stories = 3")
 	git(t, w.Root, "commit", "--quiet", "-am", "Three items")
 	w.apply()
 	has := []string{repositoryOf("child"), remoteOf("child")}
@@ -1146,7 +1147,8 @@ func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
 func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
-	w.edit("satelle.toml", "items = 2", "items = 3\nload = { cpu = 80, down = \"15s\", up = \"15s\" }")
+	w.stories(3)
+	w.edit("satelle.toml", "[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"15s\" }\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Three items, and a limit")
 	w.apply()
 	must(t, w.learn(t.Context()))
@@ -1366,7 +1368,7 @@ func TestALookStaysOnThePrime(t *testing.T) {
 func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
-	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.pressure]\ncpu = 30\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
 	proc(t)
@@ -1995,7 +1997,7 @@ func (w *trial) besideMachines(names ...string) (all []cloud.Host) {
 func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"signer\"]\n"})
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nlabels = [\"signer\"]\n"})
 	all := w.besideMachines("nuc", "attic")
 	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
 	gate, check := step, step
@@ -2023,7 +2025,7 @@ func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.
 	w.waitsLonger(time.Hour)
 	goes("work with another label after its time", other, "host 2", "")
 
-	w.put(map[string]string{machinesFile: "[machines.nuc]\nalias = \"desk\"\n"})
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nalias = \"desk\"\n"})
 	for what, a := range signed {
 		a.Labels = []string{"signer"}
 		goes(what+" once the machine has no label", a, "", noLabel)
@@ -2033,7 +2035,7 @@ func TestAMachineThatIsNoRemoteTakesTheWorkOfItsLabelAndAllOtherWork(t *testing.
 func TestTheTimeOfALabelBeginsAnewOnceAMachineThatIsNoRemoteHasTakenTheWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"signer\"]\n[machines.attic]\nlabels = [\"other\"]\n"})
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nlabels = [\"signer\"]\n[machines.attic]\nlabels = [\"other\"]\n"})
 	all := w.besideMachines("nuc", "attic")
 	w.count("sto_2", 1)
 	w.count("sto_3", 1)
@@ -2107,7 +2109,7 @@ func TestAStepForThePrimeLeavesTheMachineThatHasTheItem(t *testing.T) {
 			w := newSmall(t)
 			write(t, filepath.Join(w.Root, folder, "workflows", "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nprime = true\nneeds = [\"seen\"]\npass = \"last\"\n[steps.last]\nend = true\n")
 			write(t, filepath.Join(w.Root, folder, "workflows", "rules.toml"), strings.Replace(seen, "\"look\"", "\"small\"", 1))
-			w.parallel("items = 2\n", "items = 2\n"+table)
+			w.parallel("[machine]\n", "[machine]\n"+table)
 			w.two(offer{Items: 9})
 			w.story("sto_1", "child")
 			now := w.revision("sto_1")

@@ -274,7 +274,7 @@ func (w *world) onATerminal(args ...string) string {
 
 func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	id := w.story("Part one", part("one", "2", "2"))
 	file := filepath.Join(w.stage, "action.toml")
 	w.write(file, toCopy)
@@ -292,7 +292,7 @@ func TestAMarkedActionIsColouredInATerminal(t *testing.T) {
 
 func TestAnOpenScreenSaysWhatTheAgentAndThenTheGateDoes(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 4\nquiet_after = \"1s\"",
+	w := newWorld(t, "satelle.toml", "[machine]\n", "[machine]\nquiet_after = \"1s\"\n",
 		"scripts/vet", "for file in", "echo looks at every file\nwhile test -e \"$STAGE/pause-vet\"; do sleep 0.1; done\nfor file in")
 	agent, gate := filepath.Join(w.stage, "pause-code"), filepath.Join(w.stage, "pause-vet")
 	w.write(agent, "")

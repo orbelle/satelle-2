@@ -458,6 +458,9 @@ func head(s host.Status) []string {
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
 	}
+	if own := ownStories(s); own != "" {
+		lines = append(lines, own)
+	}
 	switch {
 	case s.Machine != nil:
 		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
@@ -510,6 +513,20 @@ func head(s host.Status) []string {
 	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func ownStories(s host.Status) string {
+	if s.Stories != nil {
+		return s.Stories.String()
+	}
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if of, known := s.Joined.Stories[h.ID]; h.This && known {
+				return of.String()
+			}
+		}
+	}
+	return ""
 }
 
 func outage(s host.Status) []string {
@@ -1063,6 +1080,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if l := h.Load(); l != nil && !h.This {
 			load = l.Takes()
 		}
+		stories := ""
+		if of, known := joined.Stories[h.ID]; known {
+			stories = of.String()
+		}
 		nothing := ""
 		switch {
 		case h.Gone || h.TakesNone() || h.Cannot() != "":
@@ -1084,7 +1105,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

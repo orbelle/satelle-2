@@ -111,7 +111,7 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			filter("running"): {entry, narrow},
 			filter("stopped"): {entry, narrow},
 			listed:            {entry, narrow},
-			home + "machines": {"says alias dynamic most whose version role places updated", "says alias updated|whose version role places|dynamic most"},
+			home + "machines": {"says alias most whose version role places updated", "says alias updated|whose version role places|most"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {

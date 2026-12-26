@@ -78,7 +78,6 @@ func newWorld(t *testing.T, changes ...string) *world {
 	w.write(w.path("satelle.toml"), fmt.Sprintf(`name = "trial"
 
 [machine]
-items = 4
 
 [repositories.child]
 path = "../child"
@@ -91,6 +90,7 @@ branch = "main"
 [people]
 %q = ["owner", "editor"]
 `, u.Username))
+	w.write(w.path("machines.toml"), "max_stories = 4\n")
 	w.write(w.path(".gitignore"), "/runtime/\n")
 	w.edit("workflows/factory.toml", `wait = "15m"`, "")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"article\"\nworkflow = \"article\"\n\n[depends]")

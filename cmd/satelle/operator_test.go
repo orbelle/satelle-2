@@ -35,7 +35,7 @@ func (w *world) action(id string) (found host.Action) {
 
 func TestAnAgentAsksAndGoesOnWithTheAnswerOfTheOperator(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1")
 	id := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
 	open := w.action(id)
@@ -210,7 +210,7 @@ func TestAnOperatorDecidesAndTheStoryEnds(t *testing.T) {
 	w, server := newWorld(t), newCloud(t)
 	u, err := user.Current()
 	w.must(err)
-	f := w.small("small", oneCommand, "satelle.toml", fmt.Sprintf("name = \"small\"\n[machine]\nitems = 1\n[people]\n%q = []\n", u.Username))
+	f := w.small("small", oneCommand, "satelle.toml", fmt.Sprintf("name = \"small\"\n[machine]\n[people]\n%q = []\n", u.Username))
 	t.Cleanup(func() {
 		if f.serving != nil {
 			f.kill()
@@ -297,7 +297,7 @@ esac
 }
 
 func reviewed(kind, refusals string) string {
-	return "items = 1\n\n[actions." + kind + "]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = " + refusals
+	return "[machine]\n\n[actions." + kind + "]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = " + refusals + "\n"
 }
 
 func (w *world) prompts(has ...string) (n int) {
@@ -325,7 +325,7 @@ func (w *world) logs(id string, want ...string) {
 
 func TestAnActionReachesTheOperatorOnceAReviewerLetsItThrough(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", reviewed("decide", "2"))
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", reviewed("decide", "2"))
 	pause := filepath.Join(w.stage, "pause-plan@action")
 	w.write(pause, "")
 	w.write(filepath.Join(w.stage, "verdicts-@action"), "failed say what each one costs\npassed only a person can pay\n")
@@ -356,7 +356,7 @@ func TestAnActionReachesTheOperatorOnceAReviewerLetsItThrough(t *testing.T) {
 
 func TestTheOrchestratorPassesOrWithdrawsAnActionThatWasRefused(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", reviewed("do", "1"))
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", reviewed("do", "1"))
 	w.write(filepath.Join(w.stage, "verdicts-@action"), "failed an agent can run it\nfailed an agent can run it\n")
 	file := filepath.Join(w.stage, "action.toml")
 	w.write(file, toCopy)
@@ -398,7 +398,7 @@ func TestTheOrchestratorPassesOrWithdrawsAnActionThatWasRefused(t *testing.T) {
 
 func TestTheOperatorIsGivenNoMoreActionsThanTheFactoryAllows(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1\n\n[actions]\nat_once = 1")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", "[machine]\n\n[actions]\nat_once = 1\n")
 	file := filepath.Join(w.stage, "action.toml")
 	w.write(file, toCopy)
 	var ids, actions []string
@@ -442,7 +442,7 @@ func TestTheOperatorIsGivenNoMoreActionsThanTheFactoryAllows(t *testing.T) {
 	w.stop()
 }
 
-const orchestrated = "items = 1\n\n[actions]\nfirst = \"orchestrator\""
+const orchestrated = "[machine]\n\n[actions]\nfirst = \"orchestrator\"\n"
 
 func (w *world) contains(text string, want ...string) {
 	w.t.Helper()
@@ -455,7 +455,7 @@ func (w *world) contains(text string, want ...string) {
 
 func TestAnActionIsForTheOrchestratorFirstAndThenOnlyForTheOperator(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	proposes := strings.Replace(asking, `"reason":"both cost money"`, `"reason":"both cost money","only":"the card of the owner"`, 1)
 	first := w.story("Part first", part("first", "2", "2")+"\n"+proposes)
 	w.serve()
@@ -518,7 +518,7 @@ const wiping = `asks-plan {"kind":"allow","title":"Wipe the store","reason":"nob
 
 func TestAnAgentAsksForPermissionAndTheOperatorAllowsOrRefusesIt(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	allowed, refused := w.story("Part allowed", part("allowed", "2", "2")+"\n"+wiping), w.story("Part refused", part("refused", "2", "2")+"\n"+wiping)
 	w.serve()
 	waiting := func(id string, not string) (action string) {

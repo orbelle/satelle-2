@@ -40,7 +40,7 @@ func TestApplyReadsOnlyWhatIsCommitted(t *testing.T) {
 func TestApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[people]\nann = [\"owner\"]\nbo = []")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[people]\nann = [\"owner\"]\nbo = []\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Name the people")
 	set, _, err := w.load(t.Context(), git(t, w.Root, "rev-parse", "HEAD"))
 	must(t, err)
@@ -64,7 +64,7 @@ func TestApplyRecordsThePeopleAlsoForTheSameCommit(t *testing.T) {
 
 func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 	for want, change := range map[string][3]string{
-		"satelle.toml: unknown key machine.colour":                                 {"satelle.toml", "items = 2", "items = 2\ncolour = 1"},
+		"satelle.toml: unknown key machine.colour":                                 {"satelle.toml", "[machine]\n", "[machine]\ncolour = 1\n"},
 		"satelle.toml: name is missing":                                            {"satelle.toml", `name = "trial"`, ""},
 		"satelle.toml: repositories.child needs both path and branch":              {"satelle.toml", "branch = \"main\"", ""},
 		"agents.toml: unknown key agents.coder.colour":                             {"agents.toml", "[agents.coder]", "[agents.coder]\ncolour = 1"},
@@ -83,21 +83,21 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		`factory.toml: gate vet, when names repository "moon", and satelle.toml`:                     {"workflows/factory.toml", `command = "vet"`, "command = \"vet\"\nwhen = { repository = \"moon\" }"},
 		`gate facts names skill "gone"`:                                                      {"workflows/factory.toml", `review = "fact-check"`, `review = "gone"`},
 		`gate facts names agent "gone"`:                                                      {"workflows/factory.toml", "review = \"fact-check\"\nagents = [\"reviewer\"]", "review = \"fact-check\"\nagents = [\"gone\"]"},
-		"actions.do: it needs an agent, a skill, and refusals of at least 1":                 {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nskill = \"plan\"\nrefusals = 1"},
-		"actions.decide: it needs an agent, a skill, and refusals of at least 1":             {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1"},
-		"actions.decide: it needs an agent, a skill, and refusals of":                        {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\""},
-		"actions.do: it needs an agent, a skill, and refusals of at least":                   {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0"},
-		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "items = 2", "items = 2\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
-		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "items = 2", "items = 2\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
-		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "items = 2", "items = 2\n[actions]\ndealt = -1"},
-		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"owner\""},
-		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = 0"},
-		`roles.user: "aks" is not a right: the rights are ask, follow`:                       {"satelle.toml", "items = 2", "items = 2\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]"},
-		"actions.allow: it needs an agent, a skill, and refusals of at least 1":              {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"reviewer\"\nrefusals = 1"},
-		`satelle.toml: actions.allow names agent "gone", and agents.toml does not hold it`:   {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1"},
-		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "items = 2", "items = 2\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1"},
-		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "items = 2", "items = 2\n[actions]\nallow_at_once = 0"},
-		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "items = 2", "items = 2\n[actions]\nat_once = -1"},
+		"actions.do: it needs an agent, a skill, and refusals of at least 1":                 {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nskill = \"plan\"\nrefusals = 1\n"},
+		"actions.decide: it needs an agent, a skill, and refusals of at least 1":             {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nrefusals = 1\n"},
+		"actions.decide: it needs an agent, a skill, and refusals of":                        {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan\"\n"},
+		"actions.do: it needs an agent, a skill, and refusals of at least":                   {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 0\n"},
+		`satelle.toml: actions.do names agent "gone", and agents.toml does not hold it`:      {"satelle.toml", "[machine]\n", "[machine]\n[actions.do]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
+		`satelle.toml: actions.decide names skill "gone", and skills/ does not hold gone.md`: {"satelle.toml", "[machine]\n", "[machine]\n[actions.decide]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
+		"actions: dealt is -1, which is below 0":                                             {"satelle.toml", "[machine]\n", "[machine]\n[actions]\ndealt = -1\n"},
+		`actions: first is "owner", and only "orchestrator" can be`:                          {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nfirst = \"owner\"\n"},
+		"actions: at_once is 0, which is below 1":                                            {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = 0\n"},
+		`roles.user: "aks" is not a right: the rights are ask, follow`:                       {"satelle.toml", "[machine]\n", "[machine]\n[roles]\nuser = [\"aks\"]\nadmin = [\"manage\"]\n[people]\nann = [\"admin\"]\n"},
+		"actions.allow: it needs an agent, a skill, and refusals of at least 1":              {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nrefusals = 1\n"},
+		`satelle.toml: actions.allow names agent "gone", and agents.toml does not hold it`:   {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"gone\"\nskill = \"plan\"\nrefusals = 1\n"},
+		`satelle.toml: actions.allow names skill "gone", and skills/ does not hold gone.md`:  {"satelle.toml", "[machine]\n", "[machine]\n[actions.allow]\nagent = \"reviewer\"\nskill = \"gone\"\nrefusals = 1\n"},
+		"actions: allow_at_once is 0, which is below 1":                                      {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nallow_at_once = 0\n"},
+		"actions: at_once is -1, which is below 1":                                           {"satelle.toml", "[machine]\n", "[machine]\n[actions]\nat_once = -1\n"},
 	} {
 		w := newTrial(t)
 		w.edit(change[0], change[1], change[2])
@@ -111,7 +111,7 @@ func TestApplyRefusesWhatIsNotThereAndWhatItDoesNotKnow(t *testing.T) {
 		}
 	}
 	w := newTrial(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[actions]\nfirst = \"orchestrator\"\ndealt = 3\nat_once = 1\nallow_at_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2\n[actions.allow]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[actions]\nfirst = \"orchestrator\"\ndealt = 3\nat_once = 1\nallow_at_once = 1\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n[actions.decide]\nagent = \"planner\"\nskill = \"plan\"\nrefusals = 2\n[actions.allow]\nagent = \"reviewer\"\nskill = \"plan\"\nrefusals = 1\n")
 	if _, err := Check(w.Root); err != nil {
 		t.Fatalf("sound settings are refused: %v", err)
 	}
@@ -271,7 +271,7 @@ func TestCheckNamesEachItemThatTheChangeWouldStrand(t *testing.T) {
 
 func TestCheckSaysWhereAMemberHasLessThanTheSettingsSay(t *testing.T) {
 	w := newTrial(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[roles]\nuser = [\"ask\", \"follow\"]\nadmin = [\"see\", \"manage\"]\n[people]\nann = [\"admin\"]\nbo = [\"admin\"]\ncy = [\"user\"]\ndee = [\"admin\"]")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[roles]\nuser = [\"ask\", \"follow\"]\nadmin = [\"see\", \"manage\"]\n[people]\nann = [\"admin\"]\nbo = [\"admin\"]\ncy = [\"user\"]\ndee = [\"admin\"]\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Describe the roles")
 	w.apply()
 	if notes, err := Strands(t.Context(), w.Root); err != nil || len(notes) != 0 {
@@ -457,7 +457,7 @@ func TestTheFactoryIsFoundFromAnyFolderAndWorktreeOfIt(t *testing.T) {
 func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "at_once = 2", "at_once = 1")
-	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.pressure]\ncpu = 30")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.pressure]\ncpu = 30\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
 	proc(t)
@@ -494,7 +494,7 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
 	read := func(machine string) (Config, error) {
 		dir := t.TempDir()
-		write(t, filepath.Join(dir, configFile), "name = \"trial\"\n[machine]\nitems = 2\n"+machine)
+		write(t, filepath.Join(dir, configFile), "name = \"trial\"\n[machine]\n"+machine)
 		return configIn(dir)
 	}
 	const waits = "down = \"1m\"\nup = \"2m\"\n"
@@ -520,20 +520,38 @@ func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
 
 func config(t *testing.T, text string) (Config, error) {
 	t.Helper()
+	return configWith(t, text, "")
+}
+
+func configWith(t *testing.T, text, machines string) (Config, error) {
+	t.Helper()
 	dir := t.TempDir()
 	write(t, filepath.Join(dir, configFile), "name = \"trial\"\n"+text)
+	write(t, filepath.Join(dir, machinesFile), machines)
 	return configIn(dir)
+}
+
+func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
+	w := newTrial(t)
+	for key, at := range map[string]string{"max_stories": "", "machines.nuc.max_stories": "[machines.nuc]\n"} {
+		for value, good := range map[string]bool{"-1": true, "1": true, "7": true, "0": false, "-2": false, "1.5": false, "\"4\"": false, "true": false} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), at+"max_stories = "+value+"\n")
+			_, err := Check(w.Root)
+			if want := "machines.toml: " + key + " is " + strings.Trim(value, "\"") + ", and it is -1 or a whole number of at least 1"; good != (err == nil) || err != nil && err.Error() != want {
+				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
 }
 
 func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]string{
-		"[parallel]\nlimit = -1\n":                       "parallel.limit is -1",
-		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
-		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
-		"[parallel]\nleast = 2\n":                        "parallel.least is 2",
-		"[parallel]\nwaiting = -1\n":                     "parallel.waiting is -1",
-		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
-		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is -1",
+		"[parallel]\nlimit = -1\n":              "parallel.limit is -1",
+		"[parallel]\nlimit = 6\nleast = 2\n":    "parallel.least is 2",
+		"[parallel]\nlimit = 6\nwaiting = -1\n": "parallel.waiting is -1",
+		"[parallel]\nleast = 2\n":               "parallel.least is 2",
+		"[parallel]\nwaiting = -1\n":            "parallel.waiting is -1",
+		"[parallel]\nlimit = 6\nmachines = 2\n": "unknown key parallel.machines",
 	} {
 		_, err := config(t, text)
 		holds(t, err, want)
@@ -551,23 +569,32 @@ func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	}
 }
 
-func TestTheHardLimitStandsInForItems(t *testing.T) {
+func TestTheHardLimitHoldsEachMachineDown(t *testing.T) {
 	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+	const limit, pressure = "[parallel]\nlimit = 6\n", "[machine.pressure]\ncpu = 30\n"
 	for _, c := range []struct {
-		text  string
-		items int
-		load  *Limits
+		text    string
+		stories int
+		most    int
+		dynamic bool
+		load    *Limits
 	}{
-		{"[parallel]\nlimit = 6\n", 6, assumed},
-		{"[machine]\nitems = 2\n[parallel]\nlimit = 6\n", 2, assumed},
-		{"[machine]\nitems = 9\n[parallel]\nlimit = 6\n", 6, assumed},
-		{"[machine]\nitems = 9\n", 9, nil},
-		{"[machine.pressure]\ncpu = 30\n[parallel]\nlimit = 6\n", 6, nil},
-		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n[parallel]\nlimit = 6\n", 6, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
+		{limit, 0, 6, true, assumed},
+		{limit, 2, 2, false, assumed},
+		{limit, 9, 6, false, assumed},
+		{"", 9, 9, false, nil},
+		{"", 0, 0, true, assumed},
+		{pressure + limit, 0, 6, true, assumed},
+		{pressure + limit, 9, 6, false, nil},
+		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n" + limit, 0, 6, true, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
 	} {
-		got, err := config(t, c.text)
-		if err != nil || got.Machine.Items != c.items || !reflect.DeepEqual(got.Machine.Load, c.load) {
-			t.Errorf("AC2: %q gives %d items and %+v: %v", c.text, got.Machine.Items, got.Machine.Load, err)
+		machines := ""
+		if c.stories != 0 {
+			machines = fmt.Sprintf("max_stories = %d\n", c.stories)
+		}
+		got, err := configWith(t, c.text, machines)
+		if m := got.Machine; err != nil || m.Most != c.most || m.Dynamic != c.dynamic || !reflect.DeepEqual(m.Load, c.load) {
+			t.Errorf("AC2: %q with %q gives %d stories, dynamic %t, and %+v: %v", c.text, machines, m.Most, m.Dynamic, m.Load, err)
 		}
 	}
 	unread := cloud.Measure{Name: cpuUse, Fault: "gone"}
@@ -594,7 +621,7 @@ func (w *trial) begin(id, worker string) engine.Action {
 func TestWorkGoesOnWhenTheNumberFallsAndOneItemCanAlwaysRun(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
-	w.edit("satelle.toml", "items = 2", "items = 2\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
@@ -716,43 +743,43 @@ func TestTheGraceIsASettingOfTheFactory(t *testing.T) {
 func TestHowLongWorkIsKeptIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "work_grace = \"2m\"\n": 2 * time.Minute, "work_grace = \"0s\"\n": 0} {
-		if c, err := config(t, "[machine]\nitems = 1\n"+text); err != nil || c.Machine.workGrace() != want {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.workGrace() != want {
 			t.Errorf("with %q work is kept for %s: %v", text, c.Machine.workGrace(), err)
 		}
 	}
-	_, err := config(t, "[machine]\nitems = 1\nwork_grace = \"-1m\"\n")
+	_, err := config(t, "[machine]\nwork_grace = \"-1m\"\n")
 	holds(t, err, "is not a length of time")
 }
 
 func TestWhenAStandstillIsSaidIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
 	for text, want := range map[string]time.Duration{"": 5 * time.Minute, "quiet_after = \"10m\"\n": 10 * time.Minute} {
-		if c, err := config(t, "[machine]\nitems = 1\n"+text); err != nil || c.Machine.quietAfter() != want {
+		if c, err := config(t, "[machine]\n"+text); err != nil || c.Machine.quietAfter() != want {
 			t.Errorf("with %q a standstill is said after %s: %v", text, c.Machine.quietAfter(), err)
 		}
 	}
 	for text, want := range map[string]string{"0s": "machine.quiet_after is 0", "-1m": "is not a length of time"} {
-		_, err := config(t, "[machine]\nitems = 1\nquiet_after = \""+text+"\"\n")
+		_, err := config(t, "[machine]\nquiet_after = \""+text+"\"\n")
 		holds(t, err, want)
 	}
 }
 
 func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
 	t.Parallel()
-	if c, err := config(t, "[machine]\nitems = 1\n"); err != nil || c.Machine.RoomAfter != nil {
+	if c, err := config(t, "[machine]\n"); err != nil || c.Machine.RoomAfter != nil {
 		t.Errorf("without the key it is %v: %v", c.Machine.RoomAfter, err)
 	}
-	if c, err := config(t, "[machine]\nitems = 1\nroom_after = \"15m\"\n"); err != nil || c.Machine.RoomAfter == nil || time.Duration(*c.Machine.RoomAfter) != 15*time.Minute {
+	if c, err := config(t, "[machine]\nroom_after = \"15m\"\n"); err != nil || c.Machine.RoomAfter == nil || time.Duration(*c.Machine.RoomAfter) != 15*time.Minute {
 		t.Errorf("with 15m it is %v: %v", c.Machine.RoomAfter, err)
 	}
 	for text, want := range map[string]string{"0s": "machine.room_after is 0", "-1m": "is not a length of time"} {
-		_, err := config(t, "[machine]\nitems = 1\nroom_after = \""+text+"\"\n")
+		_, err := config(t, "[machine]\nroom_after = \""+text+"\"\n")
 		holds(t, err, want)
 	}
 }
 
 func TestAPermitIsOnePlainSentence(t *testing.T) {
-	const machine = "[machine]\nitems = 1\n[permits]\n"
+	const machine = "[machine]\n[permits]\n"
 	for text, want := range map[string]string{
 		`one = " "`:                                  "permits.one is blank",
 		`one = "Read this.\nAnd that."`:              "permits.one is not one plain sentence",
@@ -774,6 +801,7 @@ func TestAMachineIsGivenAShortName(t *testing.T) {
 	must(t, err)
 	for file, set := range map[string]func(w *trial){
 		configFile: func(w *trial) {
+			must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
 			w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\nelsewhere = \"far\"\n[machine]\n", name))
 		},
 		machinesFile: func(w *trial) {
@@ -823,6 +851,7 @@ func TestCheckRefusesAShortNameThatIsGivenTwice(t *testing.T) {
 		`a = "my box"`:               "machines.a is \"my box\"",
 	} {
 		w := newTrial(t)
+		must(t, os.Remove(filepath.Join(w.Root, folder, machinesFile)))
 		w.edit(configFile, "[machine]\n", "[machines]\n"+text+"\n[machine]\n")
 		_, err := Check(w.Root)
 		holds(t, err, want)

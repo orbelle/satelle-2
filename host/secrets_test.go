@@ -85,7 +85,7 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	w := newTrial(t)
 	const action = "kind = \"do\"\ntitle = \"use s3cret-value-1234\"\nreason = \"s3cret-value-1234\"\nsteps = [\"s3cret-value-1234\"]\nlinks = [\"s3cret-value-1234\"]\ncommand = \"s3cret-value-1234\"\nvalue = \"s3cret-value-1234\"\n"
 	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; printf 's3cret-value-1234\\ns3cret-value-1234' > \"$SATELLE_WORDING\"; exit 0")
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1")
+	w.edit(configFile, "[machine]\n", "[machine]\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 	w.apply()
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")

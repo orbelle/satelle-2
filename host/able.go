@@ -103,13 +103,11 @@ func (a *able) under(p Pressure) {
 	a.full, a.by = full, by
 }
 
-func (a *able) may(m Machine, none bool) {
-	a.under(m.Pressure)
+func (a *able) may(items int, p Pressure) {
+	a.under(p)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.items = m.Items; none {
-		a.items = 0
-	}
+	a.items = items
 }
 
 func (a *able) heard(err error) {
@@ -328,7 +326,8 @@ func (f *Factory) learn(ctx context.Context) error {
 	}
 	look, known := f.looks(ctx)
 	self := f.self()
-	f.able.may(c.Machine, self.TakesNone())
+	number, _ := f.allows(c)
+	f.able.may(number, c.Machine.Pressure)
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
 		look(repositoryOf(name), again, again, func() error {

@@ -13,7 +13,7 @@ import (
 
 func TestStatusSaysWhatRunsWhatIsParkedAndWhatDecides(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "",
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 6",
 		"satelle.toml", "[repositories.child]", "[parallel]\nlimit = 6\n\n[repositories.child]")
 	says := func(want host.Parallel, line string) {
 		t.Helper()

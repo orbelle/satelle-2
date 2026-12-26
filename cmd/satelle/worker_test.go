@@ -134,7 +134,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 	base.must(os.Remove(base.program))
 	base.must(os.Link(built[newer], base.program))
 	w := base.small("trial", oneCommand, "agents.toml", agents,
-		"satelle.toml", "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"kept\"\n")
+		"satelle.toml", "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"kept\"\n")
 	work := filepath.Join(w.stage, "work")
 	w.must(os.Mkdir(work, 0o755))
 	for _, dir := range []*string{&w.factory, &w.child} {

@@ -66,7 +66,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Dynamic Most stories Whose Version Role Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Max stories Whose Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	active := w.page(home)
@@ -75,7 +75,7 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		{"machine-7", "omarchy-ann-barn", "—", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "—", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "—", "— lead"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "— —", c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
 			t.Errorf("the row of %s says %q, and not its name, the alias %s, whose it is, %s, and what it does, %s", c.name, got, c.alias, c.whose, c.does)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
@@ -110,7 +110,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	const long = "omarchy-ann-of-the-agents"
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: long, Principal: "ann", Prime: true, Serves: true, Seen: beaten, Offer: offers("2.13.132", "0123abcd", 12, 15, `,"short":"agents"`)},
 		{ID: 5, Machine: "omarchy-ann-nuc", Principal: "bo", Does: staff.Watch, Serves: true, Seen: time.Now().Add(-26 * time.Hour), Offer: offers("2.3.32", "0123abcd", 2, 6, `,"short":"home"`)}}
-	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningDynamic, Machine: long, To: "false"}, engine.RunningChange{Key: engine.RunningItems, Machine: long, To: "3"})
+	w.takesOver(engine.RunningChange{Key: engine.RunningLimit, To: "5"}, engine.RunningChange{Key: engine.RunningMax, Machine: long, To: "3"})
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for _, width := range []int{360, 819, 820, 1440} {
@@ -133,9 +133,9 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
 					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
 					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
-					Forces: [...document.querySelectorAll('tr.row :is(.dynamic, .most)')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
+					Forces: [...document.querySelectorAll('tr.row .most')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "no 3 yes 5" || seen.Pointer != "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "3 dynamic" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {
