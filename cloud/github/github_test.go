@@ -2,9 +2,14 @@ package github_test
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"maps"
+	"net/http"
+	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
@@ -55,12 +60,37 @@ func TestTheAppReadsEveryPageAndTellsGoneSuspendedAndAwayApart(t *testing.T) {
 	}
 }
 
+func TestATokenForGitIsNeverAskedForWithoutNamedRepositories(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t)
+	app := g.App()
+	g.Installs(7, "acme", nil, githubtest.Repository{ID: 71, Name: "acme/north"}, githubtest.Repository{ID: 72, Name: "acme/barn"})
+	before := len(g.Secrets())
+	for _, none := range [][]int64{nil, {}} {
+		if given, err := app.Token(t.Context(), 7, none); err == nil || given.Token != "" || len(g.Secrets()) != before {
+			t.Errorf("with no repository GitHub is asked for a token: %v", err)
+		}
+	}
+	var fault github.Fault
+	if given, err := app.Token(t.Context(), 7, []int64{71, 99}); !errors.As(err, &fault) || fault.Status != http.StatusUnprocessableEntity || given.Token != "" {
+		t.Errorf("a token for a repository outside the installation ends with %v", err)
+	}
+	given, err := app.Token(t.Context(), 7, []int64{71})
+	if err != nil {
+		t.Fatal(err)
+	}
+	repositories, permissions, ends := g.Given(given.Token)
+	if !slices.Equal(repositories, []int64{71}) || !maps.Equal(permissions, map[string]string{"contents": "write", "metadata": "read"}) || !given.Ends.Equal(ends) || !ends.After(time.Now()) {
+		t.Errorf("the token is for %v with %v until %v, and GitHub ends it at %v", repositories, permissions, given.Ends, ends)
+	}
+}
+
 func TestNoFaultOfGitHubNamesACodeATokenOrAKey(t *testing.T) {
 	t.Parallel()
 	g := githubtest.New(t)
 	app := g.App()
 	g.SignsIn("ann")
-	g.Installs(7, "acme", []string{"ann"})
+	g.Installs(7, "acme", []string{"ann"}, githubtest.Repository{ID: 71, Name: "acme/north"})
 	other := githubtest.New(t)
 	wrong, err := github.New(github.App{URL: g.URL, API: g.URL, ID: githubtest.ID, Slug: githubtest.Slug, ClientID: githubtest.ClientID, ClientSecret: "another-secret"}, other.PrivateKey)
 	if err != nil {
@@ -75,11 +105,13 @@ func TestNoFaultOfGitHubNamesACodeATokenOrAKey(t *testing.T) {
 	reaches("a wrong client secret", wrong, g.Code(back))
 	reaches("a code for another address", app, g.Code("https://elsewhere.example/"))
 	_, faults["a wrong private key"] = wrong.Look(t.Context(), 7)
+	_, faults["a token for git with a wrong private key"] = wrong.Token(t.Context(), 7, []int64{71})
 	for _, how := range []string{githubtest.Away, githubtest.Garbled} {
 		code := g.Code(back)
 		g.Fails(how)
 		reaches("a code while GitHub is "+how, app, code)
 		_, faults["an installation while GitHub is "+how] = app.Look(t.Context(), 7)
+		_, faults["a token for git while GitHub is "+how] = app.Token(t.Context(), 7, []int64{71})
 		g.Fails("")
 	}
 	secrets := append(append(g.Secrets(), other.Secrets()...), "code-of-nobody", "another-secret", "Bearer", "ey")

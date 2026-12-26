@@ -1363,7 +1363,19 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   installed at GitHub until somebody removes it there.
 - The ledger says who connected, disconnected, added or removed what, as `web.github`. Update every
   machine of the factory first: the entries wait until a machine with this release is prime.
-- No machine gets a token by this. How each one reaches its repositories stays as it is.
+- A machine that may [lead or work](#sign-a-machine-in) in the factory can ask the server for a git token,
+  with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
+  reads and writes the contents of the repositories that belong to the factory and that the
+  installation still reaches, and has no other right but to read their metadata. The answer holds
+  `token` and `ends`, one hour later.
+  - Without a token the answer says why: the factory is not connected, the App was uninstalled or
+    suspended, no repository is left, or GitHub does not answer or gives none.
+  - The server keeps no token. One that was given stays good until its end, also after the sign-in
+    was revoked or the factory disconnected. To end access at once, suspend or uninstall the App at
+    GitHub.
+  - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
+  - GitHub gives a token for at most 500 repositories. A factory with more gets none.
+  - Workers do not ask for it yet. They take `SATELLE_GIT_TOKEN` as before.
 
 ## Write with whoever asked
 

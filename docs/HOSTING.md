@@ -342,10 +342,13 @@ In the settings of the App at GitHub:
 1. Under **Callback URL** add `SATELLE_SERVER_BASE_URL` + `/github/connected`. An App can have
    several, so leave those of version 1 in place.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
-   names of the repositories. It needs no permission of an organisation or an account. Leave those
-   that the App has already as they are.
+   names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
+   **Contents**, read and write. Without it the page works, and no machine gets a token. When a
+   permission is added later, each organisation that installed the App must accept it at GitHub.
+   It needs no permission of an organisation or an account. Leave those that the App has already as
+   they are.
 3. Leave the webhook as it is. The server does not use it, and asks GitHub each time the page is
-   opened.
+   opened or a machine asks for a token.
 4. For organisations other than the one that owns the App, it must be installable on any account.
 5. Make a client secret and a private key, and put these into the secrets of the server, all five
    or none:
@@ -366,6 +369,7 @@ Then whoever has the right `manage` connects the factory on its page.
 - The server uses the sign-in of a person once, to ask which installations they reach, and keeps no
   token of theirs. What they reach is kept for 10 minutes, for the browser in which they began.
 - To list the repositories the server takes a token of the installation that may read metadata only.
-  It does not keep it, and gives it to no machine. No page, log or ledger holds a key or a secret of the App.
+  It does not keep it, and gives it to no machine. A machine that asks for a git token gets another
+  one, which the server gives out and does not keep. No page, log or ledger holds a key or a secret of the App.
 - `SATELLE_SERVER_GITHUB_URL` and `SATELLE_SERVER_GITHUB_API_URL` are the addresses of GitHub and
   of its API. Without them they are `https://github.com` and `https://api.github.com`.

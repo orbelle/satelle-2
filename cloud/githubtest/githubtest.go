@@ -12,6 +12,7 @@ import (
 	"encoding/pem"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -34,6 +35,7 @@ const (
 	Away    = "away"
 	Silent  = "silent"
 	Garbled = "garbled"
+	Narrow  = "narrow"
 )
 
 type Repository struct {
@@ -51,6 +53,9 @@ type installation struct {
 type grant struct {
 	person       string
 	installation int64
+	repositories []int64
+	permissions  map[string]string
+	ends         time.Time
 }
 
 type code struct{ person, redirect string }
@@ -152,6 +157,13 @@ func (g *GitHub) Secrets() []string {
 	defer g.mu.Unlock()
 	lines := strings.Split(strings.TrimSpace(g.PrivateKey), "\n")
 	return append([]string{ClientSecret, lines[1], lines[len(lines)-2]}, g.issued...)
+}
+
+func (g *GitHub) Given(token string) (repositories []int64, permissions map[string]string, ends time.Time) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	of := g.grants[token]
+	return of.repositories, of.permissions, of.ends
 }
 
 func (g *GitHub) faulty(next http.Handler) http.Handler {
@@ -304,15 +316,31 @@ func (g *GitHub) give(w http.ResponseWriter, r *http.Request) {
 	if i == nil {
 		return
 	}
-	var said struct{ Permissions map[string]string }
-	if json.NewDecoder(r.Body).Decode(&said) != nil || len(said.Permissions) != 1 || said.Permissions["metadata"] != "read" {
-		g.t.Errorf("the server asks for a token that may do more than read names: %v", said.Permissions)
+	var said struct {
+		Repositories []int64 `json:"repository_ids"`
+		Permissions  map[string]string
+	}
+	err := json.NewDecoder(r.Body).Decode(&said)
+	reads := maps.Equal(said.Permissions, map[string]string{"metadata": "read"}) && said.Repositories == nil
+	writes := maps.Equal(said.Permissions, map[string]string{"contents": "write"}) && len(said.Repositories) != 0
+	if err != nil || !reads && !writes {
+		g.t.Errorf("the server asks for a token that may do more than read names, or write to named repositories: %v for %v", said.Permissions, said.Repositories)
 	}
 	if i.suspended {
 		refuses(w, http.StatusForbidden)
 		return
 	}
-	says(w, http.StatusCreated, map[string]string{"token": g.token("ghs_", grant{installation: id})})
+	outside := func(id int64) bool {
+		return !slices.ContainsFunc(i.repositories, func(r Repository) bool { return r.ID == id })
+	}
+	if slices.ContainsFunc(said.Repositories, outside) || writes && g.fault == Narrow {
+		says(w, http.StatusUnprocessableEntity, map[string]string{"message": "Refused for " + r.Header.Get("Authorization")})
+		return
+	}
+	said.Permissions["metadata"] = "read"
+	ends := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
+	token := g.token("ghs_", grant{installation: id, repositories: said.Repositories, permissions: said.Permissions, ends: ends})
+	says(w, http.StatusCreated, map[string]any{"token": token, "expires_at": ends, "permissions": said.Permissions})
 }
 
 func (g *GitHub) list(w http.ResponseWriter, r *http.Request) {

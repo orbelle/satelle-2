@@ -49,6 +49,7 @@ const (
 	PassEndPath     = "/v1/passes/end"
 	PassRefusedPath = "/v1/passes/refused"
 	PassTokenPath   = "/v1/passes/token"
+	GitTokenPath    = "/v1/git-token"
 	AddressPath     = "/v1/address"
 	RequestsPath    = "/v1/requests"
 	HookPath        = "/hooks/resend"
@@ -1045,6 +1046,15 @@ type GitHubLink struct {
 	Offers       []GitHubInstallation
 	Choose       string
 	Install      string
+}
+
+type AskGitToken struct {
+	Factory string `json:"factory"`
+}
+
+type GitToken struct {
+	Token string    `json:"token"`
+	Ends  time.Time `json:"ends"`
 }
 
 type GitHubInstallation struct {

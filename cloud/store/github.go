@@ -3,6 +3,7 @@ package store
 import (
 	"context"
 	"errors"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -10,6 +11,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/staff"
 )
 
 const (
@@ -30,14 +32,35 @@ func (g GitHub) Link(ctx context.Context, account int64, factory, browser string
 	if err != nil {
 		return l, err
 	}
+	if l, err = g.connection(ctx, a); err != nil || l.Installation != 0 {
+		return l, err
+	}
+	rows, err := g.pool.Query(ctx, "SELECT installation, owner FROM cloud.github_offers WHERE factory = $1 AND browser = $2 AND until > clock_timestamp() ORDER BY lower(owner), installation", a.id, hash(browser))
+	if err != nil {
+		return l, err
+	}
+	l.Offers, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.GitHubInstallation])
+	return l, err
+}
+
+func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cloud.GitHubLink, err error) {
+	if who.Factory != "" && who.Factory != factory {
+		return l, cloud.Refuse(http.StatusForbidden, "this machine is signed in with a key for the factory %s only", who.Factory)
+	}
+	a, err := machineIn(ctx, g.pool, who.ID, factory)
+	if err != nil {
+		return l, err
+	}
+	if !a.May(staff.Needs(staff.Lead)) && !a.May(staff.Needs(staff.Work)) {
+		return l, cloud.Refuse(http.StatusForbidden, "this machine may not lead or work in the factory %s, for %s has neither the right %s nor %s there", factory, a.Name, staff.Needs(staff.Lead), staff.Needs(staff.Work))
+	}
+	return g.connection(ctx, a)
+}
+
+func (g GitHub) connection(ctx context.Context, a Access) (l cloud.GitHubLink, err error) {
 	err = g.pool.QueryRow(ctx, "SELECT installation, owner FROM cloud.github WHERE factory = $1", a.id).Scan(&l.Installation, &l.Account)
 	if errors.Is(err, pgx.ErrNoRows) {
-		rows, err := g.pool.Query(ctx, "SELECT installation, owner FROM cloud.github_offers WHERE factory = $1 AND browser = $2 AND until > clock_timestamp() ORDER BY lower(owner), installation", a.id, hash(browser))
-		if err != nil {
-			return l, err
-		}
-		l.Offers, err = pgx.CollectRows(rows, pgx.RowToStructByPos[cloud.GitHubInstallation])
-		return l, err
+		return l, nil
 	}
 	if err != nil {
 		return l, err
