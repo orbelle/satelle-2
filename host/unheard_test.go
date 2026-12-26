@@ -15,10 +15,12 @@ const noGrace = "work_grace = \"0s\"\n"
 func (s *site) silent(d time.Duration, hosts ...int) {
 	s.t.Helper()
 	by := fmt.Sprintf("interval '%d milliseconds'", d.Milliseconds())
+	change := "BEGIN; SELECT pg_advisory_xact_lock(id) FROM cloud.factories; "
 	for _, id := range hosts {
-		cloudtest.Exec(s.t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = seen - %s, serves = serves - %s WHERE host = %d", by, by, id),
-			fmt.Sprintf("UPDATE cloud.leases SET until = until - %s WHERE host = %d", by, id))
+		change += fmt.Sprintf("UPDATE cloud.hosts SET seen = seen - %s, serves = serves - %s WHERE host = %d; ", by, by, id)
+		change += fmt.Sprintf("UPDATE cloud.leases SET until = until - %s WHERE host = %d; ", by, id)
 	}
+	cloudtest.Exec(s.t, s.Owner, change+"COMMIT")
 }
 
 func (m *member) unheardOf(id int64) (found Unheard) {
