@@ -180,7 +180,7 @@ log of the server names those that are missing.
 |---|---|
 | `SATELLE_SERVER_ATTACHMENTS_BUCKET` | The name of the bucket. |
 | `SATELLE_SERVER_ATTACHMENTS_ENDPOINT` | The address of the store, such as `https://t3.storage.dev`. It must be https. |
-| `SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key that may read and write in this bucket, and nothing else. |
+| `SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID` | The name of a key that may read, write and delete in this bucket, and nothing else. |
 | `SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
 
 - Keep the bucket private, and give it no public address. Only the server asks the store. People and machines get a file
@@ -190,8 +190,11 @@ log of the server names those that are missing.
   needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
 - At most 16 people get a file at once, and 32 more wait up to 10 seconds. The pages keep their own turns.
 - A proxy must let a request of 102 MiB through, and give it up to 10 minutes.
-- Nothing is deleted from the bucket, also when an attachment is taken away or an answer was not stored after its files
-  were.
+- When an attachment is [taken away](RUN.md#what-comes-with-an-answer-a-message-or-a-request), its content is deleted from
+  the bucket, unless another attachment of the factory still has the same. With a key that may not delete, the content
+  stays, the page says so and the server tries again.
+- Let the bucket keep no older versions of an object: a deletion would leave them there.
+- The files of an answer that was not stored after they were stay in the bucket.
 - A machine that still uses `satelle-hub` cannot read the content. While such a machine leads a factory, its forms offer
   no files.
 

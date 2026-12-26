@@ -1857,6 +1857,20 @@ On the page of the factory, the form that answers an action takes pictures and f
   is not given such an answer, which then waits for one that knows them.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
+A picture can show an address, a name or a key. Whoever sent an attachment can take it away again on the page of the
+story, and so can a person with the right `change`. Nobody else is shown the button:
+
+- "Take away" beside the attachment asks once, and says that the content cannot be brought back and that work that has it
+  already may have read it. "Yes, take it away" does it. Both work without scripts and by keyboard.
+- The server deletes the content from its store at once, also while no machine is prime. When another attachment of the
+  factory has the same content and was not taken away, the content stays for that one, and is deleted with the last.
+- From then on the address of the attachment is a page that does not exist, for everybody.
+- The page says in its place who took it away and when. The words that it came with stay.
+- The page says when no machine has recorded it yet. The ledger has its `attachment.removed` once a machine is prime that
+  knows attachments.
+- When the store does not delete the content, the page says so. The server tries again until it is gone, at most 5 minutes
+  apart, also after it was started again.
+
 ```sh
 satelle log sto_1
 satelle attachment 431 "the door.png" door.png
@@ -1877,7 +1891,7 @@ satelle attachment 431 "the door.png" door.png
 - When the server does not answer, or no longer has an attachment, the work starts without it and is told which one it
   lacks and why. The answer, the message or the request counts all the same.
 - With an answer that was taken back, its attachments are given to no work either.
-- An attachment can be taken away, by who sent it or by a person with the right `change`. The ledger then has a record
+- When an attachment is taken away, by who sent it or by a person with the right `change`, the ledger has a record
   `attachment.removed` with who did it and when, no work that starts later is given it, and `satelle attachment` refuses it.
   Its name stays in the ledger. Work that runs keeps its copy until it ends.
 - Secrets are taken out of the name, but nobody searches the content. When a picture shows a key or a password, take the

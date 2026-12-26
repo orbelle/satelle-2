@@ -392,7 +392,9 @@
 <ul class="added"></ul><p role="status"></p></div>
 {{end}}
 
-{{define "came"}}{{with .}}<ul class="came">{{range .}}<li>{{if .Away}}{{.Name}} <small>{{.Size}}, {{.Away}}</small>{{else if not .Href}}{{.Name}} <small>{{.Size}}</small>{{else if .Picture}}<a href="{{.Href}}"><img src="{{.Href}}" alt="{{.Name}}" loading="lazy"></a> <small>{{.Name}}, {{.Size}}</small>{{else}}<a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small>{{end}}</li>{{end}}</ul>{{end}}{{end}}
+{{define "came"}}{{with .}}<ul class="came">{{range .}}<li>{{if .Away}}{{.Name}} <small>{{.Size}}, {{.Away}}</small>{{else if not .Href}}{{.Name}} <small>{{.Size}}</small>{{else if .Picture}}<a href="{{.Href}}"><img src="{{.Href}}" alt="{{.Name}}" loading="lazy"></a> <small>{{.Name}}, {{.Size}}</small>{{else}}<a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small>{{end}}{{$name := .Name}}{{with .Take}} <details class="away"><summary aria-label="Take away {{$name}}">Take away</summary>
+<p>Take {{$name}} away? Its content cannot be brought back. Work that has it already may have read it.</p>
+<form method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><button type="submit">Yes, take it away</button></form></details>{{end}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
 {{end}}{{end}}

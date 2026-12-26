@@ -327,3 +327,40 @@ func TestAFileIsSentWithoutScripts(t *testing.T) {
 		t.Errorf("without scripts the answer came as %+v", came)
 	}
 }
+
+func TestAnAttachmentIsTakenAwayByKeyboardAndWithoutScripts(t *testing.T) {
+	t.Parallel()
+	for _, scripts := range []bool{true, false} {
+		w := newWorld(t)
+		n := w.asks("sto_1", choosing)
+		w.keeps()
+		a := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActReply, About: "sto_1", For: n, Answer: "1", Reason: "it hangs askew", Made: time.Now(), Attachments: []ledger.Attachment{came("the door.png", "image/png", 3), came("notes.txt", "text/plain", 7)}}
+		w.source.acts = []cloud.Act{a}
+		s := w.sheet()
+		s.Scripts(scripts)
+		s.Open(s.base + listed + "/sto_1")
+		var name string
+		s.Run("document.querySelector('.came summary').getAttribute('aria-label')", &name)
+		if name != "Take away the door.png" {
+			t.Errorf("the button is called %q", name)
+		}
+		s.Run("document.querySelector('.came summary').focus()", nil)
+		s.Press("Enter")
+		s.Wait("document.querySelector('.came details').open")
+		var question string
+		s.Run("document.querySelector('.came details p').innerText", &question)
+		if question != "Take the door.png away? Its content cannot be brought back. Work that has it already may have read it." {
+			t.Errorf("the question is %q", question)
+		}
+		if posts, _ := s.sent(); posts != 0 {
+			t.Error("the question alone sends something")
+		}
+		s.Press("Tab")
+		s.Wait("document.activeElement.matches('.came details form button')")
+		s.Press("Enter")
+		s.Wait("document.querySelectorAll('.came summary').length === 1 && document.body.innerText.includes('taken away by ann')")
+		if posts, _ := s.sent(); posts != 1 || len(w.source.detaches) != 1 || w.source.detaches[0].At != "the door.png" {
+			t.Errorf("with scripts %t it is sent %d times: %+v", scripts, posts, w.source.detaches)
+		}
+	}
+}
