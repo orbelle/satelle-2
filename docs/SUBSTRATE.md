@@ -354,8 +354,6 @@ the factory and are given, besides their secrets:
   machine that was paused all the same loses its step to another one.
 - A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
   just joined has 10 seconds to get its first work, also when `idle` is shorter.
-- One is started when no machine has a free place for work that waits, and also when only a machine that comes last has
-  one. See "Which machine a step goes to".
 - **A number of items.** With `items` a machine is ended when it has done that many, without waiting for `idle`. With
   `items = 1` each step and each gate gets a fresh machine.
   - One item is one attempt at the work of a step or at a gate. A gate with `ask` is one item, together with its looks for
@@ -372,6 +370,8 @@ the factory and are given, besides their secrets:
 - One failed when it was not started, did not join, no longer answered or was gone, or when it ended without having done a
   step while work waited. After `tries` in a row no more are started, and `satelle status` says why. A person who
   starts one, or switches remotes on, begins the count again.
+- One is started when no machine has a free place for work that waits, and also when only a machine that comes last has
+  one. See "Which machine a step goes to".
 - One is started only for work that it may take: one with labels for work that names one of them, and one without for work
   that names none, or whose `label_wait` is over.
 - What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
@@ -1034,8 +1034,8 @@ last = true
   started from a remote never comes last, also when it has the same name.
 - `satelle status` says `comes last` of a marked machine, and says for work that waits which remote it waits for.
 - `last` can be set from the release that brings this key on, and only when every machine and the server run that
-  release or a later one. A program from before it cannot read the file, and stops
-  with `unknown key machines.NAME.last`. `satelle status` shows which release each machine runs.
+  release or a later one. A program from before it cannot read the file, and stops with
+  `unknown key machines.NAME.last`. `satelle status` shows which release each machine runs.
 
 ### Queues
 
