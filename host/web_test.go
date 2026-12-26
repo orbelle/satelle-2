@@ -1289,3 +1289,26 @@ func TestThePrimeRaisesAnIssueAsSatelleAndOnceWithWhatAScriptPassedOn(t *testing
 		t.Errorf("two issues are %d requests", n)
 	}
 }
+
+func TestAnAnswerFromTheWebThatCameSecondIsToldWhoWasFirst(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	w.edit("workflows/letters.toml", "person = \"reader\"\n", "person = \"reader\"\norchestrator = true\nquestion = \"Is it liked?\"\nyes = \"It is sent.\"\nno = \"It is put aside.\"\n")
+	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Trust")
+	w.apply()
+	w.story("sto_1", "child")
+	w.recorded("sto_1")
+	w.begin("sto_1", "")
+	it, err := w.item("sto_1")
+	must(t, err)
+	asked := it.Open["liked#0"].Event()
+	must(t, w.Book.Reply(asked, engine.ReplyYes, "it is kind", engine.Actor{Name: "claude", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}))
+	must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_no", By: "ann", What: cloud.ActAnswer, About: "sto_1", For: asked, Answer: cloud.No, Reason: "I do not like it"}}))
+	events, err := w.store.Read(0)
+	must(t, err)
+	var said notDone
+	must(t, json.Unmarshal([]byte(events[len(events)-1].Evidence), &said))
+	if !strings.HasSuffix(said.Reason, "is closed: claude as orchestrator answered it first, with yes") || events[len(events)-1].Operation != cloud.OpRefused {
+		t.Errorf("the late answer is told %+v", said)
+	}
+}

@@ -274,3 +274,25 @@ mv "$STAGE/part" "$STAGE/steered.alone"
 	w.contains(w.ok("log"), "raised limit for orchestrator: The money is short")
 	w.stop()
 }
+
+func TestTheAgentOfAStepAnswersAGateAsTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, append([]string{"satelle.toml", "[machine]", "[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n\n[machine]",
+		"workflows/factory.toml", "person = \"owner\"\n", "person = \"owner\"\norchestrator = true\n"}, worded...)...)
+	w.write(w.path("workflows/steering.toml"), strings.Replace(steering, "KEY", "orchestrates = true", 1))
+	w.commit(w.factory, "Steer")
+	w.ok("apply")
+	one, two := w.story("Part one", part("one", "2", "2"), risky), w.story("Part two", part("two", "2", "2"), risky)
+	w.serve()
+	number := w.action(one).ID
+	w.action(two)
+	w.write(filepath.Join(w.stage, "does-steer"), fmt.Sprintf("\"$SATELLE\" reply %d yes it only adds a part\n\"$SATELLE\" answer %s owner yes this adds one too\n", number, two))
+	task := strings.TrimSpace(w.ok("schedule", "start", "steer"))
+	w.at("done", one, two)
+	for id, reason := range map[string]string{one: "it only adds a part", two: "this adds one too"} {
+		for _, args := range [][]string{{"log", id}, {"story", "show", id}} {
+			w.contains(w.ok(args...), "writer as orchestrator for "+task, reason)
+		}
+	}
+	w.stop()
+}

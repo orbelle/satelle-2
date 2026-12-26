@@ -423,6 +423,9 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 		if question != nil {
 			return b.judges(it, question, answer, note, by)
 		}
+		if it != nil && err != nil {
+			return entry{}, err
+		}
 		if station != nil {
 			return b.decides(it, station, answer, note, by)
 		}

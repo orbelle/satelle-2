@@ -384,7 +384,7 @@ func (k *kept) judged(e ledger.Event) {
 		j.Who, j.At = s.Stood.By, s.Stood.At
 	case engine.OpFinished:
 		j.Who, j.At = e.Actor, moment(e)
-		if person := k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate].Person; person != "" && k.applied.Answers(e, person) {
+		if k.applied.Answers(e, k.applied.Sets[k.state.Items[e.Subject].Version].Gates[s.Gate]) {
 			k.named[e.Sequence] = true
 		}
 		if j.asked.Kind != engine.KindPerson {

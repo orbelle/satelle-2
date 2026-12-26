@@ -1138,3 +1138,21 @@ func TestTheStoryPageSaysThatItCompliedOrWhatIsMissing(t *testing.T) {
 	w.handler = pages.New(w.source, site, pages.Kept)
 	w.shows(listed+"/sto_back", complied)
 }
+
+func TestAStoryWhoseGateTheOrchestratorAnsweredComplied(t *testing.T) {
+	t.Parallel()
+	w := measuring(t, 1, func(set *engine.Set) {
+		questioned(set)
+		set.Actions = nil
+		gate := set.Gates["patron"]
+		gate.Orchestrator = true
+		set.Gates["patron"] = gate
+		set.Workflows["poem"] = engine.Workflow{Name: "poem", Start: "pile", Steps: map[string]engine.Step{"pile": {Gates: [][]string{{"patron"}}, Pass: "printed"}, "printed": {End: true}}}
+		set.Rules.Rule = append(set.Rules.Rule, engine.Rule{Category: "poem", Workflow: "poem"})
+	})
+	w.create("sto_1", engine.Created{Category: "poem"})
+	w.start("sto_1")
+	w.must(w.book.Reply(uint64(len(w.source.events["fac_1"])), "yes", "it scans", conductor))
+	w.start("sto_1")
+	w.shows(listed+"/sto_1", "Compliance complied: it passed every step and check of its workflow")
+}

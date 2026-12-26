@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -175,7 +176,7 @@ func (f *Factory) Answer(id, gate string, yes bool, reason string, by engine.Act
 			return f.Book.Finish(open.Answer(verdict(yes), veil(reason)), by)
 		}
 	}
-	return fmt.Errorf("%s asks nobody about %s now", id, gate)
+	return cmp.Or(it.AnsweredFirst(gate, 0), fmt.Errorf("%s asks nobody about %s now", id, gate))
 }
 
 func (f *Factory) Ask(id, file string, by engine.Actor) (uint64, error) {
@@ -405,8 +406,6 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says what such a commit was", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "install automode":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
-	case c.Kind == ledger.KindAgent && act == "answer":
-		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	}
 	return nil
 }

@@ -32,6 +32,44 @@ type ClosedQuestion struct {
 	Was  string
 	Now  string
 	Next uint64
+
+	By     string
+	Role   string
+	Answer string
+}
+
+func (c ClosedQuestion) refusal() error {
+	return refuse("action %d is closed: %s answered it first, with %s", c.ID, As(c.By, c.Role), c.Answer)
+}
+
+func answerOf(v Verdict) string {
+	if v == Passed {
+		return ReplyYes
+	}
+	return ReplyNo
+}
+
+func (it *Item) AnsweredFirst(gate string, question uint64) error {
+	for _, old := range slices.Backward(it.Closed) {
+		switch {
+		case old.ID != question && (gate == "" || old.Gate != gate):
+		case old.By == "":
+			return nil
+		default:
+			return old.refusal()
+		}
+	}
+	return nil
+}
+
+func (it *Item) late(r Result) error {
+	if it == nil || r.Gate == "" {
+		return nil
+	}
+	if open, ok := it.Open[key(r.Gate, r.Part)]; ok && open.Visit == r.Visit && open.Attempt == r.Attempt {
+		return nil
+	}
+	return it.AnsweredFirst(r.Gate, 0)
 }
 
 type LastYes struct {
@@ -106,10 +144,13 @@ func (v view) question(gate, unlike string) *Call {
 	fill := strings.NewReplacer(holeItem, v.it.ID, holeTitle, v.it.Titled(), holeFiles, cmp.Or(strings.Join(files, ", "), "no file")).Replace
 	reason := fmt.Sprintf("gate %s judges revision %s", gate, v.it.Revision.ID)
 	for _, old := range slices.Backward(v.it.Closed) {
-		if old.Gate == gate && old.Next == 0 {
+		if old.Gate == gate && old.Next == 0 && old.By == "" {
 			reason += fmt.Sprintf("; it takes the place of action %d, which was closed because revision %s was replaced by %s", old.ID, old.Was, old.Now)
 			break
 		}
+	}
+	if g.Orchestrator {
+		reason += "; the orchestrator may answer it too, until it passes it on"
 	}
 	if unlike != "" {
 		reason += "\n" + unlike
@@ -124,7 +165,7 @@ func (it *Item) opensQuestion(a Action, at time.Time) *OpenCall {
 	}
 	it.Closed = slices.Clone(it.Closed)
 	for i, old := range it.Closed {
-		if old.Gate == a.Gate && old.Next == 0 {
+		if old.Gate == a.Gate && old.Next == 0 && old.By == "" {
 			it.Closed[i].Next = a.seq
 		}
 	}
@@ -180,8 +221,11 @@ func (f *folder) question(action uint64) (*Item, *OpenCall, error) {
 			}
 		}
 		for _, old := range it.Closed {
-			if old.ID != action {
+			switch {
+			case old.ID != action:
 				continue
+			case old.By != "":
+				return it, nil, old.refusal()
 			}
 			now := ""
 			for _, open := range it.questions() {

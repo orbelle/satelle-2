@@ -504,3 +504,19 @@ func TestTheLedgerOfAStoryNamesTheMessageThatAnActWasDoneFor(t *testing.T) {
 		t.Errorf("a long message that was cut does not say where the rest is: %+v", e.More)
 	}
 }
+
+func TestAnAnswerThatWaitsForItsPersonSaysThatTheOrchestratorWasFirst(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		questioned(set)
+		gate := set.Gates["patron"]
+		gate.Orchestrator = true
+		set.Gates["patron"] = gate
+	})
+	question := w.wonders("sto_1")
+	id := "act_" + strings.Repeat("a", 32)
+	w.source.acts = []cloud.Act{{ID: id, By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActAnswer, About: "sto_1", For: question, Answer: cloud.No, Made: time.Now()}}
+	w.must(w.book.Reply(question, engine.ReplyYes, "it scans", conductor))
+	w.shows(home+"acts/"+id, fmt.Sprintf("action %d is closed: satelle as orchestrator answered it first, with yes", question))
+}

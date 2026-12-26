@@ -62,6 +62,40 @@ func TestTheQuestionOfAGateReachesTheOwnerWithARecommendation(t *testing.T) {
 	w.stop()
 }
 
+func TestASessionAnswersAGateThatLetsTheOrchestratorAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, append([]string{"workflows/factory.toml", "person = \"owner\"\n", "person = \"owner\"\norchestrator = true\n"}, worded...)...)
+	session := w.asSession()
+	one, two := w.story("Part one", part("one", "2", "2"), risky), w.story("Part two", part("two", "2", "2"), risky)
+	w.serve()
+	numbers := map[string]string{}
+	for _, id := range []string{one, two} {
+		open := w.action(id)
+		numbers[id] = fmt.Sprint(open.ID)
+		w.contains(w.ok("status"), "action "+numbers[id]+", decide, waits for the orchestrator: "+open.Title)
+	}
+	session.refused("the orchestrator answers with its reason", "reply", numbers[one], "yes")
+	session.refused("the orchestrator answers with its reason", "answer", two, "owner", "yes", "")
+	session.ok("reply", numbers[one], "yes", "it", "only", "adds", "a", "part")
+	session.ok("answer", two, "owner", "yes", "this", "adds", "one", "too")
+	w.at("done", one, two)
+	for id, reason := range map[string]string{one: "it only adds a part", two: "this adds one too"} {
+		late := "action " + numbers[id] + " is closed: claude as orchestrator answered it first, with yes"
+		w.refused(late, "reply", numbers[id], "no", "I looked")
+		w.refused(late, "answer", id, "owner", "no", "I looked")
+		for _, args := range [][]string{{"log", id}, {"story", "show", id}} {
+			said := w.ok(args...)
+			w.contains(said, reason)
+			if !slices.ContainsFunc(strings.Split(said, "\n"), func(line string) bool {
+				return strings.Contains(line, "claude as orchestrator") && strings.Contains(line, "owner") && strings.Contains(line, "passed")
+			}) {
+				t.Errorf("%v does not say that the orchestrator passed the gate:\n%s", args, said)
+			}
+		}
+	}
+	w.stop()
+}
+
 func TestAGateWithoutWordsShowsTheChangeByFile(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

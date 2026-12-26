@@ -374,7 +374,7 @@ func (p page) left(a cloud.Act) error {
 	case a.What == cloud.ActMove && it.EnteredBy != a.For:
 		return it.Left()
 	case a.What == cloud.ActAnswer && !slices.ContainsFunc(slices.Collect(maps.Values(it.Open)), func(open engine.Attempt) bool { return open.Event() == a.For }):
-		return it.Left()
+		return cmp.Or(it.AnsweredFirst("", a.For), it.Left())
 	}
 	return nil
 }

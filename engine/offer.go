@@ -94,6 +94,10 @@ func (a Attempt) asks(by Actor) bool {
 	return a.Kind == KindPerson && by.Kind == ledger.KindPerson && by.is(a.Person)
 }
 
+func (g Gate) lets(a Attempt, by Actor) bool {
+	return g.Orchestrator && a.Call != nil && a.Call.Unmarked() && by.Kind == ledger.KindAgent && by.For == "" && slices.Contains(by.Roles, Orchestrator)
+}
+
 func MayStart(applied Applied, a Action, by Actor) bool {
 	return (a.Kind == KindOffer || a.Kind == KindEarly) && applied.starts(a, by, a.Kind != KindOffer) == nil
 }

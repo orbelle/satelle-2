@@ -1020,7 +1020,8 @@ the first step to its end only by routes of the workflow, when each step that it
 its work and every gate passed for that revision, and when the revision that landed is
 the one that passed. A gate that said no, a way back, a stop, a hold, a step or gate that
 the workflow skips by a condition, and a move by hand on a route are no breach. A move by hand
-past a step that was not done is one. The view of the repository says how many complied, and lists
+past a step that was not done is one. An answer of the orchestrator to a gate that asks a
+person counts only where the gate has `orchestrator`. The view of the repository says how many complied, and lists
 each story that did not, with the step and what is missing. The page of a finished
 story says the same of that story.
 
@@ -1614,14 +1615,16 @@ For both ways:
   opens when there is room.
 - The question of a gate, such as action 421 above, has the answers `yes` and `no`, each with a note that holds the
   reason. The line under it says what follows from each. The answer is the verdict of the gate for that revision, the same
-  as with `satelle answer`, and cannot be taken back once a machine has carried it out. Only the person or role that the gate names gives it, and the right
-  `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
+  as with `satelle answer`, and cannot be taken back once a machine has carried it out. Only the person or role that the gate names gives it, and where
+  the gate has `orchestrator` the orchestrator too, with its reason. The right `change` is enough.
+  It neither ends other work on the item nor counts for the limit of open actions. When the item gets
   another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
   pages Yes needs no words.
 - `back` needs a note. `done` needs none, also when the action names a value to give back: the step is then told that the
   note is empty. A prime of an older release still refuses that, and the page says so.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
-  orchestrator first, it replies too, until an action is marked `only you`. An `allow` is marked from the start.
+  orchestrator first, or a gate has `orchestrator`, it replies too, until an action is marked `only you`.
+  An `allow` is marked from the start.
 - Where the factory describes roles, that person has the right `answer`. For an action that waits for the orchestrator
   the right `change` is enough, unless the orchestrator added it itself. Taking an answer back needs the same right.
 - The orchestrator or a person adds an action with `satelle ask`. What runs for the item ends, and starts again after
@@ -1838,7 +1841,9 @@ satelle action pass 421 yes "The change only renames a variable. Nothing that ru
 - `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
   more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
 - An action that the orchestrator added itself with `satelle ask` it can only pass on.
-- The question of a gate it cannot answer. It passes it on with `yes` or `no`, which it recommends, and the reason in one
+- The question of a gate it cannot answer, unless the gate has `orchestrator`: see "When the orchestrator may answer too"
+  in [The files of a factory](SUBSTRATE.md). It then answers with `satelle reply` or `satelle answer` and its reason, or
+  passes it on as any other. It passes a question on with `yes` or `no`, which it recommends, and the reason in one
   or two sentences. `satelle status` then shows who recommends what and why.
 - `satelle action withdraw` is refused for it.
 
