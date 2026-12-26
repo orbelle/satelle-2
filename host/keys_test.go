@@ -305,13 +305,13 @@ func (m *member) givesUp(b *member, id string) {
 }
 
 func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndWithATokenThatOnlyReads(t *testing.T) {
+	runsAs(t, "far-coder", fails("Invalid API key"))
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.keyed(signsInWith("coder", farLogin), map[string]string{
 		"judged.toml": strings.NewReplacer("\"small\"\nstart", "\"judged\"\nstart", "pass =", "gates = [\"liked\"]\npass =").Replace(oneStep),
 		"writes.toml": strings.NewReplacer("\"small\"\nstart", "\"writes\"\nstart", "pass =", "writes = [\"**\"]\npass =").Replace(oneStep),
 		"rules.toml":  "[gates.liked]\nagents = [\"coder\"]\nreview = \"do\"\n" + seen,
 	})
-	runsAs(t, "far-coder", fails("Invalid API key"))
 	a := fl.hosts[0]
 	address, refuse := gitHost(t, filepath.Dir(fl.bare))
 	push := "git-receive-pack"

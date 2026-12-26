@@ -325,6 +325,9 @@ func (c *club) getsTokenFor(at client.SignIn, factory string, want ...int64) {
 	if !given.Ends.Equal(ends) || ends.IsZero() {
 		c.t.Errorf("the answer says that the token ends at %v, and GitHub ends it at %v", given.Ends, ends)
 	}
+	if "http://"+given.Host != c.GitHub.URL {
+		c.t.Errorf("the answer says that the token is for the host %q, and GitHub is at %s", given.Host, c.GitHub.URL)
+	}
 }
 
 func (c *club) getsNoToken(what string, at client.SignIn, factory string, status int, says string) (answer string) {

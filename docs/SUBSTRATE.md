@@ -347,6 +347,12 @@ the factory and are given, besides their secrets:
   | `SATELLE_GIT_TOKEN` | The machine, when it clones the factory and with each repository at the same address. | Git says that the authentication failed, or a fetch is answered with 403. |
   | The variables of `agents.NAME.sign_in` | The machine, with a short question to each agent. | The program says that it is not signed in, or that the key is wrong. |
 
+  - A remote needs no git token of its own when the factory is connected to GitHub, and the factory and its
+    repositories are ticked on that page and have https addresses. Do not hand `SATELLE_GIT_TOKEN` on then: the
+    machine gets its tokens from the server, and a new one when one ends. See
+    [Without a git token](RUN.md#without-a-git-token).
+  - A token from the server is not a key that was given, so it is not refused in the sense of this table. When the
+    server gives none, the machine says why, and a remote that cannot clone the factory ends when `silent` is over.
   - A key that was not given is not refused: the machine joins, and does not get the steps that need it. The same holds
     for a git token that only reads. An agent at its limit has not refused its key.
   - The `fallback` of an agent whose key was not given does its steps there, when it works. A refused key ends the remote

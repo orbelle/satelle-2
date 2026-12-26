@@ -1367,7 +1367,7 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   with `POST /v1/git-token`, its sign-in and `{"factory": "NAME"}`. It need not have joined. The token
   reads and writes the contents of the repositories that belong to the factory and that the
   installation still reaches, and has no other right but to read their metadata. The answer holds
-  `token` and `ends`, one hour later.
+  `token`, `ends`, which is one hour later, and `host`, the only address that the token is for.
   - Without a token the answer says why: the factory is not connected, the App was uninstalled or
     suspended, no repository is left, or GitHub does not answer or gives none.
   - The server keeps no token. One that was given stays good until its end, also after the sign-in
@@ -1375,7 +1375,14 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
     GitHub.
   - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
-  - Workers do not ask for it yet. They take `SATELLE_GIT_TOKEN` as before.
+  - A [worker](#a-worker-in-a-container) that is started without `SATELLE_GIT_TOKEN` asks for it by itself,
+    each time that git needs a sign-in, so it goes on when a token ends. It keeps none. Git gets the
+    token only for that address, and never over plain http.
+  - What git on that machine is signed in with otherwise is used first, and the server is asked only when
+    there is nothing.
+  - The scripts of steps and gates get it from git in the same way, unless the factory
+    [names secrets](SUBSTRATE.md#satelletoml). An agent gets none.
+  - When the server gives none, the log of the worker and `satelle status` say why in its words.
 
 ## Write with whoever asked
 
@@ -1893,7 +1900,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
@@ -1913,6 +1920,20 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   container did goes on elsewhere from the record, once `machine.work_grace` is
   over. An item with no repository is not worked on here, because its files would
   be lost.
+
+### Without a git token
+
+Leave `SATELLE_GIT_TOKEN` out when all of this holds. The worker then gets its tokens from the server, and
+gets a new one when one ends:
+
+- The factory is [connected to GitHub](#connect-a-factory-to-github), and the factory and each of its
+  repositories are ticked on that page.
+- Their addresses are https.
+- The key was made with `--factory`, or the worker was started with a pass.
+
+A token of its own is still needed for a repository at another provider, for a push that changes files under
+`.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
+token as a secret.
 
 ### A container that leads
 
@@ -2040,6 +2061,8 @@ properties:
 
 - The variables are those of the table above. `CODER_KEY` stands for the ones of
   `agents.NAME.sign_in`.
+- Leave `git-token` and `SATELLE_GIT_TOKEN` out where the worker
+  [needs no git token](#without-a-git-token).
 - While the package is private, give the service a sign-in for `ghcr.io` too. In
   Azure Container Apps that is `registries` under `configuration`.
 - The time to stop is 30 seconds, as with `--stop-timeout 30` above. The service
