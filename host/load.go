@@ -469,7 +469,14 @@ func (f *Factory) keepLoad(l cloud.Load) error {
 }
 
 func (f *Factory) measure(ctx context.Context, now time.Time) error {
-	c, err := f.Config(ctx)
+	source, err := f.source()
+	if err != nil {
+		return err
+	}
+	if j, err := f.joined(); j != nil && err == nil && f.lacksAt(ctx, source) != nil {
+		return nil
+	}
+	c, err := f.configAt(ctx, source)
 	if err != nil {
 		return err
 	}
