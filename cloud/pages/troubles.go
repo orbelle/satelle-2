@@ -25,8 +25,9 @@ type trouble struct {
 }
 
 type turned struct {
-	says string
-	at   time.Time
+	says  string
+	at    time.Time
+	turns bool
 }
 
 func (k *kept) troubled(e ledger.Event) {
@@ -41,18 +42,24 @@ func (k *kept) troubled(e ledger.Event) {
 		}
 		return
 	}
-	turns := func(says string) { t.turns = append(t.turns, turned{strings.TrimSuffix(says, ": "), moment(e)}) }
+	by := e.Actor
+	if e.ActorKind == ledger.KindAgent {
+		by = "the orchestrator, " + by
+	}
+	did := func(says string) {
+		t.turns = append(t.turns, turned{says: strings.TrimSuffix(says, ": "), at: moment(e)})
+	}
 	var act engine.TroubleAct
 	json.Unmarshal([]byte(e.Evidence), &act)
 	switch e.Operation {
 	case engine.OpTroubleResolved:
-		turns(e.Actor + " resolved it: " + act.Reason)
+		did(by + " resolved it: " + act.Reason)
 	case engine.OpTroubleAsked:
 		if act.Call != nil {
-			turns(e.Actor + " put a question to the operator: " + act.Call.Title)
+			did(by + " put a question to the operator: " + act.Call.Title)
 		}
 	case engine.OpTroubleAnswered:
-		turns(e.Actor + " answered " + act.Replied().Says() + ": " + act.Note)
+		did(by + " answered " + act.Replied().Says() + ": " + act.Note)
 	}
 	if i < 0 {
 		t.ended, t.Call = moment(e), nil
@@ -61,7 +68,7 @@ func (k *kept) troubled(e ledger.Event) {
 	was := t.Kind
 	if t.Trouble = k.state.Troubles[i]; t.Kind != was {
 		t.since = e.Sequence
-		turns("became a " + t.Kind)
+		t.turns = append(t.turns, turned{"became a " + t.Kind, moment(e), true})
 	}
 }
 
@@ -179,8 +186,13 @@ func troubleView(k *kept, r *http.Request) (string, any, bool) {
 }
 
 func (p page) showTrouble(v *item, t *trouble) {
-	v.Fields = []field{{Label: "ID", Copy: fmt.Sprint(t.ID)}, {Label: "Kind", Text: t.Kind}, {Label: "Who", Names: [][]chip{named(mender(t.Whose()))}},
-		{Label: "What follows", Text: t.Follows}, {Label: "Why", Text: t.Reason}, raisedBy(t.Trouble), {Label: "Since", At: t.Since}, {Label: "Until", At: t.Until}}
+	if v.Near = t.Since; t.Asked() {
+		v.Actions = []*action{p.askedAbout(t.Trouble)}
+	}
+	wrong, mends := query.Says(t.Trouble, p.Hosts)
+	if v.Says = wrong; t.ended.IsZero() {
+		v.Says += " " + mends
+	}
 	machines := field{Label: "Machines"}
 	for _, name := range t.Machines {
 		at := point{Text: cloud.Called(name, p.Hosts)}
@@ -193,11 +205,23 @@ func (p page) showTrouble(v *item, t *trouble) {
 	if t.Queue != "" {
 		queue.List = []point{{Href: p.Base + viewAt(atQueues, t.Queue), Text: t.Queue}}
 	}
-	turns := field{Label: "Since then"}
+	done, turns := field{Label: "What was done"}, field{Label: "Since then"}
 	for _, o := range t.turns {
-		turns.List = append(turns.List, point{Text: o.says, Note: utc(o.at)})
+		to := &done
+		if o.turns {
+			to = &turns
+		}
+		to.List = append(to.List, point{Text: o.says, Note: utc(o.at)})
 	}
-	v.Fields = filledIn(append(v.Fields, machines, p.inLine("Stories", t.Stories()), queue, questionOf(t.Trouble), turns, field{Label: "Ended", At: t.ended})...)
+	if len(done.List) == 0 {
+		done.Text = "Nobody has looked at it yet."
+		if !t.ended.IsZero() {
+			done.Text = "It ended before anybody looked at it."
+		}
+	}
+	v.Fields = filledIn(whyOf(t.Trouble, p.Hosts), mendsOf(t.Trouble), raisedBy(t.Trouble), machines, p.titled("Stories", t.Stories()), done, turns, questionOf(t.Trouble),
+		field{Label: "Kind", Text: t.Kind}, field{Label: "Who", Names: [][]chip{named(mender(t.Whose()))}}, field{Label: "What follows", Text: t.Follows},
+		field{Label: "Since", At: t.Since}, field{Label: "Until", At: t.Until}, queue, field{Label: "ID", Copy: fmt.Sprint(t.ID)}, field{Label: "Ended", At: t.ended})
 	if !t.ended.IsZero() {
 		v.Over = "This action is over, since " + utc(t.ended) + "."
 		return
@@ -218,6 +242,59 @@ func (p page) showTrouble(v *item, t *trouble) {
 	}
 }
 
+func whyOf(t engine.Trouble, hosts []cloud.Host) field {
+	f := field{Label: "Why", Class: "text words"}
+	at, said := map[string]int{}, map[string][]string{}
+	add := func(r engine.Raising, by string) {
+		title, rest := r.Words()
+		text := strings.TrimSpace(title + "\n" + rest)
+		if text == "" {
+			return
+		}
+		i, is := at[text]
+		if !is {
+			i, at[text] = len(f.List), len(f.List)
+			f.List = append(f.List, point{Text: strings.TrimSpace(r.Wrong)})
+		}
+		if by != "" && !slices.Contains(said[text], by) {
+			said[text] = append(said[text], by)
+			f.List[i].Note = strings.Join(said[text], "; ")
+		}
+	}
+	if t.Key != "" {
+		reasons := query.Reasons(t, hosts)
+		if len(reasons) == 1 && len(reasons[0].Machines) == 1 {
+			reasons = []query.Reason{{Text: t.Reason}}
+		}
+		for _, r := range reasons {
+			add(engine.Raising{Wrong: r.Text}, strings.Join(r.Machines, ", "))
+		}
+	} else if !slices.ContainsFunc(t.Raised, func(r engine.Raising) bool {
+		title, rest := r.Words()
+		return title == t.Title && rest == t.Reason
+	}) {
+		add(engine.Raising{Wrong: t.Title + "\n" + t.Reason}, "")
+	}
+	for _, r := range t.Raised {
+		by := ""
+		if len(t.Raised) > 1 || len(f.List) != 0 {
+			by = r.Who()
+		}
+		add(r, by)
+	}
+	return f
+}
+
+func mendsOf(t engine.Trouble) field {
+	f := field{Label: "What would mend it"}
+	for _, r := range t.Raised {
+		if r.Mends != "" && !slices.ContainsFunc(f.List, func(o point) bool { return o.Text == r.Mends }) {
+			f.List = append(f.List, point{Text: r.Mends})
+		}
+	}
+	return f
+}
+
 func raisedBy(t engine.Trouble) field {
 	f := field{Label: "Raised by"}
 	if t.Key != "" {
@@ -225,20 +302,42 @@ func raisedBy(t engine.Trouble) field {
 	}
 	for _, r := range t.Raised {
 		f.List = append(f.List, point{Text: r.Who(), Note: utc(r.At)})
-		if title, rest := r.Words(); t.Key != "" || title != t.Title || rest != t.Reason {
-			f.List = append(f.List, point{Text: r.Wrong})
-		}
-		if r.Mends != "" {
-			f.List = append(f.List, point{Text: "what would mend it: " + r.Mends})
-		}
 	}
 	return f
+}
+
+func (p page) askedAbout(t engine.Trouble) *action {
+	c := t.Call
+	a := &action{OpenCall: c, Tags: p.tagged(operator, c.Kind, c.At), Only: c.Mark, Leads: linked(c.Links),
+		Else: []string{fmt.Sprintf("satelle reply %d %s NOTE", t.ID, strings.Join(c.Answers(), "|"))}}
+	if c.By != "" {
+		a.Asker = [][]chip{named(c.By)}
+	}
+	for i, o := range c.Options {
+		o.Title = fmt.Sprintf("%d: %s", i+1, o.Title)
+		a.Choices = append(a.Choices, choice{Option: o})
+	}
+	follows := map[string]string{
+		engine.ReplyDone:   "The orchestrator is told that you did it.",
+		engine.ReplyCannot: "The orchestrator is told that you cannot do it, and why.",
+		engine.ReplyNone:   "The orchestrator is told that no option fits, and why.",
+		engine.ReplyBack:   "The orchestrator gets your question, and can ask anew.",
+	}
+	if c.Value != "" {
+		follows[engine.ReplyDone] += " Give back in the note: " + c.Value
+	}
+	for _, answer := range c.Answers() {
+		if says := follows[answer]; says != "" {
+			a.Buttons = append(a.Buttons, button{Text: answer, Follows: says})
+		}
+	}
+	return a
 }
 
 func questionOf(t engine.Trouble) field {
 	f := field{Label: "Question"}
 	c := t.Call
-	if c == nil {
+	if c == nil || t.Asked() {
 		return f
 	}
 	add := func(label, text string) {
@@ -264,11 +363,7 @@ func questionOf(t engine.Trouble) field {
 		}
 		add(fmt.Sprintf("%d: ", i+1), says)
 	}
-	if t.Asked() {
-		add("answer in a terminal: ", fmt.Sprintf("satelle reply %d %s NOTE", t.ID, strings.Join(c.Answers(), "|")))
-	} else {
-		add("", c.NoRoom())
-	}
+	add("", c.NoRoom())
 	return f
 }
 
@@ -307,13 +402,10 @@ func (h *Pages) clear(w http.ResponseWriter, r *http.Request) {
 	http.Redirect(w, r, to, http.StatusSeeOther)
 }
 
-func (p page) inLine(label string, ids []string) field {
+func (p page) titled(label string, ids []string) field {
 	f := field{Label: label}
-	for _, id := range ids[:min(some, len(ids))] {
+	for _, id := range ids {
 		f.List = append(f.List, point{Href: p.Story(id), Text: p.Title(id)})
-	}
-	if more := len(ids) - len(f.List); more != 0 {
-		f.List = append(f.List, point{Text: fmt.Sprintf("and %d more", more)})
 	}
 	return f
 }

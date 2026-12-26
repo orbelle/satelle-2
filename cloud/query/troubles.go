@@ -295,3 +295,135 @@ func with(list []string, name string) []string {
 }
 
 func sorted(list []string) []string { return slices.Sorted(slices.Values(list)) }
+
+type Reason struct {
+	Machines []string
+	Text     string
+}
+
+func shortNames(t engine.Trouble, hosts []cloud.Host) (names []string) {
+	for _, machine := range t.Machines {
+		names = append(names, cloud.Short(machine, hosts))
+	}
+	return names
+}
+
+func Reasons(t engine.Trouble, hosts []cloud.Host) (all []Reason) {
+	names := shortNames(t, hosts)
+	begins := func(text string) (name, rest string) {
+		for _, n := range names {
+			if after, is := strings.CutPrefix(text, n+": "); is && len(n) > len(name) {
+				name, rest = n, after
+			}
+		}
+		return name, rest
+	}
+	name, rest := begins(t.Reason)
+	if name == "" {
+		return []Reason{{Text: t.Reason}}
+	}
+	add := func(name, text string) {
+		i := slices.IndexFunc(all, func(r Reason) bool { return r.Text == text })
+		if i < 0 {
+			all = append(all, Reason{Text: text})
+			i = len(all) - 1
+		}
+		all[i].Machines = append(all[i].Machines, name)
+	}
+	const between = "; "
+	for at := 0; at < len(rest); at++ {
+		if !strings.HasPrefix(rest[at:], between) {
+			continue
+		}
+		if next, after := begins(rest[at+len(between):]); next != "" {
+			add(name, rest[:at])
+			name, rest, at = next, after, -1
+		}
+	}
+	add(name, rest)
+	return all
+}
+
+func sentence(text string) string {
+	if text = strings.TrimSpace(text); text == "" || strings.ContainsAny(text[len(text)-1:], ".!?") {
+		return text
+	}
+	return text + "."
+}
+
+func Says(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
+	wrong, mends = saysOf(t, hosts)
+	itself := "It ends by itself"
+	if !t.Until.IsZero() {
+		itself += ", which is expected at " + t.Until.UTC().Format("2006-01-02 15:04") + " UTC"
+	}
+	switch {
+	case t.Whose() == engine.ForNobody:
+		mends = itself + ", and nothing is to be done."
+	case t.Key == TroubleRoom, strings.HasPrefix(t.Key, ofLimit):
+		mends = itself + ", and the orchestrator sees whether more is needed."
+	}
+	return wrong, mends
+}
+
+func saysOf(t engine.Trouble, hosts []cloud.Host) (wrong, mends string) {
+	const decides = "The orchestrator decides what mends it."
+	if t.Key == "" {
+		mends = decides
+		if i := slices.IndexFunc(t.Raised, func(r engine.Raising) bool { return r.Mends != "" }); i >= 0 {
+			mends = "What would mend it: " + sentence(engine.Opening(t.Raised[i].Mends))
+		}
+		return sentence(engine.Opening(t.Title)), mends
+	}
+	kind, name, dashed := strings.Cut(t.Key, "-")
+	if dashed {
+		kind += "-"
+	}
+	about := t.Title
+	if at := strings.LastIndex(about, ": "); at >= 0 {
+		about = about[:at]
+	}
+	machines, on := shortNames(t, hosts), ""
+	if len(machines) != 0 {
+		on = " on " + strings.Join(machines, ", ")
+	}
+	cause := "its cause is put right"
+	if t.Reason != "" {
+		cause = "the reason below is put right"
+	}
+	switch kind {
+	case ofLack:
+		switch len(machines) {
+		case 0:
+			return "No machine has " + name + ".", "It is mended once a machine has it."
+		case 1:
+			return name + " is missing" + on + ".", "It is mended once " + machines[0] + " has it."
+		}
+		return name + " is missing" + on + ".", "It is mended once each of these machines has it."
+	case ofAway:
+		switch {
+		case strings.HasSuffix(t.Title, ": "+noAnswer):
+			cause = "it is on and its serve runs and reaches the server"
+		case strings.HasSuffix(t.Title, ": "+notServing):
+			cause = "its serve runs"
+		}
+		return about + " takes no work.", "It is mended once " + cause + "."
+	case ofFailing:
+		return about + " cannot be reached" + on + ".", "It is mended once " + cause + " and the agent answers there again."
+	case ofLimit:
+		return about + " is at its limit" + on + ".", ""
+	case TroubleRoom:
+		return "Items that are ready wait, for no machine has a free place.", ""
+	case ofStep:
+		return "No machine can do the work that waits.", "It is mended once " + cause + " and a machine can do it."
+	case ofFull:
+		return "Stories wait to get in at " + name + ", which is full.", "It is mended once one there starts or ends."
+	case ofQueue:
+		return "Nothing moves in queue " + name + ".", "It is mended once something leaves it."
+	case ofParked:
+		return "Nothing moves at " + about + ".", "It is mended once something leaves it."
+	case ofMessage:
+		return "A message to whoever asked was not sent.", "It is mended once " + cause + "."
+	}
+	return sentence(engine.Opening(t.Title)), decides
+}

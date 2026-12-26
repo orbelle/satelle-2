@@ -334,6 +334,11 @@ func (c *Chromium) Scripts(on bool) {
 	c.call("Emulation.setScriptExecutionDisabled", map[string]any{"value": !on}, nil)
 }
 
+func (c *Chromium) Zone(id string) {
+	c.t.Helper()
+	c.call("Emulation.setTimezoneOverride", map[string]any{"timezoneId": id}, nil)
+}
+
 func (c *Chromium) Shoot(path string) {
 	c.t.Helper()
 	c.shoot(path, map[string]any{"format": "png"})

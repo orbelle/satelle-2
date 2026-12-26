@@ -1147,6 +1147,74 @@ func TestALimitIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *t
 	}
 }
 
+func TestEveryTimeInAnOpenedBlockerIsInTheTimeZoneOfTheReader(t *testing.T) {
+	t.Parallel()
+	began := time.Date(2026, 12, 24, 20, 0, 0, 0, time.UTC)
+	w := newWorldAt(t, func() time.Time { return began })
+	w.source.beat(working(4, "home"), working(5, "nuc"))
+	limit := spent()
+	limit.Since, limit.Until = began, began.Add(4*time.Hour)
+	limit.Follows = "Nothing has moved on since 2 Jan 15:04 UTC"
+	limit.Reason = "It broke at 2026-12-24T23:30:00Z, before 2026-12-24T10:00:00+11:00, goes on at 15:04 UTC, resets 3pm (Australia/Sydney) or 3pm (Nowhere/Land), see https://shop.example/2026-12-24T23:30:00Z"
+	w.finds(limit)
+	number := w.numberOf(atLimit)
+	const command = "wake --at 2026-12-24T23:30:00Z"
+	w.must(w.book.AskAbout(number, engine.Call{Kind: engine.CallDo, Title: "Wake the scribe", Reason: "It sleeps until 09:00 UTC", Steps: []string{"Knock"}, Command: command}, keeper))
+	at := fmt.Sprintf("%s/%d", needs, number)
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Zone("Asia/Kolkata")
+	c.Open(base + at)
+	c.Wait("document.querySelector('.stands time')")
+	type shown struct {
+		Question, Says, Command, Waiting string
+		Fields                           map[string]string
+	}
+	look := func() (s shown) {
+		c.Run(`(() => ({
+			Question: document.querySelector('.action > .text').textContent, Says: document.querySelector('.stands').textContent, Command: document.querySelector('pre').textContent.trim(),
+			Waiting: document.querySelector('.action .tags time').title,
+			Fields: Object.fromEntries([...document.querySelectorAll('.fields dt')].map(e => [e.textContent, e.nextElementSibling.textContent])),
+		}))()`, &s)
+		return s
+	}
+	local := func(when, on string) {
+		t.Helper()
+		s := look()
+		for what, c := range map[string][2]string{
+			"the question":        {s.Question, "It sleeps until 14:30"},
+			"since when it waits": {s.Waiting, "2026-12-25 01:30"},
+			"the command":         {s.Command, command},
+			"the sentences":       {s.Says, "scribe is at its limit on " + on + ". It ends by itself, which is expected at 2026-12-25 05:30, and the orchestrator sees whether more is needed."},
+			"Since":               {s.Fields["Since"], "2026-12-25 01:30"},
+			"Until":               {s.Fields["Until"], "2026-12-25 05:30"},
+			"what follows":        {s.Fields["What follows"], "Nothing has moved on since 2027-01-02 20:34"},
+			"why":                 {s.Fields["Why"], "It broke at 2026-12-25 05:00, before 2026-12-24 04:30, goes on at 20:34, resets 09:30 or 3pm (Nowhere/Land), see https://shop.example/2026-12-24T23:30:00Z"},
+			"what was done":       {s.Fields["What was done"], keeper.Name + " put a question to the operator: Wake the scribe 2026-12-25 01:30"},
+		} {
+			if c[0] != c[1] {
+				t.Errorf("%s: %s is %q, and not %q", when, what, c[0], c[1])
+			}
+		}
+	}
+	local("when it is opened", "home")
+	limit.Machines = append(limit.Machines, "nuc (host 5)")
+	w.finds(limit)
+	c.Click("#refresh button")
+	c.Wait("[...document.querySelectorAll('.fields dt')].some(e => e.textContent === 'Machines' && e.nextElementSibling.textContent.includes('nuc'))")
+	local("after a refresh", "home, nuc")
+
+	c.Scripts(false)
+	c.Open(base + at)
+	c.Wait("document.querySelector('.stands') && !document.querySelector('.stands time')")
+	s := look()
+	for _, c := range [][2]string{{s.Question, "09:00 UTC"}, {s.Waiting, "2026-12-24 20:00 UTC"}, {s.Says, "2026-12-25 00:00 UTC"}, {s.Fields["Since"], "2026-12-24 20:00 UTC"}, {s.Fields["Until"], "2026-12-25 00:00 UTC"}, {s.Fields["What was done"], "2026-12-24 20:00 UTC"}} {
+		if !strings.Contains(c[0], c[1]) {
+			t.Errorf("without scripts %q does not name its zone in %q", c[0], c[1])
+		}
+	}
+}
+
 func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)

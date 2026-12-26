@@ -100,7 +100,7 @@
 {{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
 {{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
 {{else}}{{with .Over}}<p class="over" role="status">{{.}}</p>
-{{end}}<section class="panel">{{range .Actions}}{{template "action" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{end}}<section class="panel"{{if not .Near.IsZero}} data-near="{{.Near.UTC.Format "2006-01-02T15:04:05Z"}}"{{end}}>{{range .Actions}}{{template "action" .}}{{end}}{{with .Says}}<p class="stands">{{.}}</p>{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
 {{with .Within}}<section class="group">{{template "list" .}}</section>
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}

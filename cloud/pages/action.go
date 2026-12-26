@@ -158,13 +158,7 @@ func (p page) Question(l line) *action {
 func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	_, given := p.kept.given[call.ID]
 	a, answered := &action{OpenCall: call}, given || p.replied(it, call.ID)
-	for _, address := range call.Links {
-		to := point{Text: address}
-		if secure(address) {
-			to.Href = address
-		}
-		a.Leads = append(a.Leads, to)
-	}
+	a.Leads = linked(call.Links)
 	if call.By != "" {
 		a.Asker = p.asker(it, call)
 	}
@@ -205,7 +199,7 @@ func (p page) action(it *engine.Item, call *engine.OpenCall) *action {
 	} else if on {
 		a.Only = call.Mark
 	}
-	a.Tags = p.tagged(who, call.Kind, p.about(it), p.kept.asked(it, call.ID))
+	a.Tags = p.tagged(who, call.Kind, p.kept.asked(it, call.ID), p.about(it))
 	if reviewed {
 		a.Tags = append(a.Tags, chip{Key: "reviewed", Text: engine.ForOrchestrator})
 	}
@@ -290,11 +284,11 @@ func (p page) about(it *engine.Item) chip {
 	return chip{Key: "story", ID: it.ID, Href: p.Story(it.ID)}
 }
 
-func (p page) tagged(who, kind string, about chip, since time.Time) (tags []chip) {
+func (p page) tagged(who, kind string, since time.Time, about ...chip) (tags []chip) {
 	if who != "" {
 		tags = append(tags, chip{Key: "who", Text: who})
 	}
-	tags = append(tags, chip{Key: "kind", Text: kind}, about)
+	tags = append(append(tags, chip{Key: "kind", Text: kind}), about...)
 	if !since.IsZero() {
 		at := p.age(since)
 		tags = append(tags, chip{Key: "waiting", Aged: &at})
@@ -311,7 +305,7 @@ func (p page) demand(e placed) *action {
 	if e.it != nil {
 		about = p.about(e.it)
 	}
-	a := &action{OpenCall: &engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: p.asks(e)}}, Tags: p.tagged(who, engine.CallDo, about, p.kept.stood(e))}
+	a := &action{OpenCall: &engine.OpenCall{Call: engine.Call{Kind: engine.CallDo, Title: p.asks(e)}}, Tags: p.tagged(who, engine.CallDo, p.kept.stood(e), about)}
 	switch {
 	case who != operator:
 	case e.it != nil:
@@ -368,6 +362,17 @@ func (a action) Needed() string {
 		return "It may be left empty"
 	}
 	return "Needed for " + strings.Join(names, " and ")
+}
+
+func linked(addresses []string) (leads []point) {
+	for _, address := range addresses {
+		to := point{Text: address}
+		if secure(address) {
+			to.Href = address
+		}
+		leads = append(leads, to)
+	}
+	return leads
 }
 
 func secure(address string) bool {
