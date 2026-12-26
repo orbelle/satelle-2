@@ -472,7 +472,7 @@ func TestARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing
 func TestWithoutAHardLimitARemoteIsStartedWhenNoMachineHasAPlace(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, "[parallel]\n"+farAway)
+	fl := s.far(1, "[parallel]\n"+passed)
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))

@@ -572,7 +572,7 @@ let each machine add its own places instead, change over in this order:
 `satelle status` then says `places of the machines that serve`, and names no hard limit. A machine that joins raises the
 number, one that leaves lowers it, and a remote is started when no machine has a free place. A factory that has the table
 and no `parallel.limit` already changes in this way with the update. To go back, set `parallel.limit` again.
-Releases up to 2.3.218 do not have this. The first one that has it is the first whose `satelle status` says
+Releases up to 2.3.223 do not have this. The first one that has it is the first whose `satelle status` says
 `places of the machines that serve` for such a factory.
 See [How many stories a factory runs](SUBSTRATE.md#how-many-stories-a-factory-runs).
 

@@ -485,7 +485,7 @@ Each machine that joins adds its own `machine.items`, and each one that leaves t
 setting. The machines of remotes count like all others. A machine counts while it serves, may take work and lacks
 nothing that all work needs.
 
-Releases up to 2.3.218 do not have this. The first one that has it is the first whose `satelle status` says
+Releases up to 2.3.223 do not have this. The first one that has it is the first whose `satelle status` says
 `places of the machines that serve` for such a factory. An earlier one counts the keys of `parallel` only with
 `parallel.limit`. See "Change how much runs" in RUN.md for how to change over.
 
