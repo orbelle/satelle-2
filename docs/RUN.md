@@ -1551,7 +1551,8 @@ the machines, and the stories that it stops or slows.
   has the change.
 - Only the machine that is prime raises and ends them, so while none is prime they all stay. They also stay until a new
   prime has looked at its own tools and agents, and while a machine that one names is away or has not said how it is.
-- A trouble that already waits as another action, such as a message that was not sent, is not listed twice.
+- A trouble that already waits as another action, such as a message that was not sent, is not listed twice. Once the
+  operator was asked about it or it was resolved, it stays in the list under its own number until it ends.
 - `satelle log 412` says when it was raised, what changed, what the operator was asked and answered, how it was resolved
   and when it ended, each with who and when, also after its end.
 
