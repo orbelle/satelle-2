@@ -133,7 +133,7 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 	if err != nil {
 		return s, err
 	}
-	at := a.API + "/app/installations/" + strconv.FormatInt(installation, 10)
+	at := a.installation(installation)
 	var said struct {
 		Account   account
 		Suspended *time.Time `json:"suspended_at"`
@@ -169,6 +169,38 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 		}
 	})
 	return s, err
+}
+
+func (a *App) Token(ctx context.Context, installation int64, repositories []int64) (given cloud.GitToken, err error) {
+	if len(repositories) == 0 {
+		return given, errors.New("a token for git needs the repositories that it is for")
+	}
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	proof, err := a.proof(time.Now())
+	if err != nil {
+		return given, err
+	}
+	asked, err := json.Marshal(map[string]any{"repository_ids": repositories, "permissions": map[string]string{"contents": "write"}})
+	if err != nil {
+		return given, err
+	}
+	const give = "give a token that writes to named repositories"
+	var said struct {
+		Token string
+		Ends  time.Time `json:"expires_at"`
+	}
+	if _, err := call(ctx, give, http.MethodPost, a.installation(installation)+"/access_tokens", proof, "application/json", string(asked), &said); err != nil {
+		return given, err
+	}
+	if said.Token == "" || said.Ends.IsZero() {
+		return given, Fault{give, http.StatusCreated}
+	}
+	return cloud.GitToken{Token: said.Token, Ends: said.Ends}, nil
+}
+
+func (a *App) installation(id int64) string {
+	return a.API + "/app/installations/" + strconv.FormatInt(id, 10)
 }
 
 func (a *App) proof(now time.Time) (string, error) {

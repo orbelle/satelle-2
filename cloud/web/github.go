@@ -3,12 +3,14 @@ package web
 import (
 	"cmp"
 	"context"
+	"errors"
 	"net/http"
 	"slices"
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -39,6 +41,54 @@ func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s sessio
 		to += "?none=1"
 	}
 	http.Redirect(out, r, to, http.StatusSeeOther)
+	return nil
+}
+
+func (w *web) gitToken(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.AskGitToken
+	who, err := w.ofMachine(out, r, &asked)
+	if err != nil {
+		return err
+	}
+	l, err := w.store.GitHub().Connected(r.Context(), who, asked.Factory)
+	if errors.Is(err, cloud.ErrNotFound) {
+		return cloud.Refuse(http.StatusNotFound, "no such factory has joined")
+	}
+	if err != nil {
+		return err
+	}
+	if w.GitHub == nil {
+		return cloud.Refuse(http.StatusConflict, "the factory %s is not connected to GitHub, for this server has no GitHub App", asked.Factory)
+	}
+	if l.Installation == 0 {
+		return cloud.Refuse(http.StatusConflict, "the factory %s is not connected to GitHub: its page GitHub connects it", asked.Factory)
+	}
+	now, err := w.GitHub.Look(r.Context(), l.Installation)
+	if err != nil {
+		w.Log.Printf("an installation was not read: %v", err)
+		return cloud.Refuse(http.StatusBadGateway, "GitHub does not answer now, and gave no token")
+	}
+	if now.Gone {
+		return cloud.Refuse(http.StatusConflict, "the App was uninstalled at GitHub, so the factory %s gets no token", asked.Factory)
+	}
+	if now.Suspended {
+		return cloud.Refuse(http.StatusConflict, "the App is suspended at GitHub, so the factory %s gets no token", asked.Factory)
+	}
+	var ids []int64
+	for _, held := range l.Repositories {
+		if slices.ContainsFunc(now.Repositories, func(r cloud.GitHubRepository) bool { return r.ID == held.ID }) {
+			ids = append(ids, held.ID)
+		}
+	}
+	if len(ids) == 0 {
+		return cloud.Refuse(http.StatusConflict, "the factory %s is connected to GitHub, but to no repository that the App reaches: see its page GitHub", asked.Factory)
+	}
+	given, err := w.GitHub.Token(r.Context(), l.Installation, ids)
+	if err != nil {
+		w.Log.Printf("a machine got no token for git: %v", err)
+		return cloud.Refuse(http.StatusBadGateway, "GitHub gave no token, and the log of the server names the status")
+	}
+	service.Write(out, http.StatusOK, given)
 	return nil
 }
 

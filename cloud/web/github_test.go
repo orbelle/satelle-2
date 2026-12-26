@@ -1,6 +1,8 @@
 package web_test
 
 import (
+	"encoding/hex"
+	"maps"
 	"net/http"
 	"net/url"
 	"regexp"
@@ -11,6 +13,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
@@ -275,6 +278,213 @@ func TestAnInstallationIsConnectedOnlyByWhoeverReachesItAndBeganInThatBrowser(t 
 	for _, secret := range c.GitHub.Secrets() {
 		if strings.Contains(held, secret) {
 			t.Errorf("the database holds %s", secret)
+		}
+	}
+}
+
+func (c *club) maker() maker {
+	return maker{t: c.t, server: c.server, browser: c.ann, at: c.at, works: true}
+}
+
+func (c *club) worker(name, factory string) client.SignIn {
+	c.t.Helper()
+	key, _ := c.maker().key(name, factory)
+	return c.maker().signIn(key)
+}
+
+func (c *club) confirms(factory string, repositories ...string) {
+	c.t.Helper()
+	if page := c.asksGitHub(c.ann, factory, saves(repositories...)); page.Status != http.StatusOK || strings.Contains(page.Body, noTie) {
+		c.t.Fatalf("the repositories of %s are not saved: %d\n%s", factory, page.Status, page.Body)
+	}
+}
+
+func (c *club) gitTokens() (all []string) {
+	if c.GitHub == nil {
+		return nil
+	}
+	for _, secret := range c.GitHub.Secrets() {
+		if _, permissions, _ := c.GitHub.Given(secret); permissions["contents"] != "" {
+			all = append(all, secret)
+		}
+	}
+	return all
+}
+
+func (c *club) getsTokenFor(at client.SignIn, factory string, want ...int64) {
+	c.t.Helper()
+	given, err := at.GitToken(c.t.Context(), factory)
+	if err != nil {
+		c.t.Fatalf("a machine of %s gets no token: %v", factory, err)
+	}
+	repositories, permissions, ends := c.GitHub.Given(given.Token)
+	slices.Sort(repositories)
+	if !slices.Equal(repositories, want) || !maps.Equal(permissions, map[string]string{"contents": "write", "metadata": "read"}) {
+		c.t.Errorf("the token of %s is for %v with %v, and not for %v", factory, repositories, permissions, want)
+	}
+	if !given.Ends.Equal(ends) || ends.IsZero() {
+		c.t.Errorf("the answer says that the token ends at %v, and GitHub ends it at %v", given.Ends, ends)
+	}
+}
+
+func (c *club) getsNoToken(what string, at client.SignIn, factory string, status int, says string) (answer string) {
+	c.t.Helper()
+	before := len(c.gitTokens())
+	given, err := at.GitToken(c.t.Context(), factory)
+	if client.Status(err) != status || !strings.Contains(err.Error(), says) || given.Token != "" {
+		c.t.Fatalf("%s is answered %v, and not %d with %q", what, err, status, says)
+	}
+	if len(c.gitTokens()) != before {
+		c.t.Errorf("for %s GitHub gave a token", what)
+	}
+	return err.Error()
+}
+
+func TestAMachineThatWorksForAFactoryGetsATokenThatWritesOnlyToItsRepositories(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.founded("south")
+	c.ties(c.ann, "north")
+	c.getsNoToken("a factory with no repository yet", c.at, "north", http.StatusConflict, "no repository")
+	c.confirms("north", "71", "72")
+	c.ties(c.ann, "south")
+	c.confirms("south", "73")
+	worker := c.worker("remotes", "north")
+	c.getsTokenFor(c.at, "north", 71, 72)
+	c.getsTokenFor(worker, "north", 71, 72)
+	c.getsTokenFor(c.at, "south", 73)
+	c.confirms("north", "71")
+	c.getsTokenFor(worker, "north", 71)
+	c.confirms("north", "71", "72")
+	c.GitHub.Installs(7, "acme", []string{"mo-at-github"}, githubtest.Repository{ID: 72, Name: "acme/barn"}, githubtest.Repository{ID: 73, Name: "acme/shed"})
+	c.getsTokenFor(worker, "north", 72)
+	c.GitHub.Installs(7, "acme", []string{"mo-at-github"}, githubtest.Repository{ID: 73, Name: "acme/shed"})
+	c.getsNoToken("a factory whose repositories are all lost", worker, "north", http.StatusConflict, "no repository")
+}
+
+func TestAMachineWhoseSignInEndedOrIsForAnotherFactoryGetsNoGitToken(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.founded("south")
+	c.ties(c.ann, "north")
+	c.confirms("north", "71")
+	revoked, expired, left, other := c.worker("revoked", "north"), c.worker("expired", "north"), signedIn(t, c.server, c.hub, c.ann), c.worker("other", "south")
+	for _, at := range []client.SignIn{revoked, expired, left} {
+		c.getsTokenFor(at, "north", 71)
+	}
+	if err := c.at.RevokeKey(t.Context(), "revoked"); err != nil {
+		t.Fatal(err)
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.credentials SET expires = clock_timestamp() WHERE key = (SELECT id FROM cloud.keys WHERE name = 'expired')")
+	if status, _, body := sent(t, http.MethodPost, c.server+cloud.RevokePath, "", "Authorization", "Bearer "+left.Token); status != http.StatusNoContent {
+		t.Fatalf("the machine is not signed out: %d %s", status, body)
+	}
+	nobody := c.at
+	nobody.Token = ""
+	for what, at := range map[string]client.SignIn{"no sign-in": nobody, "a sign-in whose key was revoked": revoked, "a sign-in that ended": expired, "a machine that signed out": left} {
+		c.getsNoToken(what, at, "north", http.StatusUnauthorized, "")
+	}
+	c.getsNoToken("a machine of another factory", other, "north", http.StatusForbidden, "for the factory south only")
+	c.getsNoToken("a factory that is not there", c.at, "nothing", http.StatusNotFound, "no such factory")
+	c.getsTokenFor(c.at, "north", 71)
+}
+
+func TestTheAnswerToAMachineSaysWhyAFactoryHasNoGitToken(t *testing.T) {
+	t.Parallel()
+	const noApp, untied, gone, paused, away, refused = "this server has no GitHub App", "its page GitHub connects it", "was uninstalled at GitHub", "is suspended at GitHub", "GitHub does not answer now", "GitHub gave no token"
+	says := func(c *club, status int, want string) {
+		t.Helper()
+		answer := c.getsNoToken("a factory of which it should say "+want, c.at, "north", status, want)
+		for _, cause := range []string{noApp, untied, gone, paused, away, refused} {
+			if cause != want && strings.Contains(answer, cause) {
+				t.Errorf("when it should say only %q it says %q", want, answer)
+			}
+		}
+	}
+	says(newClub(t, cloudtest.New(t)), http.StatusConflict, noApp)
+
+	c := newForge(t)
+	says(c, http.StatusConflict, untied)
+	c.ties(c.ann, "north")
+	c.confirms("north", "71")
+	c.GitHub.Suspends(7, true)
+	says(c, http.StatusConflict, paused)
+	c.GitHub.Suspends(7, false)
+	c.getsTokenFor(c.at, "north", 71)
+	for _, how := range []string{githubtest.Away, githubtest.Garbled} {
+		c.GitHub.Fails(how)
+		says(c, http.StatusBadGateway, away)
+	}
+	c.GitHub.Fails(githubtest.Narrow)
+	says(c, http.StatusBadGateway, refused)
+	if !strings.Contains(c.Log.String(), "with status 422") {
+		t.Errorf("the log does not say what GitHub answered:\n%s", c.Log.String())
+	}
+	c.GitHub.Fails("")
+	c.getsTokenFor(c.at, "north", 71)
+	c.GitHub.Uninstalls(7)
+	says(c, http.StatusConflict, gone)
+}
+
+func TestAGitTokenIsInNoTableLogPageOrLedger(t *testing.T) {
+	t.Parallel()
+	c := newForge(t)
+	c.ties(c.ann, "north")
+	c.confirms("north", "71")
+	worker := c.worker("remotes", "north")
+	c.getsTokenFor(c.at, "north", 71)
+	c.getsTokenFor(worker, "north", 71)
+	for how, says := range map[string]string{githubtest.Away: "does not answer", githubtest.Garbled: "does not answer", githubtest.Narrow: "gave no token"} {
+		c.GitHub.Fails(how)
+		c.getsNoToken("a machine while GitHub is "+how, worker, "north", http.StatusBadGateway, says)
+	}
+	c.GitHub.Fails("")
+	c.carriesOut()
+
+	places := map[string]string{"the log": c.Log.String()}
+	for _, path := range []string{"github", "machines", "changes"} {
+		page := c.ann.Open(c.server + "/f/north/" + path)
+		if page.Status != http.StatusOK {
+			t.Errorf("the page %s is answered %d", path, page.Status)
+		}
+		places["the page "+path] = page.Body
+	}
+	for _, e := range c.north.kept {
+		places["the ledger"] += e.Evidence
+	}
+	conn, err := pgx.Connect(t.Context(), c.Owner)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close(t.Context())
+	rows, err := conn.Query(t.Context(), "SELECT tablename::text FROM pg_tables WHERE schemaname = 'cloud'")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, table := range tables {
+		var text string
+		if err := conn.QueryRow(t.Context(), "SELECT coalesce(string_agg(to_jsonb(r)::text, ' '), '') FROM "+pgx.Identifier{"cloud", table}.Sanitize()+" r").Scan(&text); err != nil {
+			t.Fatal(err)
+		}
+		places["the table "+table] = text
+	}
+	for _, place := range []string{"the page github", "the ledger", "the table github_repositories"} {
+		if !strings.Contains(places[place], "acme/North") {
+			t.Errorf("%s does not name what is connected, so it was not read:\n%s", place, places[place])
+		}
+	}
+	if len(c.gitTokens()) != 2 || !strings.Contains(places["the log"], "got no token for git") {
+		t.Errorf("%d tokens were given, and the log says\n%s", len(c.gitTokens()), places["the log"])
+	}
+	for _, secret := range c.GitHub.Secrets() {
+		for place, text := range places {
+			if strings.Contains(text, secret) || strings.Contains(text, hex.EncodeToString([]byte(secret))) {
+				t.Errorf("%s holds the secret %s", place, secret)
+			}
 		}
 	}
 }

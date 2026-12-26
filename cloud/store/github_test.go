@@ -1,12 +1,14 @@
 package store_test
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
 const browser = "the secret of a session"
@@ -104,5 +106,42 @@ func TestAChangeOfGitHubWaitsForAPrimeThatKnowsIt(t *testing.T) {
 	}
 	if want := []string{"github connected acme by ann", "github added acme/a, acme/b by ann", "github added acme/c by ann", "github removed acme/a by ann", "github disconnected acme: acme/b, acme/c by ann"}; !slices.Equal(what, want) {
 		t.Errorf("a prime that knows GitHub is given %q, and not %q", what, want)
+	}
+}
+
+func TestOnlyAMachineOfWhoeverMayLeadOrWorkReadsTheConnectionOfAFactory(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	d.describes(table{"admin": roles["admin"], "leader": {"manage"}, "worker": {"change"}, "helper": {"contribute"}, "seer": {"see"}, "user": {"ask", "follow"}}, table{"ann": {"admin"}})
+	d.installs("trial", 7)
+	must(t, d.server.GitHub().Choose(t.Context(), d.ann.ID, "trial", 7, repositories("acme/a", "acme/b")))
+	reads := func(who store.Account, only, factory string) error {
+		t.Helper()
+		l, err := d.server.GitHub().Connected(t.Context(), store.Holder{Account: who, Factory: only}, factory)
+		if err != nil && (l.Installation != 0 || len(l.Repositories) != 0) {
+			t.Errorf("a refusal gives %+v", l)
+		}
+		if err == nil && (l.Installation != 7 || len(l.Repositories) != 2 || l.Repositories[0].Name != "acme/a") {
+			t.Errorf("the connection is read as %+v", l)
+		}
+		return err
+	}
+	leader, _ := d.joins("lea", "leader")
+	worker, _ := d.joins("wim", "worker")
+	for _, who := range []store.Account{d.ann, leader, worker} {
+		must(t, reads(who, "", "trial"))
+		must(t, reads(who, "trial", "trial"))
+		says(t, reads(who, "other", "trial"), "for the factory other only")
+	}
+	for _, role := range []string{"helper", "seer"} {
+		who, _ := d.joins("a-"+role, role)
+		says(t, reads(who, "", "trial"), "may not lead or work")
+	}
+	user, _ := d.joins("uma", "user")
+	must(t, d.server.TakeOut(t.Context(), d.ann.ID, "trial", "wim"))
+	for what, err := range map[string]error{"who may only ask": reads(user, "", "trial"), "who was taken out": reads(worker, "", "trial"), "a factory that is not there": reads(d.ann, "", "nothing")} {
+		if !errors.Is(err, cloud.ErrNotFound) {
+			t.Errorf("%s: %v", what, err)
+		}
 	}
 }
