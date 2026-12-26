@@ -585,7 +585,7 @@ func (k *kept) closedQuestion(id string, number uint64) (a *action, found bool) 
 	e := k.event(id, number)
 	s := read(e)
 	switch {
-	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson && s.Gate != "":
+	case e.Operation == engine.OpStarted && s.Kind == engine.KindPerson && (s.Gate != "" || s.Question != nil):
 		return k.judgedBy(id, e), true
 	case s.To != "" && len(k.workflow(k.state.Items[id]).Steps[s.To].Answers) != 0:
 		return of(engine.Call{Kind: engine.CallDecide, Title: cmp.Or(engine.Opening(s.Reason), "What follows step "+s.To)}, noLonger)
@@ -651,7 +651,7 @@ func (k *kept) judgedBy(id string, e ledger.Event) *action {
 	}
 	for _, later := range k.log[id] {
 		s := read(later)
-		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part {
+		if later.Sequence <= e.Sequence || later.Operation != engine.OpFinished || s.Gate != of.Gate || s.Part != of.Part || s.Visit != of.Visit {
 			continue
 		}
 		answer := engine.ReplyNo

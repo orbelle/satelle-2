@@ -137,3 +137,23 @@ func TestAYesStandsUntilTheFilesItWasAskedAboutChangeOtherwise(t *testing.T) {
 	w.at("done", id)
 	w.stop()
 }
+
+func TestAPersonAnswersTheQuestionOfAStepByEitherCommand(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, "workflows/delivery.toml", "pass = \"plan\"\n", "pass = \"agree\"\n\n[steps.agree]\nperson = \"owner\"\nquestion = \"Shall {item} be built?\"\nyes = \"It is planned.\"\nno = \"It is set aside.\"\npass = \"plan\"\nfail = \"blocked\"\n")
+	one, two := w.story("Part one", part("one", "2", "2")), w.story("Part two", part("two", "2", "2"))
+	w.serve()
+	first := w.action(one)
+	w.action(two)
+	want, number := "Shall "+one+" be built?", fmt.Sprint(first.ID)
+	w.contains(w.ok("status"), "\n    action "+number+", decide, only you: "+want+"\n    step agree asks about revision ", "\n    yes: It is planned.\n    no: It is set aside.\n    satelle reply "+number+" yes|no NOTE")
+	if said := w.ok("reply", number, "yes", "we", "need", "it"); said != "answered "+want+": yes" {
+		t.Errorf("reply says %q", said)
+	}
+	w.ok("answer", two, "agree", "no", "nobody", "asked")
+	w.at("done", one)
+	w.at("blocked", two)
+	w.logs(one, "decide, only you: "+want, "we need it")
+	w.logs(two, "nobody asked")
+	w.stop()
+}

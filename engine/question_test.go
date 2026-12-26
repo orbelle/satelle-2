@@ -380,3 +380,64 @@ func TestAGateThatAsksAgainNamesTheFilesThatDifferFromTheLastYes(t *testing.T) {
 		t.Errorf("without the key it says %q", again.Reason)
 	}
 }
+
+func asksAtAStep(t *testing.T, change func(*Set)) *world {
+	t.Helper()
+	return asksInWords(t, func(set *Set) {
+		set.Workflows["paper"].Steps["read"] = Step{Person: "owner", Question: "May {item}, {title}, change {files}?", Yes: itFollows, No: "{item} goes back.",
+			When: When{Paths: []string{"deploy/**"}}, Pass: "kept", Fail: "back"}
+		if change != nil {
+			change(set)
+		}
+	})
+}
+
+func TestAStepAsksInTheWordsOfItsFactoryAndTheAnswerIsItsResult(t *testing.T) {
+	t.Parallel()
+	for answer, to := range map[string]string{"yes": "kept", "no": "back"} {
+		w := asksAtAStep(t, nil)
+		open := w.puts("sto_1")
+		if want := "May sto_1, The {files} door, change deploy/a?"; open.Kind != CallDecide || open.Title != want {
+			t.Errorf("it asks %s %q, and not %q", open.Kind, open.Title, want)
+		}
+		if want := []Option{{Title: "yes", Follows: itFollows}, {Title: "no", Follows: "sto_1 goes back."}}; !slices.Equal(open.Options, want) {
+			t.Errorf("the options are %+v", open.Options)
+		}
+		if open.Reason != "step read asks about revision one" || open.By != "step read" {
+			t.Errorf("%s asks with the reason %q", open.By, open.Reason)
+		}
+		if got := w.lines("sto_1"); !slices.Equal(got, []string{InActions + ": " + open.Title}) {
+			t.Errorf("its line is %q", got)
+		}
+		w.refused(w.book.Reply(open.ID, "1", "why", owner), "the answers are yes, no")
+		w.refused(w.book.Reply(open.ID, answer, " ", owner), "is answered with a reason")
+		w.refused(w.book.Reply(open.ID, answer, "why", bystander), "is for the person owner to answer, and bo is not")
+		w.must(w.book.Reply(open.ID, answer, "I looked", owner))
+		w.does(KindMove, "sto_1")
+		if moves := w.moves("sto_1"); len(moves) != 1 || moves[0].To != to || answer == "no" && !strings.Contains(moves[0].Reason, "I looked") {
+			t.Errorf("after %s it moved so: %+v", answer, moves)
+		}
+	}
+}
+
+func TestTheQuestionOfAStepWaitsForTheOrchestratorFirst(t *testing.T) {
+	t.Parallel()
+	w := asksAtAStep(t, func(set *Set) { firstly(set) })
+	open := w.puts("sto_1")
+	if !open.Unmarked() {
+		t.Fatalf("it is marked from the start: %+v", open)
+	}
+	w.refused(w.book.Reply(open.ID, "yes", "I know", orchestrator), "is for the person owner to answer, and conductor is not")
+	w.refused(w.book.Withdraw(open.ID, "why", orchestrator), "it is answered or passed on")
+	w.must(w.book.Release(open.ID, "no It is not safe.", orchestrator))
+	w.must(w.book.Restart())
+	got := w.question("sto_1")
+	if got.Unmarked() || got.Mark != "the work of step read" || got.Advice == nil || *got.Advice != (Advice{orchestrator.Name, "no", "It is not safe."}) || !got.Options[1].Recommended {
+		t.Errorf("passed on it is %+v with %+v", got, got.Advice)
+	}
+	w.must(w.book.Reply(open.ID, "yes", "I looked", owner))
+
+	if open = asksAtAStep(t, nil).puts("sto_1"); open.Unmarked() || open.Mark != "the work of step read" {
+		t.Errorf("without the setting it is %+v", open)
+	}
+}

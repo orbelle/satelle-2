@@ -831,3 +831,43 @@ func TestTheStoryPageNamesTheAnswerThatStandsAndAGateWithoutWordsSaysWhatDiffers
 	w.start("sto_1")
 	w.has("the opened question", words(w.detail("sto_1")), "ann last said yes to revision rev-1 at ", "since then: changed otherwise: nave/arch; changed now and not then: nave/door")
 }
+
+func TestTheQuestionOfAStepIsReadAndAnsweredOnItsPage(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.apply(func(set *engine.Set) {
+		set.People = map[string][]string{"ann": {"patron"}, "bo": {}}
+		essay := set.Workflows["essay"]
+		essay.Steps["idea"] = engine.Step{Person: "patron", Question: "Is {title} worth the ink?", Yes: "It is shelved.", No: "It is inked again.", Pass: "shelf", Fail: "inking"}
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"idea"}, To: "inking"})
+		set.Workflows["essay"] = essay
+	})
+	asks := func(id string) uint64 {
+		t.Helper()
+		w.create(id, engine.Created{Title: "Title of " + id})
+		w.start(id)
+		return uint64(len(w.source.events["fac_1"]))
+	}
+	one, two, three := asks("sto_1"), asks("sto_2"), asks("sto_3")
+	if got, want := w.ageless(needs, w.line(needs, "s-sto_1")), fmt.Sprintf("%d decide operator Is Title of sto_1 worth the ink?", one); got != want {
+		t.Errorf("the row is %q, and not %q", got, want)
+	}
+	w.inOrder("the opened question", w.openedAt(needs, "s-sto_1"), "Is Title of sto_1 worth the ink?", "step idea asks about revision rev-sto_1", "Yes It is shelved.", "No It is inked again.", "Yes No", "Open the story that waits")
+	if sent := w.post(w.reply("sto_1", "Yes")); sent.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+		t.Fatalf("it is answered with %d, and sent %+v", sent.Code, w.source.acts)
+	}
+	if a := w.source.acts[0]; a.What != cloud.ActAnswer || a.About != "sto_1" || a.For != one || a.Answer != cloud.Yes {
+		t.Errorf("it sent %+v", a)
+	}
+
+	w.must(w.book.Reply(two, "no", "it limps", patron))
+	w.must(w.book.Do(w.next("sto_2"), machine, ""))
+	w.must(w.book.Move("sto_3", "inking", "", "no time to ask", patron))
+	for _, id := range []string{"sto_2", "sto_3"} {
+		w.finish(w.start(id), engine.Passed, "it is inked", machine)
+	}
+	at := func(id string, question uint64) string { return fmt.Sprintf("%sneeds/%s/%d", home, id, question) }
+	w.shows(at("sto_2", two), "Is Title of sto_2 worth the ink?", "ann answered it at ", ": No, with the reason: it limps")
+	w.shows(at("sto_3", three), "Is Title of sto_3 worth the ink?", "It is not asked any more.")
+	w.hides(at("sto_3", three), "answered it at")
+}

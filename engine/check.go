@@ -265,6 +265,7 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 	if !slices.Contains([]string{"", "pass", "fail", "queue"}, s.Carried) {
 		c.faults.add("%s: carried is %q, not pass, fail or queue", at, s.Carried)
 	}
+	c.words(at, "step", s.Person, "satelle status shows only that the work of the step asks", s.Question, s.Yes, s.No)
 	c.principles(at, s.Principles, s.Agent != "")
 	c.gates(at, append(s.Gates, s.Needs))
 	c.raises(at, s)
@@ -456,7 +457,7 @@ func (c *checker) gate(name string, g Gate) {
 	if g.CarryPaths && g.Person == "" {
 		c.faults.add("%s: it has carry_paths, and no person answers it", at)
 	}
-	c.words(at, g)
+	c.words(at, "gate", g.Person, "satelle status shows the text of the change instead", g.Question, g.Yes, g.No)
 	c.principles(at, g.Principles, g.Review != "")
 	c.labels(at, g.Labels, g.LabelWait)
 	if len(g.Labels) != 0 && g.Person != "" {
@@ -465,16 +466,15 @@ func (c *checker) gate(name string, g Gate) {
 	c.evidence(at, name, g)
 }
 
-func (c *checker) words(at string, g Gate) {
-	texts := []string{g.Question, g.Yes, g.No}
+func (c *checker) words(at, kind, person, without string, texts ...string) {
 	switch given := count(texts...); {
-	case given == 0 && g.Person != "":
-		c.notes.add("%s: it asks %s and has no question, yes and no: satelle status shows the text of the change instead", at, g.Person)
+	case given == 0 && person != "":
+		c.notes.add("%s: it asks %s and has no question, yes and no: %s", at, person, without)
 		return
 	case given == 0:
 		return
-	case g.Person == "":
-		c.faults.add("%s: it has question, yes or no, and only a gate with a person asks in words", at)
+	case person == "":
+		c.faults.add("%s: it has question, yes or no, and only a %s with a person asks in words", at, kind)
 	case given != len(texts):
 		c.faults.add("%s: question, yes and no are given together or not at all", at)
 	}

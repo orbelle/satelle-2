@@ -122,7 +122,7 @@ satelle start release
 - To leave it to the orchestrator, [send a message](#tell-the-orchestrator-what-you-want-of-a-story).
 - `satelle answer` is for a gate or a step that `satelle status` lists under Actions as asking a person, and
   `satelle start` for a queue that waits for you or for more items.
-- A gate that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
+- A gate or a step that has a question shows it there as an action, and `satelle reply 421 yes "it is safe"` answers it as well.
   Under a gate without one `satelle status` shows the text of the change that it judges, file by file.
 
 ## Tell the orchestrator what you want of a story
@@ -957,7 +957,7 @@ again after a machine took it. The line of a refusal goes once its page was open
 answer was refused, the line says that it does not count and why, and the action is back in
 its place.
 
-An answer to an action or to the question of a gate has no such line, unless it was refused or
+An answer to an action or to the question of a gate or a step has no such line, unless it was refused or
 could not be taken back. For as long as it can be taken back it has a row on the page Actions, below
 the open actions and in the quiet colour. The row says `answered`, by whom, the option that was chosen
 and how long ago, and its view has the button Take back. Everybody who sees the factory sees the row, and
@@ -978,7 +978,7 @@ The title of each row in Actions says what is asked and about what:
 
 The names of the gate and the step are in the view of the action.
 
-An action, and the question of a gate, has its ID and `do`, `decide` or `allow` in
+An action, and the question of a gate or a step, has its ID and `do`, `decide` or `allow` in
 place of the ID and the step of the item. The age counts from when it was asked, and that of a queue from when the first
 story in it began to wait. Its view begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
@@ -1618,6 +1618,8 @@ For both ways:
   `change` is enough. It neither ends other work on the item nor counts for the limit of open actions. When the item gets
   another revision, the question is closed, and an answer to it is refused with the number of the one that asks now. On the
   pages Yes needs no words.
+- The question of a step is answered in the same way, by the person or role that the step names. The answer is the result
+  of the work of the step: `yes` passes it, and `no` fails it with the note as the reason.
 - `back` needs a note. `done` needs none, also when the action names a value to give back: the step is then told that the
   note is empty. A prime of an older release still refuses that, and the page says so.
 - Only a person under `people` in `satelle.toml` replies, and no session of an agent does. Where actions are for the
@@ -1838,7 +1840,7 @@ satelle action pass 421 yes "The change only renames a variable. Nothing that ru
 - `satelle action pass` leaves it to the operator, with one line that says what only they have for it. An empty line and
   more than one line are refused. `satelle status` shows what whoever asked proposes for that line.
 - An action that the orchestrator added itself with `satelle ask` it can only pass on.
-- The question of a gate it cannot answer. It passes it on with `yes` or `no`, which it recommends, and the reason in one
+- The question of a gate or a step it cannot answer. It passes it on with `yes` or `no`, which it recommends, and the reason in one
   or two sentences. `satelle status` then shows who recommends what and why.
 - `satelle action withdraw` is refused for it.
 
@@ -1857,7 +1859,7 @@ A person deals with it so:
   orchestrator can only pass it on.
 
 Update all machines of the factory and its server before `actions.first` is set, and before the first action with `only`.
-An earlier program refuses the setting and the key. The same holds for the question of a gate: update them before a gate has
+An earlier program refuses the setting and the key. The same holds for the question of a gate or a step: update them before one has
 `question`, `yes` and `no`.
 
 ## What comes with an answer, a message or a request

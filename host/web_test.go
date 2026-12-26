@@ -190,6 +190,29 @@ func TestThePrimeRecordsAnActAsThePersonOnTheWeb(t *testing.T) {
 	d.refused("act_burn", "does not know the act burn")
 }
 
+func TestAnAnswerOnTheWebIsTheResultOfAStepThatAsksInWords(t *testing.T) {
+	t.Parallel()
+	d := newDesk(t)
+	d.a.edit("workflows/letters.toml", "gates = [\"liked\"]\n", "person = \"reader\"\nquestion = \"Is {title} good?\"\nyes = \"It is posted.\"\nno = \"It is set aside.\"\n")
+	git(t, d.a.Root, "commit", "--quiet", "-am", "Ask at the step")
+	d.a.apply()
+	d.a.serve()
+	for _, c := range []struct{ id, act, answer, to string }{{"sto_1", "act_yes", cloud.Yes, "bag"}, {"sto_2", "act_no", cloud.No, "aside"}} {
+		d.a.raise(c.id)
+		_, asked := d.a.asks(c.id)
+		d.send("ann", cloud.Act{ID: c.act, What: cloud.ActAnswer, About: c.id, For: asked, Answer: c.answer, Reason: "I read it"})
+		if e := d.settled(c.act); e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Operation != engine.OpFinished || !strings.Contains(e.Evidence, "I read it") {
+			t.Errorf("the answer %s is %+v", c.answer, e)
+		}
+		d.a.until(c.id+" is at "+c.to, func() bool { it, _ := d.a.item(c.id); return it.Step == c.to })
+	}
+	if !slices.ContainsFunc(d.a.events0(), func(e ledger.Event) bool {
+		return e.Subject == "sto_2" && e.Operation == engine.OpMoved && strings.Contains(e.Evidence, "I read it")
+	}) {
+		t.Error("the move after no does not hold its reason")
+	}
+}
+
 func TestThePrimeRecordsEachChangeOfAMemberWithWhoDidIt(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
