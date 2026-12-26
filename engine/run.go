@@ -259,6 +259,7 @@ type session struct {
 	*Loop
 	running map[string]job
 	checked map[string]bool
+	unread  map[string]bool
 	done    chan job
 }
 
@@ -294,7 +295,7 @@ func (l *Loop) Settle(ctx context.Context) error {
 		l.looked = map[string]time.Time{}
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	s := &session{l, map[string]job{}, map[string]bool{}, make(chan job)}
+	s := &session{l, map[string]job{}, map[string]bool{}, map[string]bool{}, make(chan job)}
 	defer func() {
 		cancel()
 		for range s.running {
@@ -395,7 +396,9 @@ func (s *session) observe(ctx context.Context) error {
 	}) {
 		unmoved := s.mark(id)
 		r, err := s.Revisions.Revision(ctx, id)
+		delete(s.unread, id)
 		if err != nil {
+			s.unread[id] = true
 			err = refuse("the revision of %s cannot be read: %v", id, err)
 		} else if !s.is(id, func(it *Item) bool { return it.Revision.equal(r) }) {
 			var comes bool
@@ -446,6 +449,8 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 		switch {
 		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
+			continue
+		case a.Works() && a.Revision.ID == "" && !s.unread[a.Item]:
 			continue
 		case a.Works():
 			idle, err := s.idles(a, ends)

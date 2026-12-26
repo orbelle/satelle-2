@@ -7,6 +7,7 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -247,6 +248,38 @@ func TestARevisionReadBeforeWorkEndedIsNotRecordedAfterIt(t *testing.T) {
 	w.must((&session{Loop: w.loop}).observe(context.Background()))
 	if got := w.item("sto_1").Revision; !got.equal(after) {
 		t.Fatalf("the ledger has gone back to revision %s", got.ID)
+	}
+}
+
+func TestAStoryRaisedAfterTheWorktreesWereLookedAtStartsWithItsRevisionRecorded(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, startingAt(t, "plan"))
+	w.create("sto_1", Created{})
+	var once sync.Once
+	w.loop.Revisions = late{refusing{w, "sto_3"}, func() {
+		once.Do(func() {
+			w.create("sto_2", Created{})
+			w.create("sto_3", Created{})
+		})
+	}}
+	w.settle()
+	started := 0
+	events, _ := w.store.Read(0)
+	for _, e := range events {
+		if e.Subject == "sto_2" && e.Operation == OpStarted {
+			started++
+			w.must(with(e, func(a Action) {
+				if a.Revision.ID == "" {
+					t.Errorf("%s started with no revision", e.Station)
+				}
+			}))
+		}
+	}
+	if started == 0 {
+		t.Errorf("sto_2 never started\n%s", w.history("sto_2"))
+	}
+	if it := w.item("sto_3"); it.Step != "blocked" || !strings.Contains(it.Last.Reason, "the revision cannot be read") {
+		t.Errorf("sto_3, whose revision cannot be read, is at %s: %s", it.Step, it.Last.Reason)
 	}
 }
 
