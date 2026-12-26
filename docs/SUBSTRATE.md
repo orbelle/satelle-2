@@ -2110,6 +2110,7 @@ files. These variables are set, and those that do not apply are empty or missing
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
+`GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.

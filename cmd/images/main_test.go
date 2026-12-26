@@ -125,33 +125,25 @@ func TestTheWorkerIsAUserWithAHomeAndItsProgram(t *testing.T) {
 	}
 }
 
-func TestAC5TheGitTokenGoesOnlyToTheHostOfTheFactoryOverHttps(t *testing.T) {
+func TestGitWithOnlyTheSettingsOfTheWorkerImageIsGivenNoToken(t *testing.T) {
 	t.Parallel()
 	config := filepath.Join(t.TempDir(), "gitconfig")
 	if err := os.WriteFile(config, []byte(builtImage(t, imagetest.New(t, "amd64"), "worker").Files["etc/gitconfig"].Text), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	for _, c := range []struct {
-		factory, protocol, host string
-		given                   bool
-	}{
-		{"https://git.example.com/team/factory.git", "https", "git.example.com", true},
-		{"https://git.example.com:8443/factory.git", "https", "git.example.com:8443", true},
-		{"https://git.example.com/team/factory.git", "http", "git.example.com", false},
-		{"https://git.example.com/team/factory.git", "https", "git.example.com:8443", false},
-		{"https://git.example.com/team/factory.git", "https", "git.example", false},
-		{"https://git.example.com/team/factory.git", "https", "other.example.com", false},
-		{"https://git.example.com/team/factory.git", "https", "*", false},
-		{"http://git.example.com/team/factory.git", "http", "git.example.com", false},
-	} {
-		ask := exec.Command("git", "credential", "fill")
-		ask.Dir = t.TempDir()
-		ask.Env = append(testutil.ToolchainEnv(), "GIT_CONFIG_GLOBAL="+config, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
-			"SATELLE_FACTORY_URL="+c.factory, "SATELLE_GIT_TOKEN=the-token")
-		ask.Stdin = strings.NewReader("protocol=" + c.protocol + "\nhost=" + c.host + "\n\n")
-		out, err := ask.CombinedOutput()
-		if given := strings.Contains(string(out), "password=the-token\n"); given != c.given || given != (err == nil) {
-			t.Errorf("AC5: for the factory %s, %s://%s is given the token: %t (%v)\n%s", c.factory, c.protocol, c.host, given, err, out)
-		}
+	ask := func(args ...string) (string, error) {
+		cmd := exec.Command("git", args...)
+		cmd.Dir = t.TempDir()
+		cmd.Env = append(testutil.ToolchainEnv(), "GIT_CONFIG_GLOBAL="+config, "GIT_CONFIG_NOSYSTEM=1", "GIT_TERMINAL_PROMPT=0",
+			"SATELLE_FACTORY_URL=https://git.example.com/team/factory.git", "SATELLE_GIT_TOKEN=the-token")
+		cmd.Stdin = strings.NewReader("protocol=https\nhost=git.example.com\n\n")
+		out, err := cmd.CombinedOutput()
+		return string(out), err
+	}
+	if said, err := ask("credential", "fill"); err == nil || strings.Contains(said, "password=") {
+		t.Errorf("the image signs git in by itself: %v\n%s", err, said)
+	}
+	if said, err := ask("var", "GIT_COMMITTER_IDENT"); err != nil || !strings.HasPrefix(said, "Satelle <satelle@localhost> ") {
+		t.Errorf("git of the image commits as %q, %v", said, err)
 	}
 }
