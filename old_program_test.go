@@ -48,7 +48,7 @@ func TestNoProgramIsBuiltFromAWayInThatIsOnlyForTests(t *testing.T) {
 		if !slices.Contains(used, modulePath+program) {
 			t.Errorf("AC2: the packages of %s are not found", program)
 		}
-		for _, only := range []string{"cloud/oidctest", "cloud/cloudtest", "cloud/posttest", "internal/browsertest", "internal/imagetest", "internal/pgtest", "internal/testutil"} {
+		for _, only := range []string{"cloud/blobtest", "cloud/oidctest", "cloud/cloudtest", "cloud/posttest", "internal/browsertest", "internal/imagetest", "internal/pgtest", "internal/testutil"} {
 			if slices.Contains(used, modulePath+only) {
 				t.Errorf("AC2: %s is built from %s, which is only for tests", program, only)
 			}

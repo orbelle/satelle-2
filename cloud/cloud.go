@@ -55,6 +55,8 @@ const (
 	HookPath        = "/hooks/resend"
 
 	AttachmentsPath = "/v1/attachments/"
+	AttachmentsMost = 10
+	AttachmentMost  = 10 << 20
 
 	SlackEventsPath    = "/slack/events"
 	SlackConnectedPath = "/slack/connected"
@@ -161,7 +163,10 @@ func Means(kind, host string) string {
 	return "the terminal"
 }
 
-var ErrNotFound = errors.New("not found")
+var (
+	ErrNotFound = errors.New("not found")
+	ErrNoFiles  = Refuse(http.StatusConflict, "No machine that takes files leads this factory now, and nothing was sent. Go back and send the answer without them, or later.")
+)
 
 var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
 
@@ -268,6 +273,8 @@ type Host struct {
 	Does       string    `json:"does,omitempty"`
 	Chose      string    `json:"chose,omitempty"`
 	Manages    bool      `json:"manages,omitempty"`
+
+	Attachments bool `json:"attachments,omitempty"`
 
 	Offer json.RawMessage `json:"offer,omitempty"`
 }
@@ -773,7 +780,7 @@ func (a Act) Whole() bool {
 	if !ActID(a.ID) || !sound(texts) {
 		return false
 	}
-	if len(a.Attachments) != 0 && (!slices.Contains([]string{ActReply, ActTell, ActRequest}, a.What) || ledger.AttachmentsFault(a.Attachments) != nil) {
+	if len(a.Attachments) != 0 && (!slices.Contains([]string{ActReply, ActAnswer, ActTell, ActRequest}, a.What) || ledger.AttachmentsFault(a.Attachments) != nil) {
 		return false
 	}
 	switch a.What {
@@ -988,7 +995,8 @@ type Beat struct {
 	Machines bool `json:"machines,omitempty"`
 	Issues   bool `json:"issues,omitempty"`
 
-	Attachments bool `json:"attachments,omitempty"`
+	Attachments       bool `json:"attachments,omitempty"`
+	AnswerAttachments bool `json:"answer_attachments,omitempty"`
 }
 
 type Naming struct {

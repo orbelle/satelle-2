@@ -374,18 +374,25 @@
 {{end}}{{with .Only}}<p class="text">Only the operator has for it: {{.}}</p>
 {{end}}{{if .Shared}}<p>The orchestrator can deal with this too. The first answer counts.</p>
 {{end}}{{if .Passes}}<p>The orchestrator can only pass this on. Somebody with the right manage answers it.</p>
-{{end}}{{if .Form}}<form class="reply" method="post" action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
+{{end}}{{if .Form}}<form class="reply" method="post"{{if .Form.Attach}} enctype="multipart/form-data"{{end}} action="{{.Form.Action}}"><input type="hidden" name="form" value="{{.Form.Token}}"><input type="hidden" name="what" value="{{.Form.What}}"><input type="hidden" name="about" value="{{.Form.About}}"><input type="hidden" name="for" value="{{.Form.For}}">
 {{if .Choices}}<fieldset aria-label="Options">{{range .Choices}}<label><input type="radio" name="option" value="{{.Answer}}"{{if .Recommended}} checked{{end}}> <span>{{template "option" .}}</span></label>
 {{end}}</fieldset>
 {{end}}{{template "follows" .}}<div class="field"><label for="reason-{{.ID}}">{{.Names}}</label> <small id="needed-{{.ID}}">{{.Needed}}</small>
 <textarea id="reason-{{.ID}}" name="reason" rows="2" aria-describedby="needed-{{.ID}}" required></textarea></div>
-<p>{{range .Buttons}}{{if not .Closed}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}{{end}}</p></form>
+{{with .Form.Attach}}{{template "attach" .}}{{end}}<p>{{range .Buttons}}{{if not .Closed}}<button type="submit"{{with .Answer}} name="answer" value="{{.}}"{{end}}{{if .Bare}} formnovalidate{{end}}>{{.Text}}</button> {{end}}{{end}}</p></form>
 {{else}}{{if .Choices}}<ul class="plain">{{range .Choices}}<li>{{template "option" .}}</li>{{end}}</ul>
 {{end}}{{template "follows" .}}{{end}}{{if .Who}}<p>Who can answer: {{range $i, $name := .Who}}{{if $i}}, {{end}}{{$name}}{{end}}</p>
 {{end}}{{if .Else}}<p>This cannot be answered here. A command at a terminal decides it:</p>
 <ul class="plain">{{range .Else}}<li><code>{{.}}</code></li>{{end}}</ul>
 {{end}}{{with .Change}}<p>Or use Change it on <a href="{{.}}">the page of the story</a>.</p>
 {{end}}{{end}}
+
+{{define "attach"}}<div class="attach"><label for="files-{{.ID}}">Pictures and files</label> <input type="file" id="files-{{.ID}}" name="{{.Field}}" multiple aria-describedby="limit-{{.ID}}" data-most="{{.Most}}" data-largest="{{.Largest}}">
+<small id="limit-{{.ID}}">At most {{.Most}}, of {{.Says}} each.<span class="scripted"> Paste a picture into the field above, drop files here, or choose them.</span></small>
+<ul class="added"></ul><p role="status"></p></div>
+{{end}}
+
+{{define "came"}}{{with .}}<ul class="came">{{range .}}<li>{{if .Away}}{{.Name}} <small>{{.Size}}, {{.Away}}</small>{{else if not .Href}}{{.Name}} <small>{{.Size}}</small>{{else if .Picture}}<a href="{{.Href}}"><img src="{{.Href}}" alt="{{.Name}}" loading="lazy"></a> <small>{{.Name}}, {{.Size}}</small>{{else}}<a href="{{.Href}}" download>{{.Name}}</a> <small>{{.Size}}</small>{{end}}</li>{{end}}</ul>{{end}}{{end}}
 
 {{define "follows"}}{{if .Buttons}}<ul class="plain">{{range .Buttons}}{{if .Follows}}<li><b>{{.Text}}</b>{{if .Recommended}} <small>recommended</small>{{end}} <span class="text">{{.Follows}}</span></li>{{end}}{{end}}</ul>
 {{end}}{{end}}
@@ -410,20 +417,20 @@
 
 {{define "over"}}{{if .Begun}}, and work has begun: {{.Begun}} at {{template "time" .BegunAt}}{{end}}{{end}}
 
-{{define "sent"}}{{range .}}<div class="meta asked"><span>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</span>{{template "back" .}}</div>
+{{define "sent"}}{{range .}}<div class="meta asked"><span>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}}: <a href="{{.Href}}">{{.Says}}</a> {{template "state" .}}</span>{{template "back" .}}{{if .Came}}<p class="came text">{{.Reason}}</p>{{template "came" .Came}}{{end}}</div>
 {{end}}{{end}}
 
-{{define "confirm"}}<form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">
+{{define "confirm"}}<form class="write" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">{{if .For}}<input type="hidden" name="for" value="{{.For}}">
 {{if .Answer}}<label>Answer <select name="answer"><option value="yes"{{if eq .Answer "yes"}} selected{{end}}>Yes</option><option value="no"{{if eq .Answer "no"}} selected{{end}}>No</option></select></label>
 {{end}}<label>Reason <textarea name="reason" rows="4">
 {{.Reason}}</textarea></label>
-{{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back">Decline</button></p></form>{{end}}
+{{with .Attach}}{{template "attach" .}}{{end}}{{end}}<p><button type="submit">Confirm</button> <button type="submit" formaction="{{.Action}}/back"{{if .Attach}} formenctype="application/x-www-form-urlencoded"{{end}}>Decline</button></p></form>{{end}}
 
 {{define "act"}}{{template "open" .}}{{template "find" .}}
 {{template "way" .Way}}{{$page := .}}{{with .Asked}}{{template "title" .Says}}
 <section class="panel"><p>{{.By}} {{if .Waiting}}proposes{{else}}asked{{end}} this{{if not .Waiting}} at {{template "time" .Made}}{{end}}. It {{template "state" .}}.</p>
 {{if and .Proposed (not .Waiting)}}<p>{{.Proposed}} proposed it.</p>{{end}}
-{{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}
+{{if and .Reason (ne .State "person")}}<p>Reason: {{.Reason}}</p>{{end}}{{template "came" .Came}}
 {{if .Item}}<p><a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a></p>{{if or (eq .What "new") (eq .What "request") (eq .What "take")}}
 <p>{{$page.Awaits .Item}}</p>{{end}}{{else if $page.Known .About}}<p><a href="{{$page.Story .About}}">{{$page.Title .About}}</a></p>{{end}}
 {{with $page.Subject .}}{{template "fields" .}}{{end}}{{template "back" .}}</section>
@@ -597,7 +604,7 @@
 <table class="grid-table stack">
 <thead><tr><th scope="col">Event</th><th scope="col">When</th><th scope="col">By</th><th scope="col">Step</th><th scope="col">What</th><th scope="col">Reason</th></tr></thead>
 <tbody>
-{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}</td></tr>
+{{range .Ledger}}<tr id="e{{.Sequence}}"><td>{{if .Detail}}<a href="{{$content.Closes .Sequence}}" aria-expanded="true" aria-label="Close event {{.Sequence}}">{{.Sequence}}</a>{{else}}<a href="{{$content.Opens .Sequence}}" aria-expanded="false" aria-label="Open event {{.Sequence}}">{{.Sequence}}</a>{{end}}</td><td>{{template "time" .At}}</td><td data-label="By">{{.Actor}}</td><td data-label="Step">{{.Station}}</td><td>{{.Did}}</td><td class="text" data-label="Reason">{{.Reason}}{{template "came" ($page.Came .)}}</td></tr>
 {{if .Detail}}<tr><td colspan="6"><dl class="fields"><dt>Kind</dt><dd>{{.ActorKind}}</dd>{{with .Host}}<dt>Machine</dt><dd>{{$page.On .}}</dd>{{end}}<dt>Hash</dt><dd>{{.Hash}}</dd></dl><pre class="text">{{.Detail}}</pre></td></tr>
 {{end}}{{end}}</tbody></table>
 {{template "cut" .}}</section>{{end}}

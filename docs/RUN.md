@@ -1824,6 +1824,21 @@ An answer to an action, a message to the orchestrator and a request can come wit
 screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
 the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
 
+On the page of the factory, the form that answers an action takes pictures and files:
+
+- Paste a picture from the clipboard into the field of the answer. Words are pasted as before, also when the clipboard
+  holds a picture of them too.
+- Or choose files under "Pictures and files", or drop them on the open action. Each time adds to those that are there.
+- The form lists each with its name and size, and a picture as a small picture. "Take out" removes one. Nothing is sent
+  before the answer is, and the answer and its files are taken together or not at all.
+- One answer takes at most 10 files of 10 MiB each.
+- The story and the opened answer show them beside its words. A picture opens larger, and any other file is downloaded.
+  Only who may see the story gets them.
+- The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
+  the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
+  is not given such an answer, which then waits for one that knows them.
+- Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
+
 ```sh
 satelle log sto_1
 satelle attachment 431 "the door.png" door.png

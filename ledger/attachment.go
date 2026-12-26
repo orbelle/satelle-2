@@ -20,6 +20,8 @@ type Attachment struct {
 	SHA256 string `json:"sha256"`
 }
 
+func IsSHA256(text string) bool { return sha256Shape.MatchString(text) }
+
 func attachmentText(text string) bool {
 	return text != "" && len(text) <= attachmentLine && utf8.ValidString(text) && !strings.ContainsFunc(text, func(r rune) bool {
 		return unicode.In(r, unicode.Cc, unicode.Zl, unicode.Zp)
@@ -35,7 +37,7 @@ func (a Attachment) Fault() error {
 		return fmt.Errorf("the attachment %q has the type %q, and a type is one line such as image/png", a.Name, a.Type)
 	case a.Size < 0:
 		return fmt.Errorf("the attachment %q has the size %d", a.Name, a.Size)
-	case !sha256Shape.MatchString(a.SHA256):
+	case !IsSHA256(a.SHA256):
 		return fmt.Errorf("the attachment %q has %q as its SHA-256, and that is 64 lower-case hexadecimal digits", a.Name, a.SHA256)
 	}
 	return nil

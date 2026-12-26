@@ -3,12 +3,14 @@ package machine
 import (
 	"cmp"
 	"errors"
+	"io"
 	"net/http"
 	"strconv"
 	"strings"
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -26,9 +28,9 @@ func may(who store.Machine, factory string) error {
 	return nil
 }
 
-func New(s *service.Service, held *store.Hub) http.Handler {
+func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler {
 	mux := http.NewServeMux()
-	on := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error)) {
+	signed := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) error) {
 		mux.Handle(pattern, s.Machine(func(w http.ResponseWriter, r *http.Request) error {
 			who, err := held.Who(r.Context(), service.Bearer(r))
 			if errors.Is(err, cloud.ErrNotFound) {
@@ -37,7 +39,7 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 			if err != nil {
 				return err
 			}
-			answer, err := do(w, r, who)
+			err = do(w, r, who)
 			var other store.Mismatch
 			switch {
 			case errors.Is(err, cloud.ErrNotFound):
@@ -48,12 +50,18 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 				return cloud.Refuse(http.StatusPreconditionFailed, "%v", err)
 			case errors.Is(err, store.ErrPerson):
 				return cloud.Refuse(http.StatusForbidden, "%v", err)
-			case err != nil:
-				return err
 			}
-			service.Write(w, http.StatusOK, answer)
-			return nil
+			return err
 		}))
+	}
+	on := func(pattern string, do func(w http.ResponseWriter, r *http.Request, who store.Machine) (any, error)) {
+		signed(pattern, func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+			answer, err := do(w, r, who)
+			if err == nil {
+				service.Write(w, http.StatusOK, answer)
+			}
+			return err
+		})
 	}
 	mux.Handle("/", s.Machine(func(http.ResponseWriter, *http.Request) error {
 		return cloud.Refuse(http.StatusNotFound, "the hub has nothing here")
@@ -109,6 +117,7 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 		if err := service.Read(w, r, small, &b); err != nil {
 			return nil, err
 		}
+		b.AnswerAttachments = b.AnswerAttachments && contents != nil
 		return held.Beat(r.Context(), who, factory, b)
 	})
 	of("POST "+cloud.OrdersPath, func(w http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
@@ -124,6 +133,37 @@ func New(s *service.Service, held *store.Hub) http.Handler {
 	of("POST "+cloud.HandBackPath, func(_ http.ResponseWriter, r *http.Request, who store.Machine, factory string) (any, error) {
 		return held.HandBack(r.Context(), who, factory)
 	})
+	if contents != nil {
+		signed("GET "+cloud.AttachmentsPath+"{sum}", func(w http.ResponseWriter, r *http.Request, who store.Machine) error {
+			factory, sum := r.URL.Query().Get("factory"), r.PathValue("sum")
+			if err := may(who, factory); err != nil {
+				return err
+			}
+			key, err := held.Content(r.Context(), who, factory, sum)
+			if err != nil {
+				return err
+			}
+			none := cloud.Refuse(http.StatusNotFound, "the server holds no such content")
+			if !ledger.IsSHA256(sum) {
+				return none
+			}
+			content, size, err := contents.Get(r.Context(), key)
+			if errors.Is(err, blob.ErrNotFound) {
+				return none
+			}
+			if err != nil {
+				return err
+			}
+			defer content.Close()
+			w.Header().Set("Content-Type", "application/octet-stream")
+			w.Header().Set("Content-Length", strconv.FormatInt(size, 10))
+			w.Header().Set("Cache-Control", "no-store")
+			if _, err := io.Copy(w, content); err != nil {
+				s.Log.Printf("content for a machine broke off: %v", err)
+			}
+			return nil
+		})
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		service.Mark(r.Context(), service.KindMachine)
 		mux.ServeHTTP(w, r)

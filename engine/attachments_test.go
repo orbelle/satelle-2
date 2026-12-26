@@ -118,6 +118,28 @@ func TestWordsWithAnAttachmentThatCannotStandAreRefusedAsAWhole(t *testing.T) {
 	}
 }
 
+func TestAResultWithAnAttachmentThatCannotStandIsRefused(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, firstly(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	due, err := w.book.Due()
+	w.must(err)
+	i := slices.IndexFunc(due, func(a Action) bool { return a.Item == "sto_1" && a.Kind != KindWait })
+	w.must(w.book.Do(due[i], satelle, "desk"))
+	before := w.newest().Sequence
+	r := due[i].Answer(Passed, "as shown")
+	r.Attachments = []ledger.Attachment{picture("a/b")}
+	w.refused(w.book.Finish(r, satelle), "does not name an attachment")
+	if w.newest().Sequence != before {
+		t.Errorf("what was refused is in the ledger\n%s", w.history("sto_1"))
+	}
+	r.Attachments = []ledger.Attachment{picture("a.png")}
+	w.must(w.book.Finish(r, satelle))
+	if it := w.item("sto_1"); len(it.Attached) != 1 || it.Attached[0].Name != "a.png" {
+		t.Errorf("the story holds the attachments %+v", it.Attached)
+	}
+}
+
 func TestAnAttachmentThatWasTakenAwayIsGivenToNoWork(t *testing.T) {
 	t.Parallel()
 	w := rostered(t, true)

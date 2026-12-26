@@ -117,7 +117,9 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		if i < 0 {
 			return left
 		}
-		return f.Book.Finish(asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason)), by)
+		r := asked[i].Answer(verdict(a.Answer == cloud.Yes), veil(a.Reason))
+		r.Attachments = veiledAttachments(a.Attachments)
+		return f.Book.Finish(r, by)
 	case cloud.ActReply:
 		return f.Book.ReplyWith(a.For, a.Answer, veil(a.Reason), veiledAttachments(a.Attachments), by)
 	case cloud.ActTakeBack:

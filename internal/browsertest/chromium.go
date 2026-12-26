@@ -92,6 +92,7 @@ func NewChromium(t testing.TB, switches ...string) *Chromium {
 	cmd := exec.Command(path, append(switches, "--headless=new", "--remote-debugging-pipe", "--user-data-dir="+home, "--no-sandbox", "--no-first-run",
 		"--no-default-browser-check", "--disable-background-networking", "--disable-component-update", "--disable-extensions", "--disable-gpu",
 		"--disable-dev-shm-usage", "--hide-scrollbars", "about:blank")...)
+	cmd.Dir, cmd.Env = home, append(os.Environ(), "TMPDIR=.")
 	cmd.ExtraFiles = []*os.File{theirIn, theirOut}
 	must(cmd.Start())
 	theirIn.Close()
@@ -308,6 +309,46 @@ func (c *Chromium) Press(key string) {
 func (c *Chromium) Type(text string) {
 	c.t.Helper()
 	c.call("Input.insertText", map[string]any{"text": text}, nil)
+}
+
+func (c *Chromium) Copy(kinds map[string][]byte) {
+	c.t.Helper()
+	c.call("Browser.grantPermissions", map[string]any{"permissions": []string{"clipboardReadWrite", "clipboardSanitizedWrite"}}, nil)
+	data, err := json.Marshal(kinds)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	c.Run(fmt.Sprintf(`navigator.clipboard.write([new ClipboardItem(Object.fromEntries(Object.entries(%s).map(([kind, text]) =>
+		[kind, new Blob([Uint8Array.from(atob(text), c => c.charCodeAt(0))], {type: kind})])))]).then(() => true)`, data), nil)
+}
+
+func (c *Chromium) Paste() {
+	c.t.Helper()
+	press := map[string]any{"type": "rawKeyDown", "key": "v", "code": "KeyV", "windowsVirtualKeyCode": 86, "modifiers": 2, "commands": []string{"paste"}}
+	c.call("Input.dispatchKeyEvent", press, nil)
+	delete(press, "commands")
+	press["type"] = "keyUp"
+	c.call("Input.dispatchKeyEvent", press, nil)
+}
+
+func (c *Chromium) Drop(selector string, paths ...string) {
+	c.t.Helper()
+	at := c.middle(selector)
+	for _, kind := range []string{"dragEnter", "dragOver", "drop"} {
+		c.call("Input.dispatchDragEvent", map[string]any{"type": kind, "x": at.X, "y": at.Y,
+			"data": map[string]any{"items": []any{}, "files": paths, "dragOperationsMask": 1}}, nil)
+	}
+}
+
+func (c *Chromium) Choose(selector string, paths ...string) {
+	c.t.Helper()
+	name, err := json.Marshal(selector)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	var found struct{ Result struct{ ObjectID string } }
+	c.call("Runtime.evaluate", map[string]any{"expression": fmt.Sprintf("document.querySelector(%s)", name)}, &found)
+	c.call("DOM.setFileInputFiles", map[string]any{"files": paths, "objectId": found.Result.ObjectID}, nil)
 }
 
 type Heard struct{ Role, Name string }

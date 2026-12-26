@@ -507,6 +507,8 @@ CREATE TABLE cloud.github_offers (
 ALTER TABLE cloud.hosts ADD COLUMN removed timestamptz;
 `}, {Lowest: 2, Rights: outgoingRights, Tables: `
 ALTER TABLE cloud.github ADD COLUMN label text NOT NULL DEFAULT 'request';
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN attachments boolean NOT NULL DEFAULT false;
 `}}
 
 type plain string

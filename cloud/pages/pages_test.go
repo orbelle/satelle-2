@@ -61,6 +61,8 @@ type source struct {
 	github    *cloud.GitHubLink
 	issues    []cloud.Issue
 	cleared   map[string][]uint64
+	files     []ledger.Attachment
+	unkept    error
 }
 
 type personKey struct{}
@@ -265,6 +267,10 @@ func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bo
 	}
 	return nil
 }
+
+func (s *source) Files(context.Context) []ledger.Attachment { return s.files }
+
+func (s *source) Keep(context.Context, string) error { return s.unkept }
 
 func (s *source) Post(context.Context, uint64, func([]cloud.Act, bool) (cloud.Act, error)) (string, time.Duration, error) {
 	return "", 0, errors.New("nobody posts here")
