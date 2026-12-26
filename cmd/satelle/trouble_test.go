@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
@@ -31,7 +32,7 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 		t.Errorf("the question gets %v", row)
 	}
 	text := w.ok("status")
-	for _, want := range []string{action + ` +orchestrator +blocker: tool quill 1\.2: missing +\d+s\n`, `    No machine can do the work that needs it\n`, `quill is not on the PATH`, `    raised by satelle, since 20\d\d-`, `    stops ` + id + `\n`} {
+	for _, want := range []string{action + ` +orchestrator +blocker: tool quill 1\.2: missing +\d+[sm]\n`, `    No machine can do the work that needs it\n`, `quill is not on the PATH`, `    raised by satelle, since 20\d\d-`, `    stops ` + id + `\n`} {
 		if !regexp.MustCompile(want).MatchString(text) {
 			t.Errorf("status does not say %q:\n%s", want, text)
 		}
@@ -54,7 +55,134 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 	if list := w.entries(action, ""); len(list) < 2 || slices.ContainsFunc(list, func(e entry) bool { return e.Item != action }) {
 		t.Errorf("the log of %s has %+v", action, list)
 	}
-	w.refused("there is no open action "+action, "reply", action, "done", "it is there")
+	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done", "it is there")
+}
+
+func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", "https://tools.example/quill", "", ""))
+	w.commit(w.factory, "The tools")
+	w.ok("apply")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"give":["id","kind","for","question","answered","resolved"]}`
+	rows := func() []map[string]any { return w.query(question(asks)).Parts["actions"].Rows }
+	w.until("a blocker is there", func() bool { return len(rows()) == 1 && rows()[0]["kind"] == "blocker" })
+	action := fmt.Sprint(rows()[0]["id"])
+	person := w.env
+	session := append(slices.Clone(person), "CLAUDECODE=1")
+	as := func(env []string, does func()) {
+		w.env = env
+		does()
+		w.env = person
+	}
+	is := func(whose string) {
+		t.Helper()
+		if all := rows(); len(all) != 1 || fmt.Sprint(all[0]["id"]) != action || all[0]["for"] != whose {
+			t.Fatalf("it is not once in the list as %s for %s: %v", action, whose, all)
+		}
+	}
+	file := filepath.Join(w.stage, "question.toml")
+	const head = "kind = \"do\"\ntitle = \"Buy a quill\"\nreason = \"none is left\"\n"
+	as(session, func() {
+		w.write(file, head)
+		w.refused("a do has steps", "ask", action, file)
+		w.write(file, head+"steps = [\"Go to the shop\"]\n")
+		if said := w.ok("ask", action, file); said != action {
+			t.Errorf("the question about %s is %s", action, said)
+		}
+	})
+	is("person")
+	w.inOrder(w.ok("status"), action, "operator", "blocker: tool quill 1.2: missing", "action "+action+", do: Buy a quill", "none is left", "1. Go to the shop", "satelle reply "+action+" done|cannot|back NOTE")
+	w.contains(w.ok("reply", action, "done", "it is in the drawer"), "answered Buy a quill: done")
+	is("orchestrator")
+	const answered = `answered "Buy a quill" with done: it is in the drawer`
+	w.contains(w.ok("status"), answered)
+	w.contains(w.brief(w.factory), "- action "+action+", blocker: tool quill 1.2: missing: ", answered)
+	as(session, func() { w.ok("action", "resolve", action, "put it on the shelf") })
+	is("nobody")
+	if status := w.ok("status"); !regexp.MustCompile(`resolved by .+, 20\d\d-.+: put it on the shelf; it stays until its cause is gone`).MatchString(status) {
+		t.Errorf("status does not say what was done:\n%s", status)
+	}
+	as(session, func() { w.ok("ask", action, file) })
+	is("person")
+	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
+	w.until("the action leaves the list", func() bool { return len(rows()) == 0 })
+	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done")
+	w.at("done", id)
+	w.inOrder(w.ok("log", action), "raised ", "asked do about blocker for operator: Buy a quill", "none is left", "answered "+action+" done (Buy a quill)", "it is in the drawer",
+		"resolved blocker: tool quill 1.2: missing", "put it on the shelf", "asked do about", "ended blocker")
+}
+
+func (w *world) says(text string, wants ...string) {
+	w.t.Helper()
+	for _, want := range wants {
+		if !regexp.MustCompile(want).MatchString(text) {
+			w.t.Errorf("it does not say %q:\n%s", want, text)
+		}
+	}
+}
+
+const raisedOnes = `"actions":{"where":{"kind":["blocker","limit"]},"order":["id"]}`
+
+func TestAnAgentRaisesALimitAndFinishesItsWork(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	pause := filepath.Join(w.stage, "pause-raised")
+	w.write(pause, "")
+	id := w.story("Part slow", part("slow", "2", "2")+"\nbehave raise\nwrong The tests take an hour\nmends a faster disk")
+	w.serve()
+	w.until("the agent was told", func() bool { _, err := os.Stat(filepath.Join(w.stage, "raised")); return err == nil })
+	action := strings.TrimSpace(w.read("raised"))
+	if !regexp.MustCompile(`^\d+$`).MatchString(action) {
+		t.Fatalf("the agent was told %q", action)
+	}
+	step := w.items()[id].Step
+	w.says(w.ok("status"), action+` +orchestrator +limit: The tests take an hour +\d+[sm]\n`, `    slows `+id+`\n    raised by coder at step `+step+` of `+id+`, 20\d\d-.*\n    what would mend it: a faster disk\n`)
+	w.says(w.brief(w.factory), `- action `+action+`, limit: The tests take an hour: what would mend it: a faster disk`)
+	row := w.query(question(raisedOnes)).row("actions", "title", "The tests take an hour")
+	if row == nil || fmt.Sprint(row["id"]) != action || row["for"] != "orchestrator" || row["by"] != "coder" || fmt.Sprint(row["stops"]) != "["+id+"]" {
+		t.Fatalf("the question gets %v", row)
+	}
+	said, _ := row["raised"].([]any)
+	if len(said) != 1 {
+		t.Fatalf("it was raised by %v", row["raised"])
+	}
+	if by := said[0].(map[string]any); by["as"] != "agent" || by["by"] != "coder" || by["item"] != id || by["step"] != step || by["mends"] != "a faster disk" {
+		t.Errorf("it was raised by %v", by)
+	}
+	w.must(os.Remove(pause))
+	w.at("done", id)
+	w.until("the action ends with its story", func() bool { return len(w.query(question(raisedOnes)).Parts["actions"].Rows) == 0 })
+	w.says(w.ok("log", action), `raised limit for orchestrator: The tests take an hour +raised by coder at step `+step+` of `+id+`: The tests take an hour; what would mend it: a faster disk; slows `+id, `ended limit for orchestrator: The tests take an hour +`+id+` ended`)
+	if n := len(w.entries(id, "asked")); n != 0 {
+		t.Errorf("the work ended with an action %d times", n)
+	}
+	w.stop()
+}
+
+func TestASessionRaisesABlockerAboutAStoryAndOneAboutTheFactory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	id := w.story("Part one", part("one", "2", "2"))
+	w.env = append(w.env, "CLAUDECODE=1")
+	w.refused("a blocker is raised with what is wrong, and this says nothing", "raise", "blocker", "--story", id, " ")
+	w.refused(`"wish" is neither`, "raise", "wish", "No quill")
+	about := strings.TrimSpace(w.ok("raise", "blocker", "--story", id, "No quill\nThe shop is shut"))
+	factory := strings.TrimSpace(w.ok("raise", "limit", "--mends", "a second machine", "One machine is slow"))
+	if again := strings.TrimSpace(w.ok("raise", "limit", "--story", id, "--same", factory, "It waits for a place")); again != factory {
+		t.Errorf("what joined %s is %s", factory, again)
+	}
+	w.says(w.ok("status"),
+		about+` +orchestrator +blocker: No quill +\d+[sm]\n`, `    The shop is shut\n    stops `+id+`\n    raised by the orchestrator, claude, 20\d\d-`,
+		factory+` +orchestrator +limit: One machine is slow +\d+[sm]\n`, `what would mend it: a second machine\n    raised by the orchestrator, claude, .*\n    It waits for a place\n`)
+	w.says(w.ok("log", factory), `claude .*raised limit for orchestrator: One machine is slow +raised by the orchestrator, claude: One machine is slow; what would mend it: a second machine`,
+		`claude .*joined limit for orchestrator: One machine is slow +raised by the orchestrator, claude: It waits for a place; slows `+id)
+	rows := w.query(question(raisedOnes)).Parts["actions"].Rows
+	if len(rows) != 2 || fmt.Sprint(rows[0]["stops"]) != "["+id+"]" || rows[0]["for"] != "orchestrator" || len(rows[1]["raised"].([]any)) != 2 {
+		t.Errorf("the question gets %v", rows)
+	}
 }
 
 func TestTheScreenShowsABlockerWithItsNumberAndForWhomItIs(t *testing.T) {

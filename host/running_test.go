@@ -4,6 +4,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -60,24 +61,26 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	}
 	must(t, w.takeSettings(t.Context()))
 	for _, c := range []struct{ value, want string }{
-		{"machine.items=0", `machine.items cannot be "0": it is a whole number of at least 1`},
-		{"machine.items=many", "a whole number of at least 1"},
 		{"parallel.limit=1.5", "a whole number of at least 1"},
 		{"remotes.far.limit=-1", "a whole number of at least 1"},
-		{"machine.dynamic=no", "true or false"},
 		{"remotes.far.on=off", "true or false"},
 		{"machine.pressure.cpu=101", "a percentage from 0 to 100"},
 		{"machine.pressure.io=NaN", "a percentage from 0 to 100"},
 		{"machine.load.down=0s", "a length of time above 0"},
 		{"machine.load.up=soon", "a length of time above 0"},
-		{"machine.colour=1", `"machine.colour" is no running setting: they are machine.items`},
+		{"machine.colour=1", `"machine.colour" is no running setting: they are max_stories`},
 		{"remotes.moon.on=true", `"moon" is not an applied remote`},
 		{"machine.load.cpu=80", "machine.load: it needs down and up"},
 		{"machine.load.down=1m", "machine.load: it needs a limit"},
 	} {
 		refused(c.want, "", c.value)
 	}
-	refused(`"moon" is no machine of this factory`, "moon", "machine.items=1")
+	for _, machine := range []string{"", "nuc"} {
+		for _, value := range []string{"0", "-2", "1.5", "many"} {
+			refused(`max_stories cannot be "`+value+`": it is -1 or a whole number of at least 1`, machine, "max_stories="+value)
+		}
+	}
+	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
 	refused("parallel.limit is a setting of the factory", "nuc", "parallel.limit=2")
 	refused("on nuc-one: machine.load: it needs down and up", "nuc", "machine.load.cpu=80")
 
@@ -85,14 +88,14 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	if l := w.on("nuc-one").Machine.Load; l == nil || *l != (Limits{CPU: 80, Down: engine.Duration(time.Minute), Up: engine.Duration(2 * time.Minute)}) {
 		t.Errorf("the machine that is named by its short name has the limits %+v", l)
 	}
-	if l := w.on("another").Machine.Load; l != nil {
+	if l := w.on("another").Machine.Load; l == nil || !l.Assumed {
 		t.Errorf("another machine has the limits %+v", l)
 	}
 	refused("on nuc-one: machine.load and machine.pressure do not go together", "", "machine.pressure.cpu=30")
 }
 
 func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
-	values := map[string][]string{engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}}
+	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}}
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
 		files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + farAway + people,
@@ -155,7 +158,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 		base := read(t, w.Root, filepath.Join(folder, configFile)) + "[people]\nann = []\n"
 		machine := "items = 3\n[machine.load]\ncpu = 80\npressure = { io = 20 }\ndown = \"1m\"\nup = \"3m\"\n[parallel]\nlimit = 5\nhistory = \"2d\"\n"
 		files := func(machine, remotes, rest string, dynamic string) map[string]string {
-			files := map[string]string{configFile: strings.Replace(base, "items = 2\n", machine, 1) + rest, machinesFile: "[machines.\"" + name + "\"]\nalias = \"desk\"\n" + dynamic}
+			files := map[string]string{configFile: strings.Replace(base, "[machine]\n", "[machine]\n"+machine, 1) + rest, machinesFile: "[machines.\"" + name + "\"]\nalias = \"desk\"\n" + dynamic}
 			for script, text := range farScripts() {
 				files["scripts/"+script] = "#!/bin/sh\n" + text
 			}
@@ -182,6 +185,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 			here, there := w.on(name), w.on("another")
 			var far engine.Remote
 			w.Book.View(func(applied engine.Applied, _ engine.State) { far = applied.Remotes()["far"] })
+			here.Machine.Items, there.Machine.Items = nil, nil
 			return held{here.Machine, there.Machine, *here.Parallel, far.Off, far.Most, far.Start, here.Machines[name]}
 		}
 		same := func(when string, want held) {
@@ -191,7 +195,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 			}
 		}
 		was := now()
-		if was.Here.Load != nil || was.There.Load == nil || was.There.Load.CPU != 80 || was.Here.Items != 3 || was.Parallel.Limit != 5 || was.Off != own || was.Most != 1 {
+		if was.Here.Load == nil || was.Here.Load.CPU != 80 || was.Here.Most != 5 || !was.Here.Dynamic || was.Parallel.Limit != 5 || was.Off != own || was.Most != 1 {
 			t.Fatalf("the files give %+v", was)
 		}
 		must(t, w.takeSettings(t.Context()))
@@ -229,7 +233,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 		for _, e := range events {
 			if e.Operation == engine.OpRunningTaken {
 				taken++
-				if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml, machines.toml") {
+				if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml") || strings.Contains(e.Evidence, "machine.items") || strings.Contains(e.Evidence, "machine.dynamic") {
 					t.Errorf("the ledger holds %+v", e)
 				}
 			}
@@ -243,7 +247,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 	w := newTrial(t)
 	remotes, rest := inRemotesFile(strings.Replace(farAway, "most = 1\n", "", 1))
-	files := map[string]string{configFile: strings.Replace(read(t, w.Root, filepath.Join(folder, configFile)), "[machine]\nitems = 2\n", "", 1) + "[people]\nann = []\n" + rest, remotesFile: remotes}
+	files := map[string]string{configFile: strings.Replace(read(t, w.Root, filepath.Join(folder, configFile)), "[machine]\n", "", 1) + "[people]\nann = []\n" + rest, remotesFile: remotes, machinesFile: ""}
 	for name, text := range farScripts() {
 		files["scripts/"+name] = "#!/bin/sh\n" + text
 	}
@@ -251,7 +255,8 @@ func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 	for _, when := range []string{"before", "after"} {
 		c, err := w.Config(t.Context())
 		must(t, err)
-		if c.Machine.Items != 1 || c.Machine.Load != nil || c.Machine.Pressure != (Pressure{}) || c.Parallel != nil {
+		usual := Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
+		if !c.Machine.Dynamic || c.Machine.Most != 0 || c.Machine.Load == nil || *c.Machine.Load != usual || c.Machine.Pressure != (Pressure{}) || c.Parallel != nil {
 			t.Errorf("%s the first run: %+v %+v", when, c.Machine, c.Parallel)
 		}
 		w.Book.View(func(applied engine.Applied, state engine.State) {
@@ -268,4 +273,34 @@ func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 			t.Errorf("with a running setting alone the remote is %s", far)
 		}
 	})
+}
+
+func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
+	w := newTrial(t)
+	writes := func(n int) {
+		w.stories(n)
+		git(t, w.Root, "commit", "--quiet", "--all", "-m", "Set another number")
+	}
+	takes := func(when string, most int, says string) {
+		t.Helper()
+		if got := w.settings().Machine.Most; got != most {
+			t.Errorf("%s the machine takes %d, and not %d", when, got, most)
+		}
+		all, err := w.Settings(t.Context(), "")
+		must(t, err)
+		if s := all[0]; s.Key != engine.RunningMax || s.Value != strconv.Itoa(most) || s.Reason != says {
+			t.Errorf("%s the setting is %+v, and not %d: %s", when, s, most, says)
+		}
+	}
+	writes(6)
+	w.apply()
+	w.sets("", "max_stories=5")
+	takes("with a setting below the number", 5, "it is so")
+	writes(3)
+	takes("before the apply", 5, "it is so")
+	w.apply()
+	takes("after the apply", 3, "written in machines.toml, and the running setting 5 is above it")
+	writes(6)
+	w.apply()
+	takes("with the first number again", 5, "it is so")
 }

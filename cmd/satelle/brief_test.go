@@ -38,7 +38,7 @@ func (w *world) brief(dir string) string {
 
 func TestASessionIsToldWhatWaitsAndAsksTheOperatorAsTheBriefSays(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", orchestrated)
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated)
 	asks := w.story("Part asked", part("asked", "2", "2")+"\n"+asking)
 	w.serve()
 	w.action(asks)

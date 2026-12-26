@@ -268,6 +268,10 @@ func (a *App) Token(ctx context.Context, installation int64, repositories []int6
 	}
 	ctx, cancel := context.WithTimeout(ctx, patience)
 	defer cancel()
+	at, err := url.Parse(a.URL)
+	if err != nil {
+		return given, err
+	}
 	proof, err := a.proof(time.Now())
 	if err != nil {
 		return given, err
@@ -287,7 +291,7 @@ func (a *App) Token(ctx context.Context, installation int64, repositories []int6
 	if said.Token == "" || said.Ends.IsZero() {
 		return given, Fault{give, http.StatusCreated}
 	}
-	return cloud.GitToken{Token: said.Token, Ends: said.Ends}, nil
+	return cloud.GitToken{Token: said.Token, Ends: said.Ends, Host: at.Host}, nil
 }
 
 func (a *App) installation(id int64) string {

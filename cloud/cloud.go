@@ -116,6 +116,7 @@ const (
 	ActCarried     = "carried"
 	ActSlack       = "slack"
 	ActGitHub      = "github"
+	ActMachine     = "machine"
 	ActIssue       = "issue"
 	ActDetach      = "detach"
 	Yes            = "yes"
@@ -228,8 +229,6 @@ func StandIn(agents []Agent, name string) string {
 const (
 	IssueLife = 90 * 24 * time.Hour
 
-	IssueWorse   = "worse"
-	IssueBetter  = "better"
 	IssueCleared = "cleared"
 )
 
@@ -242,7 +241,6 @@ type Issue struct {
 	Level   int
 	Began   time.Time
 	Ended   time.Time
-	Cleared bool
 	Entries []IssueEntry
 }
 
@@ -393,6 +391,7 @@ type Load struct {
 	Most     int       `json:"most"`
 	Why      string    `json:"why"`
 	By       string    `json:"by,omitempty"`
+	Dynamic  bool      `json:"dynamic,omitempty"`
 }
 
 type Measure struct {
@@ -532,6 +531,13 @@ func (h Host) TakesLess() (why []string) {
 }
 
 func (l Load) Takes() string {
+	if l.Dynamic && l.Number == l.Most {
+		items := "items"
+		if l.Number == 1 {
+			items = "item"
+		}
+		return fmt.Sprintf("takes %d %s at once, dynamic: %s", l.Number, items, l.Why)
+	}
 	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
 }
 
@@ -573,6 +579,14 @@ func (p Program) String() string {
 
 func (p Program) Same(o Program) bool {
 	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
+}
+
+func (h Host) SessionHeard() time.Time {
+	var offer struct{ Session time.Time }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return time.Time{}
+	}
+	return offer.Session
 }
 
 func (h Host) Runs() *Program {
@@ -909,6 +923,8 @@ func (s Story) Named() string {
 	return strings.TrimSpace(first)
 }
 
+const OrderTrouble = "trouble"
+
 type Order struct {
 	ID    string `json:"id"`
 	What  string `json:"what"`
@@ -917,7 +933,17 @@ type Order struct {
 	Code  *Code  `json:"code,omitempty"`
 	Host  int64  `json:"host,omitempty"`
 
-	Process bool `json:"process,omitempty"`
+	Process bool   `json:"process,omitempty"`
+	Raise   *Raise `json:"raise,omitempty"`
+}
+
+type Raise struct {
+	Kind    string `json:"kind"`
+	Wrong   string `json:"wrong"`
+	Mends   string `json:"mends,omitempty"`
+	Same    uint64 `json:"same,omitempty"`
+	Agent   string `json:"agent"`
+	Session string `json:"session"`
 }
 
 type Answer struct {
@@ -951,6 +977,7 @@ type Beat struct {
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
+	Machines bool `json:"machines,omitempty"`
 	Issues   bool `json:"issues,omitempty"`
 
 	Attachments bool `json:"attachments,omitempty"`
@@ -967,6 +994,8 @@ type Naming struct {
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
 	Orders []Order `json:"orders,omitempty"`
+	Left   []Host  `json:"left,omitempty"`
+	Others bool    `json:"others,omitempty"`
 }
 
 type Reader interface {
@@ -1061,6 +1090,7 @@ type AskGitToken struct {
 type GitToken struct {
 	Token string    `json:"token"`
 	Ends  time.Time `json:"ends"`
+	Host  string    `json:"host"`
 }
 
 type GitHubInstallation struct {
@@ -1084,14 +1114,17 @@ type GitHubChange struct {
 }
 
 type Fault struct {
-	Status int    `json:"-"`
-	Text   string `json:"fault"`
+	Status  int    `json:"-"`
+	Text    string `json:"fault"`
+	Removed bool   `json:"removed,omitempty"`
 }
+
+var ErrRemoved = Fault{Status: http.StatusNotFound, Text: "this machine was removed from this factory, and satelle join brings it back", Removed: true}
 
 func (f Fault) Error() string { return f.Text }
 
 func Refuse(status int, format string, args ...any) error {
-	return Fault{status, fmt.Sprintf(format, args...)}
+	return Fault{Status: status, Text: fmt.Sprintf(format, args...)}
 }
 
 type Asked struct {

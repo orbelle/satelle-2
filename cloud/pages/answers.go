@@ -429,7 +429,7 @@ func (k *kept) lineOf(l line) LineAnswer {
 	a.What = a.More.part(l.Says(), sizeBrief, "now")
 	a.Worker = a.More.part(l.Worker, sizeName, "now")
 	if l.Who != "" {
-		a.Who = a.More.part(l.on(k.hosts), sizeName, "now")
+		a.Who = a.More.part(k.whoOf(l), sizeName, "now")
 	}
 	a.Why = a.More.cut(l.Why, sizeBrief, fmt.Sprintf("ask %d", l.Ask))
 	return a
@@ -545,7 +545,7 @@ func (k *kept) nowOf(id string) string {
 	for _, l := range k.now[id] {
 		text := strings.TrimSuffix(l.Says()+": "+l.Why, ": ")
 		if l.Who != "" {
-			text += " (" + l.on(k.hosts) + ", on " + cloud.Called(l.Worker, k.hosts) + ")"
+			text += " (" + k.whoOf(l) + ", on " + k.called(l.Where) + ")"
 		}
 		said = append(said, text)
 	}
@@ -973,13 +973,13 @@ func (k *kept) whole(ctx context.Context, id, of string) (page, text string, err
 	case "event ":
 		for _, e := range k.log[id] {
 			if name == strconv.FormatUint(e.Sequence, 10) {
-				return page + "?event=" + name + "#ledger", eventText(e, k.hosts), nil
+				return page + "?event=" + name + "#ledger", k.eventText(e), nil
 			}
 		}
 	}
 	return "", "", missing
 }
 
-func eventText(e ledger.Event, hosts []cloud.Host) string {
-	return fmt.Sprintf("%s by %s on %s\n%s", e.Operation, e.Actor, cloud.Called(e.Host, hosts), e.Evidence)
+func (k *kept) eventText(e ledger.Event) string {
+	return fmt.Sprintf("%s by %s on %s\n%s", e.Operation, e.Actor, k.called(e.Host), e.Evidence)
 }

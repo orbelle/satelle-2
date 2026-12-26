@@ -58,6 +58,7 @@ type Action struct {
 	Skill       string     `json:",omitempty"`
 	Person      string     `json:",omitempty"`
 	Worker      string     `json:",omitempty"`
+	Machine     string     `json:",omitempty"`
 	Session     string     `json:",omitempty"`
 	Family      string     `json:",omitempty"`
 	Writes      []string   `json:",omitempty"`
@@ -108,6 +109,8 @@ type Action struct {
 }
 
 func (a Action) Event() uint64 { return a.seq }
+
+func (a Action) Where() string { return cmp.Or(a.Machine, a.Worker) }
 
 func (a Action) Who() string { return cmp.Or(a.Agent, a.Gate, a.Command) }
 

@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -46,11 +47,7 @@ type Issue struct {
 	Since   time.Time
 	Until   time.Time
 	On      []Machine
-	Item    string
-	Agent   *Agent
 	Waits   []string
-	After   engine.Duration
-	Acted   bool
 }
 
 type Finder struct {
@@ -60,7 +57,6 @@ type Finder struct {
 	Full    *engine.Full
 	Stalls  []engine.Stall
 	At      time.Time
-	Acted   func(item, queue string) bool
 }
 
 func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
@@ -76,7 +72,7 @@ func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
 		all = append(all, Machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Remote: r})
 	}
 	for _, r := range state.OpenRemotes() {
-		if !shown[r.ID] {
+		if !shown[r.ID] && r.Joined.IsZero() {
 			all = append(all, Machine{Called: r.ID, Short: r.ID, Remote: r})
 		}
 	}
@@ -126,6 +122,20 @@ func GoneOf(hosts []cloud.Host) (gone []string) {
 	return gone
 }
 
+func LeftOf(hosts []cloud.Host, state engine.State) (left []string) {
+	if len(hosts) == 0 {
+		return nil
+	}
+	for _, t := range state.Schedules {
+		for worker := range t.Runs {
+			if _, numbered := cloud.Recorded(worker); numbered && !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Worker() == worker }) {
+				left = with(left, worker)
+			}
+		}
+	}
+	return left
+}
+
 func Late(s engine.Stall) int64 { return s.Late().Add(time.Second - 1).Unix() }
 
 func (m Machine) FullBy() string {
@@ -141,29 +151,17 @@ func (m Machine) FullBy() string {
 	return fmt.Sprintf("with all its %d places", most)
 }
 
-func (f Finder) Issues() (found []Issue) {
-	all := Machines(f.Hosts, f.State)
+func Unanswered(hosts []cloud.Host, state engine.State) (found []Issue) {
+	if _, led := cloud.PrimeOf(hosts); led {
+		return nil
+	}
+	all := Machines(hosts, state)
 	works := Able(all)
 	for _, m := range all {
-		found = append(found, OfMachine(m, works)...)
-	}
-	crew := Agents(f.Hosts, f.At)
-	for _, a := range crew {
-		found = append(found, f.OfAgent(a, crew, works)...)
-	}
-	found = append(found, shortOfRoom(f.Hosts, all)...)
-	if prime, led := cloud.PrimeOf(f.Hosts); led {
-		for _, id := range prime.Nowhere() {
-			if it := f.State.Items[id]; it != nil && !it.Ended {
-				found = append(found, f.ofStep(it, prime.Waits()[id]))
-			}
+		if m.Gone {
+			found = append(found, OfMachine(m, works)...)
 		}
 	}
-	found = append(append(found, f.fullBacklog()...), f.stalls()...)
-	for _, id := range f.State.Order {
-		found = append(found, f.ofMessages(f.State.Items[id])...)
-	}
-	slices.SortStableFunc(found, func(a, b Issue) int { return cmp.Or(b.Level-a.Level, strings.Compare(a.Name, b.Name)) })
 	return found
 }
 
@@ -174,18 +172,6 @@ func (f Finder) title(id string) string {
 	return id
 }
 
-func (f Finder) ofStep(it *engine.Item, why string) Issue {
-	return Issue{Key: "issue-step-" + it.ID, Name: f.title(it.ID), Trouble: "cannot be done", Level: Stops, For: engine.ForOrchestrator, Acted: f.Acted(it.ID, ""),
-		Follows: f.title(it.ID) + " waits at " + it.Step, Reason: why, Item: it.ID}
-}
-
-func (f Finder) ofMessages(it *engine.Item) (found []Issue) {
-	for _, m := range it.Messages {
-		found = append(found, f.ofMessage(it, m)...)
-	}
-	return found
-}
-
 func (f Finder) ofMessage(it *engine.Item, m engine.Message) []Issue {
 	if m.State != engine.MessageWaits || m.Reason == "" {
 		return nil
@@ -194,11 +180,31 @@ func (f Finder) ofMessage(it *engine.Item, m engine.Message) []Issue {
 	if staff.NeedsPerson(m.Reason) {
 		who = engine.ForPerson
 	}
-	return []Issue{{Key: fmt.Sprintf("issue-message-%d", m.ID), Name: f.title(it.ID), Trouble: "not sent", Level: Slows, For: who, Acted: f.Acted(it.ID, ""),
-		Follows: "A message to whoever asked for " + f.title(it.ID) + " waits", Reason: m.Reason, Since: m.Stood, Item: it.ID}}
+	return []Issue{{Key: fmt.Sprintf("issue-message-%d", m.ID), Name: f.title(it.ID), Trouble: "not sent", Level: Slows, For: who,
+		Follows: "A message to whoever asked for " + f.title(it.ID) + " waits", Reason: m.Reason, Since: m.Stood}}
 }
 
 func (i Issue) away() bool { return strings.HasPrefix(i.Key, "issue-away-") }
+
+func Was(issue string, t engine.Trouble) bool {
+	key := strings.TrimPrefix(issue, "issue-")
+	kind, name, _ := strings.Cut(key, "-")
+	begins := func(with string) bool { return strings.HasPrefix(t.Key, with) }
+	switch kind + "-" {
+	case ofLack:
+		return begins(ofLack) && slices.ContainsFunc(t.Machines, func(machine string) bool {
+			h, ok := cloud.Recorded(machine)
+			return ok && strconv.FormatInt(h.ID, 10) == name
+		})
+	case ofLimit, ofFailing:
+		return begins(key + " ")
+	case ofFull:
+		return begins(ofFull)
+	case ofStep:
+		return (begins(ofStep) || begins(ofLack)) && slices.Contains(t.Items, name)
+	}
+	return t.Key == key
+}
 
 func (i Issue) limits() bool { return strings.HasPrefix(i.Key, "issue-limit-") }
 
@@ -266,11 +272,7 @@ func shortOfRoom(hosts []cloud.Host, all []Machine) []Issue {
 	if !ok || room == nil {
 		return nil
 	}
-	wait := "1 item waits for a place, since "
-	if room.Items != 1 {
-		wait = fmt.Sprintf("%d items wait for a place, the first since ", room.Items)
-	}
-	i := Issue{Key: "issue-room", Name: "room", Trouble: "short of room", Level: Slows, For: nobody, Since: room.Since, Follows: wait + utc(room.Since)}
+	i := Issue{Key: "issue-room", Name: "room", Trouble: "short of room", Level: Slows, For: nobody, Since: room.Since, Follows: "Items that are ready wait for a place on a machine"}
 	var by []string
 	for _, m := range all {
 		if m.ID != 0 && slices.Contains(room.Full, m.ID) {
@@ -290,47 +292,8 @@ func (f Finder) fullBacklog() []Issue {
 	if f.Full == nil || len(f.Full.Waits) == 0 {
 		return nil
 	}
-	wait := "1 story waits"
-	if n := len(f.Full.Waits); n != 1 {
-		wait = fmt.Sprintf("%d stories wait", n)
-	}
 	return []Issue{{Key: "issue-full", Name: f.Full.Step, Trouble: "full", Level: Slows, For: engine.ForOrchestrator, Reason: f.Full.Reason, Waits: f.Full.Waits,
-		Follows: wait + " to get in at " + f.Full.Step + ", and room comes when one there starts or ends"}}
-}
-
-func (f Finder) stalls() (found []Issue) {
-	for _, s := range f.Stalls {
-		if Late(s) > f.At.Unix() {
-			continue
-		}
-		waits := slices.DeleteFunc(slices.Clone(s.Waits), func(id string) bool { return f.Acted(id, "") })
-		i := Issue{Trouble: "nothing moves", Level: Slows, For: s.For, Since: s.Since, After: s.After, Acted: len(waits) == 0 || s.Queue != "" && f.Acted("", s.Queue)}
-		if s.For == engine.ForHold {
-			i.For = nobody
-		}
-		if i.Waits = waits; len(waits) == 0 {
-			i.Waits = s.Waits
-		}
-		at := "in queue " + s.Queue
-		if i.Key, i.Name = "issue-queue-"+s.Queue, s.Queue; s.Queue == "" {
-			at = "at " + s.Step + " of " + s.Workflow
-			i.Key, i.Name = "issue-parked-"+s.Workflow+"-"+s.Step, s.Step
-		}
-		wait, hold := "1 waits ", "it holds "
-		if n := len(i.Waits); n != 1 {
-			wait, hold = fmt.Sprintf("%d wait ", n), "they hold "
-		}
-		others := "no others back"
-		switch {
-		case s.Holds == 1:
-			others = "1 other back"
-		case s.Holds > 1:
-			others = fmt.Sprintf("%d others back", s.Holds)
-		}
-		i.Follows = wait + at + ", none has moved on since " + utc(s.Since) + ", and " + hold + others
-		found = append(found, i)
-	}
-	return found
+		Follows: "Stories wait to get in at " + f.Full.Step + ", and room comes when one there starts or ends"}}
 }
 
 func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) {
@@ -372,7 +335,7 @@ func (f Finder) OfAgent(a Agent, crew []Agent, works []Machine) (found []Issue) 
 		if len(on) == 0 {
 			return
 		}
-		i := Issue{Key: "issue-" + kind + "-" + a.Name, Name: a.Name, Trouble: trouble, Level: level, For: who, Follows: follows, On: on, Agent: &a}
+		i := Issue{Key: "issue-" + kind + "-" + a.Name, Name: a.Name, Trouble: trouble, Level: level, For: who, Follows: follows, On: on}
 		if harmless {
 			i.Level = Harmless
 		}

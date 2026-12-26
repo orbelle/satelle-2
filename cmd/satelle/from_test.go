@@ -16,7 +16,7 @@ func newSource(t *testing.T) (w *world, source, bare string) {
 	t.Helper()
 	w = newWorld(t)
 	w.edit("satelle.toml", "[repositories.child]", "[secrets.IMAGES]\ncommand = \"vault\"\n\n[repositories.child]\nsecrets = [\"IMAGES\"]")
-	w.edit("satelle.toml", "items = 4", "items = 3\nchange_wait = \"7m\"")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\nchange_wait = \"7m\"\n")
 	w.edit("workflows/factory.toml", `command = "story-shape"`, "command = \"story-shape\"\nsecrets = [\"IMAGES\"]")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\nrepository = \"child\"\nworkflow = \"delivery\"\n\n[depends]")
 	w.script(w.path("scripts/vault"), `cat "$STAGE/vault"`)
@@ -81,7 +81,7 @@ func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 	listed := func(dir, commit string) string {
 		var lines []string
 		for line := range strings.Lines(w.git(dir, "ls-tree", "-r", commit+":.satelle")) {
-			if line = strings.TrimSpace(line); !strings.HasSuffix(line, "\tsatelle.toml") {
+			if line = strings.TrimSpace(line); !strings.HasSuffix(line, "\tsatelle.toml") && !strings.HasSuffix(line, "\tmachines.toml") {
 				lines = append(lines, line)
 			}
 		}
@@ -108,7 +108,7 @@ func TestInitTakesTheCommittedFolderOfAnotherFactory(t *testing.T) {
 		if got, want := listed(w.factory, "HEAD"), listed(source, x.commit); got != want {
 			t.Errorf("%s: it holds\n%s\nand not\n%s", name, got, want)
 		}
-		for _, line := range []string{"items = 3", "change_wait = '7m'"} {
+		for _, line := range []string{"change_wait = '7m'"} {
 			if !strings.Contains(w.file("satelle.toml"), line) {
 				t.Errorf("%s: the machine is not taken:\n%s", name, w.file("satelle.toml"))
 			}
@@ -364,7 +364,6 @@ command = "vault"
 func TestAFactoryStartedFromAnotherKeepsItsHardLimit(t *testing.T) {
 	t.Parallel()
 	w, source, _ := newSource(t)
-	w.edit("satelle.toml", "items = 3\n", "")
 	w.edit("satelle.toml", "[repositories.child]", "[parallel]\nlimit = 6\nhistory = \"3d\"\n\n[repositories.child]")
 	w.commit(source, "Set the hard limit")
 	w.fresh("limited")

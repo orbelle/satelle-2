@@ -12,7 +12,7 @@ import (
 
 func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 	acts := []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "answer", "seen", "explain", "setting", "start", "serve",
-		"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}
+		"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise"}
 	for _, c := range []struct {
 		who  string
 		call Caller
@@ -20,7 +20,7 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 	}{
 		{"a person", Caller{Actor: engine.Actor{Name: "ann", Kind: ledger.KindPerson}}, acts},
 		{"an orchestrator's agent", Caller{Actor: engine.Actor{Name: "claude", Kind: ledger.KindAgent}}, []string{"message tell", "message answer", "message decline", "trial", "apply", "story new", "request", "story revise", "story tag", "story contributor", "move", "adopt", "setting", "start", "serve",
-			"message write", "message receive", "message take", "message sent", "message delivered", "message failed"}},
+			"message write", "message receive", "message take", "message sent", "message delivered", "message failed", "raise"}},
 		{"a script of a step", Caller{Actor: satelle, Inside: ofScript}, []string{"apply", "story new", "request", "story revise",
 			"message receive", "message take", "message sent", "message delivered", "message failed"}},
 		{"a script of a step that allows trials", Caller{Actor: satelle, Inside: ofScript, Trials: true}, []string{"trial", "move", "apply", "story new", "request", "story revise",
@@ -28,8 +28,8 @@ func TestAPersonMayDoEveryActAndAnAgentOrScriptOnlyItsPart(t *testing.T) {
 		{"a script of a trial", Caller{Actor: satelle, Inside: ofScript, OfTrial: true}, []string{"story new", "request", "story revise"}},
 		{"a script of a gate", Caller{Actor: satelle, Inside: ofGate}, nil},
 		{"a script of a gate at such a step", Caller{Actor: satelle, Inside: ofGate, Trials: true}, nil},
-		{"an agent of a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent}, nil},
-		{"an agent at such a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent, Trials: true}, nil},
+		{"an agent of a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent}, []string{"raise"}},
+		{"an agent at such a step", Caller{Actor: engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, Inside: ofAgent, Trials: true}, []string{"raise"}},
 	} {
 		for _, act := range acts {
 			if err := MayAct(c.call, act); (err == nil) != slices.Contains(c.may, act) {

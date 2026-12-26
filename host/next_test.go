@@ -151,7 +151,8 @@ func TestAnUrgentStoryStartsWhileManyWaitButNotAboveTheHardLimit(t *testing.T) {
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": strings.Replace(twoSteps, "command = \"hold\"", "command = \"small\"\ngates = [\"seen\"]", 1),
 		"workflows/seen.toml": strings.Split(seen, "[[workflows.rule]]")[0], "workflows/rules.toml": rushed, "scripts/look": "#!/bin/sh\n"})
-	w.parallel("items = 2\n", "[parallel]\nlimit = 3\nwaiting = 1\n")
+	w.stories(3)
+	w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 3\nwaiting = 1\n")
 	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4", "sto_new", "sto_hot"} {
 		c := engine.Created{Title: id, Repository: "child"}
 		if id == "sto_hot" {

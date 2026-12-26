@@ -3,7 +3,6 @@ package pages_test
 import (
 	"encoding/json"
 	"errors"
-	"html"
 	"net/http"
 	"strings"
 	"testing"
@@ -12,7 +11,6 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/pages"
-	"github.com/orbelle/satelle/v2/engine"
 )
 
 const changes = "/f/fac_1/changes"
@@ -95,19 +93,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	if w.mark("?less=1") == taking {
 		t.Error("another limit at the same number does not change the mark of the pages that show it")
 	}
-	short := nuc
-	short.Offer = roomIn(nuc.Offer, `{"items":1,"since":"2026-12-24T11:02:00Z","full":[4]}`)
-	w.source.beat(short, attic)
-	if w.mark("") != narrow || w.mark("?less=1") == troubles {
-		t.Error("work that waits for a place changes the mark of a page that does not show it, or not that of Active")
-	}
-
-	w.source.issues = []troubled{{cloud.Issue{ID: "iss_00000001", Key: "issue-room", Level: 1}, map[string]bool{"ann": true}}}
 	w.source.beat(nuc, attic)
+	w.source.cleared = map[string][]uint64{"ann": {7}}
 	if w.mark("") != narrow || w.mark("?less=1") == troubles {
-		t.Error("a cleared issue changes the mark of a page that does not show it, or not that of Active")
+		t.Error("a limit that was cleared changes the mark of a page that does not show it, or not that of Active")
 	}
-	w.source.issues = nil
+	w.source.cleared = nil
 
 	gone, prime, fails := attic, attic, nuc
 	gone.Gone = true
@@ -156,55 +147,4 @@ func TestAnAskingThatCannotBeAnsweredSaysSoAC3(t *testing.T) {
 			t.Errorf("AC3: with %v the list is not shown, or has a mark", fault)
 		}
 	}
-}
-
-func TestAnOpenPageIsToldToFetchItselfOnceAWaitBecomesAnIssue(t *testing.T) {
-	synctest.Test(t, func(t *testing.T) {
-		for path, shown := range map[string]string{home: `id="issue-queue-monday"`, "/f/": `>Issues</a></dt> <dd class="tone-waiting">1</dd>`} {
-			w := slowed(t, func(set *engine.Set) {
-				monday := set.Queues["monday"]
-				monday.Min = 5
-				set.Queues["monday"] = monday
-			})
-			w.raise("sto_1")
-			w.queued("sto_1")
-			w.follows()
-			var ask, mark string
-			open := func() (body string) {
-				t.Helper()
-				body = w.page(path)
-				ask, mark = html.UnescapeString(between(body, `data-ask="`, `"`)), between(body, `data-mark="`, `"`)
-				return body
-			}
-			told := func() bool {
-				t.Helper()
-				var said struct{ Mark string }
-				read := w.source.calls
-				w.must(json.Unmarshal([]byte(w.page(ask)), &said))
-				if said.Mark == "" || w.source.calls != read {
-					t.Fatalf("%s: an asking answers %q and reads the ledger %d times", path, said.Mark, w.source.calls-read)
-				}
-				return said.Mark != mark
-			}
-			if body := open(); strings.Contains(body, shown) || told() {
-				t.Errorf("%s: at first it shows the issue, or is told to fetch itself", path)
-			}
-			elapse(2*time.Hour - time.Second)
-			if told() {
-				t.Errorf("%s: it is told to fetch itself before the time is over", path)
-			}
-			elapse(time.Second)
-			if !told() {
-				t.Errorf("%s: it is not told to fetch itself once the time is over", path)
-			}
-			elapse(10 * time.Second)
-			if body := open(); !strings.Contains(body, shown) || told() {
-				t.Errorf("%s: the new page does not show the issue, or is told to fetch itself again", path)
-			}
-			elapse(time.Hour)
-			if told() {
-				t.Errorf("%s: it is told to fetch itself again later", path)
-			}
-		}
-	})
 }

@@ -221,12 +221,11 @@ func (m machine) alias() string {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Dynamic", "Most stories", "Whose", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Max stories", "Whose", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
-		dynamic, most := p.running(m)
-		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "dynamic", Label: "dynamic", Text: dynamic}, cell{Class: "most", Label: "most stories", Text: most}, cell{Class: "whose", Text: cmp.Or(m.whose(), none)})
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "most", Label: "max stories", Text: p.stories(m)}, cell{Class: "whose", Text: cmp.Or(m.whose(), none)})
 		r.Cells = append(r.Cells, p.facts(m)...)
 		t.Rows = append(t.Rows, r)
 	}
@@ -267,6 +266,7 @@ func (p page) showMachine(v *item, m machine) {
 	v.Title, v.Fields, v.Settings = m.Called, p.machine(m), p.settingsOf(m)
 	if m.ID != 0 {
 		v.Leads = point{Href: p.search(ofMachine, m.Called), Text: "Its stories"}
+		v.Remove = p.removal(m)
 	}
 }
 
@@ -411,7 +411,9 @@ func (p page) showAgent(v *item, a query.Agent) {
 }
 
 func filledIn(fields ...field) []field {
-	return slices.DeleteFunc(fields, func(f field) bool { return f.Text == "" && f.At.IsZero() && len(f.Names)+len(f.Chips)+len(f.List) == 0 })
+	return slices.DeleteFunc(fields, func(f field) bool {
+		return f.Text+f.Copy == "" && f.At.IsZero() && len(f.Names)+len(f.Chips)+len(f.List) == 0
+	})
 }
 
 func (p page) agent(h cloud.Host, on cloud.Agent) field {

@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func quillLacks(kind string, items ...string) Trouble {
@@ -85,9 +87,181 @@ func TestAnAnswerToABlockerIsRefusedWithWhatEndsIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, manned(startingAt(t, "plan")))
 	id := w.finds(quillLacks(KindBlocker, "sto_1"))[0].ID
-	want := fmt.Sprintf("action %d is a blocker that satelle raised: it takes no answer, and ends by itself when its cause is gone", id)
+	want := fmt.Sprintf("action %d is a blocker that satelle raised, and is for the orchestrator: satelle ask %d FILE puts a question about it to the operator, and satelle action resolve %d REASON says what became of it", id, id, id)
 	w.refused(w.book.Reply(id, "done", "it is there", owner), want)
 	w.refused(w.book.Withdraw(id, "it is there", orchestrator), want)
+	w.refused(w.book.Release(id, "it is there", orchestrator), want)
 	w.finds()
-	w.refused(w.book.Reply(id, "done", "it is there", owner), "there is no open action")
+	w.refused(w.book.Reply(id, "done", "it is there", owner), fmt.Sprintf("there is no open action %d: its cause is gone", id))
+	w.create("sto_1", Created{})
+	about := w.raisesAs(orchestrator, limitOn("sto_1"), 0)
+	deal := func(id uint64) string {
+		return fmt.Sprintf("action %d is a limit that %s raised, and is for the orchestrator: satelle ask %d FILE puts a question about it to the operator, and satelle action resolve %d REASON says what became of it", id, orchestrator.Name, id, id)
+	}
+	w.refused(w.book.Reply(about, "done", "it is there", owner), deal(about)+"; it ends by itself when no story that it is about is open: sto_1")
+	factory := w.raisesAs(orchestrator, limitOn(""), 0)
+	if err := w.book.Reply(factory, "done", "it is there", owner); err == nil || !strings.HasSuffix(err.Error(), deal(factory)) {
+		t.Errorf("an answer to one about the factory gets %v", err)
+	}
+}
+
+func TestAResolvedTroubleEndsUnlessSatelleFoundIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "code")))
+	coder := Actor{Name: w.begun("sto_1").Agent, Kind: ledger.KindAgent}
+	raised := w.raisesAs(coder, blockerOn("sto_1"), 0)
+	limit, blocker := quillLacks(KindLimit), quillLacks(KindBlocker, "sto_1")
+	found := w.finds(limit)
+	if len(found) != 2 {
+		t.Fatalf("a round of satelle leaves %+v", found)
+	}
+	id := found[1].ID
+	w.refused(w.book.Resolve(id, " ", orchestrator), "a limit is resolved with a reason")
+	w.refused(w.book.Resolve(id, "installed", coder), coder.Name+" is neither")
+	w.refused(w.book.Resolve(id+1, "installed", orchestrator), "there is no open action")
+	w.must(w.book.Resolve(raised, "the key is in the vault", orchestrator))
+	w.refused(w.book.Resolve(raised, "again", orchestrator), "conductor resolved it: the key is in the vault")
+
+	w.pass(time.Minute)
+	w.must(w.book.Resolve(id, "installed quill on nuc", orchestrator))
+	at := w.now()
+	w.pass(time.Minute)
+	limit.Machines = []string{"nuc (host 1)", "desk (host 2)"}
+	left := w.finds(limit)
+	if len(left) != 1 || left[0].ID != id || left[0].Whose() != ForNobody || len(left[0].Machines) != 2 {
+		t.Fatalf("what stays is %+v", left)
+	}
+	if done := left[0].Done; done == nil || *done != (Handled{By: orchestrator.Name, At: at, Reason: "installed quill on nuc"}) {
+		t.Errorf("what was done is %+v", done)
+	}
+	if worse := w.finds(blocker)[0]; worse.ID != id || worse.Whose() != ForOrchestrator || worse.Done == nil || worse.Done.Reason != "installed quill on nuc" {
+		t.Errorf("once it is worse it is for %s: %+v", worse.Whose(), worse)
+	}
+	if over := w.finds(); len(over) != 0 {
+		t.Errorf("without its cause there is still %+v", over)
+	}
+}
+
+func TestAQuestionAboutATroubleNeedsTheFormOfADoOrADecide(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "plan")))
+	id := w.finds(quillLacks(KindBlocker, "sto_1"))[0].ID
+	with := func(c *Call, change func(*Call)) Call { change(c); return *c }
+	for want, c := range map[string]Call{
+		"it has no title":                   with(toDo(), func(c *Call) { c.Title = "" }),
+		"it has no reason":                  with(toDo(), func(c *Call) { c.Reason = " " }),
+		"a do has steps":                    with(toDo(), func(c *Call) { c.Steps = nil }),
+		"and this has none":                 with(toDecide(), func(c *Call) { c.Options = nil }),
+		"with one option":                   with(toDecide(), func(c *Call) { c.Options = c.Options[:1] }),
+		"exactly one option":                with(toDecide(), func(c *Call) { c.Options = []Option{{Title: "a", Follows: "b"}, {Title: "c", Follows: "d"}} }),
+		"is a do or a decide":               {Kind: CallAllow, Title: "t", Reason: "r", Act: "a", Target: "b", Refused: "c"},
+		"no item that an answer could move": with(toDo(), func(c *Call) { c.Moves = []CallMove{{Answer: ReplyDone, To: "code"}} }),
+	} {
+		w.refused(w.book.AskAbout(id, c, orchestrator), want)
+		if now := w.trouble(id); now.Call != nil || now.Whose() != ForOrchestrator {
+			t.Errorf("after %q it is %+v", want, now)
+		}
+	}
+	w.refused(w.book.AskAbout(id, *toDo(), Actor{Name: "coder", Kind: ledger.KindAgent}), "coder is neither")
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	w.refused(w.book.AskAbout(id, *toDecide(), orchestrator), "has an open question already")
+}
+
+func TestATroubleGoesToTheOperatorAndComesBackWithTheAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "plan")))
+	found := quillLacks(KindBlocker, "sto_1")
+	id := w.finds(found)[0].ID
+	w.must(w.book.AskAbout(id, *toDecide(), orchestrator))
+	if all := w.finds(found); len(all) != 1 || all[0].ID != id || all[0].Whose() != ForPerson || all[0].Entry().Asks != Operator || all[0].Call.Title != toDecide().Title {
+		t.Fatalf("once it is passed on there is %+v", all)
+	}
+	w.refused(w.book.Resolve(id, "installed", orchestrator), "while the operator is asked")
+	w.refused(w.book.Reply(id, "1", "it is best", orchestrator), "is answered by the operator")
+	w.refused(w.book.Reply(id, "done", "", owner), "the answers are 1, 2, none, back")
+	w.refused(w.book.Reply(id, "back", "", owner), "with a note")
+	w.pass(time.Minute)
+	w.must(w.book.Reply(id, "2", "it is cheaper", owner))
+	now := w.trouble(id)
+	if a := now.Answered; now.Whose() != ForOrchestrator || now.Call != nil || a == nil || a.By != owner.Name || a.Answer != "2" || a.Note != "it is cheaper" || !a.At.Equal(w.now()) || a.Call.Title != toDecide().Title {
+		t.Errorf("after the answer it is %+v", now)
+	}
+	w.refused(w.book.Reply(id, "1", "", owner), "since ann answered it with 2: ")
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	if again := w.trouble(id); again.Whose() != ForPerson || again.Answered != nil {
+		t.Errorf("asked again it is %+v", again)
+	}
+	w.must(w.book.Reply(id, "done", "", owner))
+	w.must(w.book.Resolve(id, "it is ordered", orchestrator))
+	if done := w.trouble(id); done.Whose() != ForNobody || done.Answered != nil {
+		t.Errorf("once it is resolved it is %+v", done)
+	}
+}
+
+func TestAQuestionAboutATroubleEndsWithItsCause(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "plan")))
+	id := w.finds(quillLacks(KindBlocker, "sto_1"))[0].ID
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	if left := w.finds(); len(left) != 0 {
+		t.Fatalf("without its cause there is still %+v", left)
+	}
+	w.refused(w.book.Reply(id, "done", "", owner), fmt.Sprintf("there is no open action %d: its cause is gone", id))
+}
+
+func TestAQuestionAboutATroubleTakesARoomOfTheOperator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, allowing(startingAt(t, "code"), 1))
+	w.create("sto_1", Created{})
+	w.create("sto_2", Created{})
+	w.asks("sto_1", toDo())
+	id := w.finds(quillLacks(KindBlocker, "sto_1"))[0].ID
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	w.asks("sto_2", toDo())
+	w.opened("sto_1")
+	if t := w.trouble(id); t.Asked() || t.Whose() != ForOrchestrator {
+		w.t.Fatalf("beside the question of an item it is %+v", t.Call)
+	}
+	w.refused(w.book.Reply(id, "done", "", owner), NoRoom)
+	w.replies("sto_1", "done", "")
+	w.opened()
+	if t := w.trouble(id); !t.Asked() {
+		w.t.Fatalf("once there is room it is %+v", t.Call)
+	}
+	w.must(w.book.Reply(id, "done", "", owner))
+	w.opened("sto_2")
+}
+
+func TestOneWhoJoinsAResolvedTroubleBringsItBackToTheOrchestrator(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "plan")))
+	w.create("sto_1", Created{})
+	found := quillLacks(KindBlocker, "sto_9")
+	id := w.finds(found)[0].ID
+	w.must(w.book.Resolve(id, "installed quill on nuc", orchestrator))
+	w.raisesAs(orchestrator, limitOn("sto_1"), id)
+	if now := w.finds(found); len(now) != 1 || now[0].ID != id || now[0].Whose() != ForOrchestrator || now[0].Done == nil || now[0].Done.Reason != "installed quill on nuc" {
+		t.Errorf("once somebody joined it is %+v", now)
+	}
+}
+
+func TestAQuestionAboutARaisedTroubleOutlivesALookAndEndsWithItsStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, manned(startingAt(t, "code")))
+	w.create("sto_1", Created{})
+	w.create("sto_2", Created{})
+	id := w.raisesAs(orchestrator, blockerOn("sto_1"), 0)
+	w.must(w.book.AskAbout(id, *toDo(), orchestrator))
+	w.raisesAs(orchestrator, limitOn("sto_2"), id)
+	for _, story := range []string{"sto_1", "sto_2"} {
+		if now := w.finds(); len(now) != 1 || now[0].ID != id || now[0].Whose() != ForPerson {
+			t.Fatalf("while %s is open there is %+v", story, now)
+		}
+		w.must(w.book.Move(story, "cancelled", "", "not needed", owner))
+		w.until(story, "cancelled")
+	}
+	if left := w.finds(); len(left) != 0 {
+		t.Fatalf("without its stories there is still %+v", left)
+	}
+	w.refused(w.book.Reply(id, "done", "", owner), fmt.Sprintf("there is no open action %d: sto_2 ended", id))
 }

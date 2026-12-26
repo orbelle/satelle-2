@@ -11,7 +11,7 @@ func fits(Running) error { return nil }
 
 func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *testing.T) {
 	w := newWorld(t, far())
-	const key = "machine.items"
+	const key = "max_stories"
 	holds := func(machine, want, by, reason string, at time.Time) {
 		t.Helper()
 		for _, b := range []*Book{w.book, w.another("host-2").Book} {
@@ -42,8 +42,8 @@ func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *te
 	holds("nuc", "4", "ann", "it is hot", own)
 	holds("home", "8", "ann", "it is late", all)
 
-	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "nuc", To: "4"}}, "again", fits, owner), "machine.items on nuc is 4 already")
-	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "home"}}, "why", fits, owner), "machine.items on home is not set")
+	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "nuc", To: "4"}}, "again", fits, owner), "max_stories on nuc is 4 already")
+	w.refused(w.book.SetRunning([]RunningChange{{Key: key, Machine: "home"}}, "why", fits, owner), "max_stories on home is not set")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, To: "5"}, {Key: key, To: "6"}}, "why", fits, owner), "named twice")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, To: "5"}}, " ", fits, owner), "needs a reason")
 	w.refused(w.book.SetRunning([]RunningChange{{Key: key, To: "5"}}, "why", func(r Running) error {
@@ -69,7 +69,7 @@ func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t 
 	set.People = map[string][]string{"ann": {"admin"}, "bo": {"maker"}}
 	w := newWorld(t, set)
 	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
-	changes := []RunningChange{{Key: "machine.items", To: "2"}}
+	changes := []RunningChange{{Key: "max_stories", To: "2"}}
 	w.refused(w.book.SetRunning(changes, "why", fits, bystander), "this needs the right answer")
 	for _, by := range []Actor{{Name: "coder", Kind: ledger.KindAgent}, Client("Claude for ann", "ann")} {
 		w.refused(w.book.SetRunning(changes, "why", fits, by), "which only a person has")
@@ -78,7 +78,7 @@ func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t 
 	if got := roleOf(t, w.store); got != "admin" {
 		t.Errorf("ann changes it as %q", got)
 	}
-	w.must(w.book.SetRunning([]RunningChange{{Key: "machine.items", To: "3"}}, "why", fits, orchestrator))
+	w.must(w.book.SetRunning([]RunningChange{{Key: "max_stories", To: "3"}}, "why", fits, orchestrator))
 	if got := roleOf(t, w.store); got != Orchestrator {
 		t.Errorf("the orchestrator changes it as %q", got)
 	}
@@ -102,4 +102,61 @@ func TestARunningSettingAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 		w.must(to("far", value))
 	}
 	w.must(to("near", "9"))
+}
+
+func TestTheSettingOfAMachineMovesWithinTheNumberOfItsFile(t *testing.T) {
+	t.Parallel()
+	type file = map[string]int
+	for _, c := range []struct {
+		file      file
+		own, all  string
+		limit     string
+		max, upTo int
+		most      int
+	}{
+		{nil, "", "", "", -1, 0, 0},
+		{nil, "", "", "5", -1, 0, 5},
+		{nil, "7", "2", "", 7, 0, 7},
+		{nil, "7", "2", "5", 7, 0, 5},
+		{nil, "-1", "2", "", -1, 0, 0},
+		{file{"": 4}, "", "", "", 4, 0, 4},
+		{file{"": 4}, "3", "", "", 3, 0, 3},
+		{file{"": 4}, "4", "", "", 4, 0, 4},
+		{file{"": 4}, "6", "", "", 4, 0, 4},
+		{file{"": 4}, "-1", "", "", -1, 4, 4},
+		{file{"": 4}, "", "-1", "3", -1, 4, 3},
+		{file{"": 8, "nuc": 4}, "", "6", "", 4, 0, 4},
+		{file{"": 8, "nuc": 4}, "", "2", "", 2, 0, 2},
+		{file{"": 4, "nuc": 9}, "8", "", "", 8, 0, 8},
+		{file{"": 4, "nuc": -1}, "8", "", "", 8, 0, 8},
+		{file{"": 4, "nuc": -1}, "", "", "", -1, 0, 0},
+		{file{"home": 2}, "", "", "", -1, 0, 0},
+	} {
+		r := Running{Written: c.file}.With([]RunningChange{{Key: RunningMax, Machine: "nuc", To: c.own}, {Key: RunningMax, To: c.all}, {Key: RunningLimit, To: c.limit}}, "ann", time.Now(), "why")
+		if max, upTo := r.Stories("nuc"); max != c.max || upTo != c.upTo || r.Most("nuc") != c.most {
+			t.Errorf("%+v gives %d up to %d, and at most %d", c, max, upTo, r.Most("nuc"))
+		}
+	}
+}
+
+func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
+	t.Parallel()
+	set := far()
+	set.MaxStories = map[string]int{"": 6, "nuc": 4}
+	w := newWorld(t, set)
+	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+	to := func(machine, value string) error {
+		return w.book.SetRunning([]RunningChange{{Key: RunningMax, Machine: machine, To: value}}, "why", fits, owner)
+	}
+	before, _ := w.book.Head()
+	w.refused(to("nuc", "6"), "max_stories on nuc cannot be 6: the most is 4, the number in machines.toml")
+	w.refused(to("home", "7"), "max_stories on home cannot be 7: the most is 6, the number in machines.toml")
+	w.refused(to("", "7"), "max_stories cannot be 7: the most is 6, the number in machines.toml")
+	if after, _ := w.book.Head(); after != before {
+		t.Error("it is refused, and the ledger has a new event")
+	}
+	for _, value := range []string{"-1", "4", "3", ""} {
+		w.must(to("nuc", value))
+	}
+	w.must(to("", "6"))
 }

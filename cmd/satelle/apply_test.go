@@ -100,7 +100,7 @@ func TestTheAppliedSettingCounts(t *testing.T) {
 		t.Fatal("AC3: the story applied nothing")
 	}
 	w.stop()
-	w.edit("satelle.toml", "items = 4", "items = 3")
+	w.edit("machines.toml", "max_stories = 4", "max_stories = 3")
 	w.commit(w.factory, "Fewer items")
 	w.ok("apply")
 	if got := w.lastSource(); got != w.head() {
@@ -147,7 +147,7 @@ func TestLogStatusAndDoctorNameTheStoryOrSayThatThereIsNone(t *testing.T) {
 		t.Errorf("AC6: the log says %s", got)
 	}
 	w.stop()
-	w.edit("satelle.toml", "items = 4", "items = 3")
+	w.edit("machines.toml", "max_stories = 4", "max_stories = 3")
 	w.commit(w.factory, "Fewer items")
 	if got := w.ok("status"); !strings.Contains(got, "waits: a story of workflow substrate applies it") {
 		t.Errorf("AC6: status says %s", got)
@@ -159,7 +159,7 @@ func TestWithoutTheSettingApplyWorksByHandAndSaysSo(t *testing.T) {
 	w := newWorld(t)
 	w.install()
 	const none = "no workflow is named that applies commits of the factory"
-	w.edit("satelle.toml", "items = 4", "items = 3")
+	w.edit("machines.toml", "max_stories = 4", "max_stories = 3")
 	w.commit(w.factory, "Fewer items")
 	if got := w.ok("status"); !strings.Contains(got, "waits: satelle apply\n") || !strings.Contains(got, "\nthe applied commit was brought by no story, and "+none+"\n") {
 		t.Errorf("AC7: status says %s", got)

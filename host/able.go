@@ -103,13 +103,11 @@ func (a *able) under(p Pressure) {
 	a.full, a.by = full, by
 }
 
-func (a *able) may(m Machine, none bool) {
-	a.under(m.Pressure)
+func (a *able) may(items int, p Pressure) {
+	a.under(p)
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	if a.items = m.Items; none {
-		a.items = 0
-	}
+	a.items = items
 }
 
 func (a *able) heard(err error) {
@@ -328,7 +326,8 @@ func (f *Factory) learn(ctx context.Context) error {
 	}
 	look, known := f.looks(ctx)
 	self := f.self()
-	f.able.may(c.Machine, self.TakesNone())
+	number, _ := f.allows(c)
+	f.able.may(number, c.Machine.Pressure)
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
 		look(repositoryOf(name), again, again, func() error {
@@ -517,11 +516,12 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	stops, kept := f.stops.Load(), f.share.kept()
 	does, short := f.doing(time.Now()), ""
+	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && session.IsZero() {
 		return nil
 	}
 	if f.unchecked() {
@@ -530,6 +530,9 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Remote, o.Short, o.Missing, o.Does = f.remoteID, short, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
+	if !session.IsZero() {
+		o.Session = &session
+	}
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

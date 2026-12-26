@@ -3,10 +3,15 @@ package pages
 import (
 	"cmp"
 	"slices"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/query"
 )
+
+var levels = []string{query.Harmless: toneOff, query.Slows: toneSome, query.Stops: toneBad}
+
+func until(at time.Time) string { return "until " + at.UTC().Format("2 Jan 15:04") + " UTC" }
 
 func (p page) MachineStatus() table {
 	all := machines(p.Hosts, p.Status.Runs, p.state)
@@ -52,7 +57,7 @@ func (p page) AgentStatus() table {
 	all, works := query.Agents(p.Hosts, p.now), query.Able(query.Machines(p.Hosts, p.state))
 	stuck := map[string]query.Issue{}
 	for _, a := range all {
-		found := p.kept.finder(p.now).OfAgent(a, all, works)
+		found := query.Finder{Applied: p.applied, State: p.state, Hosts: p.Hosts, At: p.now}.OfAgent(a, all, works)
 		if len(found) != 0 && !slices.ContainsFunc(works, func(m query.Machine) bool { return query.StateOf(m.Host, a.Agent, p.now).State == cloud.Working }) {
 			stuck[a.Name] = found[max(0, slices.IndexFunc(found, func(i query.Issue) bool { return i.Level != query.Harmless }))]
 		}

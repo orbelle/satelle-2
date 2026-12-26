@@ -55,6 +55,10 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	if op, ok := mailNotes[a.To]; ok && a.What == cloud.ActMail {
 		return f.Book.Note(op, "", struct{}{}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
+	if a.What == cloud.ActMachine {
+		h, _ := cloud.Recorded(a.At)
+		return f.Book.Note(engine.OpRemoved, "", engine.Removal{Worker: h.Worker(), Host: veil(a.At), At: a.Made}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
 	var by engine.Actor
 	var named bool
 	person := cmp.Or(a.Person, a.By)

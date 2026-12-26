@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"fmt"
 	"maps"
@@ -38,7 +39,7 @@ func pick(from any, path ...string) any {
 
 func writtenIn(dir string) (all []inFile, err error) {
 	files := map[string]map[string]any{}
-	for _, file := range []string{configFile, machinesFile, remotesFile} {
+	for _, file := range []string{configFile, remotesFile} {
 		data, err := os.ReadFile(filepath.Join(dir, file))
 		if os.IsNotExist(err) {
 			continue
@@ -72,10 +73,7 @@ func writtenIn(dir string) (all []inFile, err error) {
 	}
 	for _, k := range engine.RunningKeys {
 		switch k.Name {
-		case engine.RunningDynamic:
-			tables(machinesFile, "machines", func(name string, of any) {
-				add(machinesFile, "machines."+name+".dynamic", k, k.Name, name, pick(of, "dynamic"))
-			})
+		case engine.RunningMax:
 		case engine.RemoteOn(engine.AnyRemote):
 			tables(remotesFile, "remotes", func(name string, of any) {
 				add(remotesFile, engine.RemoteOn(name), k, engine.RemoteOn(name), "", pick(of, "on"))
@@ -98,18 +96,24 @@ func runningOf(all []inFile) (r engine.Running) {
 	return r
 }
 
-func (f *Factory) inForce(all []inFile) engine.Running {
+func (c Config) fills(r engine.Running) engine.Running {
+	r.Paced, r.Written = c.Parallel != nil, c.stories
+	return r
+}
+
+func (f *Factory) inForce(c Config) engine.Running {
 	r := f.folded
 	if f.Book != nil {
 		f.Book.View(func(applied engine.Applied, _ engine.State) { r = applied.Running })
 	}
 	if !r.Taken {
-		return runningOf(all)
+		r = runningOf(c.written)
 	}
-	return r
+	return c.fills(r)
 }
 
 func (c Config) with(r engine.Running, machine string) (Config, error) {
+	r = c.fills(r)
 	some := false
 	value := func(key string) string {
 		v := r.Value(key, machine)
@@ -121,9 +125,10 @@ func (c Config) with(r engine.Running, machine string) (Config, error) {
 	pressure := func(keys string) Pressure {
 		return Pressure{CPU: percent(keys + "cpu"), Memory: percent(keys + "memory"), IO: percent(keys + "io")}
 	}
-	c.Machine.Items = r.Most(machine)
+	most, _ := r.Stories(machine)
+	c.Machine.Most, c.Machine.Dynamic = r.Most(machine), most == engine.Dynamic
 	whole := engine.Parallel{}
-	if r.Paced = c.Parallel != nil; r.Paced {
+	if r.Paced {
 		whole = *c.Parallel
 	}
 	c.Parallel = nil
@@ -135,18 +140,15 @@ func (c Config) with(r engine.Running, machine string) (Config, error) {
 	}
 	c.Machine.Load, c.Machine.Pressure, some = nil, pressure(engine.RunningPressure), false
 	l := Limits{CPU: percent(engine.RunningLoad + "cpu"), Memory: percent(engine.RunningLoad + "memory"), Pressure: pressure(engine.RunningLoad + "pressure."),
-		Down: long(engine.RunningLoad + "down"), Up: long(engine.RunningLoad + "up"), Assumed: !r.Judges(machine)}
+		Down: long(engine.RunningLoad + "down"), Up: long(engine.RunningLoad + "up"), Assumed: !r.Judges(machine, engine.RunningLoad)}
 	if some {
-		if c.Machine.Pressure != (Pressure{}) {
+		if c.Machine.Pressure != (Pressure{}) && !l.Assumed {
 			return c, engine.Refusal("machine.load and machine.pressure do not go together: write the limits as machine.load.pressure")
 		}
 		if fault := l.fault(); fault != "" {
 			return c, engine.Refusal("machine.load: " + fault)
 		}
 		c.Machine.Load = &l
-	}
-	if c.Machine.steady = value(engine.RunningDynamic) == "false"; c.Machine.steady {
-		c.Machine.Load, c.Machine.Pressure = nil, Pressure{}
 	}
 	return c, nil
 }
@@ -233,7 +235,7 @@ func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machi
 		return err
 	}
 	if machine != "" {
-		if machine, err = f.machineNamed(c, f.inForce(c.written), machine); err != nil {
+		if machine, err = f.machineNamed(c, f.inForce(c), machine); err != nil {
 			return err
 		}
 	}
@@ -292,13 +294,29 @@ func limitOf(name string, def engine.Remote, r engine.Running) Setting {
 	return s
 }
 
+func storiesOf(r engine.Running, machine string) Setting {
+	v, set := r.Of(engine.RunningMax, machine)
+	file, of := r.InFile(machine)
+	_, written := r.Written[of]
+	switch {
+	case set && r.Counts(v, machine):
+		return settingOf(v)
+	case !written:
+		return Setting{Key: engine.RunningMax, Value: r.Usual(engine.RunningMax, machine), Usual: true}
+	}
+	s := Setting{Key: engine.RunningMax, Machine: cmp.Or(v.Machine, of), Value: strconv.Itoa(file), From: machinesFile, Reason: "written in " + machinesFile}
+	if set {
+		s.Reason += ", and the running setting " + v.Value + " is above it"
+	}
+	return s
+}
+
 func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, err error) {
 	c, err := f.files(ctx)
 	if err != nil {
 		return nil, err
 	}
-	r := f.inForce(c.written)
-	r.Paced = c.Parallel != nil
+	r := f.inForce(c)
 	if machine != "" {
 		if machine, err = f.machineNamed(c, r, machine); err != nil {
 			return nil, err
@@ -311,6 +329,8 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 		for i, key := range k.Of(names) {
 			if k.Name == engine.RemoteLimit(engine.AnyRemote) {
 				all = append(all, limitOf(names[i], remotes[names[i]], r))
+			} else if key == engine.RunningMax {
+				all = append(all, storiesOf(r, machine))
 			} else if v, set := r.Of(key, machine); set {
 				all = append(all, settingOf(v))
 			} else {
@@ -320,8 +340,15 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 				continue
 			}
 			for _, name := range r.Machines() {
-				if v, set := r.Own(key, name); set {
+				if v, set := r.Own(key, name); set && key != engine.RunningMax {
 					all = append(all, settingOf(v))
+				}
+			}
+			if key == engine.RunningMax {
+				for _, name := range r.WithStories() {
+					s := storiesOf(r, name)
+					s.Machine = name
+					all = append(all, s)
 				}
 			}
 		}
@@ -340,7 +367,7 @@ func unusual(r engine.Running, remotes map[string]engine.Remote) (all []Setting)
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
 			without = of.Value
 		}
-		if _, err := engine.RunningNamed(v.Key, names); err != nil || v.Value == without {
+		if _, err := engine.RunningNamed(v.Key, names); err != nil || v.Value == without || !r.Counts(v, v.Machine) {
 			continue
 		}
 		if s, limit := limits[v.Key]; !limit {

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
 	"strings"
 	"testing"
@@ -52,8 +53,11 @@ func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 		before = killed.status()
 		return before.workers() == 3 && before.Joined.Unsent == 0
 	})
-	lost := ""
+	lost, this := "", 0
 	for _, h := range before.Joined.Hosts {
+		if h.This {
+			this = h.ID
+		}
 		for _, r := range before.Runs {
 			if h.This && r.Worker == fmt.Sprintf("host %d", h.ID) {
 				lost = r.Item
@@ -107,5 +111,23 @@ func TestSeveralMachinesShareTheStoriesAndOneIsKilled(t *testing.T) {
 	w.await("the page of the story shows the tag", func() bool {
 		link, found := w.browser.Open(w.server + "/f/trial/stories/" + tagged[0]).Link("epic:web")
 		return found && link.Path == "/f/trial/stories" && link.Query().Get("tag") == "epic:web"
+	})
+
+	view := fmt.Sprintf("/f/trial/machines/machine-%d", this)
+	if done := w.browser.Submit(w.browser.Open(w.server+view+"?remove=1"), view+"/remove", nil); done.Status != http.StatusSeeOther {
+		t.Fatalf("the killed machine is not removed: %d\n%s", done.Status, done.Body)
+	}
+	if left := w.machinesShown(); len(left) != 2 {
+		t.Errorf("once it is removed the page Machines lists %v", left)
+	}
+	w.await("the other machines no longer list it, and the log says who removed it", func() bool {
+		return len(other.status().Joined.Hosts) == 2 && slices.ContainsFunc(next.log(), func(e entry) bool {
+			return e.Did == "host.removed" && e.Actor == "ann"
+		})
+	})
+	killed.ok("join", "--as", "lead", "--no-service")
+	killed.serve()
+	w.await("it is back once it has joined", func() bool {
+		return len(other.status().Joined.Hosts) == 3 && len(w.machinesShown()) == 3
 	})
 }

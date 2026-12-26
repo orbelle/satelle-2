@@ -716,8 +716,11 @@ func (f *Factory) away(who string) (id int64, away bool) {
 	if who == worker || who == f.me() {
 		return 0, false
 	}
-	_, err := fmt.Sscanf(who, "host %d", &id)
-	return id, err == nil
+	h, away := cloud.Recorded(who)
+	if !away || h.ID == f.role.this() {
+		return 0, false
+	}
+	return h.ID, true
 }
 
 func (f *Factory) goes(a engine.Action) bool {
@@ -773,6 +776,8 @@ type offer struct {
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
+
+	Session *time.Time `json:"session,omitempty"`
 }
 
 type obstacle struct {

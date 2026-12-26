@@ -219,7 +219,7 @@ func TestCheckFailsForALabelThatNoMachineAndNoRemoteHas(t *testing.T) {
 	if _, err := Check(w.Root); err == nil || !strings.Contains(err.Error(), `step first: it names label "havy", which no machine and no remote has`) {
 		t.Errorf("a label that nothing has: %v", err)
 	}
-	w.put(map[string]string{machinesFile: "[machines.nuc]\nlabels = [\"havy\"]\n"})
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.nuc]\nlabels = [\"havy\"]\n"})
 	if _, err := Check(w.Root); err != nil {
 		t.Errorf("a label that only a machine has: %v", err)
 	}
@@ -369,7 +369,7 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 		t.Error("AC2: a step that only the prime does seeks a machine")
 	}
 
-	limits("items = 2\n", "items = 2\n[parallel]\nlimit = 2\n")
+	limits("[machine]\n", "[machine]\n[parallel]\nlimit = 2\n")
 	other(false, busy)
 	if p := w.pace(); p.By != engine.ByLimit {
 		t.Fatalf("%+v", p)

@@ -113,6 +113,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
+		f.role.expects(j.Others)
 	}
 	f.hires()
 	f.clearing(tell)(ctx)
@@ -222,6 +223,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			if err := look(ctx); err != nil && ctx.Err() == nil {
 				tell("what this machine can do is not known: " + err.Error())
 			}
+			if f.role.started {
+				for _, l := range f.lacking() {
+					tell("this machine lacks " + l.What + ": " + l.Why)
+				}
+			}
 		}},
 		{again, f.clearing(tell)},
 		{again, func(ctx context.Context) {
@@ -297,7 +303,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: sight{f}, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(),
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Names: f.named,
 		May:  func() bool { _, may := f.role.may(); return may },
 		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {

@@ -54,6 +54,9 @@ func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cl
 	if err != nil {
 		return l, err
 	}
+	if err := joinedStill(ctx, g.pool, a.id, who.Host); err != nil {
+		return l, err
+	}
 	if !a.May(staff.Needs(staff.Lead)) && !a.May(staff.Needs(staff.Work)) {
 		return l, cloud.Refuse(http.StatusForbidden, "this machine may not lead or work in the factory %s, for %s has neither the right %s nor %s there", factory, a.Name, staff.Needs(staff.Lead), staff.Needs(staff.Work))
 	}

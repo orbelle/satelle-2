@@ -60,7 +60,6 @@ func agentKey(kind string, a cloud.Agent) string {
 }
 
 func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due []engine.Action) (found []engine.Trouble) {
-	f.Acted = func(string, string) bool { return false }
 	all := Machines(f.Hosts, f.State)
 	works := Able(all)
 	waits := map[string][]string{}
@@ -128,12 +127,10 @@ func (f Finder) Troubles(open []engine.Trouble, nowhere map[string]Nowhere, due 
 		}
 	}
 	for _, i := range shortOfRoom(f.Hosts, all) {
-		i.Follows = "Items that are ready wait for a place on a machine"
 		add(engine.Trouble{Key: TroubleRoom, Title: "short of room"}, false, i)
 	}
 	f.unplaced(open, nowhere, add)
 	for _, i := range f.fullBacklog() {
-		i.Follows = "Stories wait to get in at " + f.Full.Step + ", and room comes when one there starts or ends"
 		add(engine.Trouble{Key: ofFull + f.Full.Step, Items: sorted(i.Waits)}, false, i)
 	}
 	for _, s := range f.Stalls {
@@ -279,6 +276,9 @@ func Listed(applied engine.Applied, state engine.State, due []engine.Action, now
 	}
 	acted := actedOn(applied, state, due, now, gone)
 	return slices.DeleteFunc(slices.Clone(state.Troubles), func(t engine.Trouble) bool {
+		if len(t.Raised) != 0 || t.Call != nil || t.Answered != nil || t.Done != nil {
+			return false
+		}
 		if t.Queue != "" && acted[actedKey("", t.Queue)] {
 			return true
 		}

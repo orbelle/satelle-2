@@ -713,13 +713,13 @@ func TestASettingFromTheWebIsRecordedAsThePersonOnceAndHoldsOnTheMachine(t *test
 		must(t, err)
 		return events[len(events)-1], len(events)
 	}
-	set := act("act_set", name, "machine.items=3")
+	set := act("act_set", name, "max_stories=1")
 	must(t, w.obey(t.Context(), []cloud.Act{set}))
 	e, before := last()
 	if e.Operation != engine.OpRunningSet || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Session != "act_set" {
 		t.Errorf("the event is %+v", e)
 	}
-	if items := w.on(name).Machine.Items; items != 3 {
+	if items := w.on(name).Machine.Most; items != 1 {
 		t.Errorf("the machine takes %d", items)
 	}
 	must(t, w.obey(t.Context(), []cloud.Act{set}))
@@ -730,11 +730,11 @@ func TestASettingFromTheWebIsRecordedAsThePersonOnceAndHoldsOnTheMachine(t *test
 	if e, _ := last(); e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "it needs down and up") {
 		t.Errorf("a limit that does not hold alone is answered with %+v", e)
 	}
-	must(t, w.obey(t.Context(), []cloud.Act{act("act_back", name, "machine.items=")}))
+	must(t, w.obey(t.Context(), []cloud.Act{act("act_back", name, "max_stories=")}))
 	if e, _ := last(); e.Operation != engine.OpRunningSet {
 		t.Errorf("taking it back is answered with %+v", e)
 	}
-	if _, own := w.inForce(nil).Own(engine.RunningItems, name); own {
+	if _, own := w.inForce(Config{}).Own(engine.RunningMax, name); own {
 		t.Error("the value of the machine was not taken back")
 	}
 }
@@ -958,7 +958,7 @@ cy = ["user"]
 		{move("act_client", "Claude for cy", "cy"), "change"},
 		{cloud.Act{ID: "act_raise", By: "cy", What: cloud.ActRaise, To: "sto_2", For: 1}, "change"},
 		{cloud.Act{ID: "act_reply", By: "bo", What: cloud.ActReply, For: action, Answer: engine.ReplyDone}, "answer"},
-		{cloud.Act{ID: "act_set", By: "bo", What: cloud.ActSetting, Reason: "why", Settings: []cloud.Setting{{Key: engine.RunningItems, To: "2"}}}, "answer"},
+		{cloud.Act{ID: "act_set", By: "bo", What: cloud.ActSetting, Reason: "why", Settings: []cloud.Setting{{Key: engine.RunningMax, To: "2"}}}, "answer"},
 	} {
 		if e, said := made(c.act); e.Operation != cloud.OpRefused || !strings.Contains(said.Reason, "this needs the right "+c.right) || said.ByRole != "" {
 			t.Errorf("%s: %s %s, and not a refusal with the right %s", c.act.ID, e.Operation, e.Evidence, c.right)
@@ -1195,6 +1195,27 @@ func TestThePrimeKeepsWhatAMemberWroteInSlackAndWhatBecameOfAnAnswer(t *testing.
 	heard.ID, heard.By, heard.At = "act_stranger", "zed", "C1:9"
 	if e := does(heard); e.Operation != cloud.OpRefused {
 		t.Errorf("the word of somebody unknown is the event %+v", e)
+	}
+}
+
+func TestThePrimeWritesWhoRemovedWhichMachineAndWhen(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	at := time.Date(2026, 12, 26, 1, 2, 3, 0, time.UTC)
+	removal := cloud.Act{ID: "act_gone", By: "zed", What: cloud.ActMachine, At: "attic (host 5)", Made: at}
+	for range 2 {
+		must(t, w.obey(t.Context(), []cloud.Act{removal}))
+	}
+	events, err := w.Log("")
+	must(t, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != removal.ID })
+	if len(events) != 1 {
+		t.Fatalf("the act that came twice is recorded as %+v", events)
+	}
+	var said engine.Removal
+	must(t, json.Unmarshal([]byte(events[0].Evidence), &said))
+	if e := events[0]; e.Operation != engine.OpRemoved || e.Actor != "zed" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || said != (engine.Removal{Worker: "host 5", Host: "attic (host 5)", At: at}) {
+		t.Errorf("the removal is the event %+v", e)
 	}
 }
 

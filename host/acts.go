@@ -7,6 +7,7 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 
@@ -186,7 +187,15 @@ func (f *Factory) Ask(id, file string, by engine.Actor) (uint64, error) {
 	if err != nil {
 		return 0, fmt.Errorf("%s: %w", filepath.Base(file), err)
 	}
+	if action, err := strconv.ParseUint(id, 10, 64); err == nil {
+		return action, f.Book.AskAbout(action, *call, by)
+	}
 	return f.Book.Ask(id, *call, by)
+}
+
+func (f *Factory) Raise(r engine.Raising, same uint64, by engine.Actor) (uint64, error) {
+	r.Kind, r.Wrong, r.Mends = veil(r.Kind), veil(r.Wrong), veil(r.Mends)
+	return f.Book.Raise(r, same, by)
 }
 
 func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) error {
@@ -203,6 +212,11 @@ func (f *Factory) Question(action uint64) (asked *engine.Call) {
 			}
 			if open := engine.Question(applied, state, id); open != nil && open.ID == action {
 				asked = &open.Call
+			}
+		}
+		for _, t := range state.Troubles {
+			if t.Asked() && t.ID == action {
+				asked = &t.Call.Call
 			}
 		}
 	})
@@ -251,6 +265,10 @@ func (f *Factory) ReleaseAction(action uint64, reason string, by engine.Actor) e
 
 func (f *Factory) WithdrawAction(action uint64, reason string, by engine.Actor) error {
 	return f.Book.Withdraw(action, veil(reason), by)
+}
+
+func (f *Factory) ResolveAction(action uint64, reason string, by engine.Actor) error {
+	return f.Book.Resolve(action, veil(reason), by)
 }
 
 func verdict(yes bool) engine.Verdict {
@@ -365,6 +383,8 @@ var carrying = []string{"message receive", "message take", "message sent", "mess
 
 func MayAct(c Caller, act string) error {
 	switch {
+	case c.Inside == ofAgent && act == "raise":
+		return nil
 	case c.Inside == ofAgent:
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:

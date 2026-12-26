@@ -12,6 +12,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -173,7 +174,8 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 	one, two := newSmall(t), newSmall(t)
 	p := &places{}
 	for _, w := range []*trial{one, two} {
-		w.parallel("items = 2\n", "items = 3\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
+		w.stories(3)
+		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
 		w.lentBy(p)
 	}
 	start := time.Now()
@@ -192,6 +194,73 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 			t.Errorf("after %d readings one factory has %d by %+v, and the other %d by %+v", i, a.Number, a.Measures[0], b.Number, b.Measures[0])
 		}
 	}
+}
+
+func TestTheSharedPlacesOfAMachineRiseOnlyWhenAllAreTaken(t *testing.T) {
+	file := filepath.Join(ownFolder(t), ownFile)
+	proc(t)
+	one, two := newSmall(t), newSmall(t)
+	p, now, all := &places{}, time.Now(), 0
+	for _, w := range []*trial{one, two} {
+		w.stories(-1)
+		w.parallel("", "")
+	}
+	begins := func(lefts map[*trial]int) {
+		t.Helper()
+		p = &places{}
+		for w, left := range lefts {
+			w.lentBy(p)
+			text, err := json.Marshal(cloud.Load{At: now, Number: left, Most: left, Dynamic: true})
+			must(t, err)
+			write(t, w.runtime(loadFile), string(text))
+			w.recall(false, now)
+		}
+		must(t, p.joins([]string{one.Root, two.Root}, now))
+	}
+	takes := func(w *trial, id string) {
+		t.Helper()
+		w.count(id, 1)
+		if began, err := p.begins(w.Root, id, now, func() (bool, error) { return true, nil }); err != nil || !began {
+			t.Fatalf("%s gets no place: %v", id, err)
+		}
+	}
+	speak := func() {
+		t.Helper()
+		for _, w := range []*trial{one, two} {
+			must(t, w.speaks(w.settings(), false, now))
+		}
+	}
+	after := func(when string, rounds, first, second, machine int) {
+		t.Helper()
+		for range rounds {
+			now, all = now.Add(measuring), all+100
+			stat(t, 0, all)
+			for _, w := range []*trial{one, two} {
+				must(t, w.measure(t.Context(), now))
+			}
+			speak()
+			must(t, p.measure(now))
+		}
+		number, _ := p.number()
+		if a, b := one.number(one.settings()), two.number(two.settings()); a != first || b != second || number != machine {
+			t.Fatalf("%s the factories have %d and %d and the machine %d, and not %d, %d and %d", when, a, b, number, first, second, machine)
+		}
+	}
+	const up = 13
+	begins(map[*trial]int{one: 1, two: 3})
+	speak()
+	takes(one, "sto_1")
+	after("while the first is full and the second idle", 1+up, 2, 3, 3)
+	takes(one, "sto_2")
+	after("while the first is full again", up, 3, 3, 3)
+	after("while a place is free", 3*up, 3, 3, 3)
+	takes(two, "sto_1")
+	after("with all places taken", up, 4, 4, 4)
+
+	write(t, file, "items = 3\n")
+	begins(map[*trial]int{one: 2, two: 1})
+	speak()
+	after("with places of their own file", 1+4*up, 3, 2, 3)
 }
 
 func TestAFactoryWithNoPlaceComesFirstAndTheRestGoRoundByTurn(t *testing.T) {
@@ -260,7 +329,8 @@ func TestAFactoryGetsNoMoreThanItsOwnLimitsAllow(t *testing.T) {
 	proc(t)
 	calm, pressed := newSmall(t), newSmall(t)
 	calm.apply()
-	pressed.parallel("items = 2\n", "items = 3\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
+	pressed.stories(3)
+	pressed.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
 	p := &places{}
 	start := time.Now()
 	must(t, p.joins([]string{calm.Root, pressed.Root}, start))
@@ -280,7 +350,7 @@ func TestAFactoryGetsNoMoreThanItsOwnLimitsAllow(t *testing.T) {
 		want string
 	}{{pressed, "sto_1", ""}, {pressed, "sto_2", "works on 1 of 1 items"}, {calm, "sto_1", ""}, {calm, "sto_2", ""}, {calm, "sto_3", "works on 2 of 2 items"}} {
 		if why := c.w.takesIn(p, c.id, start); !strings.HasSuffix(why, c.want) || (why == "") != (c.want == "") {
-			t.Errorf("%s of the factory with %d items: %q, and not %q", c.id, c.w.settings().Machine.Items, why, c.want)
+			t.Errorf("%s of the factory with %d items: %q, and not %q", c.id, c.w.settings().Machine.Most, why, c.want)
 		}
 	}
 }
@@ -387,7 +457,8 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 	p := &places{}
 	start := time.Now()
 	for _, w := range []*trial{alone, before} {
-		w.parallel("items = 2\n", "items = 3\nload = { cpu = 80, down = \"15s\", up = \"30s\" }\n")
+		w.stories(3)
+		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"30s\" }\n")
 		must(t, w.learn(t.Context()))
 		must(t, w.Book.Create("sto_1", engine.Created{Title: "One", Repository: "child"}, ann))
 	}

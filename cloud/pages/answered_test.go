@@ -26,28 +26,24 @@ func (w *world) as(person, path string) string {
 	return got.Body.String()
 }
 
-func (w *world) counts(when string, want, backs int) {
+func (w *world) counts(when string, want, needed int) {
 	w.t.Helper()
-	says := fmt.Sprintf("Actions %d", want)
-	entry := says
-	if backs != 0 {
-		entry += fmt.Sprintf(" / %d", backs)
-	}
+	says, entry := fmt.Sprintf("Actions %d", want), fmt.Sprintf("Actions %d", needed)
 	for _, person := range viewers {
 		for _, path := range []string{home, needs, listed, home + "machines"} {
 			if menu := textsOf(viewsOf(w.as(person, path))); !slices.Contains(menu, entry) {
 				w.t.Errorf("%s the menu of %s says %q to %s, and not %q", when, path, menu, person, entry)
 			}
 		}
-		if text := words(w.as(person, home)); strings.Count(text, says) != 2 {
-			w.t.Errorf("%s the heading on Active does not say %q to %s:\n%s", when, says, person, text)
+		if heads := headsOf(w.as(person, home)); heads[0] != says {
+			w.t.Errorf("%s the heading on Active says %q to %s, and not %q", when, heads[0], person, says)
 		}
 		if tabs := textsOf(filtersOf(w.as(person, listed))); slices.Contains(tabs, says) != (want != 0) {
 			w.t.Errorf("%s the filters say %q to %s, and not %q", when, tabs, person, says)
 		}
 	}
-	if tile := countsOf(w.tiles()["Scriptorium"]); !slices.Contains(tile, says) {
-		w.t.Errorf("%s the tile says %q, and not %q", when, tile, says)
+	if tile := countsOf(w.tiles()["Scriptorium"]); !slices.Contains(tile, entry) {
+		w.t.Errorf("%s the tile says %q, and not %q", when, tile, entry)
 	}
 	all, _ := told[pages.List[pages.FactoryAnswer]](w)(w.answers().Factories(w.t.Context(), 1))
 	if got := all.Items[0].Needs; got == nil {
@@ -103,7 +99,7 @@ func TestAnAnsweredActionIsOnNoPageAndInNoNumberFromTheFirstPageAfterIt(t *testi
 			c.ask(w)
 			w.asks("sto_2", errand)
 			w.lists("before the answer", "sto_1", true)
-			w.counts("before the answer", 2, 0)
+			w.counts("before the answer", 2, 2)
 			old := w.get(listed).Header().Get("ETag")
 			if got := w.get(listed, "If-None-Match", old); got.Code != http.StatusNotModified {
 				t.Errorf("a page that did not change is answered with %d", got.Code)
@@ -227,7 +223,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	answers := map[string]string{"sto_1": fmt.Sprintf("answer action %d, Which ink: 3: Red", action), "sto_3": "answer yes"}
 	marked := func(when string) {
 		t.Helper()
-		w.counts(when, 3, 2)
+		w.counts(when, 3, 1)
 		for id, says := range answers {
 			w.lists(when, id, true)
 			for _, person := range viewers {
@@ -268,7 +264,7 @@ func TestWithNoPrimeAnAnsweredActionStaysMarkedWithItsAnswerInPlaceOfItsButtons(
 	for id := range answers {
 		w.lists("with a prime", id, false)
 	}
-	w.counts("with a prime", 1, 2)
+	w.counts("with a prime", 1, 1)
 	w.checked("with a prime", "sto_3", checks)
 	refreshes(false, "s-sto_2 s-sto_1 s-sto_3")
 	d.is("the prime is lost", "document.querySelector('#s-sto_1').querySelector('.who .cue').textContent === 'answered'")
@@ -282,10 +278,10 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 	w.source.beat(working(7, "attic"))
 	w.asks("sto_1", choosing)
 	w.must(w.book.Release(w.asks("sto_2", errand), itsKey, keeper))
-	coloured := func(when string, backs int, want bool) {
+	coloured := func(when string, needed int, want bool) {
 		t.Helper()
-		w.counts(when, 2, backs)
-		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">2</dd>`) != want {
+		w.counts(when, 2, needed)
+		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">1</dd>`) != want {
 			t.Errorf("%s Actions on the tile is in amber: %t\n%s", when, !want, tile)
 		}
 		if entry := between(w.page(home), `/needs"`, "</a>"); strings.Contains(entry, "tone-waiting") != want {
@@ -299,12 +295,12 @@ func TestAnAnsweredActionWithNoPrimeWaitsNeitherForTheOrchestratorNorForThePerso
 			t.Errorf("%s it names the orchestrator: %t: %q", when, !tagged, got)
 		}
 	}
-	coloured("before an answer", 0, true)
+	coloured("before an answer", 1, true)
 	who("before an answer", "decide orchestrator Which ink (Title of sto_1)", true)
 	w.post(w.reply("sto_2", "Done"))
-	coloured("once the operator answered theirs", 1, false)
+	coloured("once the operator answered theirs", 0, false)
 	w.post(w.reply("sto_1", "Choose"), "option", "3")
-	coloured("once both are answered", 2, false)
+	coloured("once both are answered", 0, false)
 	who("once both are answered", "decide next answered Which ink (Title of sto_1)", false)
 }
 
@@ -334,12 +330,12 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 				w.carries(reply)
 			}
 			w.lists("once it is answered", "sto_2", false)
-			w.counts("once it is answered", 2, 1)
+			w.counts("once it is answered", 2, 2)
 			now := r.Follow(r.sends(opens(needs, reply.ID), "Take back", nil))
 			back := func(when string, form bool) {
 				t.Helper()
 				w.lists(when, "sto_2", true)
-				w.counts(when, 3, 0)
+				w.counts(when, 3, 3)
 				w.equal(when+" Actions", entriesOf(w.page(needs)), "sto_1", "sto_2", "sto_3")
 				for _, path := range []string{opens(atNow, "sto_2"), opens(needs, "sto_2"), listed + "/sto_2"} {
 					row := w.page(path)
@@ -364,7 +360,7 @@ func TestAnAnswerThatIsTakenBackPutsTheActionBackIntoTheListAtOnce(t *testing.T)
 			_, err := w.book.TakeBack(w.answerOf(reply), "", as(press))
 			w.refuses(press, err)
 			w.equal("after the prime refused it Actions", entriesOf(w.page(needs)), "sto_1", "sto_3")
-			w.counts("after the prime refused it", 2, 0)
+			w.counts("after the prime refused it", 2, 2)
 			r.lines("after the prime refused it", r.Open(r.base+atNow), "stands : it is too late to take it back: ")
 		})
 	}

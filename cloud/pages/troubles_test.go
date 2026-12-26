@@ -1,0 +1,451 @@
+package pages_test
+
+import (
+	"context"
+	"fmt"
+	"html"
+	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"regexp"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+func working(id int64, name string) cloud.Host {
+	return cloud.Host{ID: id, Machine: name, Prime: id == 4, Serves: true, Seen: time.Now(), Offer: offers("2.3.32", "0123abcd", 12, 12, "")}
+}
+
+func limited(fallback string, at time.Time) []cloud.Agent {
+	crew := []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", Fallback: fallback, State: cloud.AtLimit, Until: at}}
+	if fallback != "" {
+		crew = append(crew, cloud.Agent{Name: fallback, Program: "quill", Model: "goose", State: cloud.Working})
+	}
+	return crew
+}
+
+const (
+	noServe  = "away-5"
+	atLimit  = "limit-scribe quill goose"
+	noQuill  = "lacks-tool quill"
+	shortage = "room"
+)
+
+func away() engine.Trouble {
+	return engine.Trouble{Key: noServe, Kind: engine.KindLimit, For: engine.ForOrchestrator, Title: "nuc: not serving", Follows: "Takes no work, it goes on at home", Reason: "its serve does not run", Machines: []string{"nuc (host 5)"}}
+}
+
+func spent() engine.Trouble {
+	return engine.Trouble{Key: atLimit, Kind: engine.KindLimit, For: engine.ForNobody, Title: "scribe: at its limit", Follows: "The fallback spare takes over", Reason: "enough for this week", Until: time.Now().Add(time.Hour), Machines: []string{"home (host 4)"}}
+}
+
+func lacking(items ...string) engine.Trouble {
+	return engine.Trouble{Key: noQuill, Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "tool quill: missing", Follows: "No machine can do the work that needs it", Reason: "home: it is not installed", Machines: []string{"home (host 4)"}, Items: items}
+}
+
+func (w *world) finds(found ...engine.Trouble) {
+	w.t.Helper()
+	w.must(w.book.Troubled(found, func(engine.Trouble) bool { return false }, machine))
+}
+
+func (w *world) numberOf(key string) (number uint64) {
+	w.t.Helper()
+	w.book.View(func(_ engine.Applied, state engine.State) {
+		for _, t := range state.Troubles {
+			if t.Key == key {
+				number = t.ID
+			}
+		}
+	})
+	if number == 0 {
+		w.t.Fatalf("the ledger has no open %s", key)
+	}
+	return number
+}
+
+func (w *world) rowAt(key string) string { return troubleRow(w.numberOf(key)) }
+
+func (w *world) pageOf(person, path string) string {
+	w.t.Helper()
+	rec := w.get(path, "Person", person)
+	if rec.Code != http.StatusOK {
+		w.t.Fatalf("%s of %s answers %d: %s", path, person, rec.Code, rec.Body)
+	}
+	return rec.Body.String()
+}
+
+func (w *world) clears(person, row string) (left string) {
+	w.t.Helper()
+	view := w.viewAs(person, home, row)
+	action, event := html.UnescapeString(between(view, `<form class="filters" method="post" action="`, `"`)), between(view, `name="event" value="`, `"`)
+	if event == "" || !strings.Contains(view, ">Clear</button>") {
+		w.t.Fatalf("%s cannot clear %s: %s", person, row, view)
+	}
+	r := httptest.NewRequest("POST", action, strings.NewReader(url.Values{"event": {event}}.Encode()))
+	r.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	rec := httptest.NewRecorder()
+	w.handler.ServeHTTP(rec, r.WithContext(context.WithValue(r.Context(), personKey{}, person)))
+	if rec.Code != http.StatusSeeOther || rec.Header().Get("Location") != atNow {
+		w.t.Fatalf("the clear of %s is answered %d %s: %s", row, rec.Code, rec.Header().Get("Location"), rec.Body)
+	}
+	return w.pageOf(person, atNow)
+}
+
+func (w *world) sees(when string, want bool, row string, people ...string) {
+	w.t.Helper()
+	for _, person := range people {
+		for _, path := range []string{home, needs} {
+			if got := slices.Contains(entriesOf(w.pageOf(person, path)), row); got != want {
+				w.t.Errorf("%s: %s sees %s on %s: %t", when, person, row, path, got)
+			}
+		}
+	}
+}
+
+func TestBlockersAndLimitsStandAmongTheActionsWithTheirNumberAndForWhomTheyAre(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	w.source.beat(working(4, "home"), working(5, "nuc"))
+	w.finds(away(), spent(), lacking("sto_waits"))
+	want := map[string]string{noServe: "limit orchestrator nuc: not serving", atLimit: "limit nobody scribe: at its limit", noQuill: "blocker orchestrator tool quill: missing"}
+	for _, path := range []string{home, needs} {
+		body := w.page(path)
+		for key, says := range want {
+			if got := w.ageless(path, rowsOf(body)[w.rowAt(key)]); got != fmt.Sprint(w.numberOf(key), " ", says) {
+				t.Errorf("on %s the row of %s says %q, and not %q", path, key, got, says)
+			}
+		}
+		if text := words(body); strings.Contains(text, "Issues") {
+			t.Errorf("%s has Issues still: %s", path, text)
+		}
+	}
+	w.equal("the groups of Active", headsOf(w.page(home)), "Actions 6", "Running 1", "Next 2")
+	w.shows(needs, "Actions 6")
+	view := w.viewed(home, w.rowAt(noQuill))
+	for label, says := range map[string]string{"ID": fmt.Sprint(w.numberOf(noQuill)), "Kind": "blocker", "Who": "orchestrator", "What follows": "No machine can do the work that needs it", "Why": "home: it is not installed", "Raised by": "satelle", "Machines": "home", "Stories": "Title of sto_waits"} {
+		w.showsField("the opened blocker", view, label, says)
+	}
+	w.equal("it leads to", hrefs(linksOf(between(view, "<dl", "</dl>"))), home+"machines/machine-4", listed+"/sto_waits")
+}
+
+func TestWhatNeedsTheOperatorStandsFirstAndAloneHasTheColourOfAnAlert(t *testing.T) {
+	t.Parallel()
+	w := layout(t)
+	granted := engine.Trouble{Key: "lacks-secret ONE", Kind: engine.KindBlocker, For: engine.ForPerson, Title: "secret ONE: missing", Follows: "No machine can do it", Items: []string{"sto_waits"}}
+	w.finds(away(), spent(), lacking("sto_waits"), granted)
+	for _, path := range []string{home, needs} {
+		body := w.page(path)
+		if path == home {
+			body = groupOf(body, "Actions")
+		}
+		rows, keys := rowsOf(body), entriesOf(body)
+		var kinds []string
+		for _, key := range keys {
+			row := rows[key]
+			if row == "" {
+				row = rows["s-"+key]
+			}
+			who, kind := whoIn(row), "another"
+			for _, of := range []string{"blocker", "limit"} {
+				if strings.Contains(between(row, `<td class="stage">`, "</td>"), of) {
+					kind = of
+				}
+			}
+			if who == "operator" {
+				kind = who
+			}
+			kinds = append(kinds, kind)
+			alarms := regexp.MustCompile(`tone-(waiting|held|bad)|class="[^"]*\bbad\b`).FindAllString(row, -1)
+			if want := map[bool]int{true: 1}[who == "operator"]; len(alarms) != want {
+				t.Errorf("on %s the row %s of %s has the colours %q", path, key, who, alarms)
+			}
+		}
+		w.equal("the order on "+path, kinds, "operator", "operator", "operator", "blocker", "another", "limit", "limit")
+	}
+}
+
+func TestAClearedLimitStaysAwayForThatMemberUntilItEndsOrBecomesABlocker(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	limit := lacking()
+	limit.Kind = engine.KindLimit
+	w.finds(limit)
+	row := w.rowAt(noQuill)
+	w.clears("ann", row)
+	w.sees("once ann cleared it", false, row, "ann")
+	w.sees("once ann cleared it", true, row, "bo")
+	limit.Title, limit.Machines = "tool quill: gone", []string{"nuc (host 5)"}
+	w.finds(limit)
+	w.sees("with other words and another machine", false, row, "ann")
+	w.restart()
+	w.sees("after a restart", false, row, "ann")
+
+	blocks := limit
+	blocks.Kind, blocks.Items = engine.KindBlocker, []string{"sto_1"}
+	w.finds(blocks)
+	w.sees("once it is a blocker", true, row, "ann", "bo")
+	w.finds(limit)
+	w.sees("once it is a limit again", true, row, "ann", "bo")
+	w.has("what it became", words(w.viewed(home, row)), "Since then became a blocker 20", "became a limit 20")
+
+	w.clears("ann", row)
+	w.sees("once ann cleared it again", false, row, "ann")
+	w.finds()
+	w.finds(limit)
+	if again := w.rowAt(noQuill); again == row {
+		t.Errorf("what began again has the number of the one before: %s", again)
+	}
+	w.sees("once it ended and began again", true, w.rowAt(noQuill), "ann", "bo")
+}
+
+func TestABlockerCannotBeCleared(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.finds(lacking("sto_1"))
+	number, row := w.numberOf(noQuill), w.rowAt(noQuill)
+	if view := w.viewed(home, row); strings.Contains(view, ">Clear<") || strings.Contains(view, "<form") {
+		t.Errorf("a blocker can be cleared: %s", view)
+	}
+	w.post(offered{action: fmt.Sprintf("%s/%d/clear", needs, number), fields: url.Values{"event": {fmt.Sprint(number)}}})
+	if w.sees("after a clear that no page offers", true, row, "ann"); len(w.source.cleared) != 0 {
+		t.Errorf("the clear of a blocker is kept: %v", w.source.cleared)
+	}
+}
+
+func TestALimitThatBecameABlockerSinceThePageWasShownIsNotCleared(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	limit := lacking()
+	limit.Kind = engine.KindLimit
+	w.finds(limit)
+	row := w.rowAt(noQuill)
+	shown := w.form(opens(home, row), "Clear")
+	w.finds(lacking("sto_1"))
+	const stays = "This action stays: it became a blocker after the page was shown."
+	rec := w.post(shown)
+	to := rec.Header().Get("Location")
+	if rec.Code != http.StatusSeeOther || !strings.HasPrefix(to, fmt.Sprintf("%s/%d?", needs, w.numberOf(noQuill))) {
+		t.Fatalf("the clear is answered %d and leads to %q", rec.Code, to)
+	}
+	w.has("the view after it", words(viewIn(w.page(to))), stays)
+	w.sees("after it", true, row, "ann")
+	if view := w.opened(row); strings.Contains(view, stays) {
+		t.Errorf("the action that is opened later says so still: %s", view)
+	}
+}
+
+func TestClearedLimitsCanBeShownAgainWithWhoCanMendThem(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.finds(away(), spent())
+	first, second := w.rowAt(noServe), w.rowAt(atLimit)
+	if body := w.page(home); strings.Contains(body, "cleared</a>") {
+		t.Errorf("with nothing cleared there is a link to it: %s", body)
+	}
+	w.clears("ann", first)
+	w.clears("ann", second)
+	for _, path := range []string{home, needs} {
+		body := w.page(path)
+		w.equal("with all cleared, the rows of "+path, entriesOf(body))
+		if !strings.Contains(body, `<a href="?cleared=1">Show 2 cleared</a>`) {
+			t.Fatalf("%s has no link to what was cleared: %s", path, body)
+		}
+		body = w.page(path + "?cleared=1")
+		w.equal("the rows with the cleared", entriesOf(body), first, second)
+		if !strings.Contains(body, ">Hide cleared</a>") {
+			t.Errorf("%s has no link that hides them again", path)
+		}
+		for row, who := range map[string]string{first: "orchestrator", second: "nobody"} {
+			w.has(row, words(rowsOf(body)[row]), "cleared", who)
+			if view := w.viewed(path+"?cleared=1", row); strings.Contains(view, ">Clear</button>") {
+				t.Errorf("%s can be cleared again: %s", row, view)
+			}
+		}
+	}
+	w.equal("the groups", headsOf(w.page(home+"?cleared=1")), "Actions 0", "Running 0", "Next 0")
+	b, start := w.browse(home + "?cleared=1")
+	if way := entriesOf(b.Click(b.Open(start.URL.Scheme+"://"+start.URL.Host+leadsOf(start.Body)[0]), "←").Body); !slices.Contains(way, second) {
+		t.Errorf("the way back from what was cleared leads to %q", way)
+	}
+}
+
+func TestAnEndedBlockerIsFoundByItsNumberAndShowsWhatTheLedgerHasOfIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	limit := lacking()
+	limit.Kind = engine.KindLimit
+	w.finds(limit)
+	w.finds(lacking("sto_1"))
+	number := w.numberOf(noQuill)
+	at := fmt.Sprintf("%s/%d", needs, number)
+	w.create("sto_2", engine.Created{Title: fmt.Sprintf("What %d and %d were about", number, number+1000)})
+	w.finds()
+	w.equal("the actions after it ended", entriesOf(w.page(needs)))
+	for _, asked := range []string{fmt.Sprint(number), fmt.Sprintf("%%20%d+", number)} {
+		if rec := w.get(listed + "?q=" + asked); rec.Code != http.StatusFound || rec.Header().Get("Location") != at {
+			t.Errorf("a search for %q answers %d and leads to %q", asked, rec.Code, rec.Header().Get("Location"))
+		}
+	}
+	view := viewIn(w.page(at))
+	w.has("the ended blocker", words(view), "This action is over, since 20", "Kind blocker", "home: it is not installed", "Raised by satelle", "Since then became a blocker 20", "Ended 20")
+	if strings.Contains(view, "<form") {
+		t.Errorf("an ended blocker can be cleared: %s", view)
+	}
+	w.equal("a search for a number that no action has", ids(w.page(listed+fmt.Sprintf("?q=%d", number+1000))), "sto_2")
+	if code := w.get(fmt.Sprintf("%s/%d", needs, number+1000)).Code; code != http.StatusNotFound {
+		t.Errorf("a number that no action has answers %d", code)
+	}
+	for _, path := range []string{home, needs, listed, home + "status", home + "machines", at, "/f/"} {
+		for _, l := range linksOf(w.page(path)) {
+			if strings.Contains(l.href, "/issues") || strings.Contains(l.text, "ssues") {
+				t.Errorf("%s leads to the issues: %+v", path, l)
+			}
+		}
+	}
+}
+
+func TestTheAddressOfAnIssueLeadsToTheActionThatItBecame(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.finds(spent())
+	w.finds(away())
+	open := w.numberOf(noServe)
+	ago := time.Now().Add(-time.Hour)
+	w.source.issues = []cloud.Issue{
+		{ID: "iss_00000001", Key: "issue-away-5", Kind: "away", Place: "nuc", Words: "not serving", Level: 1, Began: ago},
+		{ID: "iss_00000002", Key: "issue-limit-scribe", Kind: "limit", Place: "home", Words: "at its limit", Began: ago},
+		{ID: "iss_00000003", Key: "issue-away-5", Kind: "away", Place: "nuc", Words: "it was not serving", Level: 1, Began: ago, Ended: ago.Add(time.Minute), Entries: []cloud.IssueEntry{{At: ago, What: cloud.IssueCleared, Who: "bo"}}},
+		{ID: "iss_00000004", Key: "issue-room", Kind: "room", Place: "home", Words: "short of room", Level: 1, Began: ago},
+	}
+	at := func(id string) string { return home + "issues/" + id }
+	for path, action := range map[string]uint64{at("iss_00000001"): open, at("iss_00000002"): open - 1, opens(home, "issue-away-5"): open} {
+		body := w.page(path)
+		if got := words(fieldsOf(viewIn(body))["ID"]); got != fmt.Sprint(action) {
+			t.Errorf("%s leads to the action %q, and not to %d: %s", path, got, action, words(body))
+		}
+	}
+	w.has("one whose action ended", words(viewIn(w.page(at("iss_00000002")))), "scribe: at its limit", "This action is over, since 20")
+	w.has("one that ended before", words(viewIn(w.page(at("iss_00000003")))), "nuc: it was not serving", "This issue is over, since 20", "ID iss_00000003", "cleared by bo", "slows the work", "Ended 20")
+	w.has("one that the ledger does not have", words(viewIn(w.page(at("iss_00000004")))), "home: short of room", "work waits for a place")
+	if rec := w.get(home + "issues"); rec.Code != http.StatusFound || rec.Header().Get("Location") != needs {
+		t.Errorf("the address of the list of ended issues answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	if rec := w.get(listed + "?q=iss_00000003"); rec.Code != http.StatusFound || rec.Header().Get("Location") != at("iss_00000003") {
+		t.Errorf("a search for the ID of an ended issue answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
+	}
+	for _, unknown := range []string{"iss_00000009", "issue-away-5"} {
+		if code := w.get(at(unknown)).Code; code != http.StatusNotFound {
+			t.Errorf("%s answers %d", unknown, code)
+		}
+	}
+}
+
+func TestWhileNoMachineIsPrimeTheListSaysWhichMachinesDoNotAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	calls := func(h cloud.Host) cloud.Host {
+		h.Prime, h.Gone, h.Seen = false, true, time.Now().Add(-3*time.Hour-4*time.Minute-10*time.Second)
+		return h
+	}
+	first, second, off := calls(working(4, "home")), calls(working(5, "nuc")), calls(working(7, "attic"))
+	off.Offer = offers("2.3.32", "0123abcd", 2, 12, `,"stops":true`)
+	w.finds(away(), spent())
+	w.clears("ann", w.rowAt(noServe))
+	w.source.beat(first, second, off)
+	for _, path := range []string{home, needs} {
+		body := w.page(path)
+		w.equal("the rows on "+path, entriesOf(body), "machine-4", "machine-5", w.rowAt(atLimit))
+		if got, want := words(rowsOf(body)["machine-5"]), "Machine no answer operator nuc: No machine takes work 3h 4m"; got != want {
+			t.Errorf("on %s the machine says %q, and not %q", path, got, want)
+		}
+		w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 2")
+	}
+	if got := w.itemOf(home, "machine-5"); !strings.HasPrefix(got, home+"machines/machine-5") {
+		t.Errorf("the row of the machine leads to %s", got)
+	}
+	back := second
+	back.Prime, back.Gone = true, false
+	w.source.beat(first, back, off)
+	w.equal("once a machine is prime", entriesOf(w.page(home)), w.rowAt(atLimit))
+}
+
+func TestAFailedRunOfAMachineThatLeftAsksForNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	nuc, box := cloud.Host{ID: 4, Machine: "nuc", Serves: true}, cloud.Host{ID: 7, Machine: "box", Serves: true}
+	w.source.beat(nuc, box)
+	w.apply(func(set *engine.Set) {
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
+	})
+	w.ends(w.starts("dust", "host 7", "host 4", "host 7")[0], engine.Failed, "", "the broom broke")
+	for _, c := range []struct {
+		when  string
+		hosts []cloud.Host
+		want  string
+	}{{"while the machine is listed", []cloud.Host{nuc, box}, "Actions 1"}, {"once it has left the list", []cloud.Host{nuc}, "Actions 0"}, {"when it is back", []cloud.Host{nuc, box}, "Actions 1"}} {
+		w.source.beat(c.hosts...)
+		if got := words(between(w.page(home+"needs"), "<h1>", "</h1>")); got != c.want {
+			t.Errorf("%s the page says %q, and not %q", c.when, got, c.want)
+		}
+	}
+}
+
+func question() engine.Call {
+	return engine.Call{Kind: engine.CallDecide, Title: "Which quill", Reason: "Two would do", Options: []engine.Option{{Title: "The grey one", Follows: "It is there tomorrow", Recommended: true}, {Title: "The white one", Follows: "It costs more"}}}
+}
+
+func TestALimitThatTheOperatorIsAskedAboutNeedsTheOperatorAlsoWhereItWasCleared(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.finds(away())
+	number, row := w.numberOf(noServe), w.rowAt(noServe)
+	shown := w.form(opens(home, row), "Clear")
+	w.clears("ann", row)
+	w.must(w.book.AskAbout(number, question(), keeper))
+	w.sees("while the operator is asked", true, row, "ann", "bo")
+	body := w.page(home)
+	w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 1")
+	w.equal("who has it", []string{whoIn(rowsOf(body)[row])}, "operator")
+	view := w.viewed(home, row)
+	w.has("its view", words(view), "Who operator", "Which quill", "Two would do", "1: The grey one: It is there tomorrow (recommended)", fmt.Sprintf("satelle reply %d 1|2|none|back NOTE", number))
+	if strings.Contains(view, ">Clear<") {
+		t.Errorf("a question to the operator can be cleared: %s", view)
+	}
+	w.has("the view after a clear", words(viewIn(w.page(w.post(shown).Header().Get("Location")))), "This action stays: the operator was asked about it after the page was shown.")
+
+	w.must(w.book.Reply(number, "1", "by noon", keeper))
+	w.sees("after the answer", false, row, "ann")
+	w.sees("after the answer", true, row, "bo")
+	w.equal("the number after the answer", textsOf(viewsOf(w.pageOf("bo", home)))[1:2], "Actions 0")
+	w.equal("who has it after the answer", []string{whoIn(rowsOf(w.pageOf("bo", home))[row])}, "orchestrator")
+	w.must(w.book.Resolve(number, "it is on its way", keeper))
+	w.equal("who has it once it is resolved", []string{whoIn(rowsOf(w.pageOf("bo", home))[row])}, "nobody")
+	w.finds()
+	w.has("the ended action", words(viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))), "This action is over, since 20", "put a question to the operator: Which quill", "answered 1: The grey one: by noon", "resolved it: it is on its way")
+}
+
+func TestWhatWasRaisedByHandIsInTheListAndEndsOnThePagesOnceItIsResolved(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: "The shop is closed\nIt opens on Monday", Mends: "another shop"}, 0, keeper)
+	w.must(err)
+	row := troubleRow(number)
+	w.sees("once it is raised", true, row, "ann", "bo")
+	w.has("its view", words(w.viewed(home, row)), "Kind blocker", "Who orchestrator", "The shop is closed", "It opens on Monday", "Raised by "+keeper.Name, "what would mend it: another shop", "Stories Ode")
+	w.must(w.book.Resolve(number, "found another", keeper))
+	w.sees("once it is resolved", false, row, "ann", "bo")
+	w.has("the ended action", words(viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))), "This action is over, since 20", "resolved it: found another", "Ended 20")
+}
+
+func troubleRow(number uint64) string { return fmt.Sprint("trouble-", number) }

@@ -39,12 +39,13 @@ one machine and joins no server needs neither the sign-in nor a git remote.
 | A user | One with a home folder that it can write, and a temporary folder. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
 | A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. |
 | Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; a key; or a pass together with its `SATELLE_REMOTE`. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
-| Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
+| Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. A machine started with `satelle worker --start` needs neither where the server gives it its git tokens, see [Without a git token](RUN.md#without-a-git-token). An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
 | Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
 
 `SATELLE_GIT_TOKEN` signs git in only where a credential helper hands it over. The worker image has such a helper, which
 gives it over https and only to the server of `SATELLE_FACTORY_URL`. A repository at another server needs an access of its
-own. Satelle sets up no helper, so on any other machine give git its access yourself.
+own. On any other machine Satelle does not hand `SATELLE_GIT_TOKEN` to git: give git its access yourself, or start the
+worker without that variable where the server gives the tokens. While it is set, the server is not asked for one.
 
 **Memory and disk.** Measured are the figures under [What loads a machine](#what-loads-a-machine), and the size of the
 worker image, see [In a container service](RUN.md#in-a-container-service). The least memory and the least disk that a
@@ -82,7 +83,9 @@ What one factory needs beyond this stays in that factory, and is not listed here
   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read**, where the factory sets a limit for it. Satelle reads it in `/proc`, so on Linux alone. Where
   it cannot be read, a limit of `machine.pressure` lets no new item start, and one that was set under `machine.load`
-  counts as passed, which leaves the machine one item. See
+  counts as passed, which leaves the machine one item. With `max_stories` at `-1`, as it is where nothing is set, the
+  usual limits hold unless one is set under `machine.load`, and a measure that cannot be read does not count for them.
+  Give such a machine a number, or it takes one more each time that all its places have been taken for a while. See
   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 ### What Satelle does by itself
@@ -93,15 +96,17 @@ and a key in `SATELLE_AGENT_SIGNIN_KEY`, or a pass on its standard input togethe
 up beforehand:
 
 1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. Each of
-   these is tried again until it works.
+   these is tried again until it works. Without `SATELLE_GIT_TOKEN`, and where git is not signed in otherwise, it asks the
+   server for a token each time that git needs one, from this first clone on. See
+   [Without a git token](RUN.md#without-a-git-token).
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
    attempts. What is still missing then keeps only the work away that needs it.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
 4. It checks its agents, tools, repositories and access to git, and takes work only after that.
 
-It does not install `satelle` or git, gives git no access and signs no agent program in. It installs an agent program only
-when `tools.toml` lists it.
+It does not install `satelle` or git, and signs no agent program in. It gives git no access but the tokens of the server.
+It installs an agent program only when `tools.toml` lists it.
 
 ## What loads a machine
 
@@ -145,22 +150,25 @@ containers, and `systemctl --user status satelle` the processor time and memory 
 
 Change one thing, and watch it for a day before the next.
 
-1. **The most stories of a machine.** `machine.items` is the most that a machine takes at once, and `parallel.limit` the
-   most of the whole factory. With the table `parallel` in `satelle.toml` you may leave `parallel.limit` out: then each
-   machine that joins adds its own places. Begin low: this limit holds before any load is measured. See
-   [Change how much runs](RUN.md#change-how-much-runs).
-2. **The limits of its load.** Below its most, a machine takes fewer items while it is busy. `machine.load.cpu` and
-   `machine.load.memory` limit the use, and `machine.load.pressure.cpu`, `machine.load.pressure.memory` and
-   `machine.load.pressure.io` how much work waits for the processor, the memory and the disk, on Linux.
-   `machine.load.down` and `machine.load.up` say how long before the number moves.
+1. **The most stories of a machine.** `max_stories` is how many a machine takes at once. Without it, or with `-1`, the
+   load decides: a machine begins with one, and takes one more only while all its places are taken and it is within the
+   limits of its load. Leave it so at first, and give a number to a machine that shall never take more. `max_stories`
+   in `machines.toml` is the most, for all machines or as `machines.NAME.max_stories` for one, and the running setting
+   moves within it. A program from before cannot read `machines.toml` with this key: update every machine, then the
+   server, and only then write it. `parallel.limit` is the most of the whole factory. With the table `parallel` in
+   `satelle.toml` you may leave it out: then each machine that joins adds its own places. See [Change how much
+   runs](RUN.md#change-how-much-runs).
+2. **The limits of its load.** A machine takes fewer items while it is busy, with a number as with `-1`.
+   `machine.load.cpu` and `machine.load.memory` limit the use, and `machine.load.pressure.cpu`,
+   `machine.load.pressure.memory` and `machine.load.pressure.io` how much work waits for the processor, the memory and
+   the disk, on Linux. `machine.load.down` and `machine.load.up` say how long before the number moves.
 
    ```sh
    satelle setting machine.load.cpu=70 machine.load.memory=10 machine.load.down=1m machine.load.up=3m --machine nuc "I work at it too"
    ```
 
-   Once one key of `machine.load` or `machine.pressure` is set, the usual limits no longer hold, so set all that you want
-   together. The two tables do not go together. See
-   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+   Once one key of `machine.load` is set, the usual limits no longer hold, so set all that you want together. The two
+   tables do not go together. See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 3. **Give way where somebody works.** On Linux what a factory starts gives way to your other programs from the start, and
    `satelle service install --give-way on` turns that on again where it was turned off. It does not reach containers
    that Docker starts: only the limits above keep those down. See
@@ -192,7 +200,7 @@ Change one thing, and watch it for a day before the next.
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
 | Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `machine.items` there, or raise `machine.load.memory`. |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there, or raise `machine.load.memory`. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 

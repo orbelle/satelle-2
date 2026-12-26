@@ -5,8 +5,6 @@ import "github.com/orbelle/satelle/v2/engine"
 const (
 	queueWaits = "waits"
 	queueEmpty = "empty"
-	issueEnded = "ended"
-	mendNobody = "nobody"
 )
 
 var fivePlaces = []string{"ID", "State", "Who", "Title", "Age"}

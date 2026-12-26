@@ -75,40 +75,16 @@ func (o source) Look(ctx context.Context, factory string) func(context.Context) 
 	}
 }
 
-func (o source) Issues(ctx context.Context, factory string) []cloud.Issue {
-	return sessionOf(ctx).In(factory).Issues
-}
-
 func (o source) Issue(ctx context.Context, factory, id string) (cloud.Issue, error) {
 	return o.store.Issue(ctx, sessionOf(ctx).ID, factory, id)
 }
 
-func (o source) Ended(ctx context.Context, factory string, skip, most int) ([]cloud.Issue, error) {
-	return o.store.Ended(ctx, sessionOf(ctx).ID, factory, skip, most)
+func (o source) Clear(ctx context.Context, factory string, event uint64) error {
+	return o.store.Clear(ctx, sessionOf(ctx).ID, factory, event)
 }
 
-func (o source) Clear(ctx context.Context, factory, id string, level int) error {
-	return o.store.Clear(ctx, sessionOf(ctx).ID, factory, id, level)
-}
-
-func (o source) Noting(ctx context.Context, factory string) ([]cloud.Issue, int64, error) {
-	return o.store.Noting(ctx, sessionOf(ctx).ID, factory)
-}
-
-func (o source) Note(ctx context.Context, factory string, turn int64, begun, changed, ended []cloud.Issue) (bool, error) {
-	return o.store.Note(ctx, sessionOf(ctx).ID, factory, turn, begun, changed, ended)
-}
-
-func (o source) Watched(ctx context.Context, each func(ctx context.Context, factory string)) error {
-	return o.report.Task(ctx, service.KindPage, "settle", func(ctx context.Context) error {
-		all, err := o.store.Watched(ctx)
-		for _, account := range all {
-			for _, a := range account.Access {
-				each(context.WithValue(ctx, sessionKey{}, &session{Account: account}), a.Factory)
-			}
-		}
-		return err
-	})
+func (o source) Remove(ctx context.Context, factory string, host int64) error {
+	return o.store.Remove(ctx, sessionOf(ctx).ID, factory, host)
 }
 
 func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
@@ -145,7 +121,7 @@ func (o source) Account(ctx context.Context) string {
 
 func (o source) Access(ctx context.Context, factory string) pages.Access {
 	a := sessionOf(ctx).In(factory)
-	return pages.Access{Name: a.Name, Rights: a.Rights, Members: a.Members, Out: a.Out}
+	return pages.Access{Name: a.Name, Rights: a.Rights, Members: a.Members, Out: a.Out, Cleared: a.Cleared}
 }
 
 func (o source) SendFor(ctx context.Context, factory string, a cloud.Act, proposed bool) error {

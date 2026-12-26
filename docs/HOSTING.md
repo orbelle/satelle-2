@@ -49,13 +49,13 @@ on GitHub.
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
   5 seconds at the list and at each factory on it. A factory whose ledger could
   not be read is tried again about once a minute.
-- Each copy also looks at every factory that has a member who may see it every 5 seconds, whether or not
-  a page is open, and records its [issues](RUN.md#issues-on-active). It works them out when something changed, and once a
-  minute, and keeps the factory in memory for it. The limit on what is kept in memory holds as for the
-  pages: when all factories together are above it, the ledger of one that was let go is read again. Two copies may record at
-  once: what one saw before the other wrote is not written. The metrics count this as the route `settle`,
-  and the looks as `look`. The record is in the tables `cloud.issues`, `cloud.issue_entries` and
-  `cloud.issue_turns`, and an issue is deleted 90 days after its end. The table `cloud.cleared` is no longer used.
+- The pages take what [holds a factory back](RUN.md#what-holds-the-factory-back) from its ledger, where the prime records
+  it. The server records nothing of it and looks at no factory while nobody has a page open. Update the machines of a
+  factory before the server, so that its ledger has the blockers and limits when the list Issues goes. The table
+  `cloud.cleared` holds which limit each member has cleared, by the number of the event since which it is one. The tables
+  `cloud.issues` and `cloud.issue_entries` hold the record of before. It is only read, and an issue is deleted from it at
+  the first sign-in after 90 days have passed since its end. The table `cloud.issue_turns` is no longer used. The tables
+  themselves stay as they were, so the copies of the old and the new release can run beside each other in a rollout.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
@@ -243,7 +243,7 @@ Move in this order. No machine signs in again, and no factory stops.
 
   | Kind | What it counts |
   |---|---|
-  | `page` | the pages of people, their sign-in, `/github/connected`, and the routes `look` and `settle` |
+  | `page` | the pages of people, their sign-in, `/github/connected`, and the route `look` |
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |

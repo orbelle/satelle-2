@@ -16,7 +16,7 @@ import (
 
 func TestAnAgentThatMisbehavesEndsWhereTheWorkflowSaysWhileAnotherStoryFinishes(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "agents.toml", `limit = "60s"`, `limit = "8s"`, "satelle.toml", "items = 4", "items = 8",
+	w := newWorld(t, "agents.toml", `limit = "60s"`, `limit = "8s"`, "machines.toml", "max_stories = 4", "max_stories = 8",
 		"workflows/delivery.toml", `writes = ["**"]`, `writes = ["parts", "tests/*.sh"]`)
 	well := w.story("Part well", part("well", "2", "2"))
 	reasons := map[string]string{
@@ -176,7 +176,7 @@ func TestTheAgentIsToldTheSkillTheStoryTheEvidenceAndTheFacts(t *testing.T) {
 
 func TestTwoStoriesAtOnceOnAMachineOfTwoAndNeverThree(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 2")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 2")
 	var ids []string
 	for _, name := range []string{"a", "b", "c", "d"} {
 		ids = append(ids, w.story("Part "+name, part(name, "1", "1")+"\npause 0.4"))

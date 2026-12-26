@@ -244,6 +244,7 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE=" + program,
 		"SATELLE_FACTORY=" + f.Root,
 		"SATELLE_ITEM=" + a.Item,
+		"SATELLE_AGENT=" + a.Agent,
 		"SATELLE_TITLE=" + s.item.Title,
 		"SATELLE_STORY=" + story,
 		"SATELLE_CATEGORY=" + s.item.Category,
@@ -363,7 +364,11 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: f.environ(s.config), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+	base := f.environ(s.config)
+	if len(s.config.Secrets) == 0 {
+		base = asksServer(base)
+	}
+	commands := engine.Commands{Base: base, Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {

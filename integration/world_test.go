@@ -363,6 +363,10 @@ type standing struct {
 			Prime, This, Serves bool
 		}
 	}
+	Session struct {
+		There bool
+		Heard *time.Time
+	}
 }
 
 func (s standing) prime() bool {
@@ -499,7 +503,8 @@ func (m *machine) makeFactory(name string, files map[string]string) {
 	t.Helper()
 	m.factory = filepath.Join(m.home, name)
 	all := map[string]string{
-		"satelle.toml":         settings(name, "items = 1"),
+		"satelle.toml":         settings(name, ""),
+		"machines.toml":        "max_stories = 1\n",
 		".gitignore":           "/runtime/\n",
 		"agents.toml":          coder,
 		"skills/do.md":         "Do it.\n",

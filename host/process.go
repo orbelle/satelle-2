@@ -120,6 +120,8 @@ type Caller struct {
 	Trials  bool
 }
 
+func (c Caller) IsAgentOfAStep() bool { return c.Inside == ofAgent }
+
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {

@@ -70,7 +70,7 @@ func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {
 	} {
 		w := newSmall(t)
 		if c.config != "" {
-			w.parallel("items = 2\n", "items = 2\n"+c.config)
+			w.parallel("[machine]\n", "[machine]\n"+c.config)
 		} else {
 			w.apply()
 		}
