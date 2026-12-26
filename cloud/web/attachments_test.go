@@ -173,9 +173,13 @@ func TestTooManyOrTooLargeFilesAreRefusedWithTheLimit(t *testing.T) {
 	}
 }
 
-type stalled struct{ over <-chan struct{} }
+type stalled struct {
+	read chan<- struct{}
+	over <-chan struct{}
+}
 
 func (s stalled) Read([]byte) (int, error) {
+	s.read <- struct{}{}
 	<-s.over
 	return 0, io.EOF
 }
@@ -188,7 +192,7 @@ func TestSlowUploadsLeaveThePagesTheirTurn(t *testing.T) {
 	if sent := c.uploads(page, action, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
 		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
 	}
-	over, reading := make(chan struct{}), make(chan struct{}, pagesAtOnce)
+	over, reading, uploading := make(chan struct{}), make(chan struct{}, pagesAtOnce), make(chan struct{}, uploadsAtOnce)
 	c.Store.Fail(func(string, int) bool {
 		select {
 		case reading <- struct{}{}:
@@ -207,25 +211,17 @@ func TestSlowUploadsLeaveThePagesTheirTurn(t *testing.T) {
 		all.Go(func() { c.browser.Open(c.server + action + "/" + pages.AtFiles + "/1") })
 	}
 	for range uploadsAtOnce {
+		slow := io.MultiReader(io.LimitReader(zeros{}, cloud.AttachmentMost), stalled{uploading, over})
 		all.Go(func() {
-			for c.uploads(page, action, browsertest.File{Name: "slow.bin", Type: "application/zip", Content: stalled{over}}).Status == http.StatusServiceUnavailable {
-			}
+			c.uploads(page, action, browsertest.File{Name: "slow.bin", Type: "application/zip", Content: slow})
 		})
 	}
 	<-reading
-	wrong := *page
-	wrong.Body = strings.ReplaceAll(page.Body, page.Field("form"), "x")
-	for {
-		one := c.uploads(&wrong, action)
-		if one.Status == http.StatusServiceUnavailable {
-			if one.Header.Get("Retry-After") == "" || !strings.Contains(one.Body, "The server is busy") {
-				t.Errorf("one upload too many is answered %v:\n%s", one.Header, one.Body)
-			}
-			break
-		}
-		if one.Status != http.StatusForbidden {
-			t.Fatalf("an upload is answered %d:\n%s", one.Status, one.Body)
-		}
+	for range uploadsAtOnce {
+		<-uploading
+	}
+	if one := c.uploads(page, action); one.Status != http.StatusServiceUnavailable || one.Header.Get("Retry-After") == "" || !strings.Contains(one.Body, "The server is busy") {
+		t.Errorf("one upload too many is answered %d %v:\n%s", one.Status, one.Header, one.Body)
 	}
 	for range pagesAtOnce {
 		if got := c.browser.Open(c.server + "/f/north/stories/sto_1"); got.Status != http.StatusOK {

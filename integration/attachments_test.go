@@ -40,12 +40,12 @@ func TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn(t *testing.T) 
 	w.issuer.SignIn(oidctest.Identity{Subject: cloudtest.Ann.Subject, Email: cloudtest.Ann.Email, EmailVerified: true})
 	c.Open(w.server + "/auth/login?" + url.Values{"to": {"/device"}}.Encode())
 	c.Wait("location.pathname === '/device'")
-	at := w.server + "/f/trial/needs?open=" + id
+	at := "/f/trial/needs?open=" + id
 	w.await("the page asks for the picture, and takes files", func() bool {
-		body := w.browser.Follow(w.browser.Open(at)).Body
+		body := w.item(at).Body
 		return strings.Contains(body, "Show the door") && strings.Contains(body, `type="file"`)
 	})
-	c.Open(at)
+	c.Open(w.server + at)
 	c.Run(`new Promise(done => {
 		const canvas = document.createElement('canvas');
 		canvas.width = canvas.height = 64;

@@ -826,8 +826,10 @@
     return (bytes / 1048576).toFixed(bytes % 1048576 ? 1 : 0) + ' MiB';
   }
 
+  // The question of an action that has a page of its own is the title of that page.
   function filesOf(node) {
-    var part = node.nodeType === 1 && (node.closest('.action') || node.closest('form'));
+    var part = node.nodeType === 1 && (node.closest('.action') || node.closest('form') ||
+      node.closest('.item-title') && document.querySelector('.action:not(:has(.question))'));
     return part ? part.querySelector('.attach input[type=file]') : null;
   }
 

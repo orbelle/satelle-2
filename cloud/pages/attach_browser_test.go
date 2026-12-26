@@ -53,7 +53,7 @@ func (w *world) keeps() {
 	w.source.beat(cloud.Host{ID: 1, Machine: "attic", Prime: true, Seen: time.Now(), Attachments: true})
 }
 
-func (w *world) sheet(path string, switches ...string) *sheet {
+func (w *world) sheet() *sheet {
 	w.t.Helper()
 	s := &sheet{w: w}
 	mux := http.NewServeMux()
@@ -82,10 +82,15 @@ func (w *world) sheet(path string, switches ...string) *sheet {
 	ts := httptest.NewServer(mux)
 	w.t.Cleanup(ts.Close)
 	s.base = ts.URL
-	s.Chromium = browsertest.NewChromium(w.t, switches...)
+	s.Chromium = browsertest.NewChromium(w.t)
 	s.Look(1200, 1000, "light", "reduce")
-	s.Open(ts.URL + path)
 	return s
+}
+
+func (s *sheet) shows(path string) {
+	s.w.t.Helper()
+	s.Open(s.base + path)
+	s.Wait("document.activeElement.matches('.item-title')")
 }
 
 func (s *sheet) sent() (posts int, all []upload) {
@@ -133,10 +138,9 @@ func TestAPictureIsPastedIntoTheAnswerOfEveryKindOfAction(t *testing.T) {
 	asked, err := strconv.ParseUint(w.reply("sto_gate", "Yes").fields.Get("for"), 10, 64)
 	w.must(err)
 	w.keeps()
-	s := w.sheet(needs)
-	s.Copy(map[string][]byte{"image/png": dots(t, 40)})
+	s := w.sheet()
 	for _, id := range []string{"sto_action", "sto_do", "sto_allow", "sto_gate", "sto_limbo", "sto_cove", "sto_porch"} {
-		s.Open(s.base + needs + "?open=" + id)
+		s.shows(needs + "?open=" + id)
 		s.Click(".reply textarea")
 		s.Copy(map[string][]byte{"image/png": dots(t, 40)})
 		s.Paste()
@@ -150,7 +154,7 @@ func TestAPictureIsPastedIntoTheAnswerOfEveryKindOfAction(t *testing.T) {
 		}
 	}
 	w.source.acts = []cloud.Act{{ID: "act_" + strings.Repeat("a", 32), By: "Claude for ann", Proposed: "Claude for ann", What: cloud.ActAnswer, About: "sto_gate", For: asked, Answer: cloud.Yes, Reason: "it is good", Made: time.Now()}}
-	s.Open(s.base + home + "acts/" + w.source.acts[0].ID)
+	s.shows(home + "acts/" + w.source.acts[0].ID)
 	s.Click(".write textarea")
 	s.Copy(map[string][]byte{"image/png": dots(t, 40)})
 	s.Paste()
@@ -162,26 +166,29 @@ func TestFilesAreChosenAndDroppedAndAddUp(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet(needs + "?open=sto_1")
+	s := w.sheet()
+	s.shows(needs + "?open=sto_1")
 	picture, words := onDisk(t, "shot.png", dots(t, 40)), onDisk(t, "notes.txt", []byte("dry ink"))
 	s.Choose(picked, words)
 	s.Wait(lineText + ".length === 1")
 	s.Choose(picked, picture, words)
 	s.Wait(lineText + ".length === 3")
-	s.Drop(".action .tags", picture)
+	s.Drop(".item-title", picture)
 	s.Wait(lineText + ".length === 4")
+	s.Drop(".action .tags", picture)
+	s.Wait(lineText + ".length === 5")
 	size := sizeOf(dots(t, 40))
-	s.lists("after two choices and a drop", "notes.txt7 bytesTake out", "shot.png"+size+"Take out", "notes (2).txt7 bytesTake out", "shot (2).png"+size+"Take out")
-	s.Drop("h1", picture)
-	s.Drop(".action .tags", t.TempDir())
+	s.lists("after two choices and two drops", "notes.txt7 bytesTake out", "shot.png"+size+"Take out", "notes (2).txt7 bytesTake out", "shot (2).png"+size+"Take out", "shot (3).png"+size+"Take out")
+	s.Drop(".to-items", picture)
+	s.Drop(".action .field", t.TempDir())
 	s.Wait(heard + " === 'A folder cannot be added.'")
-	s.lists("after a drop beside the action and a folder", "notes.txt7 bytesTake out", "shot.png"+size+"Take out", "notes (2).txt7 bytesTake out", "shot (2).png"+size+"Take out")
+	s.lists("after a drop beside the action and a folder", "notes.txt7 bytesTake out", "shot.png"+size+"Take out", "notes (2).txt7 bytesTake out", "shot (2).png"+size+"Take out", "shot (3).png"+size+"Take out")
 	s.Click(".reply textarea")
 	s.Type("see the files")
 	s.Click(".reply button[value=choose], .reply p button[type=submit]")
 	s.Wait("!document.querySelector('.reply')")
 	_, came := s.sent()
-	if len(came) != 1 || len(came[0].files) != 4 || !bytes.Equal(came[0].files["shot (2).png"], dots(t, 40)) || string(came[0].files["notes.txt"]) != "dry ink" || came[0].fields["reason"][0] != "see the files" {
+	if len(came) != 1 || len(came[0].files) != 5 || !bytes.Equal(came[0].files["shot (2).png"], dots(t, 40)) || string(came[0].files["notes.txt"]) != "dry ink" || came[0].fields["reason"][0] != "see the files" {
 		t.Errorf("the answer came as %+v", came)
 	}
 }
@@ -193,7 +200,8 @@ func TestAddedFilesAreShownTakenOutAndKeptThroughARefresh(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet(needs + "?open=sto_1")
+	s := w.sheet()
+	s.shows(needs + "?open=sto_1")
 	s.Choose(picked, onDisk(t, "shot.png", dots(t, 40)), onDisk(t, "large.bin", make([]byte, 3<<19)), onDisk(t, "notes.txt", []byte("dry ink")))
 	s.Wait("document.querySelector('.added canvas:not([hidden])')")
 	size := sizeOf(dots(t, 40))
@@ -203,7 +211,7 @@ func TestAddedFilesAreShownTakenOutAndKeptThroughARefresh(t *testing.T) {
 	s.Run("document.activeElement.blur()", nil)
 	w.asks("sto_3", permit)
 	s.Click("#refresh button")
-	s.Wait("document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '2'")
+	s.Wait("document.querySelector('.to-items a[rel]') && document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '2'")
 	s.lists("after a refresh", "shot.png"+size+"Take out", "notes.txt7 bytesTake out")
 	var held []string
 	if s.Run("[...document.querySelector('"+picked+"').files].map(f => f.name)", &held); !slices.Equal(held, []string{"shot.png", "notes.txt"}) {
@@ -216,7 +224,8 @@ func TestNothingIsSentBeforeTheAnswerIs(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet(needs + "?open=sto_1")
+	s := w.sheet()
+	s.shows(needs + "?open=sto_1")
 	s.Run("window.asks = []; const get = window.fetch; window.fetch = (at, how) => { asks.push(((how || {}).method || 'GET') + ' ' + at); return get(at, how); }", nil)
 	s.Choose(picked, onDisk(t, "shot.png", dots(t, 40)))
 	s.Wait("document.querySelector('.added canvas:not([hidden])')")
@@ -242,7 +251,8 @@ func TestTheFormSaysWhichFileIsTooManyOrTooLargeBeforeItSends(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet(needs + "?open=sto_1")
+	s := w.sheet()
+	s.shows(needs + "?open=sto_1")
 	s.Choose(picked, onDisk(t, "whole.bin", make([]byte, cloud.AttachmentMost)), onDisk(t, "huge.bin", make([]byte, cloud.AttachmentMost+1)))
 	s.Wait(heard + " === 'Added whole.bin. 1 of 10. Not added, larger than 10 MiB: huge.bin.'")
 	s.lists("with a file that is too large", "whole.bin10 MiBTake out")
@@ -264,11 +274,12 @@ func TestFilesAreAddedWithTheKeyboardOnANarrowScreenAndHeard(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet(needs + "?open=sto_1")
+	s := w.sheet()
+	s.shows(needs + "?open=sto_1")
 	long := strings.Repeat("a-long-name-", 12) + ".png"
 	for _, scheme := range []string{"light", "dark"} {
 		s.Look(360, 740, scheme, "reduce")
-		s.Open(s.base + needs + "?open=sto_1")
+		s.shows(needs + "?open=sto_1")
 		s.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		s.Run("document.querySelector('.reply textarea').focus()", nil)
 		s.Press("Tab")
@@ -304,9 +315,9 @@ func TestAFileIsSentWithoutScripts(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.keeps()
-	s := w.sheet("/f/nothing")
+	s := w.sheet()
 	s.Scripts(false)
-	s.Open(s.base + needs + "?open=sto_1")
+	s.shows(needs + "?open=sto_1")
 	s.Choose(picked, onDisk(t, "shot.png", dots(t, 40)))
 	s.Click(".reply textarea")
 	s.Type("as shown")
