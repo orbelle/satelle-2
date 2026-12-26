@@ -3079,6 +3079,10 @@ holds one test for each of these paths and no other:
 21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
 22. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
 23. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
+24. An agent raises a blocker, the orchestrator sees it among the actions and asks the operator, reads the answer and resolves it, and it is gone from every list.
+25. A person at a terminal repairs a factory whose workflow for changes of the process cannot run, and its story goes to its end.
+26. A step asks for permission for one act, the operator allows it once on the web, the step runs again with it, and the story goes on.
+27. A person adds a contributor to a story that somebody else raised, and the machine of that contributor, which took none of its steps before, takes one.
 
 Anything smaller is a unit test, beside the code.
 
