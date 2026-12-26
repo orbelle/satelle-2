@@ -2,7 +2,8 @@
 
 Satelle works on the machines that you give it. It judges their load and starts less when they are busy. It does not
 own, rent or repair them. This page says what a factory costs a machine, what to set, and how to tell a busy machine
-from a broken one. [Running a factory](RUN.md) has the commands, and [The files of a factory](SUBSTRATE.md) has every key.
+from a broken one. [What a machine needs](#what-a-machine-needs) is the one list to set a machine up by.
+[Running a factory](RUN.md) has the commands, and [The files of a factory](SUBSTRATE.md) has every key.
 
 ## From one machine to several
 
@@ -18,6 +19,89 @@ stories wait for an agent at its limit, for a person or for another story. See
 should stay off the machines of people. Each start costs the time to clone the repositories and to install the tools, so
 they do not pay for a few short steps. See [What a remote is](#what-a-remote-is) below, [Remotes](RUN.md#remotes) and
 [A worker in a container](RUN.md#a-worker-in-a-container).
+
+## What a machine needs
+
+This is what a machine must have before it joins a factory and is given work. It is the same for a machine of a person, a
+container and a machine that a script started. Only who provides it differs: the
+[worker image](RUN.md#a-worker-in-a-container), for one, brings the programs of the first table. A factory that stays on
+one machine and joins no server needs neither the sign-in nor a git remote.
+
+### What every machine needs
+
+| Need | What it has to be |
+|---|---|
+| System | Linux or macOS, on amd64 or arm64. The worker image is there for `linux/amd64` alone. |
+| `satelle` | A [release](RUN.md#install-a-release), where the user finds programs. The install script needs curl or wget, and sha256sum or shasum. |
+| git | 2.39 or later. |
+| `/bin/sh` and `ps` | `ps` must know `-o lstart=`, which some small systems leave out. Linux must have `/proc`. Without these no step and no gate can be started. |
+| Certificates | The usual certificate authorities, for https to the server, to git and for downloads. |
+| A user | One with a home folder that it can write, and a temporary folder. Satelle keeps what belongs to the user in `~/.config/satelle`, or under `XDG_CONFIG_HOME`, and refuses a place inside a factory. |
+| A disk | A local one that takes file locks, and no network drive. It holds the factory, its repositories and a worktree for each item. |
+| Sign-in to the server | One of these: a person confirms it in the browser, for `satelle login URL` or `satelle login --device URL`; a key; or a pass together with its `SATELLE_REMOTE`. With a key the clock must be within one minute of the server's. See [Sign a machine in](RUN.md#sign-a-machine-in). |
+| Access to git | It clones and fetches the factory and each repository without a question. The address holds no sign-in: git asks its own credential helper, or uses an ssh key. An address for ssh needs the ssh client, which the worker image does not have, and the server of git must be known to it. A repository without a git remote is worked on by the prime only. |
+| Addresses that it reaches | The server, over https unless it is on the machine itself; the address for machines, when the server names another one; and the git addresses of the factory and its repositories. Nothing has to come in. |
+
+`SATELLE_GIT_TOKEN` signs git in only where a credential helper hands it over. The worker image has such a helper, which
+gives it over https and only to the server of `SATELLE_FACTORY_URL`. A repository at another server needs an access of its
+own. Satelle sets up no helper, so on any other machine give git its access yourself.
+
+**Memory and disk.** Measured are the figures under [What loads a machine](#what-loads-a-machine), and the size of the
+worker image, see [In a container service](RUN.md#in-a-container-service). The least memory and the least disk that a
+machine needs were not measured. The clones, the tools, a worktree for each item at once, and what the agents and the
+commands use come on top of the image.
+
+### What only some work needs
+
+A machine without one of these still does its other work.
+
+| Need | What a machine without it does not get |
+|---|---|
+| An agent program, signed in by a person or with the variables of `agents.NAME.sign_in`, and the addresses that it calls | The steps, gates and reviews of that agent. Where the program is there and only not signed in, its `agents.NAME.fallback` does them, if that works there. |
+| The right to push to a repository | A machine started with `satelle worker --start` tries it by itself. When it only reads, it gets the gates and the commands without `writes`, and no step of an agent and no command with `writes`. When it cannot even read, it gets nothing in that repository. On a machine that joined in another way the right is not tried beforehand: unless that machine is prime, a result whose commit it cannot push does not count, and the work is done again. |
+| The right of its person in the factory: `manage` to `lead`, `change` to `work`, `contribute` to `own` | Without `manage` it is never prime. With `contribute` alone it gets only the work of stories that its person contributes to, and no secret. With less it gets no work. See [Sign a machine in](RUN.md#sign-a-machine-in). |
+| `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
+| `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. The work that needs the tool does not come. |
+| For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
+| ssh to the machine without a password | Nothing. Only `satelle worker MACHINE` needs it, to set the machine up. |
+| The address of the releases: GitHub, or the one in `SATELLE_RELEASE_BASE` | Nothing, as long as its release can read the applied commit. Only the install, `satelle update` and `machine.follow_prime` need it. A machine whose release is too old for that commit gets no work until it has a newer one. |
+| A folder of the program `satelle` that the user can write, on a file system that takes hard links | The same as in the row above: `satelle update` and `machine.follow_prime` change nothing and say why. The install script needs no hard link. |
+| A port that can be reached from outside | Nothing. It is there only for whoever asks [whether a worker is well](RUN.md#whether-a-worker-is-well), where `SATELLE_HEALTH_PORT` is set. |
+
+### What the factory itself names
+
+What one factory needs beyond this stays in that factory, and is not listed here:
+
+- **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, each in the version that is named there, and the addresses that
+  they come from. A machine that lacks one gets no script and no agent that may run scripts. A tool that is also the
+  program of an agent keeps no script away.
+- **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
+  nothing gets no step and no gate that names this secret.
+- **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Satelle
+  cannot see that it is missing, so the step or gate names a label. See
+  [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+- **A load that can be read**, where the factory sets a limit for it. Satelle reads it in `/proc`, so on Linux alone. Where
+  it cannot be read, a limit of `machine.pressure` lets no new item start, and one that was set under `machine.load`
+  counts as passed, which leaves the machine one item. See
+  [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+
+### What Satelle does by itself
+
+`satelle worker --start` is given `SATELLE_SERVER`, `SATELLE_FACTORY_URL`, `SATELLE_FACTORY`, which the worker image sets,
+and a key in `SATELLE_AGENT_SIGNIN_KEY`, or a pass on its standard input together with `SATELLE_REMOTE`. The table under
+[A worker in a container](RUN.md#a-worker-in-a-container) says what each is. From there on it does this, and nobody sets it
+up beforehand:
+
+1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. Each of
+   these is tried again until it works.
+2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
+   attempts. What is still missing then keeps only the work away that needs it.
+3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
+   in which they work.
+4. It checks its agents, tools, repositories and access to git, and takes work only after that.
+
+It does not install `satelle` or git, gives git no access and signs no agent program in. It installs an agent program only
+when `tools.toml` lists it.
 
 ## What loads a machine
 
@@ -223,12 +307,12 @@ satelle remote start box
 - `box-start` leaves a worker that already runs as it is, so a second start makes no second one.
 - When ssh fails, `box-check` and `box-stop` end with 75: it cannot be told, and Satelle tries again.
 - Each worker has a folder of its own there, `satelle/ID`, with its log. `box-stop` takes it away with all that is in it.
-- That machine needs `satelle` and git where `ssh box` finds programs, and access of its own to the git remotes.
-  `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
+- That machine needs what is under [What a machine needs](#what-a-machine-needs), with the programs where `ssh box` finds
+  them. `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
 - The worker must outlive the ssh session that started it. An administrator allows that once with
   `sudo loginctl enable-linger NAME`, where NAME is that user.
-- A step with an agent also needs that agent, or its fallback, signed in there. Without them the
-  machine is given no such step. With the label `heavy` it takes the steps and gates that name it, and also those that
-  name none. A step that it can never do names a label that it does not carry.
+- For the steps of an agent see [What only some work needs](#what-only-some-work-needs). With the label `heavy` it takes
+  the steps and gates that name it, and also those that name none. A step that it can never do names a label that it
+  does not carry.
 - A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and
   off after it in `box-stop`.

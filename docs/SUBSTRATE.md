@@ -338,7 +338,8 @@ the factory and are given, besides their secrets:
   remote does not count as ended, and both are tried again.
 - **The keys are tried.** A remote has joined only when each key that it was given was tried and accepted. Until then it
   gets no step and no gate. A refused key ends it at once as failed, without waiting for `silent`, and counts for
-  `tries`. `satelle status` and the ledger name the key and who refused it, and never its value.
+  `tries`. `satelle status` and the ledger name the key and who refused it, and never its value. Which work needs which key
+  is under [What only some work needs](MACHINES.md#what-only-some-work-needs).
 
   | Key | Who tries it | It is refused when |
   |---|---|---|
@@ -360,7 +361,8 @@ the factory and are given, besides their secrets:
 - A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
   `start` hand it on under the right one.
 - **A token that only reads.** The git token of a remote may be one that can fetch a repository and not push to it. Then
-  nothing that runs there can push, as a tag that starts a deploy. In that repository such a machine:
+  nothing that runs there can push, as a tag that starts a deploy. What the right to push is needed for on any machine is
+  under [What only some work needs](MACHINES.md#what-only-some-work-needs). In that repository such a machine:
   - is given every gate, and every step with a `command` and no `writes`. It is given no step of an agent, and no command
     with `writes`. Give `writes` to each command that leaves a commit or pushes by itself.
   - works only on commits that are at the git remote. Until the machine that has a commit has pushed it, the work waits.
@@ -720,6 +722,7 @@ tries = 3
 
 The programs that the work of the factory needs. Every machine that serves the factory looks for them by the check of the list when it
 starts, when a list is applied, and after a step that could not run or a script that ended with 127, for a program that is not there.
+[What a machine needs](MACHINES.md#what-a-machine-needs) has what a machine needs besides these.
 
 - A script, or an agent that may run scripts, is not given to a machine that lacks one of them or has another version. It goes to a
   machine that has them all. When there is none it waits, and `satelle status` and the page Active say that no machine can do it.
@@ -1062,7 +1065,8 @@ no label.
   labels changes them at once.
 - The labels of a machine only add work, whether it was started from a remote or not, also when it is prime. It takes work
   that names one of them, work that names none, and work whose `label_wait` is over.
-- What a machine lacks still keeps work from it: an agent, a tool, a secret, a repository or the right to push.
+- What a machine lacks still keeps work from it: an agent, a tool, a secret, a repository or the right to push. See
+  [What a machine needs](MACHINES.md#what-a-machine-needs).
 - A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
   gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`
   are gates like any other.

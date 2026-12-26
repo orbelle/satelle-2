@@ -2,7 +2,7 @@
 
 ## One machine
 
-Satelle needs git 2.39 or later.
+Satelle needs git 2.39 or later. [What a machine needs](MACHINES.md#what-a-machine-needs) has the whole list.
 
 `make build` builds the program, `bin/satelle`. In the root of a Git
 repository that is to be the factory:
@@ -304,7 +304,8 @@ satelle story ls --commit COMMIT --json         # lists the trials of that commi
 ## Sign a machine in
 
 A machine signs in to a server to work for a factory together with others, and
-to show the factory on the web:
+to show the factory on the web. [What a machine needs](MACHINES.md#what-a-machine-needs)
+says what it must have before that:
 
 ```sh
 satelle login URL
@@ -417,7 +418,8 @@ factory.
 - `satelle service run` is what systemd or launchd starts, and not for you.
 - To start at boot, systemd must let your services linger, and a Mac must sign
   you in by itself, for which FileVault must be off. Only an administrator sets
-  that: `install` prints the command and does not run it.
+  that: `install` prints the command and does not run it. What a machine without it
+  lacks is under [What only some work needs](MACHINES.md#what-only-some-work-needs).
 - Programs are found with the PATH of your login shell. It is read again each
   minute, and as soon as one of its folders is gone.
 - While a `satelle serve` started by hand works for a factory, the service
@@ -1892,7 +1894,8 @@ How a factory limits its waiting stories, and which it calls urgent, is in
 
 Each release publishes the image `ghcr.io/orbelle/satelle-2-worker` for
 `linux/amd64`. It starts as a worker of a factory with nobody present, and needs
-no volume:
+no volume. The image brings the programs that every machine needs, and
+[What a machine needs](MACHINES.md#what-a-machine-needs) says what else it must be given:
 
 ```sh
 docker run --detach --stop-timeout 30 --env SATELLE_SERVER=https://satelle.example \
@@ -1913,7 +1916,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. The image hands it to git, and git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
@@ -2068,18 +2071,17 @@ properties:
   see the 503.
 - Keep one replica. A service that scales to none stops the worker, because
   nobody calls it from outside.
-- Outbound, the worker must reach `SATELLE_SERVER` and the address for machines
-  that this server names, the git addresses of the factory and its repositories,
-  those in `tools.toml`, and what the agent programs and the steps call. The pull
-  needs `ghcr.io` and `pkg-containers.githubusercontent.com`. Nothing needs to
-  come in but the probe.
-- Disk: the image is about 70 MB to pull and 275 MB unpacked. The clones, the
-  tools and a work tree for each item at once come on top. All of it is lost with
+- Outbound, the worker must reach the addresses under
+  [What a machine needs](MACHINES.md#what-a-machine-needs). The pull needs `ghcr.io`
+  and `pkg-containers.githubusercontent.com` too. Nothing needs to come in but the
+  probe.
+- Disk: the image is about 70 MB to pull and 275 MB unpacked. What comes on top is
+  under [What a machine needs](MACHINES.md#what-a-machine-needs). All of it is lost with
   the container. Azure Container Apps gives a container 1 GiB with up to 0.25
   vCPU, 2 GiB up to 0.5, 4 GiB up to 1, and 8 GiB above that.
 - Memory: what the agent programs and the commands of the steps need, times the
-  items at once (`machine.items`). No least amount has been measured, so watch the
-  first stories.
+  items at once (`machine.items`). No least amount was measured, see
+  [What a machine needs](MACHINES.md#what-a-machine-needs), so watch the first stories.
 
 A step that needs docker cannot run where the service gives none. Azure Container
 Apps gives none, because it allows no privileged container. A label at such a step
@@ -2188,8 +2190,9 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
   Each step is shown, and a fault with what mends it.
 - An agent that is not signed in there passes the check when its fallback works
   there. The line of that agent says that the fallback does its work.
-- It needs ssh without a password to that machine, a git remote for the factory
-  and each repository, and access to those remotes from there.
+- It needs ssh without a password to that machine, and a git remote for the factory
+  and each repository. What that machine must have itself, such as access to those
+  remotes, is under [What a machine needs](MACHINES.md#what-a-machine-needs).
 - The sign-in is confirmed in a browser on any machine. No key, token or
   password goes over ssh.
 - An agent program that must trust a folder is told so after a `yes`, or with
@@ -2200,7 +2203,8 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
   missing it says what the machine can do without it.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
-- The service ends with the ssh session until an administrator lets it linger.
+- The service ends with the ssh session until an administrator lets it linger, see
+  [What only some work needs](MACHINES.md#what-only-some-work-needs).
   The command is printed: `sudo loginctl enable-linger NAME`.
 - `satelle worker --here` is the half that ssh runs there, and not for you.
 
@@ -2651,7 +2655,8 @@ python3 alerts.py
 ## Install a release
 
 A machine joins a factory without a source checkout or a Go toolchain. On Linux
-or macOS (amd64 or arm64) with curl or wget:
+or macOS (amd64 or arm64) with curl or wget, and with what else is under
+[What a machine needs](MACHINES.md#what-a-machine-needs):
 
 ```bash
 curl -fsSL https://github.com/orbelle/satelle-2/releases/latest/download/install.sh | sh
@@ -2697,6 +2702,8 @@ satelle update
   checks it as the install script does. Then it puts it in the place of the
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
+- You must be able to write the folder of the program, and its file system must take
+  hard links, see [What only some work needs](MACHINES.md#what-only-some-work-needs).
 - It touches no sign-in, factory or role, and does not ask the hub.
 - A `satelle serve` that runs sees that its program was replaced, by this
   command or any other way. Within seconds it goes on as the new program in the
