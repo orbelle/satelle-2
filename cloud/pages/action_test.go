@@ -806,6 +806,9 @@ func TestTheStoryPageNamesTheAnswerThatStandsAndAGateWithoutWordsSaysWhatDiffers
 	w := newWorld(t)
 	w.apply(func(set *engine.Set) {
 		set.Gates["patron"] = engine.Gate{Person: "patron", CarryPaths: true, When: engine.When{Paths: []string{"nave/**"}}}
+		essay := set.Workflows["essay"]
+		essay.Routes = append(essay.Routes, engine.Route{From: []string{"inking"}, To: "idea", Gates: [][]string{{"patron"}}})
+		set.Workflows["essay"] = essay
 	})
 	revises := func(id string, files ...string) {
 		t.Helper()
@@ -830,4 +833,6 @@ func TestTheStoryPageNamesTheAnswerThatStandsAndAGateWithoutWordsSaysWhatDiffers
 	w.finish(w.start("sto_1"), engine.Passed, "it scans", machine)
 	w.start("sto_1")
 	w.has("the opened question", words(w.detail("sto_1")), "ann last said yes to revision rev-1 at ", "since then: changed otherwise: nave/arch; changed now and not then: nave/door")
+	w.must(w.book.Move("sto_1", "idea", "", "the arch is too low", bo))
+	w.has("the opened question of a move", words(w.detail("sto_1")), "bo asks for the move to idea: the arch is too low", "since then: changed otherwise: nave/arch")
 }

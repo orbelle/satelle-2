@@ -414,16 +414,16 @@ func eachAction(f *Facts, look looking) error {
 			look.see(action{OpenCall: *asked, it: it})
 		}
 		for _, open := range attempts(it) {
-			switch {
-			case open.Kind != engine.KindPerson:
-			case open.Call != nil:
-				c := *open.Call
-				c.Gate = cmp.Or(c.Gate, open.Gate)
-				look.see(action{OpenCall: c, it: it})
-			default:
-				asks := engine.Call{Kind: engine.CallDecide, Title: engine.WorkOf(open.Gate) + " asks " + open.Person, Reason: open.Reason, Gate: open.Gate}
-				look.see(action{OpenCall: engine.OpenCall{Call: asks, ID: open.Event(), At: open.Started, Step: it.Step, For: engine.ForPerson}, it: it})
+			if open.Kind != engine.KindPerson {
+				continue
 			}
+			call := open.Call
+			if call == nil {
+				call = engine.Wordless(f.Applied, f.State, f.At, it.ID, open)
+			}
+			c := *call
+			c.Gate = cmp.Or(c.Gate, open.Gate)
+			look.see(action{OpenCall: c, it: it})
 		}
 		return true
 	})

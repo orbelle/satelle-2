@@ -958,7 +958,9 @@ when = { paths = ["deploy/**"] }
 - It is not reviewed under `actions.decide`, and does not count for `actions.at_once`: its words were reviewed with the
   factory, and the gate asks at once.
 - A gate with `person` and without these words can still be applied. `satelle check` says that they are missing, and
-  `satelle status` shows the text of the change that the gate judges, file by file.
+  `satelle status` shows the text of the change that the gate judges, file by file. The page of its question and the AI
+  clients name the story, the step and the gate, and say to which step yes and no lead and what comes before that. The
+  question of a step with `person` is shown in the same way.
 
 ### When a yes stands for a later revision
 

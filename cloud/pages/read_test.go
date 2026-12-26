@@ -119,3 +119,30 @@ func TestAClockOrAMeterIsNoChangeOfTheMachines(t *testing.T) {
 		t.Errorf("a part that cannot be read is no fault: %+v", all)
 	}
 }
+
+func TestAnAIClientReadsAQuestionWithoutWordsAsThePageShowsIt(t *testing.T) {
+	t.Parallel()
+	w := wordless(t)
+	question, err := query.ReadShort(map[string]json.RawMessage{"actions": json.RawMessage(`{"give":["title","options"]}`)}, true)
+	w.must(err)
+	for range 2 {
+		a := w.start("sto_1")
+		all := w.answers().Read(t.Context(), []pages.Reading{{Factory: "fac_1", Question: question}}, true, func(_ string, err error) error { return err })
+		text, err := json.Marshal(all[0].Parts["actions"])
+		w.must(err)
+		var part struct {
+			Rows []struct {
+				Title   string
+				Options []struct{ Title, Follows string }
+			}
+		}
+		w.must(json.Unmarshal(text, &part))
+		if len(part.Rows) != 1 || len(part.Rows[0].Options) != 2 {
+			t.Fatalf("an AI client reads %s", text)
+		}
+		asked := part.Rows[0]
+		w.has("the opened page", w.openedAt(needs, "s-sto_1"), asked.Title, "Yes "+asked.Options[0].Follows, "No "+asked.Options[1].Follows)
+		w.finish(a, engine.Passed, "", patron)
+		w.must(w.book.Do(w.next("sto_1"), machine, "desk"))
+	}
+}

@@ -826,7 +826,7 @@ func TestTheSearchFindsARowByWhatItsOpenedPartSaysAndNamesThePart(t *testing.T) 
 	}
 	check("FLOODED", "sto_hold", "Why it waits")
 	check("weigh", "sto_runs", "Runs now")
-	check("asks patron", "sto_gate", "The question")
+	check("gate patron at step", "sto_gate", "The question")
 	check("a message waits", "sto_told", "Message")
 	check("answered by ann", "sto_asks", "Answer")
 	check("title of sto_plain", "sto_plain", "")

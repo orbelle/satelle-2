@@ -657,14 +657,8 @@ func lineIn(it *engine.Item, open engine.Attempt) line {
 
 func personal(it *engine.Item, open engine.Attempt) line {
 	l := lineIn(it, open)
-	l.What += " asks " + open.Person
-	l.Why, l.Ask = open.Reason, open.Event()
-	if r := it.Request; r != nil {
-		l.Why = fmt.Sprintf("%s asks for the move to %s: %s", r.By, r.To, r.Reason)
-	}
-	if open.Unlike != "" {
-		l.Why += "\n" + open.Unlike
-	}
+	l.What, l.Why = it.Passing(open)
+	l.Ask = open.Event()
 	return l
 }
 
