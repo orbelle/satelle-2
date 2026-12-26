@@ -512,6 +512,9 @@ func head(s host.Status) []string {
 			lines = append(lines, "this machine: "+at.Stays)
 		}
 	}
+	if j.Removed {
+		role = "removed from the factory, and satelle join brings it back"
+	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
 }
@@ -1381,6 +1384,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	if said.State != "" {
 		what = append(what, "on", cloud.Called(said.Host, known), said.State)
+	}
+	if e.Did == engine.OpRemoved {
+		what = append(what, cloud.Called(said.Host, known))
 	}
 	if said.Way != "" {
 		what = append(what, "by", plain(said.Way), "from", plain(said.From))

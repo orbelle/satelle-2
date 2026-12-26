@@ -67,7 +67,16 @@ func (f *Factory) bound(id, who string) string {
 	if run == nil || run.Machine == "" || run.Machine == who {
 		return ""
 	}
-	return "it is the task of " + cloud.Called(run.Machine, f.role.known())
+	return "it is the task of " + f.nameOf(run.Machine)
+}
+
+func (f *Factory) recalled(worker string) string {
+	f.Book.View(func(_ engine.Applied, state engine.State) { worker = state.Named(worker) })
+	return worker
+}
+
+func (f *Factory) nameOf(worker string) string {
+	return cloud.Called(f.recalled(worker), f.role.known())
 }
 
 func (f *Factory) fleet(j *Joined) (there, gone []string) {
@@ -96,7 +105,7 @@ func hostname() string {
 	return name
 }
 
-func onMachines(rows []engine.Scheduled, hosts []cloud.Host) []engine.Scheduled {
+func onMachines(rows []engine.Scheduled, state engine.State, hosts []cloud.Host) []engine.Scheduled {
 	for i, r := range rows {
 		if r.Machine == "" {
 			continue
@@ -104,7 +113,7 @@ func onMachines(rows []engine.Scheduled, hosts []cloud.Host) []engine.Scheduled 
 		if r.Machine == worker {
 			rows[i].Machine = hostname()
 		} else {
-			rows[i].Machine = cloud.Called(r.Machine, hosts)
+			rows[i].Machine = cloud.Called(state.Named(r.Machine), hosts)
 		}
 	}
 	return rows

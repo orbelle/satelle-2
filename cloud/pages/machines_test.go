@@ -2,7 +2,11 @@ package pages_test
 
 import (
 	"fmt"
+	"html"
+	"net/http"
+	"net/url"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -145,4 +149,64 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 			c.Wait("document.querySelector('.item-title') && document.querySelector('.settings')")
 		}
 	}
+}
+
+func TestAMachineIsRemovedOnlyByWhoeverManagesAndAfterAQuestion(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}, {ID: 7, Machine: "attic", Gone: true}}
+	const view, act = plants + "/machine-7", plants + "/machine-7/remove"
+	w.source.rights = []string{"see", "manage"}
+	list := "?in=" + url.QueryEscape("machines?days=7")
+	body := w.page(view + list)
+	link := regexp.MustCompile(`<a href="([^"]+)">Remove</a>`).FindStringSubmatch(body)
+	if link == nil || strings.Contains(body, act) {
+		t.Fatalf("the view has no link to the question, or a button that removes at once:\n%s", body)
+	}
+	asked := w.page(html.UnescapeString(link[1]))
+	w.has("the question", words(asked), "Remove attic from Scriptorium?", "leaves the list of machines", "starts again on another machine", "Its sign-in and its other factories stay", "satelle join", "Remove attic", "Leave it as it is")
+	if !strings.Contains(asked, `href="`+view+html.EscapeString(list)+`">Leave it as it is</a>`) {
+		t.Errorf("whoever leaves it as it is does not come back to the view and its list:\n%s", asked)
+	}
+	i := slices.IndexFunc(forms(asked), func(o offered) bool { return o.action == act })
+	if i < 0 || len(w.source.removed) != 0 {
+		t.Fatalf("the question has no button, or removed %v by itself:\n%s", w.source.removed, asked)
+	}
+	if done := w.post(forms(asked)[i]); done.Code != http.StatusSeeOther || done.Header().Get("Location") != plants || !slices.Equal(w.source.removed, []string{"fac_1 7"}) {
+		t.Errorf("the button answers %d, leads to %q and removed %v", done.Code, done.Header().Get("Location"), w.source.removed)
+	}
+
+	w.source.removed = nil
+	w.source.rights = slices.DeleteFunc(staff.Rights(), func(right string) bool { return right == staff.Manage })
+	if strings.Contains(w.page(view), ">Remove<") {
+		t.Error("whoever does not manage finds the act")
+	}
+	w.hides(view+"?remove=1", "Remove attic")
+	if done := w.post(offered{action: act, fields: url.Values{}}); done.Code != http.StatusNotFound || len(w.source.removed) != 0 {
+		t.Errorf("the act of whoever does not manage is answered %d, and removed %v", done.Code, w.source.removed)
+	}
+}
+
+func TestAStoryStillNamesARemovedMachine(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true}}
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	run := w.next("sto_1")
+	w.must(w.book.Do(run, machine, "host 7"))
+	w.must(w.book.Note(engine.OpRemoved, "", engine.Removal{Worker: "host 7", Host: "attic (host 7)", At: beaten}, patron))
+	names := func(when, want string) {
+		t.Helper()
+		story := w.page(home + "stories/sto_1")
+		w.has(when+" the story", words(story), want)
+		w.hides(home+"stories/sto_1", "machine 7 ", "host 7")
+		answer, err := w.answers().Story(t.Context(), "fac_1", "sto_1", 1, 1, 1)
+		w.must(err)
+		if said := string(w.sized(answer)); !strings.Contains(said, want) {
+			t.Errorf("%s an AI client is told %s, and not %s", when, said, want)
+		}
+	}
+	names("with no other of the name", "attic")
+	w.source.hosts = append(w.source.hosts, cloud.Host{ID: 9, Machine: "attic", Serves: true})
+	names("beside a new machine of the name", "attic (machine 7)")
 }

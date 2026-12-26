@@ -56,6 +56,7 @@ type source struct {
 	rights    []string
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
+	removed   []string
 	slack     *cloud.SlackLink
 	github    *cloud.GitHubLink
 	issues    []cloud.Issue
@@ -106,6 +107,11 @@ func (s *source) ChangeCrew(_ context.Context, _ string, c cloud.CrewChange) (se
 	}
 	s.crew.Invitations = append(s.crew.Invitations, cloud.Invitation{ID: int64(len(s.changed)), Name: c.Name, Role: c.Role, By: "ann", Address: c.Address, Expires: beaten.Add(7 * 24 * time.Hour)})
 	return "http://satelle.example/invitation/" + strings.Repeat("a-secret-word-", 4), nil
+}
+
+func (s *source) Remove(_ context.Context, factory string, host int64) error {
+	s.removed = append(s.removed, fmt.Sprint(factory, " ", host))
+	return nil
 }
 
 func (s *source) Slack(context.Context, string) (cloud.SlackLink, error) {

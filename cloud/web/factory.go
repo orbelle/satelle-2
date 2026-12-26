@@ -83,6 +83,10 @@ func (o source) Clear(ctx context.Context, factory string, event uint64) error {
 	return o.store.Clear(ctx, sessionOf(ctx).ID, factory, event)
 }
 
+func (o source) Remove(ctx context.Context, factory string, host int64) error {
+	return o.store.Remove(ctx, sessionOf(ctx).ID, factory, host)
+}
+
 func (o source) LookAll(ctx context.Context) func(context.Context) (pages.Seen, error) {
 	person := sessionOf(ctx)
 	return func(ctx context.Context) (seen pages.Seen, err error) {

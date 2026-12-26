@@ -257,7 +257,7 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Attachments: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Attachments: true}
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -283,7 +283,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(true, true, term, time.Time{})
 		s.halt()
 		return errors.Join(err, f.take(s.ctx, nil), f.amend(j, func(now *joined) {
-			now.Until = time.Time{}
+			now.Until, now.Removed = time.Time{}, client.Removed(err)
 			for i := range now.Hosts {
 				if out && now.Hosts[i].This {
 					now.Hosts[i].Does, now.Hosts[i].Manages = staff.Nothing, false
@@ -319,7 +319,12 @@ func (s *shift) take(ctx context.Context) error {
 	if n.Prime && !n.Yield && b.Term == n.Term {
 		var kept []cloud.Lease
 		kept, unheard = f.unheard(everyone, n.Leases)
-		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string { return cloud.NameOf(everyone, id) }, f.barring(everyone))
+		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string {
+			if !slices.ContainsFunc(everyone, func(h cloud.Host) bool { return h.ID == id }) {
+				return cloud.NameOf(j.Hosts, id)
+			}
+			return cloud.NameOf(everyone, id)
+		}, f.barring(everyone))
 	}
 	f.share.keeps(unheard)
 	until := asked.Add(left)
@@ -337,6 +342,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(!leads, others, n.Term, until)
 	}
 	if err := f.amend(j, func(now *joined) {
+		now.Removed = false
 		if now.Hosts, now.Others = n.Hosts, n.Others; !n.Prime || n.Yield {
 			now.Until = time.Time{}
 		}
@@ -650,6 +656,8 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	hosts, err := f.askHosts(ctx, j.Server, j.Name)
 	prime := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
 	switch {
+	case client.Removed(err):
+		return fmt.Errorf("%s is refused here: %w", act, err)
 	case keeps && unanswered(err):
 		if !j.Away.IsZero() {
 			asked = j.Away

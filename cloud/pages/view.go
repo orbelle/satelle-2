@@ -416,6 +416,7 @@ type item struct {
 	Sent     []sent
 	Do       []form
 	Deeds    []deed
+	Remove   *removal
 	Member   *member
 	Settings []settings
 }

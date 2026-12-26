@@ -114,6 +114,7 @@ const (
 	ActCarried     = "carried"
 	ActSlack       = "slack"
 	ActGitHub      = "github"
+	ActMachine     = "machine"
 	ActDetach      = "detach"
 	Yes            = "yes"
 	No             = "no"
@@ -973,6 +974,7 @@ type Beat struct {
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
+	Machines bool `json:"machines,omitempty"`
 
 	Attachments bool `json:"attachments,omitempty"`
 }
@@ -1105,14 +1107,17 @@ type GitHubChange struct {
 }
 
 type Fault struct {
-	Status int    `json:"-"`
-	Text   string `json:"fault"`
+	Status  int    `json:"-"`
+	Text    string `json:"fault"`
+	Removed bool   `json:"removed,omitempty"`
 }
+
+var ErrRemoved = Fault{Status: http.StatusNotFound, Text: "this machine was removed from this factory, and satelle join brings it back", Removed: true}
 
 func (f Fault) Error() string { return f.Text }
 
 func Refuse(status int, format string, args ...any) error {
-	return Fault{status, fmt.Sprintf(format, args...)}
+	return Fault{Status: status, Text: fmt.Sprintf(format, args...)}
 }
 
 type Asked struct {

@@ -266,6 +266,7 @@ func (p page) showMachine(v *item, m machine) {
 	v.Title, v.Fields, v.Settings = m.Called, p.machine(m), p.settingsOf(m)
 	if m.ID != 0 {
 		v.Leads = point{Href: p.search(ofMachine, m.Called), Text: "Its stories"}
+		v.Remove = p.removal(m)
 	}
 }
 

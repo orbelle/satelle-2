@@ -163,6 +163,7 @@ type State struct {
 
 	Schedules map[string]*Timetable
 	Troubles  []Trouble
+	Removed   map[string]string
 
 	strays   []Stray
 	landings map[string]*landings
@@ -731,6 +732,11 @@ func (f *folder) follow(e ledger.Event) error {
 	if strings.HasPrefix(e.Operation, "schedule.") {
 		if err := f.scheduled(e); err != nil {
 			return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+		}
+	}
+	if e.Operation == OpRemoved {
+		if err := f.removed(e); err != nil {
+			return fmt.Errorf("event %d (%s): %w", e.Sequence, e.Operation, err)
 		}
 	}
 	if e.Operation == OpRunningTaken || e.Operation == OpRunningSet {

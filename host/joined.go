@@ -41,18 +41,20 @@ type Joined struct {
 	Away     *time.Time         `json:",omitempty"`
 	Until    *time.Time         `json:",omitempty"`
 	Started  bool               `json:",omitempty"`
+	Removed  bool               `json:",omitempty"`
 	sent     uint64
 }
 
 type joined struct {
-	Server string
-	Name   string
-	Sent   uint64
-	Until  time.Time    `json:",omitzero"`
-	Hosts  []cloud.Host `json:",omitempty"`
-	Others bool         `json:",omitempty"`
-	Away   time.Time    `json:",omitzero"`
-	Unled  time.Time    `json:",omitzero"`
+	Server  string
+	Name    string
+	Sent    uint64
+	Until   time.Time    `json:",omitzero"`
+	Hosts   []cloud.Host `json:",omitempty"`
+	Others  bool         `json:",omitempty"`
+	Away    time.Time    `json:",omitzero"`
+	Unled   time.Time    `json:",omitzero"`
+	Removed bool         `json:",omitempty"`
 }
 
 func (j *joined) others() bool {
@@ -199,7 +201,7 @@ func (f *Factory) Join(ctx context.Context, server, does string) (*Joined, error
 	}
 	if err := f.setJoined(func(was *joined) *joined {
 		if was != nil && was.Server == s.Server && was.Name == name {
-			was.Sent, was.Hosts = max(head.Sequence, 1), hosts
+			was.Sent, was.Hosts, was.Removed = max(head.Sequence, 1), hosts, false
 			return was
 		}
 		return &joined{Server: s.Server, Name: name, Sent: max(head.Sequence, 1), Hosts: hosts}
@@ -272,7 +274,7 @@ func (f *Factory) Joined() (*Joined, error) {
 	if err != nil {
 		return nil, err
 	}
-	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Others: at.Others, Started: f.role.started, sent: at.Sent}
+	j := &Joined{Server: at.Server, Name: at.Name, Page: at.Server + cloud.PageOf(at.Name), Unsent: last - min(at.Sent, last), Hosts: at.Hosts, Others: at.Others, Started: f.role.started, Removed: at.Removed, sent: at.Sent}
 	if !at.Away.IsZero() {
 		j.Away = &at.Away
 	}

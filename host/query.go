@@ -210,7 +210,7 @@ func (q *inquiry) machine(worker string) string {
 		name, _ := os.Hostname()
 		return name
 	}
-	return cloud.Called(q.f.whereOf(worker), q.hosts)
+	return cloud.Called(q.facts.State.Named(q.f.whereOf(worker)), q.hosts)
 }
 
 func (q *inquiry) sees() error {

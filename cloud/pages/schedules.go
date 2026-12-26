@@ -180,7 +180,7 @@ func (k *kept) scheduleOf(s engine.Scheduled) ScheduleAnswer {
 		a.Next = s.Next
 	}
 	if s.Machine != "" {
-		a.Machine = cloud.Called(s.Machine, k.hosts)
+		a.Machine = k.called(s.Machine)
 	}
 	if s.Running != nil {
 		a.Running = s.Running.Item

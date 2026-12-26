@@ -48,6 +48,7 @@ type Source interface {
 	Crew(ctx context.Context, factory string) (cloud.Crew, error)
 	HeldSender(ctx context.Context, factory string, mail int64) (address string, err error)
 	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
+	Remove(ctx context.Context, factory string, host int64) error
 	Slack(ctx context.Context, factory string) (cloud.SlackLink, error)
 	ChangeSlack(ctx context.Context, factory string, c cloud.SlackChange) error
 	GitHub(ctx context.Context, factory string) (cloud.GitHubLink, error)
@@ -145,12 +146,16 @@ func (p page) Title(id string) string {
 }
 
 func (p page) On(worker string) string {
-	return cloud.Called(worker, p.Hosts)
+	return p.kept.called(worker)
 }
 
-func (p page) Who(l line) string { return l.on(p.Hosts) }
+func (p page) Who(l line) string { return p.kept.whoOf(l) }
 
-func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Where, hosts) }
+func (k *kept) whoOf(l line) string { return l.Who + "@" + k.short(l.Where) }
+
+func (k *kept) called(worker string) string { return cloud.Called(k.state.Named(worker), k.hosts) }
+
+func (k *kept) short(worker string) string { return cloud.Short(k.state.Named(worker), k.hosts) }
 
 func (p page) Says(l line) string { return p.kept.says(l) }
 
@@ -189,6 +194,7 @@ func New(source Source, site Site, most int64) *Pages {
 	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
+	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.managed(h.members))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.manages(h.slack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))

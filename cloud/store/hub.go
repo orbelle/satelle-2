@@ -83,7 +83,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
-			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
+			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
 		if len(fresh) != 0 {
@@ -126,7 +126,7 @@ func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64
 
 func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := held(ctx, tx, who, name)
+		f, err := heldStill(ctx, tx, who, name)
 		if err != nil {
 			return err
 		}
