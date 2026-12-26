@@ -29,28 +29,29 @@ const (
 	ServerName = "satelle-server"
 	HubName    = "satelle-hub"
 
-	HealthPath    = "/healthz"
-	DevicePath    = "/v1/device"
-	TokenPath     = "/v1/token"
-	RevokePath    = "/v1/revoke"
-	KeysPath      = "/v1/keys"
-	KeyPath       = "/v1/key"
-	KeyRevokePath = "/v1/keys/revoke"
-	ChallengePath = "/v1/challenge"
-	KeyTokenPath  = "/v1/keys/token"
-	FactoriesPath = "/v1/factories"
-	HeadPath      = "/v1/head"
-	EventsPath    = "/v1/events"
-	HostsPath     = "/v1/hosts"
-	PrimePath     = "/v1/prime"
-	HandBackPath  = "/v1/hand-back"
-	OrdersPath    = "/v1/orders"
-	PassesPath    = "/v1/passes"
-	PassEndPath   = "/v1/passes/end"
-	PassTokenPath = "/v1/passes/token"
-	AddressPath   = "/v1/address"
-	RequestsPath  = "/v1/requests"
-	HookPath      = "/hooks/resend"
+	HealthPath      = "/healthz"
+	DevicePath      = "/v1/device"
+	TokenPath       = "/v1/token"
+	RevokePath      = "/v1/revoke"
+	KeysPath        = "/v1/keys"
+	KeyPath         = "/v1/key"
+	KeyRevokePath   = "/v1/keys/revoke"
+	ChallengePath   = "/v1/challenge"
+	KeyTokenPath    = "/v1/keys/token"
+	FactoriesPath   = "/v1/factories"
+	HeadPath        = "/v1/head"
+	EventsPath      = "/v1/events"
+	HostsPath       = "/v1/hosts"
+	PrimePath       = "/v1/prime"
+	HandBackPath    = "/v1/hand-back"
+	OrdersPath      = "/v1/orders"
+	PassesPath      = "/v1/passes"
+	PassEndPath     = "/v1/passes/end"
+	PassRefusedPath = "/v1/passes/refused"
+	PassTokenPath   = "/v1/passes/token"
+	AddressPath     = "/v1/address"
+	RequestsPath    = "/v1/requests"
+	HookPath        = "/hooks/resend"
 
 	AttachmentsPath = "/v1/attachments/"
 
@@ -1066,6 +1067,7 @@ type Credential struct {
 	Hub       string `json:"hub"`
 	Key       string `json:"key,omitempty"`
 	Work      bool   `json:"work,omitempty"`
+	Factory   string `json:"factory,omitempty"`
 }
 
 type NewKey struct {
@@ -1133,6 +1135,10 @@ type Pass struct {
 type EndPass struct {
 	Factory string `json:"factory"`
 	Remote  string `json:"remote"`
+}
+
+type PassRefused struct {
+	Refused bool `json:"refused"`
 }
 
 type RedeemPass struct {

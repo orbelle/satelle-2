@@ -67,9 +67,29 @@ func (s *Server) SignInWithPass(ctx context.Context, pass, remote, machine, repl
 		if err != nil {
 			return err
 		}
+		c.Factory = g.factory
 		return s.credit(ctx, tx, c.Token, replaces, g)
 	})
+	if errors.Is(err, ErrPass) {
+		if _, fault := s.pool.Exec(ctx, `UPDATE cloud.passes SET refused = clock_timestamp()
+			WHERE ended IS NULL AND refused IS NULL AND (hash = $1 OR remote = $2 AND used IS NULL)`, hash(pass), remote); fault != nil {
+			return c, fault
+		}
+	}
 	return c, err
+}
+
+func (s *Server) PassRefused(ctx context.Context, token, factory, remote string) (refused bool, err error) {
+	in, err := s.primeIn(ctx, s.pool, token, factory)
+	if err != nil {
+		return false, err
+	}
+	err = s.pool.QueryRow(ctx, prime+`SELECT EXISTS (SELECT FROM cloud.passes p WHERE p.factory = prime.factory AND p.remote = $3 AND p.refused IS NOT NULL) FROM prime`,
+		hash(token), in, remote).Scan(&refused)
+	if errors.Is(err, pgx.ErrNoRows) {
+		err = ErrNotPrime
+	}
+	return refused, err
 }
 
 func (s *Server) EndRemote(ctx context.Context, token, factory, remote string) error {

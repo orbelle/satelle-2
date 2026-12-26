@@ -58,6 +58,20 @@ func (w *web) endPass(out http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
+func (w *web) passRefused(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.EndPass
+	token, err := w.ofPrime(out, r, &asked)
+	if err != nil {
+		return err
+	}
+	refused, err := w.store.PassRefused(r.Context(), token, asked.Factory, asked.Remote)
+	if err != nil {
+		return notPrime(err, asked.Factory)
+	}
+	service.Write(out, http.StatusOK, cloud.PassRefused{Refused: refused})
+	return nil
+}
+
 func (w *web) redeemPass(out http.ResponseWriter, r *http.Request) error {
 	var asked cloud.RedeemPass
 	if err := service.Read(out, r, small, &asked); err != nil {

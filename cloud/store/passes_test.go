@@ -133,6 +133,38 @@ func TestAPassSignsInOneMachineOnceOnlyAsItsRemoteAndForTenMinutes(t *testing.T)
 	refused("of a machine that has signed out", left, "rem_3")
 }
 
+func TestThePrimeIsToldWhichRemoteHadItsPassRefused(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	ann, _ := s.ann(t)
+	prime, _ := s.serves(t, ann, "trial")
+	standby, _ := s.serves(t, ann, "trial")
+	signs := func(pass, remote string) error {
+		_, err := s.server.SignInWithPass(t.Context(), pass, remote, "box", "")
+		return err
+	}
+	passes := map[string]string{}
+	for _, remote := range []string{"rem_old", "rem_used", "rem_moved", "rem_damaged", "rem_good", "rem_waits"} {
+		passes[remote] = s.pass(t, prime, "trial", remote)
+	}
+	must(t, signs(passes["rem_used"], "rem_used"))
+	must(t, signs(passes["rem_good"], "rem_good"))
+	cloudtest.Exec(t, s.Owner, "UPDATE cloud.passes SET expires = clock_timestamp() WHERE remote = 'rem_old'")
+	for _, c := range [][2]string{{passes["rem_old"], "rem_old"}, {passes["rem_used"], "rem_used"}, {passes["rem_moved"], "rem_nobody"}, {store.Secret(), "rem_damaged"}, {store.Secret(), "rem_good"}} {
+		if err := signs(c[0], c[1]); !errors.Is(err, store.ErrPass) {
+			t.Fatalf("a pass of %s: %v", c[1], err)
+		}
+	}
+	for remote, want := range map[string]bool{"rem_old": true, "rem_used": true, "rem_moved": true, "rem_damaged": true, "rem_good": false, "rem_waits": false, "rem_nobody": false} {
+		if refused, err := s.server.PassRefused(t.Context(), prime, "trial", remote); err != nil || refused != want {
+			t.Errorf("the pass of %s was refused: %t %v", remote, refused, err)
+		}
+	}
+	if refused, err := s.server.PassRefused(t.Context(), standby, "trial", "rem_old"); !errors.Is(err, store.ErrNotPrime) || refused {
+		t.Errorf("a machine that is not prime is told %t %v", refused, err)
+	}
+}
+
 func TestTheSignInOfAPassEndsWithTheLifeOfItsRemote(t *testing.T) {
 	t.Parallel()
 	s := open(t)

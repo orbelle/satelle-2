@@ -22,7 +22,6 @@ import (
 )
 
 const (
-	farKey   = "the-key-for-work-of-far-1618"
 	farToken = "the-token-of-far-3141"
 )
 
@@ -51,7 +50,7 @@ var passed = strings.NewReplacer("key = \"FAR_KEY\"\n", "", "[secrets.FAR_KEY]\n
 
 func farScripts(more ...string) map[string]string {
 	scripts := map[string]string{
-		"far-key": "echo " + farKey + "\n", "far-token": "echo " + farToken + "\n",
+		"far-key": "cat $stage/key\n", "far-token": "echo " + farToken + "\n",
 		"far-check": "echo \"check $SATELLE_REMOTE $SATELLE_REMOTE_ITEMS\" >> $stage/calls\npwd >> $stage/at\ntest -e $stage/there-$SATELLE_REMOTE\n",
 		"far-start": "echo \"start $SATELLE_REMOTE\" >> $stage/calls\ntouch $stage/there-$SATELLE_REMOTE\n",
 		"far-stop":  "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\nrm -f $stage/there-$SATELLE_REMOTE\n",
@@ -96,11 +95,19 @@ func (fl *fleet) calls(does, id string) int {
 
 func (fl *fleet) comesAs(id string) *member {
 	fl.t.Helper()
+	return fl.comesFrom(id, fl.bare, false)
+}
+
+func (fl *fleet) comesFrom(id, child string, started bool) *member {
+	fl.t.Helper()
 	w := fl.hosts[0].clone()
-	git(fl.t, w.child, "remote", "set-url", "origin", fl.bare)
+	git(fl.t, w.child, "remote", "set-url", "origin", child)
 	m := fl.member(w, true)
 	_, err := m.Join(fl.t.Context(), m.server, "")
 	must(fl.t, err)
+	if started {
+		m.trial.starts(begun{})
+	}
 	m.remoteID = id
 	m.serve()
 	return m
@@ -225,7 +232,7 @@ func labelled(remote string, labels ...string) string {
 func TestAStepWithALabelIsDoneByTheRemoteThatIsStartedForIt(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.fleet(1, strings.Replace(labelled(farAway, "heavy"), `idle = "4s"`, `idle = "1h"`, 1)+"[people]\nann = []\n", map[string]string{
+	fl := s.fleet(1, strings.Replace(labelled(passed, "heavy"), `idle = "4s"`, `idle = "1h"`, 1)+"[people]\nann = []\n", map[string]string{
 		"small.toml": strings.Replace(twoSteps, "command = \"hold\"\n", "command = \"hold\"\nlabels = [\"heavy\"]\ngates = [\"seen\"]\n", 1),
 		"plain.toml": strings.Replace(twoSteps, "name = \"small\"", "name = \"plain\"", 1), "rules.toml": seen}, farScripts())
 	a := fl.hosts[0]
@@ -273,7 +280,7 @@ func TestAStepWithALabelIsDoneByTheRemoteThatIsStartedForIt(t *testing.T) {
 func TestARemoteIsStartedOnlyForWorkThatNoMachineHasRoomFor(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, strings.Replace(farAway, `after = "1s"`, `after = "4s"`, 1))
+	fl := s.far(1, strings.Replace(passed, `after = "1s"`, `after = "4s"`, 1))
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -405,7 +412,7 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 func TestARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, "[parallel]\nlimit = 2\n"+strings.Replace(farAway, "most = 1", "most = 2", 1))
+	fl := s.far(1, "[parallel]\nlimit = 2\n"+strings.Replace(passed, "most = 1", "most = 2", 1))
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -667,7 +674,7 @@ func TestARemoteThatOnlyGaveItsWorkBackCountsAsFailed(t *testing.T) {
 const heavyFirst = "command = \"hold\"\nlabels = [\"heavy\"]\n"
 
 func (s *site) limitedFar(n, items int) *fleet {
-	config := strings.NewReplacer(`idle = "4s"`, `idle = "1h"`, `after = "1s"`, `after = "1h"`).Replace(limitedTo(items, labelled(farAway, "heavy")))
+	config := strings.NewReplacer(`idle = "4s"`, `idle = "1h"`, `after = "1s"`, `after = "1h"`).Replace(limitedTo(items, labelled(passed, "heavy")))
 	return s.fleet(n, config+"[people]\nann = []\n", map[string]string{"small.toml": strings.Replace(twoSteps, "command = \"hold\"\n", heavyFirst, 1), "rules.toml": seen}, farScripts())
 }
 
@@ -797,7 +804,7 @@ func TestARemoteThatIsOffIsNotStartedAndEndsOnceItHasNoWork(t *testing.T) {
 func TestAMachineAtWorkFinishesItsStepAndGetsNoMoreAfterASettingSwitchesItsRemoteOff(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	remotes, rest := inRemotesFile(strings.Replace(farAway, `idle = "4s"`, `idle = "1h"`, 1))
+	remotes, rest := inRemotesFile(strings.Replace(passed, `idle = "4s"`, `idle = "1h"`, 1))
 	fl := s.fleet(1, rest+"[people]\nann = []\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen, "../" + remotesFile: remotes}, farScripts())
 	a := fl.hosts[0]
 	a.raise("sto_1")
@@ -909,7 +916,7 @@ func TestARemoteInAQuietStepOfAnHourIsNotIdle(t *testing.T) {
 func TestARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, farAway)
+	fl := s.far(1, passed)
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -939,7 +946,7 @@ func TestARemoteThatWorksIsCheckedWithItsItemAndStoppedOnlyWhenItIsIdle(t *testi
 func TestOnlyThePrimeRunsTheScripts(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(2, farAway)
+	fl := s.far(2, passed)
 	fl.ready()
 	a, b := fl.hosts[0], fl.hosts[1]
 	for _, id := range []string{"sto_1", "sto_2"} {
@@ -958,15 +965,15 @@ func TestOnlyThePrimeRunsTheScripts(t *testing.T) {
 	if fl.calls("start", "rem_") != 1 || len(b.remotes.minds) != 0 {
 		t.Errorf("AC2: %d were started, and the other host minds %v", fl.calls("start", "rem_"), b.remotes.minds)
 	}
-	if o, _ := offered(b.role.known()[1]); slices.Contains(o.Has, secretOf("FAR_KEY")) || o.Lacks[secretOf("FAR_KEY")] != "" {
-		t.Error("AC2: a machine that is not prime looked for the key of a remote")
+	if o, _ := offered(b.role.known()[1]); slices.Contains(o.Has, secretOf("FAR_TOKEN")) || o.Lacks[secretOf("FAR_TOKEN")] != "" {
+		t.Error("AC2: a machine that is not prime looked for a secret of a remote")
 	}
 }
 
 func TestTheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(2, strings.Replace(farAway, `silent = "1h"`, `silent = "12s"`, 1), "far-start",
+	fl := s.far(2, strings.Replace(passed, `silent = "1h"`, `silent = "12s"`, 1), "far-start",
 		"echo \"start $SATELLE_REMOTE\" >> $stage/calls\ntouch $stage/there-$SATELLE_REMOTE\nwhile :; do sleep 0.1; done\n")
 	fl.ready()
 	a, b := fl.hosts[0], fl.hosts[1]
@@ -995,7 +1002,7 @@ func TestTheNextPrimeTakesOverWhatWasStarted(t *testing.T) {
 func TestAScriptOfARemoteThatIsCutShortLeavesNothingRunning(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, farAway, "far-start", "leave $stage/left-far\nexec sleep 300\n")
+	fl := s.far(1, passed, "far-start", "leave $stage/left-far\nexec sleep 300\n")
 	a := fl.hosts[0]
 	_, err := a.StartRemote("far", ann)
 	must(t, err)
@@ -1033,7 +1040,7 @@ func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *
 	l.decides("AC3: it can do nothing of what waits", "end rem_1 failed")
 
 	s := newSite(t, cloudtest.Migrated(t))
-	twice := strings.Replace(farAway, "tries = 1", "tries = 2", 1)
+	twice := strings.Replace(passed, "tries = 1", "tries = 2", 1)
 	fl := s.far(1, strings.Replace(twice, `silent = "1h"`, `silent = "2s"`, 1))
 	a := fl.hosts[0]
 	a.raise("sto_1")
@@ -1064,7 +1071,7 @@ func TestARemoteThatNeverJoinsOrStopsAnsweringIsEndedAndNotStartedWithoutEnd(t *
 func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, farAway)
+	fl := s.far(1, passed)
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -1088,7 +1095,7 @@ func TestTheWorkOfARemoteThatWasEndedIsNotWaitedFor(t *testing.T) {
 func TestAStopThatFailsIsNamedAndTriedAgain(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.far(1, farAway, "far-stop", "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\ntest -e $stage/mended || { echo \"the provider is down $(date +%N)\"; exit 1; }\nrm -f $stage/there-$SATELLE_REMOTE\n")
+	fl := s.far(1, passed, "far-stop", "echo \"stop $SATELLE_REMOTE\" >> $stage/calls\ntest -e $stage/mended || { echo \"the provider is down $(date +%N)\"; exit 1; }\nrm -f $stage/there-$SATELLE_REMOTE\n")
 	a := fl.hosts[0]
 	id, err := a.StartRemote("far", ann)
 	must(t, err)
@@ -1120,6 +1127,9 @@ func (s *site) startsAndFails(config, signIn string) (fl *fleet, id string) {
 	fl = s.far(1, config, "far-check", strings.ReplaceAll(keeps, "NAME", "check")+"exit 1\n", "far-stop", strings.ReplaceAll(keeps, "NAME", "stop"),
 		"far-start", strings.ReplaceAll(keeps, "NAME", "start")+"echo it took $"+signIn+" and $FAR_TOKEN\nexit 1\n")
 	a := fl.hosts[0]
+	if config == farAway {
+		write(t, filepath.Join(fl.stage, "key"), a.newKey(s.SignIn(a.server, cloudtest.Ann), "far", "trial", true))
+	}
 	id, err := a.StartRemote("far", ann)
 	must(t, err)
 	r := a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
@@ -1165,7 +1175,7 @@ func TestTheStartGetsTheKeyAndTheSecretsOnlyInItsEnvironment(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl, id := s.startsAndFails(farAway, "SATELLE_AGENT_SIGNIN_KEY")
-	fl.givenOnlyToStart(id, "SATELLE_AGENT_SIGNIN_KEY", farKey)
+	fl.givenOnlyToStart(id, "SATELLE_AGENT_SIGNIN_KEY", read(t, fl.stage, "key"))
 	if n := len(column(t, s.Owner, "SELECT remote FROM cloud.passes")); n != 0 {
 		t.Errorf("%d passes were given for a remote with a key", n)
 	}
