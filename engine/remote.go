@@ -160,6 +160,8 @@ func (a Applied) Labels(s State, id string) []string {
 
 func (a Applied) MachineLabels(name string) []string { return a.set(a.Current).Machines[name] }
 
+func (a Applied) ComesLast(name string) bool { return slices.Contains(a.set(a.Current).Last, name) }
+
 func (s State) OpenRemotes() (open []*RemoteRun) {
 	for _, r := range s.Remotes {
 		if r.Ended.IsZero() {

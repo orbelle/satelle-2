@@ -181,6 +181,30 @@ func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestStatusSaysWhichMachinesComeLast(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.withLabels()
+	name, err := os.Hostname()
+	must(t, err)
+	w.put(map[string]string{machinesFile: fmt.Sprintf("[machines.%q]\nlast = true\n[machines.attic]\nlast = true\n[machines.bare]\nlast = false\n", name)})
+	far := w.role.known()[1]
+	far.Machine = name
+	alone, err := w.Status(t.Context())
+	must(t, err)
+	if !alone.Last {
+		t.Error("a marked machine that works alone does not come last")
+	}
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true}, far, {ID: 3, Machine: "attic"}, {ID: 4, Machine: "bare"}}}
+	}))
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := []int64{1, 3}; !slices.Equal(s.Joined.Last, want) {
+		t.Errorf("the machines %v come last, and not %v", s.Joined.Last, want)
+	}
+}
+
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

@@ -2,11 +2,13 @@ package integration
 
 import (
 	"fmt"
+	"maps"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -25,6 +27,66 @@ limit = "1m"
 tries = 1
 `
 
+func TestAMarkedMachineLeavesAStoryToARemoteAndWorksOnceRemotesAreOff(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	person, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	name, err := os.Hostname()
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := w.machine("laptop", w.newer)
+	files := map[string]string{
+		"satelle.toml":  settings("trial", "items = 1") + fmt.Sprintf("%q = []\n", person.Username) + box,
+		"machines.toml": fmt.Sprintf("[machines.%q]\nlast = true\n", name),
+	}
+	maps.Copy(files, keepsWhatItIsGiven())
+	m.makeFactory("trial", files)
+	m.works()
+	doneBy := func(id string) (own, others int) {
+		this := ""
+		for _, h := range m.status().Joined.Hosts {
+			if h.This {
+				this = fmt.Sprintf("host %d", h.ID)
+			}
+		}
+		for _, b := range m.begun(id) {
+			if b.Evidence.Worker == this {
+				own++
+			} else {
+				others++
+			}
+		}
+		return own, others
+	}
+
+	id := m.raise("The first", "Do it\nmake one made | changed")
+	given, _ := w.nextRemote()
+	if own, others := doneBy(id); own+others != 0 {
+		t.Errorf("before a remote has joined %d steps and gates were begun", own+others)
+	}
+	if out := m.ok("status"); !strings.Contains(out, "comes last") {
+		t.Errorf("status does not say that the machine comes last:\n%s", out)
+	}
+	w.startsWith(w.machine("box", w.newer), given)
+	w.await("the first story ends", func() bool { return m.ended(id) })
+	if own, others := doneBy(id); own != 0 || others == 0 {
+		t.Errorf("of the first story the marked machine did %d steps and gates, and the remote %d", own, others)
+	}
+
+	m.ok("remote", "off")
+	next := m.raise("The second", "Do it\nmake two made | changed")
+	w.await("the second story ends", func() bool { return m.ended(next) })
+	if own, others := doneBy(next); own == 0 || others != 0 {
+		t.Errorf("of the second story the marked machine did %d steps and gates, and the remote %d", own, others)
+	}
+	w.endedOnce(m.log(), id, next)
+}
+
 func readIf(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -32,6 +94,48 @@ func readIf(t *testing.T, path string) string {
 		t.Fatal(err)
 	}
 	return string(data)
+}
+
+func keepsWhatItIsGiven() map[string]string {
+	return map[string]string{
+		"scripts/box-check": "#!/bin/sh\ntest -e \"$STAGE/box-$SATELLE_REMOTE\"\n",
+		"scripts/box-start": "#!/bin/sh\nset -eu\numask 077\nenv > \"$STAGE/given-$SATELLE_REMOTE\"\nmv \"$STAGE/given-$SATELLE_REMOTE\" \"$STAGE/box-$SATELLE_REMOTE\"\n",
+		"scripts/box-stop":  "#!/bin/sh\ntouch \"$STAGE/stopped-$SATELLE_REMOTE\"\nrm -f \"$STAGE/box-$SATELLE_REMOTE\"\n",
+	}
+}
+
+func (w *world) startsWith(b *machine, given string, more ...string) (pass string) {
+	w.t.Helper()
+	value := func(name string) string {
+		w.t.Helper()
+		found := regexp.MustCompile(`(?m)^` + name + `=(.+)$`).FindStringSubmatch(given)
+		if found == nil {
+			w.t.Fatalf("the start is not given %s", name)
+		}
+		return found[1]
+	}
+	starts := b.command("worker", "--start")
+	starts.Env = append(append(slices.Clone(starts.Env), "SATELLE_REMOTE="+value("SATELLE_REMOTE"), "SATELLE_SERVER="+value("SATELLE_SERVER"),
+		"SATELLE_FACTORY_URL="+value("SATELLE_FACTORY_URL"), "SATELLE_FACTORY="+filepath.Join(b.home, "trial")), more...)
+	pass = value("SATELLE_AGENT_SIGNIN_PASS")
+	starts.Stdin = strings.NewReader(pass + "\n")
+	b.serving = w.run(starts)
+	return pass
+}
+
+func (w *world) nextRemote() (given, remote string) {
+	w.t.Helper()
+	w.await("the factory starts a remote", func() bool {
+		found, err := filepath.Glob(filepath.Join(w.stage, "box-*"))
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		if len(found) == 1 {
+			given, remote = readIf(w.t, found[0]), strings.TrimPrefix(filepath.Base(found[0]), "box-")
+		}
+		return given != ""
+	})
+	return given, remote
 }
 
 func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *testing.T) {
@@ -46,14 +150,13 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 		t.Fatal(err)
 	}
 	m := w.machine("laptop", w.newer)
-	m.makeFactory("trial", map[string]string{
-		"satelle.toml":      settings("trial", "items = 1") + fmt.Sprintf("%q = []\n", person.Username) + box,
-		"scripts/look":      keeps("gate", "echo it is so\n"),
-		"scripts/add":       keeps("script", "echo \"$SATELLE_TITLE\" >> added\ngit add added\ngit commit -q -m added\n"),
-		"scripts/box-check": "#!/bin/sh\ntest -e \"$STAGE/box-$SATELLE_REMOTE\"\n",
-		"scripts/box-start": "#!/bin/sh\nset -eu\numask 077\nenv > \"$STAGE/given\"\nmv \"$STAGE/given\" \"$STAGE/box-$SATELLE_REMOTE\"\n",
-		"scripts/box-stop":  "#!/bin/sh\ntouch \"$STAGE/stopped-$SATELLE_REMOTE\"\n",
-	})
+	files := map[string]string{
+		"satelle.toml": settings("trial", "items = 1") + fmt.Sprintf("%q = []\n", person.Username) + box,
+		"scripts/look": keeps("gate", "echo it is so\n"),
+		"scripts/add":  keeps("script", "echo \"$SATELLE_TITLE\" >> added\ngit add added\ngit commit -q -m added\n"),
+	}
+	maps.Copy(files, keepsWhatItIsGiven())
+	m.makeFactory("trial", files)
 	m.works()
 	goOn := w.pauses("first")
 	kept := m.raise("The first", "Do it\nmake one made | changed")
@@ -62,26 +165,7 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 	goOn()
 	id := m.raise("The second", "Do it\nmake two made | changed")
 
-	given, remote := "", ""
-	w.await("the factory starts a remote", func() bool {
-		found, err := filepath.Glob(filepath.Join(w.stage, "box-*"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		if len(found) == 1 {
-			given, remote = readIf(t, found[0]), strings.TrimPrefix(filepath.Base(found[0]), "box-")
-		}
-		return given != ""
-	})
-	value := func(name string) string {
-		t.Helper()
-		found := regexp.MustCompile(`(?m)^` + name + `=(.+)$`).FindStringSubmatch(given)
-		if found == nil {
-			t.Fatalf("the start is not given %s", name)
-		}
-		return found[1]
-	}
-	pass := value("SATELLE_AGENT_SIGNIN_PASS")
+	given, remote := w.nextRemote()
 	b := w.machine("box", w.newer)
 	stand, err := exec.LookPath(filepath.Join(strings.Split(b.path, ":")[1], "claude"))
 	if err != nil {
@@ -89,11 +173,7 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 	}
 	writeFile(t, filepath.Join(b.bin, "claude"), keeps("agent", "exec "+stand+" \"$@\"\n"))
 	cloned := filepath.Join(b.home, "trial")
-	starts := b.command("worker", "--start")
-	starts.Env = append(starts.Env, "SATELLE_REMOTE="+value("SATELLE_REMOTE"), "SATELLE_SERVER="+value("SATELLE_SERVER"),
-		"SATELLE_FACTORY_URL="+value("SATELLE_FACTORY_URL"), "SATELLE_FACTORY="+cloned)
-	starts.Stdin = strings.NewReader(pass + "\n")
-	b.serving = w.run(starts)
+	pass := w.startsWith(b, given)
 	w.await("the page shows the second story done", func() bool { return w.pageShows(id, "last") })
 	b.factory = cloned
 

@@ -63,6 +63,14 @@ func farScripts(more ...string) map[string]string {
 	return scripts
 }
 
+func remoteScripts() map[string]string {
+	scripts := map[string]string{}
+	for name, text := range farScripts() {
+		scripts["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	return scripts
+}
+
 func (s *site) far(n int, config string, more ...string) *fleet {
 	return s.fleet(n, config+"[people]\nann = []\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, farScripts(more...))
 }
@@ -1308,4 +1316,128 @@ func TestACommitLinksOnlyWhereTheRepositoryHasAWebAddress(t *testing.T) {
 			t.Errorf("%q leads to %q, and not to %q", address, got, want)
 		}
 	}
+}
+
+func TestWorkWaitsForARemoteThatMayTakeItBeforeAMarkedMachineGetsIt(t *testing.T) {
+	t.Parallel()
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	gate := step
+	gate.Gate = "seen"
+	begin := func(t *testing.T, config string) *trial {
+		w := newSmall(t)
+		w.edit(configFile, "[machine]", config+"[machine]")
+		w.marks(remoteScripts(), "nuc")
+		must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+		must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+		w.offers(nil)
+		w.role.hires = true
+		return w
+	}
+	joins := func(w *trial, id string, host int64, more offer) {
+		w.t.Helper()
+		must(w.t, w.Book.JoinRemote(id, cloud.Host{ID: host}.Worker(), satelle))
+		more.Remote = id
+		text, err := json.Marshal(more)
+		must(w.t, err)
+		w.role.know(append(slices.Clone(w.role.known()), cloud.Host{ID: host, Machine: "nuc", Serves: true, Offer: text}))
+	}
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	starts := func(w *trial, id string) { w.t.Helper(); must(w.t, w.Book.StartRemote(id, "far", "", satelle)) }
+	fails := func(w *trial, id string) {
+		w.t.Helper()
+		must(w.t, w.Book.StartRemote(id, "far", "", satelle))
+		must(w.t, w.Book.EndRemote(id, engine.Ending{Failed: true, Reason: "it broke"}, satelle))
+		must(w.t, w.Book.RemoteEnded(id, satelle))
+	}
+	two := strings.Replace(farAway, "most = 1", "most = 2", 1)
+	const can, starting = "it comes last, and a machine of remote far can be started", "it comes last, and remote rem_1 is starting"
+	for name, c := range map[string]struct {
+		config string
+		does   func(w *trial)
+		labels []string
+		who    string
+		why    string
+	}{
+		"one can be started": {config: farAway, why: can},
+		"one is starting":    {config: farAway, does: func(w *trial) { starts(w, "rem_1") }, why: starting},
+		"one has just joined": {config: farAway, does: func(w *trial) {
+			starts(w, "rem_1")
+			joins(w, "rem_1", 2, offer{})
+		}, why: starting},
+		"one has room": {config: farAway, does: func(w *trial) {
+			starts(w, "rem_1")
+			joins(w, "rem_1", 2, offer{Items: 1, Has: has})
+		}, who: "host 2"},
+		"one is full, and another can be started": {config: two, does: func(w *trial) {
+			starts(w, "rem_1")
+			joins(w, "rem_1", 2, offer{Items: 1, Has: has})
+			w.begin("sto_2", "host 2")
+		}, why: can},
+		"one is full, and the limit is reached": {config: farAway, does: func(w *trial) {
+			starts(w, "rem_1")
+			joins(w, "rem_1", 2, offer{Items: 1, Has: has})
+			w.begin("sto_2", "host 2")
+		}, who: "host 1"},
+		"remotes are switched off": {config: farAway, does: func(w *trial) { must(w.t, w.Book.SwitchRemotes(false, "", satelle)) }, who: "host 1"},
+		"it is off while one is starting": {config: farAway, does: func(w *trial) {
+			starts(w, "rem_1")
+			must(w.t, w.Book.SwitchRemotes(false, "", satelle))
+		}, who: "host 1"},
+		"one that failed may be tried again": {config: strings.Replace(farAway, "tries = 1", "tries = 2", 1), does: func(w *trial) { fails(w, "rem_1") }, why: can},
+		"it failed as often as tries allows": {config: farAway, does: func(w *trial) { fails(w, "rem_1") }, who: "host 1"},
+		"it lacks what the work needs": {config: two, does: func(w *trial) {
+			starts(w, "rem_1")
+			joins(w, "rem_1", 2, offer{Items: 1, Has: has[:1], Lacks: map[string]string{has[1]: "it is refused"}})
+		}, who: "host 1"},
+		"one with its label can be started after its label_wait": {config: labelled(farAway, "heavy"), labels: []string{"heavy"}, why: can},
+		"it has not got the label that the marked one has":       {config: labelled(farAway, "heavy"), labels: []string{"signer"}, who: "host 1"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			w := begin(t, c.config)
+			if c.does != nil {
+				c.does(w)
+			}
+			for what, a := range map[string]engine.Action{"the step": step, "a gate": gate} {
+				a.Labels = c.labels
+				if len(c.labels) != 0 {
+					a.LabelWait = engine.Duration(time.Nanosecond)
+				}
+				who, why, _ := w.assign(t.Context(), a)
+				if who != c.who || !strings.Contains(why, c.why) {
+					t.Errorf("%s goes to %q, and not to %q because %q: %s", what, who, c.who, c.why, why)
+				}
+				w.seeks(t.Context(), a, who, why)
+				if _, sought := w.remotes.sought.Load(pieceOf(a)); sought != (c.who == "") {
+					t.Errorf("%s seeks a remote: %v", what, sought)
+				}
+			}
+		})
+	}
+
+	t.Run("by a running setting", func(t *testing.T) {
+		t.Parallel()
+		w := begin(t, farAway)
+		must(t, w.takeSettings(t.Context()))
+		for _, c := range []struct{ value, who string }{{"false", "host 1"}, {"true", ""}} {
+			w.sets("", engine.RemoteOn("far")+"="+c.value)
+			w.goes("with "+engine.RemoteOn("far")+" "+c.value+" the step", step, c.who, "")
+		}
+	})
+
+	t.Run("beside earlier work that no remote takes", func(t *testing.T) {
+		t.Parallel()
+		w := begin(t, "[parallel]\nlimit = 1\n"+farAway)
+		w.pace()
+		due, err := w.Book.Due()
+		must(t, err)
+		due[0].Labels = []string{"heavy"}
+		for _, a := range due {
+			who, why, _ := w.assign(t.Context(), a)
+			w.seeks(t.Context(), a, who, why)
+		}
+		if waits := w.awaiting(t.Context()); len(waits) != 1 || waits[0].item != "sto_2" {
+			t.Errorf("the one free place of the factory is kept for %+v", waits)
+		}
+	})
 }

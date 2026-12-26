@@ -36,6 +36,7 @@ type Joined struct {
 	Hosts    []cloud.Host       `json:",omitempty"`
 	Shorts   map[int64]string   `json:",omitempty"`
 	Labels   map[int64][]string `json:",omitempty"`
+	Last     []int64            `json:",omitempty"`
 	Away     *time.Time         `json:",omitempty"`
 	Until    *time.Time         `json:",omitempty"`
 	Started  bool               `json:",omitempty"`

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -1547,7 +1548,8 @@ func TestANewPrimeFetchesTheCommitOfATrial(t *testing.T) {
 	id, commit := a.guest()
 	a.until("the commit is shared and all is sent", func() bool {
 		j, err := a.Joined()
-		return a.unshared(id) == "" && err == nil && j.Unsent == 0
+		why, _ := a.unshared(id)
+		return why == "" && err == nil && j.Unsent == 0
 	})
 	if b.tree().commit(t.Context(), commit) != "" {
 		t.Fatal("the other host has the commit before it is prime")
@@ -1574,7 +1576,8 @@ func TestATrialRaisedBeforeTheRemoteOrTheHostWasThereIsShared(t *testing.T) {
 	fl.remote()
 	a.until("the commit is shared", func() bool {
 		a.Factory.paused.Clear()
-		return a.unshared(id) == ""
+		why, _ := a.unshared(id)
+		return why == ""
 	})
 	a.passed(id)
 	write(t, filepath.Join(fl.stage, "open-sto_1"), "")
@@ -2603,3 +2606,166 @@ func TestWorkOnAMachineThatMayNoLongerDoItGoesOnElsewhereAtOnce(t *testing.T) {
 }
 
 func unbarred(cloud.Lease) string { return "" }
+
+func (w *trial) marks(files map[string]string, names ...string) {
+	w.t.Helper()
+	text := ""
+	for _, name := range names {
+		text += fmt.Sprintf("[machines.%q]\nlast = true\nlabels = [\"signer\"]\n", name)
+	}
+	all := map[string]string{machinesFile: text}
+	maps.Copy(all, files)
+	w.put(all)
+}
+
+func (w *trial) offers(names map[string]int) (all []cloud.Host) {
+	w.t.Helper()
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	all = []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+	for i, name := range slices.Sorted(maps.Keys(names)) {
+		text, err := json.Marshal(offer{Items: names[name], Has: has})
+		must(w.t, err)
+		all = append(all, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
+	}
+	w.role.know(all)
+	return all
+}
+
+func (w *trial) goes(what string, a engine.Action, want, because string) (full []string) {
+	w.t.Helper()
+	who, why, full := w.assign(w.t.Context(), a)
+	if who != want || !strings.Contains(why, because) {
+		w.t.Errorf("%s goes to %q, and not to %q because %q: %s", what, who, want, because, why)
+	}
+	return full
+}
+
+func TestAMarkedMachineGetsNewWorkOnlyWhenNoOtherHasAFreePlace(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.marks(nil, "nuc", "desk")
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	gate, check := step, step
+	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
+	works := map[string]engine.Action{"a step": step, "a gate": gate}
+	w.offers(map[string]int{"attic": 1, "desk": 9})
+	for what, a := range works {
+		w.goes(what+" with a free place on a machine without the mark", a, "host 2", "")
+	}
+	w.goes("a look for an answer", check, "host 1", "")
+	w.begin("sto_2", "host 2")
+	for what, a := range works {
+		w.goes(what+" once the others are full", a, "host 3", "")
+	}
+	w.offers(map[string]int{"attic": 2, "desk": 9})
+	w.begin("sto_1", "host 3")
+	w.goes("a gate of an item that the marked machine holds", gate, "host 2", "")
+	w.offers(map[string]int{"attic": 1, "desk": 9})
+	w.goes("a gate of an item that the marked machine holds, once the others are full", gate, "host 3", "")
+	w.offers(map[string]int{"attic": 1, "desk": 1})
+	other := step
+	other.Item = "sto_3"
+	w.goes("of two marked machines the one with room gets it, which", other, "host 1", "")
+	w.count("sto_3", 1)
+	w.count("sto_4", 1)
+	other.Item = "sto_5"
+	must(t, w.Book.Create("sto_5", engine.Created{Title: "five", Repository: "child"}, ann))
+	if full := w.goes("without a place on any", other, "", "nuc: "); len(full) != 3 {
+		t.Errorf("only %v are full", full)
+	}
+	w.count("sto_3", -1)
+	w.count("sto_4", -1)
+
+	w.put(map[string]string{machinesFile: "[machines.nuc]\nlast = false\n[machines.desk]\nalias = \"desk\"\n"})
+	w.offers(map[string]int{"attic": 2, "desk": 9})
+	w.goes("a step with last = false and without the key", other, "host 3", "")
+}
+
+func TestAMarkedPrimeLeavesWorkWhoseCommitIsOnItsWayToTheOthers(t *testing.T) {
+	t.Parallel()
+	begin := func(t *testing.T) (w *trial, bare string, a engine.Action) {
+		w = newSmall(t)
+		w.marks(nil, "nuc")
+		bare = filepath.Join(t.TempDir(), "child.git")
+		git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+		git(t, w.child, "remote", "add", "origin", bare)
+		w.story("sto_1", "child")
+		now := w.revision("sto_1")
+		must(t, w.Book.Revise("sto_1", now, ann))
+		w.offers(map[string]int{"attic": 1})
+		return w, bare, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Revision: now}
+	}
+	share := func(w *trial) { w.shareWork(t.Context(), func(string) {}, func(do func()) { do() }) }
+	const way = "nuc: it comes last, and commit "
+	t.Run("pushed", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t)
+		w.goes("before the push it", a, "", way)
+		share(w)
+		w.goes("after the push it", a, "host 2", "")
+	})
+	t.Run("not pushed", func(t *testing.T) {
+		t.Parallel()
+		w, bare, a := begin(t)
+		must(t, os.Rename(bare, bare+".gone"))
+		w.goes("before the push it", a, "", way)
+		share(w)
+		w.goes("after the push has failed it", a, "host 1", "")
+		must(t, os.Rename(bare+".gone", bare))
+		w.Factory.paused.Clear()
+		share(w)
+		w.goes("once the push went through it", a, "host 2", "")
+	})
+	t.Run("its label", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t)
+		a.Labels, a.LabelWait = []string{"signer"}, engine.Duration(time.Nanosecond)
+		w.goes("work whose label only the marked machine carries", a, "host 1", "")
+	})
+}
+
+func TestWhatOnlyAMarkedMachineMayDoGoesThereAtOnce(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.edit(configFile, "[machine]", farAway+"[machine]")
+	files := remoteScripts()
+	files["workflows/tidy.toml"], files["scripts/tidy"] = tidy+"on = \""+engine.OnMachine+"\"\n", "#!/bin/sh\n"
+	w.marks(files, "nuc")
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_none", engine.Created{Title: "none"}, ann))
+	w.offers(nil)
+	tasks, err := w.StartSchedule("tidy", "host 1", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	w.role.hires = true
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	if full := w.goes("a step that a remote may do", step, "", "nuc: it comes last, and a machine of remote far can be started"); len(full) != 0 {
+		t.Errorf("what waits for a remote keeps later work from %v", full)
+	}
+	prime, labelled, late, homeless, bound := step, step, step, step, step
+	prime.Prime = true
+	labelled.Labels = []string{"signer"}
+	late.Labels, late.LabelWait = []string{"signer"}, engine.Duration(time.Nanosecond)
+	homeless.Item, homeless.Gate = "sto_none", "seen"
+	bound.Item, bound.Gate = tasks[0], "seen"
+	works := map[string]engine.Action{"a step for the prime": prime, "work with its label": labelled, "work with its label, after its label_wait": late,
+		"a gate of an item without a repository": homeless, "a gate of its own task": bound}
+	for what, a := range works {
+		w.goes(what, a, "host 1", "")
+	}
+	w.count("sto_2", 1)
+	w.count("sto_3", 1)
+	if full := w.goes("a step that a remote may do, with the marked machine full", step, "", "can be started"); len(full) != 0 {
+		t.Errorf("what waits for a remote keeps later work from %v", full)
+	}
+	for what, a := range works {
+		if full := w.goes(what+" without a place", a, "", ""); !slices.Equal(full, []string{"host 1"}) {
+			t.Errorf("%s waits for a place on %v", what, full)
+		}
+	}
+}

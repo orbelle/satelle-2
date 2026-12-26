@@ -248,13 +248,15 @@ func (f *Factory) sweepTrials(ctx context.Context) error {
 	return err
 }
 
-func (f *Factory) unshared(item string) string {
+func (f *Factory) unshared(item string) (why string, failed bool) {
 	commit := f.trialOf(item)
 	if commit == "" {
-		return ""
+		return "", false
 	}
-	if _, done := f.pushed.Load(commitOf(commit) + " for " + item); !done {
-		return commitOf(commit) + " is not at the git remote yet"
+	key := commitOf(commit) + " for " + item
+	if _, done := f.pushed.Load(key); done {
+		return "", false
 	}
-	return ""
+	_, failed = f.paused.Load(key)
+	return commitOf(commit) + " is not at the git remote yet", failed
 }

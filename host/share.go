@@ -45,6 +45,7 @@ const (
 	crowded
 	never
 	wanting
+	sending
 )
 
 type parcel struct {
@@ -877,7 +878,8 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 		}
 		return f.me(), "", nil, nil
 	}
-	return f.pick(ctx, c, a, late)
+	who, why, full, missing, _ = f.pick(ctx, c, a, late)
+	return who, why, full, missing
 }
 
 type piece struct {
@@ -933,11 +935,24 @@ func (f *Factory) remoteAt(h cloud.Host) string {
 	return h.Remote()
 }
 
-func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
-	id, name := f.remoteAt(h), h.Machine
+func (f *Factory) machineOf(h cloud.Host) string {
 	if h.This {
-		name = f.fullName()
+		return f.fullName()
 	}
+	return h.Machine
+}
+
+func (f *Factory) comesLast(h cloud.Host) (last bool) {
+	if f.remoteAt(h) != "" {
+		return false
+	}
+	name := f.machineOf(h)
+	f.Book.View(func(applied engine.Applied, _ engine.State) { last = applied.ComesLast(name) })
+	return last
+}
+
+func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
+	id, name := f.remoteAt(h), f.machineOf(h)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		if id != "" {
 			labels = applied.Labels(state, id)
@@ -980,15 +995,17 @@ func (f *Factory) sated(id string, a engine.Action) (why string) {
 	return why
 }
 
-func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
+func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string, spares bool) {
 	check := a.Kind == engine.KindCheck
 	target, err := f.target(a.Item)
 	if err != nil {
-		return "", err.Error(), nil, nil
+		return "", err.Error(), nil, nil, false
 	}
 	var whys []string
 	most, busy, has, labelled := 0, f.busy(c), f.has(c), false
+	whoLast := false
 	mayYet, lacks := false, false
+	var behind hindmost
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := has[h.Worker()]
@@ -1012,12 +1029,20 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
+		last := !check && f.comesLast(h)
 		why, is := f.unfit(ctx, h, a, target, held)
-		if is == crowded {
+		if last && (why == "" || is == crowded) {
+			behind.adds(cloud.NameOf(hosts, h.ID), carries)
+		} else if !last && why != "" {
+			behind.refused(f.remoteAt(h), is, carries)
+		}
+		if last && is == crowded {
+			behind.full = append(behind.full, h.Worker())
+		} else if is == crowded {
 			full = append(full, h.Worker())
 		}
 		if why != "" {
-			mayYet, lacks = mayYet || is == perhaps || is == crowded, lacks || is == wanting
+			mayYet, lacks = mayYet || is == perhaps || is == crowded || is == sending, lacks || is == wanting
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			if is == wanting {
 				missing = append(missing, f.missingAt(ctx, h, a, target)...)
@@ -1032,21 +1057,30 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		if _, ok := held[a.Item]; ok || check && h.This {
 			rank = math.MaxInt
 		}
-		if who == "" || rank > most {
-			who, most, labelled = h.Worker(), rank, carries
+		if who == "" || whoLast && !last || whoLast == last && rank > most {
+			who, most, labelled, whoLast = h.Worker(), rank, carries, last
 		}
+	}
+	if len(behind.names) != 0 && (who == "" || whoLast) {
+		if awaits := f.awaitsOther(a, target, late, behind); awaits != "" {
+			for _, name := range behind.names {
+				whys = append(whys, name+": it comes last, and "+awaits)
+			}
+			return "", strings.Join(whys, "; "), full, missing, true
+		}
+		full = append(full, behind.full...)
 	}
 	if who == "" {
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
 		}
-		return "", why, full, missing
+		return "", why, full, missing, false
 	}
 	if labelled {
 		f.labelled.Delete(pieceOf(a))
 	}
-	return who, "", nil, nil
+	return who, "", nil, nil, false
 }
 
 func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, target string, held map[string][]engine.Action) (why string, is refusing) {
@@ -1117,8 +1151,10 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		return "it is passed over for now: " + why, perhaps
 	}
 	if !h.This || reads && f.role.started {
-		if why := f.unsent(a, target); why != "" {
+		if why, failed := f.unsent(a, target); failed {
 			return why, perhaps
+		} else if why != "" {
+			return why, sending
 		}
 	}
 	if a.Kind == engine.KindCheck {
@@ -1187,17 +1223,22 @@ func (f *Factory) passedOver(a engine.Action, who string) string {
 	return ""
 }
 
-func (f *Factory) unsent(a engine.Action, target string) string {
-	if why := f.unshared(a.Item); why != "" {
-		return why
+func (f *Factory) unsent(a engine.Action, target string) (why string, failed bool) {
+	if why, failed := f.unshared(a.Item); why != "" {
+		return why, failed
 	}
 	if f.able.offer(nil).Lacks[repositoryOf(target)] != "" {
-		return ""
+		return "", false
 	}
 	for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
-		if at, _ := f.pushed.Load(c.Item); c.Revision.ID != "" && at != c.Revision.ID {
-			return fmt.Sprintf("commit %.12s of %s is not at the git remote yet", c.Revision.ID, c.Item)
+		if at, _ := f.pushed.Load(c.Item); c.Revision.ID == "" || at == c.Revision.ID {
+			continue
 		}
+		if why == "" {
+			why = fmt.Sprintf("commit %.12s of %s is not at the git remote yet", c.Revision.ID, c.Item)
+		}
+		at, _ := f.unpushed.Load(c.Item)
+		failed = failed || at == c.Revision.ID
 	}
-	return ""
+	return why, failed
 }

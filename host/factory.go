@@ -53,6 +53,7 @@ type Config struct {
 	rented  string   `toml:"-"`
 
 	carried map[string][]string `toml:"-"`
+	last    []string            `toml:"-"`
 }
 
 type Session struct {
@@ -63,6 +64,7 @@ type Named struct {
 	Alias   *string
 	Dynamic *bool
 	Labels  []string
+	Last    bool
 }
 
 type Rented struct {
@@ -220,6 +222,7 @@ type Factory struct {
 	pushed   sync.Map
 	got      sync.Map
 	absent   sync.Map
+	unpushed sync.Map
 	paused   sync.Map
 	unread   sync.Map
 	dropped  sync.Map
@@ -547,10 +550,14 @@ func (c *Config) name(dir string) error {
 		if len(m.Labels) != 0 {
 			c.carried[name] = m.Labels
 		}
+		if m.Last {
+			c.last = append(c.last, name)
+		}
 		if m.Alias != nil {
 			c.Machines[name] = *m.Alias
 		}
 	}
+	slices.Sort(c.last)
 	return wrongNames(machinesFile, c.Machines)
 }
 

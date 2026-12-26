@@ -81,6 +81,7 @@ type awaited struct {
 	labels []string
 	late   bool
 	more   int
+	spares bool
 }
 
 type arrival struct {
@@ -335,32 +336,105 @@ func (f *Factory) keptBack(h cloud.Host) (why string, over bool) {
 }
 
 func (f *Factory) seeks(ctx context.Context, a engine.Action, who, why string) {
-	if who != "" || !f.short(ctx, a) {
+	short, spares := false, false
+	if who == "" {
+		short, spares = f.short(ctx, a)
+	}
+	if !short {
 		f.remotes.sought.Delete(pieceOf(a))
 		return
 	}
 	if awaits := a.Awaits(); awaits != "" {
 		why = "it waits for " + awaits + ": " + why
 	}
-	now := awaited{item: a.Item, visit: a.Visit, why: why, since: time.Now(), labels: a.Labels, late: f.isLate(a)}
+	now := awaited{item: a.Item, visit: a.Visit, why: why, since: time.Now(), labels: a.Labels, late: f.isLate(a), spares: spares}
 	if was, ok := f.remotes.sought.Load(pieceOf(a)); ok && was.(awaited).visit == a.Visit {
 		now.since = was.(awaited).since
 	}
 	f.remotes.sought.Store(pieceOf(a), now)
 }
 
-func (f *Factory) short(ctx context.Context, a engine.Action) bool {
+func (f *Factory) remoteHelps(a engine.Action) bool {
 	if run := f.runOf(a.Item); run != nil && run.Machine != "" {
 		return false
 	}
-	if a.Look != nil || a.Prime || f.applies(a) || !f.role.hiring() {
-		return false
+	return a.Look == nil && !a.Prime && !f.applies(a) && f.role.hiring()
+}
+
+type hindmost struct {
+	names, full []string
+	carries     bool
+	sends       bool
+	carrySends  bool
+	lacks       []string
+	unready     []string
+}
+
+func (b *hindmost) adds(name string, carries bool) {
+	b.names, b.carries = append(b.names, name), b.carries || carries
+}
+
+func (b *hindmost) refused(remote string, is refusing, carries bool) {
+	switch {
+	case is == sending:
+		b.sends, b.carrySends = true, b.carrySends || carries
+	case remote == "":
+	case is == wanting:
+		b.lacks = append(b.lacks, remote)
+	case is == perhaps:
+		b.unready = append(b.unready, remote)
 	}
-	if a.NoPlace && len(f.Book.Begun(needsNoPlace)) != 0 {
-		return false
+}
+
+func (f *Factory) awaitsOther(a engine.Action, target string, late bool, behind hindmost) (why string) {
+	if behind.carrySends || behind.sends && !behind.carries {
+		why, _ = f.unsent(a, target)
+		return why
 	}
+	if target == "" || !f.remoteHelps(a) {
+		return ""
+	}
+	if _, failed := f.unsent(a, target); failed {
+		return ""
+	}
+	late = late && !behind.carries
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		var lacks []string
+		for _, id := range behind.lacks {
+			if r := state.Remotes[id]; r != nil {
+				lacks = append(lacks, r.Name)
+			}
+		}
+		for _, r := range state.OpenRemotes() {
+			def, _ := applied.Of(r)
+			settles := slices.Contains(behind.unready, r.ID) && time.Since(r.Joined) < settling
+			if (r.Comes() || settles) && offNow(applied, state, r.Name) == "" && !slices.Contains(lacks, r.Name) && engine.Fits(a.Labels, def.Labels, late) {
+				why = "remote " + r.ID + " is starting"
+				return
+			}
+		}
+		for _, name := range slices.Sorted(maps.Keys(applied.Remotes())) {
+			def := applied.Remotes()[name]
+			if offNow(applied, state, name) == "" && !slices.Contains(lacks, name) && engine.Fits(a.Labels, def.Labels, late) && state.OpenOf(name) < def.Most && state.Failures[name].Row < def.Tries {
+				why = "a machine of remote " + name + " can be started"
+				return
+			}
+		}
+	})
+	return why
+}
+
+func (f *Factory) short(ctx context.Context, a engine.Action) (short, spares bool) {
 	c, err := f.Config(ctx)
-	if err != nil {
+	if err != nil || !f.oneMoreHelps(c, a) {
+		return false, false
+	}
+	who, _, _, _, spares := f.pick(ctx, c, a, f.isLate(a))
+	return who == "", spares
+}
+
+func (f *Factory) oneMoreHelps(c Config, a engine.Action) bool {
+	if !f.remoteHelps(a) || a.NoPlace && len(f.Book.Begun(needsNoPlace)) != 0 {
 		return false
 	}
 	if a.Kind != engine.KindCheck && f.paced(c, a) != "" {
@@ -370,8 +444,7 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 			return false
 		}
 	}
-	who, _, _, _ := f.pick(ctx, c, a, f.isLate(a))
-	return who == ""
+	return true
 }
 
 func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
@@ -391,6 +464,13 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 			free = min(now.History, now.Limit) - len(working)
 		})
 	}
+	spares := func(a engine.Action) int {
+		if found, ok := f.remotes.sought.Load(pieceOf(a)); ok && found.(awaited).spares {
+			return 0
+		}
+		return 1
+	}
+	slices.SortStableFunc(due, func(a, b engine.Action) int { return spares(a) - spares(b) })
 	for _, a := range due {
 		check := a.Kind == engine.KindCheck && len(a.Labels) != 0
 		found, ok := f.remotes.sought.Load(pieceOf(a))
@@ -403,7 +483,9 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 			waits[i].more++
 			continue
 		}
-		if target, err := f.target(a.Item); err != nil || target == "" || f.unsent(a, target) != "" {
+		if target, err := f.target(a.Item); err != nil || target == "" {
+			continue
+		} else if why, _ := f.unsent(a, target); why != "" {
 			continue
 		}
 		if !check && !a.NoPlace && !working[a.Item] {

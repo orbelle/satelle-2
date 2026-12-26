@@ -354,6 +354,8 @@ the factory and are given, besides their secrets:
   machine that was paused all the same loses its step to another one.
 - A remote that has a step open is at work, however quiet it is. `idle` counts from when its last one ended. One that has
   just joined has 10 seconds to get its first work, also when `idle` is shorter.
+- One is started when no machine has a free place for work that waits, and also when only a machine that comes last has
+  one. See "Which machine a step goes to".
 - **A number of items.** With `items` a machine is ended when it has done that many, without waiting for `idle`. With
   `items = 1` each step and each gate gets a fresh machine.
   - One item is one attempt at the work of a step or at a gate. A gate with `ask` is one item, together with its looks for
@@ -558,6 +560,7 @@ The machines of the factory with their settings, a table for each. The file may 
 |---|---|
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine has none. See "What a machine is called". |
 | `machines.NAME.labels` | The labels that the machine carries. They only add work: it is given the work that names one of them, and still takes work that names none. May be left out: then the machine has none. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `machines.NAME.last` | With `true` the machine comes last: it is given new work only when no other machine has a free place for it and no remote can take it. Without it, or with `false`, the free places decide. See "Which machine a step goes to", which also says from which release it can be set. |
 | `machines.NAME.dynamic` | Taken over once as the running setting `machine.dynamic` of this machine, and then without effect: see "Running settings". |
 
 ```toml
@@ -570,7 +573,7 @@ labels = ["signer"]
 ```
 
 - NAME is the full name of the machine, in quotes when it holds a dot.
-- A machine that the file does not name has no alias and no labels.
+- A machine that the file does not name has no alias and no labels, and does not come last.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine
@@ -1005,6 +1008,34 @@ Here `build` and its gate `test` go to a machine from `box`, and after half an h
   `satelle check` fails for a label that no machine and no remote has.
 - The `answer` of a gate with `ask` needs such a machine at each look. While a person takes days to answer, a remote can be
   started for it again and again. Put such a gate at a step of its own, without labels.
+
+**A machine that comes last.** Among the machines that may take a step or a gate, the one with the most free places gets
+it. A machine that somebody sits at can be marked, so that the others and the remotes carry the work. In `machines.toml`:
+
+```toml
+[machines.omarchy-ann-home]
+last = true
+```
+
+- New work goes to a marked machine only when no machine without the mark that may take it has a free place. This also
+  holds for the next step or gate of an item that the marked machine works on. What runs there already is not moved.
+- While a remote that may take the work is starting, or can be started within its running settings, the work waits for it.
+  Such work also starts one, after its `after`.
+- The marked machine takes the work when no such remote can be started: remotes are off, they are at their `limit`, or they
+  failed as often as `tries` allows. It also takes the work when a machine of that remote is there and lacks what the work
+  needs, such as an agent, a tool or a secret.
+- While the commit of an item is still on its way to its git remote, the work waits for the other machines. When it cannot
+  be brought there, only the machine that has it can go on, and it does so also when it is marked.
+- What only the marked machine may do goes there without waiting: a step with `prime` while it is prime, work whose label
+  no other machine and no remote carries, the task that a schedule gives this machine, and the work of an item without a
+  repository, which stays on the prime.
+- A look for the answer of a gate with `ask` is no new work, and goes as it does without the mark.
+- Among several marked machines the free places decide. The mark holds as soon as it is applied. A machine that was
+  started from a remote never comes last, also when it has the same name.
+- `satelle status` says `comes last` of a marked machine, and says for work that waits which remote it waits for.
+- `last` can be set from the release that brings this key on, and only when every machine and the server run that
+  release or a later one. A program from before it cannot read the file, and stops
+  with `unknown key machines.NAME.last`. `satelle status` shows which release each machine runs.
 
 ### Queues
 

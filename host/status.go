@@ -46,6 +46,7 @@ type Status struct {
 	Agents       []cloud.Agent
 	Machine      *cloud.Load     `json:",omitempty"`
 	Labels       []string        `json:",omitempty"`
+	Last         bool            `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -458,9 +459,12 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			if labels := f.labelsOf(h); len(labels) != 0 {
 				joined.Labels[h.ID] = labels
 			}
+			if f.comesLast(h) {
+				joined.Last = append(joined.Last, h.ID)
+			}
 		}
 	} else {
-		s.Labels = f.labelsOf(cloud.Host{This: true})
+		s.Labels, s.Last = f.labelsOf(cloud.Host{This: true}), f.comesLast(cloud.Host{This: true})
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {

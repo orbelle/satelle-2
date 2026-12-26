@@ -555,7 +555,7 @@ func (f *Factory) ended(id string) (revision string, ended bool) {
 }
 
 func (f *Factory) forgets() {
-	for _, of := range []*sync.Map{&f.got, &f.pushed, &f.absent, &f.waits} {
+	for _, of := range []*sync.Map{&f.got, &f.pushed, &f.absent, &f.unpushed, &f.waits} {
 		of.Range(func(id, _ any) bool {
 			if _, over := f.ended(id.(string)); over {
 				of.Delete(id)
@@ -617,6 +617,9 @@ func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(
 			err = errors.Join(err, p.repository.there(ctx))
 			s.held = err == nil && p.repository.tree().commit(ctx, s.revision) != ""
 		}
+		if err != nil {
+			f.unpushed.Store(s.id, s.revision)
+		}
 		if err != nil || !p.hasCommits() || !s.held && !prime {
 			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
@@ -675,10 +678,14 @@ func (f *Factory) sharedNow(ctx context.Context, s saved, err error, missing boo
 			f.got.Store(s.id, s.revision)
 			f.paused.Delete(s.ref())
 			f.absent.Delete(s.id)
+			f.unpushed.Delete(s.id)
 			return
 		}
 		at, _ := f.got.Load(s.id)
-		if failed = at != s.revision; failed && missing {
+		if failed = at != s.revision; failed {
+			f.unpushed.Store(s.id, s.revision)
+		}
+		if failed && missing {
 			f.absent.Store(s.id, s.revision)
 		}
 	})

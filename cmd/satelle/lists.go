@@ -488,6 +488,9 @@ func head(s host.Status) []string {
 		if len(s.Labels) != 0 {
 			lines = append(lines, "this machine: "+labelsOf(s.Labels))
 		}
+		if s.Last {
+			lines = append(lines, "this machine: "+comesLast)
+		}
 		return lines
 	}
 	who := "signed in as " + j.SignedIn + with(j.Key)
@@ -1071,6 +1074,10 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if short == name {
 			short = ""
 		}
+		last := ""
+		if slices.Contains(joined.Last, h.ID) {
+			last = comesLast
+		}
 		at := h.Compared(hosts)
 		differs := ""
 		if at.Differs {
@@ -1080,7 +1087,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), last, "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
@@ -1088,6 +1095,8 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		c.say("the prime hands the work out, and each machine that serves does what it is there for")
 	}
 }
+
+const comesLast = "comes last"
 
 func labelsOf(labels []string) string {
 	if len(labels) == 0 {

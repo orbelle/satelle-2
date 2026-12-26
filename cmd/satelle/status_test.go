@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bytes"
 	"fmt"
 	"os"
 	"regexp"
@@ -8,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -209,4 +211,29 @@ func TestAMachineThatWorksAloneDoesTheStepOfItsLabelAndStatusNamesIt(t *testing.
 	id := w.story("A letter", "Sign it.", `repository = "child"`, `category = "letter"`)
 	w.serve()
 	w.at("signed", id)
+}
+
+func TestStatusPrintsThatAMachineComesLast(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "attic"}}
+	s.Joined.Last = []int64{1}
+	print := func(s host.Status) string {
+		var out bytes.Buffer
+		call{out: &out}.print(s)
+		return out.String()
+	}
+	_, list, _ := strings.Cut(print(s), "\nmachines\n")
+	if rows := strings.Split(list, "\n"); len(rows) < 2 || !strings.HasPrefix(rows[0], "  nuc ") || !strings.Contains(rows[0], "  comes last  ") || strings.Contains(rows[1], "comes last") {
+		t.Errorf("the machines are\n%s", list)
+	}
+	const alone = "this machine: comes last"
+	s.Joined = nil
+	if out := print(s); strings.Contains(out, alone) {
+		t.Errorf("without the mark it says %q", alone)
+	}
+	s.Last = true
+	if out := print(s); !strings.Contains(out, alone) {
+		t.Errorf("it does not say %q:\n%s", alone, out)
+	}
 }
