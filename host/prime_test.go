@@ -897,6 +897,53 @@ func TestAMachineForWorkStopsWhenItsKeyIsRevokedAlsoWhenItIsAlone(t *testing.T) 
 	idle("started again")
 }
 
+func TestAMachineWhoseKeyIsRevokedTakesNoWorkWhileTheServerDoesNotAnswer(t *testing.T) {
+	t.Parallel()
+	for _, c := range []struct {
+		name   string
+		starts bool
+	}{{"serve goes on", false}, {"serve starts again", true}} {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			w := newSmall(t)
+			w.apply()
+			person := s.member(w, false)
+			_, err := person.Join(t.Context(), person.server, "")
+			must(t, err)
+			m, b := s.forWork(w.clone())
+			_, err = m.Join(t.Context(), m.server, "")
+			must(t, err)
+			_, err = client.Logout(t.Context(), person.server)
+			must(t, err)
+			m.serve()
+			m.says("this machine is prime under number")
+
+			revokes(t, b, m.server)
+			m.says("is no longer good")
+			m.until("it may not act", func() bool { _, may := m.role.may(); return !may })
+			if c.starts {
+				m.stop()
+			}
+			m.cut.Store(true)
+			m.raise("sto_2")
+			if c.starts {
+				m.serve()
+			}
+			m.says("the hub does not say which machine is prime")
+			time.Sleep(again + 4*every)
+			if did := operations(m.events0(), "sto_2"); slices.Contains(did, engine.OpStarted) {
+				t.Errorf("without the server it takes work: %v", did)
+			}
+
+			m.cut.Store(false)
+			_, err = client.LoginWithKey(t.Context(), m.server, s.member(w.clone(), false).newKey(b, "next", "trial", true))
+			must(t, err)
+			m.until("signed in again it does the work", func() bool { return m.ended("sto_2") })
+		})
+	}
+}
+
 func TestALoneMachineThatDoesNotLeadDoesNotActAsPrime(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

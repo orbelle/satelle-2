@@ -285,7 +285,7 @@ func (s *shift) take(ctx context.Context) error {
 		return errors.Join(err, f.take(s.ctx, nil), f.amend(j, func(now *joined) {
 			now.Until = time.Time{}
 			for i := range now.Hosts {
-				if out && now.Hosts[i].This {
+				if now.Hosts[i].This {
 					now.Hosts[i].Does, now.Hosts[i].Manages = staff.Nothing, false
 				}
 			}
