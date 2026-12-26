@@ -935,6 +935,27 @@ open, or somebody else answers it, the view says so and stays. An address of bef
 this works without scripts, where the button of the browser goes back through each item that was shown, and by keyboard,
 at 360 pixels and in both themes. A screen reader hears the title first.
 
+#### When the server does not answer a click
+
+A click on a link, or on a button that sends a form, is shown at once: a line at the lower edge of the page says
+`Waiting for the server.` It goes when the next page comes. When no answer came after 5 seconds, the line says so:
+
+- For a link, a search or a filter it says `The server does not answer.` and has the link Try again, which asks for the
+  same address.
+- For a form that is posted it says `The server does not answer. It is not known whether this was done.` The link
+  See the page as it is now opens the page in another tab. Look there before you send the form again. A new request is
+  in the inbox only once a machine took it.
+
+One click sends a form once, and the page never sends it again by itself. While the first waits, a further click on a
+button that sends a form sends nothing. What you typed or chose stays in the form, with its files.
+
+After 20 seconds the page stops waiting, and the line stays. For a form with files it waits 1 second longer for each
+64 KiB of them. From then on a click on the button sends the form again.
+
+A screen reader hears the line. Without scripts there is no line, and the browser alone shows that it loads. When the
+connection is refused at once, as without a network, the browser shows its own error page in place of the page. Back
+leads to the page again, with what the browser kept of the form.
+
 The page of a story holds, among the rest:
 
 - the steps of the workflow, with those that are done and the present one marked
