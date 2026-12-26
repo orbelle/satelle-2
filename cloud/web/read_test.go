@@ -454,19 +454,35 @@ func TestWhatAPartOrAnActTakesIsAskedForAndAWrongQuestionIsToldIt(t *testing.T) 
 	}
 }
 
-func TestAnAIClientReadsABlockerInThePartActions(t *testing.T) {
+func TestAnAIClientReadsBlockersAndLimitsInThePartActions(t *testing.T) {
 	t.Parallel()
 	c := newCounter(t).caller()
-	number := c.factory.finds(missing("quill", engine.KindBlocker))[0]
-	asks := object{"parts": object{"actions": object{"give": []string{"id", "kind", "for", "title", "follows", "stops"}, "where": object{"kind": "blocker"}}}}
-	want := object{"id": float64(number), "kind": "blocker", "for": "orchestrator", "title": "tool quill: missing", "follows": "No machine can do the work that needs it", "stops": []any{"sto_1"}}
-	if rows := reads(t, c.session, asks).Data.Factories[0].Parts["actions"].Rows; len(rows) != 1 || !reflect.DeepEqual(rows[0], want) {
-		t.Errorf("the blockers are %v, and not %v", rows, want)
+	limit := missing("brush", engine.KindLimit)
+	limit.For, limit.Follows, limit.Items = engine.ForNobody, "The work goes on at home", nil
+	c.factory.finds(missing("quill", engine.KindBlocker), limit)
+	numbers := map[string]uint64{}
+	c.factory.book.View(func(_ engine.Applied, state engine.State) {
+		for _, trouble := range state.Troubles {
+			numbers[trouble.Kind] = trouble.ID
+		}
+	})
+	blocks := object{"id": float64(numbers["blocker"]), "kind": "blocker", "for": "orchestrator", "title": "tool quill: missing", "follows": "No machine can do the work that needs it", "stops": []any{"sto_1"}}
+	limits := object{"id": float64(numbers["limit"]), "kind": "limit", "for": "nobody", "title": "tool brush: missing", "follows": "The work goes on at home"}
+	reading := func(when, kind string, want ...object) {
+		t.Helper()
+		asks := object{"parts": object{"actions": object{"give": []string{"id", "kind", "for", "title", "follows", "stops"}, "where": object{"kind": kind}}}}
+		rows := reads(t, c.session, asks).Data.Factories[0].Parts["actions"].Rows
+		if len(rows) != len(want) || len(want) == 1 && !reflect.DeepEqual(rows[0], want[0]) {
+			t.Errorf("%s the actions of the kind %s are %v, and not %v", when, kind, rows, want)
+		}
 	}
+	reading("while both are open", "blocker", blocks)
+	reading("while both are open", "limit", limits)
+	c.factory.finds(limit)
+	reading("once the blocker ended", "blocker")
+	reading("once the blocker ended", "limit", limits)
 	c.factory.finds()
-	if rows := reads(t, c.session, asks).Data.Factories[0].Parts["actions"].Rows; len(rows) != 0 {
-		t.Errorf("once it ended the blockers are %v", rows)
-	}
+	reading("once both ended", "limit")
 }
 
 func TestOnlyTheTwoToolsAreListedAndTheOldOnesStillAnswerWithTheDateOfTheirEnd(t *testing.T) {
