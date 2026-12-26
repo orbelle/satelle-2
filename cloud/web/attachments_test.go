@@ -69,7 +69,7 @@ func newFiles(t *testing.T) *counter {
 
 func (c *counter) reply() (page *browsertest.Page, action string) {
 	c.t.Helper()
-	page = c.browser.Open(c.server + atReply)
+	page = c.browser.Follow(c.browser.Open(c.server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil || !strings.Contains(page.Body, fileField) {
 		c.t.Fatalf("the action offers no files:\n%s", page.Body)
@@ -133,7 +133,7 @@ func TestAnAnswerAndItsFilesAreTakenTogetherOrNotAtAll(t *testing.T) {
 	c.sentNothing("an answer whose second file is not kept", send(), http.StatusBadGateway, "The place that keeps the files does not answer")
 	c.Store.Fail(nil)
 	stranger := c.SignIn(c.server, cloudtest.Ann)
-	theirs := stranger.Open(c.server + atReply)
+	theirs := stranger.Follow(stranger.Open(c.server + atReply))
 	wrong := *page
 	wrong.Body = strings.ReplaceAll(page.Body, page.Field("form"), theirs.Field("form"))
 	c.sentNothing("a form of another session", c.uploads(&wrong, action, file("door.png", "image/png", picture)), http.StatusForbidden, "did not come from a page of this server")
@@ -267,7 +267,7 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 	c.north.keepsFiles(s, c.server)
 	south := c.founded("south")
 	south.asksFor("sto_1")
-	page := c.ann.Open(c.server + atReply)
+	page := c.ann.Follow(c.ann.Open(c.server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil {
 		t.Fatalf("the action has no form:\n%s", page.Body)
@@ -353,7 +353,7 @@ func TestAServerWithoutAStoreOffersNoFiles(t *testing.T) {
 	if err != nil || len(hosts) != 1 || hosts[0].Attachments {
 		t.Errorf("the machine is listed as %+v %v", hosts, err)
 	}
-	page := c.browser.Open(server + atReply)
+	page := c.browser.Follow(c.browser.Open(server + atReply))
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil || strings.Contains(page.Body, fileField) || strings.Contains(page.Body, "multipart") {
 		t.Fatalf("the form is\n%s", page.Body)

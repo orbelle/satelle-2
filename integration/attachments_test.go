@@ -42,7 +42,7 @@ func TestAPictureThatIsPastedIntoAnAnswerReachesTheWorkThatGoesOn(t *testing.T) 
 	c.Wait("location.pathname === '/device'")
 	at := w.server + "/f/trial/needs?open=" + id
 	w.await("the page asks for the picture, and takes files", func() bool {
-		body := w.browser.Open(at).Body
+		body := w.browser.Follow(w.browser.Open(at)).Body
 		return strings.Contains(body, "Show the door") && strings.Contains(body, `type="file"`)
 	})
 	c.Open(at)
