@@ -77,7 +77,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	w.shows(page, "Active", "Sonnet of dust")
-	w.shows(home+"machines", "Atelier", "2 of 4, busy")
+	w.shows(home+"machines", "Atelier", "2, most of the work")
 	for _, l := range o.Runs.Items {
 		w.shows(home, l.Story+" "+l.Step+" "+strings.Replace(l.Who, "@", " @ ", 1)+" "+l.Title)
 	}
