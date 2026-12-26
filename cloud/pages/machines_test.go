@@ -70,17 +70,17 @@ func TestMachinesListsEachMachineWithItsAliasInARowThatOpens(t *testing.T) {
 		t.Errorf("beside a run without a place the places taken are %q", got)
 	}
 	w.has("the machine with a run without a place", words(w.opened("machine-4")), "sto_4", "a quick one")
-	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Max stories Whose Version Role Places Last seen"; got != want {
+	if got, want := words(between(body, "<thead>", "</thead>")), "Machine Alias Type Max stories Version Role Places Last seen"; got != want {
 		t.Errorf("the columns are %q, and not %q", got, want)
 	}
 	active := w.page(home)
-	for _, c := range []struct{ key, name, alias, whose, does string }{
-		{"machine-4", "omarchy-ann-nuc", "home", "of ann", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "agents", "of bo", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "—", "2.3.32 lead"},
-		{"machine-7", "omarchy-ann-barn", "—", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "—", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "—", "— lead"},
+	for _, c := range []struct{ key, name, alias, does string }{
+		{"machine-4", "omarchy-ann-nuc", "home", "2.3.32 prime"}, {"machine-5", "omarchy-ann-agents", "agents", "2.3.32 own"}, {"machine-6", "omarchy-ann-shed", "—", "2.3.32 lead"},
+		{"machine-7", "omarchy-ann-barn", "—", "2.3.32 lead"}, {"machine-8", "omarchy-ann-loft", "omarchy-ann-loft", "2.3.32 lead"}, {"machine-rem_comes", "rem_comes", "—", "— lead"},
 	} {
 		row := rowsOf(body)[c.key]
-		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", c.whose, c.does, ""}, " ")) || strings.Contains(got, "takes") {
-			t.Errorf("the row of %s says %q, and not its name, the alias %s, whose it is, %s, and what it does, %s", c.name, got, c.alias, c.whose, c.does)
+		if got := words(row); !strings.HasPrefix(got, strings.Join([]string{c.name, c.alias, "—", "—", c.does, ""}, " ")) || strings.Contains(got, "takes") || strings.Contains(got, "of ann") || strings.Contains(got, "of bo") {
+			t.Errorf("the row of %s says %q, and not its name, the alias %s and what it does, %s, without whose it is", c.name, got, c.alias, c.does)
 		}
 		id, joined := strings.CutPrefix(c.key, "machine-")
 		if !joined || c.key == "machine-rem_comes" {
@@ -130,6 +130,7 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				Name      bool
 				Aliases   string
 				Forces    string
+				Types     string
 				Pointer   string
 			}
 			c.Run(`(() => {
@@ -137,9 +138,10 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 				return {Wide: [document.documentElement, ...document.querySelectorAll('.table-scroll, .panel')].filter(e => e.scrollWidth > e.clientWidth).map(e => e.localName + '.' + e.className),
 					Cut: [...document.querySelectorAll('tr.row td:not(.says), tr.row .badge')].filter(e => !whole(e)).map(e => e.className + ' ' + e.innerText),
 					Name: whole(document.querySelector('#machine-4 .says')), Aliases: [...document.querySelectorAll('tr.row .alias')].map(e => e.innerText).join(' '),
+					Types: [...document.querySelectorAll('tr.row .type')].map(e => e.innerText).join(' '),
 					Forces: [...document.querySelectorAll('tr.row .most')].map(e => e.innerText).join(' '), Pointer: getComputedStyle(document.querySelector('#machine-4')).cursor};
 			})()`, &seen)
-			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "3 dynamic" || seen.Pointer != "pointer" {
+			if len(seen.Wide)+len(seen.Cut) != 0 || seen.Aliases != "agents home" || seen.Forces != "3 dynamic" || seen.Types != "balanced balanced" || seen.Pointer != "pointer" {
 				t.Errorf("%s the page shows %+v", at, seen)
 			}
 			if width == 1440 && !seen.Name {

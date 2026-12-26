@@ -194,23 +194,12 @@ func (m machine) places() cell {
 	return c
 }
 
-func (m machine) whose() string {
-	if m.Principal == "" {
-		return ""
-	}
-	return "of " + m.Principal
-}
-
 func (m machine) takes() string {
-	number, most, limit, ok := m.Takes()
+	number, most, _, ok := m.Takes()
 	if !ok {
 		return ""
 	}
-	says := fmt.Sprintf("takes %d of %d", number, most)
-	if limit != "" {
-		says += ", limited by " + limit
-	}
-	return says
+	return fmt.Sprintf("takes %d of %d", number, most)
 }
 
 func (m machine) alias() string {
@@ -221,11 +210,11 @@ func (m machine) alias() string {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Max stories", "Whose", "Version", "Role", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Type", "Max stories", "Version", "Role", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs, p.state) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
-		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "most", Label: "max stories", Text: p.stories(m)}, cell{Class: "whose", Text: cmp.Or(m.whose(), none)})
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "type", Label: "type", Text: p.machineType(m)}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
 		r.Cells = append(r.Cells, p.facts(m)...)
 		t.Rows = append(t.Rows, r)
 	}
@@ -300,9 +289,6 @@ func (p page) machine(h machine) []field {
 	if h.Short != h.Called {
 		fields = append(fields, field{Label: "Name", Text: h.Called})
 	}
-	if h.Principal != "" {
-		fields = append(fields, field{Label: "Whose", Text: h.Principal})
-	}
 	runs := h.Program
 	var works []point
 	for _, l := range h.Runs {
@@ -341,7 +327,7 @@ func (p page) machine(h machine) []field {
 
 func (m machine) measured() string {
 	if l := m.Load(); l != nil {
-		return l.Measured()
+		return l.Measured() + "; " + m.HeldBack()
 	}
 	return "not reported"
 }

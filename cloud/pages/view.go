@@ -437,7 +437,6 @@ func (k *kept) thing(at, key string) (string, any, bool) {
 	}
 	switch t.kind {
 	case kindMachine:
-		t.asks = []string{cloud.AboutMachines}
 		for _, h := range k.hosts {
 			t.asks = append(t.asks, cloud.AboutMachine(h.Machine))
 		}

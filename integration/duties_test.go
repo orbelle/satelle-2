@@ -79,8 +79,12 @@ func TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt(t *testing.T) {
 	theirs.serve()
 	w.await("the machines are listed with whose they are and what they do", func() bool {
 		said, page := owners.ok("status"), w.open("/f/trial/machines")
-		return strings.Contains(said, "of ann, does lead") && strings.Contains(said, "of bo, does own") && strings.Contains(page, "of bo") && strings.Contains(page, ">own<")
+		return strings.Contains(said, "of ann, does lead") && strings.Contains(said, "of bo, does own") && strings.Contains(page, ">own<")
 	})
+	view := w.item("/f/trial/machines?open=" + theirs.shownAs())
+	if said := shown(view.Body); !strings.Contains(said, "Signed in by bo (") {
+		t.Errorf("the opened machine of bo does not say who signed it in:\n%s", said)
+	}
 
 	goOn := w.pauses("first")
 	client := bos.client()

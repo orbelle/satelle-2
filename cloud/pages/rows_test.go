@@ -259,9 +259,12 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	}
 	w.has("AC2: a machine that is gone", w.opened("machine-11"), "State gone")
 	open := w.viewed(standing, "machine-4")
-	w.has("AC2: the open row", words(open), "State works", "Whose ann Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6, limited by disk", "Load cpu use 93.5%, io pressure cannot be read", "Works on Epic step :idea",
-		"Takes less takes 3 of 6 items at once: cpu use is 93.5% and the most is 80% this machine is under pressure it has not got secret ONE: it is gone", "Last seen 20")
+	w.has("AC2: the open row", words(open), "State works", "Signed in by ann (person)", "Version satelle 2.3.32 commit 0123abcd release", "Places takes 0 of 6 Load cpu use 93.5%, io pressure cannot be read; held back by cpu use: cpu use is 93.5% and the most is 80%; held back: this machine is under pressure Works on Epic step :idea",
+		"Takes less it has not got secret ONE: it is gone", "Last seen 20")
 	w.has("AC2: the open row", open, `<a href="/f/fac_1/stories/sto_6">Epic</a> <a class="chip at-step" href="/f/fac_1/stories?step=idea"><b>step</b>:idea</a>`)
+	if strings.Contains(words(open), "Whose") {
+		t.Errorf("the open row still has a line Whose: %s", words(open))
+	}
 	attic := w.opened("machine-7")
 	w.has("AC2: the open row", attic, "State idle", "Signed in by ann (key)", "Works on nothing", "Role handed the role back")
 	if strings.Contains(attic, "Takes less") {
@@ -273,6 +276,42 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 	w.has("a machine that watches", w.opened("machine-14"), "Does watch", "Takes less it takes no work: it does watch")
 }
 
+func TestTheViewOfAMachineSaysItsLoadInOneLineAndWhichLimitHoldsItBack(t *testing.T) {
+	t.Parallel()
+	w := busy(t)
+	const past, within = "cpu use is 90% and the most is 85%, for 1m0s, so one item less is taken", "all is within the limits"
+	const full = "every place is taken by another factory of this machine"
+	measures := []cloud.Measure{{Name: "cpu use", Value: 90}, {Name: "io pressure", Value: 3}}
+	const measured = "cpu use 90%, io pressure 3%; "
+	for name, c := range map[string]struct {
+		load *cloud.Load
+		full string
+		want string
+	}{
+		"below its most":              {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, "", measured + "held back by cpu use: " + past},
+		"coming back":                 {&cloud.Load{Number: 2, Most: 4, By: "io pressure", Why: within + " for 15s", Measures: measures}, "", measured + "held back by io pressure: " + within + " for 15s"},
+		"dynamic, past a limit":       {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: past, Measures: measures}, "", measured + "dynamic: " + past},
+		"dynamic, within them":        {&cloud.Load{Number: 3, Most: 3, Dynamic: true, Why: within, Measures: measures}, "", measured + "dynamic: " + within},
+		"at its most":                 {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, "", measured + "no limit holds it back: " + within},
+		"just started":                {&cloud.Load{Number: 2, Most: 2, Dynamic: true, Why: "it has just started"}, "", "not measured yet; no limit holds it back: it has just started"},
+		"full":                        {&cloud.Load{Number: 4, Most: 4, Why: within, Measures: measures}, full, measured + "held back: " + full},
+		"full and below its most":     {&cloud.Load{Number: 2, Most: 4, By: "cpu use", Why: past, Measures: measures}, full, measured + "held back by cpu use: " + past + "; held back: " + full},
+		"without a load that it says": {nil, "", "not reported"},
+	} {
+		offer, err := json.Marshal(map[string]any{"items": 4, "load": c.load, "full": c.full})
+		w.must(err)
+		w.source.hosts[1].Offer = offer
+		open := w.opened("machine-7")
+		if got := strings.TrimSpace(between(open, " Load ", " Works on ")); got != c.want {
+			t.Errorf("%s: the line Load says %q, and not %q", name, got, c.want)
+		}
+		rest := strings.Replace(open, c.want, "", 1)
+		if strings.Contains(rest, "Takes less") || strings.Contains(rest, "limited by") || strings.Contains(rest, past) || strings.Contains(rest, full) {
+			t.Errorf("%s: another line repeats what holds it back: %s", name, rest)
+		}
+	}
+}
+
 func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
@@ -282,7 +321,7 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6, limited by processors Load cpu use 93.5%"},
+		{true, false, throttled, "attic 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
 		{false, false, throttled, "not serving attic 2.3.32 lead — 3h 4m", "Load not reported"},
 		{true, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
 		{false, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
