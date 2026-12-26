@@ -908,11 +908,9 @@ stays a link. Without scripts an ID is plain text to select.
 #### An opened item
 
 A click on a row, or Enter on its title, shows the item in place of the list, as a mail program does. Each item has an
-address of its own, which can be kept and sent. Above its title an arrow leads back to the list, and beside it are the
-item before and the item after in that list, also across its pages. Back leads to the same list, with the same filter
-and at the same height, by the arrow and by the button of the browser. The item before or after takes the place of
-the one that is shown, so that the button of the browser still leads to the list. The address names the list in `in`. Without it, or when
-the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
+address of its own, which can be kept and sent. Above its title an arrow leads back to the list. Back leads to the same
+list, with the same filter and at the same height, by the arrow and by the button of the browser. The address names the
+list in `in`. Without it, or when the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
 
 | Item | What its view has |
 |---|---|
@@ -932,8 +930,7 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
-this works without scripts, where the button of the browser goes back through each item that was shown, and by keyboard,
-at 360 pixels and in both themes. A screen reader hears the title first.
+this works without scripts and by keyboard, at 360 pixels and in both themes. A screen reader hears the title first.
 
 The page of a story holds, among the rest:
 

@@ -66,20 +66,20 @@ func TestAPressOnARowShowsTheItemInPlaceOfItsList(t *testing.T) {
 	}
 }
 
-var beside = regexp.MustCompile(`<a rel="(prev|next)" href="([^"]+)"`)
-
-func besideOf(body string) (before, after string) {
-	for _, m := range beside.FindAllStringSubmatch(body, -1) {
-		if to := html.UnescapeString(m[2]); m[1] == "prev" {
-			before = to
-		} else {
-			after = to
+func TestAnOpenedItemHasNoLinkButTheArrowAboveItsTitle(t *testing.T) {
+	t.Parallel()
+	w, kinds := kindsOfItem(t)
+	for _, k := range kinds {
+		_, above, _ := strings.Cut(w.page(w.itemOf(k.list, k.row)), `<nav class="to-items"`)
+		above, _, _ = strings.Cut(above, `<h1 class="item-title"`)
+		links := regexp.MustCompile(`<a [^>]*href="([^"?#]*)`).FindAllStringSubmatch(above, -1)
+		if len(links) != 1 || links[0][1] != k.list {
+			t.Errorf("above the title of %s are the links %q, and not only the arrow to %s", k.row, links, k.list)
 		}
 	}
-	return before, after
 }
 
-func TestAnItemLeadsToTheOneBeforeAndAfterItInItsListAcrossPages(t *testing.T) {
+func TestTheArrowOfAnItemLeadsToThePageOfItsListThatHoldsIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	w.source.beat(working(4, "home"), cloud.Host{ID: 5, Machine: "nuc", Seen: beaten, Offer: working(5, "nuc").Offer})
@@ -95,7 +95,6 @@ func TestAnItemLeadsToTheOneBeforeAndAfterItInItsListAcrossPages(t *testing.T) {
 		body := w.page(path)
 		return entriesOf(body), leadsOf(body)
 	}
-	cut := func(to string) string { to, _, _ = strings.Cut(to, "?"); return to }
 	for _, c := range []struct {
 		name  string
 		pages []string
@@ -105,12 +104,10 @@ func TestAnItemLeadsToTheOneBeforeAndAfterItInItsListAcrossPages(t *testing.T) {
 		{"Active", []string{home, home + "?actions=2"}},
 	} {
 		var keys, all []string
-		on := map[string]int{}
-		for i, path := range c.pages {
+		for _, path := range c.pages {
 			some, to := rows(path)
 			for n, key := range some {
 				if !slices.Contains(keys, key) {
-					on[key] = i
 					keys, all = append(keys, key), append(all, to[n])
 				}
 			}
@@ -126,27 +123,15 @@ func TestAnItemLeadsToTheOneBeforeAndAfterItInItsListAcrossPages(t *testing.T) {
 				keys, all = keys[:moved], all[:moved]
 			}
 		}
-		at := all[0]
-		for i, key := range keys {
-			body := w.page(at)
-			before, after := besideOf(body)
-			if cut(at) != cut(all[i]) {
-				t.Fatalf("%s: item %d is %s, and not %s", c.name, i, at, all[i])
+		_, in, _ := strings.Cut(all[0], "?")
+		for _, i := range []int{0, len(all) - 1} {
+			key := keys[i]
+			item, _, _ := strings.Cut(all[i], "?")
+			back := html.UnescapeString(regexp.MustCompile(`<a class="back" href="([^"]+)"`).FindStringSubmatch(w.page(item + "?" + in))[1])
+			list, mark, _ := strings.Cut(back, "#")
+			if found := entriesOf(w.page(list)); !slices.Contains(found, key) || mark != key && mark != "s-"+key {
+				t.Errorf("%s: the arrow of %s leads to %s, with the rows %q", c.name, key, back, found)
 			}
-			if i == 0 && before != "" || i > 0 && cut(before) != cut(all[i-1]) {
-				t.Errorf("%s: before %s is %q", c.name, key, before)
-			}
-			if i+1 < len(all) && cut(after) != cut(all[i+1]) || c.name != "Active" && i+1 == len(all) && after != "" {
-				t.Errorf("%s: after %s is %q", c.name, key, after)
-			}
-			if i == 0 || i == len(all)-1 {
-				back := html.UnescapeString(regexp.MustCompile(`<a class="back" href="([^"]+)"`).FindStringSubmatch(body)[1])
-				list, mark, _ := strings.Cut(back, "#")
-				if found := entriesOf(w.page(list)); !slices.Contains(found, key) || mark != key && mark != "s-"+key {
-					t.Errorf("%s: the arrow of %s leads to %s, with the rows %q", c.name, key, back, found)
-				}
-			}
-			at = after
 		}
 	}
 }
@@ -384,13 +369,6 @@ func TestAnItemIsReachedReadAndLeftByKeyboardWithoutScriptsAt360PixelsInBothThem
 		c.Press("Enter")
 		c.Wait(fmt.Sprintf("document.readyState === 'complete' && location.pathname === %q && document.getElementById(%q)", k.list, k.row))
 	}
-	w.chosen(c, base, home+"agents", "light", 360)
-	reach("an agent", "#agent-scribe .title")
-	c.Press("Enter")
-	c.Wait("document.querySelector('.to-items [rel]')")
-	reach("the one beside it", ".to-items [rel]")
-	c.Press("Enter")
-	c.Wait("location.pathname.includes('/agents/') && !location.pathname.endsWith('/agent-scribe')")
 }
 
 func TestTheTitleOfAnItemIsReadFirst(t *testing.T) {

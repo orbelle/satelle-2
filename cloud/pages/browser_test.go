@@ -1414,11 +1414,6 @@ func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
 					t.Errorf("%s: the item does not stand alone with the arrow above its title", what)
 				}
 			}
-			beside := func(what, rel, key string) {
-				t.Helper()
-				c.Click(".to-items [rel=" + rel + "]")
-				c.Wait("document.readyState === 'complete' && location.pathname.includes('/needs/" + key + "/')")
-			}
 			back := func(what string) {
 				t.Helper()
 				c.Wait(ready + " && document.querySelector('tr.row')")
@@ -1439,16 +1434,6 @@ func TestTheArrowAndTheBrowserLeadBackToTheSamePlaceInTheList(t *testing.T) {
 			}
 			c.Run("document.querySelector('#s-sto_14').scrollIntoView({block: 'center', behavior: 'instant'}); scrollBy({top: 37, behavior: 'instant'})", nil)
 			both("from the middle", "s-sto_14")
-			opens("before its neighbours", "s-sto_14")
-			beside("before", "prev", "sto_13")
-			beside("after", "next", "sto_14")
-			beside("after", "next", "sto_15")
-			c.Click(".back")
-			back("from the one after, by the arrow")
-			opens("before its neighbours", "s-sto_14")
-			beside("after", "next", "sto_15")
-			c.Run("setTimeout(() => history.back())", nil)
-			back("from the one after, by the browser")
 			c.Run("scrollTo({top: document.documentElement.scrollHeight, behavior: 'instant'})", nil)
 			both("from the end of the list", "s-sto_29")
 		})

@@ -841,9 +841,9 @@ func TestARefreshKeepsThePlaceAndWhatIsTypedInAnItem(t *testing.T) {
 		}
 		d.is(what, so+" && "+kept)
 	}
-	const neighbour = "document.querySelector('.to-items [rel=%s]').href.includes('/%s/')"
-	d.is("the neighbours", fmt.Sprintf(neighbour, "prev", "sto_13")+" && "+fmt.Sprintf(neighbour, "next", "sto_15"))
-	refreshed("the one before it left the list", fmt.Sprintf(neighbour, "prev", "sto_12"), func() { w.must(w.book.Move("sto_13", "binned", "", "no", patron)) })
+	const count = `document.querySelector('.views a[href$="/needs"] .count').textContent`
+	d.Run("window.before = Number("+count+")", nil)
+	refreshed("another action left the list", "Number("+count+") === before - 1", func() { w.must(w.book.Move("sto_13", "binned", "", "no", patron)) })
 }
 
 func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {

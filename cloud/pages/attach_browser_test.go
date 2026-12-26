@@ -211,7 +211,7 @@ func TestAddedFilesAreShownTakenOutAndKeptThroughARefresh(t *testing.T) {
 	s.Run("document.activeElement.blur()", nil)
 	w.asks("sto_3", permit)
 	s.Click("#refresh button")
-	s.Wait("document.querySelector('.to-items a[rel]') && document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '2'")
+	s.Wait("document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '2'")
 	s.lists("after a refresh", "shot.png"+size+"Take out", "notes.txt7 bytesTake out")
 	var held []string
 	if s.Run("[...document.querySelector('"+picked+"').files].map(f => f.name)", &held); !slices.Equal(held, []string{"shot.png", "notes.txt"}) {
