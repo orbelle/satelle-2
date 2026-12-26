@@ -90,7 +90,7 @@ func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpe
 	t.Parallel()
 	w := filled(t)
 	w.apply(full)
-	w.source.crew, w.source.slack = staffed(), &cloud.SlackLink{}
+	w.source.crew, w.source.slack, w.source.github = staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
 	w.beside("fac_2", "Atelier")
 	w.beside("fac_3", "Bindery")
@@ -102,7 +102,7 @@ func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpe
 	if len(order) != 3 {
 		t.Fatalf("the page Factories has %q", order)
 	}
-	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "acts/" + idOf(1)} {
+	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "github", "acts/" + idOf(1)} {
 		head := header(w.page(home + path))
 		all := choicesOf(head)
 		if !slices.Equal(namesOf(all), order) || !strings.Contains(head, `popovertarget="factories" title="Scriptorium"><span>Scriptorium</span>`) {
@@ -171,7 +171,8 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		}
 	}
 	w.apply(may(full, staff.Rights()...))
-	w.source.staffed, w.source.crew, w.source.slack = true, staffed(), &cloud.SlackLink{}
+	w.source.staffed, w.source.crew, w.source.slack, w.source.github = true, staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
+	w.source.crew.GitHub = true
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
 	w.beside("fac_2", "Atelier", may(full, staff.Rights()...))
 	w.beside("fac_3", "Bindery", may(func(*engine.Set) {}, "see"))
@@ -220,13 +221,14 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		"epics":                      {"epics", ""},
 		"members":                    {"members", ""},
 		"slack":                      {"slack", ""},
+		"github":                     {"github", ""},
 	} {
 		for i, factory := range []string{"Atelier", "Bindery"} {
 			if got, want := lands(from, factory), fmt.Sprintf("/f/fac_%d/%s", i+2, to[i]); got != want {
 				t.Errorf("from %q the choice of %s opens %s, and not %s", from, factory, got, want)
 			}
 		}
-		if got := lands(from, "Cellar"); got != "/f/fac_4/members" && (from != "slack" || got != "/f/fac_4/slack") {
+		if got := lands(from, "Cellar"); got != "/f/fac_4/members" && (from != "slack" && from != "github" || got != "/f/fac_4/"+from) {
 			t.Errorf("from %q whoever only manages comes to %s", from, got)
 		}
 		if got := lands(from, "Dungeon"); got != "" {

@@ -80,7 +80,7 @@ func (s *Slack) unseal(factory int64, sealed []byte) (string, error) {
 	return string(key), nil
 }
 
-func (s *Slack) managed(ctx context.Context, account int64, factory string) (Access, error) {
+func (s *Server) managed(ctx context.Context, account int64, factory string) (Access, error) {
 	a, err := s.access(ctx, s.pool, account, factory)
 	if err == nil && !a.May(staff.Manage) {
 		err = cloud.ErrNotFound
@@ -131,10 +131,10 @@ func (s *Slack) Key(ctx context.Context, account int64, factory string) (team, k
 
 func errNoSlack() error { return refused("No Slack workspace is connected to this factory.") }
 
-func (a Access) notes(ctx context.Context, tx pgx.Tx, account int64, did, what string) error {
+func (a Access) notes(ctx context.Context, tx pgx.Tx, account int64, kind, did, what string) error {
 	var id [16]byte
 	rand.Read(id[:])
-	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: cloud.ActSlack, To: did, At: what}
+	act := cloud.Act{ID: "act_" + hex.EncodeToString(id[:]), What: kind, To: did, At: what}
 	text, err := a.told(act, a.Name)
 	if err != nil {
 		return err
@@ -157,7 +157,7 @@ func (s *Slack) Connect(ctx context.Context, account int64, factory, team, name,
 		if done.RowsAffected() == 0 {
 			return refused("Another Slack workspace is connected to this factory. Disconnect it first.")
 		}
-		return by.notes(ctx, tx, account, SlackConnected, name)
+		return by.notes(ctx, tx, account, cloud.ActSlack, SlackConnected, name)
 	})
 }
 
@@ -176,7 +176,7 @@ func (s *Slack) Disconnect(ctx context.Context, account int64, factory string) e
 				return err
 			}
 		}
-		return by.notes(ctx, tx, account, SlackDisconnected, name)
+		return by.notes(ctx, tx, account, cloud.ActSlack, SlackDisconnected, name)
 	})
 }
 
@@ -193,7 +193,7 @@ func (s *Slack) Listen(ctx context.Context, account int64, factory, team string,
 		case holds != by.id:
 			return refused("Another factory listens in that channel, and a channel belongs to one factory.")
 		}
-		return by.notes(ctx, tx, account, SlackListens, c.Name)
+		return by.notes(ctx, tx, account, cloud.ActSlack, SlackListens, c.Name)
 	})
 }
 
@@ -207,7 +207,7 @@ func (s *Slack) Leave(ctx context.Context, account int64, factory, channel strin
 		if err != nil {
 			return err
 		}
-		return by.notes(ctx, tx, account, SlackLeaves, name)
+		return by.notes(ctx, tx, account, cloud.ActSlack, SlackLeaves, name)
 	})
 }
 

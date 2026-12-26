@@ -1197,3 +1197,21 @@ func TestThePrimeKeepsWhatAMemberWroteInSlackAndWhatBecameOfAnAnswer(t *testing.
 		t.Errorf("the word of somebody unknown is the event %+v", e)
 	}
 }
+
+func TestThePrimeWritesWhoChangedTheConnectionToGitHub(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	does := func(by string) (e ledger.Event) {
+		t.Helper()
+		must(t, w.obey(t.Context(), []cloud.Act{{ID: "act_" + by, By: by, What: cloud.ActGitHub, To: "added", At: "acme/house"}}))
+		events, err := w.Log("")
+		must(t, err)
+		return events[len(events)-1]
+	}
+	if e := does("ann"); e.Operation != cloud.OpGitHub || e.Actor != "ann" || e.Host != cloud.Web || !strings.Contains(e.Evidence, "added") || !strings.Contains(e.Evidence, "acme/house") {
+		t.Errorf("that ann added a repository is the event %+v", e)
+	}
+	if e := does("zed"); e.Operation != cloud.OpRefused {
+		t.Errorf("the change of somebody without the right is the event %+v", e)
+	}
+}

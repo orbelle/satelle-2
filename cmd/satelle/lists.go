@@ -1294,6 +1294,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Answered                                                                    struct{ Attachments []ledger.Attachment }
 		Event                                                                       uint64
 		Name                                                                        string
+		Did, What                                                                   string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1327,6 +1328,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		if r := said.Raiser; r.Item != "" {
 			what = append(what, raisedFor(r.Item, r.Step))
 		}
+	}
+	if said.Did != "" {
+		what = append(what, said.Did, plain(said.What))
 	}
 	if said.Who != "" {
 		what = append(what, said.Who)

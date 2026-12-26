@@ -21,6 +21,7 @@ func (o source) Crew(ctx context.Context, factory string) (cloud.Crew, error) {
 	c, err := o.store.Members(ctx, sessionOf(ctx).ID, factory)
 	c.Mail = o.mail
 	c.Slack = o.slack != nil
+	c.GitHub = o.github != nil
 	return c, err
 }
 

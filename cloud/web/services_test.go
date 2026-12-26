@@ -96,7 +96,7 @@ func (c *club) carriesOut() {
 	c.t.Helper()
 	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
 	if err == nil {
-		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true})
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true, GitHub: true})
 	}
 	if err != nil {
 		c.t.Fatal(err)
@@ -120,6 +120,8 @@ func (c *club) carriesOut() {
 			err = c.north.book.MessageCarried(a.For, a.At, a.Reason, engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Act: a.ID})
 		case cloud.ActSlack:
 			err = c.north.book.Act(staff.Manage, cloud.OpSlack, "", map[string]string{"Did": a.To, "What": a.At}, by)
+		case cloud.ActGitHub:
+			err = c.north.book.Act(staff.Manage, cloud.OpGitHub, "", map[string]string{"Did": a.To, "What": a.At}, by)
 		}
 		if errors.As(err, new(engine.Refusal)) {
 			err = c.north.book.Note(cloud.OpRefused, "", map[string]string{"What": a.What, "Reason": err.Error()}, by)

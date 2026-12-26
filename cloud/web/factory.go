@@ -3,12 +3,14 @@ package web
 import (
 	"context"
 	"errors"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 	"github.com/orbelle/satelle/v2/cloud/slack"
@@ -31,6 +33,8 @@ type source struct {
 	report *service.Report
 	mail   bool
 	slack  *slack.Carrier
+	github *github.App
+	log    *log.Logger
 }
 
 func (o source) Factories(ctx context.Context) ([]pages.Factory, error) {
@@ -170,7 +174,7 @@ func (o source) mayChange(s *session, factory string, err error) error {
 }
 
 func (w *web) newPages() *pages.Pages {
-	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil, w.Slack}, pages.Site{
+	return pages.New(source{w.reader, w.store, w.Base, w.Report, w.Mail != nil, w.Slack, w.GitHub, w.Log}, pages.Site{
 		Base:   w.Base,
 		Layout: func(r *http.Request) assets.Layout { return w.layout(sessionOf(r.Context()), r.URL.Path) },
 		Fault: func(out http.ResponseWriter, r *http.Request, err error) {

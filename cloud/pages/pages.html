@@ -196,6 +196,7 @@
 {{if .Roles}}<label>Role <select name="role">{{range .Roles}}<option>{{.}}</option>{{end}}</select></label>
 {{end}}<button type="submit" name="do" value="register">Register</button></form></section>
 {{end}}{{with .SlackPage}}<p><a href="{{.}}">Requests from Slack</a></p>
+{{end}}{{with .GitHubPage}}<p><a href="{{.}}">GitHub</a></p>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "slack"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
@@ -218,6 +219,42 @@
 <button type="submit" name="do" value="listen">Listen there</button></form></section>
 {{else}}<section class="panel"><p>Members can raise requests in Slack and read the answers there. Connect the workspace first, and then name the channels.</p>
 <p><a href="{{.Connect}}">Connect a Slack workspace</a></p></section>
+{{end}}{{end}}{{template "close" .}}{{end}}
+
+{{define "github"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
+<h1>GitHub</h1>{{$page := .}}
+{{with .Content}}<p><a href="{{.Members}}">Members</a></p>
+{{if .Installation}}<section class="panel"><h2>{{.Account}}</h2>
+{{if .Gone}}<p><strong>The App was uninstalled at GitHub.</strong> What is below was confirmed before. To go on, disconnect, and connect the factory again.</p>
+{{else if .Suspended}}<p><strong>The App is suspended at GitHub.</strong> What is below was confirmed before. It holds again once somebody ends the suspension there.</p>
+{{else if .Fault}}<p><strong>GitHub does not answer now.</strong> What is below was confirmed before. Open the page again in a minute.</p>
+{{else}}<p>The factory is connected to the installation of the App at {{.Account}}.</p>
+{{end}}<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<button type="submit" name="do" value="disconnect">Disconnect</button></form>
+<p class="quiet">No repository belongs to the factory then. The App stays installed at GitHub.</p></section>
+<section class="panel"><h2>Repositories</h2>
+{{if .Stands}}{{if not .Confirmed}}<p>None belongs to the factory yet. Those that it names are ticked. Check them, and save.</p>
+{{end}}{{$rows := $page.Repositories}}{{if $rows}}<form class="write" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<fieldset class="ticks"><legend>Those that are ticked when you save belong to the factory</legend>{{range $rows}}<label><input type="checkbox" name="repository" value="{{.ID}}"{{if .Ticked}} checked{{end}}{{if .Elsewhere}} disabled{{end}}> <span>{{.Name}}{{if .Named}} <small>named by this factory</small>{{end}}{{if .Elsewhere}} <small>belongs to another factory</small>{{end}}</span></label>
+{{end}}</fieldset>
+<p><button type="submit" name="do" value="save">Save</button></p></form>
+{{else}}<p>The installation reaches no repository. Give it some at GitHub, and open the page again.</p>
+{{end}}{{with .Lost}}<p>The installation does not reach these any more, and the next save takes them out:</p>
+<ul class="plain">{{range .}}<li>{{.Name}}</li>
+{{end}}</ul>
+{{end}}{{else if .Confirmed}}<ul class="plain">{{range .Repositories}}<li>{{.Name}}</li>
+{{end}}</ul>
+{{else}}<p>None belongs to the factory.</p>
+{{end}}</section>
+{{else}}{{if .Offers}}<section class="panel"><h2>Choose the installation</h2>
+<p>You reach these at GitHub. No repository belongs to the factory before you confirm it on the next page.</p>
+{{range .Offers}}<form class="filters" method="post" action="{{$page.Content.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="installation" value="{{.ID}}">
+<span>{{.Account}}</span> <button type="submit" name="do" value="connect" aria-label="Connect {{.Account}}">Connect</button></form>
+{{end}}</section>
+{{end}}<section class="panel"><p>Connect the factory to the App at GitHub, to say which repositories belong to it.</p>
+{{if .None}}<p><strong>You reach no installation of the App at GitHub.</strong> Install it first, or ask whoever owns the organisation there.</p>
+{{end}}<p><a href="{{.Choose}}">Choose an installation at GitHub</a></p>
+<p>Where the App is not installed yet: <a href="{{.Install}}">Install the App at GitHub</a>. Then come back to this page and choose it.</p></section>
 {{end}}{{end}}{{template "close" .}}{{end}}
 
 {{define "sure"}}{{$page := .}}{{with .Content.Sure}}<section class="panel sure"><h2>{{.Title}} {{$page.Name}}?</h2>

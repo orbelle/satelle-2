@@ -21,7 +21,7 @@ type askedAgain struct {
 	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
-type slackChange struct{ Did, What string }
+type connected struct{ Did, What string }
 
 type notDone struct {
 	What   string
@@ -190,7 +190,9 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActCarried:
 		return f.Book.MessageCarried(a.For, a.At, veil(a.Reason), by)
 	case cloud.ActSlack:
-		return f.Book.Act(engine.RightManage, cloud.OpSlack, "", slackChange{veil(a.To), veil(a.At)}, by)
+		return f.Book.Act(engine.RightManage, cloud.OpSlack, "", connected{veil(a.To), veil(a.At)}, by)
+	case cloud.ActGitHub:
+		return f.Book.Act(engine.RightManage, cloud.OpGitHub, "", connected{veil(a.To), veil(a.At)}, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }
