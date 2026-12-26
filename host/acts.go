@@ -381,11 +381,15 @@ func Init(ctx context.Context, root string) ([]string, error) {
 
 var carrying = []string{"message receive", "message take", "message sent", "message delivered", "message failed"}
 
+var ofItsMachine = []string{"serve", "join", "hand-back"}
+
 func MayAct(c Caller, act string) error {
 	switch {
 	case c.Inside == ofAgent && act == "raise":
 		return nil
-	case c.Inside == ofAgent:
+	case c.Orchestrates() && act == "request":
+		return fmt.Errorf("%s is refused: this is the agent of a step that acts as the orchestrator, and nobody who may ask speaks to it", act)
+	case c.Inside == ofAgent && (!c.Orchestrates() || slices.Contains(ofItsMachine, act)):
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:
 		return fmt.Errorf("%s is refused: this is the script of a gate, which only judges", act)

@@ -62,6 +62,7 @@ type Told struct {
 	Call     *OpenCall `json:",omitempty"`
 	Answered *Replied  `json:",omitempty"`
 	Done     *Handled  `json:",omitempty"`
+	Came     time.Time `json:",omitzero"`
 }
 
 type Handled struct {
@@ -355,6 +356,9 @@ func (b *Book) Raise(r Raising, same uint64, by Actor) (action uint64, err error
 			if agent && !v.it.workedOnBy(by.Name) {
 				return entry{}, refuse("agent %s does no work on %s now, and raises nothing about it", by.Name, r.Item)
 			}
+			if agent && same != 0 && v.step.Orchestrates && v.it.Trial != nil {
+				return entry{}, refuse("%s is a trial, and its agent joins nothing outside of it: raise one of its own", r.Item)
+			}
 			if r.Step = ""; agent {
 				r.Step = v.it.Step
 			}
@@ -444,6 +448,11 @@ func (f *folder) troubled(e ledger.Event) error {
 	}
 	if err != nil {
 		return err
+	}
+	if i = slices.IndexFunc(all, func(o Trouble) bool { return o.ID == id }); i >= 0 && all[i].Whose() == ForOrchestrator {
+		if was, open := f.state.trouble(id); !open || was.Whose() != ForOrchestrator {
+			all[i].Came = at
+		}
 	}
 	f.state.Troubles = all
 	f.opens(at)

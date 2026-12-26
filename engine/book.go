@@ -179,14 +179,21 @@ func (b *Book) judged(by Actor, may func() (string, error), build func() ([]entr
 				return err
 			}
 		}
+		orchestrates, err := b.deciding().orchestrated(by, all)
+		if err != nil {
+			return err
+		}
 		events, at := []ledger.Event{b.f.head}, b.now().UTC().Format(time.RFC3339Nano)
-		for _, n := range all {
+		for i, n := range all {
 			evidence, err := json.Marshal(n.payload)
 			if err == nil && role != "" {
 				evidence, err = withField(evidence, "ByRole", role)
 			}
 			if err == nil && by.Wish != 0 {
 				evidence, err = withField(evidence, "ForMessage", by.Wish)
+			}
+			if err == nil && len(orchestrates) != 0 {
+				evidence, err = withField(evidence, orchestratesField, orchestrates[i])
 			}
 			if err != nil {
 				return err

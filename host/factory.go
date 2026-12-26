@@ -60,6 +60,8 @@ type Config struct {
 type Session struct {
 	Skill     string
 	GoneAfter *engine.Duration `toml:"gone_after"`
+
+	YieldsAfter *engine.Duration `toml:"yields_after"`
 }
 
 type Named struct {
@@ -475,6 +477,9 @@ func filesIn(dir string) (Config, error) {
 	}
 	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
 		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)
+	}
+	if y := c.Session.YieldsAfter; y != nil && *y == 0 {
+		return c, fmt.Errorf("%s: session.yields_after is 0: it is how long what waits for the orchestrator is left to a session that is there", configFile)
 	}
 	if p := c.Parallel; p != nil {
 		whole := *p

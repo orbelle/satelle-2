@@ -294,11 +294,26 @@ func loadIn(dir string) (*engine.Set, []string, error) {
 		set.Applies.Repository, set.Applies.Branch = own[0], c.Repositories[own[0]].Branch
 	}
 	set.Repositories = slices.Sorted(maps.Keys(c.Repositories))
+	set.StandIn = c.Session.standIn(set)
 	notes, err := engine.Check(set)
 	if err != nil {
 		return nil, notes, err
 	}
 	return set, slices.Concat(notes, unfilled(set, c), c.idle), missing(set, dir, c, agents)
+}
+
+func (s Session) standIn(set *engine.Set) *engine.StandIn {
+	if s.YieldsAfter == nil && !set.Orchestrates() {
+		return nil
+	}
+	in := &engine.StandIn{}
+	if s.GoneAfter != nil {
+		in.GoneAfter = *s.GoneAfter
+	}
+	if s.YieldsAfter != nil {
+		in.YieldsAfter = *s.YieldsAfter
+	}
+	return in
 }
 
 func ownRepositories(c Config) (names []string) {

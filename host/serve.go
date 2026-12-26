@@ -304,6 +304,13 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: sight{f}, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Names: f.named,
+		Presence: func() engine.Presence {
+			p, err := f.presence()
+			if err != nil {
+				tell("whether a session is there cannot be read, so one counts as there: " + err.Error())
+			}
+			return p
+		},
 		May:  func() bool { _, may := f.role.may(); return may },
 		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {

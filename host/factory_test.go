@@ -793,6 +793,29 @@ func TestHowLongASessionCountsAsThereIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongWhatWaitsIsLeftToASessionIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	const machine = "[machine]\nitems = 1\n"
+	if c, err := config(t, machine); err != nil || c.Session.YieldsAfter != nil {
+		t.Errorf("without the key it is %v: %v", c.Session.YieldsAfter, err)
+	}
+	for text, want := range map[string]string{"0s": "session.yields_after is 0", "-1m": "is not a length of time"} {
+		_, err := config(t, machine+"[session]\nyields_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+	w := newTrial(t)
+	w.edit("workflows/delivery.toml", "[steps.code]\n", "[steps.code]\nprime = true\norchestrates = true\n")
+	dir := filepath.Join(w.Root, folder)
+	_, _, err := loadIn(dir)
+	holds(t, err, "without session.gone_after nobody knows whether a session is there")
+	w.edit(configFile, "[machine]\n", "[session]\ngone_after = \"15m\"\nyields_after = \"2h\"\n[machine]\n")
+	set, _, err := loadIn(dir)
+	must(t, err)
+	if in := set.StandIn; in == nil || *in != (engine.StandIn{GoneAfter: engine.Duration(15 * time.Minute), YieldsAfter: engine.Duration(2 * time.Hour)}) {
+		t.Errorf("the factory goes by %+v", in)
+	}
+}
+
 func TestAPermitIsOnePlainSentence(t *testing.T) {
 	const machine = "[machine]\n[permits]\n"
 	for text, want := range map[string]string{

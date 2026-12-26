@@ -106,6 +106,8 @@ type Action struct {
 	Last        *LastYes   `json:"-"`
 	seq         uint64
 	crowded     bool
+
+	orchestrates bool
 }
 
 func (a Action) Event() uint64 { return a.seq }
@@ -312,6 +314,9 @@ func (v view) next() []Action {
 		if left, limit, set := v.patience("", 0, false); v.step.Agent != "" && set && left <= 0 {
 			return v.settle(Cannot, []string{outwaited(v.step.Agent, limit)}, nil)
 		}
+		if id := v.orchestrator(); id != "" {
+			return v.wait("waits until %s has ended, whose agent acts as the orchestrator", id)
+		}
 		return []Action{v.do()}
 	}
 	verdict, reasons, due := v.judge(v.step.Gates, it.EnteredBy, false)
@@ -513,6 +518,7 @@ func (v view) do() Action {
 	a.Commands = s.Commands
 	a.Branches = s.Branches
 	a.Raises = s.Raises
+	a.orchestrates = s.Orchestrates
 	if v.it.Run != nil {
 		a.Schedule = v.it.Run.Schedule
 		if v.it.Step == v.flow.Start {

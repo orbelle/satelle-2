@@ -76,6 +76,8 @@ type Actor struct {
 	For   string   `json:"-"`
 	Maker string   `json:"-"`
 	Wish  uint64   `json:"-"`
+
+	StandsIn *StandsIn `json:"-"`
 }
 
 func (a Actor) is(name string) bool { return a.Name == name || slices.Contains(a.Roles, name) }
@@ -164,6 +166,9 @@ type State struct {
 	Schedules map[string]*Timetable
 	Troubles  []Trouble
 
+	Orchestrating []Begun
+	Orchestrated  time.Time
+
 	strays   []Stray
 	landings map[string]*landings
 }
@@ -224,6 +229,7 @@ type Item struct {
 	Visit     int
 	EnteredBy uint64
 	Entered   time.Time
+	Settled   time.Time
 	Began     time.Time
 	First     time.Time
 	Since     time.Time
@@ -681,6 +687,9 @@ func (f *folder) follow(e ledger.Event) error {
 			} else {
 				f.places(it, e.Operation)
 				f.lands(it, e.Operation)
+				if !slices.Contains([]string{OpTagged, OpDescribed, OpRevised, OpWaited, OpResumed, OpLimited}, e.Operation) {
+					it.Settled = f.at
+				}
 				it.led(e)
 			}
 		}
@@ -753,6 +762,9 @@ func (f *folder) follow(e ledger.Event) error {
 		}
 	}
 	if err := f.attaches(e); err != nil {
+		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
+	}
+	if err := f.orchestrates(e); err != nil {
 		return fmt.Errorf("event %d (%s %s): %w", e.Sequence, e.Operation, e.Subject, err)
 	}
 	if e.Operation == OpLeft {

@@ -87,7 +87,8 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now), "remotes": applied.RemoteStandings(state), "open remotes": state.OpenRemotes(),
 		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current], "running": applied.Running,
-		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...)}
+		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...),
+		"orchestrating": append([]Begun{}, state.Orchestrating...), "orchestrated": state.Orchestrated}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -203,6 +204,9 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 		s.Remotes = far().Remotes
 		s.Schedules = map[string]Schedule{"tidy": {Workflow: "upkeep", Every: Duration(time.Hour), On: OnFactory, Repository: "child"}}
 		s.Workflows["upkeep"] = Workflow{Name: "upkeep", Start: "clean", Steps: map[string]Step{"clean": {Command: "vet", Pass: "over"}, "over": {End: true}}}
+		s.Workflows["steering"] = Workflow{Name: "steering", Start: "steer", Steps: map[string]Step{"steer": {Agent: "steward", Prime: true, Orchestrates: true, Pass: "over"}, "over": {End: true}}}
+		s.Rules.Rule = append(s.Rules.Rule, Rule{Category: "steer", Workflow: "steering"})
+		s.StandIn = &StandIn{GoneAfter: Duration(time.Minute), YieldsAfter: Duration(time.Minute)}
 		s.Workflows["batch"] = Workflow{Name: "batch", Start: "land", Steps: map[string]Step{"land": {Command: "vet", Pass: "sent"}, "sent": {End: true, Carried: "pass"}}}
 		s.Queues = map[string]Queue{"boat": {Workflow: "batch", Min: 1, Start: "auto"}}
 		letter := s.Workflows["letter"]
@@ -305,6 +309,13 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.Do(guard, satelle, ""))
 	w.must(w.book.Finish(guard.Answer(Passed, "it is safe"), ann))
 	w.must(w.book.Revise("gua_1", changedAs("two", guarded, beside), satelle))
+	w.proposes("let_3", Created{Title: "a third"}, ann)
+	w.proposes("let_4", Created{Title: "a fourth"}, ann)
+	w.proposes("ste_1", Created{Category: "steer", Revision: Revision{ID: "r"}}, ann)
+	w.must(w.book.begin(w.starting("ste_1", ""), satelle, "host 1", Author{Session: "s"}))
+	steward := Actor{Name: "steward", Kind: ledger.KindAgent, Roles: []string{Orchestrator}, StandsIn: &StandsIn{Item: "ste_1", Session: "s"}}
+	w.must(w.book.BeginOn("let_3", steward))
+	w.must(w.book.BeginOn("let_4", orchestrator))
 	next := governed(t, "three")
 	w.must(w.book.Note(OpApplied, next.Version(), appliedEvent{Version: next.Version(), Set: next}, satelle))
 	w.pass(time.Hour)

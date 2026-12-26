@@ -61,6 +61,7 @@ trap 'note "end $item $program $$"' EXIT
 test "$program" != claude || test -z "$(order uses)" || use "$(order uses)"
 sleep "$(order pause | grep . || echo 0)"
 while test -e "$STAGE/pause-$step$gate" || test -e "$STAGE/pause-$item"; do sleep 0.1; done
+test ! -f "$STAGE/does-$step$gate" || . "$STAGE/does-$step$gate"
 if test -n "$gate"; then
 	point "gate-$gate"
 	test -z "$change" || test -r "$change" || say cannot "the change cannot be read"
