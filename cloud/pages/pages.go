@@ -476,7 +476,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		title = p.Inquiry.Title
 	case cloud.Issue:
 		if to := k.turnedInto(c.Key, c.Began); c.Ended.IsZero() && to != "" {
-			return nil, "", elsewhere(p.keeps(to))
+			return nil, "", elsewhere(sought(p.keeps(to), p.query.Get("q")))
 		}
 	}
 	p.Layout.Title = title + " · " + f.Name

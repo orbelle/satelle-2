@@ -103,7 +103,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Wait("document.URL.includes('tag=epic%3Anight') && document.querySelectorAll('tr.row').length === 1")
 	c.Run("document.querySelector('input[name=q]').focus()", nil)
 	c.Press("Enter")
-	c.Wait("document.URL.includes('q=&') && document.querySelectorAll('tr.row').length === 1")
+	c.Wait("location.pathname === '" + listed + "' && location.search === '?q=' && ['#s-sto_2', '#s-sto_6'].every(s => document.querySelector(s)) && !document.querySelector('.picked .clear')")
 }
 
 var unreadable = fmt.Sprintf(browsertest.Unreadable, ".site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .where *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *")
@@ -161,7 +161,7 @@ func TestTheListIsReadableAC5(t *testing.T) {
 	c.Look(390, 1000, "dark", "reduce")
 	var filters []string
 	c.Run("[...document.querySelectorAll('.tabs a')].map(e => e.textContent)", &filters)
-	c.Run("document.querySelector('.search input').focus()", nil)
+	c.Run("(e => { e.tabIndex = -1; e.focus(); })(document.querySelector('.tabs'))", nil)
 	for _, want := range filters {
 		c.Press("Tab")
 		var at struct {
@@ -261,7 +261,7 @@ func TestTheListHasTheStylesOfSatelledAC8(t *testing.T) {
 			word("at-step.tone-held", mixed(p.fault, "62%", p.ink)),
 			{".search input", map[string]string{"font-size": "13.5px"}},
 			{".search", map[string]string{"padding-right": "10px"}},
-			{".search .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
+			{".picked > .count", map[string]string{"font-family": mono, "font-size": "12px", "color": p.ours}},
 		}
 		item := []look{
 			chip(".where .chip.at-step", p.ours),
@@ -1565,5 +1565,101 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				c.Wait("document.readyState === 'complete' && " + on.then)
 			}
 		})
+	}
+}
+
+func TestTheSearchBarHasTheSamePlaceOverListsAndOpenedItems(t *testing.T) {
+	t.Parallel()
+	w := wished(t)
+	for i := range 60 {
+		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: fmt.Sprint("Verse ", i), Category: "verse"})
+	}
+	w.toInking("sto_000")
+	w.toPatron("sto_001")
+	w.source.crew = staffed()
+	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten,
+		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}}}
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	type place struct {
+		Fields, Left, Top, Width float64
+		Between                  bool
+	}
+	for _, width := range []int{820, 1440} {
+		var first place
+		for _, path := range []string{home, needs, asked, performance, home + "machines", home + "agents", membersAt, home + "status", listed, listed + "?q=verse",
+			listed + "/sto_000", w.itemOf(needs, "s-sto_001"), w.itemOf(membersAt, "member-bo")} {
+			w.chosen(c, base, path, "light", width)
+			var at place
+			c.Run(`(() => {
+				const all = [...document.querySelectorAll('input[type=search]')].filter(e => e.checkVisibility());
+				if (!all.length) return {Fields: 0};
+				const box = e => e.getBoundingClientRect(), bar = box(all[0].closest('.search')), y = bar.top + scrollY;
+				return {Fields: all.length, Left: bar.left, Top: y, Width: bar.width, Between: bar.top >= box(document.querySelector('.site-header')).bottom
+					&& ['.views', '.entries'].every(s => box(document.querySelector(s)).top >= bar.bottom)};
+			})()`, &at)
+			if path == home {
+				first = at
+			}
+			if at.Fields != 1 || !at.Between || at != first {
+				t.Errorf("%s at %d pixels: the search is at %+v, and on Active at %+v", path, width, at, first)
+			}
+		}
+	}
+}
+
+func TestASearchFromTheBarGoesThroughAllViewsAndKeepsItsWordsWhileItIsNarrowed(t *testing.T) {
+	t.Parallel()
+	w := filled(t)
+	w.start("sto_5")
+	c, _ := w.chromium(home)
+	base := originOf(c)
+	c.Scripts(false)
+	w.chosen(c, base, listed+"?category=verse&show=queues%2Fmonday", "light", 1440)
+	reach := func(what, element string) {
+		t.Helper()
+		reached := false
+		for i := 0; i < 80 && !reached; i++ {
+			c.Press("Tab")
+			c.Run("(e => Boolean("+element+"))(document.activeElement)", &reached)
+		}
+		if !reached {
+			t.Fatalf("the keyboard does not reach %s", what)
+		}
+	}
+	holds := func(when string, want ...string) {
+		t.Helper()
+		var got struct {
+			Bar    string
+			Fields int
+			Rows   []string
+		}
+		c.Run(`({Bar: document.querySelector('.find input').value,
+			Fields: [...document.querySelectorAll('main input, main textarea')].filter(e => e.checkVisibility()).length,
+			Rows: [...document.querySelectorAll('tr.row')].map(e => e.id).sort()})`, &got)
+		if got.Bar != "sto_" || got.Fields != 1 {
+			t.Errorf("%s the bar holds %q, and the page has %d fields", when, got.Bar, got.Fields)
+		}
+		w.equal("the rows "+when, got.Rows, want...)
+	}
+	reach("the bar", "e.matches('.find input')")
+	c.Type("sto_")
+	c.Press("Enter")
+	c.Wait("location.pathname + location.search === '" + listed + "?q=sto_' && document.readyState === 'complete'")
+	holds("after the search", "s-sto_1", "s-sto_2", "s-sto_3", "s-sto_4", "s-sto_5")
+	reach("the filter Running", "e.matches('.tabs a') && e.textContent.startsWith('Running')")
+	c.Press("Enter")
+	c.Wait("new URLSearchParams(location.search).get('show') === 'running' && document.readyState === 'complete'")
+	holds("under Running", "s-sto_2", "s-sto_5")
+	reach("the agent in a row", "e.matches('#s-sto_2 .who [name=assignee]')")
+	c.Press("Enter")
+	c.Wait("new URLSearchParams(location.search).get('assignee') === 'scribe' && document.readyState === 'complete'")
+	holds("of the agent", "s-sto_2")
+	reach("the title", "e.matches('#s-sto_2 .title')")
+	c.Press("Enter")
+	c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')")
+	var bar string
+	if c.Run("document.querySelector('.find input').value", &bar); bar != "sto_" {
+		t.Errorf("over the opened item the bar holds %q", bar)
 	}
 }

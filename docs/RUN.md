@@ -805,7 +805,15 @@ Below them is a row for each schedule, with whether it waits, runs or is on hold
 the next time. Its view has the run that goes and the last one of each machine or of the factory, how
 that ended, and the forms to start it, put it on hold and take it off. After one of them you
 are in that view again, with what was sent. A task that found nothing to do is in no view: the last
-run links to it. The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
+run links to it.
+
+One search bar stands at the top of every page of the factory, at the same place over a list and over an opened item, for
+whoever may see the factory. It looks through all views, whatever filter was chosen before, and shows what it finds on the
+page Stories. It keeps the words, and the filters on that page narrow what was found. The whole ID of a story, a task or a request finds it also
+after its end. The number of an action opens the action, and a label is found as it is written, such as `step:value`. The bar works
+by keyboard and without scripts.
+
+The search also looks through what the view of an item says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
 title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
@@ -821,9 +829,10 @@ switched on. The filter of a queue also shows the queue with the form that start
 before, such as `/f/FACTORY/running`, lead to their filters, and that of Stopped to Actions.
 
 An entry under Repos opens the page Stories with that repository alone, and the heading names it,
-as in Stories of NAME. The filters, the search, the categories and the tags then work within it, and
+as in Stories of NAME. The filters, the categories and the tags then work within it, and
 their numbers are its own. A task is listed with each repository whose stories it carries. The
 repository is in the address, as in `/f/FACTORY/stories?repository=NAME`, so it can be kept and sent.
+A search from the bar leaves the repository, and `repository:NAME` among the words keeps to it.
 An address with the name that `satelle.toml` gives the repository of the factory leads to its
 entry too, and the search finds its stories by either name.
 Stories in the menu leads back to all stories, and the × of the label `repository` takes away the
