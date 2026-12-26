@@ -533,6 +533,17 @@ satelle setting remotes.box.on=false "The provider is down"
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
+A factory from before this release has these values in `satelle.toml`, `machines.toml`
+and `remotes.toml`. Move over in this order:
+
+1. Update every machine and the server. A program from before does not know running
+   settings: it goes on with the files, and cannot read a `satelle.toml` without
+   `machine.items` or a remote without its number of machines.
+2. The first prime that runs this release takes the values of the applied files over,
+   once. `satelle log` holds that as `running.taken`.
+3. `satelle check` now names each key that has no effect. Take them out, and apply.
+   Aliases, scripts and the other keys stay.
+
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:
 
@@ -552,17 +563,6 @@ and no `parallel.limit` already changes in this way with the update. To go back,
 Releases up to 2.3.218 do not have this. The first one that has it is the first whose `satelle status` says
 `places of the machines that serve` for such a factory.
 See [How many stories a factory runs](SUBSTRATE.md#how-many-stories-a-factory-runs).
-
-A factory from before this release has these values in `satelle.toml`, `machines.toml`
-and `remotes.toml`. Move over in this order:
-
-1. Update every machine and the server. A program from before does not know running
-   settings: it goes on with the files, and cannot read a `satelle.toml` without
-   `machine.items` or a remote without its number of machines.
-2. The first prime that runs this release takes the values of the applied files over,
-   once. `satelle log` holds that as `running.taken`.
-3. `satelle check` now names each key that has no effect. Take them out, and apply.
-   Aliases, scripts and the other keys stay.
 
 ## Start a schedule now or put it on hold
 
