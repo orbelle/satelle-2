@@ -155,6 +155,7 @@ check = "box-check"
 start = "box-start"
 stop = "box-stop"
 labels = ["heavy"]
+limit = 1
 after = "2m"
 idle = "10m"
 life = "8h"
@@ -207,10 +208,12 @@ ssh box "
 " || exit 75
 ```
 
-Make the scripts executable, commit and apply them, and then say how many there may be. Before that none is started:
+Here `limit` is the most machines that there may be at once, and one is there. A commit that changes it counts from its
+apply. To have fewer for a while, set the running setting `remotes.NAME.limit`, which cannot be above it.
+
+Make the scripts executable, commit and apply them. Then one can be started:
 
 ```sh
-satelle setting remotes.box.limit=1 "One machine is there"
 satelle remote start box
 ```
 

@@ -141,7 +141,7 @@ func TestStatusSaysWhoOrWhatSwitchedARemoteOffAndWhen(t *testing.T) {
 		t.Fatalf("status holds %+v", all)
 	}
 	setting := when("the setting", all[1].Setting, "too dear")
-	says("far is on, and has 0 of 1 machines", "near is off: remotes.near.on is false, "+setting+": too dear. It has 0 of 1 machines")
+	says("far is on, and has 0 of 1 machines by remotes.toml", "near is off: remotes.near.on is false, "+setting+": too dear. It has 0 of 1 machines by remotes.toml")
 
 	w.ok("remote", "off", "for", "today")
 	all = w.status().Remotes.Names
@@ -149,6 +149,6 @@ func TestStatusSaysWhoOrWhatSwitchedARemoteOffAndWhen(t *testing.T) {
 		t.Fatalf("status holds %+v", all)
 	}
 	person := when("the person", all[0].Person, "for today")
-	says("far is off: switched off "+person+": for today. It has 0 of 1 machines",
-		"near is off: remotes.near.on is false, "+setting+": too dear; switched off "+person+": for today. It has 0 of 1 machines")
+	says("far is off: switched off "+person+": for today. It has 0 of 1 machines by remotes.toml",
+		"near is off: remotes.near.on is false, "+setting+": too dear; switched off "+person+": for today. It has 0 of 1 machines by remotes.toml")
 }

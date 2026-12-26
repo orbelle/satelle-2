@@ -271,3 +271,54 @@ func TestTheTimeSinceARemoteIsOffByTheFileOutlastsLaterCommits(t *testing.T) {
 	again := applies(farOffInFile("five", "far", "near"), bystander)
 	since("switched on and off again", "bo", again)
 }
+
+func limitedTo(source string, most int) *Set {
+	set := far()
+	set.Source = source
+	r := set.Remotes["far"]
+	r.Most, r.Limited = most, true
+	set.Remotes["far"] = r
+	return set
+}
+
+func TestARemoteHasAtMostTheNumberOfItsFileAndFewerByARunningSetting(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, limitedTo("one", 2))
+	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+	applies := func(source string, most int) {
+		t.Helper()
+		if _, err := w.book.Apply(limitedTo(source, most), owner); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sets := func(to string) {
+		t.Helper()
+		w.must(w.book.SetRunning([]RunningChange{{Key: "remotes.far.limit", To: to}}, "why", fits, owner))
+	}
+	has := func(open, most int, from string) {
+		t.Helper()
+		w.refused(w.book.StartRemote("rem_more", "far", "", owner), fmt.Sprintf("has %d of %d machines", open, most))
+		for _, b := range []*Book{w.book, w.another("host-2").Book} {
+			b.View(func(applied Applied, state State) {
+				want := fmt.Sprintf("far is on, and has %d of %d machines by %s", open, most, from)
+				if got := applied.RemoteStandings(state)[0].String(); got != want {
+					t.Errorf("the standing is %q, and not %q", got, want)
+				}
+			})
+		}
+	}
+	w.must(w.book.StartRemote("rem_1", "far", "", owner))
+	w.must(w.book.StartRemote("rem_2", "far", "", owner))
+	has(2, 2, "remotes.toml")
+	applies("two", 3)
+	w.must(w.book.StartRemote("rem_3", "far", "", owner))
+	has(3, 3, "remotes.toml")
+	sets("1")
+	has(3, 1, "a running setting")
+	sets("3")
+	has(3, 3, "a running setting")
+	applies("three", 2)
+	has(3, 2, "remotes.toml")
+	applies("four", 5)
+	has(3, 3, "a running setting")
+}

@@ -505,8 +505,8 @@ earlier program refuses a ledger with a record that it does not know.
 ## Change how much runs
 
 How many items a machine takes, whether its load is judged and by which limits, the
-hard limit of the factory, and whether a remote is on and how many machines it may
-have are running settings. They are changed while the factory works:
+hard limit of the factory, and whether a remote is on are running settings. They are
+changed while the factory works:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
@@ -515,7 +515,12 @@ satelle setting machine.items=4 --machine nuc "I work at it"  # for one machine
 satelle setting machine.items=8 "The others have room"        # for every machine that has none of its own
 satelle setting machine.items= --machine nuc "I am away"      # take that of the machine back
 satelle setting remotes.box.on=false "The provider is down"
+satelle setting remotes.box.limit=1 "Fewer for a while"       # not more than remotes.toml says
 ```
+
+The most machines that a remote may have is `limit` in `remotes.toml`: a commit changes it, and it counts from its
+apply. The running setting `remotes.NAME.limit` is for having fewer. One above the file is refused, and one from
+before that is above it does not count. A remote without `limit` in the file goes by its running setting alone.
 
 - Run it on the machine that is prime, as a person with the right `answer`. No agent
   may do it. The reason is needed, and `satelle log` keeps it.
@@ -530,6 +535,8 @@ satelle setting remotes.box.on=false "The provider is down"
 - Settings that hold only together are set together, as `machine.load.cpu=70
   machine.load.down=1m machine.load.up=3m`.
 - `satelle status` lists each one that is not the usual one.
+- `satelle status` and `satelle setting` say of the number of a remote whether it comes from `remotes.toml` or from a
+  running setting.
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
   All other settings are in the files of the substrate and change with an apply.
 
@@ -542,7 +549,10 @@ and `remotes.toml`. Move over in this order:
 2. The first prime that runs this release takes the values of the applied files over,
    once. `satelle log` holds that as `running.taken`.
 3. `satelle check` now names each key that has no effect. Take them out, and apply.
-   Aliases, scripts and the other keys stay.
+   Aliases, scripts and the other keys stay, and so does `limit` in `remotes.toml`,
+   which counts from the next apply. Where a running setting `remotes.NAME.limit` was
+   taken over from it before, take that back, or it holds when `limit` is raised:
+   `satelle setting remotes.NAME.limit= REASON`.
 
 ## Start a schedule now or put it on hold
 
@@ -2027,8 +2037,9 @@ away:
 A factory can start such workers by itself when work waits, and stop them when
 there is none. `remotes.NAME` in `remotes.toml` names three scripts and says
 how long: see [Remotes](SUBSTRATE.md#remotes) and
-[remotes.toml](SUBSTRATE.md#remotestoml). Whether it is on and how many there may be are
-[running settings](#change-how-much-runs), and none starts before the second is set. Satelle knows no provider.
+[remotes.toml](SUBSTRATE.md#remotestoml). Its `limit` there is the most machines that it may have, and a
+[running setting](#change-how-much-runs) can have fewer for a while. Without `limit` none starts before that setting is
+set. Whether the remote is on is a running setting too. Satelle knows no provider.
 These scripts use docker on the machine that is prime. [What a remote is](MACHINES.md#what-a-remote-is) has an example
 for a machine that you reach with ssh.
 

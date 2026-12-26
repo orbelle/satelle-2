@@ -1137,6 +1137,9 @@ func settings(all []host.Setting) (rows [][]string) {
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
 		}
+		if s.From == engine.FromARunning {
+			by = "running setting, " + by
+		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}
 	return rows

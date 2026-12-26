@@ -26,7 +26,7 @@ const (
 	folder       = ".satelle"
 	configFile   = "satelle.toml"
 	machinesFile = "machines.toml"
-	remotesFile  = "remotes.toml"
+	remotesFile  = engine.RemotesFile
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute
@@ -513,7 +513,7 @@ func (c *Config) rents(dir string) error {
 		c.rented, most, limit = remotesFile, "limit", "script_time"
 		c.Remotes = map[string]engine.Remote{}
 		for name, r := range file.Remotes {
-			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit,
+			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit, Limited: r.Limit > 0,
 				After: r.After, Idle: r.Idle, Life: r.Life, Silent: r.Silent, Every: r.Every, Limit: r.ScriptTime, Tries: r.Tries,
 				By: r.By, Labels: r.Labels, Items: r.Items, Off: r.On != nil && !*r.On}
 		}

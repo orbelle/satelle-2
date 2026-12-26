@@ -247,10 +247,23 @@ func RemoteLimit(name string) string { return "remotes." + name + ".limit" }
 
 func (r Running) remote(name string, def Remote) Remote {
 	on, _ := r.Of(RemoteOn(name), "")
-	limit, _ := r.Of(RemoteLimit(name), "")
+	limit, set := r.Of(RemoteLimit(name), "")
 	def.Off = on.Value == "false"
-	def.Most, _ = strconv.Atoi(limit.Value)
+	if most, _ := strconv.Atoi(limit.Value); !def.Limited || set && most <= def.Most {
+		def.Most, def.Limited = most, false
+	}
 	return def
+}
+
+func (a Applied) Within(changes []RunningChange) error {
+	for name, r := range a.set(a.Current).Remotes {
+		for _, c := range changes {
+			if most, _ := strconv.Atoi(c.To); r.Limited && c.Key == RemoteLimit(name) && most > r.Most {
+				return refuse("%s cannot be %d: the most is %d, the number in %s", c.Key, most, r.Most, RemotesFile)
+			}
+		}
+	}
+	return nil
 }
 
 func (b *Book) TakeRunning(changes []RunningChange, reason string, by Actor) error {
@@ -270,6 +283,9 @@ func (b *Book) SetRunning(changes []RunningChange, reason string, judge func(Run
 		}
 		if strings.TrimSpace(reason) == "" {
 			return entry{}, refuse("a change of a running setting needs a reason")
+		}
+		if err := b.f.applied.Within(changes); err != nil {
+			return entry{}, err
 		}
 		full := slices.Clone(changes)
 		for i, c := range full {

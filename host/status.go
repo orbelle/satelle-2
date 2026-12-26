@@ -363,7 +363,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
-		s.Settings = unusual(running, slices.Sorted(maps.Keys(applied.Remotes())))
+		s.Settings = unusual(running, applied.Remotes())
 		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})

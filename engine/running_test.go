@@ -72,3 +72,23 @@ func TestOnlyWhoMayAnswerForTheFactoryChangesARunningSetting(t *testing.T) {
 	w.refused(w.book.SetRunning(changes, "why", fits, Actor{Name: "claude", Kind: "agent", Roles: []string{Orchestrator}}), "which only a person has")
 	w.must(w.book.SetRunning(changes, "why", fits, owner))
 }
+
+func TestARunningSettingAboveTheNumberOfTheFileIsRefused(t *testing.T) {
+	t.Parallel()
+	set := limitedTo("one", 3)
+	set.Remotes["near"] = far().Remotes["far"]
+	w := newWorld(t, set)
+	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
+	to := func(name, value string) error {
+		return w.book.SetRunning([]RunningChange{{Key: RemoteLimit(name), To: value}}, "why", fits, owner)
+	}
+	before, _ := w.book.Head()
+	w.refused(to("far", "4"), "remotes.far.limit cannot be 4: the most is 3, the number in remotes.toml")
+	if after, _ := w.book.Head(); after != before {
+		t.Error("it is refused, and the ledger has a new event")
+	}
+	for _, value := range []string{"3", "2", ""} {
+		w.must(to("far", value))
+	}
+	w.must(to("near", "9"))
+}

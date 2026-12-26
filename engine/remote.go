@@ -22,6 +22,10 @@ const (
 	OpRemoteFault    = "remote.fault"
 	OpRemoteLooked   = "remote.looked"
 	OpRemoteSwitched = "remote.switched"
+
+	RemotesFile    = "remotes.toml"
+	FromARunning   = "a running setting"
+	fromTheApplied = "the applied files"
 )
 
 type Remote struct {
@@ -42,6 +46,7 @@ type Remote struct {
 	Labels  []string `json:",omitempty"`
 	Items   *int     `json:",omitempty"`
 	Off     bool     `toml:"-" json:",omitempty"`
+	Limited bool     `toml:"-" json:",omitempty"`
 }
 
 type Switched struct {
@@ -461,6 +466,7 @@ type RemoteStanding struct {
 	Name    string
 	Open    int
 	Most    int
+	From    string `json:",omitempty"`
 	Failed  int    `json:",omitempty"`
 	Rests   bool   `json:",omitempty"`
 	Reason  string `json:",omitempty"`
@@ -492,7 +498,7 @@ func (r RemoteStanding) String() string {
 	if r.Most == 0 {
 		text += fmt.Sprintf(" has %d machines, and %s is not set, so none is started", r.Open, RemoteLimit(r.Name))
 	} else {
-		text += fmt.Sprintf(" has %d of %d machines", r.Open, r.Most)
+		text += fmt.Sprintf(" has %d of %d machines by %s", r.Open, r.Most, r.From)
 	}
 	if r.Failed != 0 {
 		text += fmt.Sprintf(", and failed %d times in a row", r.Failed)
@@ -506,10 +512,22 @@ func (r RemoteStanding) String() string {
 	return text
 }
 
+func (a Applied) mostFrom(r Remote) string {
+	switch {
+	case r.Most == 0:
+		return ""
+	case r.Limited:
+		return RemotesFile
+	case a.Running.Taken:
+		return FromARunning
+	}
+	return fromTheApplied
+}
+
 func (a Applied) RemoteStandings(s State) (all []RemoteStanding) {
 	for _, name := range slices.Sorted(maps.Keys(a.Remotes())) {
 		def, failed := a.Remotes()[name], s.Failures[name]
-		r := RemoteStanding{Name: name, Open: s.OpenOf(name), Most: def.Most, Failed: failed.Row, Rests: failed.Row >= def.Tries, Reason: failed.Reason, On: !s.Off && !def.Off}
+		r := RemoteStanding{Name: name, Open: s.OpenOf(name), Most: def.Most, From: a.mostFrom(def), Failed: failed.Row, Rests: failed.Row >= def.Tries, Reason: failed.Reason, On: !s.Off && !def.Off}
 		if def.Off {
 			since := s.ByFile[name]
 			if v, set := a.Running.Of(RemoteOn(name), ""); set && a.Running.Taken {
