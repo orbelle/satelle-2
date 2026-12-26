@@ -509,11 +509,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				joined.Labels[h.ID] = labels
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
-			machineType := h.Type()
-			if h.This {
-				machineType = f.begun.Type
-			}
-			joined.Types[h.ID], _ = running.Type(h.Machine, machineType)
+			joined.Types[h.ID] = f.typeAt(running, h)
 		}
 	} else {
 		s.Labels = f.labelsOf(cloud.Host{This: true})

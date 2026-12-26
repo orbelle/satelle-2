@@ -42,6 +42,7 @@ const (
 	crowded
 	never
 	wanting
+	sending
 )
 
 type parcel struct {
@@ -958,6 +959,15 @@ func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
 	return labels
 }
 
+func (f *Factory) typeAt(r engine.Running, h cloud.Host) (is string) {
+	if h.This {
+		is, _ = r.Type(f.fullName(), f.begun.Type)
+	} else {
+		is, _ = r.Type(h.Machine, h.Type())
+	}
+	return is
+}
+
 func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
 	has := f.labelsOf(h)
 	if !engine.Fits(a.Labels, has, late) {
@@ -990,6 +1000,7 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 	var whys []string
 	most, busy, has, labelled := 0, f.busy(c), f.has(c), false
 	mayYet, lacks := false, false
+	running, whoFirst, awaits := f.inForce(c), false, false
 	hosts := f.role.known()
 	for _, h := range hosts {
 		held := has[h.Worker()]
@@ -1013,12 +1024,14 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			continue
 		}
+		first := !check && f.typeAt(running, h) == engine.Dedicated
 		why, is := f.unfit(ctx, h, a, target, held)
+		awaits = awaits || first && is == sending
 		if is == crowded {
 			full = append(full, h.Worker())
 		}
 		if why != "" {
-			mayYet, lacks = mayYet || is == perhaps || is == crowded, lacks || is == wanting
+			mayYet, lacks = mayYet || is == perhaps || is == crowded || is == sending, lacks || is == wanting
 			whys = append(whys, cloud.NameOf(hosts, h.ID)+": "+why)
 			if is == wanting {
 				missing = append(missing, f.missingAt(ctx, h, a, target)...)
@@ -1033,11 +1046,11 @@ func (f *Factory) pick(ctx context.Context, c Config, a engine.Action, late bool
 		if _, ok := held[a.Item]; ok || check && h.This {
 			rank = math.MaxInt
 		}
-		if who == "" || rank > most {
-			who, most, labelled = h.Worker(), rank, carries
+		if who == "" || first && !whoFirst || first == whoFirst && rank > most {
+			who, most, labelled, whoFirst = h.Worker(), rank, carries, first
 		}
 	}
-	if who == "" {
+	if who == "" || awaits && !whoFirst {
 		why := strings.Join(whys, "; ")
 		if lacks && !mayYet {
 			why = nobody + why
@@ -1126,9 +1139,16 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	}
 	if !h.This || reads && f.role.started {
 		if why := f.unsent(a, target); why != "" {
+			if full, _ := f.roomAt(ctx, h, o, a, held); full == "" && f.onItsWay(a) {
+				return why, sending
+			}
 			return why, perhaps
 		}
 	}
+	return f.roomAt(ctx, h, o, a, held)
+}
+
+func (f *Factory) roomAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, held map[string][]engine.Action) (why string, is refusing) {
 	if a.Kind == engine.KindCheck {
 		return "", perhaps
 	}
@@ -1208,4 +1228,31 @@ func (f *Factory) unsent(a engine.Action, target string) string {
 		}
 	}
 	return ""
+}
+
+func (f *Factory) onItsWay(a engine.Action) (comes bool) {
+	if commit := f.trialOf(a.Item); commit != "" {
+		key := commitOf(commit) + " for " + a.Item
+		if _, done := f.pushed.Load(key); !done {
+			if _, failed := f.paused.Load(key); failed {
+				return false
+			}
+		}
+	}
+	comes = true
+	f.Book.View(func(_ engine.Applied, state engine.State) {
+		for _, c := range append([]engine.Carried{{Item: a.Item, Revision: a.Revision}}, a.Carries...) {
+			id := c.Revision.ID
+			if at, _ := f.pushed.Load(c.Item); id == "" || at == id {
+				continue
+			}
+			it := state.Items[c.Item]
+			got, _ := f.got.Load(c.Item)
+			failed, _ := f.unpushed.Load(c.Item)
+			if it == nil || !slices.Contains(state.Live, c.Item) || it.Revision.ID != id || got == id || failed == id {
+				comes = false
+			}
+		}
+	})
+	return comes
 }

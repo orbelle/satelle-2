@@ -444,7 +444,7 @@ A pressure is `avg10` in percent. A measure that the machine cannot read does no
 - `balanced` is a machine that somebody also works at, or that does other things. It is the type of each machine of which
   nothing else is said.
 - `dedicated` is a machine that only processes stories, such as one that a script starts. It may be loaded to the full:
-  only what makes the work itself fail holds it back.
+  only what makes the work itself fail holds it back. New work goes to it first, see "Which machine a step goes to".
 
 The type of a machine is the first of these that is there:
 
@@ -1084,6 +1084,24 @@ defined twice, and a list on a step without `agent` or a gate without `review`. 
 gate lists, and do not refuse it.
 
 ### Which machine a step goes to
+
+The `machine_type` of the machines gives the order, see "How many items a machine takes". A new step or gate goes to a
+`dedicated` machine while one that may take it has a free place, by its `max_stories` and its load. When none has, a
+`balanced` machine gets it at once. Among machines of one type, the one with the most free places gets it. So the machines
+that are there for stories are filled before the one that you sit at.
+
+- What only one machine may do goes there, whatever its type: a step with `prime`, work whose label only that machine
+  carries, and a gate that must run where its item is held.
+- Nothing waits for a machine that is not there. A remote is started only when no machine that is there has room, and
+  its machine then counts by its own type like any other. Let its script start the worker with
+  `SATELLE_MACHINE_TYPE=dedicated`, or it is `balanced`.
+- A new commit has to be at the git remote before another machine can work on it. While it is being sent and a dedicated
+  machine has a free place for the work, the work waits for that. If it cannot be sent, a balanced machine that has the
+  commit gets the work.
+- Work that runs stays where it is. The next step or gate of an item that a balanced machine had goes to a dedicated one
+  with a free place.
+- The command of a step with `no_place` needs no free place, so it goes to a dedicated machine also when that is full.
+- The `answer` of a gate with `ask` is looked for on the prime where it can be, whatever its type.
 
 A label is what a step requires of a machine. Every machine may take every step that names none. A step that needs
 something special, such as a sign-in of a person, names a label for it, and goes only to a machine that carries that

@@ -230,6 +230,7 @@ type Factory struct {
 	pushed   sync.Map
 	got      sync.Map
 	absent   sync.Map
+	unpushed sync.Map
 	paused   sync.Map
 	unread   sync.Map
 	dropped  sync.Map

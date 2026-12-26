@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -2645,3 +2646,154 @@ func TestWorkOnAMachineThatMayNoLongerDoItGoesOnElsewhereAtOnce(t *testing.T) {
 }
 
 func unbarred(cloud.Lease) string { return "" }
+
+func (w *trial) joinedBy(names map[string]offer) {
+	w.t.Helper()
+	has := []string{repositoryOf("child"), remoteOf("child")}
+	for _, need := range has {
+		w.able.found[need] = finding{}
+	}
+	all := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
+	for i, name := range slices.Sorted(maps.Keys(names)) {
+		o := names[name]
+		o.Has = append(slices.Clone(has), o.Has...)
+		text, err := json.Marshal(o)
+		must(w.t, err)
+		all = append(all, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
+	}
+	w.role.know(all)
+}
+
+func (w *trial) goes(what string, a engine.Action, want, because string) {
+	w.t.Helper()
+	if who, why, _ := w.assign(w.t.Context(), a); who != want || !strings.Contains(why, because) {
+		w.t.Errorf("%s goes to %q, and not to %q because %q: %s", what, who, want, because, why)
+	}
+}
+
+func TestNewWorkGoesToABalancedMachineOnlyWhenNoDedicatedOneHasAFreePlace(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 9\n"})
+	w.able.items = 9
+	for _, id := range []string{"sto_1", "sto_2", "sto_3", "sto_4"} {
+		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
+	}
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	gate, check := step, step
+	gate.Gate, check.Gate, check.Kind = "seen", "asked", engine.KindCheck
+	both := func(what, want string) {
+		t.Helper()
+		w.goes("a step "+what, step, want, "")
+		w.goes("a gate "+what, gate, want, "")
+	}
+	dedicated := func(items int) offer { return offer{Items: items, Type: engine.Dedicated} }
+
+	w.joinedBy(map[string]offer{"attic": dedicated(1), "barn": dedicated(2), "desk": {Items: 20}})
+	both("with a free place on two dedicated machines", "host 3")
+	w.goes("a look for an answer", check, "host 1", "")
+	w.begin("sto_2", "host 3")
+	w.begin("sto_3", "host 3")
+	both("with a free place on one dedicated machine", "host 2")
+	w.begin("sto_4", "host 2")
+	both("with every dedicated machine at its number", "host 4")
+	full := dedicated(5)
+	full.Full = "the machine has no place"
+	w.joinedBy(map[string]offer{"attic": full, "barn": dedicated(1), "desk": {Items: 20}})
+	both("with no place left on any dedicated machine", "host 4")
+	w.joinedBy(map[string]offer{"attic": {Items: 9, Type: engine.Dedicated, Ends: true}, "desk": {Items: 20}})
+	both("with a dedicated machine that may not take it", "host 3")
+
+	w.begin("sto_1", "host 4")
+	w.joinedBy(map[string]offer{"attic": dedicated(2), "barn": dedicated(1), "desk": {Items: 20}})
+	w.goes("a gate of an item that a balanced machine works on", gate, "host 2", "")
+
+	step.Item, gate.Item = "sto_5", "sto_5"
+	must(t, w.Book.Create("sto_5", engine.Created{Title: "five", Repository: "child"}, ann))
+	w.joinedBy(map[string]offer{"attic": {Items: 3}, "desk": {Items: 20}})
+	w.put(map[string]string{machinesFile: "max_stories = 9\n[machines.attic]\nmachine_type = \"dedicated\"\n"})
+	both("with a machine that machines.toml calls dedicated", "host 2")
+	w.put(map[string]string{machinesFile: "max_stories = 9\nmachine_type = \"dedicated\"\n"})
+	both("with dedicated machines only", "host 3")
+	w.joinedBy(map[string]offer{"attic": {Items: 3}, "desk": {Items: 4}})
+	both("with dedicated machines only, and the most room on the prime", "host 1")
+}
+
+func TestABalancedPrimeLeavesWorkWhoseCommitIsOnItsWayToADedicatedMachine(t *testing.T) {
+	t.Parallel()
+	begin := func(t *testing.T, other offer) (w *trial, bare string, a engine.Action) {
+		w = newSmall(t)
+		w.apply()
+		bare = filepath.Join(t.TempDir(), "child.git")
+		git(t, w.child, "clone", "--quiet", "--bare", w.child, bare)
+		git(t, w.child, "remote", "add", "origin", bare)
+		w.story("sto_1", "child")
+		now := w.revision("sto_1")
+		must(t, w.Book.Revise("sto_1", now, ann))
+		w.joinedBy(map[string]offer{"attic": other})
+		return w, bare, engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Revision: now}
+	}
+	share := func(w *trial) { w.shareWork(t.Context(), func(string) {}, func(do func()) { do() }) }
+	dedicated := offer{Items: 1, Type: engine.Dedicated}
+	const way = "is not at the git remote yet"
+	t.Run("sent", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t, dedicated)
+		w.goes("before the push it", a, "", way)
+		share(w)
+		w.goes("after the push it", a, "host 2", "")
+	})
+	t.Run("not sent", func(t *testing.T) {
+		t.Parallel()
+		w, bare, a := begin(t, dedicated)
+		must(t, os.Rename(bare, bare+".gone"))
+		w.goes("before the push it", a, "", way)
+		share(w)
+		w.goes("after the push has failed it", a, "host 1", "")
+	})
+	t.Run("a commit that nothing sends", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t, dedicated)
+		a.Carries = []engine.Carried{{Item: "sto_gone", Revision: engine.Revision{ID: "gone"}}}
+		w.goes("it", a, "host 1", "")
+	})
+	t.Run("no free place", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t, dedicated)
+		must(t, w.Book.Create("sto_2", engine.Created{Title: "two", Repository: "child"}, ann))
+		w.begin("sto_2", "host 2")
+		w.goes("with the dedicated machine full it", a, "host 1", "")
+	})
+	t.Run("one type", func(t *testing.T) {
+		t.Parallel()
+		w, _, a := begin(t, offer{Items: 1})
+		w.goes("beside a balanced machine it", a, "host 1", "")
+	})
+}
+
+func TestWhatOnlyABalancedMachineMayDoGoesThereBesideAFreeDedicatedOne(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{
+		"workflows/tidy.toml": tidy + "on = \"" + engine.OnMachine + "\"\n",
+		"scripts/tidy":        "#!/bin/sh\n",
+		machinesFile:          "[machines.nuc]\nlabels = [\"signer\"]\n[machines.desk]\nlabels = [\"heavy\"]\n",
+	})
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	must(t, w.Book.Create("sto_none", engine.Created{Title: "none"}, ann))
+	w.joinedBy(map[string]offer{"attic": {Items: 1, Type: engine.Dedicated}, "desk": {Items: 9}})
+	tasks, err := w.StartSchedule("tidy", "host 1", engine.Actor{Name: "session", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	step := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
+	w.goes("a step that each may do", step, "host 2", "")
+	prime, signed, heavy, homeless, bound := step, step, step, step, step
+	prime.Prime = true
+	signed.Labels, heavy.Labels = []string{"signer"}, []string{"heavy"}
+	homeless.Item, homeless.Gate = "sto_none", "seen"
+	bound.Item, bound.Gate = tasks[0], "seen"
+	w.goes("a step for the prime", prime, "host 1", "")
+	w.goes("work with the label of the prime", signed, "host 1", "")
+	w.goes("work with the label of another balanced machine", heavy, "host 3", "")
+	w.goes("a gate of an item without a repository", homeless, "host 1", "")
+	w.goes("a gate of a task of one machine", bound, "host 1", "")
+}
