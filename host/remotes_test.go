@@ -308,10 +308,10 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	}
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range append(has, agentOf("writer"), agentOf("coder")) {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	other := func(serves bool, o offer) {
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: serves, Offer: text}})
 	}

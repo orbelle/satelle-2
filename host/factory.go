@@ -98,6 +98,9 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
+	Check     string
+	CheckTime engine.Duration `toml:"check_time"`
+
 	steady bool `toml:"-"`
 }
 
@@ -207,7 +210,9 @@ type Factory struct {
 	labelled sync.Map
 	tried    sync.Map
 	troubles troubles
-	restarts atomic.Uint64
+
+	questions sync.Map
+	restarts  atomic.Uint64
 
 	endedTrials, endedHanded endings
 
@@ -463,6 +468,9 @@ func filesIn(dir string) (Config, error) {
 		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, engine.RunningCount.Says)
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
+	}
+	if c.Machine.CheckTime < 0 || c.Machine.CheckTime != 0 && c.Machine.Check == "" {
+		return c, fmt.Errorf("%s: machine.check_time is %s: it is how long the script of machine.check may take, so it is more than nothing and stands beside that key", configFile, c.Machine.CheckTime)
 	}
 	if q := c.Machine.QuietAfter; q != nil && *q == 0 {
 		return c, fmt.Errorf("%s: machine.quiet_after is 0: it is how long nothing comes before the screen says so", configFile)

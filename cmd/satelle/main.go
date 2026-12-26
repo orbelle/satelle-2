@@ -157,6 +157,8 @@ var usage = `satelle COMMAND
                                     program, factory, repositories, sign-in, join and service, and a check of each
                                     tool and agent; --trust lets an agent program there trust the folder of the
                                     factory; --tools installs there what is missing of tools.toml, for Satelle alone
+  machine check MACHINE             have the whole machine check run on that machine of the factory now, and print each part
+                                    with passed, or failed and why; only a machine whose check has passed gets work
   worker --here                     the half of it on that machine, which satelle worker MACHINE runs over ssh
   worker --start                    start as a worker of a factory with nobody present: bring the factory, its
                                     repositories and its tools, join, and serve; the image runs this, and
@@ -393,7 +395,7 @@ func (c call) version() error {
 	return errUsage
 }
 
-var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process"}
+var groups = []string{"story", "key", "service", "remote", "action", "schedule", "message", "process", "machine"}
 
 var anywhere = map[string]func(call) error{
 	"help":    call.help,
@@ -470,6 +472,7 @@ var commands = map[string]command{
 	"schedule start":    {1, 3, call.scheduleStart},
 	"schedule hold":     {2, -1, call.scheduleHold},
 	"schedule unhold":   {1, 1, call.scheduleUnhold},
+	"machine check":     {1, 1, call.machineCheck},
 	"join":              {0, 4, call.join},
 	"hand-back":         {0, 0, call.handBack},
 	"serve":             {0, 0, call.serve},

@@ -30,7 +30,6 @@ const (
 const (
 	theHub    = "the hub"
 	ofTool    = "tool "
-	ofReading = "reading of "
 	lacksFile = "lacks.json"
 )
 
@@ -38,21 +37,13 @@ func agentOf(name string) string      { return cloud.OfAgent + name }
 func secretOf(name string) string     { return cloud.OfSecret + name }
 func repositoryOf(name string) string { return "repository " + name }
 func remoteOf(name string) string     { return cloud.OfRemote + name }
-func readingOf(name string) string    { return ofReading + remoteOf(name) }
 
 type finding struct {
+	at    time.Time
+	again time.Time
 	until time.Time
 	fault string
-	reads bool
-}
-
-type onlyReads string
-
-func (o onlyReads) Error() string { return string(o) }
-
-func readsOnly(err error) bool {
-	var o onlyReads
-	return errors.As(err, &o)
+	none  bool
 }
 
 type able struct {
@@ -69,8 +60,21 @@ type able struct {
 	hub    string
 	noting sync.Mutex
 	kept   string
+	said   string
 	listed string
 	stuck  map[string]stuck
+
+	turn   sync.Mutex
+	parts  []string
+	agents map[string]Agent
+	tools  map[string]Tool
+	passed bool
+	many   bool
+	asking map[string]time.Time
+	asked  map[string]time.Time
+	asks   []ask
+	since  time.Time
+	from   time.Time
 }
 
 func (a *able) offer(load *cloud.Load) offer {
@@ -81,13 +85,12 @@ func (a *able) offer(load *cloud.Load) offer {
 		o.Items = min(a.items, load.Number)
 	}
 	for _, need := range slices.Sorted(maps.Keys(a.found)) {
-		if fault := a.found[need].fault; fault != "" {
-			o.Lacks[need] = fault
-		} else {
+		switch found := a.found[need]; {
+		case found.none && !a.many:
+		case found.fault != "":
+			o.Lacks[need] = found.fault
+		default:
 			o.Has = append(o.Has, need)
-		}
-		if a.found[need].reads {
-			o.Has = append(o.Has, ofReading+need)
 		}
 	}
 	for need, s := range a.stuck {
@@ -121,10 +124,13 @@ func (a *able) heard(err error) {
 	}
 }
 
-func (f *Factory) unchecked() bool {
+func (f *Factory) unjudged() bool {
+	if !f.comes(f.remoteID) {
+		return false
+	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	return (f.role.started || f.remoteID != "") && !f.able.whole
+	return !f.able.whole
 }
 
 func (f *Factory) noteLacks() error {
@@ -141,8 +147,7 @@ func (f *Factory) noteLacks() error {
 	if err != nil || string(text) == f.able.kept {
 		return err
 	}
-	part := f.runtime("lacks.part")
-	if err := errors.Join(writeFile(part, string(text)), os.Rename(part, f.runtime(lacksFile))); err != nil {
+	if err := replaceFile(f.runtime(lacksFile), string(text)); err != nil {
 		return err
 	}
 	f.able.kept = string(text)
@@ -161,17 +166,46 @@ func (a *able) forget(need string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	delete(a.found, need)
-	a.looked = false
+	delete(a.asking, need)
+	a.looked, a.from = false, time.Now()
 }
 
 func (a *able) forgetTools() {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return strings.HasPrefix(need, ofTool) })
+	tool := func(need string) bool { return strings.HasPrefix(need, ofTool) }
+	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return tool(need) })
+	maps.DeleteFunc(a.asking, func(need string, _ time.Time) bool { return tool(need) })
 	a.looked = false
 }
 
-func (a *able) sees(known map[string]bool) {
+func (a *able) lists(source string, many bool, agents map[string]Agent, tools map[string]Tool) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.listed != "" && a.listed != source {
+		clear(a.found)
+		clear(a.asking)
+		a.looked, a.from = false, time.Now()
+	}
+	a.listed, a.many, a.agents, a.tools = source, many, agents, tools
+}
+
+func (a *able) rests(idle bool) bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return idle && !a.wanted()
+}
+
+func (a *able) asksSince(need string) time.Time {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if _, found := a.found[need]; found || a.since.After(a.from) {
+		return time.Now()
+	}
+	return a.from
+}
+
+func (a *able) sees(known map[string]bool) bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.looked = true
@@ -180,6 +214,13 @@ func (a *able) sees(known map[string]bool) {
 			a.looked = false
 		}
 	}
+	return a.looked
+}
+
+func (a *able) knows() bool {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.parts != nil
 }
 
 func (a *able) hasLooked() bool {
@@ -205,200 +246,45 @@ func (o offer) missing(needs []string) []string {
 }
 
 func (a *able) learn(need string, good, bad time.Duration, look func() error) {
+	began := time.Now()
 	a.mu.Lock()
 	was, ok := a.found[need]
-	a.mu.Unlock()
-	if ok && time.Now().Before(was.until) {
+	asking, asks := a.asking[need]
+	if ok && began.Before(was.again) && !was.at.Before(a.since) || asks && !asking.Before(a.since) {
+		a.mu.Unlock()
 		return
 	}
-	now := finding{until: time.Now().Add(good)}
-	if err := look(); err != nil {
-		reads := readsOnly(err)
-		if reads && was.reads {
-			bad = good
-		}
-		now = finding{time.Now().Add(bad), veil(err.Error()), reads}
+	if a.asking == nil {
+		a.asking = map[string]time.Time{}
 	}
+	a.asking[need] = began
+	a.mu.Unlock()
+	err := look()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	if !a.asking[need].Equal(began) {
+		return
+	}
+	delete(a.asking, need)
+	if errors.Is(err, errCut) {
+		return
+	}
+	ended := time.Now()
+	now := finding{at: began, again: ended.Add(good / 2), until: ended.Add(good)}
+	if err != nil {
+		now.again, now.until = ended.Add(bad), ended.Add(bad)
+		now.fault, now.none = veil(err.Error()), errors.As(err, new(noRemote))
+	}
 	a.found[need] = now
 }
 
 type learner func(need string, good, bad time.Duration, do func() error)
 
-func (f *Factory) looks(ctx context.Context) (look learner, known map[string]bool) {
-	known = map[string]bool{}
-	return func(need string, good, bad time.Duration, do func() error) {
-		known[need] = true
-		if ctx.Err() == nil {
-			f.able.learn(need, good, bad, do)
-		}
-	}, known
-}
-
-func (a *able) keepOnly(known map[string]bool) {
+func (a *able) keepOnly(known map[string]bool, parts []string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	maps.DeleteFunc(a.found, func(need string, _ finding) bool { return !known[need] })
-}
-
-func (f *Factory) learnTools(ctx context.Context, source string, look learner) error {
-	if f.able.listed != source {
-		f.able.forgetTools()
-		f.able.listed = source
-	}
-	tools, err := f.toolsAt(ctx, source)
-	if err != nil {
-		return err
-	}
-	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		t := tools[name]
-		look(toolOf(name, t.Version), accessGood, again, func() error {
-			_, err := f.toolFault(ctx, name, t)
-			if err == nil {
-				return nil
-			}
-			if why := f.begun.Tools[name]; why != "" {
-				err = fmt.Errorf("%w; when it was started: %s", err, why)
-			}
-			return fmt.Errorf("%w; %s", err, f.mendsTool(name, t))
-		})
-	}
-	return nil
-}
-
-func (f *Factory) learnAlone(ctx context.Context) error {
-	source, err := f.source()
-	if err != nil {
-		return err
-	}
-	if f.lacksAt(ctx, source) != nil {
-		return nil
-	}
-	look, known := f.looks(ctx)
-	if err := f.learnTools(ctx, source, look); err != nil {
-		return err
-	}
-	c, err := f.configAt(ctx, source)
-	if err != nil {
-		return err
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
-		look(repositoryOf(name), again, again, func() error { return c.Repositories[name].there(ctx) })
-	}
-	f.able.keepOnly(known)
-	f.able.sees(known)
-	return f.noteLacks()
-}
-
-func (a *able) reads(need string) bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.found[need].reads
-}
-
-func (a *able) onlyReads(need string, err error) {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.found[need] = finding{time.Now().Add(accessGood), veil(err.Error()), true}
-}
-
-func (f *Factory) learn(ctx context.Context) error {
-	source, err := f.source()
-	if err != nil {
-		return err
-	}
-	if f.lacksAt(ctx, source) != nil {
-		return nil
-	}
-	unread := f.unreadable(ctx, source)
-	f.able.mu.Lock()
-	f.able.unread = unread
-	f.able.mu.Unlock()
-	c, err := f.configAt(ctx, source)
-	if err != nil {
-		return err
-	}
-	agents, err := f.agentsAt(ctx, source)
-	if err != nil {
-		return err
-	}
-	if err := f.settle(c); err != nil {
-		return err
-	}
-	look, known := f.looks(ctx)
-	self := f.self()
-	f.able.may(c.Machine, self.TakesNone())
-	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
-		r := c.Repositories[name]
-		look(repositoryOf(name), again, again, func() error {
-			err := r.there(ctx)
-			if why := f.begun.Repositories[name]; err != nil && why != "" {
-				return errors.New(why)
-			}
-			return err
-		})
-		good, tries := again, f.role.started || f.able.reads(remoteOf(name))
-		fetches := tries || f.remoteID != "" && os.Getenv(gitToken) != ""
-		if fetches {
-			good = accessGood
-		}
-		look(remoteOf(name), good, again, func() error {
-			remote, err := r.remote(ctx)
-			if why := f.begun.Repositories[name]; err != nil && why != "" {
-				return errors.New(why)
-			}
-			if err != nil || !fetches {
-				return err
-			}
-			if !tries {
-				return r.gives(ctx, remote)
-			}
-			return r.lets(ctx, remote)
-		})
-	}
-	if err := f.learnTools(ctx, source, look); err != nil {
-		return err
-	}
-	for _, name := range slices.Sorted(maps.Keys(c.Secrets)) {
-		if c.onlyRemotes(name) || !self.TakesAny() {
-			continue
-		}
-		look(secretOf(name), secretGood, secretBad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
-			_, err := f.read(ctx, name, c.Secrets[name])
-			return err
-		})
-	}
-	if self.TakesNone() {
-		agents = nil
-	}
-	concealKeys(agents)
-	comes := f.comes(f.remoteID)
-	for _, name := range slices.Sorted(maps.Keys(agents)) {
-		bad := agentBad
-		if comes && len(agents[name].given()) != 0 {
-			bad = secretBad
-		}
-		look(agentOf(name), agentGood, bad, func() error {
-			ctx, cancel := context.WithTimeout(ctx, trying)
-			defer cancel()
-			return f.answers(ctx, name, agents[name], c)
-		})
-	}
-	if !self.TakesNone() {
-		f.learnTrials(ctx, c, agents, look)
-	}
-	f.able.keepOnly(known)
-	f.able.sees(known)
-	if ctx.Err() == nil {
-		refused, waits := f.judgeKeys(c, agents)
-		f.able.mu.Lock()
-		f.able.denied, f.able.untold, f.able.whole = refused, waits, refused == "" && waits == ""
-		f.able.mu.Unlock()
-	}
-	return f.noteLacks()
+	a.parts = parts
 }
 
 func (r Repository) gives(ctx context.Context, remote string) error {
@@ -417,7 +303,7 @@ func (r Repository) lets(ctx context.Context, remote string) error {
 	ctx, cancel := context.WithTimeout(ctx, trying)
 	defer cancel()
 	if _, err := r.tree().git(ctx, "push", "--quiet", "--dry-run", remote, "refs/heads/"+r.Branch+":refs/heads/satelle/access"); err != nil {
-		return onlyReads(fmt.Sprintf("it only reads: the remote %s takes no push, so it gets gates and commands without writes, and no step of an agent and no command with writes: %v", remote, err))
+		return fmt.Errorf("the remote %s%s%w", remote, takesNoPush, err)
 	}
 	return nil
 }
@@ -521,15 +407,18 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && !f.able.knows() {
 		return nil
 	}
-	if f.unchecked() {
+	if f.unjudged() {
 		o.Items = 0
 	}
 	o.Remote, o.Short, o.Missing, o.Does = f.remoteID, short, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
+	f.able.mu.Lock()
+	o.Asks = f.able.asks
+	f.able.mu.Unlock()
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

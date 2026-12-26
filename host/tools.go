@@ -15,8 +15,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-
-	"github.com/orbelle/satelle/v2/engine"
 )
 
 const toolsFile = "tools.toml"
@@ -103,30 +101,6 @@ func (f *Factory) toolsAt(ctx context.Context, commit string) (map[string]Tool, 
 	return toolsIn(dir)
 }
 
-func (f *Factory) toolNeeds(ctx context.Context, a engine.Action) (needs []string, err error) {
-	if a.Agent != "" && len(a.Commands) == 0 {
-		return nil, nil
-	}
-	source, err := f.source()
-	if err != nil {
-		return nil, err
-	}
-	tools, err := f.toolsAt(ctx, source)
-	if err != nil || len(tools) == 0 {
-		return nil, err
-	}
-	agents, err := f.agentsAt(ctx, source)
-	if err != nil {
-		return nil, err
-	}
-	for _, name := range slices.Sorted(maps.Keys(tools)) {
-		if usersOf(name, agents) == nil {
-			needs = append(needs, toolOf(name, tools[name].Version))
-		}
-	}
-	return needs, nil
-}
-
 func (t Tool) program(name string) string {
 	if len(t.Bin) != 0 {
 		return filepath.Base(t.Bin[0])
@@ -137,7 +111,7 @@ func (t Tool) program(name string) string {
 func (f *Factory) toolFault(ctx context.Context, name string, t Tool) (at string, err error) {
 	program := t.program(name)
 	if at, err = f.finds(program); err != nil {
-		return "", fmt.Errorf("%s is not on the PATH", program)
+		return "", errors.New(program + offPath)
 	}
 	if err := t.answers(ctx, at, f.path()); err != nil {
 		return at, fmt.Errorf("%s is not the right one: %w", at, err)

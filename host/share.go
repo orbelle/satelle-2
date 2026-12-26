@@ -50,7 +50,6 @@ type parcel struct {
 	Now    *engine.Revision `json:",omitempty"`
 	Lost   string           `json:",omitempty"`
 	Unfit  bool             `json:",omitempty"`
-	Left   bool             `json:",omitempty"`
 	ended  bool
 }
 
@@ -400,11 +399,21 @@ func (f *Factory) carry(ctx context.Context, l cloud.Lease, a engine.Action) {
 	s.all.Go(func() {
 		defer cancel()
 		h := f.enter(a, l)
-		if l.Turn == attempted && h.at() == nil && h.parcel == nil && !f.getsPlace(ctx, a) {
-			f.letGo(h)
-			return
+		var why string
+		if h.at() == nil && h.parcel == nil {
+			why = f.awaitsCheck(ctx)
+			if why == "" && l.Turn == attempted && !f.getsPlace(ctx, a) {
+				f.letGo(h)
+				return
+			}
 		}
-		p := f.carryOut(context.WithValue(ctx, inHand{}, h), a)
+		var p parcel
+		if why != "" {
+			p = lost("%s", why)
+			p.Unfit = true
+		} else {
+			p = f.carryOut(context.WithValue(ctx, inHand{}, h), a)
+		}
 		text, err := json.Marshal(p)
 		if err != nil {
 			text = []byte(`{"Lost":"the result cannot be written"}`)
@@ -507,49 +516,12 @@ func (f *Factory) bringBack(ctx context.Context, p place, a engine.Action, r eng
 		if err = f.brings(ctx, p, now.ID); err == nil {
 			break
 		}
-		if p, left := f.leftHere(ctx, p, a, now.ID); left {
-			return p
-		}
 		if time.Since(began) >= stubborn || ctx.Err() != nil {
 			return stays(err)
 		}
 		wait(ctx, again)
 	}
 	return made
-}
-
-func commitsNothing(a engine.Action) bool {
-	return a.Gate != "" || a.Command != "" && len(a.Writes) == 0
-}
-
-func (f *Factory) leftHere(ctx context.Context, p place, a engine.Action, commit string) (parcel, bool) {
-	if !commitsNothing(a) {
-		return parcel{}, false
-	}
-	remote, err := p.repository.remote(ctx)
-	if err != nil {
-		return parcel{}, false
-	}
-	refused := p.repository.lets(ctx, remote)
-	if !readsOnly(refused) {
-		return parcel{}, false
-	}
-	known := f.able.reads(remoteOf(p.name))
-	if f.able.onlyReads(remoteOf(p.name), refused); !known {
-		return parcel{}, false
-	}
-	if _, err := p.git(ctx, "update-ref", p.left(commit), commit); err != nil {
-		return parcel{}, false
-	}
-	f.goesBack(ctx, p, a)
-	work := "step " + a.Step
-	if a.Gate != "" {
-		work = "gate " + a.Gate + " at " + work
-	}
-	made := lost("%s of %s left commit %s on a machine that only reads repository %s. It does not count, that machine keeps it as %s, and one that can push does the work again: %v",
-		work, a.Item, commit, p.name, p.left(commit), refused)
-	made.Left = true
-	return made, true
 }
 
 func (f *Factory) goesBack(ctx context.Context, p place, a engine.Action) {
@@ -630,9 +602,6 @@ func (s spread) Run(ctx context.Context, a engine.Action) engine.Report {
 	r.Barred, r.Now, r.Lost = p.Barred, p.Now, p.Lost
 	if r.Lost != "" {
 		r.Verdict, r.Reason = engine.Cannot, r.Lost
-		if p.Left {
-			r.Left = who
-		}
 		if p.Unfit {
 			f.gaveBack.Store(refusal{a.Item, a.Step, who}, back{time.Now().Add(unwelcome), r.Lost})
 		}
@@ -674,9 +643,6 @@ func (f *Factory) safe(ctx context.Context, a engine.Action, r engine.Report, be
 		}
 		r.Now = &now
 		return r
-	}
-	if made.Left {
-		return engine.Report{Verdict: engine.Cannot, Reason: made.Lost, Lost: made.Lost, Left: a.Worker}
 	}
 	if name, err := f.target(a.Item); err == nil {
 		f.able.forget(remoteOf(name))
@@ -773,6 +739,9 @@ type offer struct {
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
+
+	Check *cloud.Check `json:"check,omitempty"`
+	Asks  []ask        `json:"asks,omitempty"`
 }
 
 type obstacle struct {
@@ -844,6 +813,11 @@ func (f *Factory) seat(ctx context.Context, c Config, a engine.Action, late bool
 func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bool) (who, why string, full, missing []string) {
 	check := a.Kind == engine.KindCheck
 	if !f.role.many() {
+		if why, is, parts := withheld(f.checkNow()); is == wanting {
+			return "", nobody + why, nil, parts
+		} else if why != "" {
+			return "", why, nil, nil
+		}
 		if why := f.bound(a.Item, f.me()); why != "" {
 			return "", why, nil, nil
 		}
@@ -851,16 +825,6 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 			return "", why, nil, nil
 		}
 		if why := f.sated(f.remoteID, a); why != "" {
-			return "", why, nil, nil
-		}
-		tools, err := f.toolNeeds(ctx, a)
-		if err != nil {
-			return "", err.Error(), nil, nil
-		}
-		has := f.able.offer(nil)
-		if why, surely := has.hasNot(tools); surely {
-			return "", nobody + why, nil, has.missing(tools)
-		} else if why != "" {
 			return "", why, nil, nil
 		}
 		if !check {
@@ -1069,6 +1033,14 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if why := h.Compared(hosts).Unread; why != "" {
 		return why, never
 	}
+	switch {
+	case o.Check != nil:
+		if why, is, _ := withheld(o.Check); why != "" {
+			return why, is
+		}
+	case ok:
+		return noCheck, perhaps
+	}
 	if !h.This {
 		if f.applies(a) {
 			return "what applies commits of the factory runs on the prime", never
@@ -1089,16 +1061,9 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 			return "the files of an item with no repository stay on the prime", never
 		}
 	} else if f.role.started {
-		if f.unchecked() {
-			return "its first checks have not ended", perhaps
-		}
 		if target == "" {
 			return "the files of an item with no repository would be lost with this machine", never
 		}
-	}
-	reads := o.reads(target)
-	if reads && a.Left {
-		return fmt.Sprintf("it only reads repository %s, and this work left a commit on such a machine before", target), wanting
 	}
 	if a.Agent != "" {
 		name, why, is := f.doneBy(ctx, o, a)
@@ -1107,10 +1072,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 		}
 		a.Agent = name
 	}
-	needs, err := f.needsAt(ctx, h, o, a, target)
-	if err != nil {
-		return err.Error(), perhaps
-	}
+	needs := f.needsAt(ctx, h, a, target)
 	if why, surely := o.hasNot(needs); surely {
 		return why, wanting
 	} else if why != "" {
@@ -1119,7 +1081,7 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	if why := f.passedOver(a, h.Worker()); why != "" {
 		return "it is passed over for now: " + why, perhaps
 	}
-	if !h.This || reads && f.role.started {
+	if !h.This {
 		if why := f.unsent(a, target); why != "" {
 			return why, perhaps
 		}
@@ -1137,17 +1099,10 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	return crowdedOr(why, full)
 }
 
-func (o offer) reads(target string) bool { return slices.Contains(o.Has, readingOf(target)) }
-
-func (f *Factory) needsAt(ctx context.Context, h cloud.Host, o offer, a engine.Action, target string) (needs []string, err error) {
-	if (!h.This || f.role.started) && !(o.reads(target) && commitsNothing(a)) {
+func (f *Factory) needsAt(ctx context.Context, h cloud.Host, a engine.Action, target string) (needs []string) {
+	if !h.This || f.role.started {
 		needs = append(needs, remoteOf(target))
 	}
-	tools, err := f.toolNeeds(ctx, a)
-	if err != nil {
-		return nil, err
-	}
-	needs = append(needs, tools...)
 	if target != "" {
 		needs = append(needs, repositoryOf(target))
 	}
@@ -1160,13 +1115,15 @@ func (f *Factory) needsAt(ctx context.Context, h cloud.Host, o offer, a engine.A
 	for _, name := range a.Secrets {
 		needs = append(needs, secretOf(name))
 	}
-	return needs, nil
+	return needs
 }
 
 func (f *Factory) missingAt(ctx context.Context, h cloud.Host, a engine.Action, target string) []string {
 	o, _ := f.offerOf(h)
-	needs, _ := f.needsAt(ctx, h, o, a, target)
-	return o.missing(needs)
+	if _, is, parts := withheld(o.Check); is == wanting {
+		return parts
+	}
+	return o.missing(f.needsAt(ctx, h, a, target))
 }
 
 func crowdedOr(why string, full bool) (string, refusing) {

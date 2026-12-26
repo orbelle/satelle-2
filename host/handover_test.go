@@ -479,6 +479,7 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 						a.atWork(id)
 					}
 				}
+				m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
 				before := m.able.offer(nil)
 				asked := read(t, filepath.Dir(m.Root), "asked")
 				load, err := json.Marshal(cloud.Load{Number: 1, Most: 1, Why: "it is so"})
@@ -506,6 +507,9 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 				must(t, err)
 				f.takeOver(ctx, r, mine, nil, func(string) {})
 				o, ok := offered(cloud.Host{Offer: f.offer(t.Context())})
+				if o.Check.State != cloud.CheckPassed || len(o.Check.Parts) == 0 {
+					t.Errorf("after the change of its program its check is %+v", o.Check)
+				}
 				if !ok || o.Items != before.Items || o.Load == nil || o.Load.Why != "it is so" || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) ||
 					!slices.Contains(o.Has, agentOf("coder")) || !slices.Contains(o.Has, secretOf("ONE")) {
 					t.Errorf("the host offers %+v and not %+v", o, before)
@@ -521,31 +525,11 @@ func TestANewProgramKnowsAtOnceWhatItsHostHas(t *testing.T) {
 	}
 }
 
-func TestTheNextProgramKnowsThatItsMachineOnlyReads(t *testing.T) {
-	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	w.able.items = 1
-	w.able.found[remoteOf("child")] = finding{until: time.Now().Add(time.Hour), fault: "it only reads", reads: true}
-	before := w.able.offer(nil)
-	must(t, w.Factory.hand(nil))
-	next, err := Open(w.Root)
-	must(t, err)
-	defer next.Close()
-	r, mine, err := next.handedOver()
-	if err != nil || !mine {
-		t.Fatalf("the record is another's: %v", err)
-	}
-	next.takeKnown(r, func(s string) { t.Error(s) })
-	if o := next.able.offer(nil); !slices.Contains(o.Has, readingOf("child")) || !slices.Equal(o.Has, before.Has) || !maps.Equal(o.Lacks, before.Lacks) {
-		t.Errorf("the next program offers %+v and not %+v", o, before)
-	}
-}
-
 func TestAResultIsNeverHandedOverTogetherWithItsWork(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
+	w.checkPasses()
 	s := &w.share
 	const tasks = 300
 	s.mu.Lock()

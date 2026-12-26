@@ -453,6 +453,7 @@ func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
 	w.apply()
+	w.checkPasses()
 	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
 	now := time.Now()
 	offers := func(items int, full bool) {

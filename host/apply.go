@@ -417,6 +417,7 @@ func missing(set *engine.Set, dir string, c Config, agents map[string]Agent) err
 			faults = append(faults, fmt.Sprintf("%s names repository %q, and %s does not hold it", at, name, configFile))
 		}
 	}
+	scripts(configFile+": machine.check", c.Machine.Check)
 	if c.Apply != nil {
 		if own := ownRepositories(c); len(own) != 1 {
 			faults = append(faults, fmt.Sprintf("%s: apply needs exactly one repository whose path is \".\", which is the factory itself, and there are %d", configFile, len(own)))

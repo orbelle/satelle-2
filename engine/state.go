@@ -276,7 +276,6 @@ type Item struct {
 	Refusals   int
 	PassedOver int
 	Above      *Above
-	Unpushed   map[string]bool
 
 	Saved  Saved
 	Place  string
@@ -531,7 +530,6 @@ type Report struct {
 
 	Now  *Revision `json:"-"`
 	Lost string    `json:"-"`
-	Left string    `json:"-"`
 	From string    `json:",omitempty"`
 }
 
@@ -556,8 +554,6 @@ func key(gate string, part int) string {
 	}
 	return gate + "#" + strconv.Itoa(part)
 }
-
-func workAt(step, gate string) string { return step + " " + gate }
 
 func Fold(events []ledger.Event) (Applied, State, error) {
 	return Replay(events, func(ledger.Event, State) error { return nil })
@@ -969,12 +965,6 @@ func (f *folder) fold(e ledger.Event) error {
 				it.Began = at
 			}
 		case OpLapsed:
-			if v.Left {
-				if it.Unpushed == nil {
-					it.Unpushed = map[string]bool{}
-				}
-				it.Unpushed[workAt(it.Step, v.Gate)] = true
-			}
 			for _, of := range slices.Sorted(maps.Keys(it.Open)) {
 				if open := it.Open[of]; open.Worker == v.Worker && (v.Attempt == 0 || of == k) {
 					f.state.ends(v.seq, open)

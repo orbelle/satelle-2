@@ -92,7 +92,6 @@ type Action struct {
 	After       string     `json:",omitempty"`
 	Until       time.Time  `json:",omitzero"`
 	From        *time.Time `json:",omitempty"`
-	Left        bool       `json:",omitempty"`
 	Request     *Action    `json:"-"`
 	Every       Duration   `json:"-"`
 	Labels      []string   `json:"-"`
@@ -708,7 +707,6 @@ func (v view) ask(name string, part int, g Gate) Action {
 	if g.Criteria {
 		a.Criteria = v.set.Criteria.names(v.it.Text)
 	}
-	a.Left = v.it.Unpushed[workAt(a.Step, name)]
 	a.Carries = v.it.Carries
 	if a.Sees == nil {
 		a.Evidence = v.it.Last.Evidence
@@ -733,7 +731,6 @@ func (v view) pending(name string, part int, g Gate, open Attempt) Action {
 		a = v.base(KindCheck, "gate "+name+" has been asked and not answered")
 		a.seq = open.seq
 		a.Command = g.Answer
-		a.Left = v.it.Unpushed[workAt(a.Step, name)]
 		a.Every = g.Every
 		a.Secrets = g.Secrets
 		a.Labels, a.LabelWait = v.labels(g)

@@ -27,10 +27,11 @@ Under Running, a story has its step, who works on it and where, as in
 `coder@home`, its title and for how long; the gate that is judged stands under it.
 "machines" lists the full name of each machine beside its short one. See "What a
 machine is called" in SUBSTRATE.md.
-"machines lack" names what a machine cannot use, and why. When git fails there in
+"machine check not passed" names each machine that gets no work, with every part
+that it lacks and why: see [Check a machine](#check-a-machine). "machines lack"
+names what else a machine cannot use, such as a secret, and why. When git fails in
 a repository, the line has the name of the machine, the repository and the words
-of git. `repository NAME` says that git cannot work in it at all, and the machine
-gets no work there until it is mended. A line about one worktree, or about the
+of git. `repository NAME` says that git cannot work in it at all. A line about one worktree, or about the
 commits of one story, holds no other story back. Satelle looks again by itself,
 and the line goes once git works. A worktree that was only half made, because its
 story was put on hold or serve ended meanwhile, is removed by Satelle, and the
@@ -82,6 +83,10 @@ satelle apply --repair "the script land is broken" --story sto_1    # the workfl
 - A repair is taken when this program cannot load the applied commit, or when `--story` names an open story of that
   workflow that stands still: at a parked step, on hold, or waiting for a change. When the workflow is broken and its story
   does not stop by itself, put it on hold first with `satelle hold ID REASON`.
+- A repair needs no machine. It works in the same way while no machine passes its
+  [check](#check-a-machine), as when the applied substrate names a wrong tool or its check script is broken: mend it, commit
+  it, put the story on hold and give `satelle apply --repair REASON --story ID`. Each machine then checks itself at once by
+  the mended substrate and takes work again without a restart.
 
 The factory can also say that only somebody with the right `manage` starts such a story: see "Who starts a change of the
 process" in [The files of a factory](SUBSTRATE.md). Everybody else
@@ -419,7 +424,7 @@ factory.
 - To start at boot, systemd must let your services linger, and a Mac must sign
   you in by itself, for which FileVault must be off. Only an administrator sets
   that: `install` prints the command and does not run it. What a machine without it
-  lacks is under [What only some work needs](MACHINES.md#what-only-some-work-needs).
+  lacks is under [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - Programs are found with the PATH of your login shell. It is read again each
   minute, and as soon as one of its folders is gone.
 - While a `satelle serve` started by hand works for a factory, the service
@@ -473,6 +478,46 @@ that nobody else asks for, and gives way as soon as your programs want it.
 - It does not reach containers that a step starts through Docker, which Docker
   starts in a group of its own. It also does not count against programs outside
   the systemd of your user, as in a session over ssh.
+
+## Check a machine
+
+A machine gets a step or a gate only while its machine check has passed. The check is the same for every machine, whether it
+is alone, a person joined it or a script started it, and it has these parts:
+
+- each program of `tools.toml`, in its version;
+- each agent of `agents.toml`, by a short question;
+- each repository of the factory: that it is there, and that its git remote takes a push, tried with `--dry-run`;
+- the script that `machine.check` names, where there is one: see
+  [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own).
+
+[What the machine check asks for](MACHINES.md#what-the-machine-check-asks-for) says what each part has to be.
+
+`satelle serve` runs it by itself, when it starts, when another commit of the factory is applied, and whenever a result is
+too old. To have all of it run now, on this machine or another one:
+
+```sh
+satelle machine check nuc
+```
+
+It takes any name by which `satelle status` calls the machine, needs a `satelle serve` here and there, and waits for the
+result. It prints a line for each part, with `passed`, or `failed` and why. It exits with 0 only when the check passed.
+
+- **One part fails, and the machine gets nothing**, also no work that could do without that part. The other machines go on.
+  What a secret of `satelle.toml` is needed for is no part: one that cannot be read keeps only the work away that names it.
+- **An agent** that is not signed in or not installed passes where its `fallback` answers, and one at its usage limit
+  passes too.
+- **A result holds** for 6 hours for an agent, 10 minutes for a tool, a push and the script, and one minute for the rest.
+  When it is older, the part is checked again and the work waits for that. Most are looked at again before, at half that
+  time. A part that failed is looked at again after 15 minutes for an agent, and after at most one minute for the others.
+- **What runs goes on** to its end when a check fails. Once a later check passes the machine gets work again, without a
+  restart.
+- `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
+  lacks and why, or says that the check has not ended.
+- A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
+- When no machine passes because the applied substrate is wrong, a person repairs it: see
+  [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
+
+Releases up to 2.3.225 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
 
 ## Put a story on hold
 
@@ -1916,7 +1961,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. The image hands it to git, and git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. The image hands it to git, and git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. It must be able to push to each repository: with one that may only read the [machine check](#check-a-machine) fails and the worker gets no work. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
@@ -1927,9 +1972,8 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
   it is started to [lead](#a-container-that-leads). Until that works it tries again
   every 30 seconds.
 - Then it clones each repository that has `repositories.NAME.url`, installs the
-  [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once it
-  has checked its agents, tools, repositories and the hub, and only the work
-  that they allow.
+  [tools](SUBSTRATE.md#toolstoml) and runs `satelle serve`. It takes work once
+  its [machine check](#check-a-machine) has passed.
 - `docker logs` and `docker exec CONTAINER satelle status` name what failed and
   why. The page of the factory does too, as long as the hub can be reached.
 - `docker stop` hands back what runs and leaves the factory. What a killed
@@ -2003,8 +2047,9 @@ secret, and nothing can be changed through the port.
   is told to stop. Then the container ends with the exit code of the worker. A
   service that only watches the container starts it anew then.
 - A step of the start that fails is tried again, and a step that takes long is
-  waited for: both are 200. So is a missing tool or repository, because the
-  worker does its other work. `satelle status` and the page name what is missing.
+  waited for: both are 200. So is a [machine check](#check-a-machine) that fails: the
+  worker gets no work, but it checks itself again and needs no new start.
+  `satelle status` and the page name what is missing.
 
 ### In a container service
 
@@ -2200,11 +2245,11 @@ satelle worker nuc --tools    # also installs there what is missing of tools.tom
 - A tool that is missing there, or of another version, is installed after a `yes`,
   or with `--tools`: from the address in the list, after its sha256, and for
   Satelle alone. The programs that are there stay as they are. While one is
-  missing it says what the machine can do without it.
+  missing the machine gets no work, and it says so.
 - Run it again at any time: it mends what is not right. Files that are not
   committed there, and a factory of another name, are left as they are.
 - The service ends with the ssh session until an administrator lets it linger, see
-  [What only some work needs](MACHINES.md#what-only-some-work-needs).
+  [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
   The command is printed: `sudo loginctl enable-linger NAME`.
 - `satelle worker --here` is the half that ssh runs there, and not for you.
 
@@ -2703,7 +2748,7 @@ satelle update
   program that runs it, and keeps the one before as `<name>.prev` beside it.
   When nothing is newer it says so. When a check fails, nothing is changed.
 - You must be able to write the folder of the program, and its file system must take
-  hard links, see [What only some work needs](MACHINES.md#what-only-some-work-needs).
+  hard links, see [What a machine can do without](MACHINES.md#what-a-machine-can-do-without).
 - It touches no sign-in, factory or role, and does not ask the hub.
 - A `satelle serve` that runs sees that its program was replaced, by this
   command or any other way. Within seconds it goes on as the new program in the

@@ -75,13 +75,15 @@ func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
 	hold := filepath.Join(w.stage, "hold", "coder-model")
-	w.write(hold, "")
 	w.serve()
-	w.until("the check is held open", func() bool { return w.checks("coder-model") == 1 })
+	w.until("the machine has passed its check", func() bool { return w.checks("coder-model") != 0 && len(w.status().Unpassed) == 0 })
+	w.write(hold, "")
+	held := w.checks("coder-model") + 1
+	w.until("a later check is held open", func() bool { return w.checks("coder-model") == held })
 	one := w.story("Part one", part("one", "2", "2"))
 	w.at("done", one)
-	if n := w.checks("coder-model"); n != 1 {
-		t.Fatalf("the agent was asked %d times, so the check did not run beside the story", n)
+	if n := w.checks("coder-model"); n != held {
+		t.Fatalf("the agent was asked %d times and not %d, so the check did not run beside the story", n, held)
 	}
 	w.must(os.Remove(hold))
 	two := w.story("Part two", part("two", "2", "2")+"\npause 5")

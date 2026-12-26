@@ -51,17 +51,28 @@ worker image, see [In a container service](RUN.md#in-a-container-service). The l
 machine needs were not measured. The clones, the tools, a worktree for each item at once, and what the agents and the
 commands use come on top of the image.
 
-### What only some work needs
+### What the machine check asks for
 
-A machine without one of these still does its other work.
+Every machine that takes work needs all of this. It is checked on each machine in the same way, whoever started it, before
+it gets its first step or gate and again while it works: see [Check a machine](RUN.md#check-a-machine). A machine that
+lacks one of these gets no step and no gate at all, also none that could do without it, until a later check passes.
+
+| Part of the check | What it has to be |
+|---|---|
+| Each program of [tools.toml](SUBSTRATE.md#toolstoml) | In the version that is named there. |
+| Each agent of [agents.toml](SUBSTRATE.md#agentstoml) | Its program is installed and signed in, by a person or with the variables of `agents.NAME.sign_in`, reaches the addresses that it calls, and answers a short question. An agent at its usage limit passes. So does one that is not signed in or not installed, as long as its `agents.NAME.fallback` answers there: the fallback then does its work. |
+| Each repository of the factory | It is there, and its git remote takes a push. That is tried with `git push --dry-run`, which changes nothing. A token that only reads is not enough. A repository without a git remote has no push to try, but on a machine that `satelle worker --start` started it fails. |
+| The script of `machine.check` | It exits with 0, where the factory names one. It is the place for what no file of the factory names, such as docker, a browser or a database: see [A check of the factory's own](SUBSTRATE.md#a-check-of-the-factorys-own). |
+
+### What a machine can do without
+
+These are no part of the check. The table says what follows when one is missing.
 
 | Need | What a machine without it does not get |
 |---|---|
-| An agent program, signed in by a person or with the variables of `agents.NAME.sign_in`, and the addresses that it calls | The steps, gates and reviews of that agent. Where the program is there and only not signed in, its `agents.NAME.fallback` does them, if that works there. |
-| The right to push to a repository | A machine started with `satelle worker --start` tries it by itself. When it only reads, it gets the gates and the commands without `writes`, and no step of an agent and no command with `writes`. When it cannot even read, it gets nothing in that repository. On a machine that joined in another way the right is not tried beforehand: unless that machine is prime, a result whose commit it cannot push does not count, and the work is done again. |
 | The right of its person in the factory: `manage` to `lead`, `change` to `work`, `contribute` to `own` | Without `manage` it is never prime. With `contribute` alone it gets only the work of stories that its person contributes to, and no secret. With less it gets no work. See [Sign a machine in](RUN.md#sign-a-machine-in). |
 | `user.name` and `user.email` of git | No work is kept away, but a script that commits or merges fails. `satelle doctor` names what is not set. The worker image has both. |
-| `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. The work that needs the tool does not come. |
+| `tar`, and `xz` for an archive that is packed with it | Satelle cannot install a tool that comes as such an archive. Until the tool is there in another way the machine check fails. |
 | For [the service](RUN.md#the-service): systemd of the user or launchd, a login shell that says its PATH, and leave to start at boot | Without systemd or launchd the service cannot be set up, and `satelle serve` does all the work. Until the login shell says its PATH, the service works for no factory. Without the leave it starts only when the user signs in, and may end with the session. |
 | ssh to the machine without a password | Nothing. Only `satelle worker MACHINE` needs it, to set the machine up. |
 | The address of the releases: GitHub, or the one in `SATELLE_RELEASE_BASE` | Nothing, as long as its release can read the applied commit. Only the install, `satelle update` and `machine.follow_prime` need it. A machine whose release is too old for that commit gets no work until it has a newer one. |
@@ -72,14 +83,13 @@ A machine without one of these still does its other work.
 
 What one factory needs beyond this stays in that factory, and is not listed here:
 
-- **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, each in the version that is named there, and the addresses that
-  they come from. A machine that lacks one gets no script and no agent that may run scripts. A tool that is also the
-  program of an agent keeps no script away.
+- **The programs of [tools.toml](SUBSTRATE.md#toolstoml)**, and the addresses that they come from. They are parts of the
+  machine check.
 - **The programs of `secrets.NAME.command`**, with a sign-in of their own where they need one. A machine on which one gives
   nothing gets no step and no gate that names this secret.
-- **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Satelle
-  cannot see that it is missing, so the step or gate names a label. See
-  [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
+- **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Where
+  every machine must have it, the script of `machine.check` looks for it. Where only some have it, the step or gate names a
+  label. See [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
 - **A load that can be read**, where the factory sets a limit for it. Satelle reads it in `/proc`, so on Linux alone. Where
   it cannot be read, a limit of `machine.pressure` lets no new item start, and one that was set under `machine.load`
   counts as passed, which leaves the machine one item. See
@@ -95,10 +105,10 @@ up beforehand:
 1. It signs in, clones the factory and joins it. It hands the role of prime back, unless `SATELLE_DOES` is `lead`. Each of
    these is tried again until it works.
 2. It clones each repository that has `repositories.NAME.url`, and installs the programs of `tools.toml`, in up to three
-   attempts. What is still missing then keeps only the work away that needs it.
+   attempts. What is still missing then fails the machine check.
 3. It goes on as `satelle serve`, so it needs no service. It records for the agent programs that they may trust the folders
    in which they work.
-4. It checks its agents, tools, repositories and access to git, and takes work only after that.
+4. It runs the machine check, and takes work only once that has passed.
 
 It does not install `satelle` or git, gives git no access and signs no agent program in. It installs an agent program only
 when `tools.toml` lists it.
@@ -197,7 +207,7 @@ Change one thing, and watch it for a day before the next.
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 
 It is broken and not busy when it also fails with nothing beside it, when `satelle status` lists something under
-"machines lack", or when `satelle doctor` names a fault. More room does not help then.
+"machine check not passed" or "machines lack", or when `satelle doctor` names a fault. More room does not help then.
 
 A longer limit hides a busy machine and does not mend it. First let fewer items run there, and then look at the limit.
 
@@ -311,7 +321,7 @@ satelle remote start box
   them. `ssh box` must work without a question. Use a user of its own there, with nothing else to lose.
 - The worker must outlive the ssh session that started it. An administrator allows that once with
   `sudo loginctl enable-linger NAME`, where NAME is that user.
-- For the steps of an agent see [What only some work needs](#what-only-some-work-needs). With the label `heavy` it takes
+- Its agents must answer there too, see [What the machine check asks for](#what-the-machine-check-asks-for). With the label `heavy` it takes
   the steps and gates that name it, and also those that name none. A step that it can never do names a label that it
   does not carry.
 - A machine that is switched off between uses is switched on by a command of yours before the ssh line in `box-start`, and

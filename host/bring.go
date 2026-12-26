@@ -47,20 +47,9 @@ func (p place) publish(ctx context.Context, commit string) error {
 }
 
 func (f *Factory) brings(ctx context.Context, p place, commit string) error {
-	err := f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
-		err := p.publish(ctx, commit)
-		if err != nil && f.able.reads(remoteOf(p.name)) {
-			return errors.New(err.Error())
-		}
-		return err
+	return f.minds(ctx, "the commits of "+p.id+" at the git remote of "+repositoryOf(p.name), stuck{item: p.id, name: p.name, repository: p.repository, try: func(ctx context.Context) error {
+		return p.publish(ctx, commit)
 	}})
-	if err == nil || !f.able.reads(remoteOf(p.name)) {
-		return err
-	}
-	if remote, unknown := p.repository.remote(ctx); unknown == nil && p.repository.landed(ctx, remote, p.id, commit) {
-		return nil
-	}
-	return err
 }
 
 func (r Repository) landed(ctx context.Context, remote, id, commit string) bool {

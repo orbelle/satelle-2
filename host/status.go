@@ -58,6 +58,7 @@ type Status struct {
 	Lacks        []cloud.Lack    `json:",omitempty"`
 	Parallel     *Parallel       `json:",omitempty"`
 	Remotes      *Remotes        `json:",omitempty"`
+	Unpassed     []Unpassed      `json:",omitempty"`
 	Settings     []Setting       `json:",omitempty"`
 	Unheard      []Unheard       `json:",omitempty"`
 	Messages     []Line          `json:",omitempty"`
@@ -266,7 +267,14 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Change, s.Serves = now.Change, now.Version
 	}
 	if serving {
-		s.Lacks, s.Shared = f.lacking(), f.shared()
+		s.Lacks, s.Shared = WithoutParts(f.lacking(), f.keptCheck()), f.shared()
+	}
+	if lacks == nil {
+		var all []cloud.Host
+		if joined != nil {
+			all = joined.Hosts
+		}
+		s.Unpassed = f.unpassed(all)
 	}
 	titles := map[string]string{}
 	asides, listed := map[string]engine.Aside{}, map[string]bool{}
@@ -428,7 +436,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
 					answers[pieceOf(a)] = forLabel(a, why)
 				} else {
-					answers[pieceOf(a)] = f.toolless(ctx, a)
+					answers[pieceOf(a)] = f.checkHolds()
 				}
 			}
 			if !limited[pieceOf(a)] {
@@ -655,13 +663,13 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if err != nil {
 		return err.Error(), false
 	}
+	if why := f.checkHolds(); why != "" {
+		return why, false
+	}
 	if why := f.paced(c, a); why != "" {
 		return why, true
 	}
 	if _, why := f.suits(cloud.Host{This: true}, a, f.isLate(a)); why != "" {
-		return why, false
-	}
-	if why := f.toolless(ctx, a); why != "" {
 		return why, false
 	}
 	name, why := f.doneAlone(ctx, a)
@@ -672,20 +680,15 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	return f.room(ctx, a)
 }
 
-func (f *Factory) toolless(ctx context.Context, a engine.Action) string {
-	needs, err := f.toolNeeds(ctx, a)
-	if err != nil {
-		return err.Error()
-	}
-	if len(needs) == 0 || !f.Serving() {
+func (f *Factory) checkHolds() string {
+	if !f.Serving() {
 		return ""
 	}
-	for _, l := range f.lacking() {
-		if slices.Contains(needs, l.What) {
-			return fmt.Sprintf("%sit has not got %s: %s", nobody, l.What, l.Why)
-		}
+	why, is, _ := withheld(cmp.Or(f.keptCheck(), &cloud.Check{State: cloud.CheckRuns}))
+	if is == wanting {
+		why = nobody + why
 	}
-	return ""
+	return why
 }
 
 func forLabel(a engine.Action, why string) string {
