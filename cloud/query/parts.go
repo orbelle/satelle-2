@@ -175,7 +175,7 @@ var parts = []part{
 		field(text, "trial: the commit whose process it tries, for a trial", func(s story) any { return trialOf(s.Item) }),
 		field(truth, "process: whether it changes the process of the factory", func(s story) any { return s.Process }),
 	}},
-	{name: "actions", says: "what waits for the word of the operator or the orchestrator, and the blockers and limits that satelle found", short: "id item title kind for since", each: eachAction, fields: []column{
+	{name: "actions", says: "what waits for the word of the operator or the orchestrator, and the blockers and limits that satelle found or somebody raised", short: "id item title kind for since", each: eachAction, fields: []column{
 		field(number, "id: its number, to answer it. A blocker or limit takes no answer", func(a action) any { return int64(a.ID) }),
 		field(text, "item: the item it is about, none for a blocker or limit", func(a action) any { return a.it.ID }),
 		field(text, "title: what is asked, or what is wrong", func(a action) any { return a.Title }),
@@ -203,7 +203,8 @@ var parts = []part{
 		field(text, "follows: what follows from a blocker or limit", func(a action) any { return a.trouble.Follows }),
 		field(instant, "until: until when a blocker or limit lasts, if that is known", func(a action) any { return a.trouble.Until }),
 		field(texts, "machines: the machines that a blocker or limit is about", func(a action) any { return a.machines }),
-		field(texts, "stops: the items that a blocker or limit stops or slows", func(a action) any { return a.trouble.Items }),
+		field(texts, "stops: the items that a blocker or limit stops or slows", func(a action) any { return a.trouble.Stories() }),
+		field(nested, "raised: who raised a blocker or limit, or joined it: by, as (agent, orchestrator, or none for a person), item, step, kind, at, wrong and mends", func(a action) any { return raisedOf(a.trouble) }),
 	}},
 	{name: "messages", says: "what was written to the orchestrator, and with people outside", short: "id item from at text state", each: eachMessage, fields: []column{
 		field(number, "id: its number, to answer it", func(m message) any { return int64(m.ID) }),
@@ -453,6 +454,25 @@ func optionsOf(options []engine.Option) any {
 	all := []optionSaid{}
 	for _, o := range options {
 		all = append(all, optionSaid(o))
+	}
+	return all
+}
+
+type raisedSaid struct {
+	By    string    `json:"by"`
+	As    string    `json:"as"`
+	Item  string    `json:"item"`
+	Step  string    `json:"step"`
+	Kind  string    `json:"kind"`
+	At    time.Time `json:"at"`
+	Wrong string    `json:"wrong"`
+	Mends string    `json:"mends"`
+}
+
+func raisedOf(t engine.Trouble) any {
+	all := []raisedSaid{}
+	for _, r := range t.Raised {
+		all = append(all, raisedSaid{r.By, r.As, r.Item, r.Step, r.Kind, r.At, r.Wrong, r.Mends})
 	}
 	return all
 }

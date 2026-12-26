@@ -189,6 +189,11 @@ func (f *Factory) Ask(id, file string, by engine.Actor) (uint64, error) {
 	return f.Book.Ask(id, *call, by)
 }
 
+func (f *Factory) Raise(r engine.Raising, same uint64, by engine.Actor) (uint64, error) {
+	r.Kind, r.Wrong, r.Mends = veil(r.Kind), veil(r.Wrong), veil(r.Mends)
+	return f.Book.Raise(r, same, by)
+}
+
 func (f *Factory) Reply(action uint64, answer, note string, by engine.Actor) error {
 	return f.Book.Reply(action, answer, veil(note), by)
 }
@@ -365,6 +370,8 @@ var carrying = []string{"message receive", "message take", "message sent", "mess
 
 func MayAct(c Caller, act string) error {
 	switch {
+	case c.Inside == ofAgent && act == "raise":
+		return nil
 	case c.Inside == ofAgent:
 		return fmt.Errorf("%s is refused: this is an agent's session, which reports only through its own verdict", act)
 	case c.Inside == ofGate:

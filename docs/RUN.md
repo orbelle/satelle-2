@@ -161,6 +161,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   satelle order sto_3 sto_1 --for 412
   satelle start release --for 412
   satelle ask sto_1 action.toml --for 412
+  satelle raise limit --story sto_1 --for 412 "the price list is late"
   satelle story new story.toml --for 412
   satelle story revise sto_1 story.toml --for 412
   satelle story tag sto_1 --add urgent --for 412
@@ -1671,6 +1672,35 @@ the machines, and the stories that it stops or slows.
 
 Update every machine of the factory and its server before the first one is raised: an earlier program refuses a ledger
 with a record that it does not know.
+
+An agent, the orchestrator or a person of the factory raises one too, for what Satelle cannot see:
+
+```sh
+satelle raise limit --story sto_1 --mends "a faster disk" "The tests take an hour"
+satelle raise blocker "The account of the shop is closed"
+satelle raise blocker --story sto_2 --same 412 "sto_2 needs the quill as well"
+```
+
+- Nothing stops or ends by it: the agent goes on with its work, and the story stays where it is. An agent that cannot go
+  on ends its step as before, with its verdict or an action.
+- What is wrong is always needed, also with `--same`. Its first line is the title and the rest the reason. Without it, or
+  with another kind than `blocker` or `limit`, the command is refused with the reason.
+- An agent of a step or a gate raises about the item that it works on, from any machine. The machine that is prime
+  records it, and the same command twice in one session is one action. When no prime answers within two minutes, the
+  command ends with 75 and nothing is kept for later.
+- The orchestrator and a person do it on the machine that is prime, with the right `change`. Without `--story` it is about
+  the factory.
+- `satelle status`, `satelle log` and `raised` in the part `actions` of `satelle query` say who raised it: the agent with
+  its story and step, the orchestrator with the name of its session, or the person.
+- It is for the orchestrator, whoever raised it. `--same` joins an open blocker or limit that has the same cause: it keeps
+  its number and gets the story, and is for the orchestrator from then on, also when it was for `nobody`. It is a
+  `blocker` when one of those who raised it says so. An action of the kind `do`, `decide` or `allow` cannot be joined.
+- One about stories ends by itself, within seconds, when the last of them has ended. One that joined an action of Satelle
+  ends with the cause of that action. One about the factory stays open for now: nothing ends it yet.
+- The pages of the factory do not show what was raised in this way yet.
+
+Update the server and every machine before the first one is raised by hand. An older prime ends it at once, and an older
+server drops what an agent on another machine says.
 
 ## When you are asked for permission
 

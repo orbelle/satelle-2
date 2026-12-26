@@ -90,4 +90,11 @@ func TestAnAnswerToABlockerIsRefusedWithWhatEndsIt(t *testing.T) {
 	w.refused(w.book.Withdraw(id, "it is there", orchestrator), want)
 	w.finds()
 	w.refused(w.book.Reply(id, "done", "it is there", owner), "there is no open action")
+	w.create("sto_1", Created{})
+	about := w.raisesAs(orchestrator, limitOn("sto_1"), 0)
+	w.refused(w.book.Reply(about, "done", "it is there", owner), fmt.Sprintf("action %d is a limit that %s raised: it takes no answer, and ends by itself when no story that it is about is open: sto_1", about, orchestrator.Name))
+	factory := w.raisesAs(orchestrator, limitOn(""), 0)
+	if err := w.book.Reply(factory, "done", "it is there", owner); err == nil || !strings.HasSuffix(err.Error(), "raised: it takes no answer") {
+		t.Errorf("an answer to one about the factory gets %v", err)
+	}
 }

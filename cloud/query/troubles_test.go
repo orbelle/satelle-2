@@ -184,6 +184,24 @@ func TestATroubleOfAnItemThatAlreadyWaitsAsAnActionIsNotListedAgain(t *testing.T
 	}
 }
 
+func TestAnActionThatSomebodyRaisedIsListedWhileItsStoryWaitsForAnother(t *testing.T) {
+	t.Parallel()
+	f := facts(asksThem("sto_a"))
+	f.Due = func() ([]engine.Action, error) {
+		return []engine.Action{{Item: "sto_a", Step: "open", Kind: engine.KindWait}}, nil
+	}
+	f.State.Troubles = []engine.Trouble{{ID: 21, Key: "step-sto_a", Kind: engine.KindBlocker, For: engine.ForOrchestrator, Title: "cannot be done", Items: []string{"sto_a"},
+		Raised: []engine.Raising{{Kind: engine.KindBlocker, By: "scribe", As: engine.RaisedByAgent, Item: "sto_b", Step: "open", At: noon, Wrong: "No ink", Mends: "a bottle"}}}}
+	rows := rowsOf(t, f, `"actions":{"give":["stops","raised"],"order":["id"]}`)
+	if len(rows) != 2 || fmt.Sprint(rows[0]["stops"]) != "[sto_a sto_b]" {
+		t.Fatalf("these are listed: %v", rows)
+	}
+	want := map[string]any{"by": "scribe", "as": "agent", "item": "sto_b", "step": "open", "kind": "blocker", "at": noon.Format(time.RFC3339), "wrong": "No ink", "mends": "a bottle"}
+	if got := fmt.Sprint(rows[0]["raised"]); got != fmt.Sprint([]any{want}) {
+		t.Errorf("who raised it is %s, and not %v", got, want)
+	}
+}
+
 func TestABlockerIsGivenOnlyToWhoMaySeeTheFactory(t *testing.T) {
 	t.Parallel()
 	f := facts(asksThem("sto_mine"), story("sto_theirs", "open", time.Hour))

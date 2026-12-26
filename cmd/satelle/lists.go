@@ -739,22 +739,35 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 		lasts += ", until " + clock(t.Until)
 	}
 	under := append([]string{t.Follows}, strings.Split(t.Reason, "\n")...)
-	under = append(under, lasts)
+	if t.Key != "" {
+		under = append(under, lasts)
+	}
 	if len(t.Machines) != 0 {
 		under = append(under, "machines: "+t.Named(func(name string) string { return cloud.Called(name, hosts) }))
 	}
-	if len(t.Items) != 0 {
+	if len(t.Stories()) != 0 {
 		under = append(under, stopsOf(t))
+	}
+	for _, r := range t.Raised {
+		under = append(under, "raised by "+r.Who()+", "+clock(r.At))
+		if title, rest := r.Words(); t.Key != "" || title != t.Title || rest != t.Reason {
+			under = append(under, strings.Split(r.Wrong, "\n")...)
+		}
+		if r.Mends != "" {
+			under = append(under, mendedBy(r))
+		}
 	}
 	return plainly(under...)
 }
+
+func mendedBy(r engine.Raising) string { return "what would mend it: " + r.Mends }
 
 func stopsOf(t engine.Trouble) string {
 	holds := "slows "
 	if t.Kind == engine.KindBlocker {
 		holds = "stops "
 	}
-	return holds + strings.Join(t.Items, ", ")
+	return holds + strings.Join(t.Stories(), ", ")
 }
 
 func details(s host.Status, e engine.Entry) (lines []detail) {
@@ -1439,10 +1452,16 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
-		var was struct{ Was string }
+		var was struct {
+			Was   string
+			Added *engine.Raising
+		}
 		json.Unmarshal(e.Evidence, &t)
 		json.Unmarshal(e.Evidence, &was)
 		_, act, _ := strings.Cut(e.Did, ".")
+		if was.Added != nil && e.Did == engine.OpTroubleChanged {
+			act = "joined"
+		}
 		what = []string{act, t.Kind}
 		if was.Was != "" && was.Was != t.Kind {
 			what = []string{act, "from", was.Was, "to", t.Kind}
@@ -1450,7 +1469,13 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		what = append(what, "for", t.For+":", plain(t.Title))
 		if e.Did != engine.OpTroubleEnded {
 			said.Reason = strings.TrimSuffix(t.Follows+": "+t.Reason, ": ")
-			if len(t.Items) != 0 {
+			if r := was.Added; r != nil {
+				said.Reason = "raised by " + r.Who() + ": " + plain(strings.TrimSpace(r.Wrong))
+				if r.Mends != "" {
+					said.Reason += "; " + mendedBy(*r)
+				}
+			}
+			if len(t.Stories()) != 0 {
 				said.Reason += "; " + stopsOf(t)
 			}
 		}

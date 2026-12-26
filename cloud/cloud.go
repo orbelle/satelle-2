@@ -922,6 +922,8 @@ func (s Story) Named() string {
 	return strings.TrimSpace(first)
 }
 
+const OrderTrouble = "trouble"
+
 type Order struct {
 	ID    string `json:"id"`
 	What  string `json:"what"`
@@ -930,7 +932,17 @@ type Order struct {
 	Code  *Code  `json:"code,omitempty"`
 	Host  int64  `json:"host,omitempty"`
 
-	Process bool `json:"process,omitempty"`
+	Process bool   `json:"process,omitempty"`
+	Raise   *Raise `json:"raise,omitempty"`
+}
+
+type Raise struct {
+	Kind    string `json:"kind"`
+	Wrong   string `json:"wrong"`
+	Mends   string `json:"mends,omitempty"`
+	Same    uint64 `json:"same,omitempty"`
+	Agent   string `json:"agent"`
+	Session string `json:"session"`
 }
 
 type Answer struct {

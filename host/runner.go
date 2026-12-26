@@ -244,6 +244,7 @@ func (f *Factory) setting(ctx context.Context, a engine.Action) (setting, error)
 		"SATELLE=" + program,
 		"SATELLE_FACTORY=" + f.Root,
 		"SATELLE_ITEM=" + a.Item,
+		"SATELLE_AGENT=" + a.Agent,
 		"SATELLE_TITLE=" + s.item.Title,
 		"SATELLE_STORY=" + story,
 		"SATELLE_CATEGORY=" + s.item.Category,
