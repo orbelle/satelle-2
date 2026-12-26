@@ -195,7 +195,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.page("asking", asks))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.page("item", queueView))
-	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance} {
+	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance, atWorkflows} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
@@ -212,6 +212,7 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atWorkflows, h.page("workflows", workflows))
 	mux.HandleFunc("GET "+Root+"{factory}/stories", h.search(h.page("stories", h.stories)))
 	mux.HandleFunc("GET "+Root+"{factory}/stories/{item}", h.either(h.page("story", story), h.own("own-story", engine.RightFollow, h.ownStory)))
 	mux.HandleFunc("POST "+Root+"{factory}/stories/{item}", h.write("story", story))

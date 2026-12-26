@@ -250,6 +250,14 @@ details .write { margin-top: var(--space-3); }
 .epics .bar:has(g:hover) g:not(:hover) text { visibility: hidden; }
 .epics .bar g:focus-visible { outline: none; }
 .epics .bar g:focus-visible rect { stroke: var(--ink); stroke-width: 2px; }
+.flows th:nth-child(1) { width: 30%; }
+.flows .row .starts { white-space: normal; overflow-wrap: anywhere; font-size: var(--text-meta); }
+.flow { list-style: none; margin: var(--space-4) 0 0; padding: 0; overflow-wrap: anywhere; }
+.flow .joint { display: block; width: 12px; height: 20px; margin-left: var(--space-5); fill: none; stroke: var(--muted); stroke-width: 1.5; }
+.flow .step { display: grid; grid-template-columns: minmax(0, 26rem) minmax(0, 1fr); align-items: center; gap: var(--space-1) var(--space-4); }
+.flow .does { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.flow span { display: block; font-size: var(--text-meta); }
+.flow .ways { color: var(--muted); }
 .legend { display: flex; flex-wrap: wrap; gap: var(--space-1) var(--space-4); list-style: none; margin: 0 0 var(--space-3); padding: 0; font-size: var(--text-meta); }
 .legend li { display: flex; align-items: center; gap: var(--space-2); }
 .legend li::before { content: ""; width: 12px; height: 12px; background: currentColor; }
@@ -391,6 +399,10 @@ article.message { margin: var(--space-3) 0 0; }
   .schedules .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .schedules .row :is(.when, .next) { grid-column: 1 / -1; font-size: var(--text-meta); }
   .schedules .row .next::before { content: "next: "; color: var(--muted); }
+  .flows .row { display: block; }
+  .flows .row td { display: block; }
+  .flow .step { grid-template-columns: minmax(0, 1fr); padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  .flow .does { padding: 0; border: 0; }
   .epics > tbody > .row { display: grid; grid-template-columns: minmax(0, 1fr) auto; }
   .epics > tbody > .row > .share { grid-area: 1 / 2; }
   .epics > tbody > .row > :is(.progress, .numbers) { grid-column: 1 / -1; }

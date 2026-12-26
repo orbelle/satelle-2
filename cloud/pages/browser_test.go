@@ -106,7 +106,7 @@ func TestARowAndAChipAnswerToClickAndEnterAC3(t *testing.T) {
 	c.Wait("document.URL.includes('q=&') && document.querySelectorAll('tr.row').length === 1")
 }
 
-var unreadable = fmt.Sprintf(browsertest.Unreadable, ".site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .where *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .entries > p, .entries > p *")
+var unreadable = fmt.Sprintf(browsertest.Unreadable, ".site-header *, .to-status, .views *, .labels *, .tabs *, .search *, .picked *, .rows *, .where *, .tile *, .sure *, .made *, .invite *, .panel .filters *, .message *, .flow *, .entries > p, .entries > p *")
 
 func TestTheListIsReadableAC5(t *testing.T) {
 	c, _ := gallery(t).chromium("/f/fac_1/stories?category=verse")
@@ -688,7 +688,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 					Beside: counts.length === 1 && counts[0].innerText === '2 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
-			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 9 {
+			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 10 {
 				t.Errorf("%s: the menu is %+v", at, menu)
 			}
 			c.Run("(() => { const e = document.querySelector('.views'); e.tabIndex = -1; e.focus(); })()", nil)

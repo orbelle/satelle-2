@@ -40,7 +40,10 @@ const (
 	noLonger = "It is not asked any more."
 )
 
-var kindQueue = strings.TrimSuffix(queueKey(""), "-")
+var (
+	kindQueue    = strings.TrimSuffix(queueKey(""), "-")
+	kindWorkflow = strings.TrimSuffix(workflowKey(""), "-")
+)
 
 var kindsOf = map[string][]string{
 	atMachines:    {kindMachine, kindRemote, kindSchedule},
@@ -50,6 +53,7 @@ var kindsOf = map[string][]string{
 	atEpics:       {kindEpic},
 	atPerformance: {kindRepository},
 	atQueues:      {kindQueue},
+	atWorkflows:   {kindWorkflow},
 }
 
 type address struct {
@@ -89,7 +93,7 @@ func addressed(path string, q url.Values) address {
 func viewAt(at, key string) string { return at + "/" + url.PathEscape(key) }
 
 func (k *kept) isList(path string) bool {
-	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
+	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance, atWorkflows}, path) {
 		return true
 	}
 	at, key, _ := strings.Cut(path, "/")
@@ -271,6 +275,9 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atPerformance:
 		_, content, _ := performance(k, r)
 		return rows(p.as(list, content).Performance())
+	case atWorkflows:
+		q := p.as(list, nil)
+		return rows(q.Flows(), q.Tasks())
 	}
 	switch c := p.Content.(type) {
 	case people:
@@ -421,6 +428,7 @@ type item struct {
 	Remove   *removal
 	Member   *member
 	Settings []settings
+	Drawing  []drawn
 }
 
 func thingAt(at, key string, list any) (thing, bool) {
@@ -501,6 +509,10 @@ func (p page) shown(t thing) *item {
 			found = true
 			v.Title = t.name
 			p.showRepository(v, t.name)
+		}
+	case kindWorkflow:
+		if _, found = p.kept.rules().Workflows[t.name]; found {
+			p.showWorkflow(v, t.name)
 		}
 	case kindTrouble:
 		id, _ := strconv.ParseUint(t.name, 10, 64)

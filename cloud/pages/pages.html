@@ -100,7 +100,7 @@
 {{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
 {{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
 {{else}}{{with .Over}}<p class="over" role="status">{{.}}</p>
-{{end}}<section class="panel"{{if not .Near.IsZero}} data-near="{{.Near.UTC.Format "2006-01-02T15:04:05Z"}}"{{end}}>{{range .Actions}}{{template "action" .}}{{end}}{{with .Says}}<p class="stands">{{.}}</p>{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
+{{end}}<section class="panel"{{if not .Near.IsZero}} data-near="{{.Near.UTC.Format "2006-01-02T15:04:05Z"}}"{{end}}>{{range .Actions}}{{template "action" .}}{{end}}{{with .Says}}<p class="stands">{{.}}</p>{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{with .Drawing}}{{template "flow" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
 {{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
 {{with .Within}}<section class="group">{{template "list" .}}</section>
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}
@@ -316,6 +316,17 @@
 {{end}}{{if not .Checked}}<p class="tone-waiting">Criteria needs the key <code>criteria.check</code>, which names the gate or step whose verdicts are the independent check.</p>
 {{end}}{{end}}{{template "list" .Performance}}
 {{template "close" .}}{{end}}
+
+{{define "workflows"}}{{template "open" .}}{{template "find" .}}
+<h1>Workflows and tasks</h1>
+<section class="group"><h2>Workflows</h2>
+{{template "list" .Flows}}</section>
+<section class="group"><h2>Tasks</h2>
+{{template "list" .Tasks}}</section>
+{{template "close" .}}{{end}}
+
+{{define "flow"}}<ol class="flow">{{range $i, $step := .}}<li>{{if $i}}<svg class="joint" viewBox="0 0 12 20" aria-hidden="true" focusable="false"><path d="M6 0v18M2 14l4 4 4-4"/></svg>{{end}}<div class="step"><div class="does"><b>{{.Name}}</b> <span>{{.Who}}</span>{{with .Checks}} <span>checks: {{.}}</span>{{end}}</div>{{if or .Fail .Stuck}} <div class="ways">{{with .Fail}}<span>on fail: {{.}}</span>{{end}}{{with .Stuck}} <span>on stuck: {{.}}</span>{{end}}</div>{{end}}</div></li>
+{{end}}</ol>{{end}}
 
 {{define "ask"}}<p>{{.What}}{{if not .Since.IsZero}}, since {{template "time" .Since}}{{end}}</p>
 {{with .Why}}<p>{{.}}</p>{{end}}{{end}}

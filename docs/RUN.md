@@ -724,8 +724,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
 - under the heading Operations: Epics, in a factory that names them, Performance, with
-  the number of its repositories, Machines and Agents once one is known, and Members
-  for those who may manage the factory
+  the number of its repositories, Workflows and tasks, Machines and Agents once one is known,
+  and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
   one with none has a 0. A story without a repository belongs to the one of the factory. That
@@ -929,6 +929,7 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 | Member, invitation, Slack channel | what can be changed of it |
 | Epic | its open stories |
 | Repository on Performance | each part of the period |
+| Workflow, task | what starts it, and its steps drawn one below the other |
 
 A field without a value is not there. A refresh keeps what you have typed and the place. When the item ends while it is
 open, or somebody else answers it, the view says so and stays. An address of before that opened a row, with `open=` in it, leads to the item. All
@@ -994,6 +995,11 @@ A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on the machine of a story or of an agent, or in the view of an item on a category or a tag,
 opens the search with it. So does "Its stories" in the view of an agent or of a machine. `stories?machine=NAME` finds what a machine works on, as the
 filter `machine` of the part `find` does for an AI client.
+
+Workflows and tasks shows how the applied version of the factory is built. Tasks has the workflows that a queue or a
+schedule names, and Workflows has the others, each with what starts it. An opened one draws the way of a story that
+passes everything. Each step says who does it and names its checks, and beside it stand the steps to which it goes on
+fail and on stuck. Other routes are not drawn. The page shows no story and nothing that runs, and changes nothing.
 
 Performance is experimental. It has a row for each repository of the factory and
 one for the factory itself, which is last and has the name that it has under Repos: lead
