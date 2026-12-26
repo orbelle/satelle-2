@@ -856,3 +856,58 @@ func TestALoneMachineThatDoesNotLeadDoesNotActAsPrime(t *testing.T) {
 	m.raise("sto_1")
 	m.until("it does the work", func() bool { return m.ended("sto_1") })
 }
+
+func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
+	t.Parallel()
+	const removed = "this machine was removed from this factory, and satelle join brings it back"
+	t.Run("one that works", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		fl, left := s.leaving()
+		a, b := fl.hosts[0], fl.hosts[1]
+		s.removes(a, 2)
+		b.says(removed)
+		b.until("what its step started has ended", func() bool { return allDead(left["sto_2"]) })
+		a.until("the prime takes the work back", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		for _, when := range []string{"while its serve runs", "without its serve"} {
+			if when == "without its serve" {
+				b.stop()
+			}
+			now, err := b.Status(t.Context())
+			must(t, err)
+			if !now.Joined.Removed || slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.This || h.ID == 2 }) {
+				t.Errorf("%s its status is %+v", when, now.Joined)
+			}
+		}
+		b.serve()
+		if got := a.did("sto_2", engine.OpStarted); slices.ContainsFunc(got[1:], func(a engine.Action) bool { return a.Worker == "host 2" }) {
+			t.Errorf("the removed machine was given work: %+v", got)
+		}
+		_, err := b.Join(t.Context(), b.server, "")
+		must(t, err)
+		if j := b.at(); j.Removed || !thisOf(j.Hosts).TakesAny() {
+			t.Errorf("once it has joined it stands as %+v", j)
+		}
+		a.until("it works again", func() bool {
+			got := a.did("sto_2", engine.OpStarted)
+			return len(got) > 1 && got[len(got)-1].Worker == "host 2"
+		})
+	})
+	t.Run("one that was alone", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		w := newSmall(t)
+		w.apply()
+		m := s.member(w, false)
+		_, err := m.Join(t.Context(), m.server, "")
+		must(t, err)
+		m.serve()
+		m.says("this machine is prime under number")
+		m.stop()
+		must(t, m.MayChange(t.Context(), "apply"))
+		s.removes(m, 1)
+		refused := m.MayChange(t.Context(), "apply")
+		holds(t, refused, "apply is refused here: ")
+		holds(t, refused, removed)
+	})
+}

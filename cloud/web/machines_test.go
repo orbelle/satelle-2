@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,9 +9,12 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
 func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
@@ -98,4 +102,43 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, `"prime":true`) }) {
 		t.Errorf("no machine was named prime:\n%s", strings.Join(at, "\n"))
 	}
+}
+
+func TestARemovedMachineLeavesThePagesTheIssuesAndTheAnswersForAnAIClient(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	if n, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)}); err != nil || !n.Prime {
+		t.Fatalf("the first machine is not prime: %+v %v", n, err)
+	}
+	other := signedIn(t, c.server, c.hub, c.ann)
+	n, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prime, gone := n.Hosts[0].ID, n.Hosts[1].ID
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = "+fmt.Sprint(gone), "UPDATE cloud.hosts SET seen = seen - interval '10 hours', serves = seen - interval '10 hours' WHERE host = "+fmt.Sprint(gone))
+	session := connected(t, c.Stage, c.server, c.ann)
+	seen := func() (in []bool) {
+		t.Helper()
+		for path, holds := range map[string]string{"machines": fmt.Sprintf(`id="machine-%d"`, gone), "status": "attic", "": fmt.Sprintf(`id="issue-away-%d"`, gone)} {
+			in = append(in, strings.Contains(c.ann.Open(c.server+"/f/north/"+path).Body, holds))
+		}
+		text, fault := called(t, session, "machines", map[string]any{"factory": "north"})
+		if fault {
+			t.Fatalf("the client is answered %s", text)
+		}
+		return append(in, strings.Contains(text, "attic"))
+	}
+	testutil.Until(t, 100*time.Millisecond, "the silent machine is on every page, an issue and in the answer", func() bool { return !slices.Contains(seen(), false) }, nil)
+	removes := func(id int64) *browsertest.Page {
+		view := fmt.Sprintf("/f/north/machines/machine-%d", id)
+		return c.ann.Submit(c.ann.Open(c.server+view+"?remove=1"), view+"/remove", nil)
+	}
+	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is prime and answers, so it cannot be removed") {
+		t.Errorf("the removal of the prime is answered %d:\n%s", page.Status, page.Body)
+	}
+	if page := removes(gone); page.Status != http.StatusSeeOther {
+		t.Fatalf("the removal is answered %d:\n%s", page.Status, page.Body)
+	}
+	testutil.Until(t, 100*time.Millisecond, "the removed machine is nowhere", func() bool { return !slices.Contains(seen(), true) }, nil)
 }

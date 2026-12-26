@@ -22,11 +22,12 @@ var (
 type Holder struct {
 	Account
 	Factory string
+	Host    int64
 }
 
 func (s *Server) Holder(ctx context.Context, token string) (h Holder, err error) {
-	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
-		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory)
+	err = s.pool.QueryRow(ctx, `SELECT a.id, `+called+`, c.factory, c.id FROM cloud.credentials c JOIN cloud.accounts a ON a.id = c.account
+		WHERE c.hash = $1 AND `+live, hash(token)).Scan(&h.ID, &h.Principal, &h.Factory, &h.Host)
 	return h, missing(err)
 }
 

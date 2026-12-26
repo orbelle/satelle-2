@@ -291,7 +291,7 @@ var parts = []part{
 		field(text, "did: what was done, as the log has it", func(e event) any { return strings.TrimPrefix(e.Operation, "engine.") }),
 		field(text, "item: the item it is about, or the number of the blocker or limit", func(e event) any { return e.Subject }),
 		field(text, "step: the step it was done at", func(e event) any { return e.Station }),
-		field(text, "machine: the machine that recorded it", func(e event) any { return cloud.Called(e.Host, e.f.Hosts) }),
+		field(text, "machine: the machine that recorded it", func(e event) any { return cloud.Called(e.f.State.Named(e.Host), e.f.Hosts) }),
 		field(text, "reason: the reason or the words that were given", func(e event) any { return e.reason() }),
 		field(nested, "evidence: all that was recorded with it", func(e event) any {
 			if !json.Valid([]byte(e.Evidence)) {

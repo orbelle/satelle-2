@@ -642,7 +642,7 @@ func workers(k *kept, it *engine.Item) []string {
 	var out []string
 	for _, a := range it.Open {
 		if a.Worker != "" {
-			out = append(out, cloud.Called(a.Worker, k.hosts))
+			out = append(out, k.called(a.Worker))
 		}
 	}
 	slices.Sort(out)

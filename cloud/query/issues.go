@@ -76,7 +76,7 @@ func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
 		all = append(all, Machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Remote: r})
 	}
 	for _, r := range state.OpenRemotes() {
-		if !shown[r.ID] {
+		if !shown[r.ID] && r.Host == "" {
 			all = append(all, Machine{Called: r.ID, Short: r.ID, Remote: r})
 		}
 	}

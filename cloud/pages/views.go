@@ -734,7 +734,7 @@ func (p page) workers(e placed) (all [][]chip) {
 		if l.Agent != "" {
 			who = p.called(ofAssignee, l.Agent, l.Agent)
 		}
-		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Worker), cloud.Short(l.Worker, p.Hosts))})
+		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Worker), p.kept.short(l.Worker))})
 	}
 	return all
 }

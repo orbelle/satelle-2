@@ -384,7 +384,7 @@ func (p page) asker(it *engine.Item, call *engine.OpenCall) [][]chip {
 	}
 	for _, e := range slices.Backward(log[:i]) {
 		if s := read(e); e.Operation == engine.OpStarted && s.Gate == "" {
-			return [][]chip{append(who, chip{Look: "name", Text: cloud.Short(s.Worker, p.Hosts), Whole: p.On(s.Worker)})}
+			return [][]chip{append(who, chip{Look: "name", Text: p.kept.short(s.Worker), Whole: p.On(s.Worker)})}
 		}
 	}
 	return [][]chip{who}

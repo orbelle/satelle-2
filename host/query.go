@@ -211,7 +211,7 @@ func (q *inquiry) machine(worker string) string {
 		name, _ := os.Hostname()
 		return name
 	}
-	return cloud.NameOf(q.hosts, id)
+	return cloud.Called(q.facts.State.Named(cloud.Host{ID: id}.Worker()), q.hosts)
 }
 
 func (q *inquiry) sees() error {

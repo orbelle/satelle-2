@@ -61,8 +61,15 @@
 {{end}}</table></div>
 {{else}}<p class="empty">{{.Empty}}</p>{{end}}{{end}}
 
-{{define "deeds"}}{{range .}}<p class="quiet">{{.Follows}}</p>
+{{define "deeds"}}{{range .}}{{template "deed" .}}{{end}}{{end}}
+
+{{define "deed"}}<p class="quiet">{{.Follows}}</p>
 <form class="filters" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}">{{range .Fields}}<input type="hidden" name="{{.Name}}" value="{{.Value}}">{{end}}<button type="submit" aria-label="{{.Label}}">{{.Button}}</button></form>
+{{end}}
+
+{{define "removal"}}{{$leave := .Href}}{{with .Deed}}<h2>{{$.Title}}</h2>
+{{template "deed" .}}<p><a href="{{$leave}}">Leave it as it is</a></p>
+{{else}}<p><a href="{{.Href}}">Remove</a></p>
 {{end}}{{end}}
 
 {{define "list"}}<div class="list">{{template "rows" .}}</div>{{template "cut" .}}{{end}}
@@ -95,7 +102,7 @@
 {{template "way" .Way}}{{with .Item}}{{template "title" .Title}}
 {{if .Gone}}<p class="over" role="status">{{.Gone}}</p>
 {{else}}<section class="panel">{{range .Actions}}{{template "action" .}}{{end}}{{with .Slots}}{{template "slots" .}}{{end}}{{with .Fields}}{{template "fields" .}}{{end}}{{range .Settings}}{{template "settings" .}}{{end}}{{with .Leads}}{{if .Href}}<p><a class="open-story" href="{{.Href}}">{{.Text}}</a></p>{{end}}{{end}}
-{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Member}}{{template "member" .}}{{end}}</section>
+{{template "sent" .Sent}}{{template "forms" .Do}}{{template "deeds" .Deeds}}{{with .Remove}}{{template "removal" .}}{{end}}{{with .Member}}{{template "member" .}}{{end}}</section>
 {{with .Within}}<section class="group">{{template "list" .}}</section>
 {{end}}{{end}}{{end}}{{template "close" .}}{{end}}
 

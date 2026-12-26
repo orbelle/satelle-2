@@ -1198,6 +1198,27 @@ func TestThePrimeKeepsWhatAMemberWroteInSlackAndWhatBecameOfAnAnswer(t *testing.
 	}
 }
 
+func TestThePrimeWritesWhoRemovedWhichMachineAndWhen(t *testing.T) {
+	t.Parallel()
+	w := newLetters(t)
+	at := time.Date(2026, 12, 26, 1, 2, 3, 0, time.UTC)
+	removal := cloud.Act{ID: "act_gone", By: "zed", What: cloud.ActMachine, At: "attic (host 5)", Made: at}
+	for range 2 {
+		must(t, w.obey(t.Context(), []cloud.Act{removal}))
+	}
+	events, err := w.Log("")
+	must(t, err)
+	events = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != removal.ID })
+	if len(events) != 1 {
+		t.Fatalf("the act that came twice is recorded as %+v", events)
+	}
+	var said engine.Removal
+	must(t, json.Unmarshal([]byte(events[0].Evidence), &said))
+	if e := events[0]; e.Operation != engine.OpRemoved || e.Actor != "zed" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || said != (engine.Removal{Worker: "host 5", Host: "attic (host 5)", At: at}) {
+		t.Errorf("the removal is the event %+v", e)
+	}
+}
+
 func TestThePrimeWritesWhoChangedTheConnectionToGitHub(t *testing.T) {
 	t.Parallel()
 	w := newLetters(t)

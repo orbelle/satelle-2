@@ -34,6 +34,11 @@ func Status(err error) int {
 	return f.Status
 }
 
+func Removed(err error) bool {
+	var f cloud.Fault
+	return errors.As(err, &f) && f.Removed
+}
+
 var ErrContent = errors.New("its content is not the one that the ledger recorded")
 
 type content struct {

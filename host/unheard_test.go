@@ -2,10 +2,13 @@ package host
 
 import (
 	"fmt"
+	"net/http"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -120,4 +123,51 @@ func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {
 	}
 	a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
 	fl.begins("sto_3", 1)
+}
+
+func (s *site) removes(at *member, id int64) {
+	s.t.Helper()
+	b := s.SignIn(at.server, cloudtest.Ann)
+	view := fmt.Sprintf("/f/trial/machines/machine-%d", id)
+	if page := b.Submit(b.Open(at.server+view+"?remove=1"), view+"/remove", nil); page.Status != http.StatusSeeOther {
+		s.t.Fatalf("machine %d is not removed: %d\n%s", id, page.Status, page.Body)
+	}
+}
+
+func TestTheWorkOfARemovedMachineStartsAgainAtOnce(t *testing.T) {
+	t.Parallel()
+	for name, prime := range map[string]bool{"a worker": false, "the prime": true} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			s := newSite(t, cloudtest.Migrated(t))
+			fl := outageOf(s, "")
+			gone, stays, id, its, other := fl.hosts[1], fl.hosts[0], int64(2), "sto_2", "sto_1"
+			if prime {
+				gone, stays, id, its, other = stays, gone, 1, other, its
+			}
+			fl.ready()
+			fl.works(fl.hosts[0], "sto_1")
+			fl.works(fl.hosts[1], "sto_2")
+			fl.hosts[0].sentAll()
+			called := cloud.NameOf(stays.role.known(), id)
+			gone.cutOff()
+			s.silent(time.Minute, int(id))
+			if prime {
+				s.namesAnother(stays)
+			}
+			stays.keepsWorkOf(id, time.Minute)
+			s.removes(stays, id)
+			stays.until("the work is given up", func() bool { return len(stays.did(its, engine.OpLapsed)) == 1 })
+			if why := stays.did(its, engine.OpLapsed)[0].Reason; !strings.Contains(why, called+" is no longer a machine of this factory") {
+				t.Errorf("the work was given up because %q", why)
+			}
+			stays.opens(other)
+			stays.opens(its)
+			stays.until("the work ends on the other machine", func() bool { return stays.ended(its) && stays.ended(other) })
+			fl.begins(its, 2)
+			if got := stays.finished(its, "first"); len(got) != 1 || len(stays.did(its, engine.OpLapsed)) != 1 {
+				t.Errorf("the step ended as %+v, and lapsed as %+v", got, stays.did(its, engine.OpLapsed))
+			}
+		})
+	}
 }

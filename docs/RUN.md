@@ -368,7 +368,8 @@ says it without the question, as a script has to:
   it, prime or not, and tries again at least once a minute until the git remote
   has it. An item that has waited ten minutes for such a commit is listed by
   `satelle status` under Actions, with the machine that did the work.
-- `satelle logout URL` ends the sign-in of a machine that is given away.
+- `satelle logout URL` ends the sign-in of a machine that is given away. To take one
+  out of a factory, [remove it](#remove-a-machine).
 
 To set up a machine with nobody there, make a key once on a machine that is
 signed in:
@@ -389,6 +390,25 @@ satelle login URL --key --key-from "read-secret nuc"
 - When a key is lost or no longer needed, find its name with `satelle key ls` and
   end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
   open the key on the page Settings and press Revoke.
+
+### Remove a machine
+
+To take a machine out of a factory, open it on the page Machines, press Remove and
+confirm. You need the right `manage`.
+
+- It leaves every list of machines, with its issues, and gets no more work of this
+  factory. What it worked on starts again on another machine at once.
+- When it still runs, the server refuses it, and `satelle status` there says that it
+  was removed.
+- The machine that is prime and answers cannot be removed. Stop its serve, or run
+  `satelle hand-back` there, and remove it once it is not prime any more.
+- Its sign-in and its other factories stay as they are. To end the sign-in too, run
+  `satelle logout URL` there, or `satelle key revoke NAME` for the key that signed it in.
+- The stories and `satelle log` still name it, and the log says who removed it and when.
+- To bring it back, run `satelle join` in its checkout of the factory. It is listed
+  again and gets work.
+- A worker in a container joins each time it starts. Stop the container before you
+  remove it.
 
 ## The service
 
@@ -2311,7 +2331,8 @@ is a worker in a container: it keeps to its lease as if there were others.
   `satelle.toml`. After that the prime starts the work again, and a result that
   comes later does not count. Until it is heard, the machine gets no new work.
 - A machine that says itself that it stops or hands its work back is not waited
-  for: its work is started again at once.
+  for: its work is started again at once. Nor is one that was
+  [removed](#remove-a-machine).
 - `satelle status` says of a machine that is waited for since when it is not
   heard, and until when its work is kept.
 - `satelle status` says since when the server is away, whether new work starts,

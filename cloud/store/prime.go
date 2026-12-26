@@ -80,6 +80,23 @@ func held(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, e
 	return f, err
 }
 
+func joinedStill(ctx context.Context, q querier, factory, host int64) error {
+	var removed bool
+	err := q.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.hosts WHERE factory = $1 AND host = $2 AND removed IS NOT NULL)", factory, host).Scan(&removed)
+	if err == nil && removed {
+		return cloud.ErrRemoved
+	}
+	return err
+}
+
+func heldStill(ctx context.Context, tx pgx.Tx, who Machine, name string) (*factory, error) {
+	f, err := held(ctx, tx, who, name)
+	if err != nil {
+		return nil, err
+	}
+	return f, joinedStill(ctx, tx, f.id, who.Host)
+}
+
 func (f *factory) valid() bool { return f.prime != 0 && f.until.After(f.now) }
 
 func (f *factory) spare(ctx context.Context, grace *int64) error {
@@ -245,7 +262,7 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 
 func (h *Hub) Beat(ctx context.Context, who Machine, name string, b cloud.Beat) (n cloud.Naming, err error) {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := held(ctx, tx, who, name)
+		f, err := heldStill(ctx, tx, who, name)
 		if err == nil {
 			n, err = f.beat(ctx, b)
 		}
@@ -259,6 +276,9 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 	if err != nil {
 		return nil, err
 	}
+	if err := joinedStill(ctx, h.pool, in.id, who.Host); err != nil {
+		return nil, err
+	}
 	if _, err := h.pool.Exec(ctx, `INSERT INTO cloud.hosts (factory, host, seen, serves, handed) VALUES ($1, $2, clock_timestamp(), clock_timestamp(), true)
 		ON CONFLICT (factory, host) DO UPDATE SET seen = clock_timestamp(), handed = true`, in.id, who.Host); err != nil {
 		return nil, err
@@ -269,6 +289,9 @@ func (h *Hub) HandBack(ctx context.Context, who Machine, name string) ([]cloud.H
 func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host, error) {
 	in, err := machineIn(ctx, h.pool, who.Account, name)
 	if err != nil {
+		return nil, err
+	}
+	if err := joinedStill(ctx, h.pool, in.id, who.Host); err != nil {
 		return nil, err
 	}
 	return hosts(ctx, h.pool, in.id, who.Host)
@@ -288,7 +311,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+signedInBy+`, c.account, h.does,
 		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
-		WHERE h.factory = $1 AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
+		WHERE h.factory = $1 AND h.removed IS NULL AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
 	if err != nil {
 		return nil, err
 	}

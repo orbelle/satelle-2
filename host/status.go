@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -235,6 +236,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		if err == nil {
 			joined.Hosts = hosts
 		}
+		joined.Removed = client.Removed(err)
 		if !unanswered(err) {
 			joined.Away = nil
 		} else if joined.Away == nil {
@@ -369,7 +371,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
 		s.Settings = unusual(running, applied.Remotes())
-		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
+		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), state, hosts)
 		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
@@ -473,7 +475,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 				continue
 			}
 			if id := f.worksAt(l.Worker); id != 0 {
-				lines[i].Host = f.role.name(id)
+				lines[i].Host = f.named(f.role.name(id))
 			}
 			if l.Who != "" {
 				lines[i].Who = f.whoAt(l.Who, l.Worker, hosts, here)
@@ -491,6 +493,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			lines[i].Title = titles[lines[i].Item]
 		}
 	}
+	if joined != nil && joined.Removed {
+		joined.Hosts = slices.DeleteFunc(slices.Clone(joined.Hosts), func(h cloud.Host) bool { return h.This })
+	}
 	return s, nil
 }
 
@@ -503,7 +508,7 @@ func (f *Factory) worksAt(worker string) int64 {
 
 func (f *Factory) whoAt(who, worker string, hosts []cloud.Host, here string) string {
 	if id := f.worksAt(worker); id != 0 {
-		here = cloud.Short(f.role.name(id), hosts)
+		here = cloud.Short(f.named(f.role.name(id)), hosts)
 	}
 	return who + "@" + here
 }
@@ -542,7 +547,7 @@ func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Ite
 	for _, id := range ids {
 		it := items[id]
 		s.fault(Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, cloud.Called(hosts[id], f.role.known()))}, trials)
+			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, f.nameOf(hosts[id]))}, trials)
 	}
 	s.needs(ids, items)
 	return err
@@ -627,7 +632,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		return err
 	}
 	for _, p := range waits {
-		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), cloud.Called(p.host, f.role.known()))})
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), f.nameOf(p.host))})
 	}
 	return nil
 }
@@ -831,7 +836,11 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 func (s *Status) remotes(applied engine.Applied, state engine.State) {
 	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
 	for _, run := range state.OpenRemotes() {
-		r.Runs = append(r.Runs, *run)
+		shown := *run
+		if s.Joined == nil || !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Worker() == run.Host }) {
+			shown.Host = state.Named(run.Host)
+		}
+		r.Runs = append(r.Runs, shown)
 	}
 	if len(r.Names)+len(r.Runs) == 0 {
 		return

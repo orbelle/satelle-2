@@ -19,7 +19,7 @@ const (
 	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
 	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
-	unasked    = "act->>'what' NOT IN ('" + cloud.ActMember + "', '" + cloud.ActAlert + "', '" + cloud.ActMail + "', '" + cloud.ActLetter + "', '" + cloud.ActGitHub + "', '" + ofSlack + "')"
+	unasked    = "act->>'what' NOT IN ('" + cloud.ActMember + "', '" + cloud.ActAlert + "', '" + cloud.ActMail + "', '" + cloud.ActLetter + "', '" + cloud.ActGitHub + "', '" + cloud.ActMachine + "', '" + ofSlack + "')"
 	ofSlack    = cloud.ActHeard + "', '" + cloud.ActCarried + "', '" + cloud.ActSlack
 	ofService  = "(a.act->>'what' = '" + cloud.ActAlert + "' OR coalesce((a.act->>'service')::boolean, false))"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
@@ -204,7 +204,7 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 }
 
 func (f *factory) acts(ctx context.Context, b cloud.Beat) ([]cloud.Act, error) {
-	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub)
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND ($9 OR a.act->>'what' <> '"+cloud.ActMachine+"') AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines)
 	return collectActs(rows, err)
 }
 

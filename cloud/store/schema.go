@@ -503,6 +503,8 @@ CREATE TABLE cloud.github_offers (
 	until timestamptz NOT NULL,
 	PRIMARY KEY (factory, browser, installation)
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+ALTER TABLE cloud.hosts ADD COLUMN removed timestamptz;
 `}}
 
 type plain string

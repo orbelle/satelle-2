@@ -50,6 +50,9 @@ func TestStatusNamesTheServerTheRoleAndThePage(t *testing.T) {
 		"not signed in": {func(s *host.Status) {
 			s.Joined.SignedIn, s.Joined.Fault, s.Joined.Hosts = "", "run satelle login", nil
 		}, []string{"as trial: run satelle login", "this machine: its role is not known yet"}},
+		"removed": {func(s *host.Status) {
+			s.Joined.Removed, s.Joined.Hosts = true, []cloud.Host{{ID: 2, Machine: "mac", Prime: true}}
+		}, []string{"this machine: removed from the factory, and satelle join brings it back"}},
 		"no server": {func(s *host.Status) { s.Joined, s.Newer = nil, "" }, []string{"no server: this machine works alone", "no newer commit waits"}},
 	} {
 		s := busy()
@@ -188,10 +191,12 @@ func TestTheLogNamesMachines(t *testing.T) {
 		text string
 		want []string
 	}{
-		"one":                         {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on nuc working"}},
-		"no server":                   {said(nil, checked(1, "nuc")), []string{"machine.checked coder on nuc working"}},
-		"another of the name":         {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on nuc (machine 1) working"}},
-		"another that is gone":        {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on nuc (machine 1) working", "on nuc (machine 4) working"}},
+		"one":                  {said(nuc, checked(1, "nuc (host 1)")), []string{"machine.checked coder on nuc working"}},
+		"no server":            {said(nil, checked(1, "nuc")), []string{"machine.checked coder on nuc working"}},
+		"another of the name":  {said(append(nuc, cloud.Host{ID: 2, Machine: "nuc"}), checked(1, "nuc (host 1)")), []string{"on nuc (machine 1) working"}},
+		"another that is gone": {said(nuc, checked(1, "nuc (host 1)"), checked(2, "nuc (host 4)")), []string{"on nuc (machine 1) working", "on nuc (machine 4) working"}},
+		"one that was removed": {said(nuc, ledger.Event{Sequence: 1, Actor: "ann", At: "2026-12-26T01:02:03Z", Operation: engine.OpRemoved, Evidence: `{"Worker":"host 4","Host":"attic (host 4)"}`}),
+			[]string{"ann", "2026-12-2", "machine.removed attic"}},
 		"the machines cannot be read": {said(nil, checked(1, "nuc (host 1)"), checked(2, "mac (host 2)")), []string{"on nuc working", "on mac working"}},
 	} {
 		for _, want := range c.want {

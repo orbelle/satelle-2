@@ -91,6 +91,10 @@ func (o source) Clear(ctx context.Context, factory, id string, level int) error 
 	return o.store.Clear(ctx, sessionOf(ctx).ID, factory, id, level)
 }
 
+func (o source) Remove(ctx context.Context, factory string, host int64) error {
+	return o.store.Remove(ctx, sessionOf(ctx).ID, factory, host)
+}
+
 func (o source) Noting(ctx context.Context, factory string) ([]cloud.Issue, int64, error) {
 	return o.store.Noting(ctx, sessionOf(ctx).ID, factory)
 }
