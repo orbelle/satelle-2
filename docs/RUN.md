@@ -1081,6 +1081,9 @@ what an inbox is for and which part of SUBSTRATE.md describes it. It has no butt
 changes the substrate. The page works without scripts, on a screen of 360 pixels and in both
 themes. Whoever may see only their own requests has neither the entry nor the page.
 
+In a factory that takes requests the page has a form that [raises one](#ask-on-the-page), for whoever has the right `ask`.
+Whoever may see only their own requests has the same form on the page "Your requests".
+
 In a factory with an inbox the requests are grouped by status, the newest first. A row has the five
 places of every list: the ID, the status as its state, Who, the title, and how long ago it was raised.
 
@@ -1099,13 +1102,14 @@ A page raises one only from a [draft of a talk](#talk-a-request-through-with-the
 or, on the page Process, from the
 [requests about the process](#ask-for-a-change-of-the-process) that are taken up.
 A story is changed on its own page. Who does not know the form of a
-story [asks in plain words](#ask-for-something-in-plain-words) with
-`satelle request`.
+story [asks in plain words](#ask-for-something-in-plain-words), with
+`satelle request` or [on the page](#ask-on-the-page).
 
 ## Ask for something in plain words
 
-A request is a text and nothing more: no file, no repository, no category and no
-criteria. It becomes a story in the workflow that the factory names for requests,
+A request is a text and needs nothing more: no repository, no category and no
+criteria. On the page, pictures and files can be added to it. It becomes a story in the
+workflow that the factory names for requests,
 by `requests.workflow` in its [workflow files](SUBSTRATE.md#which-workflow-which-order-which-load).
 A factory that names none says so and raises nothing.
 
@@ -1141,6 +1145,22 @@ anywhere, with the act `request`. Say it to the client in these or other words:
 
 The client passes your words on unchanged. The part `act` then tells it the ID of the
 story and the address of its page.
+
+### Ask on the page
+
+Whoever has the right `ask` finds "Raise a request" on the page Inbox, or on "Your requests" if they may see only their
+own. A factory that names no workflow for requests has no such form.
+
+1. Write what you want in the field, in your own words. The text is kept as you wrote it, and its first line that is not
+   blank becomes the title, as with `satelle request`.
+2. Add pictures and files if they help: paste a picture into the field, drop files on the form, or choose them under
+   "Pictures and files". The form lists them, and "Take out" removes one. The ways and the limits are
+   [those of an answer](#what-comes-with-an-answer-a-message-or-a-request).
+3. Press Send. Nothing is sent before that.
+
+The page then says whether the request waits for a machine, was refused and why, or was carried out, and links to the
+request. The page of the request shows the pictures and files after its text. A form that is sent twice raises
+one request. The form also works without scripts, but then files can only be chosen.
 
 ### Talk a request through with the agent
 
@@ -1846,21 +1866,23 @@ An answer to an action, a message to the orchestrator and a request can come wit
 screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
 the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
 
-On the page of the factory, the form that answers an action takes pictures and files, and so does the form for
-a message to the orchestrator on the page of a story:
+On the pages of the factory, these forms take pictures and files: the one that answers an action, the one for a message to
+the orchestrator on the page of a story, and the one that [raises a request](#ask-on-the-page).
 
-- Paste a picture from the clipboard into the field of the answer or message. Words are pasted as before, also
-  when the clipboard holds a picture of them too.
-- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message.
+- Paste a picture from the clipboard into the field for the words. Words are pasted as before, also when the clipboard
+  holds a picture of them too.
+- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message or request.
   Each time adds to those that are there.
 - The form lists each with its name and size, and a picture as a small picture. "Take out" removes one. Nothing is sent
-  before the answer or message is, and it and its files are taken together or not at all.
-- One answer or message takes at most 10 files of 10 MiB each.
-- The story shows them beside the words of the answer or message, and so does the opened answer. A picture
-  opens larger, and any other file is downloaded. Only who may see the story gets them.
+  before the form is, and the words and the files are taken together or not at all.
+- One answer, message or request takes at most 10 files of 10 MiB each.
+- The story shows them beside the words of the answer or message, and so does the opened answer. The page of a request
+  shows its own beside its text. A picture opens larger, and any other file is downloaded.
+- Only who may see the story gets them. Whoever may see only their own requests gets the files that came with those
+  requests, and no others.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
   the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
-  is not given such an answer or message, which then waits for one that knows them.
+  is not given such an answer, message or request, which then waits for one that knows them. Words alone can still be sent.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
 ```sh
@@ -3074,7 +3096,7 @@ holds one test for each of these paths and no other:
 10. A step asks for a decision, a person takes it on the web, and the story goes on with it.
 11. A factory does its recurring work on each machine, and a person sees it, starts it and puts it on hold.
 12. A factory starts a remote by itself, which signs in with its pass, does a story, and is shut out.
-13. A person who is invited to a factory joins it, raises a request, follows only that one, and is taken out.
+13. A person who is invited to a factory joins it, raises a request on the page and one with an AI client, follows only their own, and is taken out.
 14. A monitoring service that is added to a factory puts its alert into the inbox, a repeat is counted there, also after the factory gave up its roles, and it is taken out.
 15. A member talks a request through with the agent, changes the draft, and somebody else raises the story, which gets done.
 16. A developer hands in a commit of a fork, and sees on its request what became of it.

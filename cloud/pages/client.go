@@ -176,9 +176,6 @@ func (h *Pages) Ask(ctx context.Context, factory string, a cloud.Act) (Answer, e
 		return Answer{}, err
 	}
 	return h.read(ctx, factory, anyRight, func(f Factory, k *kept) (Answer, error) {
-		if a.What == cloud.ActRequest && !k.applied.TakesRequests() {
-			return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
-		}
 		if a.Process {
 			if err := k.applied.MayAskProcess((*engine.Code)(a.Code)); err != nil {
 				return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", err)

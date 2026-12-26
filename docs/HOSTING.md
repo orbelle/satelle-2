@@ -170,12 +170,12 @@ database. Mail to other domains of the account is not fetched, stored or named i
 
 ## Files with an answer
 
-People can add pictures and files to an answer or a message to the orchestrator
+People can add pictures and files to an answer, to a message to the orchestrator or to a request
 ([how](RUN.md#what-comes-with-an-answer-a-message-or-a-request)).
 Their content is kept in a private bucket at a store that speaks the protocol of S3, such as Tigris, and never in the
 database, in the ledger or on the machine of the server. The server offers this only with all four of these settings.
-Without any, the forms have no way to add a file, and answers and messages work as before. With some of them it is the
-same, and the log of the server names those that are missing.
+Without any, the forms have no way to add a file, and answers, messages and requests of words work as before. With some
+of them it is the same, and the log of the server names those that are missing.
 
 | Setting | What it is |
 |---|---|
@@ -185,10 +185,11 @@ same, and the log of the server names those that are missing.
 | `SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY` | The secret of that key. |
 
 - Keep the bucket private, and give it no public address. Only the server asks the store. People and machines get a file
-  from the server, which checks each time that they may see the story, or that the machine belongs to the factory.
-- One answer or message takes at most 10 files of 10 MiB each. A file waits under `/tmp` until all of it has
-  arrived, and is never held in memory as a whole. At most 4 answers and messages with files arrive at once in a copy of
-  the server, so `/tmp` needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
+  from the server, which checks each time that they may see the story, that the file came with a request of their own, or
+  that the machine belongs to the factory.
+- One answer, message or request takes at most 10 files of 10 MiB each. A file waits under `/tmp` until the whole form has
+  arrived, and is never held in memory as a whole. At most 4 forms with files arrive at once in a copy of the server, so
+  `/tmp` needs up to 400 MiB. One more is answered `503`. When `/tmp` is in memory, these files are too.
 - At most 16 people get a file at once, and 32 more wait up to 10 seconds. The pages keep their own turns.
 - A proxy must let a request of 102 MiB through, and give it up to 10 minutes.
 - Nothing is deleted from the bucket, also when an attachment is taken away or an answer was not stored after its files

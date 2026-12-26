@@ -35,6 +35,7 @@ type request struct {
 	code    *handed
 	Process bool
 	Became  string
+	Came    []attached
 }
 
 func (r request) Brought() []field { return r.code.fields() }
@@ -65,7 +66,8 @@ type owned struct {
 }
 
 func (k *kept) requestOf(it *engine.Item) request {
-	return request{it.ID, cmp.Or(it.Title, it.ID), it.Text, it.Step, it.Raised.At, it.Entered, it.Ended, k.handed(it), it.Process, engine.Became(k.state, it)}
+	return request{ID: it.ID, Title: cmp.Or(it.Title, it.ID), Text: it.Text, Step: it.Step, Asked: it.Raised.At, Moved: it.Entered, Ended: it.Ended,
+		code: k.handed(it), Process: it.Process, Became: engine.Became(k.state, it)}
 }
 
 func (k *kept) requests(name string) (own []request) {
@@ -126,8 +128,9 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 		_, err = h.of(r.Context(), f, func(f Factory, k *kept) (Answer, error) {
 			l := h.layout(r, "")
 			h.heads(r, &l, f, list)
-			o := &owned{page: page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), applied: k.applied, state: k.state, settled: k.acts, access: h.source.Access(r.Context(), f.ID)}}
-			title, err := fill(o, r, k, h.who(r.Context(), f.ID))
+			name := h.who(r.Context(), f.ID)
+			o := &owned{page: page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), applied: k.applied, state: k.state, settled: k.acts, access: h.source.Access(r.Context(), f.ID), person: name, files: h.site.Files}}
+			title, err := fill(o, r, k, name)
 			if err != nil {
 				return Answer{}, err
 			}
@@ -143,9 +146,10 @@ func (h *Pages) own(template, right string, fill func(o *owned, r *http.Request,
 	}
 }
 
-func ownList(o *owned, _ *http.Request, k *kept, name string) (string, error) {
+func (h *Pages) ownList(o *owned, r *http.Request, k *kept, name string) (_ string, err error) {
 	o.Requests = k.requests(name)
-	return "Your requests", nil
+	o.Hosts, err = h.source.Hosts(r.Context(), k.id)
+	return "Your requests", err
 }
 
 func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (string, error) {
@@ -157,7 +161,8 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 		return "", err
 	}
 	o.item, o.mine = k.state.Items[id], name
-	o.Request, o.Spoken = k.requestOf(o.item), ownExchange(o.item)
+	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
+	o.Request.Came = o.Enclosed(o.item)
 	if t := o.Talk(); t != nil && t.Busy && len(o.Contributors(id).Add) == 0 {
 		o.Layout.Again = again
 	}
@@ -208,7 +213,16 @@ func (h *Pages) judge(ctx context.Context, factory string, a cloud.Act) error {
 		if !access.May(engine.RightAsk) {
 			return lacks(engine.RightAsk)
 		}
-		return nil
+		if a.What != cloud.ActRequest {
+			return nil
+		}
+		_, err := h.read(ctx, factory, engine.RightAsk, func(_ Factory, k *kept) (Answer, error) {
+			if !k.applied.TakesRequests() {
+				return Answer{}, cloud.Refuse(http.StatusBadRequest, "Nothing was sent: %v.", engine.NoRequests)
+			}
+			return Answer{}, nil
+		})
+		return err
 	case cloud.ActTalk, cloud.ActWording, cloud.ActRaise:
 		return h.judgeTalk(ctx, factory, a, access)
 	case cloud.ActSetting:
