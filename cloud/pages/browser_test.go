@@ -1570,7 +1570,7 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 
 func TestTheSearchBarHasTheSamePlaceOverListsAndOpenedItems(t *testing.T) {
 	t.Parallel()
-	w := wished(t)
+	w := newWorld(t)
 	for i := range 60 {
 		w.create(fmt.Sprintf("sto_%03d", i), engine.Created{Title: fmt.Sprint("Verse ", i), Category: "verse"})
 	}
@@ -1579,6 +1579,11 @@ func TestTheSearchBarHasTheSamePlaceOverListsAndOpenedItems(t *testing.T) {
 	w.source.crew = staffed()
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten,
 		Agents: []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Working, Checked: beaten}}}}
+	w.source.slack, w.source.github = &cloud.SlackLink{}, &cloud.GitHubLink{}
+	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
+	w.source.issues = []cloud.Issue{{ID: "iss_00000001", Key: "issue-room", Kind: "room", Place: "home", Words: "short of room", Level: 1, Began: beaten}}
+	w.apply(full)
+	w.wishes("sto_wish", "One gate less", "The critic is slow.", "cy")
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	type place struct {
@@ -1586,10 +1591,13 @@ func TestTheSearchBarHasTheSamePlaceOverListsAndOpenedItems(t *testing.T) {
 		Between                  bool
 	}
 	for _, width := range []int{820, 1440} {
+		c.Look(width, 900, "light", "reduce")
 		var first place
-		for _, path := range []string{home, needs, asked, performance, home + "machines", home + "agents", membersAt, home + "status", listed, listed + "?q=verse",
-			listed + "/sto_000", w.itemOf(needs, "s-sto_001"), w.itemOf(membersAt, "member-bo")} {
-			w.chosen(c, base, path, "light", width)
+		for _, path := range []string{home, needs, asked, performance, epics, wanted, home + "machines", home + "agents", membersAt, home + "slack", home + "github", home + "status",
+			listed, listed + "?q=verse", listed + "/sto_000", w.itemOf(needs, "s-sto_001"), w.itemOf(membersAt, "member-bo"), home + "acts/" + idOf(1), home + "issues/iss_00000001"} {
+			c.Open(base + path)
+			c.Wait(fmt.Sprintf("location.pathname + location.search === %q && document.readyState === 'complete' && document.querySelector('.entries h1')", path))
+			c.Run("document.fonts.ready.then(() => true)", nil)
 			var at place
 			c.Run(`(() => {
 				const all = [...document.querySelectorAll('input[type=search]')].filter(e => e.checkVisibility());

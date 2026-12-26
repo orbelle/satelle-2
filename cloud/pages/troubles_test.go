@@ -346,14 +346,15 @@ func TestTheAddressOfAnIssueLeadsToTheActionThatItBecame(t *testing.T) {
 	if rec := w.get(home + "issues"); rec.Code != http.StatusFound || rec.Header().Get("Location") != needs {
 		t.Errorf("the address of the list of ended issues answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
 	}
-	for from, to := range map[string]string{
-		listed + "?q=iss_00000003":             at("iss_00000003") + "?q=iss_00000003",
-		at("iss_00000001") + "?q=iss_00000001": fmt.Sprintf("%s/%d?q=iss_00000001", needs, open),
+	for id, way := range map[string][2]string{
+		"iss_00000003": {listed, at("iss_00000003")},
+		"iss_00000001": {at("iss_00000001"), fmt.Sprintf("%s/%d", needs, open)},
 	} {
+		from, to := way[0]+"?q="+id, way[1]+"?q="+id
 		if rec := w.get(from); rec.Code != http.StatusFound || rec.Header().Get("Location") != to {
 			t.Errorf("%s answers %d and leads to %q, and not to %q", from, rec.Code, rec.Header().Get("Location"), to)
 		}
-		if got := inBar(w.page(to)); !strings.HasPrefix(got, "iss_0000000") {
+		if got := inBar(w.page(to)); got != id {
 			t.Errorf("at %s the bar holds %q", to, got)
 		}
 	}
