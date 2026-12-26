@@ -41,6 +41,7 @@ type Set struct {
 	Principles   map[string]Principle `json:",omitempty"`
 	Requests     *Requests            `json:",omitempty"`
 	Criteria     *Criteria            `json:",omitempty"`
+	StandIn      *StandIn             `json:",omitempty"`
 	From         map[string]string    `json:"-"`
 }
 
@@ -161,6 +162,8 @@ type Step struct {
 	Stories    *Awaited `json:",omitempty"`
 	Criteria   bool     `json:",omitempty"`
 	IssueAfter Duration `toml:"issue_after" json:",omitempty"`
+
+	Orchestrates bool `json:",omitempty"`
 }
 
 const briefly = Duration(2 * time.Minute)

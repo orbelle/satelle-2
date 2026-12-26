@@ -122,6 +122,8 @@ type Caller struct {
 
 func (c Caller) IsAgentOfAStep() bool { return c.Inside == ofAgent }
 
+func (c Caller) Orchestrates() bool { return c.StandsIn != nil }
+
 func (c Caller) IsScript() bool { return c.Inside == ofScript }
 
 func (f *Factory) Caller(ctx context.Context, act string) (Caller, error) {
@@ -145,6 +147,11 @@ func (f *Factory) caller() (Caller, error) {
 	case inside == ofScript || inside == ofGate:
 		return Caller{satelle, inside, item, f.trialOf(item) != "", proven, false}, nil
 	case inside != "":
+		if proven {
+			if by, stands := f.standsIn(item, os.Getenv("SATELLE_SESSION")); stands {
+				return Caller{by, inside, item, false, proven, false}, nil
+			}
+		}
 		return Caller{engine.Actor{Name: ofAgent, Kind: ledger.KindAgent}, inside, item, f.trialOf(item) != "", proven, false}, nil
 	}
 	if program := agentAround(); program != "" {
@@ -181,7 +188,7 @@ func (f *Factory) inside() (inside, item string, proven bool, err error) {
 			kind = max(kind, slices.Index(rank, of))
 			if rest = strings.TrimSuffix(rest, byKeeper); len(rest) > uuidLength {
 				item = rest[:len(rest)-uuidLength-1]
-				proven = same && of == ofScript
+				proven = same && (of == ofScript || of == ofAgent)
 			}
 		}
 	}

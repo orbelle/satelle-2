@@ -23,7 +23,7 @@ func (c call) who(f *host.Factory, act string) (host.Caller, error) {
 	if err != nil {
 		return by, err
 	}
-	if by.Wish = c.forMessage; c.forMessage != 0 && by.Inside != "" {
+	if by.Wish = c.forMessage; c.forMessage != 0 && by.Inside != "" && !by.Orchestrates() {
 		return by, fmt.Errorf("%s --for is refused: only a person of the factory or the orchestrator does something for a message", act)
 	}
 	return by, f.May(c.ctx, by, act)
@@ -662,7 +662,7 @@ func (c call) raise(f *host.Factory) error {
 	if err != nil {
 		return err
 	}
-	if by.IsAgentOfAStep() {
+	if by.IsAgentOfAStep() && (!by.Orchestrates() || story == "" || story == by.Item) {
 		if story != "" && story != by.Item {
 			return fmt.Errorf("raise is refused: this agent works on %s, and raises nothing about %s", by.Item, story)
 		}
@@ -681,6 +681,53 @@ func (c call) raise(f *host.Factory) error {
 		c.say("%d", action)
 	}
 	return err
+}
+
+func (c call) begin(f *host.Factory) error {
+	if len(c.args) != 0 {
+		by, err := c.change(f, "begin")
+		if err != nil {
+			return err
+		}
+		return f.BeginOn(c.args[0], by.Actor)
+	}
+	by, err := f.Caller(c.ctx, "begin")
+	if err != nil {
+		return err
+	}
+	if err := mayRead(f, ""); err != nil {
+		return err
+	}
+	all, err := f.Offers(by.Actor)
+	if err != nil {
+		return err
+	}
+	var rows [][]string
+	for _, o := range all {
+		begun := ""
+		if b := o.Begun; b != nil {
+			begun = "begun by " + b.By
+			if b.Task != "" {
+				begun += " of " + b.Task
+			}
+			begun += " at " + clock(b.Since)
+		}
+		about := o.Item
+		if about == o.What {
+			about = ""
+		}
+		rows = append(rows, []string{o.What, about, "waits since " + clock(o.Since), plain(o.Title), begun, o.Refused})
+	}
+	c.table(rows)
+	return nil
+}
+
+func (c call) leave(f *host.Factory) error {
+	by, err := c.change(f, "leave")
+	if err != nil {
+		return err
+	}
+	return f.Leave(c.args[0], by.Actor)
 }
 
 func (c call) reply(f *host.Factory) error {

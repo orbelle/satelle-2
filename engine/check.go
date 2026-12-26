@@ -236,6 +236,7 @@ func (c *checker) step(at string, w Workflow, name string, s Step) {
 		}
 		c.faults.add("%s: it has no_place, and only a step with a command can go without a place%s", at, why)
 	}
+	c.orchestrates(at, s)
 	if s.Trials < 0 {
 		c.faults.add("%s: trials is %d, and it is the most trials of one commit, at least 1", at, s.Trials)
 	}

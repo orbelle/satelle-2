@@ -1290,8 +1290,14 @@ type entry struct {
 }
 
 func (e entry) who() string {
-	var said struct{ ByRole string }
+	var said struct {
+		ByRole       string
+		Orchestrates struct{ Task string }
+	}
 	json.Unmarshal(e.Evidence, &said)
+	if task := said.Orchestrates.Task; task != "" {
+		return engine.As(e.Actor, engine.Orchestrator) + " for " + task
+	}
 	return engine.As(e.Actor, said.ByRole)
 }
 

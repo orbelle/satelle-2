@@ -2,9 +2,12 @@ package host
 
 import (
 	"os"
+	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -73,5 +76,43 @@ func TestASessionIsGoneOnlyOnceItsWholeTimeIsOver(t *testing.T) {
 	must(t, f.hearSession(heard.Add(-time.Minute)))
 	if at, err := f.sessionHeard(); err != nil || !at.Equal(heard) {
 		t.Errorf("after an earlier time it was heard at %s and not at %s: %v", at, heard, err)
+	}
+}
+
+func TestAMachineThatWasRemovedCountsAsGoneForWhoOrchestrates(t *testing.T) {
+	t.Parallel()
+	w := newTrial(t)
+	write(t, filepath.Join(w.Root, folder, "workflows/tidy.toml"), `name = "tidy"
+start = "clean"
+
+[steps.clean]
+agent = "writer"
+pass = "cleaned"
+
+[steps.cleaned]
+end = true
+
+[schedules.tidy]
+workflow = "tidy"
+every = "24h"
+on = "machine"
+repository = "child"
+`)
+	git(t, w.Root, "add", "--all")
+	git(t, w.Root, "commit", "--quiet", "-m", "Tidy")
+	w.apply()
+	_, err := w.Book.StartSchedule("tidy", "host 2", []string{"host 1", "host 2"}, func() (string, error) { return w.NewID("tsk") }, conductor)
+	must(t, err)
+	home, attic := cloud.Host{ID: 1, Machine: "home", This: true, Prime: true, Serves: true}, cloud.Host{ID: 2, Machine: "attic", Serves: true}
+	for _, c := range []struct {
+		hosts []cloud.Host
+		gone  []string
+	}{{[]cloud.Host{home, attic}, nil}, {[]cloud.Host{home}, []string{"host 2"}}} {
+		must(t, w.setJoined(func(*joined) *joined { return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: c.hosts} }))
+		p, err := w.presence()
+		must(t, err)
+		if !slices.Equal(p.Gone, c.gone) {
+			t.Errorf("with %d machines in the list, %q are gone and not %q", len(c.hosts), p.Gone, c.gone)
+		}
 	}
 }

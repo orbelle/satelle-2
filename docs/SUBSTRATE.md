@@ -116,6 +116,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machines.NAME` | The short name of the machine with that full name, as in `omarchy-ann-home = "home"`: one word without `@`. A name that is given twice is refused. It holds for a factory without `machines.toml`: see "machines.toml". See "What a machine is called". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `session.skill` | The skill whose text is in the brief that `satelle brief` gives an agent session which a person opens in the factory, at most 4,000 characters. It counts once it is applied. Without it the brief has no words of the factory. See "Tell a session what waits" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `session.gone_after` | How long after its last command an orchestrator session still counts as there, at least `1m`. Without it nothing is kept or said of whether one is there. See "Whether an orchestrator session is there" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
+| `session.yields_after` | How long what waits for the orchestrator is left to a session that is there, before the agent of a step with `orchestrates` may begin on it; `0s` is refused. A session that has done nothing for that long also loses what it had begun on. A step with `orchestrates` needs it. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `permits.NAME` | One plain sentence on what the agents may do or read outside of the factory's repositories. It counts only once a person has said yes to it at a terminal: see "Permit what the auto mode refuses" in RUN.md. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 
 ### What a role may do
@@ -191,6 +192,9 @@ monitor = ["service"]
   and reads what became of its own, and is refused everything else. See "Members".
 - This is no wall against a program that runs as the same user on a machine: that one can read the files of the ledger,
   and an agent session in the shell of a person has the rights of the orchestrator.
+
+The agent of a step with `orchestrates` has the rights of the orchestrator while it works: see
+"An agent that acts as the orchestrator".
 
 ### Members
 
@@ -841,6 +845,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.secrets` | The secrets the command is given. |
 | `steps.NAME.prime` | With `true`, only the prime does the work of this step. It waits for a place there like any other work, unless the step has `no_place`, also when the item has its place on another machine, and that place goes with it. When another machine becomes prime, that one does it, after the one before has ended what it still runs of it or `machine.work_grace` is over. Its gates are judged on any machine. Only for a step with `agent` or `command`, and not for a gate. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.no_place` | With `true`, the command of this step needs no place, for one that takes seconds. It starts on a machine that may do it although that machine is full: the number of its items, its load and pressure, `parallel.limit` and the places it shares with other factories do not hold it back, and it is not counted among them. `prime`, `labels`, tools, secrets and `groups.at_once` still hold. A machine runs one such command at a time for each factory, and the next one waits for its turn. The command may run for `steps.NAME.limit`, or for 2 minutes without one. After that it is ended, and the step could not be done, with the limit as the reason. The `needs` and `gates` of the step take a place like any other work, and so does the next step. Only for a step with `command`: the work of an agent is long and loads the machine. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `steps.NAME.orchestrates` | With `true`, the agent of this step may act as the orchestrator. Only for a step with `agent` and `prime = true`, in a factory that sets `session.gone_after` and `session.yields_after`. See "An agent that acts as the orchestrator". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.trials` | The script of this step may raise trials of the commit of its own item and let them in where stories wait. This is the most trials that scripts raise of one commit in all, at least 1: those that ended count, those of a person do not. Without it such a script is refused. Only for a step with `command` and `prime = true`, and only with the table `trial` in `satelle.toml`. See "A trial that a script raises". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `steps.NAME.labels` | The step is given only to a machine that carries one of these labels, or to any other once its `label_wait` is over. Without it every machine may take the step. A label is one that a remote or a machine of `machines.toml` has. Its gates follow it, unless they name labels of their own. Not together with `prime`. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.label_wait` | How long the work waits for such a machine before it may also go to any other machine. Without it, or with `0s`, it waits for as long as it takes. Only with `labels`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -1218,7 +1223,8 @@ none that the next prime would make again.
 ends with 0. The task then ends there: no gate is asked, no other step is taken, and its reason is the last line that
 the script wrote. An agent gives the same word as `answer` in its verdict. The lists of the web and `satelle story ls`
 leave such a task out. Its address, `satelle story show` and the ledger still have it. An empty file, or `done`, goes on
-as usual. Any other word means that the step could not be done.
+as usual. Any other word means that the step could not be done. A task whose first step has
+`orchestrates` can also end so without its agent: see "An agent that acts as the orchestrator".
 
 ```sh
 #!/bin/sh
@@ -1240,6 +1246,49 @@ only where the workflow says so: by a step or gate with `person`, an action, or 
 
 `satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the
 next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
+
+### An agent that acts as the orchestrator
+
+Without more, the agent of a step can do one act, `satelle raise`. With `orchestrates = true` at its step it can do what
+an orchestrator session can, so that work goes on while no session is there. Mostly that is the first step of a workflow
+that a schedule starts:
+
+```toml
+[steps.steward]
+agent = "steward"
+skill = "steward"
+prime = true
+orchestrates = true
+```
+
+```toml
+[session]
+gone_after = "15m"
+yields_after = "1h"
+```
+
+- **What it may do.** What a session may, with the `satelle` commands, and it is refused what a session is refused, such
+  as an answer to an action marked only you. It is also refused `satelle request`, because no owner speaks to it, the
+  commands that act on its machine, such as `satelle serve`, and each act on the item that it works on itself. About that
+  item it can raise a blocker or a limit, like any agent. It acts only for as long as that attempt at the step goes on.
+- **While no session is there**, it may act on all else. Whether one is there is said by `session.gone_after`. When that
+  cannot be read, a session counts as there.
+- **While a session is there**, it begins only on what has waited for the orchestrator for longer than
+  `session.yields_after`: an item, an action, a blocker or limit, a message, a failed schedule or a queue. Each is judged
+  by its own wait, so a new action on an item is not free because an old message about that item is. What does not wait,
+  such as a new story or a setting, it may do only while it has begun on something. `satelle raise` is always free.
+- **What is begun on.** An act on something also begins on it, and `satelle begin WHAT` says so before the first act.
+  What the agent has begun on is its own until `satelle leave WHAT` or the end of its work, also when a session comes
+  meanwhile. An act of a session on the same item is refused, and the refusal names the agent and its task. What a
+  session has begun on is kept from the agent in the same way, until the session leaves it, it no longer waits, no
+  session is there, or no session has acted for longer than `session.yields_after`. A person is never held back.
+- **Nothing to do.** When a session is there and nothing has waited for that long, a task of a schedule whose first step
+  has the key ends with nothing to do, and no agent is started.
+- **One at a time.** While such an agent works, any other step with the key waits until it has ended.
+- **Trials.** The agent of a trial acts as any other agent, so it does nothing outside its trial. It holds no other up.
+- **The record.** Each act is in the ledger under the name of the agent, with `Orchestrates`, which holds the task, the
+  step and what the act began on. `satelle log` shows it as `steward as orchestrator for tsk_1`, and an act of a session
+  as `claude as orchestrator`, or `claude` in a factory without `roles`.
 
 ### Which workflow, which order, which load
 

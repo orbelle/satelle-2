@@ -245,6 +245,7 @@ type Loop struct {
 	Had       func(Action) (r *Report, start Action, waits bool)
 	Machines  func() (serving, kept []string, known bool)
 	Names     func(worker string) string
+	Presence  func() Presence
 	looked    map[string]time.Time
 }
 
@@ -447,7 +448,13 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		case a.Kind == KindWait || a.Kind == KindOffer || a.Kind == KindEarly:
 			continue
 		case a.Works():
-			works = append(works, a)
+			idle, err := s.idles(a, ends)
+			if err != nil {
+				return changed, err
+			}
+			if changed = changed || idle; !idle {
+				works = append(works, a)
+			}
 			continue
 		case !s.may():
 			continue
@@ -486,6 +493,14 @@ func (s *session) round(ctx context.Context) (bool, error) {
 		}
 	}
 	return changed, nil
+}
+
+func (s *session) idles(a Action, ends bool) (bool, error) {
+	if !a.orchestrates || a.Gate != "" || a.Schedule == "" || s.Presence == nil || ends || !s.may() {
+		return false, nil
+	}
+	ended, err := s.Book.endsIdle(a, s.Presence(), s.By)
+	return ended, s.told(err)
 }
 
 func (s *session) comes(id string) (bool, error) {

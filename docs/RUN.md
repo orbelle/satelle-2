@@ -2391,6 +2391,20 @@ gone_after = "15m"
 
 Without the key nothing of this is kept or said.
 
+### When an agent acts as the orchestrator too
+
+A step of a workflow can let its agent act as the orchestrator, see
+[SUBSTRATE.md](SUBSTRATE.md#an-agent-that-acts-as-the-orchestrator). A session goes before it, and the two tell each other
+what they have begun on:
+
+- `satelle begin` lists what waits for the orchestrator: since when, who has begun on it, and why the caller may not.
+- `satelle begin WHAT` says that the caller has begun on an item, an action, a blocker or limit, a message, each by its
+  number, or a queue. Any act on it says so too.
+- `satelle leave WHAT` says that the caller has ended with it.
+- What the other has begun on is refused, as in `steward, the agent of tsk_1, acts as the orchestrator and has begun on
+  sto_1 at 2026-12-27T10:04:05Z: it is free once that agent leaves it or its work ends`.
+- `satelle log` names an act of such an agent as `steward as orchestrator for tsk_1`.
+
 ## Permit what the auto mode refuses
 
 The auto mode of Claude Code refuses some work outside of a repository that a

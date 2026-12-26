@@ -10,7 +10,9 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 const (
@@ -75,6 +77,53 @@ func (f *Factory) lastSession(hosts []cloud.Host) (time.Time, error) {
 		}
 	}
 	return last, err
+}
+
+func (f *Factory) presence() (engine.Presence, error) {
+	p := engine.Presence{There: true, Listed: query.Listed}
+	after := engine.Duration(0)
+	f.Book.View(func(applied engine.Applied, _ engine.State) {
+		if set := applied.Sets[applied.Current]; set != nil && set.StandIn != nil {
+			after = set.StandIn.GoneAfter
+		}
+	})
+	heard, err := f.sessionHeard()
+	j, unread := f.joined()
+	if err := errors.Join(err, unread); err != nil {
+		return p, err
+	}
+	p.There = after == 0 || orchestrates(heard, after, time.Now()).There
+	if j != nil {
+		now := &Joined{Hosts: j.Hosts}
+		_, p.Gone = f.fleet(now)
+		f.Book.View(func(_ engine.Applied, state engine.State) { p.Gone = append(p.Gone, now.left(state)...) })
+	}
+	return p, nil
+}
+
+func (f *Factory) standsIn(item, session string) (by engine.Actor, stands bool) {
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		by.Name, stands = applied.StandsIn(state, item, session)
+	})
+	if !stands {
+		return by, false
+	}
+	p, _ := f.presence()
+	by.Kind, by.Roles = ledger.KindAgent, []string{engine.Orchestrator}
+	by.StandsIn = &engine.StandsIn{Item: item, Session: session, Presence: p}
+	return by, true
+}
+
+func (f *Factory) BeginOn(what string, by engine.Actor) error { return f.Book.BeginOn(what, by) }
+
+func (f *Factory) Leave(what string, by engine.Actor) error { return f.Book.Leave(what, by) }
+
+func (f *Factory) Offers(by engine.Actor) ([]engine.Offered, error) {
+	p, err := f.presence()
+	if err != nil {
+		return nil, err
+	}
+	return f.Book.Offers(by, p)
 }
 
 func (f *Factory) hearOthers(hosts []cloud.Host) error {

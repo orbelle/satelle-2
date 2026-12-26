@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 )
 
 const factoryDir = "testdata/factory"
@@ -491,6 +492,34 @@ func TestOnlyACommandCanGoWithoutAPlace(t *testing.T) {
 	}
 	if _, err := Load(edited(t, "factory.toml", "[gates.vet]", "[gates.vet]\nno_place = true")); err == nil || !strings.Contains(err.Error(), "gates.vet.no_place") {
 		t.Errorf("a gate: %v", err)
+	}
+}
+
+func TestOnlyAnAgentOnThePrimeOfAFactoryThatHearsSessionsOrchestrates(t *testing.T) {
+	t.Parallel()
+	const at = "workflow delivery, step "
+	whole := StandIn{GoneAfter: Duration(time.Minute), YieldsAfter: Duration(time.Minute)}
+	for _, c := range []struct {
+		step, keys string
+		in         *StandIn
+		want       string
+	}{
+		{"code", "prime = true", &whole, ""},
+		{"pr", "prime = true", &whole, at + "pr: it has orchestrates, and only an agent can act as the orchestrator"},
+		{"code", "", &whole, at + "code: it has orchestrates, and only the prime records what the orchestrator does, so it needs prime = true"},
+		{"code", "prime = true", &StandIn{YieldsAfter: whole.YieldsAfter}, at + "code: it has orchestrates, and without session.gone_after nobody knows whether a session is there"},
+		{"code", "prime = true", &StandIn{GoneAfter: whole.GoneAfter}, at + "code: it has orchestrates, and without session.yields_after nothing says how long what waits is left to a session"},
+	} {
+		head := "[steps." + c.step + "]"
+		set := loaded(t, edited(t, "delivery.toml", head, head+"\norchestrates = true\n"+c.keys))
+		set.StandIn = c.in
+		got := ""
+		if _, err := Check(set); err != nil {
+			got = err.Error()
+		}
+		if got != c.want {
+			t.Errorf("%s with %q and %+v: %q, want %q", c.step, c.keys, c.in, got, c.want)
+		}
 	}
 }
 

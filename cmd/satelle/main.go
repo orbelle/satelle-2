@@ -87,6 +87,11 @@ var usage = `satelle COMMAND
                                     mend it; ACTION is the open blocker or limit with the same cause, which it then
                                     joins; an agent raises it about its own story, and the others name one with
                                     --story, or none for the factory; it prints the ID of the action
+  begin [WHAT]                      for the orchestrator, in a factory where the agent of a step may act as it: say that
+                                    you have begun on WHAT, an item or the number of an action or message, or a queue,
+                                    so that nobody else acts on it; without WHAT, list what waits for the orchestrator,
+                                    since when, who has begun on it, and why you may not
+  leave WHAT                        for the orchestrator: say that you have ended with it
   reply ACTION done|cannot|NUMBER|none|once|always|yes|no|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question;
@@ -479,6 +484,8 @@ var commands = map[string]command{
 	"answer":            {4, -1, call.answer},
 	"ask":               {2, 2, call.ask},
 	"raise":             {0, -1, call.raise},
+	"begin":             {0, 1, call.begin},
+	"leave":             {1, 1, call.leave},
 	"reply":             {2, -1, call.reply},
 	"take-back":         {1, -1, call.takeBack},
 	"seen":              {1, 1, call.seen},

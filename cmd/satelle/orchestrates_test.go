@@ -2,7 +2,9 @@ package main
 
 import (
 	"encoding/json"
+	"fmt"
 	"os"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -126,4 +128,149 @@ func TestACommandGoesOnWhenItCannotBeKeptThatItsSessionIsThere(t *testing.T) {
 	if out := session.ok("story", "ls"); !strings.Contains(out, id) || !strings.Contains(out, "satelle: that this session is there cannot be written: ") {
 		t.Errorf("the command says:\n%s", out)
 	}
+}
+
+const steering = `name = "steering"
+start = "steer"
+
+[steps.steer]
+agent = "writer"
+prime = true
+KEY
+pass = "over"
+
+[steps.over]
+end = true
+
+[schedules.steer]
+workflow = "steering"
+every = "24h"
+on = "factory"
+repository = "child"
+`
+
+type steered struct {
+	*world
+	session             *world
+	one, two, three     string
+	marked, said, pause string
+}
+
+func newSteered(t *testing.T, key, does string) *steered {
+	t.Helper()
+	w := newWorld(t, "satelle.toml", "[machine]", "[session]\ngone_after = \"1h\"\nyields_after = \"1h\"\n\n[actions]\nfirst = \"orchestrator\"\n\n[machine]",
+		"workflows/delivery.toml", "park = true", "park = true\nfor = \"orchestrator\"")
+	w.write(w.path("workflows/steering.toml"), strings.Replace(steering, "KEY", key, 1))
+	w.commit(w.factory, "Steer")
+	w.ok("apply")
+	s := &steered{world: w, session: w.asSession(), said: filepath.Join(w.stage, "steered"), pause: filepath.Join(w.stage, "waits")}
+	for title, id := range map[string]*string{"One": &s.one, "Two": &s.two, "Three": &s.three} {
+		*id = w.story(title, "a text")
+		w.ok("move", *id, "blocked", "it", "is", "stuck")
+	}
+	file := filepath.Join(w.stage, "action.toml")
+	w.write(file, toCopy)
+	s.marked = strings.TrimSpace(w.ok("ask", s.three, file))
+	w.ok("action", "pass", s.marked, "the", "account")
+	w.write(s.pause, "")
+	w.write(filepath.Join(w.stage, "does-steer"), fmt.Sprintf("one=%s two=%s three=%s marked=%s\ntries() { echo \"== $*\"; \"$SATELLE\" \"$@\" 2>&1 || true; }\n", s.one, s.two, s.three, s.marked)+does)
+	return s
+}
+
+func (w *steered) tried(part string) string {
+	w.t.Helper()
+	path := w.said + "." + part
+	w.until("the agent has tried "+part, func() bool { _, err := os.Stat(path); return err == nil })
+	data, err := os.ReadFile(path)
+	w.must(err)
+	return string(data)
+}
+
+func says(t *testing.T, said, act, want string) {
+	t.Helper()
+	_, answer, found := strings.Cut(said, "== "+act)
+	answer, _, _ = strings.Cut(answer, "\n== ")
+	if _, answer, _ = strings.Cut(answer, "\n"); !found || !strings.Contains(answer, want) || want == "" && strings.Contains(answer, "refused") {
+		t.Errorf("%s does not say %q:\n%s", act, want, said)
+	}
+}
+
+func TestAnAgentOrchestratesWhileNoSessionIsThereAndLeavesTheRestToOneThatIs(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t, "orchestrates = true", `{
+	tries begin
+	tries hold "$one" it can wait
+	tries reply "$marked" done
+	tries request "a lamp"
+	tries raise limit --mends money "The money is short"
+} > "$STAGE/part"
+mv "$STAGE/part" "$STAGE/steered.alone"
+while test -e "$STAGE/waits"; do sleep 0.1; done
+{
+	tries hold "$two" it can wait
+	tries unhold "$one"
+} > "$STAGE/part"
+mv "$STAGE/part" "$STAGE/steered.beside"
+`)
+	w.serve()
+	task := strings.TrimSpace(w.ok("schedule", "start", "steer"))
+	alone := w.tried("alone")
+	for _, id := range []string{w.one, w.two} {
+		says(t, alone, "begin", id)
+	}
+	says(t, alone, "hold", "is on hold until it is taken off: it can wait")
+	says(t, alone, "reply", "is only for the operator")
+	says(t, alone, "request", "request is refused: this is the agent of a step that acts as the orchestrator, and nobody who may ask speaks to it")
+	w.contains(w.ok("log"), "raised limit for orchestrator: The money is short")
+
+	w.session.refused("writer, the agent of "+task+", acts as the orchestrator and has begun on "+w.one, "unhold", w.one)
+	w.must(os.Remove(w.pause))
+	beside := w.tried("beside")
+	says(t, beside, "hold", "and a session is there")
+	says(t, beside, "unhold", "")
+	w.until("the task has ended", func() bool { _, open := w.items()[task]; return !open || w.items()[task].Step == "over" })
+
+	w.session.ok("begin", w.two)
+	w.contains(w.session.ok("begin"), "begun by claude at ")
+	w.session.ok("leave", w.two)
+	w.session.ok("hold", w.one, "not", "now")
+	byAgent := "writer as orchestrator for " + task
+	log := w.ok("log", w.one)
+	var held []string
+	for line := range strings.Lines(log) {
+		if strings.Contains(line, "not now") || strings.Contains(line, "it can wait") {
+			held = append(held, line)
+		}
+	}
+	if len(held) != 2 || !strings.Contains(held[0], byAgent) || strings.Contains(held[1], byAgent) || !strings.Contains(held[1], "claude") {
+		t.Errorf("the log does not tell the agent from the session:\n%s", log)
+	}
+
+	again := strings.TrimSpace(w.ok("schedule", "start", "steer"))
+	w.until("the next task has nothing to do", func() bool {
+		rows := w.status().Schedules
+		return len(rows) == 1 && rows[0].Last != nil && rows[0].Last.Item == again && rows[0].Last.Nothing()
+	})
+	if n := w.prompts("- step: steer"); n != 1 {
+		t.Errorf("%d agents were started", n)
+	}
+	w.stop()
+}
+
+func TestAnAgentWithoutTheKeyOnlyRaises(t *testing.T) {
+	t.Parallel()
+	w := newSteered(t, "", `{
+	tries hold "$one" it can wait
+	tries begin "$one"
+	tries raise limit --mends money "The money is short"
+} > "$STAGE/part"
+mv "$STAGE/part" "$STAGE/steered.alone"
+`)
+	w.serve()
+	w.ok("schedule", "start", "steer")
+	alone := w.tried("alone")
+	says(t, alone, "hold", "hold is refused: this is an agent's session, which reports only through its own verdict")
+	says(t, alone, "begin", "begin is refused: this is an agent's session")
+	w.contains(w.ok("log"), "raised limit for orchestrator: The money is short")
+	w.stop()
 }
