@@ -121,9 +121,6 @@ func (f *Factory) answerNext(ctx context.Context, it engine.Item, talk *engine.T
 	if err != nil {
 		return err
 	}
-	if why, _ := c.Machine.Pressure.over(); why != "" {
-		return nil
-	}
 	name, agent, free, err := f.talker(ctx, c.source, talk.Agent)
 	if err != nil || !free {
 		return err

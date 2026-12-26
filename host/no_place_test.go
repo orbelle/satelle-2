@@ -43,8 +43,6 @@ func TestAStepThatNeedsNoPlaceRunsOnAFullMachineAndItsItemThenWaitsForOne(t *tes
 
 func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {
 	ownFolder(t)
-	proc(t)
-	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
 	works := func(w *trial) { w.count("sto_2", 1); w.count("sto_3", 1) }
 	for _, c := range []struct {
 		name, config string
@@ -54,7 +52,6 @@ func TestNothingThatFillsAMachineHoldsBackAStepThatNeedsNoPlace(t *testing.T) {
 		why, who     string
 	}{
 		{"the number of items", "", offer{Items: 9}, true, works, "this machine works on 2 of 2 items", "host 1"},
-		{"the pressure", "[machine.pressure]\ncpu = 30\n", offer{Items: 9}, true, func(*trial) {}, "this machine is under pressure", "host 1"},
 		{"the limit of the factory", "[parallel]\nlimit = 2\n", offer{Items: 9}, true, works, "the factory works on 2 of 2 items", "host 1"},
 		{"another factory", "", offer{Items: 9}, true, func(w *trial) {
 			p := &places{}

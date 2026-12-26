@@ -69,6 +69,7 @@ func (w *world) small(name, flow string, more ...string) *world {
 	for i := 0; i < len(files); i += 2 {
 		other.write(other.path(files[i]), files[i+1])
 	}
+	other.hadPlaces()
 	for _, script := range []string{"small", "send", "reply"} {
 		text := map[string]string{"small": "echo it is so\n", "send": "echo sent\n",
 			"reply": "echo reply >> \"$STAGE/order\"\ntest -e \"$STAGE/answer\" || exit 75\n"}[script]
@@ -301,6 +302,7 @@ func TestAFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	early := w.small("early", oneCommand)
+	w.must(os.RemoveAll(early.path("runtime")))
 	if out := early.ok("service", "add"); !strings.Contains(out, "nothing is applied yet") {
 		t.Errorf("add says %s", out)
 	}

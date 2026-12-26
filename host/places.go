@@ -453,7 +453,7 @@ func (p *places) measure(now time.Time) error {
 		return p.keep(now)
 	}
 	if p.file != nil && p.file.Load != nil {
-		p.last = p.gauge.governor.next(now, p.file.Load, bounds{most: p.file.Items}, measures)
+		p.last = p.gauge.governor.next(now, *p.file.Load, bounds{most: p.file.Items}, measures)
 	} else {
 		p.gauge.governor = governor{}
 		p.last = cloud.Load{At: now, Measures: measures, Why: p.basis()}

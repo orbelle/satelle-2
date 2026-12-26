@@ -30,6 +30,14 @@ const (
 
 var procDir = "/proc"
 
+func limitsOf(machineType string) Limits {
+	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
+	if machineType == engine.Dedicated {
+		l.CPU, l.Pressure.CPU = 0, 60
+	}
+	return l
+}
+
 type resource struct {
 	name  string
 	limit float64
@@ -50,22 +58,6 @@ func pressed(name string) (float64, error) {
 		}
 	}
 	return 0, fmt.Errorf("%s of this machine holds no avg10", name)
-}
-
-func (p Pressure) over() (why, by string) {
-	for _, r := range p.limits() {
-		if r.limit == 0 {
-			continue
-		}
-		now, err := pressed(r.name)
-		if err != nil {
-			return fmt.Sprintf("the pressure of this machine cannot be read, and %s has a limit: %v", r.name, err), r.name
-		}
-		if now > r.limit {
-			return fmt.Sprintf("this machine is under pressure: %s is at %.0f of the %.0f allowed", r.name, now, r.limit), r.name
-		}
-	}
-	return "", ""
 }
 
 func (l Limits) all() map[string]float64 {
@@ -96,10 +88,8 @@ func (l Limits) fault() string {
 func (l Limits) past(m cloud.Measure) string {
 	limit := l.all()[m.Name]
 	switch {
-	case limit == 0 || m.Fault != "" && l.Assumed:
+	case limit == 0 || m.Fault != "":
 		return ""
-	case m.Fault != "":
-		return fmt.Sprintf("%s has a limit and cannot be read (%s)", m.Name, m.Fault)
 	case m.Name == freeMemory && m.Value < limit:
 		return fmt.Sprintf("%s is %v%% and the least is %v%%", m.Name, m.Value, limit)
 	case m.Name != freeMemory && m.Value > limit:
@@ -153,13 +143,8 @@ func (g *governor) turn(b bounds, had int) {
 	g.dynamic, g.calm, g.full = true, time.Time{}, time.Time{}
 }
 
-func (g *governor) next(now time.Time, limits *Limits, b bounds, measures []cloud.Measure) cloud.Load {
+func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud.Measure) cloud.Load {
 	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic}
-	if limits == nil {
-		*g = governor{}
-		l.Why = "machine.load is not set"
-		return l
-	}
 	if b.dynamic && !g.dynamic {
 		g.turn(b, 0)
 	}
@@ -258,7 +243,6 @@ type gauge struct {
 type beginning struct {
 	at   time.Time
 	left cloud.Load
-	mine bool
 }
 
 func measured(name string, value float64, err error) cloud.Measure {
@@ -337,8 +321,8 @@ func unused() (float64, error) {
 	return 100 * available / found["MemTotal"], nil
 }
 
-func (f *Factory) recall(mine bool, now time.Time) {
-	s := &beginning{at: now, mine: mine}
+func (f *Factory) recall(now time.Time) {
+	s := &beginning{at: now}
 	if data, err := os.ReadFile(f.runtime(loadFile)); err != nil || json.Unmarshal(data, &s.left) != nil {
 		s.left = cloud.Load{}
 	}
@@ -364,12 +348,6 @@ func (f *Factory) settle(c Config) error {
 		return nil
 	}
 	g.start = nil
-	if c.Machine.Load == nil {
-		if !s.mine {
-			os.Remove(f.runtime(loadFile))
-		}
-		return nil
-	}
 	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: had}
 	now := resumed(s.left, s.at, b)
 	g.governor = now
@@ -476,7 +454,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	err = f.gauges(c, now)
 	if f.role.many() {
 		number, _ := f.allows(c)
-		f.able.may(number, c.Machine.Pressure)
+		f.able.may(number)
 	}
 	return err
 }
@@ -509,7 +487,7 @@ func (f *Factory) gauges(c Config, now time.Time) error {
 	if first {
 		return nil
 	}
-	return f.keepLoad(g.governor.next(now, c.Machine.Load, b, measures))
+	return f.keepLoad(g.governor.next(now, c.Machine.Limits, b, measures))
 }
 
 func (f *Factory) loaded() *cloud.Load {
@@ -531,7 +509,7 @@ func (f *Factory) number(c Config) int {
 	f.settle(c)
 	f.becomesDynamic(c)
 	b := bounds{most: c.Machine.Most}
-	if l := f.loaded(); c.Machine.Load != nil && l != nil {
+	if l := f.loaded(); l != nil {
 		return b.within(l.Number)
 	}
 	if c.Machine.Dynamic {

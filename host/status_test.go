@@ -210,6 +210,38 @@ func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	}
 }
 
+func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.attic]\nmachine_type = \"dedicated\"\n[machines.work]\nmachine_type = \"off\"\n"})
+	alone := func(want string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if s.Type != want {
+			t.Errorf("a machine alone is %q, and not %q", s.Type, want)
+		}
+	}
+	alone(engine.Balanced)
+	w.begun.Type = engine.Dedicated
+	alone(engine.Dedicated)
+	w.sets("", "machine_type=balanced")
+	alone(engine.Balanced)
+	w.sets("", "machine_type=")
+	said := json.RawMessage(`{"items":2,"type":"dedicated"}`)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
+			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+	}))
+	w.sets("desk", "machine_type=balanced")
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
+		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
+	}
+}
+
 func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	t.Parallel()
 	w := newTrial(t)

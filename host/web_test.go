@@ -726,9 +726,9 @@ func TestASettingFromTheWebIsRecordedAsThePersonOnceAndHoldsOnTheMachine(t *test
 	if _, after := last(); after != before {
 		t.Errorf("handed out twice, the act left %d events more", after-before)
 	}
-	must(t, w.obey(t.Context(), []cloud.Act{act("act_alone", name, "machine.load.cpu=80")}))
-	if e, _ := last(); e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "it needs down and up") {
-		t.Errorf("a limit that does not hold alone is answered with %+v", e)
+	must(t, w.obey(t.Context(), []cloud.Act{act("act_old", name, "machine.load.cpu=80")}))
+	if e, _ := last(); e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "machine_type says by which limits") {
+		t.Errorf("a setting of before is answered with %+v", e)
 	}
 	must(t, w.obey(t.Context(), []cloud.Act{act("act_back", name, "max_stories=")}))
 	if e, _ := last(); e.Operation != engine.OpRunningSet {

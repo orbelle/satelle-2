@@ -62,9 +62,8 @@ func heldDown(r engine.Running, machine string) string {
 	return engine.StoriesSaid(most, upTo)
 }
 
-func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
+func (p page) setting(k engine.RunningKey, key, label, machine, said string) setting {
 	r := p.applied.Runs()
-	r.Paced = p.state.Pace.Reach != 0
 	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
 	if v, set := r.Of(key, machine); set {
 		s.Set, s.Own = &v, v.Machine == machine
@@ -76,6 +75,9 @@ func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 	}
 	if key == engine.RunningMax {
 		s = p.storiesSet(r, s, machine)
+	}
+	if key == engine.RunningType {
+		s = typeSet(r, s, machine, said)
 	}
 	switch {
 	case s.Value == "":
@@ -103,6 +105,17 @@ func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
 	return s
 }
 
+func typeSet(r engine.Running, s setting, machine, said string) setting {
+	from := ""
+	switch s.Value, from = r.Type(machine, said); from {
+	case engine.MachinesFile:
+		s.Note = "from " + engine.MachinesFile
+	case engine.FromAMachine:
+		s.Note = "said by the machine when it joined"
+	}
+	return s
+}
+
 func (p page) limitOf(s setting, name string) setting {
 	def := p.applied.Remotes()[name]
 	if !def.Limited {
@@ -116,8 +129,11 @@ func (p page) limitOf(s setting, name string) setting {
 }
 
 func labelOf(key string) string {
-	if key == engine.RunningMax {
+	switch key {
+	case engine.RunningMax:
 		return "Max stories"
+	case engine.RunningType:
+		return "Machine type"
 	}
 	return key
 }
@@ -164,9 +180,9 @@ func (p page) settingsOf(m machine) []settings {
 		if !k.OfMachine() {
 			continue
 		}
-		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine))
+		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine, m.Host.Type()))
 		if _, set := p.applied.Running.Own(k.Name, ""); set {
-			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), ""))
+			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), "", ""))
 		}
 	}
 	return p.offered(m.key(), own, every)
@@ -183,7 +199,7 @@ func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
 		if label == "" {
 			continue
 		}
-		s := p.setting(k, k.Of([]string{r.Name})[0], label, "")
+		s := p.setting(k, k.Of([]string{r.Name})[0], label, "", "")
 		if s.Key == engine.RemoteLimit(r.Name) {
 			s = p.limitOf(s, r.Name)
 		}

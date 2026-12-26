@@ -54,6 +54,7 @@ type Config struct {
 
 	carried map[string][]string `toml:"-"`
 	stories map[string]int      `toml:"-"`
+	types   map[string]string   `toml:"-"`
 	idle    []string            `toml:"-"`
 }
 
@@ -66,6 +67,7 @@ type Named struct {
 	Dynamic    any
 	Labels     []string
 	MaxStories any `toml:"max_stories"`
+	Type       any `toml:"machine_type"`
 }
 
 type Rented struct {
@@ -90,8 +92,8 @@ type Rented struct {
 
 type Machine struct {
 	Items      any
-	Pressure   Pressure
-	Load       *Limits
+	Pressure   any
+	Load       any
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
@@ -101,8 +103,10 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
-	Most    int  `toml:"-"`
-	Dynamic bool `toml:"-"`
+	Most    int    `toml:"-"`
+	Dynamic bool   `toml:"-"`
+	Type    string `toml:"-"`
+	Limits  Limits `toml:"-"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -132,7 +136,6 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
-	Assumed  bool `toml:"-"`
 }
 
 type Pressure struct {
@@ -401,7 +404,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	c, err := f.configs.read(dir, filesIn, configFile, machinesFile, remotesFile)
 	c.Repositories, c.Secrets = maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if err == nil {
-		c, err = c.with(f.inForce(c), f.fullName())
+		c, err = c.with(f.inForce(c), f.fullName(), f.begun.Type)
 	}
 	c.source = commit
 	for name, r := range c.Repositories {
@@ -449,7 +452,7 @@ func configIn(dir string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if c, err = c.with(runningOf(c.written), ""); err != nil {
+	if c, err = c.with(runningOf(c.written), "", ""); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
 	return c, nil
@@ -487,8 +490,14 @@ func filesIn(dir string) (Config, error) {
 			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
 		}
 	}
-	if c.Machine.Items != nil {
-		c.unheeded(configFile, "machine.items")
+	for _, k := range []struct {
+		name  string
+		value any
+		use   string
+	}{{"machine.items", c.Machine.Items, engine.RunningMax}, {"machine.load", c.Machine.Load, engine.RunningType}, {"machine.pressure", c.Machine.Pressure, engine.RunningType}} {
+		if k.value != nil {
+			c.unheeded(configFile, k.name, k.use)
+		}
 	}
 	if err := c.rents(dir); err != nil {
 		return c, err
@@ -545,22 +554,24 @@ func (c *Config) name(dir string) error {
 	}
 	var file struct {
 		MaxStories any `toml:"max_stories"`
+		Type       any `toml:"machine_type"`
 		Machines   map[string]Named
 	}
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried, c.stories = map[string]string{}, map[string][]string{}, map[string]int{}
-	if err := c.takes("", engine.RunningMax, file.MaxStories); err != nil {
+	c.Machines, c.carried, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
 		return err
 	}
 	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
 		m := file.Machines[name]
-		if err := c.takes(name, "machines."+name+"."+engine.RunningMax, m.MaxStories); err != nil {
+		of := "machines." + name + "."
+		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type)); err != nil {
 			return err
 		}
 		if m.Dynamic != nil {
-			c.unheeded(machinesFile, "machines."+name+".dynamic")
+			c.unheeded(machinesFile, of+"dynamic", engine.RunningMax)
 		}
 		if len(m.Labels) != 0 {
 			c.carried[name] = m.Labels
@@ -584,8 +595,21 @@ func (c *Config) takes(machine, key string, value any) error {
 	return nil
 }
 
-func (c *Config) unheeded(file, key string) {
-	c.idle = append(c.idle, fmt.Sprintf("%s: %s has no effect: take it out, and use %s in %s or with satelle setting", file, key, engine.RunningMax, machinesFile))
+func (c *Config) isOf(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	text, is := value.(string)
+	of, known := engine.MachineType(text)
+	if !is || !known {
+		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
+	}
+	c.types[machine] = of
+	return nil
+}
+
+func (c *Config) unheeded(file, key, use string) {
+	c.idle = append(c.idle, fmt.Sprintf("%s: %s has no effect: take it out, and use %s in %s or with satelle setting", file, key, use, machinesFile))
 }
 
 func wrongNames(file string, machines map[string]string) error {

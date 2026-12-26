@@ -19,13 +19,14 @@ func TestThePageNamesEveryKeyAndEveryVariable(t *testing.T) {
 	page := testutil.SubstratePage(t)
 	var machines struct {
 		MaxStories any `toml:"max_stories"`
+		Type       any `toml:"machine_type"`
 		Machines   map[string]Named
 	}
 	var remotes struct{ Remotes map[string]Rented }
 	var agents struct{ Agents map[string]Agent }
 	var tools struct{ Tools map[string]Tool }
 	names := slices.Concat(testutil.Keys(Config{}), testutil.Keys(machines), testutil.Keys(remotes), testutil.Keys(agents), testutil.Keys(tools))
-	for _, known := range []string{"machine.pressure.io", "machine.load.pressure.io", "people.NAME", "secrets.NAME.command", "machines.NAME.labels", "remotes.NAME.labels", "remotes.NAME.script_time", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
+	for _, known := range []string{"machine.pressure", "machine.load", "machine_type", "machines.NAME.machine_type", "people.NAME", "secrets.NAME.command", "machines.NAME.labels", "remotes.NAME.labels", "remotes.NAME.script_time", "agents.NAME.sign_in", "repositories.NAME.url", "tools.NAME.version", "tools.NAME.url", "tools.NAME.sha256", "tools.NAME.bin", "tools.NAME.check"} {
 		if !slices.Contains(names, known) {
 			t.Errorf("%s is not among the keys that were found: %v", known, names)
 		}
@@ -252,7 +253,7 @@ func blocksOf(page, language string) (blocks []string) {
 }
 
 func settingsNamed(page string) (names []string) {
-	setting := regexp.MustCompile(`^(?:max_stories|(?:machine|machines|parallel|remotes|steps|gates|agents|tools|repositories)\.[a-z_.A-Z]+)$`)
+	setting := regexp.MustCompile(`^(?:max_stories|machine_type|(?:machine|machines|parallel|remotes|steps|gates|agents|tools|repositories)\.[a-z_.A-Z]+)$`)
 	named := regexp.MustCompile(`^(machines|remotes|steps|gates|agents|tools|repositories)\.[^.]+`)
 	var said []string
 	for _, block := range blocksOf(page, "sh") {
@@ -293,7 +294,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	}
 	page := machinesPage(t)
 	named := settingsNamed(page)
-	for _, name := range []string{"max_stories", "machine.load.cpu", "parallel.limit", "remotes.NAME.limit", "steps.NAME.labels", "gates.NAME.limit"} {
+	for _, name := range []string{"max_stories", "machine_type", "parallel.limit", "remotes.NAME.limit", "steps.NAME.labels", "gates.NAME.limit"} {
 		if !slices.Contains(named, name) {
 			t.Errorf("%s is not among the settings that were found: %q", name, named)
 		}
@@ -301,7 +302,7 @@ func TestThePageOnMachinesNamesOnlySettingsThatExist(t *testing.T) {
 	if gone := unknown(page); len(gone) != 0 {
 		t.Errorf("the page names %q, which cannot be set", gone)
 	}
-	sample := "Set `machine.colour`, `machine.items` or `machines.nuc.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine.load.cpu=70 \"x\"\n```\n"
+	sample := "Set `machine.colour`, `machine.items` or `machines.nuc.dynamic`.\n\n```sh\nsatelle setting remotes.box.paint=1 machine_type=dedicated \"x\"\n```\n"
 	if gone := unknown(sample); !slices.Equal(gone, []string{"remotes.NAME.paint", "machine.colour", "machine.items", "machines.NAME.dynamic"}) {
 		t.Errorf("of a page with four settings that cannot be set, these are reported: %q", gone)
 	}

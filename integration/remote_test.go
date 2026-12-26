@@ -113,9 +113,13 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 	}
 	writeFile(t, filepath.Join(b.bin, "claude"), keeps("agent", "exec "+stand+" \"$@\"\n"))
 	cloned := filepath.Join(b.home, "trial")
-	pass := w.startsWith(b, given)
+	pass := w.startsWith(b, given, "SATELLE_MACHINE_TYPE=dedicated")
 	w.await("the page shows the second story done", func() bool { return w.pageShows(id, "last") })
 	b.factory = cloned
+	w.await("status says that the box is dedicated and the laptop is not", func() bool {
+		said := m.ok("status")
+		return regexp.MustCompile(`(?m)^  .*  machine_type dedicated`).MatchString(said) && strings.Contains(said, "\nmachine_type balanced\n")
+	})
 
 	places := map[string]string{"what the prime says": m.serving.Said(), "what the remote says": b.serving.Said(),
 		"satelle log on the prime": m.ok("log", "--json"), "satelle log on the remote": b.ok("log", "--json")}

@@ -59,8 +59,6 @@ type able struct {
 	mu     sync.Mutex
 	found  map[string]finding
 	items  int
-	full   string
-	by     string
 	unread string
 	whole  bool
 	denied string
@@ -76,7 +74,7 @@ type able struct {
 func (a *able) offer(load *cloud.Load) offer {
 	a.mu.Lock()
 	defer a.mu.Unlock()
-	o := offer{Items: a.items, Full: a.full, Pressed: a.by, Lacks: map[string]string{}, Load: load, KeyRefused: a.denied, KeyWaits: a.untold}
+	o := offer{Items: a.items, Lacks: map[string]string{}, Load: load, KeyRefused: a.denied, KeyWaits: a.untold}
 	if load != nil {
 		o.Items = min(a.items, load.Number)
 	}
@@ -96,15 +94,7 @@ func (a *able) offer(load *cloud.Load) offer {
 	return o
 }
 
-func (a *able) under(p Pressure) {
-	full, by := p.over()
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.full, a.by = full, by
-}
-
-func (a *able) may(items int, p Pressure) {
-	a.under(p)
+func (a *able) may(items int) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	a.items = items
@@ -327,7 +317,7 @@ func (f *Factory) learn(ctx context.Context) error {
 	look, known := f.looks(ctx)
 	self := f.self()
 	number, _ := f.allows(c)
-	f.able.may(number, c.Machine.Pressure)
+	f.able.may(number)
 	for _, name := range slices.Sorted(maps.Keys(c.Repositories)) {
 		r := c.Repositories[name]
 		look(repositoryOf(name), again, again, func() error {
@@ -520,13 +510,13 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && f.begun.Type == "" {
 		return nil
 	}
 	if f.unchecked() {
 		o.Items = 0
 	}
-	o.Remote, o.Short, o.Missing, o.Does = f.remoteID, short, missing, does
+	o.Remote, o.Short, o.Type, o.Missing, o.Does = f.remoteID, short, f.begun.Type, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
 	o.Waits = map[string]string{}

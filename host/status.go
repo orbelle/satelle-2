@@ -47,6 +47,7 @@ type Status struct {
 	Machine      *cloud.Load     `json:",omitempty"`
 	Labels       []string        `json:",omitempty"`
 	Stories      *Stories        `json:",omitempty"`
+	Type         string          `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -488,17 +489,23 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
-		joined.Labels, joined.Stories = map[int64][]string{}, map[int64]Stories{}
+		joined.Labels, joined.Stories, joined.Types = map[int64][]string{}, map[int64]Stories{}, map[int64]string{}
 		for _, h := range joined.Hosts {
 			if labels := f.labelsOf(h); len(labels) != 0 {
 				joined.Labels[h.ID] = labels
 			}
 			joined.Stories[h.ID] = f.storiesOf(c, running, h)
+			machineType := h.Type()
+			if h.This {
+				machineType = f.begun.Type
+			}
+			joined.Types[h.ID], _ = running.Type(h.Machine, machineType)
 		}
 	} else {
 		s.Labels = f.labelsOf(cloud.Host{This: true})
 		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
 		s.Stories = &of
+		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {

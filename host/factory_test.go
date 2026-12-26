@@ -457,22 +457,14 @@ func TestTheFactoryIsFoundFromAnyFolderAndWorktreeOfIt(t *testing.T) {
 func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "at_once = 2", "at_once = 1")
-	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.pressure]\ncpu = 30\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
-	proc(t)
 	room := func(id, agent, want string, wantFull bool) {
 		t.Helper()
 		if got, full := w.room(t.Context(), engine.Action{Item: id, Agent: agent}); got != want || full != wantFull {
 			t.Errorf("%s: %q, %t and not %q, %t", id, got, full, want, wantFull)
 		}
 	}
-	if got, full := w.room(t.Context(), engine.Action{Item: "sto_1"}); !full || !strings.Contains(got, "the pressure of this machine cannot be read, and cpu has a limit: ") {
-		t.Errorf("a limit that cannot be kept is passed over: %q", got)
-	}
-	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=41.50 avg60=1.00 avg300=0.00 total=1\n")
-	room("sto_1", "", "this machine is under pressure: cpu is at 42 of the 30 allowed", true)
-	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=4.50 avg60=99.00 avg300=0.00 total=1\n")
 	room("sto_1", "", "", false)
 	w.count("sto_1", 1)
 	w.count("sto_2", 1)
@@ -491,30 +483,29 @@ func TestTheMachineTakesNoMoreThanItsLimitsAllow(t *testing.T) {
 	room("sto_3", "reviewer", "", false)
 }
 
-func TestTheKeysOfTheLoadAreChecked(t *testing.T) {
-	read := func(machine string) (Config, error) {
-		dir := t.TempDir()
-		write(t, filepath.Join(dir, configFile), "name = \"trial\"\n[machine]\n"+machine)
-		return configIn(dir)
+func TestTheKeysOfTheLoadInTheFileOfTheMachineAreChecked(t *testing.T) {
+	file := filepath.Join(ownFolder(t), ownFile)
+	reads := func(load string) (*ownLimits, error) {
+		write(t, file, "items = 3\n[load]\n"+load)
+		return readOwnLimits()
 	}
 	const waits = "down = \"1m\"\nup = \"2m\"\n"
-	for machine, want := range map[string]string{
-		"[machine.pressure]\ncpu = 30\n[machine.load]\ncpu = 80\n" + waits: "machine.load and machine.pressure do not go together",
-		"[machine.load]\n" + waits:                               "machine.load: it needs a limit",
-		"[machine.load]\ncpu = 101\n" + waits:                    "machine.load: the limit of cpu use is 101",
-		"[machine.load]\nmemory = -1\n" + waits:                  "machine.load: the limit of free memory is -1",
-		"[machine.load]\npressure = { io = 200 }\n" + waits:      "machine.load: the limit of io pressure is 200",
-		"[machine.load]\ncpu = 80\nup = \"2m\"\n":                "machine.load: it needs down and up",
-		"[machine.load]\ncpu = 80\ndown = \"1m\"\nup = \"0s\"\n": "machine.load: it needs down and up",
-		"[machine.load]\ncpu = 80\ncolour = 1\n":                 "unknown key machine.load.colour",
+	for load, want := range map[string]string{
+		waits:                                    "machine.toml: load: it needs a limit",
+		"cpu = 101\n" + waits:                    "machine.toml: load: the limit of cpu use is 101",
+		"memory = -1\n" + waits:                  "machine.toml: load: the limit of free memory is -1",
+		"pressure = { io = 200 }\n" + waits:      "machine.toml: load: the limit of io pressure is 200",
+		"cpu = 80\nup = \"2m\"\n":                "machine.toml: load: it needs down and up",
+		"cpu = 80\ndown = \"1m\"\nup = \"0s\"\n": "machine.toml: load: it needs down and up",
+		"cpu = 80\ncolour = 1\n":                 "unknown key load.colour",
 	} {
-		_, err := read(machine)
+		_, err := reads(load)
 		holds(t, err, want)
 	}
-	c, err := read("[machine.load]\ncpu = 80\nmemory = 10\npressure = { cpu = 1, memory = 2, io = 3 }\n" + waits)
+	l, err := reads("cpu = 80\nmemory = 10\npressure = { cpu = 1, memory = 2, io = 3 }\n" + waits)
 	want := Limits{CPU: 80, Memory: 10, Pressure: Pressure{1, 2, 3}, Down: engine.Duration(time.Minute), Up: engine.Duration(2 * time.Minute)}
-	if err != nil || *c.Machine.Load != want {
-		t.Errorf("%+v %v", c.Machine.Load, err)
+	if err != nil || *l.Load != want {
+		t.Errorf("%+v %v", l, err)
 	}
 }
 
@@ -539,6 +530,29 @@ func TestCheckTakesOnlyMinusOneOrAWholeNumberAsMaxStories(t *testing.T) {
 			_, err := Check(w.Root)
 			if want := "machines.toml: " + key + " is " + strings.Trim(value, "\"") + ", and it is -1 or a whole number of at least 1"; good != (err == nil) || err != nil && err.Error() != want {
 				t.Errorf("%s = %s: %v", key, value, err)
+			}
+		}
+	}
+}
+
+func TestCheckTakesOnlyTheTypesOfAMachineAndOffOrNothingMeansBalanced(t *testing.T) {
+	w := newTrial(t)
+	const says = ", and it is dedicated, balanced, off or an empty text"
+	for key, c := range map[string]struct{ at, machine string }{"machine_type": {"", "another"}, "machines.nuc.machine_type": {"[machines.nuc]\n", "nuc"}} {
+		for value, want := range map[string]string{`"dedicated"`: engine.Dedicated, `"balanced"`: engine.Balanced, `"off"`: engine.Balanced, `""`: engine.Balanced, `"fast"`: "", `"Dedicated"`: "", "true": "", "1": ""} {
+			write(t, filepath.Join(w.Root, folder, machinesFile), c.at+"machine_type = "+value+"\n")
+			_, err := Check(w.Root)
+			if want == "" {
+				if err == nil || err.Error() != "machines.toml: "+key+" is "+value+says {
+					t.Errorf("%s = %s: %v", key, value, err)
+				}
+				continue
+			}
+			must(t, err)
+			git(t, w.Root, "commit", "--quiet", "--all", "--allow-empty", "-m", "Set a type")
+			w.apply()
+			if got := w.on(c.machine).Machine; got.Type != want || got.Limits != limitsOf(want) {
+				t.Errorf("%s = %s makes %s a %s machine with the limits %+v", key, value, c.machine, got.Type, got.Limits)
 			}
 		}
 	}
@@ -570,39 +584,27 @@ func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 }
 
 func TestTheHardLimitHoldsEachMachineDown(t *testing.T) {
-	assumed := &Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
-	const limit, pressure = "[parallel]\nlimit = 6\n", "[machine.pressure]\ncpu = 30\n"
+	const limit = "[parallel]\nlimit = 6\n"
 	for _, c := range []struct {
 		text    string
 		stories int
 		most    int
 		dynamic bool
-		load    *Limits
 	}{
-		{limit, 0, 6, true, assumed},
-		{limit, 2, 2, false, assumed},
-		{limit, 9, 6, false, assumed},
-		{"", 9, 9, false, nil},
-		{"", 0, 0, true, assumed},
-		{pressure + limit, 0, 6, true, assumed},
-		{pressure + limit, 9, 6, false, nil},
-		{"[machine.load]\ncpu = 50\ndown = \"1m\"\nup = \"1m\"\n" + limit, 0, 6, true, &Limits{CPU: 50, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}},
+		{limit, 0, 6, true},
+		{limit, 2, 2, false},
+		{limit, 9, 6, false},
+		{"", 9, 9, false},
+		{"", 0, 0, true},
 	} {
 		machines := ""
 		if c.stories != 0 {
 			machines = fmt.Sprintf("max_stories = %d\n", c.stories)
 		}
 		got, err := configWith(t, c.text, machines)
-		if m := got.Machine; err != nil || m.Most != c.most || m.Dynamic != c.dynamic || !reflect.DeepEqual(m.Load, c.load) {
-			t.Errorf("AC2: %q with %q gives %d stories, dynamic %t, and %+v: %v", c.text, machines, m.Most, m.Dynamic, m.Load, err)
+		if m := got.Machine; err != nil || m.Most != c.most || m.Dynamic != c.dynamic || m.Limits != limitsOf(engine.Balanced) {
+			t.Errorf("%q with %q gives %d stories, dynamic %t, and %+v: %v", c.text, machines, m.Most, m.Dynamic, m.Limits, err)
 		}
-	}
-	unread := cloud.Measure{Name: cpuUse, Fault: "gone"}
-	if why := assumed.past(unread); why != "" {
-		t.Errorf("AC2: a measure that cannot be read counts against the default: %s", why)
-	}
-	if why := (Limits{CPU: 50}).past(unread); why == "" {
-		t.Error("AC2: a measure with a limit that is written and that cannot be read does not count")
 	}
 }
 
@@ -621,8 +623,6 @@ func (w *trial) begin(id, worker string) engine.Action {
 func TestWorkGoesOnWhenTheNumberFallsAndOneItemCanAlwaysRun(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
-	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n")
-	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
@@ -630,7 +630,7 @@ func TestWorkGoesOnWhenTheNumberFallsAndOneItemCanAlwaysRun(t *testing.T) {
 	w.begin("sto_1", worker)
 	w.begin("sto_2", worker)
 	start := time.Now()
-	for i := range 3 {
+	for i := range 6 {
 		stat(t, 100*i, 0)
 		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
 	}

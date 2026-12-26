@@ -1148,8 +1148,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
 	w.stories(3)
-	w.edit("satelle.toml", "[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"15s\" }\n")
-	git(t, w.Root, "commit", "--quiet", "-am", "Three items, and a limit")
+	git(t, w.Root, "commit", "--quiet", "-am", "Three items")
 	w.apply()
 	must(t, w.learn(t.Context()))
 	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
@@ -1158,7 +1157,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "One", Repository: "child"}, ann))
 	must(t, w.Book.Create("sto_2", engine.Created{Title: "Two", Repository: "child"}, ann))
 	start := time.Now()
-	for i, want := range []int{3, 3, 2, 2, 1} {
+	for i, want := range []int{3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1} {
 		stat(t, 100*i, 0)
 		must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
 		sent := w.offer(t.Context())
@@ -1368,30 +1367,20 @@ func TestALookStaysOnThePrime(t *testing.T) {
 func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing.T) {
 	w := newTrial(t)
 	w.edit("agents.toml", "[agents.writer]", "[agents.writer]\nat_once = 1")
-	w.edit("satelle.toml", "[machine]\n", "[machine]\n[machine.pressure]\ncpu = 30\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Set limits")
 	w.apply()
-	proc(t)
 	source, err := w.source()
 	must(t, err)
 	agents, err := w.agentsAt(t.Context(), source)
 	must(t, err)
-	learnt := func(cpu int) offer {
-		t.Helper()
-		write(t, filepath.Join(procDir, "pressure", "cpu"), fmt.Sprintf("some avg10=%d.00 avg60=1.00 avg300=0.00 total=1\n", cpu))
-		for name := range agents {
-			w.able.found[agentOf(name)] = finding{until: time.Now().Add(time.Hour)}
-		}
-		must(t, w.learn(t.Context()))
-		o := w.able.offer(nil)
-		o.Has, o.Lacks = []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, nil
-		return o
+	for name := range agents {
+		w.able.found[agentOf(name)] = finding{until: time.Now().Add(time.Hour)}
 	}
-	pressed := learnt(90)
-	free := learnt(1)
-	if !strings.Contains(pressed.Full, "under pressure") || pressed.Pressed != "cpu" || free.Full != "" || free.Pressed != "" {
-		t.Fatalf("%q by %q, and %q by %q", pressed.Full, pressed.Pressed, free.Full, free.Pressed)
-	}
+	must(t, w.learn(t.Context()))
+	free := w.able.offer(nil)
+	free.Has, free.Lacks = []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, nil
+	pressed := free
+	pressed.Full = "this machine is under pressure"
 	must(t, w.setJoined(func(*joined) *joined { return &joined{} }))
 	kept := filepath.Join(w.Root, ".git")
 	must(t, os.Rename(kept, kept+"-away"))

@@ -16,18 +16,39 @@ const (
 	OpRunningTaken = "running.taken"
 	OpRunningSet   = "running.set"
 
-	RunningMax      = "max_stories"
-	RunningLimit    = "parallel.limit"
-	RunningLoad     = "machine.load."
-	RunningPressure = "machine.pressure."
+	RunningMax   = "max_stories"
+	RunningType  = "machine_type"
+	RunningLimit = "parallel.limit"
+
+	Balanced  = "balanced"
+	Dedicated = "dedicated"
 
 	AnyRemote = "NAME"
 
 	MachinesFile = "machines.toml"
+	FromAMachine = "the machine"
 	Dynamic      = -1
 )
 
-var runningGone = []string{"machine.items", "machine.dynamic"}
+var (
+	goneToStories = fmt.Sprintf("%s says how many stories a machine takes, and %d leaves it to the load", RunningMax, Dynamic)
+	goneToType    = RunningType + " says by which limits the load of a machine is judged"
+
+	runningGone = map[string]string{
+		"machine.items":                goneToStories,
+		"machine.dynamic":              goneToStories,
+		"machine.load.cpu":             goneToType,
+		"machine.load.memory":          goneToType,
+		"machine.load.pressure.cpu":    goneToType,
+		"machine.load.pressure.memory": goneToType,
+		"machine.load.pressure.io":     goneToType,
+		"machine.load.down":            goneToType,
+		"machine.load.up":              goneToType,
+		"machine.pressure.cpu":         goneToType,
+		"machine.pressure.memory":      goneToType,
+		"machine.pressure.io":          goneToType,
+	}
+)
 
 type RunningKind struct {
 	Says  string
@@ -44,23 +65,7 @@ var (
 		return strconv.Itoa(n), err == nil && (n == Dynamic || n >= 1)
 	}}
 	RunningEither = RunningKind{"true or false", func(value string) (string, bool) { return value, value == "true" || value == "false" }}
-
-	runningPercentage = RunningKind{"a percentage from 0 to 100", func(value string) (string, bool) {
-		n, err := strconv.ParseFloat(value, 64)
-		return strconv.FormatFloat(n, 'f', -1, 64), err == nil && n >= 0 && n <= 100
-	}}
-	runningLength = RunningKind{"a length of time above 0, such as 30s or 5m", func(value string) (string, bool) {
-		var d Duration
-		err := d.UnmarshalText([]byte(value))
-		text := d.String()
-		if strings.HasSuffix(text, "m0s") {
-			text = strings.TrimSuffix(text, "0s")
-		}
-		if strings.HasSuffix(text, "h0m") {
-			text = strings.TrimSuffix(text, "0m")
-		}
-		return text, err == nil && d > 0
-	}}
+	RunningTypes  = RunningKind{Dedicated + " or " + Balanced, func(value string) (string, bool) { return value, value == Dedicated || value == Balanced }}
 )
 
 type RunningKey struct {
@@ -70,25 +75,14 @@ type RunningKey struct {
 
 var RunningKeys = []RunningKey{
 	{RunningMax, RunningStories},
-	{RunningLoad + "cpu", runningPercentage},
-	{RunningLoad + "memory", runningPercentage},
-	{RunningLoad + "pressure.cpu", runningPercentage},
-	{RunningLoad + "pressure.memory", runningPercentage},
-	{RunningLoad + "pressure.io", runningPercentage},
-	{RunningLoad + "down", runningLength},
-	{RunningLoad + "up", runningLength},
-	{RunningPressure + "cpu", runningPercentage},
-	{RunningPressure + "memory", runningPercentage},
-	{RunningPressure + "io", runningPercentage},
+	{RunningType, RunningTypes},
 	{RunningLimit, RunningCount},
 	{RemoteOn(AnyRemote), RunningEither},
 	{RemoteLimit(AnyRemote), RunningCount},
 }
 
-var runningAssumed = map[string]string{RunningLoad + "cpu": "85", RunningLoad + "memory": "10", RunningLoad + "down": "1m", RunningLoad + "up": "3m"}
-
 func (k RunningKey) OfMachine() bool {
-	return k.Name == RunningMax || strings.HasPrefix(k.Name, "machine.")
+	return k.Name == RunningMax || k.Name == RunningType
 }
 
 func (k RunningKey) Of(remotes []string) (names []string) {
@@ -102,8 +96,8 @@ func (k RunningKey) Of(remotes []string) (names []string) {
 }
 
 func RunningNamed(name string, remotes []string) (RunningKey, error) {
-	if slices.Contains(runningGone, name) {
-		return RunningKey{}, refuse("%s is no running setting any more: %s says how many stories a machine takes, and %d leaves it to the load", name, RunningMax, Dynamic)
+	if instead := runningGone[name]; instead != "" {
+		return RunningKey{}, refuse("%s is no running setting any more: %s", name, instead)
 	}
 	var known []string
 	for _, k := range RunningKeys {
@@ -174,8 +168,8 @@ type runningPlace struct{ key, machine string }
 
 type Running struct {
 	Taken   bool
-	Paced   bool
 	Written map[string]int
+	Types   map[string]string
 	values  map[runningPlace]RunningValue
 }
 
@@ -222,11 +216,34 @@ func (r Running) Machines() (names []string) {
 	return names
 }
 
-func (r Running) Judges(machine, keys string) bool {
-	return slices.ContainsFunc(RunningKeys, func(k RunningKey) bool {
-		_, set := r.Of(k.Name, machine)
-		return set && strings.HasPrefix(k.Name, keys)
-	})
+func MachineType(text string) (string, bool) {
+	switch text {
+	case "", "off", Balanced:
+		return Balanced, true
+	case Dedicated:
+		return Dedicated, true
+	}
+	return "", false
+}
+
+func (r Running) typeInFile(machine string) (value string, written bool) {
+	if value, written = r.Types[machine]; !written {
+		value, written = r.Types[""]
+	}
+	return value, written
+}
+
+func (r Running) Type(machine, said string) (value, from string) {
+	if v, set := r.Of(RunningType, machine); set {
+		return v.Value, FromARunning
+	}
+	if value, written := r.typeInFile(machine); written {
+		return value, MachinesFile
+	}
+	if value, known := MachineType(said); known && said != "" {
+		return value, FromAMachine
+	}
+	return Balanced, ""
 }
 
 func (r Running) InFile(machine string) (number int, of string) {
@@ -279,18 +296,15 @@ func StoriesSaid(most, upTo int) string {
 }
 
 func (r Running) Usual(key, machine string) string {
-	limit, _ := r.Of(RunningLimit, "")
-	most, _ := r.Stories(machine)
 	switch {
 	case key == RunningMax:
 		file, _ := r.InFile(machine)
 		return strconv.Itoa(file)
+	case key == RunningType:
+		value, _ := r.typeInFile(machine)
+		return value
 	case strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
 		return "true"
-	case r.Judges(machine, RunningLoad):
-		return ""
-	case most == Dynamic || (limit.Value != "" || r.Paced) && !r.Judges(machine, RunningPressure):
-		return runningAssumed[key]
 	}
 	return ""
 }
@@ -332,7 +346,7 @@ func (r Running) remote(name string, def Remote) Remote {
 
 func (a Applied) Runs() Running {
 	r := a.Running
-	r.Written = a.set(a.Current).MaxStories
+	r.Written, r.Types = a.set(a.Current).MaxStories, a.set(a.Current).MachineTypes
 	return r
 }
 

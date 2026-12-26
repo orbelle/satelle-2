@@ -81,11 +81,9 @@ What one factory needs beyond this stays in that factory, and is not listed here
 - **What the scripts call and no file of the factory names**, such as docker, a browser, a database or an address. Satelle
   cannot see that it is missing, so the step or gate names a label. See
   [Which machine a step goes to](SUBSTRATE.md#which-machine-a-step-goes-to).
-- **A load that can be read**, where the factory sets a limit for it. Satelle reads it in `/proc`, so on Linux alone. Where
-  it cannot be read, a limit of `machine.pressure` lets no new item start, and one that was set under `machine.load`
-  counts as passed, which leaves the machine one item. With `max_stories` at `-1`, as it is where nothing is set, the
-  usual limits hold unless one is set under `machine.load`, and a measure that cannot be read does not count for them.
-  Give such a machine a number, or it takes one more each time that all its places have been taken for a while. See
+- **A load that can be read.** Satelle reads it in `/proc`, so on Linux alone. A measure that cannot be read does not
+  count, so where none can, no limit holds the machine back. Give such a machine a number with `max_stories`, or it takes
+  one more each time that all its places have been taken for a while. See
   [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 ### What Satelle does by itself
@@ -158,17 +156,27 @@ Change one thing, and watch it for a day before the next.
    server, and only then write it. `parallel.limit` is the most of the whole factory. With the table `parallel` in
    `satelle.toml` you may leave it out: then each machine that joins adds its own places. See [Change how much
    runs](RUN.md#change-how-much-runs).
-2. **The limits of its load.** A machine takes fewer items while it is busy, with a number as with `-1`.
-   `machine.load.cpu` and `machine.load.memory` limit the use, and `machine.load.pressure.cpu`,
-   `machine.load.pressure.memory` and `machine.load.pressure.io` how much work waits for the processor, the memory and
-   the disk, on Linux. `machine.load.down` and `machine.load.up` say how long before the number moves.
+2. **The type of a machine.** A machine takes fewer items while it is busy, with a number as with `-1`. `machine_type` says
+   by which limits: `dedicated` for a machine that only processes stories, and `balanced`, which holds where nothing is
+   said, for one that you also use.
+
+   | It takes one story less after 1 minute | `balanced` | `dedicated` |
+   |---|---|---|
+   | above this use of the processors | 85 % | no limit |
+   | below this free memory | 10 % | 10 % |
+   | above this CPU pressure | 30 | 60 |
+   | above this io pressure | 10 | 10 |
+
+   It takes one more after 1 minute within them all.
 
    ```sh
-   satelle setting machine.load.cpu=70 machine.load.memory=10 machine.load.down=1m machine.load.up=3m --machine nuc "I work at it too"
+   satelle setting machine_type=dedicated --machine nuc "It only does stories"
    ```
 
-   Once one key of `machine.load` is set, the usual limits no longer hold, so set all that you want together. The two
-   tables do not go together. See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+   `machine_type` in `machines.toml` says it for all machines, and `machines.NAME.machine_type` for one. A machine that a
+   script starts has no name beforehand, so it says its type itself: start its worker with
+   `SATELLE_MACHINE_TYPE=dedicated`. See [How many items a machine
+   takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 3. **Give way where somebody works.** On Linux what a factory starts gives way to your other programs from the start, and
    `satelle service install --give-way on` turns that on again where it was turned off. It does not reach containers
    that Docker starts: only the limits above keep those down. See
@@ -200,7 +208,7 @@ Change one thing, and watch it for a day before the next.
 |---|---|---|
 | Tests that fail only now and then | `satelle log ID`: did the check pass and fail for the same revision? `satelle log ID --json` names the revision of each run. | other checks ran at that time, and it passes when nothing runs beside it. Of 532 tested revisions in the factory above, 15 had both results. |
 | Checks that run out of time | `satelle log ID`: the reason says `the limit of 20m ran out`. Compare it with `gates.NAME.limit` or `steps.NAME.limit`, and with how long the check took before. | the same check is well within its limit when it runs alone. |
-| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there, or raise `machine.load.memory`. |
+| Memory moved to disk, and everything slow | `satelle status` on that machine: `free memory`, `memory pressure` and `io pressure` under `load`. For another machine, open its row on the page Status, at Load. | the pressure falls when fewer items run. Lower `max_stories` there. |
 | `address already in use` | `satelle log ID`: the reason of the check names the port. Then see what else ran on that machine. | it passes when it runs again. The test asks for a fixed port, or lost a race for one: see the next part. Of 99 test checks that did not pass in the factory above, 4 said this. |
 | Work that is ready does not start | `satelle status`: the row of each machine says how many items it takes, of how many, and why. | the reason is a limit of the load. With `machine.room_after` set, the page Active says "short of room". |
 

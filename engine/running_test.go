@@ -160,3 +160,48 @@ func TestMaxStoriesAboveTheNumberOfTheFileIsRefused(t *testing.T) {
 	}
 	w.must(to("", "6"))
 }
+
+func TestAMachineTypeIsDedicatedOrBalancedAndNothingElse(t *testing.T) {
+	t.Parallel()
+	for _, machine := range []string{"", "nuc"} {
+		for value, good := range map[string]bool{"dedicated": true, "balanced": true, "": true, "off": false, "Dedicated": false, "dedicate": false, "1": false} {
+			got, err := PlainRunning([]RunningChange{{Key: "machine_type", To: value}}, machine, nil)
+			if !good {
+				if want := `machine_type cannot be "` + value + `": it is dedicated or balanced`; err == nil || err.Error() != want {
+					t.Errorf("%q on %q: %v", value, machine, err)
+				}
+			} else if err != nil || got[0] != (RunningChange{Key: "machine_type", Machine: machine, To: value}) {
+				t.Errorf("%q on %q gives %+v: %v", value, machine, got, err)
+			}
+		}
+	}
+}
+
+func TestTheTypeOfAMachineComesFromTheSettingThenTheFileThenWhatItSaid(t *testing.T) {
+	t.Parallel()
+	type file = map[string]string
+	for _, c := range []struct {
+		own, all string
+		file     file
+		said     string
+		want     string
+		from     string
+	}{
+		{"dedicated", "balanced", file{"nuc": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"balanced", "dedicated", file{"nuc": "dedicated"}, "dedicated", "balanced", FromARunning},
+		{"", "dedicated", file{"nuc": "balanced"}, "balanced", "dedicated", FromARunning},
+		{"", "", file{"nuc": "dedicated", "": "balanced"}, "balanced", "dedicated", MachinesFile},
+		{"", "", file{"nuc": "balanced", "": "dedicated"}, "dedicated", "balanced", MachinesFile},
+		{"", "", file{"home": "balanced", "": "dedicated"}, "balanced", "dedicated", MachinesFile},
+		{"", "", file{"": "balanced"}, "dedicated", "balanced", MachinesFile},
+		{"", "", file{"home": "balanced"}, "dedicated", "dedicated", FromAMachine},
+		{"", "", nil, "off", "balanced", FromAMachine},
+		{"", "", nil, "fast", "balanced", ""},
+		{"", "", nil, "", "balanced", ""},
+	} {
+		r := Running{Types: c.file}.With([]RunningChange{{Key: RunningType, Machine: "nuc", To: c.own}, {Key: RunningType, To: c.all}}, "ann", time.Now(), "why")
+		if value, from := r.Type("nuc", c.said); value != c.want || from != c.from {
+			t.Errorf("%+v gives %s from %q", c, value, from)
+		}
+	}
+}

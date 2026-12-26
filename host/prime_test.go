@@ -65,6 +65,7 @@ func newSite(t *testing.T, d cloudtest.Database) *site {
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
 	m := &member{trial: w, line: s.line, stop: func() {}}
+	w.left(9, time.Now())
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
@@ -720,10 +721,10 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 		hosts, err := m.askHosts(t.Context(), m.server, "trial")
 		must(t, err)
 		l := hosts[0].Load()
-		return l != nil && l.Number == 2 && l.Most == 2 && l.Why == "machine.load is not set" && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
 	})
 	for _, e := range m.events0() {
-		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "machine.load") {
+		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {
 			t.Errorf("the ledger holds the load: %+v", e)
 		}
 	}

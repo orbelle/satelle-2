@@ -8,16 +8,25 @@ import (
 	"strings"
 	"syscall"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
+const typeOfMachine = "SATELLE_MACHINE_TYPE"
+
 func (c call) startWorker() error {
+	machineType := os.Getenv(typeOfMachine)
+	if of, known := engine.MachineType(machineType); !known {
+		return fmt.Errorf("a worker cannot start: %s is %q, and it can only be %s, %s, off or empty", typeOfMachine, machineType, engine.Dedicated, engine.Balanced)
+	} else if machineType != "" {
+		machineType = of
+	}
 	if port := os.Getenv(healthPort); port != "" {
 		return c.answersWhile(port)
 	}
 	host.Withhold("SATELLE_AGENT_SIGNIN_PASS")
-	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY")}
+	s := host.Start{Server: os.Getenv("SATELLE_SERVER"), Key: c.key, Remote: os.Getenv("SATELLE_REMOTE"), From: os.Getenv("SATELLE_FACTORY_URL"), Root: os.Getenv("SATELLE_FACTORY"), Type: machineType}
 	switch does := os.Getenv("SATELLE_DOES"); does {
 	case "":
 	case staff.Lead:

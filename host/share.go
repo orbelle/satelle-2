@@ -741,16 +741,15 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items   int               `json:"items"`
-	Cannot  string            `json:"cannot,omitempty"`
-	Full    string            `json:"full,omitempty"`
-	Pressed string            `json:"pressed,omitempty"`
-	Room    *cloud.Room       `json:"room,omitempty"`
-	Ends    bool              `json:"ends,omitempty"`
-	Has     []string          `json:"has,omitempty"`
-	Lacks   map[string]string `json:"lacks,omitempty"`
-	Waits   map[string]string `json:"waits,omitempty"`
-	Load    *cloud.Load       `json:"load,omitempty"`
+	Items  int               `json:"items"`
+	Cannot string            `json:"cannot,omitempty"`
+	Full   string            `json:"full,omitempty"`
+	Room   *cloud.Room       `json:"room,omitempty"`
+	Ends   bool              `json:"ends,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
+	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places  []string `json:"places,omitempty"`
 	Drains  []string `json:"drains,omitempty"`
@@ -766,6 +765,7 @@ type offer struct {
 
 	Remote string `json:"remote,omitempty"`
 	Short  string `json:"short,omitempty"`
+	Type   string `json:"type,omitempty"`
 
 	KeyRefused string `json:"key_refused,omitempty"`
 	KeyWaits   string `json:"key_waits,omitempty"`

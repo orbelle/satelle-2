@@ -186,10 +186,16 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 		t.Errorf("the opened machine does not say why it was changed at the terminal:\n%s", said)
 	}
 
-	w.browser.Follow(change(url.Values{"set.machine.load.cpu": {"70"}, "reason": {"it is hot"}}))
-	w.await("the opened machine says why a limit alone is refused", func() bool {
-		return regexp.MustCompile(`set machine\.load\.cpu to 70 on \S+ was refused ?: .*it needs down and up`).MatchString(shown(w.item(at).Body))
-	})
+	done = w.carriedOut(change(url.Values{"set.machine_type": {"dedicated"}, "reason": {"it only does stories"}}))
+	if said := shown(done.Body); !strings.Contains(said, "Machine type dedicated of this machine, set by ann at") {
+		t.Errorf("after its type was changed the opened machine says:\n%s", said)
+	}
+	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ann at .*: it only does stories`).MatchString(said) {
+		t.Errorf("satelle setting says of the type:\n%s", said)
+	}
+	if said := m.ok("status"); !strings.Contains(said, "\nmachine_type dedicated\n") {
+		t.Errorf("satelle status says of the type:\n%s", said)
+	}
 
 	w.browser.Follow(change(url.Values{"back": {"max_stories"}, "reason": {"I am away"}}))
 	w.await("the opened machine says that the value was taken back", func() bool {
