@@ -172,10 +172,10 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	}
 	w.equal("the work", textsOf(linksOf(lists[1])), "Active 2 / 1 / 2", "Actions 2", "Inbox 0", "Stories 8")
 	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="for the operator: 2, running: 1, next: 2">`)
-	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
+	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Workflows and tasks", "Machines 1", "Agents 1", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
-	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Members", "Scriptorium 0")
+	w.equal("the menu of an empty factory", textsOf(viewsOf(w.page(home))), "Active 0 / 0 / 0", "Actions 0", "Inbox 0", "Stories 0", "Performance 1", "Workflows and tasks", "Members", "Scriptorium 0")
 	w.shows(home, "No machine has been seen yet.")
 }
 
@@ -808,7 +808,7 @@ func TestAC14EveryViewAndEntryIsReachedWithoutScripts(t *testing.T) {
 			visited[todo[0]] = true
 			page := b.Open(todo[0])
 			for _, id := range entriesOf(page.Body) {
-				if !strings.HasPrefix(id, "repository-") {
+				if !strings.HasPrefix(id, "repository-") && !strings.HasPrefix(id, "workflow-") {
 					seen[id] = true
 				}
 			}

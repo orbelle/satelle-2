@@ -35,6 +35,7 @@ func kindsOfItem(t *testing.T) (*world, []kindOfItem) {
 		{home + "agents", "agent-scribe", home + "agents/agent-scribe", "scribe"},
 		{epics, "epic-web", epics + "/epic-web", "A web of words"},
 		{performance, "repository-Scriptorium", performance + "/repository-Scriptorium", "Scriptorium"},
+		{workflows, "workflow-essay", workflows + "/workflow-essay", "essay"},
 		{membersAt, "member-bo", membersAt + "/member-bo", "bo"},
 		{home + "slack", "channel-C1", home + "slack/channel-C1", "#wishes"},
 	}
@@ -183,6 +184,7 @@ func TestEachKindOfItemShowsWhatItNeedsAndNoEmptyField(t *testing.T) {
 		"agent-scribe":           {"at its limit", "home", "Its stories"},
 		"epic-web":               {"Tag aim:web", "Stories 0 done, 3 open", "Title of sto_runs"},
 		"repository-Scriptorium": {"Finished", "Complied"},
+		"workflow-essay":         {"Started by the default", "inking agent scribe checks: critic, patron on fail: limbo", "shelf waits in queue monday"},
 		"member-bo":              {"Role", "May", "Comes in", "Last here", "Give this role", "Take out"},
 		"channel-C1":             {"raises no request", "Stop listening"},
 	}

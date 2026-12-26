@@ -632,6 +632,7 @@ func (p page) Views() []section {
 		rest = add(rest, "Epics", atEpics, fmt.Sprint(p.Aims()))
 	}
 	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
+	rest = add(rest, "Workflows and tasks", atWorkflows, "")
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
 	}
