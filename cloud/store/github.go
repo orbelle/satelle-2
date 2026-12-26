@@ -2,6 +2,7 @@ package store
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"slices"
@@ -11,6 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -21,6 +23,7 @@ const (
 	GitHubDisconnected = "disconnected"
 	GitHubAdded        = "added"
 	GitHubRemoved      = "removed"
+	GitHubLabel        = "label"
 )
 
 type GitHub struct{ *Server }
@@ -61,7 +64,7 @@ func (g GitHub) Connected(ctx context.Context, who Holder, factory string) (l cl
 }
 
 func (g GitHub) connection(ctx context.Context, a Access) (l cloud.GitHubLink, err error) {
-	err = g.pool.QueryRow(ctx, "SELECT installation, owner FROM cloud.github WHERE factory = $1", a.id).Scan(&l.Installation, &l.Account)
+	err = g.pool.QueryRow(ctx, "SELECT installation, owner, label FROM cloud.github WHERE factory = $1", a.id).Scan(&l.Installation, &l.Account, &l.Label)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return l, nil
 	}
@@ -179,6 +182,43 @@ func (g GitHub) Choose(ctx context.Context, account int64, factory string, insta
 		}
 		return nil
 	})
+}
+
+func (g GitHub) Name(ctx context.Context, account int64, factory, label string) error {
+	return g.managing(ctx, account, factory, func(tx pgx.Tx, by Access) error {
+		var was string
+		err := tx.QueryRow(ctx, "SELECT label FROM cloud.github WHERE factory = $1", by.id).Scan(&was)
+		if errors.Is(err, pgx.ErrNoRows) {
+			return refused("This factory is not connected to GitHub.")
+		}
+		if err != nil || was == label {
+			return err
+		}
+		if _, err := tx.Exec(ctx, "UPDATE cloud.github SET label = $2 WHERE factory = $1", by.id, label); err != nil {
+			return err
+		}
+		return by.notes(ctx, tx, account, cloud.ActGitHub, GitHubLabel, label)
+	})
+}
+
+const connectedTo = " FROM cloud.github g JOIN cloud.github_repositories r ON r.factory = g.factory JOIN cloud.factories f ON f.id = g.factory WHERE g.installation = $1 AND r.repository = $2"
+
+func (g GitHub) Labelled(ctx context.Context, installation, repository int64) (label string, found bool, err error) {
+	err = g.pool.QueryRow(ctx, "SELECT g.label"+connectedTo, installation, repository).Scan(&label)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return "", false, nil
+	}
+	return label, err == nil, err
+}
+
+func (g GitHub) Raise(ctx context.Context, installation, repository int64, act cloud.Act) error {
+	text, err := json.Marshal(act)
+	if err != nil {
+		return err
+	}
+	_, err = g.pool.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) SELECT f.id, $3, f.account, $4, '', $5"+connectedTo+" ON CONFLICT DO NOTHING",
+		installation, repository, act.ID, ledger.KindSatelle, string(text))
+	return err
 }
 
 func (g GitHub) Disconnect(ctx context.Context, account int64, factory string) error {

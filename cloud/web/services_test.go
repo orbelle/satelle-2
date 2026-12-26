@@ -96,7 +96,7 @@ func (c *club) carriesOut() {
 	c.t.Helper()
 	n, err := c.at.Beat(c.t.Context(), "north", cloud.Beat{})
 	if err == nil {
-		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true, GitHub: true, Machines: true})
+		n, err = c.at.Beat(c.t.Context(), "north", cloud.Beat{Term: n.Term, Acts: true, Clients: true, Members: true, Services: true, Slack: true, GitHub: true, Machines: true, Issues: true})
 	}
 	if err != nil {
 		c.t.Fatal(err)
@@ -110,8 +110,16 @@ func (c *club) carriesOut() {
 		case cloud.ActAlert:
 			err = c.north.book.Alert(a.Alert.Fresh, engine.Alert{Title: a.Story.Title, Text: a.Story.Text, Link: a.Story.Link, Mark: a.Alert.Mark,
 				Resolved: a.Alert.Kind == cloud.KindResolved, Notice: a.Alert.Notice, Count: a.Alert.Count}, by)
-		case cloud.ActRequest:
-			_, _, err = c.north.book.Request("sto_"+a.ID[4:12], engine.Created{Title: a.Story.Named(), Text: a.Story.Text, Origin: engine.Origin{Source: a.Story.Source, Name: a.Story.SourceName, Link: a.Story.Link}}, by)
+		case cloud.ActRequest, cloud.ActIssue:
+			if a.What == cloud.ActIssue {
+				by = engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Place: cloud.Web, Act: a.ID}
+			}
+			var id string
+			var before uint64
+			id, before, err = c.north.book.Request("sto_"+a.ID[4:12], engine.Created{Title: a.Story.Named(), Text: a.Story.Text, Origin: engine.Origin{Source: a.Story.Source, Name: a.Story.SourceName, Link: a.Story.Link}}, by)
+			if err == nil && before != 0 {
+				err = c.north.book.Act(staff.Ask, cloud.OpAskedAgain, id, map[string]string{"Link": a.Story.Link}, by)
+			}
 		case cloud.ActHeard:
 			err = c.north.book.Hear(a.About, engine.Message{To: "north", Way: a.To, WayID: a.At, Text: a.Reason}, by, engine.Actor{Name: ledger.KindSatelle, Kind: ledger.KindSatelle, Act: a.ID})
 		case cloud.ActTalk:

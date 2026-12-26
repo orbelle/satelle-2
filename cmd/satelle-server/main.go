@@ -39,6 +39,7 @@ const (
 	mailOrigin   = "SATELLE_SERVER_RESEND_URL"
 	slackSetting = "SATELLE_SERVER_SLACK_"
 	githubApp    = "SATELLE_SERVER_GITHUB_APP_"
+	githubHook   = "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
 	githubSite   = "SATELLE_SERVER_GITHUB_URL"
 	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
 )
@@ -86,6 +87,10 @@ All or none of these, to connect factories to the GitHub App:
   SATELLE_SERVER_GITHUB_APP_CLIENT_ID      its client id
   SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET  a client secret of it
   SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY    a private key of it, in PEM with its line breaks
+
+With this one as well, labelled issues become requests of the factories:
+
+  SATELLE_SERVER_GITHUB_WEBHOOK_SECRET  the webhook secret of the App, whose webhook posts to ` + cloud.GitHubHookPath + `; without it the server hears nothing from GitHub
 
 These have a default:
 
@@ -264,6 +269,7 @@ func gitHub() (*github.App, error) {
 	if err := elsewhere(githubAPI, &app.API); err != nil {
 		return nil, err
 	}
+	app.WebhookSecret = strings.TrimSpace(os.Getenv(githubHook))
 	made, err := github.New(app, key)
 	if err != nil {
 		return nil, fmt.Errorf("%s%w", githubApp, err)

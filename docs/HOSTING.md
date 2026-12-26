@@ -248,7 +248,7 @@ Move in this order. No machine signs in again, and no factory stops.
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
   | `slack` | `/slack/events`, `/slack/connected`, and the task `carry` that works off what came and what is to be posted |
-  | `service` | `/healthz`, `/hooks/resend`, and an address that does not exist |
+  | `service` | `/healthz`, `/hooks/resend`, `/hooks/github`, and an address that does not exist |
 
 - On `SIGINT` or `SIGTERM` the server takes no new request and lets those
   in flight finish for `--drain` (25 seconds unless given). Give the machine longer than that
@@ -333,9 +333,9 @@ Then whoever has the right `manage` connects the workspace on the page of the fa
 ## GitHub
 
 A factory can be [connected to GitHub](RUN.md#connect-a-factory-to-github), to say which
-repositories belong to it. The server needs a GitHub App for that, one for all its factories. It is
-the App that version 1 uses as well, until that is retired. Without its settings the server works
-as before and shows nothing of GitHub.
+repositories belong to it, and labelled issues of those become its requests. The server needs a
+GitHub App for that, one for all its factories. It is the App that version 1 uses as well, until that
+is retired. Without its settings the server works as before and shows nothing of GitHub.
 
 In the settings of the App at GitHub:
 
@@ -343,12 +343,21 @@ In the settings of the App at GitHub:
    several, so leave those of version 1 in place.
 2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
    names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
-   **Contents**, read and write. Without it the page works, and no machine gets a token. When a
+   **Contents**, read and write. Without it the page works, and no machine gets a token. For the
+   issues it needs **Issues**, read-only, without which GitHub does not send their events. When a
    permission is added later, each organisation that installed the App must accept it at GitHub.
    It needs no permission of an organisation or an account. Leave those that the App has already as
    they are.
-3. Leave the webhook as it is. The server does not use it, and asks GitHub each time the page is
-   opened or a machine asks for a token.
+3. For the issues set the webhook, and switch it on:
+   - The **Webhook URL** is `SATELLE_SERVER_BASE_URL` + `/hooks/github`, with the content type
+     `application/json`.
+   - The **Webhook secret** is a long random text of your own. Put the same text into the secrets of
+     the server as `SATELLE_SERVER_GITHUB_WEBHOOK_SECRET`.
+   - Under **Subscribe to events** tick **Issues**. The server ignores every other event.
+
+   An App has one webhook address and one secret. While version 1 is in use its reviews need them, so
+   leave them as they are until it is retired. Without the setting `/hooks/github` answers as an address
+   that does not exist, the page GitHub says that issues do not come in yet, and connecting works.
 4. For organisations other than the one that owns the App, it must be installable on any account.
 5. Make a client secret and a private key, and put these into the secrets of the server, all five
    or none:
@@ -363,12 +372,17 @@ In the settings of the App at GitHub:
 
 Then whoever has the right `manage` connects the factory on its page.
 
-- A proxy must pass `/github/` on.
+- A proxy must pass `/github/` on, and `/hooks/github` with its body and the header
+  `X-Hub-Signature-256` unchanged. An event without a valid signature is answered `401`.
+- GitHub does not send an event again by itself. One that failed is in the settings of the App under
+  **Advanced**, where it can be sent again. Or put the label on the issue again. The server answers `502`
+  when GitHub did not say whether whoever put the label on may write to the repository.
 - The clock of the server must be right: GitHub refuses what the App signs with a wrong time, and
   the page then says that GitHub does not answer. The log names what failed, with the status.
 - The server uses the sign-in of a person once, to ask which installations they reach, and keeps no
   token of theirs. What they reach is kept for 10 minutes, for the browser in which they began.
-- To list the repositories the server takes a token of the installation that may read metadata only.
+- To list the repositories, and to ask whether an account may write to one, the server takes a token of
+  the installation that may read metadata only.
   It does not keep it, and gives it to no machine. A machine that asks for a git token gets another
   one, which the server gives out and does not keep. No page, log or ledger holds a key or a secret of the App.
 - `SATELLE_SERVER_GITHUB_URL` and `SATELLE_SERVER_GITHUB_API_URL` are the addresses of GitHub and

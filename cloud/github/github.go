@@ -3,10 +3,12 @@ package github
 import (
 	"context"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"errors"
@@ -40,6 +42,8 @@ type App struct {
 	Slug         string
 	ClientID     string
 	ClientSecret string
+
+	WebhookSecret string
 
 	key *rsa.PrivateKey
 }
@@ -150,15 +154,11 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 	if s.Suspended {
 		return s, nil
 	}
-	const give = "give a token that reads the names of the repositories"
-	var given struct{ Token string }
-	if _, err := call(ctx, give, http.MethodPost, at+"/access_tokens", proof, "application/json", `{"permissions":{"metadata":"read"}}`, &given); err != nil {
+	token, err := a.reader(ctx, installation, proof)
+	if err != nil {
 		return s, err
 	}
-	if given.Token == "" {
-		return s, Fault{give, http.StatusCreated}
-	}
-	err = pages(ctx, "list the repositories of an installation", a.API+"/installation/repositories", given.Token, func(page struct {
+	err = pages(ctx, "list the repositories of an installation", a.API+"/installation/repositories", token, func(page struct {
 		Repositories []struct {
 			ID   int64
 			Name string `json:"full_name"`
@@ -169,6 +169,97 @@ func (a *App) Look(ctx context.Context, installation int64) (s Standing, err err
 		}
 	})
 	return s, err
+}
+
+func (a *App) reader(ctx context.Context, installation int64, proof string) (string, error) {
+	const give = "give a token that reads the names of the repositories"
+	var given struct{ Token string }
+	if _, err := call(ctx, give, http.MethodPost, a.installation(installation)+"/access_tokens", proof, "application/json", `{"permissions":{"metadata":"read"}}`, &given); err != nil {
+		return "", err
+	}
+	if given.Token == "" {
+		return "", Fault{give, http.StatusCreated}
+	}
+	return given.Token, nil
+}
+
+func (a *App) Writes(ctx context.Context, installation int64, repository, login string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, patience)
+	defer cancel()
+	proof, err := a.proof(time.Now())
+	if err != nil {
+		return false, err
+	}
+	token, err := a.reader(ctx, installation, proof)
+	if err != nil {
+		return false, err
+	}
+	const tell = "tell what an account may do in a repository"
+	owner, name, _ := strings.Cut(repository, "/")
+	at := a.API + "/repos/" + url.PathEscape(owner) + "/" + url.PathEscape(name) + "/collaborators/" + url.PathEscape(login) + "/permission"
+	var said struct{ Permission string }
+	_, err = call(ctx, tell, http.MethodGet, at, token, "", "", &said)
+	var fault Fault
+	if errors.As(err, &fault) && fault.Status == http.StatusNotFound {
+		return false, nil
+	}
+	if err == nil && said.Permission == "" {
+		err = Fault{tell, http.StatusOK}
+	}
+	return said.Permission == "admin" || said.Permission == "write", err
+}
+
+func (a *App) Signed(h http.Header, body []byte) bool {
+	if a.WebhookSecret == "" {
+		return false
+	}
+	mac := hmac.New(sha256.New, []byte(a.WebhookSecret))
+	mac.Write(body)
+	return hmac.Equal([]byte(h.Get("X-Hub-Signature-256")), []byte("sha256="+hex.EncodeToString(mac.Sum(nil))))
+}
+
+type Issue struct {
+	Action       string
+	Label        string
+	Sender       string
+	Installation int64
+	Repository   cloud.GitHubRepository
+	Title        string
+	Text         string
+	Address      string
+	Writer       string
+	Open         bool
+	PullRequest  bool
+}
+
+func ReadIssue(body []byte) (i Issue, err error) {
+	var said struct {
+		Action       string
+		Label        struct{ Name string }
+		Sender       account
+		Installation struct{ ID int64 }
+		Repository   struct {
+			ID   int64
+			Name string `json:"full_name"`
+		}
+		Issue struct {
+			Title       string
+			Body        string
+			State       string
+			Address     string `json:"html_url"`
+			User        account
+			PullRequest json.RawMessage `json:"pull_request"`
+		}
+	}
+	if err := json.Unmarshal(body, &said); err != nil {
+		return i, err
+	}
+	of := said.Issue
+	whole := func(text string) string { return strings.ReplaceAll(text, "\x00", "") }
+	return Issue{Action: said.Action, Label: said.Label.Name, Sender: said.Sender.Login, Installation: said.Installation.ID,
+		Repository: cloud.GitHubRepository{ID: said.Repository.ID, Name: said.Repository.Name},
+		Title:      whole(of.Title), Text: whole(of.Body), Address: whole(of.Address), Writer: whole(of.User.Login),
+		Open: of.State == "open", PullRequest: of.PullRequest != nil}, nil
 }
 
 func (a *App) Token(ctx context.Context, installation int64, repositories []int64) (given cloud.GitToken, err error) {

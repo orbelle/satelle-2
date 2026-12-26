@@ -60,6 +60,7 @@ const (
 	SlackConnectedPath = "/slack/connected"
 
 	GitHubConnectedPath = "/github/connected"
+	GitHubHookPath      = "/hooks/github"
 
 	signedFor = "satelle login --key\n"
 
@@ -81,6 +82,7 @@ const (
 	OpAskedAgain = "host.asked-again"
 
 	Slack  = "slack"
+	GitHub = "github"
 	NoRoom = "no new request is taken now"
 
 	ActMove        = "move"
@@ -115,6 +117,7 @@ const (
 	ActSlack       = "slack"
 	ActGitHub      = "github"
 	ActMachine     = "machine"
+	ActIssue       = "issue"
 	ActDetach      = "detach"
 	Yes            = "yes"
 	No             = "no"
@@ -983,6 +986,7 @@ type Beat struct {
 	Slack    bool `json:"slack,omitempty"`
 	GitHub   bool `json:"github,omitempty"`
 	Machines bool `json:"machines,omitempty"`
+	Issues   bool `json:"issues,omitempty"`
 
 	Attachments bool `json:"attachments,omitempty"`
 }
@@ -1083,6 +1087,8 @@ type GitHubLink struct {
 	Offers       []GitHubInstallation
 	Choose       string
 	Install      string
+	Label        string
+	Hears        bool
 }
 
 type AskGitToken struct {
@@ -1112,6 +1118,7 @@ type GitHubChange struct {
 	Do           string
 	Installation int64
 	Repositories []int64
+	Label        string
 }
 
 type Fault struct {

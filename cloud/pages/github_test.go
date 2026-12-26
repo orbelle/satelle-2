@@ -57,6 +57,7 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 		paused = "The App is suspended at GitHub"
 		away   = "GitHub does not answer now"
 		lost   = "does not reach these any more"
+		deaf   = "Issues do not come in yet"
 	)
 	link := &cloud.GitHubLink{Choose: "https://github.example/in?a=1", Install: "https://github.example/new"}
 	w.source.github = link
@@ -64,6 +65,9 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 	if !strings.Contains(w.page(at+"?none=1"), none) {
 		t.Error("whoever reaches no installation is not told so")
 	}
+	shows("on a server that hears nothing from GitHub", []string{deaf, choose}, nil)
+	link.Hears = true
+	shows("on a server that hears GitHub", []string{choose}, []string{deaf, `name="label"`})
 	link.Offers = []cloud.GitHubInstallation{{ID: 7, Account: "acme"}, {ID: 8, Account: "ann"}}
 	shows("with offers", []string{`name="installation" value="7"`, `aria-label="Connect acme"`, `aria-label="Connect ann"`}, []string{none})
 
@@ -71,7 +75,7 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 		set.Repositories = []string{"abbey", "main"}
 		set.Own = []string{"main"}
 	})
-	*link = cloud.GitHubLink{Installation: 7, Account: "acme", Repositories: []cloud.GitHubRepository{
+	*link = cloud.GitHubLink{Installation: 7, Account: "acme", Label: "for <satelle>", Repositories: []cloud.GitHubRepository{
 		{ID: 1, Name: "acme/Abbey"}, {ID: 2, Name: "acme/barn"}, {ID: 3, Name: "acme/main", Elsewhere: true}, {ID: 4, Name: "acme/scriptorium"}}}
 	const named = " named by this factory"
 	ticks("before the first save", "1 checked acme/Abbey"+named, "2 acme/barn", "3 disabled acme/main"+named+" belongs to another factory", "4 checked acme/scriptorium"+named)
@@ -80,6 +84,11 @@ func TestTheGitHubPageMarksWhatTheFactoryNamesAndSaysHowTheInstallationStands(t 
 	link.Repositories = append(link.Repositories, cloud.GitHubRepository{ID: 5, Name: "acme/shed", Connected: true, Lost: true})
 	ticks("after a save", "1 acme/Abbey"+named, "2 checked acme/barn", "3 disabled acme/main"+named+" belongs to another factory", "4 acme/scriptorium"+named)
 	shows("after a save", []string{lost, "<li>acme/shed</li>"}, []string{"None belongs to the factory yet"})
+
+	const label = `name="label" value="for &lt;satelle&gt;"`
+	shows("when it is connected to a server that hears nothing", []string{deaf, label}, nil)
+	link.Hears = true
+	shows("when it is connected to a server that hears GitHub", []string{label}, []string{deaf})
 
 	link.Repositories = []cloud.GitHubRepository{{ID: 2, Name: "acme/barn", Connected: true}}
 	for says, stands := range map[string]*bool{gone: &link.Gone, paused: &link.Suspended, away: &link.Fault} {

@@ -17,7 +17,9 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 	w.github.SignsIn("ann-at-github")
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
-	m.makeFactory("trial", nil)
+	m.makeFactory("trial", map[string]string{
+		"workflows/wish.toml":  "name = \"wish\"\nstart = \"wait\"\n[steps.wait]\n[steps.over]\nend = true\n[[route]]\nfrom = [\"wait\"]\nto = \"over\"\n",
+		"workflows/rules.toml": rules + "[requests]\nworkflow = \"wish\"\n"})
 	m.works()
 
 	const page = "/f/trial/github"
@@ -48,6 +50,32 @@ func TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected(t *testi
 	}
 	recorded("connected", "acme")
 	recorded("added", "acme/barn, acme/trial")
+
+	w.stop(m.serving)
+	w.github.Permits("acme/barn", "ann-at-github", "admin")
+	bell := githubtest.Issue{Installation: 7, Repository: githubtest.Repository{ID: 72, Name: "acme/barn"}, Number: 5, Title: "A bell for the barn", Text: "It rings when somebody comes.", Writer: "octo-visitor", Sender: "ann-at-github"}
+	delivers := func() {
+		t.Helper()
+		if status := w.github.Delivers(w.server, bell); status != http.StatusNoContent {
+			t.Fatalf("the labelled issue is answered %d", status)
+		}
+	}
+	delivers()
+	m.serve()
+	w.await("the issue is a request", func() bool { return len(m.stories()) == 1 })
+	id := m.stories()[0].ID
+	shown := m.ok("story", "show", id)
+	for _, want := range []string{bell.Title, bell.Text, bell.Address(), bell.Writer, "github"} {
+		if !strings.Contains(shown, want) {
+			t.Errorf("satelle story show does not say %s:\n%s", want, shown)
+		}
+	}
+	bell.Again = 1
+	delivers()
+	w.await("the ledger says that the issue came again", func() bool { return m.log().times(id, "host.asked-again", "") == 1 })
+	if all := m.stories(); len(all) != 1 {
+		t.Errorf("one issue is the requests %+v", all)
+	}
 	if done := w.browser.Follow(w.browser.Submit(saved, page, url.Values{"do": {"disconnect"}})); !strings.Contains(done.Body, "Choose an installation at GitHub") {
 		t.Fatalf("the factory is not disconnected: %d\n%s", done.Status, done.Body)
 	}

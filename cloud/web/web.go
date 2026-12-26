@@ -170,6 +170,9 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	}
 	if w.GitHub != nil {
 		page("GET "+cloud.GitHubConnectedPath, w.signedIn(w.githubConnected))
+		if w.GitHub.WebhookSecret != "" {
+			at(service.KindService, "POST "+cloud.GitHubHookPath, w.Machine(w.issues))
+		}
 	}
 	client("GET "+resourcePath, w.resource)
 	client("GET "+resourcePath+mcpPath, w.resource)
