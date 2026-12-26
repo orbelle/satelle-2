@@ -517,7 +517,7 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
   [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
 
-Releases up to 2.3.225 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
+Releases up to 2.3.226 do not have this. The first one that has it is the first whose `satelle help` lists `machine check`.
 
 ## Put a story on hold
 

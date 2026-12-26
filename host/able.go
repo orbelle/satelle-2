@@ -217,12 +217,6 @@ func (a *able) sees(known map[string]bool) bool {
 	return a.looked
 }
 
-func (a *able) knows() bool {
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	return a.parts != nil
-}
-
 func (a *able) hasLooked() bool {
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -407,8 +401,8 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && !f.able.knows() {
-		return nil
+	} else {
+		short = f.given(ctx)
 	}
 	if f.unjudged() {
 		o.Items = 0

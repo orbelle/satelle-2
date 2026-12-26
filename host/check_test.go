@@ -342,10 +342,14 @@ func TestAMachineThatCannotBeCheckedIsNamedAtOnce(t *testing.T) {
 func TestTheOfferHoldsTheLastCheck(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
+	c := cloud.Host{Offer: w.offer(t.Context())}.Check()
+	if c == nil || c.State != cloud.CheckRuns {
+		t.Fatalf("before the first look the server is told %+v", c)
+	}
 	w.checksWith(noDatabase+"exit 1\n", "")
 	began := time.Now()
 	must(t, w.learn(t.Context()))
-	c := cloud.Host{Offer: w.offer(t.Context())}.Check()
+	c = cloud.Host{Offer: w.offer(t.Context())}.Check()
 	if c == nil || c.State != cloud.CheckFailed || c.At.Before(began) || !partOf(t, c, "repository child").Passed {
 		t.Fatalf("the server is told %+v", c)
 	}
