@@ -37,6 +37,7 @@ type setting struct {
 	Own    bool
 	Choice bool
 	Hint   string
+	Tells  string
 }
 
 func yes(value string) string {
@@ -51,7 +52,19 @@ func (p page) stories(m machine) string {
 	if m.Host.Machine == "" || !r.Taken {
 		return none
 	}
-	return heldDown(r, m.Host.Machine)
+	if most, _ := r.Stories(m.Host.Machine); most == engine.Dynamic {
+		return engine.StoriesSaid(most, 0)
+	}
+	return fmt.Sprint(r.Most(m.Host.Machine))
+}
+
+func (p page) machineType(m machine) string {
+	r := p.applied.Runs()
+	if m.Host.Machine == "" || !r.Taken {
+		return none
+	}
+	value, _ := r.Type(m.Host.Machine, m.Host.Type())
+	return value
 }
 
 func heldDown(r engine.Running, machine string) string {
@@ -89,6 +102,7 @@ func (p page) setting(k engine.RunningKey, key, label, machine, said string) set
 }
 
 func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
+	s.Tells = "-1 is dynamic: the load of the machine decides"
 	most, upTo := r.Stories(machine)
 	_, of := r.InFile(machine)
 	_, written := r.Written[of]
@@ -97,6 +111,8 @@ func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
 		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.MachinesFile + ", " + s.Note
 	case s.Set == nil && written:
 		s.Note = "from " + engine.MachinesFile
+	case upTo != 0:
+		s.Note = "not more than the number in " + engine.MachinesFile + ", " + s.Note
 	}
 	s.Value = heldDown(r, machine)
 	if said := engine.StoriesSaid(most, upTo); said != s.Value {
@@ -107,6 +123,7 @@ func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
 
 func typeSet(r engine.Running, s setting, machine, said string) setting {
 	from := ""
+	s.Tells = engine.Dedicated + " or " + engine.Balanced
 	switch s.Value, from = r.Type(machine, said); from {
 	case engine.MachinesFile:
 		s.Note = "from " + engine.MachinesFile
@@ -148,22 +165,13 @@ func waiting(blocks []settings) bool {
 	})
 }
 
-func (p page) offered(row string, blocks ...settings) []settings {
-	for i := range blocks {
-		blocks[i].Row = row
-		blocks[i].Sent = p.askedToSet(blocks[i].about)
+func (p page) offered(row string, b settings) []settings {
+	b.Row, b.Sent = row, p.askedToSet(b.about)
+	if len(b.Lines) != 0 && !waiting([]settings{b}) && p.may(engine.RightAnswer) {
+		f := p.form(cloud.Act{What: cloud.ActSetting, About: b.about, At: b.at})
+		b.Form = &f
 	}
-	blocks = slices.DeleteFunc(blocks, func(s settings) bool { return s.Says == "" && len(s.Lines)+len(s.Sent) == 0 })
-	if waiting(blocks) || !p.may(engine.RightAnswer) {
-		return blocks
-	}
-	for i, b := range blocks {
-		if len(b.Lines) != 0 {
-			f := p.form(cloud.Act{What: cloud.ActSetting, About: b.about, At: b.at})
-			blocks[i].Form = &f
-		}
-	}
-	return blocks
+	return []settings{b}
 }
 
 func (p page) settingsOf(m machine) []settings {
@@ -171,21 +179,16 @@ func (p page) settingsOf(m machine) []settings {
 		return nil
 	}
 	own := settings{Heading: "Running settings", about: cloud.AboutMachine(m.Host.Machine), at: m.Host.Machine}
-	every := settings{Heading: "For every machine without a value of its own", about: cloud.AboutMachines}
 	if !p.applied.Running.Taken {
 		own.Says = notTakenYet
 		return p.offered(m.key(), own)
 	}
 	for _, k := range engine.RunningKeys {
-		if !k.OfMachine() {
-			continue
-		}
-		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine, m.Host.Type()))
-		if _, set := p.applied.Running.Own(k.Name, ""); set {
-			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), "", ""))
+		if k.OfMachine() {
+			own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine, m.Host.Type()))
 		}
 	}
-	return p.offered(m.key(), own, every)
+	return p.offered(m.key(), own)
 }
 
 func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {

@@ -556,7 +556,6 @@ func plants(k *kept, _ *http.Request) (string, any, bool) {
 			p.names = append(p.names, s.Name)
 		}
 	}
-	p.names = append(p.names, cloud.AboutMachines)
 	for _, h := range k.hosts {
 		p.names = append(p.names, cloud.AboutMachine(h.Machine))
 	}

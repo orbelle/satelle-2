@@ -348,8 +348,9 @@ says it without the question, as a script has to:
 - Whoever contributes to a story does not judge it: its gates, its reviews and the
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
-- `satelle status`, the page Machines and the screen show whose each machine is and
-  what it does.
+- `satelle status` and the screen show whose each machine is and what it does. On the
+  page Machines the column Role says what it does, and the view of a machine names the
+  account in Signed in by.
 - The orchestrator is not one of the four. It is a session of an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -578,8 +579,9 @@ before that is above it does not count. A remote without `limit` in the file goe
   keeps it.
 - The page Machines does the same: open the machine or the remote there, enter the new value and the reason, and press
   Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
-  value that was set, takes it back. The view of the machine also has the values that hold for every machine without one of
-  its own. `parallel.limit`, and a first value for every machine, are set with the command.
+  value that was set for the machine or the remote, takes it back. The view of a machine has two settings, max stories and
+  the type, each with the value in force and where that comes from. For max stories `-1` is dynamic: the load of the machine
+  decides. `parallel.limit`, and the values for every machine, are set with the command.
 - A value that cannot be is refused at once. What the page sends waits until the prime has taken it, and the view of
   the machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
@@ -781,16 +783,17 @@ these views, by the first that holds:
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit and the load of the groups, a bar for each with its
-count and its state. Its table has a line for each machine: the name, the alias, Max stories, whose it is, the
-version, the role, the places and when it was last seen. Max stories is how many it takes at most, or `dynamic` where its
-load decides, and `dynamic up to 6` where the file has a number for that. It is the value in force, wherever it was changed,
-and a dash until the prime has taken over those of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
+count and its state. Its table has a line for each machine: Machine, Alias, Type, Max stories,
+Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
+where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
+joined yet, and until the prime has taken over the values of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
 `code@home`, and a machine without one has a dash there. A click on a line, or Enter on its name, opens the machine
-with its [running settings](#change-how-much-runs): each value, whether it is that of this machine, that of every
-machine or the usual one, and who set it, when and why. They are changed and taken back there, and no line has a button
-or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
-up to three. Why a
-machine takes more or fewer items, how many stories wait to start and how many may, and why the
+with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
+from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
+who set it, when and why. Where the load decides and `machines.toml` has a number, the view says `dynamic up to 6`. They
+are changed and taken back there, and no line has a button or a field for it. All this works without scripts, by keyboard and on a narrow screen, where a line of the table takes
+up to three. Which limit
+holds a machine back is in its view, at Load. How many stories wait to start and how many may, and why the
 backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
 or off, how many of its machines there are, and its limit. Its view says who or what switched it off
 and when, and there it is switched on or off and given another limit.
@@ -835,7 +838,7 @@ a link to Active. That includes the address of a repository, to which the label 
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
 the page Agents. A machine has its short name, its version, role and places and when it was last seen,
-and a click opens it. Whose it is and how many items it takes are in its view. A machine that is not seen or that is in trouble, and an
+and a click opens it. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -976,8 +979,12 @@ place of the ID and the step of the item. The age counts from when it was asked,
 story in it began to wait. Its view begins with the question, and has the category of the story and a link to the story that waits. A question is answered on the page of the story too.
 See "Actions for the operator".
 
-The view of a machine and `satelle status` say whose it is and what it does, how many items it takes at once,
-of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`.
+The view of a machine and `satelle status` say with which account it signed in and what it does, how many items it takes
+at once, of how many, and what holds it back. In the view Signed in by names the account and how it signed in, and Places
+has the numbers, as in `takes 8 of 12`. Load has the rest in one line: the measures, and then which limit holds the
+machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` and the reason, or `no limit holds it back`.
+For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is
+within the limits. Takes less names what else keeps it from work, such as a tool that it has not got.
 
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on the machine of a story or of an agent, or in the view of an item on a category or a tag,

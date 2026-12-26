@@ -520,7 +520,6 @@ func (h Host) Places() int {
 }
 
 func (h Host) TakesLess() (why []string) {
-	l, c := h.Load(), h.can()
 	switch cannot := h.Cannot(); {
 	case cannot != "" && !h.Gone:
 		why = append(why, "cannot work: "+cannot)
@@ -528,21 +527,33 @@ func (h Host) TakesLess() (why []string) {
 		why = append(why, "its serve does not run")
 	case h.TakesNone():
 		why = append(why, "it takes no work: it does "+h.DoesNow())
-	default:
-		if l != nil && l.Number < l.Most {
-			why = append(why, l.Takes())
-		}
-		if c.Full != "" {
-			why = append(why, c.Full)
-		}
-		if !h.Prime && c.Items == 0 {
-			why = append(why, "it does not say what it can do")
-		}
+	case !h.Prime && h.can().Items == 0:
+		why = append(why, "it does not say what it can do")
 	}
 	for _, lack := range h.Lacks() {
 		why = append(why, fmt.Sprintf("it has not got %s: %s", lack.What, lack.Why))
 	}
 	return why
+}
+
+func (h Host) HeldBack() string {
+	l, full := h.Load(), h.Full()
+	if l == nil {
+		return ""
+	}
+	var by []string
+	switch {
+	case l.By != "":
+		by = append(by, "held back by "+l.By+": "+l.Why)
+	case l.Dynamic && l.Number == l.Most && len(l.Measures) != 0:
+		by = append(by, "dynamic: "+l.Why)
+	case full == "":
+		return "no limit holds it back: " + l.Why
+	}
+	if full != "" {
+		by = append(by, "held back: "+full)
+	}
+	return strings.Join(by, "; ")
 }
 
 func (l Load) Takes() string {
@@ -754,8 +765,6 @@ type Setting struct {
 	Key string `json:"key"`
 	To  string `json:"to,omitempty"`
 }
-
-const AboutMachines = "machines"
 
 func AboutMachine(name string) string { return "machine " + name }
 func AboutRemote(name string) string  { return "remote " + name }

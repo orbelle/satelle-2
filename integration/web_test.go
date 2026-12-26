@@ -165,9 +165,10 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 		})
 		return w.browser.Submit(page, action[1], values)
 	}
-	most := func() string {
-		return shown(regexp.MustCompile(`(?s)<td class="most".*?</td>`).FindString(w.open("/f/trial/machines")))
+	cell := func(class string) string {
+		return shown(regexp.MustCompile(`(?s)<td class="` + class + `".*?</td>`).FindString(w.open("/f/trial/machines")))
 	}
+	most := func() string { return cell("most") }
 	set := func() string { return m.ok("setting", "--machine", name) }
 
 	done := w.carriedOut(change(url.Values{"set.max_stories": {"7"}, "reason": {"it has room"}}))
@@ -189,6 +190,9 @@ func TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal(t *testing.
 	done = w.carriedOut(change(url.Values{"set.machine_type": {"dedicated"}, "reason": {"it only does stories"}}))
 	if said := shown(done.Body); !strings.Contains(said, "Machine type dedicated of this machine, set by ann at") {
 		t.Errorf("after its type was changed the opened machine says:\n%s", said)
+	}
+	if said := cell("type"); said != "dedicated" {
+		t.Errorf("after its type was changed the line of the machine says %q", said)
 	}
 	if said := set(); !regexp.MustCompile(`(?m)machine_type .*dedicated +by ann at .*: it only does stories`).MatchString(said) {
 		t.Errorf("satelle setting says of the type:\n%s", said)

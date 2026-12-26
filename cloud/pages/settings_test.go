@@ -82,7 +82,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 		t.Helper()
 		for key, want := range map[string]string{"machine-4": nuc, "machine-5": attic} {
 			row := w.line(plants, key)
-			if got := words(between(row, `<td class="most"`, `<td class="whose"`)); !strings.HasSuffix(got, ">"+want) {
+			if got := words(between(row, `<td class="most"`, `<td class="version"`)); !strings.HasSuffix(got, ">"+want) {
 				t.Errorf("%s the row of %s says %q, and not %q", when, key, got, want)
 			}
 		}
@@ -107,7 +107,8 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is("with a number in the file", "4", "4")
 	w.has("the opened machine that the file holds down", w.openedAt(plants, "machine-5"), "Max stories 4 instead of 8, held down by machines.toml, of every machine, set by ann at")
 	w.sets(patron, "the load knows", "", "max_stories=-1")
-	is("when the load decides below the file", "dynamic up to 4", "dynamic up to 4")
+	is("when the load decides below the file", "dynamic", "dynamic")
+	w.has("the opened machine whose load decides below the file", w.openedAt(plants, "machine-5"), "Max stories dynamic up to 4 not more than the number in machines.toml, of every machine, set by ann at")
 }
 
 func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
@@ -121,6 +122,12 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 		t.Helper()
 		w.has("the first machine "+when, words(w.openedAt(plants, "machine-4")), "Machine type "+nuc)
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
+		for key, says := range map[string]string{"machine-4": nuc, "machine-5": attic} {
+			want, _, _ := strings.Cut(says, " ")
+			if got := words(between(w.line(plants, key), `<td class="type"`, `<td class="most"`)); !strings.HasSuffix(got, ">"+want) {
+				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
+			}
+		}
 	}
 	is("with nothing set", "balanced the usual value", "dedicated said by the machine when it joined")
 	w.apply(func(set *engine.Set) {
@@ -138,38 +145,40 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	w.takesOver()
 	w.sets(patron, "I work at it", "nuc", "max_stories=4")
 	w.sets(patron, "all of them", "", "machine_type=dedicated")
-	const own, every, follows = "machine nuc", cloud.AboutMachines, `http-equiv="refresh"`
+	const own, follows = "machine nuc", `http-equiv="refresh"`
 	open := func(person string) string {
 		return w.viewAs(person, plants, "machine-4")
 	}
 	for person, may := range map[string]bool{"ann": true, "bo": false, "eve": false} {
 		text := open(person)
 		w.has("the machine opened by "+person, words(text), "Max stories 4 of this machine, set by ann at 20", ": I work at it",
-			"Machine type dedicated of every machine, set by ann", "For every machine without a value of its own")
+			"Machine type dedicated of every machine, set by ann")
+		if n := strings.Count(text, `<section class="settings">`); n != 1 {
+			t.Errorf("%s reads %d blocks of settings, and not that of the machine alone", person, n)
+		}
+		if says := strings.Contains(words(text), "-1 is dynamic"); says != may {
+			t.Errorf("%s reads what -1 is: %t", person, says)
+		}
 		if fields := aControl.FindAllString(text, -1); (len(fields) != 0) != may {
 			t.Errorf("%s is offered the fields %q", person, fields)
 		}
-		for _, about := range []string{own, every} {
-			if _, there := w.formOfSettings("machine-4", about, person); there != may {
-				t.Errorf("%s is offered a form about %s: %t", person, about, there)
-			}
+		if _, there := w.formOfSettings("machine-4", own, person); there != may {
+			t.Errorf("%s is offered a form: %t", person, there)
 		}
 	}
-	backs := func(about string) string {
-		o, _ := w.formOfSettings("machine-4", about, "ann")
-		body := open("ann")
-		at := strings.Index(body, `action="`+html.EscapeString(o.action)+`"`)
+	named := func(pattern string) string {
 		var keys []string
-		for _, m := range regexp.MustCompile(`name="back" value="([^"]*)"`).FindAllStringSubmatch(between(body[at:], "", "</form>"), -1) {
+		for _, m := range regexp.MustCompile(pattern).FindAllStringSubmatch(open("ann"), -1) {
 			keys = append(keys, m[1])
 		}
 		return strings.Join(keys, " ")
 	}
-	if got := backs(own); got != "max_stories" {
-		t.Errorf("of the machine %q can be taken back", got)
+	const backs = `name="back" value="([^"]*)"`
+	if got := named(`name="set\.([^"]*)"`); got != "max_stories machine_type" {
+		t.Errorf("the settings that can be changed are %q", got)
 	}
-	if got := backs(every); got != "machine_type" {
-		t.Errorf("of every machine %q can be taken back", got)
+	if got := named(backs); got != "max_stories" {
+		t.Errorf("%q can be taken back", got)
 	}
 
 	o, _ := w.formOfSettings("machine-4", own, "ann")
@@ -205,12 +214,23 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	w.refuse(w.last(), "the prime will not")
 	w.shows(at, "take back max_stories on nuc was refused : the prime will not", "Max stories 2")
 
-	o, _ = w.formOfSettings("machine-4", every, "ann")
-	w.post(o, "set.machine_type", "balanced", "reason", "all are hot")
-	if a := w.last(); a.About != every || a.At != "" || fmt.Sprint(a.Settings) != "[{machine_type balanced}]" {
-		t.Errorf("the change for every machine is %+v", a)
+	o, _ = w.formOfSettings("machine-4", own, "ann")
+	w.post(o, "set.machine_type", "balanced", "reason", "I work at it again")
+	if a := w.last(); a.About != own || a.At != "nuc" || a.Reason != "I work at it again" || fmt.Sprint(a.Settings) != "[{machine_type balanced}]" {
+		t.Errorf("the change of the type is %+v", a)
 	}
-	w.shows(opens(plants, "machine-5"), "set machine_type to balanced waits")
+	w.carriesOut(w.last())
+	w.shows(at, "Machine type balanced of this machine, set by ann")
+	if got := named(backs); got != "max_stories machine_type" {
+		t.Errorf("once both are set for the machine %q can be taken back", got)
+	}
+	o, _ = w.formOfSettings("machine-4", own, "ann")
+	w.post(o, "back", "machine_type", "reason", "as the others")
+	if a := w.last(); fmt.Sprint(a.Settings) != "[{machine_type }]" {
+		t.Errorf("taking the type back is %+v", a)
+	}
+	w.carriesOut(w.last())
+	w.shows(at, "Machine type dedicated of every machine, set by ann")
 }
 
 func TestAnOpenedRemoteIsSwitchedAndItsLimitIsChangedThere(t *testing.T) {

@@ -281,7 +281,7 @@ func TestAC4AnActThatDoesNotSayWhatItWasMadeForIsNotStored(t *testing.T) {
 	for name, o := range map[string]offered{
 		"another kind": {fields: url.Values{"what": {"burn"}}}, "no answer": {fields: url.Values{"what": {cloud.ActAnswer}, "answer": {"maybe"}}},
 		"about nothing": {fields: url.Values{"about": {""}}}, "a byte that is no text": {fields: url.Values{"reason": {"\x00"}}}, "another ID": {action: "/f/fac_1/acts/one"},
-		"a setting without a key": {fields: url.Values{"what": {cloud.ActSetting}, "about": {cloud.AboutMachines}, "reason": {"why"}, "back": {""}}},
+		"a setting without a key": {fields: url.Values{"what": {cloud.ActSetting}, "about": {cloud.AboutMachine("nuc")}, "reason": {"why"}, "back": {""}}},
 	} {
 		f := w.form(story, "Yes No")
 		f.fields.Set("answer", "yes")

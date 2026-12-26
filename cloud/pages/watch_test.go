@@ -80,6 +80,12 @@ func TestTheMarkChangesWithTheLedgerAndTheMachinesAC3(t *testing.T) {
 	if w.mark("?less=1") != troubles {
 		t.Error("a new measure of a calm machine changes the mark of Active")
 	}
+	reasoned := nuc
+	reasoned.Offer = json.RawMessage(strings.Replace(string(nuc.Offer), "the most is 80%", "the most is 85%", 1))
+	w.source.beat(reasoned, attic)
+	if w.mark("") != narrow || w.mark("?all=1") == wide {
+		t.Error("a new reason of the load changes the mark of a page that does not show it, or not of one that does")
+	}
 	held := attic
 	held.Offer = offers("2.3.32", "0123abcd", 1, 2, "")
 	w.source.beat(nuc, held)

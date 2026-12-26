@@ -1326,7 +1326,7 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 	base := originOf(c)
 	for path, want := range map[string]map[string]string{
 		home:              {"s-sto_1": "", "s-sto_2": "", w.rowAt(noServe): ""},
-		home + "machines": {"machine-4": "max stories: role:"},
+		home + "machines": {"machine-4": "type: max stories: role:"},
 		home + "agents":   {"agent-scribe": "state: machine:"},
 		home + "status":   {"machine-4": "role:", "machine-5": "state: role:", "agent-scribe": "state: machine:"},
 		membersAt:         {"member-bo": "role:", "invitation-7": "state: role:"},

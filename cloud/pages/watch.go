@@ -112,7 +112,7 @@ func mark(seen Seen, all, less bool, now time.Time) string {
 			said = append(said, number, most, limit, ok, h.Stopped())
 		}
 		if all {
-			said = append(said, h.TakesLess())
+			said = append(said, h.TakesLess(), h.HeldBack())
 			if l := h.Load(); l != nil {
 				said = append(said, l.Measured())
 			}
