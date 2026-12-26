@@ -104,7 +104,8 @@ func (o source) Acts(ctx context.Context, factory string, about ...string) ([]cl
 }
 
 func (o source) Send(ctx context.Context, factory string, a cloud.Act) error {
-	return o.store.Send(ctx, sessionOf(ctx).as(factory), factory, a)
+	s := sessionOf(ctx)
+	return o.store.SendKept(ctx, s.as(factory), factory, a, s.since)
 }
 
 func (o source) TakeBack(ctx context.Context, factory, act string) error {

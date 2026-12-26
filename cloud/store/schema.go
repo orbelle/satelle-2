@@ -509,6 +509,27 @@ ALTER TABLE cloud.hosts ADD COLUMN removed timestamptz;
 ALTER TABLE cloud.github ADD COLUMN label text NOT NULL DEFAULT 'request';
 `}, {Lowest: 2, Rights: outgoingRights, Tables: `
 ALTER TABLE cloud.hosts ADD COLUMN attachments boolean NOT NULL DEFAULT false;
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.detached (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	act text NOT NULL,
+	n integer NOT NULL,
+	sha256 text NOT NULL,
+	account bigint NOT NULL REFERENCES cloud.accounts,
+	principal text NOT NULL,
+	detach jsonb NOT NULL,
+	at timestamptz NOT NULL DEFAULT clock_timestamp(),
+	sent boolean NOT NULL,
+	gone timestamptz,
+	tried timestamptz,
+	tries integer NOT NULL DEFAULT 0,
+	next timestamptz NOT NULL DEFAULT clock_timestamp(),
+	PRIMARY KEY (factory, act, n),
+	FOREIGN KEY (factory, act) REFERENCES cloud.acts
+);
+CREATE INDEX ON cloud.detached (factory, sha256);
+CREATE INDEX ON cloud.detached (next) WHERE gone IS NULL OR NOT sent;
+CREATE INDEX ON cloud.acts (factory) WHERE act->'attachments' IS NOT NULL;
 `}}
 
 type plain string

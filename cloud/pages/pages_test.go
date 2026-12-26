@@ -63,6 +63,8 @@ type source struct {
 	cleared   map[string][]uint64
 	files     []ledger.Attachment
 	unkept    error
+	detached  []cloud.Detached
+	detaches  []cloud.Act
 }
 
 type personKey struct{}
@@ -271,6 +273,16 @@ func (s *source) SendFor(ctx context.Context, _ string, a cloud.Act, proposed bo
 func (s *source) Files(context.Context) []ledger.Attachment { return s.files }
 
 func (s *source) Keep(context.Context, string) error { return s.unkept }
+
+func (s *source) Detached(context.Context, string) ([]cloud.Detached, error) { return s.detached, nil }
+
+func (s *source) Detach(ctx context.Context, _ string, a cloud.Act, act string, n int, _ string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.detaches = append(s.detaches, a)
+	s.detached = append(s.detached, cloud.Detached{Act: act, N: n, By: s.of(ctx), At: time.Now()})
+	return nil
+}
 
 func (s *source) Post(context.Context, uint64, func([]cloud.Act, bool) (cloud.Act, error)) (string, time.Duration, error) {
 	return "", 0, errors.New("nobody posts here")

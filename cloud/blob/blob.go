@@ -87,6 +87,18 @@ func (s *Store) Get(ctx context.Context, key string) (content io.ReadCloser, siz
 	return answer.Body, answer.ContentLength, nil
 }
 
+func (s *Store) Delete(ctx context.Context, key string) error {
+	r, err := http.NewRequestWithContext(ctx, http.MethodDelete, s.address(key), nil)
+	if err != nil {
+		return err
+	}
+	answer, err := s.do(r, nothing)
+	if err != nil {
+		return fmt.Errorf("the store deleted no content: %w", err)
+	}
+	return answer.Body.Close()
+}
+
 func (s *Store) do(r *http.Request, sum string) (*http.Response, error) {
 	s.sign(r, region, sum, time.Now())
 	answer, err := s.client.Do(r)
@@ -97,7 +109,7 @@ func (s *Store) do(r *http.Request, sum string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	if answer.StatusCode == http.StatusOK {
+	if answer.StatusCode == http.StatusOK || answer.StatusCode == http.StatusNoContent {
 		return answer, nil
 	}
 	answer.Body.Close()
