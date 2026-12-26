@@ -378,7 +378,7 @@ func (s *started) diskHolds(secret string) (files string) {
 	return files
 }
 
-func gitHost(t *testing.T, repositories string) *httptest.Server {
+func gitHost(t *testing.T, repositories string, statuses chan<- string) *httptest.Server {
 	t.Helper()
 	at, err := fixtureCommand(t, "git", "--exec-path").Output()
 	if err != nil {
@@ -386,6 +386,15 @@ func gitHost(t *testing.T, repositories string) *httptest.Server {
 	}
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/"); ok {
+			if r.Method != http.MethodPost || r.Header.Get("Authorization") != "token "+gitToken {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
 		if _, word, _ := r.BasicAuth(); word != gitToken {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
@@ -440,7 +449,8 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
 	}))
 	t.Cleanup(tools.Close)
-	repositories, downloads := gateTo(t, gitHost(t, w.remotes).Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
+	statuses := make(chan string, 8)
+	repositories, downloads := gateTo(t, gitHost(t, w.remotes, statuses).Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
 	gitURL, toolURL := "https://"+repositories.address, "https://"+downloads.address
 	tool := func(name, file, more string) string {
 		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, toolURL, file, sha256.Sum256([]byte(files[file])), more)
@@ -461,16 +471,16 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	git(t, child, "remote", "add", "origin", bare)
 	git(t, bare, "config", "http.receivepack", "true")
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[secrets.UNUSED]\ncommand = \"unused\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
 			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
 		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\""),
 		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
 		"workflows/held.toml":  flow("held", "command = \"hold\""),
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/unused":       "#!/bin/sh\nexit 1\n",
-		"scripts/work":         "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
-		"scripts/hold":         "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
+		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit push --quiet origin HEAD:refs/heads/by-the-step\n" +
+			"gh api --hostname " + repositories.address + " --method POST \"repos/team/child/statuses/$(git rev-parse HEAD)\" -f state=success -f context=trial\n",
+		"scripts/hold": "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
@@ -507,6 +517,15 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
 	small := raises("a small one", "small")
 	w.await("the page shows the first story done", func() bool { return w.pageShows(small, "last") })
+	pushed := git(t, bare, "rev-parse", "refs/heads/by-the-step")
+	select {
+	case got := <-statuses:
+		if got != strings.TrimSpace(pushed)+" trial success" {
+			t.Errorf("the step pushed %s, and the status is %q", pushed, got)
+		}
+	default:
+		t.Error("the step set no status")
+	}
 
 	held := raises("a held one", "held")
 	var machine string
