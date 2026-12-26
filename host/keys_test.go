@@ -99,6 +99,8 @@ func TestAComingRemoteIsEndedForARefusedKeyAndJoinsOnlyWhenNoneWaits(t *testing.
 	}
 	l := newLater(t, nil)
 	r := l.runs("rem_1", time.Second, nil)
+	offers(l, true, offer{})
+	l.decides("its keys are still being tried")
 	for _, serves := range []bool{true, false} {
 		offers(l, serves, offer{KeyRefused: "K was refused by claude"})
 		if d := l.decides("a key was refused", "end rem_1 failed"); len(d) == 1 && d[0].ending.Reason != "K was refused by claude" {
@@ -119,6 +121,11 @@ func TestAComingRemoteIsEndedForARefusedKeyAndJoinsOnlyWhenNoneWaits(t *testing.
 	l.decides("a key is refused after it has joined")
 }
 
+func (m *member) offered() (o offer, err error) {
+	err = json.Unmarshal(m.offer(m.t.Context()), &o)
+	return o, err
+}
+
 func TestARemoteGetsNoWorkWhileAKeyIsNeitherAcceptedNorRefused(t *testing.T) {
 	t.Setenv(farLogin, loginValue)
 	fl := newSite(t, cloudtest.Migrated(t)).keyed(signsInWith("coder", farLogin), nil)
@@ -128,7 +135,17 @@ func TestARemoteGetsNoWorkWhileAKeyIsNeitherAcceptedNorRefused(t *testing.T) {
 	a.until("the prime works", a.started("sto_1"))
 	a.raise("sto_2")
 	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	answer := filepath.Join(fl.stage, "answer")
+	runsAs(t, "far-coder", "until test -e "+answer+"; do sleep 0.05; done\n"+fails("API Error: 500"))
 	b := fl.comesAs(r.ID)
+	b.until("it has room, and its first checks go on", func() bool { return b.able.offer(nil).Items != 0 })
+	a.until("the prime hears from it", func() bool {
+		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool { return h.Serves && h.Remote() == r.ID })
+	})
+	if o, err := b.offered(); err != nil || o.Items != 0 || o.KeyWaits != "" || !a.remoteOf(r.ID).Joined.IsZero() {
+		t.Errorf("it offers to work before its key was tried: %+v %v", o, err)
+	}
+	write(t, answer, "")
 	a.until("the prime hears that a key waits", func() bool {
 		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool {
 			o, _ := offered(h)
