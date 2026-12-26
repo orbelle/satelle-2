@@ -55,7 +55,64 @@ func TestABlockerIsReadInStatusAndQueryAndInTheLogAfterItsEnd(t *testing.T) {
 	if list := w.entries(action, ""); len(list) < 2 || slices.ContainsFunc(list, func(e entry) bool { return e.Item != action }) {
 		t.Errorf("the log of %s has %+v", action, list)
 	}
-	w.refused("there is no open action "+action, "reply", action, "done", "it is there")
+	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done", "it is there")
+}
+
+func TestTheOrchestratorAsksTheOperatorAboutABlockerAndResolvesIt(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.write(w.path("tools.toml"), toolOf("quill", "1.2", "https://tools.example/quill", "", ""))
+	w.commit(w.factory, "The tools")
+	w.ok("apply")
+	id := w.story("Part one", part("one", "2", "2"))
+	w.serve()
+	const asks = `"actions":{"where":{"kind":["blocker","limit"]},"give":["id","kind","for","question","answered","resolved"]}`
+	rows := func() []map[string]any { return w.query(question(asks)).Parts["actions"].Rows }
+	w.until("a blocker is there", func() bool { return len(rows()) == 1 && rows()[0]["kind"] == "blocker" })
+	action := fmt.Sprint(rows()[0]["id"])
+	person := w.env
+	session := append(slices.Clone(person), "CLAUDECODE=1")
+	as := func(env []string, does func()) {
+		w.env = env
+		does()
+		w.env = person
+	}
+	is := func(whose string) {
+		t.Helper()
+		if all := rows(); len(all) != 1 || fmt.Sprint(all[0]["id"]) != action || all[0]["for"] != whose {
+			t.Fatalf("it is not once in the list as %s for %s: %v", action, whose, all)
+		}
+	}
+	file := filepath.Join(w.stage, "question.toml")
+	const head = "kind = \"do\"\ntitle = \"Buy a quill\"\nreason = \"none is left\"\n"
+	as(session, func() {
+		w.write(file, head)
+		w.refused("a do has steps", "ask", action, file)
+		w.write(file, head+"steps = [\"Go to the shop\"]\n")
+		if said := w.ok("ask", action, file); said != action {
+			t.Errorf("the question about %s is %s", action, said)
+		}
+	})
+	is("person")
+	w.inOrder(w.ok("status"), action, "operator", "blocker: tool quill 1.2: missing", "action "+action+", do: Buy a quill", "none is left", "1. Go to the shop", "satelle reply "+action+" done|cannot|back NOTE")
+	w.contains(w.ok("reply", action, "done", "it is in the drawer"), "answered Buy a quill: done")
+	is("orchestrator")
+	const answered = `answered "Buy a quill" with done: it is in the drawer`
+	w.contains(w.ok("status"), answered)
+	w.contains(w.brief(w.factory), "- action "+action+", blocker: tool quill 1.2: missing: ", answered)
+	as(session, func() { w.ok("action", "resolve", action, "put it on the shelf") })
+	is("nobody")
+	if status := w.ok("status"); !regexp.MustCompile(`resolved by .+, 20\d\d-.+: put it on the shelf; it stays until its cause is gone`).MatchString(status) {
+		t.Errorf("status does not say what was done:\n%s", status)
+	}
+	as(session, func() { w.ok("ask", action, file) })
+	is("person")
+	w.script(w.path("runtime/tools/bin/quill"), "echo quill 1.2\n")
+	w.until("the action leaves the list", func() bool { return len(rows()) == 0 })
+	w.refused("there is no open action "+action+": its cause is gone", "reply", action, "done")
+	w.at("done", id)
+	w.inOrder(w.ok("log", action), "raised ", "asked do about blocker for operator: Buy a quill", "none is left", "answered "+action+" done (Buy a quill)", "it is in the drawer",
+		"resolved blocker: tool quill 1.2: missing", "put it on the shelf", "asked do about", "ended blocker")
 }
 
 func (w *world) says(text string, wants ...string) {

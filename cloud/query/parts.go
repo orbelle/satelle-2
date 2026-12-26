@@ -176,7 +176,7 @@ var parts = []part{
 		field(truth, "process: whether it changes the process of the factory", func(s story) any { return s.Process }),
 	}},
 	{name: "actions", says: "what waits for the word of the operator or the orchestrator, and the blockers and limits that satelle found or somebody raised", short: "id item title kind for since", each: eachAction, fields: []column{
-		field(number, "id: its number, to answer it. A blocker or limit takes no answer", func(a action) any { return int64(a.ID) }),
+		field(number, "id: its number, to answer it. A blocker or limit takes an answer only while it is for the operator", func(a action) any { return int64(a.ID) }),
 		field(text, "item: the item it is about, none for a blocker or limit", func(a action) any { return a.it.ID }),
 		field(text, "title: what is asked, or what is wrong", func(a action) any { return a.Title }),
 		field(text, "step: the step it came from", func(a action) any { return a.Step }),
@@ -205,6 +205,9 @@ var parts = []part{
 		field(texts, "machines: the machines that a blocker or limit is about", func(a action) any { return a.machines }),
 		field(texts, "stops: the items that a blocker or limit stops or slows", func(a action) any { return a.trouble.Stories() }),
 		field(nested, "raised: who raised a blocker or limit, or joined it: by, as (agent, orchestrator, or none for a person), item, step, kind, at, wrong and mends", func(a action) any { return raisedOf(a.trouble) }),
+		field(nested, "question: what the operator is asked about a blocker or limit: kind, title and reason", func(a action) any { return questionOf(a.trouble) }),
+		field(nested, "answered: what the operator last answered about a blocker or limit: by, at, answer and note", func(a action) any { return answeredOf(a.trouble) }),
+		field(nested, "resolved: what was done about a blocker or limit: by, at and reason", func(a action) any { return resolvedOf(a.trouble) }),
 	}},
 	{name: "messages", says: "what was written to the orchestrator, and with people outside", short: "id item from at text state", each: eachMessage, fields: []column{
 		field(number, "id: its number, to answer it", func(m message) any { return int64(m.ID) }),
@@ -388,7 +391,7 @@ type action struct {
 
 func (a action) of() string {
 	if a.trouble.ID != 0 {
-		return a.trouble.For
+		return a.trouble.Whose()
 	}
 	if a.For != engine.ForPerson || a.Unmarked() || a.it.Trial != nil {
 		return engine.ForOrchestrator
@@ -435,7 +438,11 @@ func (f *Facts) eachTrouble(look looking) error {
 		return err
 	}
 	for _, t := range Listed(f.Applied, f.State, due, f.At, slices.Concat(GoneOf(f.Hosts), LeftOf(f.Hosts, f.State))) {
-		a := action{OpenCall: engine.OpenCall{Call: engine.Call{Kind: t.Kind, Title: t.Title, Reason: t.Reason, By: t.By}, ID: t.ID, At: t.Since}, it: &engine.Item{}, trouble: t}
+		a := action{it: &engine.Item{}, trouble: t}
+		if t.Call != nil {
+			a.OpenCall = *t.Call
+		}
+		a.Kind, a.Title, a.Reason, a.By, a.ID, a.At = t.Kind, t.Title, t.Reason, t.By, t.ID, t.Since
 		for _, name := range t.Machines {
 			a.machines = append(a.machines, cloud.Called(name, f.Hosts))
 		}
@@ -488,6 +495,46 @@ func adviceOf(a *engine.Advice) any {
 		return nil
 	}
 	return adviceSaid(*a)
+}
+
+type questionSaid struct {
+	Kind   string `json:"kind"`
+	Title  string `json:"title"`
+	Reason string `json:"reason"`
+}
+
+func questionOf(t engine.Trouble) any {
+	if t.Call == nil {
+		return nil
+	}
+	return questionSaid{t.Call.Kind, t.Call.Title, t.Call.Reason}
+}
+
+type answeredSaid struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Answer string    `json:"answer"`
+	Note   string    `json:"note"`
+}
+
+func answeredOf(t engine.Trouble) any {
+	if t.Answered == nil {
+		return nil
+	}
+	return answeredSaid{t.Answered.By, t.Answered.At.UTC(), t.Answered.Says(), t.Answered.Note}
+}
+
+type resolvedSaid struct {
+	By     string    `json:"by"`
+	At     time.Time `json:"at"`
+	Reason string    `json:"reason"`
+}
+
+func resolvedOf(t engine.Trouble) any {
+	if t.Done == nil {
+		return nil
+	}
+	return resolvedSaid{t.Done.By, t.Done.At.UTC(), t.Done.Reason}
 }
 
 type message struct {

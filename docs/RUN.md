@@ -107,7 +107,8 @@ satelle start release
 
 - Read `story show` and `log` before you move a story that stopped: they hold what
   its gates said. `satelle log` without an ID is the ledger of the whole factory. With the number of a blocker or
-  limit, as `satelle log 412`, it is what became of that one: see "What holds the factory back".
+  limit, as `satelle log 412`, it is what became of that one: see "What holds the factory back", which also says how one
+  is resolved or passed on to the operator.
 - Where the factory has each criterion judged, `story show` and the page of the story list them with their newest
   verdicts. See "A verdict for each criterion" in [The files of a factory](SUBSTRATE.md).
 - For a program that reads them there are `satelle story show ID --json`,
@@ -168,6 +169,7 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   satelle story contributor sto_1 add bo --for 412
   satelle action pass 421 --for 412 "the account of the shop"
   satelle action withdraw 421 --for 412 "it is no longer needed"
+  satelle action resolve 422 --for 412 "installed quill on nuc"
   ```
 
 - `decline` needs one line after `--affects` that names what else would be affected, and a reason. Satelle does not
@@ -1661,17 +1663,45 @@ the machines, and the stories that it stops or slows.
   `nobody` and asks nothing.
 - One cause is one action. A tool that three machines lack, and the steps that wait for it, are one action that names
   the machines and each story.
-- It takes no answer: `satelle reply` refuses its number. It ends by itself when its cause is gone, and is then in no
-  list. The same trouble later is a new action with a new number.
+- It ends by itself when its cause is gone, and is then in no list. The same trouble later is a new action with a new
+  number.
 - When it gets worse or better, a `limit` becomes a `blocker` or the other way round. It keeps its number, and the ledger
   has the change.
 - Only the machine that is prime raises and ends them, so while none is prime they all stay. They also stay until a new
   prime has looked at its own tools and agents, and while a machine that one names is away or has not said how it is.
-- A trouble that already waits as another action, such as a message that was not sent, is not listed twice.
-- `satelle log 412` says when it was raised, what changed and when it ended, also after its end.
+- A trouble that already waits as another action, such as a message that was not sent, is not listed twice. Once the
+  operator was asked about it or it was resolved, it stays in the list under its own number until it ends.
+- `satelle log 412` says when it was raised, what changed, what the operator was asked and answered, how it was resolved
+  and when it ended, each with who and when, also after its end.
 
-Update every machine of the factory and its server before the first one is raised: an earlier program refuses a ledger
-with a record that it does not know.
+The orchestrator, or a person of the factory, deals with it. Either say what was done, or ask the operator:
+
+```sh
+satelle action resolve 412 "installed quill on nuc"
+satelle ask 412 question.toml
+```
+
+- `resolve` needs a reason. One that Satelle found stays until its cause is gone. Until then it is for `nobody`, and
+  `satelle status` says what was done, by whom and when. One that an agent or the orchestrator raised ends at once.
+- When a `limit` that was resolved becomes a `blocker`, it is for whom it was before, and still says what was done. When
+  somebody joins one that was resolved, it is for the orchestrator again.
+- `ask` takes the number in place of an item, and prints the same number. The file is the one for any other action, of
+  the kind `do` or `decide`: see "An action for the operator" in [The files of a factory](SUBSTRATE.md). A file without
+  a title, a reason, or the steps or options of its kind is refused, and so is one with an `allow` or with `moves`.
+- The action keeps its number and is in the list once, now for the `operator`, with the question under it. When the
+  factory limits how many actions are open at once, the question waits for room, and is for the orchestrator until then.
+- A person who may answer actions does so in a terminal, as with any other: `satelle reply 412 done "it is in the drawer"`.
+  The pages of the server do not show the question yet, and the answer has no attachments and cannot be taken back.
+- After the answer the action is for the orchestrator again, with the answer under it in `satelle status` and in
+  `satelle brief`. The orchestrator resolves it or asks again. While the operator is asked it cannot be resolved.
+- When the cause goes while the operator is asked, the question ends too. An answer after that is refused with
+  `its cause is gone`.
+- `satelle action pass` and `satelle action withdraw` refuse such a number. Resolving and asking need the right `change`,
+  and the answer the right `answer`. What Satelle runs for a step or a gate may do none of them.
+
+Update every machine of the factory and its server before the first one is raised, and again before the first one is
+resolved or asked about: an earlier program refuses the first record or passes over the others, and then does not show
+what was asked and answered.
 
 An agent, the orchestrator or a person of the factory raises one too, for what Satelle cannot see:
 
@@ -1693,10 +1723,12 @@ satelle raise blocker --story sto_2 --same 412 "sto_2 needs the quill as well"
 - `satelle status`, `satelle log` and `raised` in the part `actions` of `satelle query` say who raised it: the agent with
   its story and step, the orchestrator with the name of its session, or the person.
 - It is for the orchestrator, whoever raised it. `--same` joins an open blocker or limit that has the same cause: it keeps
-  its number and gets the story, and is for the orchestrator from then on, also when it was for `nobody`. It is a
+  its number and gets the story, and is for the orchestrator from then on, also when it was for `nobody`. While the
+  operator is asked about it, it stays with the operator until the answer. It is a
   `blocker` when one of those who raised it says so. An action of the kind `do`, `decide` or `allow` cannot be joined.
 - One about stories ends by itself, within seconds, when the last of them has ended. One that joined an action of Satelle
-  ends with the cause of that action. One about the factory stays open for now: nothing ends it yet.
+  ends with the cause of that action. One about the factory stays open until the orchestrator resolves it.
+- The orchestrator can resolve each one that was raised in this way, and it then ends at once.
 - The pages of the factory do not show what was raised in this way yet.
 
 Update the server and every machine before the first one is raised by hand. An older prime ends it at once, and an older
@@ -1900,6 +1932,9 @@ What holds the factory back, and which stories it stops:
 ```sh
 satelle query '{"version":1,"parts":{"actions":{"where":{"kind":["blocker","limit"]},"give":["id","kind","title","follows","until","stops"]}}}'
 ```
+
+With `question`, `answered` and `resolved` in `give` the answer also has what the operator is asked about it, what they
+last answered and what was done.
 
 There is no part `issues` any more: a question that names it is refused.
 

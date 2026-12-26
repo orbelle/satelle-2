@@ -203,6 +203,7 @@ func troubled(views []engine.View, troubles []engine.Trouble) []engine.View {
 			for _, t := range troubles {
 				views[i].Entries = append(views[i].Entries, t.Entry())
 			}
+			engine.InTurn(views[i].Entries)
 		}
 	}
 	return views

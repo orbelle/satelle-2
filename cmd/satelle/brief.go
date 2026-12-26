@@ -111,7 +111,11 @@ func briefOf(s host.Status, root, words string) string {
 	for _, v := range s.Views {
 		for _, e := range v.Entries {
 			if e.Trouble != nil && e.Asks == engine.Orchestrator {
-				waits = append(waits, briefLine("- action %d, %s: %s", e.Trouble.ID, e.Line(), followsOf(*e.Trouble)))
+				says := followsOf(*e.Trouble)
+				if e.Trouble.Answered != nil {
+					says = answeredBy(*e.Trouble.Answered)
+				}
+				waits = append(waits, briefLine("- action %d, %s: %s", e.Trouble.ID, e.Line(), says))
 				continue
 			}
 			if e.Asks == engine.Orchestrator {

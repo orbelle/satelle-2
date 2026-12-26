@@ -8,7 +8,7 @@ import (
 	"github.com/orbelle/satelle/v2/host"
 )
 
-var forWish = []string{"move", "hold", "unhold", "order", "start", "ask", "raise", "story new", "story revise", "story tag", "story contributor", "action pass", "action withdraw"}
+var forWish = []string{"move", "hold", "unhold", "order", "start", "ask", "raise", "story new", "story revise", "story tag", "story contributor", "action pass", "action withdraw", "action resolve"}
 
 func wishIn(args []string) (message uint64, rest []string, err error) {
 	number, rest, err := option(args, "--for")
