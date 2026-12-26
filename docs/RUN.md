@@ -1335,6 +1335,34 @@ changes waiting on the server, where they hold already, until it is updated.
 `satelle log` shows them, and `satelle check` names each member who has less than `people`
 says.
 
+## Connect a factory to GitHub
+
+When the server has [the GitHub App](HOSTING.md#github), whoever has the right `manage` says which
+repositories at GitHub belong to the factory. Nobody makes an account, an App or a token for it.
+
+1. Open Members and there "GitHub". The address is `SERVER/f/NAME/github`.
+2. Press "Choose an installation at GitHub". GitHub asks who you are, and the page then lists the
+   installations of the App that you reach there. An App that is installed already is not installed again.
+   Where it is not, press "Install the App at GitHub", and then come back to this page and choose it.
+3. Press Connect beside the organisation, within 10 minutes and in the same browser.
+4. The page lists the repositories of the installation. Those with a name that the factory uses
+   for a repository, or with its own name, are ticked. Only the name is compared, so check them,
+   and press Save. Only what is ticked then belongs to the factory.
+
+- A repository belongs to at most one factory. Several factories can share an installation.
+- Whoever has the right `manage` sees the names of all repositories of the installation, also of
+  those that they cannot open at GitHub.
+- The page asks GitHub each time it is opened. It says when the App was uninstalled or suspended
+  there, or when GitHub does not answer, and shows what was confirmed before. A suspended one goes
+  on once the suspension ends. An App that was installed anew is another installation: disconnect
+  first, and connect again.
+- A repository that the installation does not reach any more is named, and the next save takes it out.
+- "Disconnect" ends it for the factory, and its repositories are free for another one. The App stays
+  installed at GitHub until somebody removes it there.
+- The ledger says who connected, disconnected, added or removed what, as `web.github`. Update every
+  machine of the factory first: the entries wait until a machine with this release is prime.
+- No machine gets a token by this. How each one reaches its repositories stays as it is.
+
 ## Write with whoever asked
 
 An item keeps the messages between the factory and whoever asked for it. For a request that came
@@ -2789,6 +2817,7 @@ holds one test for each of these paths and no other:
 20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
 22. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
+23. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, and disconnects it.
 
 Anything smaller is a unit test, beside the code.
 

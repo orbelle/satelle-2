@@ -1,0 +1,108 @@
+package store_test
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+)
+
+const browser = "the secret of a session"
+
+func (d *desk) installs(factory string, installation int64) {
+	d.t.Helper()
+	held := d.server.GitHub()
+	must(d.t, held.Offer(d.t.Context(), d.ann.ID, factory, browser, []cloud.GitHubInstallation{{ID: installation, Account: "acme"}}))
+	must(d.t, held.Connect(d.t.Context(), d.ann.ID, factory, browser, installation))
+}
+
+func (d *desk) repositoriesOf(factory string) (names []string) {
+	d.t.Helper()
+	l, err := d.server.GitHub().Link(d.t.Context(), d.ann.ID, factory, browser)
+	must(d.t, err)
+	for _, r := range l.Repositories {
+		names = append(names, r.Name)
+	}
+	return names
+}
+
+func repositories(names ...string) (all []cloud.GitHubRepository) {
+	for _, name := range names {
+		all = append(all, cloud.GitHubRepository{ID: int64(name[len(name)-1]), Name: name})
+	}
+	return all
+}
+
+func TestARepositoryBelongsToOneFactoryAlsoWhenTwoAskAtOnce(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	_, err := d.hub.Join(t.Context(), d.prime, "other", cloudtest.Ledger(1, `{"another":true}`)[0], "")
+	must(t, err)
+	held := d.server.GitHub()
+	must(t, held.Offer(t.Context(), d.ann.ID, "trial", browser, []cloud.GitHubInstallation{{ID: 7, Account: "acme"}}))
+	cloudtest.Exec(t, d.Owner, "UPDATE cloud.github_offers SET until = clock_timestamp() - interval '1 second'")
+	says(t, held.Connect(t.Context(), d.ann.ID, "trial", browser, 7), "has not named this installation")
+	d.installs("trial", 7)
+	d.installs("other", 7)
+
+	wants := map[string][]cloud.GitHubRepository{"trial": repositories("acme/a", "acme/c", "acme/d"), "other": repositories("acme/d", "acme/b", "acme/a")}
+	before := map[string][]cloud.GitHubRepository{"trial": repositories("acme/x"), "other": repositories("acme/y")}
+	for range 10 {
+		for _, factory := range []string{"trial", "other"} {
+			must(t, held.Choose(t.Context(), d.ann.ID, factory, 7, nil))
+		}
+		done := map[string]chan error{"trial": make(chan error, 1), "other": make(chan error, 1)}
+		for factory := range done {
+			must(t, held.Choose(t.Context(), d.ann.ID, factory, 7, before[factory]))
+		}
+		for factory, end := range done {
+			go func() { end <- held.Choose(t.Context(), d.ann.ID, factory, 7, wants[factory]) }()
+		}
+		won := 0
+		for factory, end := range done {
+			want := wants[factory]
+			if err := <-end; err != nil {
+				says(t, err, "belongs to another factory")
+				want = before[factory]
+			} else {
+				won++
+			}
+			var names []string
+			for _, r := range want {
+				names = append(names, r.Name)
+			}
+			slices.Sort(names)
+			if got := d.repositoriesOf(factory); !slices.Equal(got, names) {
+				t.Errorf("%s holds %q, and not %q", factory, got, names)
+			}
+		}
+		if won != 1 {
+			t.Fatalf("%d of two factories got the repositories that both want", won)
+		}
+	}
+}
+
+func TestAChangeOfGitHubWaitsForAPrimeThatKnowsIt(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	held := d.server.GitHub()
+	d.installs("trial", 7)
+	must(t, held.Choose(t.Context(), d.ann.ID, "trial", 7, repositories("acme/a", "acme/b")))
+	must(t, held.Choose(t.Context(), d.ann.ID, "trial", 7, repositories("acme/a", "acme/b")))
+	must(t, held.Choose(t.Context(), d.ann.ID, "trial", 7, repositories("acme/b", "acme/c")))
+	must(t, held.Disconnect(t.Context(), d.ann.ID, "trial"))
+	b := cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Slack: true}
+	if given := d.with(t, d.prime, b).Acts; len(given) != 0 {
+		t.Errorf("a prime that does not know GitHub is given %+v", given)
+	}
+	b.GitHub = true
+	var what []string
+	for _, a := range d.with(t, d.prime, b).Acts {
+		what = append(what, strings.Join([]string{a.What, a.To, a.At, "by", a.By}, " "))
+	}
+	if want := []string{"github connected acme by ann", "github added acme/a, acme/b by ann", "github added acme/c by ann", "github removed acme/a by ann", "github disconnected acme: acme/b, acme/c by ann"}; !slices.Equal(what, want) {
+		t.Errorf("a prime that knows GitHub is given %q, and not %q", what, want)
+	}
+}

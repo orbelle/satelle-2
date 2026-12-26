@@ -58,6 +58,8 @@ const (
 	SlackEventsPath    = "/slack/events"
 	SlackConnectedPath = "/slack/connected"
 
+	GitHubConnectedPath = "/github/connected"
+
 	signedFor = "satelle login --key\n"
 
 	LeaseLife = 20 * time.Second
@@ -74,6 +76,7 @@ const (
 	OpRefused    = "web.refused"
 	OpTakenBack  = "web.taken-back"
 	OpSlack      = "web.slack"
+	OpGitHub     = "web.github"
 	OpAskedAgain = "host.asked-again"
 
 	Slack  = "slack"
@@ -109,6 +112,7 @@ const (
 	ActHeard       = "heard"
 	ActCarried     = "carried"
 	ActSlack       = "slack"
+	ActGitHub      = "github"
 	ActDetach      = "detach"
 	Yes            = "yes"
 	No             = "no"
@@ -942,6 +946,7 @@ type Beat struct {
 	Services bool `json:"services,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
+	GitHub   bool `json:"github,omitempty"`
 
 	Attachments bool `json:"attachments,omitempty"`
 }
@@ -1005,6 +1010,7 @@ type Crew struct {
 	Rights      map[string][]string
 	Mail        bool
 	Slack       bool
+	GitHub      bool
 }
 
 type CrewChange struct {
@@ -1028,6 +1034,37 @@ type SlackLink struct {
 type SlackChannel struct{ ID, Name string }
 
 type SlackChange struct{ Do, Channel string }
+
+type GitHubLink struct {
+	Installation int64
+	Account      string
+	Gone         bool
+	Suspended    bool
+	Fault        bool
+	Repositories []GitHubRepository
+	Offers       []GitHubInstallation
+	Choose       string
+	Install      string
+}
+
+type GitHubInstallation struct {
+	ID      int64
+	Account string
+}
+
+type GitHubRepository struct {
+	ID        int64
+	Name      string
+	Connected bool
+	Elsewhere bool
+	Lost      bool
+}
+
+type GitHubChange struct {
+	Do           string
+	Installation int64
+	Repositories []int64
+}
 
 type Fault struct {
 	Status int    `json:"-"`

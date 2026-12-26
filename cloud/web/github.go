@@ -1,0 +1,137 @@
+package web
+
+import (
+	"cmp"
+	"context"
+	"net/http"
+	"slices"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/staff"
+)
+
+const atGitHub = "github"
+
+func (w *web) githubConnected(out http.ResponseWriter, r *http.Request, s session) error {
+	q := r.URL.Query()
+	factory, ok := s.began(atGitHub, q.Get("state"))
+	if !ok {
+		return cloud.Refuse(http.StatusBadRequest, "This was not started in this browser. Open the page GitHub of the factory, and choose the installation there.")
+	}
+	if !s.In(factory).May(staff.Manage) {
+		return errNoPage
+	}
+	if q.Get("code") == "" {
+		return cloud.Refuse(http.StatusBadRequest, "GitHub did not say who you are there, and nothing was changed.")
+	}
+	reached, err := w.GitHub.Reached(r.Context(), q.Get("code"), w.Base+cloud.GitHubConnectedPath)
+	if err != nil {
+		w.Log.Printf("no installation was offered: %v", err)
+		return cloud.Refuse(http.StatusBadGateway, "GitHub did not say which installations you reach. Choose the installation again.")
+	}
+	if err := w.store.GitHub().Offer(r.Context(), s.ID, factory, s.secret, reached); err != nil {
+		return err
+	}
+	to := pages.GitHubAt(factory)
+	if len(reached) == 0 {
+		to += "?none=1"
+	}
+	http.Redirect(out, r, to, http.StatusSeeOther)
+	return nil
+}
+
+func (o source) GitHub(ctx context.Context, factory string) (l cloud.GitHubLink, err error) {
+	if o.github == nil {
+		return l, cloud.ErrNotFound
+	}
+	s := sessionOf(ctx)
+	if l, err = o.store.GitHub().Link(ctx, s.ID, factory, s.secret); err != nil {
+		return l, err
+	}
+	l.Choose, l.Install = o.github.SignIn(o.base+cloud.GitHubConnectedPath, stateFor(s, atGitHub, factory)), o.github.Install()
+	if l.Installation == 0 {
+		return l, nil
+	}
+	now, err := o.github.Look(ctx, l.Installation)
+	if err != nil {
+		o.log.Printf("an installation was not read: %v", err)
+		l.Fault = true
+		return l, nil
+	}
+	l.Gone, l.Suspended, l.Account = now.Gone, now.Suspended, cmp.Or(now.Account, l.Account)
+	if l.Gone || l.Suspended {
+		return l, nil
+	}
+	ids := make([]int64, 0, len(now.Repositories))
+	for _, r := range now.Repositories {
+		ids = append(ids, r.ID)
+	}
+	elsewhere, err := o.store.GitHub().Elsewhere(ctx, s.ID, factory, ids)
+	if err != nil {
+		return l, err
+	}
+	kept := map[int64]cloud.GitHubRepository{}
+	for _, r := range l.Repositories {
+		kept[r.ID] = r
+	}
+	for i := range now.Repositories {
+		r := &now.Repositories[i]
+		r.Connected, r.Elsewhere = kept[r.ID].Connected, slices.Contains(elsewhere, r.ID)
+		delete(kept, r.ID)
+	}
+	for _, r := range kept {
+		r.Lost = true
+		now.Repositories = append(now.Repositories, r)
+	}
+	slices.SortFunc(now.Repositories, func(a, b cloud.GitHubRepository) int {
+		return cmp.Or(strings.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))
+	})
+	l.Repositories = now.Repositories
+	return l, nil
+}
+
+func (o source) ChangeGitHub(ctx context.Context, factory string, c cloud.GitHubChange) error {
+	if o.github == nil {
+		return cloud.ErrNotFound
+	}
+	s := sessionOf(ctx)
+	switch c.Do {
+	case pages.DoConnect:
+		return o.store.GitHub().Connect(ctx, s.ID, factory, s.secret, c.Installation)
+	case pages.DoSave:
+		return o.chooses(ctx, s, factory, c.Repositories)
+	case pages.DoDisconnect:
+		return o.store.GitHub().Disconnect(ctx, s.ID, factory)
+	}
+	return cloud.Refuse(http.StatusBadRequest, "This form does not say what is asked. Open the page again.")
+}
+
+func (o source) chooses(ctx context.Context, s *session, factory string, ids []int64) error {
+	l, err := o.store.GitHub().Link(ctx, s.ID, factory, s.secret)
+	if err != nil {
+		return err
+	}
+	if l.Installation == 0 {
+		return cloud.Refuse(http.StatusConflict, "This factory is not connected to GitHub, and nothing was saved. Open the page again.")
+	}
+	now, err := o.github.Look(ctx, l.Installation)
+	if err != nil {
+		o.log.Printf("an installation was not read: %v", err)
+		return cloud.Refuse(http.StatusBadGateway, "GitHub does not answer now, and nothing was saved. Try it again in a minute.")
+	}
+	if now.Gone || now.Suspended {
+		return cloud.Refuse(http.StatusConflict, "The App was uninstalled or suspended at GitHub, and nothing was saved. Open the page again.")
+	}
+	slices.Sort(ids)
+	ids = slices.Compact(ids)
+	chosen := slices.DeleteFunc(now.Repositories, func(r cloud.GitHubRepository) bool {
+		_, asked := slices.BinarySearch(ids, r.ID)
+		return !asked
+	})
+	if len(chosen) != len(ids) {
+		return cloud.Refuse(http.StatusConflict, "The installation does not reach one of these repositories, and nothing was saved. Open the page again.")
+	}
+	return o.store.GitHub().Choose(ctx, s.ID, factory, l.Installation, chosen)
+}

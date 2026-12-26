@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/slacktest"
@@ -74,6 +75,7 @@ type world struct {
 	issuer       *oidctest.Issuer
 	mail         *posttest.Resend
 	slack        *slacktest.Slack
+	github       *githubtest.GitHub
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -186,6 +188,11 @@ func (w *world) pages(hub *service) *service {
 	if w.slack != nil {
 		s.env = append(s.env, "SATELLE_SERVER_SLACK_URL="+w.slack.URL, "SATELLE_SERVER_SLACK_CLIENT_ID="+slacktest.ClientID,
 			"SATELLE_SERVER_SLACK_CLIENT_SECRET="+slacktest.ClientSecret, "SATELLE_SERVER_SLACK_SIGNING_SECRET="+slacktest.SigningSecret)
+	}
+	if w.github != nil {
+		s.env = append(s.env, "SATELLE_SERVER_GITHUB_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_API_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_APP_ID="+githubtest.ID,
+			"SATELLE_SERVER_GITHUB_APP_SLUG="+githubtest.Slug, "SATELLE_SERVER_GITHUB_APP_CLIENT_ID="+githubtest.ClientID,
+			"SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET="+githubtest.ClientSecret, "SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY="+w.github.PrivateKey)
 	}
 	return s
 }

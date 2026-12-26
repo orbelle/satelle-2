@@ -243,7 +243,7 @@ Move in this order. No machine signs in again, and no factory stops.
 
   | Kind | What it counts |
   |---|---|
-  | `page` | the pages of people, their sign-in, and the routes `look` and `settle` |
+  | `page` | the pages of people, their sign-in, `/github/connected`, and the routes `look` and `settle` |
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
@@ -329,3 +329,43 @@ Then whoever has the right `manage` connects the workspace on the page of the fa
   kept.
 - `SATELLE_SERVER_SLACK_URL` is the address of Slack. Without it that is `https://slack.com`, which
   is right for every workspace.
+
+## GitHub
+
+A factory can be [connected to GitHub](RUN.md#connect-a-factory-to-github), to say which
+repositories belong to it. The server needs a GitHub App for that, one for all its factories. It is
+the App that version 1 uses as well, until that is retired. Without its settings the server works
+as before and shows nothing of GitHub.
+
+In the settings of the App at GitHub:
+
+1. Under **Callback URL** add `SATELLE_SERVER_BASE_URL` + `/github/connected`. An App can have
+   several, so leave those of version 1 in place.
+2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
+   names of the repositories. It needs no permission of an organisation or an account. Leave those
+   that the App has already as they are.
+3. Leave the webhook as it is. The server does not use it, and asks GitHub each time the page is
+   opened.
+4. For organisations other than the one that owns the App, it must be installable on any account.
+5. Make a client secret and a private key, and put these into the secrets of the server, all five
+   or none:
+
+   | Setting | What it is |
+   |---|---|
+   | `SATELLE_SERVER_GITHUB_APP_ID` | the **App ID**, a number |
+   | `SATELLE_SERVER_GITHUB_APP_SLUG` | the name of the App in its address, `github.com/apps/SLUG` |
+   | `SATELLE_SERVER_GITHUB_APP_CLIENT_ID` | the **Client ID** |
+   | `SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET` | the client secret |
+   | `SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY` | the private key: the whole text of the `.pem` file, with its line breaks |
+
+Then whoever has the right `manage` connects the factory on its page.
+
+- A proxy must pass `/github/` on.
+- The clock of the server must be right: GitHub refuses what the App signs with a wrong time, and
+  the page then says that GitHub does not answer. The log names what failed, with the status.
+- The server uses the sign-in of a person once, to ask which installations they reach, and keeps no
+  token of theirs. What they reach is kept for 10 minutes, for the browser in which they began.
+- To list the repositories the server takes a token of the installation that may read metadata only.
+  It does not keep it, and gives it to no machine. No page, log or ledger holds a key or a secret of the App.
+- `SATELLE_SERVER_GITHUB_URL` and `SATELLE_SERVER_GITHUB_API_URL` are the addresses of GitHub and
+  of its API. Without them they are `https://github.com` and `https://api.github.com`.

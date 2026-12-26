@@ -483,6 +483,26 @@ CREATE TABLE cloud.issue_turns (
 );
 `}, {Lowest: 2, Rights: outgoingRights, Tables: `
 ALTER TABLE cloud.passes ADD COLUMN refused timestamptz;
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+CREATE TABLE cloud.github (
+	factory bigint PRIMARY KEY REFERENCES cloud.factories,
+	installation bigint NOT NULL,
+	owner text NOT NULL
+);
+CREATE TABLE cloud.github_repositories (
+	repository bigint PRIMARY KEY,
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	name text NOT NULL
+);
+CREATE INDEX ON cloud.github_repositories (factory);
+CREATE TABLE cloud.github_offers (
+	factory bigint NOT NULL REFERENCES cloud.factories,
+	browser bytea NOT NULL,
+	installation bigint NOT NULL,
+	owner text NOT NULL,
+	until timestamptz NOT NULL,
+	PRIMARY KEY (factory, browser, installation)
+);
 `}}
 
 type plain string

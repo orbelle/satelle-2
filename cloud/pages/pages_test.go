@@ -58,6 +58,7 @@ type source struct {
 	crew      cloud.Crew
 	changed   []cloud.CrewChange
 	slack     *cloud.SlackLink
+	github    *cloud.GitHubLink
 	issues    []troubled
 	turn      int64
 }
@@ -122,6 +123,15 @@ func (s *source) ChangeSlack(_ context.Context, _ string, c cloud.SlackChange) e
 	}
 	return nil
 }
+
+func (s *source) GitHub(context.Context, string) (cloud.GitHubLink, error) {
+	if s.github == nil {
+		return cloud.GitHubLink{}, cloud.ErrNotFound
+	}
+	return *s.github, nil
+}
+
+func (s *source) ChangeGitHub(context.Context, string, cloud.GitHubChange) error { return nil }
 
 func (s *source) Factories(context.Context) ([]pages.Factory, error) {
 	s.listed++

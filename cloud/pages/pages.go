@@ -50,6 +50,8 @@ type Source interface {
 	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
 	Slack(ctx context.Context, factory string) (cloud.SlackLink, error)
 	ChangeSlack(ctx context.Context, factory string, c cloud.SlackChange) error
+	GitHub(ctx context.Context, factory string) (cloud.GitHubLink, error)
+	ChangeGitHub(ctx context.Context, factory string, c cloud.GitHubChange) error
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
 	Issues(ctx context.Context, factory string) []cloud.Issue
@@ -202,6 +204,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack, h.manages(h.slack))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atSlack, h.manages(h.changeSlack))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atGitHub, h.manages(h.github))
+	mux.HandleFunc("POST "+Root+"{factory}/"+atGitHub, h.manages(h.changeGitHub))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
@@ -498,7 +502,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		if p.Ask += "?less=1"; len(lates) != 0 {
 			p.Ask += "&" + dueIn(lates)
 		}
-	case template == "members" && r.Method == http.MethodPost:
+	case template == "github", template == "members" && r.Method == http.MethodPost:
 		p.Ask = ""
 	}
 	body, err = render(template, p)

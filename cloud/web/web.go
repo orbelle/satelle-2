@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/post"
@@ -55,6 +56,7 @@ type Config struct {
 	Kept      int64
 	Mail      *post.Office
 	Slack     *slack.Carrier
+	GitHub    *github.App
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
@@ -164,6 +166,9 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	if w.Slack != nil {
 		at(service.KindSlack, "POST "+cloud.SlackEventsPath, w.turns.gate(w.Machine(w.hears)))
 		shows(service.KindSlack, "GET "+cloud.SlackConnectedPath, w.signedIn(w.slackConnected))
+	}
+	if w.GitHub != nil {
+		page("GET "+cloud.GitHubConnectedPath, w.signedIn(w.githubConnected))
 	}
 	client("GET "+resourcePath, w.resource)
 	client("GET "+resourcePath+mcpPath, w.resource)
