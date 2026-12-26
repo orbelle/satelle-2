@@ -332,7 +332,7 @@
 {{end}}
 
 {{define "messages"}}{{range .All}}<article class="message"><p class="meta">{{.From}}, {{if .Href}}<a href="{{.Href}}">{{template "time" .At}}</a>{{else}}{{template "time" .At}}{{end}}</p>
-<p class="text">{{.Text}}</p>
+<p class="text">{{.Text}}</p>{{template "came" .Came}}
 {{if .Open}}<p class="quiet">{{if .Back}}is being taken back{{else}}waits for the orchestrator{{end}}{{if .Beyond}}. No machine of the factory answers now{{end}}</p>
 {{else if .Refused}}<p><span class="tone-held">was refused</span>: {{.Refused}}</p>
 {{else}}<div class="answer"><p class="meta">{{.By}} {{if .Affects}}declined it{{else}}answered{{end}}, {{template "time" .Answered}}</p>
@@ -340,9 +340,9 @@
 {{with .Affects}}<p>What else would be affected: {{.}}</p>
 {{end}}</div>
 {{end}}</article>
-{{end}}{{with .Form}}<form class="reply message" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
+{{end}}{{with .Form}}<form class="reply message" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
 <label>Message the orchestrator about this story <textarea name="reason" rows="2" required></textarea></label>
-<p><button type="submit">Send</button> <span class="quiet">A message decides nothing.</span></p></form>
+{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button> <span class="quiet">A message decides nothing.</span></p></form>
 {{end}}{{end}}
 
 {{define "contributors"}}{{if or .Names .Add}}<dt>Contributors</dt><dd>{{range $i, $one := .Names}}{{if .Out}}{{range .Out}}<form class="filters" method="post" action="{{.Action}}">{{$one.Name}}{{template "contributor" .}}<input type="hidden" name="at" value="{{.At}}"><button type="submit" aria-label="Take out {{.At}}">Take out</button></form>{{end}}{{else}}<div>{{.Name}}</div>{{end}}

@@ -48,8 +48,10 @@ func sized(bytes int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
 }
 
+func takesFiles(a cloud.Act) bool { return replies(a) || a.What == cloud.ActTell }
+
 func (p page) attach(a cloud.Act) *attach {
-	if prime, found := cloud.PrimeOf(p.Hosts); !p.files || !found || !prime.Attachments || !replies(a) {
+	if prime, found := cloud.PrimeOf(p.Hosts); !p.files || !found || !prime.Attachments || !takesFiles(a) {
 		return nil
 	}
 	return &attach{a.ID}

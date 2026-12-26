@@ -82,13 +82,25 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 	w := newWorld(t)
 	w.asks("sto_1", choosing)
 	w.source.beat(cloud.Host{ID: 1, Machine: "attic", Prime: true, Seen: time.Now(), Attachments: true})
-	path := opens(needs, "s-sto_1")
+	path, story := opens(needs, "s-sto_1"), listed+"/sto_1"
 	offers := func(when string, want bool) {
 		t.Helper()
 		body := w.page(path)
 		if strings.Contains(body, `type="file"`) != want || strings.Contains(body, `enctype="multipart/form-data"`) != want || !strings.Contains(body, `<form class="reply" method="post"`) {
 			t.Errorf("%s the form offers files: %t:\n%s", when, !want, body)
 		}
+		message := aTell.FindString(w.page(story))
+		if message == "" || strings.Contains(message, `type="file"`) != want || strings.Contains(message, `enctype="multipart/form-data"`) != want {
+			t.Errorf("%s the form of a message offers files: %t:\n%s", when, !want, message)
+		}
+		if want {
+			return
+		}
+		got := w.post(w.field(story), "reason", "Hold it")
+		if got.Code != http.StatusSeeOther || got.Header().Get("Location") != story+"#messages" || len(w.source.acts) != 1 || w.last().What != cloud.ActTell || w.last().Reason != "Hold it" || len(w.last().Attachments) != 0 {
+			t.Errorf("%s a message of words is met with %d, and stored are %+v", when, got.Code, w.source.acts)
+		}
+		w.source.acts = nil
 	}
 	offers("without a store", false)
 	w.keeps()
@@ -108,6 +120,9 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 	o.fields = map[string][]string{"form": {"token"}, "what": {cloud.ActReply}, "about": {"sto_1"}, "for": {fmt.Sprint(w.called("sto_1"))}, "answer": {"back"}, "reason": {"why"}}
 	if got := w.post(o); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
 		t.Errorf("with a file that is not kept the answer is met with %d, and %d are stored", got.Code, len(w.source.acts))
+	}
+	if got := w.post(w.field(story), "reason", "See it"); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
+		t.Errorf("with a file that is not kept the message is met with %d, and %d are stored", got.Code, len(w.source.acts))
 	}
 }
 

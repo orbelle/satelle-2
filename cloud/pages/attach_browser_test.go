@@ -327,3 +327,89 @@ func TestAFileIsSentWithoutScripts(t *testing.T) {
 		t.Errorf("without scripts the answer came as %+v", came)
 	}
 }
+
+func TestAMessageToTheOrchestratorTakesPicturesAndFilesAsAnAnswerDoes(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.asks("sto_1", choosing)
+	w.keeps()
+	s := w.sheet()
+	const (
+		story   = listed + "/sto_1"
+		field   = "form.message textarea"
+		files   = "form.message " + picked
+		inForm  = `[...document.querySelectorAll('form.message .added li')].map(e => e.textContent)`
+		said    = `document.querySelector('form.message .attach [role=status]').textContent`
+		pasting = "document.querySelector('form.message .added canvas:not([hidden])')"
+	)
+	size := sizeOf(dots(t, 40))
+	for _, scheme := range []string{"light", "dark"} {
+		s.Look(360, 740, scheme, "reduce")
+		s.Open(s.base + story)
+		s.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
+		s.Click(field)
+		s.Type("see the picture")
+		s.Copy(map[string][]byte{"image/png": dots(t, 40)})
+		s.Paste()
+		s.Wait(pasting)
+		s.Choose(files, onDisk(t, strings.Repeat("a-long-name-", 12)+".txt", []byte("dry ink")))
+		s.Wait(inForm + ".length === 2")
+		var wide, faint []string
+		s.Run("[...document.querySelectorAll('form.message, form.message *')].filter(e => e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML).concat(document.documentElement.scrollWidth > innerWidth ? ['the page'] : [])", &wide)
+		s.Run(fmt.Sprintf(browsertest.Unreadable, "form.message *"), &faint)
+		if len(wide) != 0 || len(faint) != 0 {
+			t.Errorf("at 360 pixels, %s: too wide are %q, and not readable are %q", scheme, wide, faint)
+		}
+		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
+			s.ShootOf("#messages", filepath.Join(dir, "message-"+scheme+".png"))
+		}
+	}
+
+	s.Look(1200, 1000, "light", "reduce")
+	s.Open(s.base + story)
+	s.Click(field)
+	s.Type("see the picture")
+	s.Copy(map[string][]byte{"image/png": dots(t, 40)})
+	s.Paste()
+	s.Wait(pasting)
+	s.Choose(files, onDisk(t, "notes.txt", []byte("dry ink")), onDisk(t, "huge.bin", make([]byte, cloud.AttachmentMost+1)))
+	s.Wait(said + " === 'Added notes.txt. 2 of 10. Not added, larger than 10 MiB: huge.bin.'")
+	s.Drop(field, onDisk(t, "shot.png", dots(t, 40)))
+	s.Wait(inForm + ".length === 3")
+	var pasted int
+	s.Run("document.querySelector('"+files+"').files[0].size", &pasted)
+	first := fmt.Sprintf("image.png%d bytesTake out", pasted)
+	s.lists("after a paste, a choice and a drop", first, "notes.txt7 bytesTake out", "shot.png"+size+"Take out")
+	var many []string
+	for n := range cloud.AttachmentsMost - 2 {
+		many = append(many, onDisk(t, fmt.Sprintf("%02d.txt", n+1), []byte("x")))
+	}
+	s.Choose(files, many...)
+	s.Wait(said + ".endsWith('10 of 10. Not added, more than 10 files: 08.txt.')")
+	for range cloud.AttachmentsMost - 3 {
+		s.Click("form.message .added li:last-child button")
+	}
+	s.Click("form.message .added li:nth-child(2) button")
+	s.Wait(inForm + ".length === 2")
+	var others int
+	if s.Run("document.querySelectorAll('.action .added li').length", &others); others != 0 {
+		t.Errorf("the form of the action lists %d files of the message", others)
+	}
+	s.Run("document.activeElement.blur()", nil)
+	w.asks("sto_3", permit)
+	s.Click("#refresh button")
+	s.Wait("document.querySelector('.views a[href$=\"/needs\"] .count').textContent === '2'")
+	s.lists("after a refresh", first, "shot.png"+size+"Take out")
+	if posts, _ := s.sent(); posts != 0 {
+		t.Errorf("before the message was sent, the server was posted to %d times", posts)
+	}
+	s.Click("form.message button[type=submit]")
+	s.Wait("location.pathname + location.hash === '" + story + "#messages' && document.querySelectorAll('article.message .came li').length === 2")
+	posts, came := s.sent()
+	if posts != 1 || len(came) != 1 || len(came[0].files) != 2 || len(came[0].files["image.png"]) != pasted || !bytes.Equal(came[0].files["shot.png"], dots(t, 40)) {
+		t.Errorf("the message was posted %d times as %+v", posts, came)
+	}
+	if len(w.source.acts) != 1 || w.last().What != cloud.ActTell || w.last().Reason != "see the picture" || len(w.last().Attachments) != 2 {
+		t.Errorf("stored are %+v", w.source.acts)
+	}
+}

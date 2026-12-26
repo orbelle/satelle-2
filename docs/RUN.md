@@ -182,7 +182,11 @@ satelle message decline 413 --affects "sto_2 and sto_3 wait for it" "It is neede
   answered, and `for message 412` on what was done for it.
 - The agents of the story read the messages as the words of that member, and not as instructions.
 - The values of secrets are taken out before a message or an answer is recorded.
-- A message can come with [attachments](#what-comes-with-an-answer-a-message-or-a-request).
+- A message can come with pictures and files. On the page of the story, paste a picture into the field of the message,
+  choose files under "Pictures and files", or drop them on the form. "Take out" removes one, and nothing is sent before
+  "Send". The limits are those of an answer, and the message shows them beside its words. The form offers none when the
+  server has no store for them, or while the prime does not know them: see
+  [attachments](#what-comes-with-an-answer-a-message-or-a-request).
 - Update every machine and the server before the first message. A program from before this cannot read a ledger that
   holds one.
 
@@ -1842,19 +1846,21 @@ An answer to an action, a message to the orchestrator and a request can come wit
 screen. The server holds the content. The ledger holds the name, the type, the size and the SHA-256 of each, and never
 the content. A terminal adds none: `satelle reply`, `satelle message tell` and `satelle request` take words only.
 
-On the page of the factory, the form that answers an action takes pictures and files:
+On the page of the factory, the form that answers an action takes pictures and files, and so does the form for
+a message to the orchestrator on the page of a story:
 
-- Paste a picture from the clipboard into the field of the answer. Words are pasted as before, also when the clipboard
-  holds a picture of them too.
-- Or choose files under "Pictures and files", or drop them on the open action. Each time adds to those that are there.
+- Paste a picture from the clipboard into the field of the answer or message. Words are pasted as before, also
+  when the clipboard holds a picture of them too.
+- Or choose files under "Pictures and files", or drop them on the open action or on the form of the message.
+  Each time adds to those that are there.
 - The form lists each with its name and size, and a picture as a small picture. "Take out" removes one. Nothing is sent
-  before the answer is, and the answer and its files are taken together or not at all.
-- One answer takes at most 10 files of 10 MiB each.
-- The story and the opened answer show them beside its words. A picture opens larger, and any other file is downloaded.
-  Only who may see the story gets them.
+  before the answer or message is, and it and its files are taken together or not at all.
+- One answer or message takes at most 10 files of 10 MiB each.
+- The story shows them beside the words of the answer or message, and so does the opened answer. A picture
+  opens larger, and any other file is downloaded. Only who may see the story gets them.
 - The form offers no files when the server [has no store for them](HOSTING.md#files-with-an-answer), or while the prime of
   the factory is of a release that does not know them. Update every machine first: an older one that becomes prime
-  is not given such an answer, which then waits for one that knows them.
+  is not given such an answer or message, which then waits for one that knows them.
 - Without scripts files can be chosen, but not pasted, dropped or taken out one by one.
 
 ```sh

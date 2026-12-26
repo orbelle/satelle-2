@@ -2,6 +2,8 @@ package web_test
 
 import (
 	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"image"
@@ -35,6 +37,7 @@ const (
 
 var (
 	question = engine.Call{Kind: engine.CallDo, Title: "Show the door", Reason: "Only a person sees it.", Steps: []string{"Look"}}
+	theTell  = regexp.MustCompile(`<form class="reply message" method="post" enctype="multipart/form-data" action="(/f/north/acts/act_[0-9a-f]+)"`)
 	theReply = regexp.MustCompile(`<form class="reply" method="post"[^>]* action="(/f/north/acts/act_[0-9a-f]+)"`)
 )
 
@@ -73,6 +76,16 @@ func (c *counter) reply() (page *browsertest.Page, action string) {
 	m := theReply.FindStringSubmatch(page.Body)
 	if m == nil || !strings.Contains(page.Body, fileField) {
 		c.t.Fatalf("the action offers no files:\n%s", page.Body)
+	}
+	return page, m[1]
+}
+
+func messageOf(t *testing.T, b *browsertest.Browser, server string) (page *browsertest.Page, action string) {
+	t.Helper()
+	page = b.Open(server + "/f/north/stories/sto_1")
+	m := theTell.FindStringSubmatch(page.Body)
+	if m == nil || !strings.Contains(page.Body, fileField) {
+		t.Fatalf("the message offers no files:\n%s", page.Body)
 	}
 	return page, m[1]
 }
@@ -119,14 +132,16 @@ func TestAnAnswerAndItsFilesAreTakenTogetherOrNotAtAll(t *testing.T) {
 	t.Parallel()
 	c := newFiles(t)
 	page, action := c.reply()
+	story, tell := messageOf(t, c.browser, c.server)
 	picture := drawing(t)
 	send := func() *browsertest.Page {
 		return c.uploads(page, action, file("door.png", "image/png", picture), file("notes.txt", "text/plain", "askew"), file("notes.txt", "text/plain", "again"))
 	}
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET attachments = false")
 	c.sentNothing("an answer with files while no machine takes them", send(), http.StatusConflict, "No machine that takes files leads this factory now")
+	c.sentNothing("a message with a file while no machine takes them", c.browser.Upload(story, tell, pages.FilesField, url.Values{"reason": {"see it"}}, file("door.png", "image/png", picture)), http.StatusConflict, "No machine that takes files leads this factory now")
 	if held := c.Store.Held(); len(held) != 0 {
-		t.Errorf("%d files of an answer that was refused are kept", len(held))
+		t.Errorf("%d files of an answer or a message that was refused are kept", len(held))
 	}
 	cloudtest.Exec(t, c.Owner, "UPDATE cloud.hosts SET attachments = true")
 	c.Store.Fail(func(method string, held int) bool { return method == http.MethodPut && held == 1 })
@@ -141,10 +156,10 @@ func TestAnAnswerAndItsFilesAreTakenTogetherOrNotAtAll(t *testing.T) {
 	if sent := send(); sent.Status != http.StatusSeeOther || c.stored() != 1 {
 		t.Fatalf("the answer is met with %d, and %d acts are stored:\n%s", sent.Status, c.stored(), sent.Body)
 	}
-	story := c.browser.Open(c.server + action)
+	shown := c.browser.Open(c.server + action)
 	for i, want := range []struct{ name, content string }{{"door.png", picture}, {"notes.txt", "askew"}, {"notes (2).txt", "again"}} {
 		got := c.browser.Open(fmt.Sprintf("%s%s/%s/%d", c.server, action, pages.AtFiles, i+1))
-		if got.Status != http.StatusOK || got.Body != want.content || !strings.Contains(got.Header.Get("Content-Disposition"), want.name) || !strings.Contains(story.Body, want.name) {
+		if got.Status != http.StatusOK || got.Body != want.content || !strings.Contains(got.Header.Get("Content-Disposition"), want.name) || !strings.Contains(shown.Body, want.name) {
 			t.Errorf("%s comes back as %d %v with %d bytes", want.name, got.Status, got.Header, len(got.Body))
 		}
 	}
@@ -271,7 +286,12 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 	if sent := c.ann.Upload(page, m[1], pages.FilesField, isDone, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
 		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
 	}
-	at := m[1] + "/" + pages.AtFiles + "/1"
+	story, tell := messageOf(t, c.ann, c.server)
+	picture := drawing(t)
+	if sent := c.ann.Upload(story, tell, pages.FilesField, url.Values{"reason": {"see it"}}, file("door.png", "image/png", picture)); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the message is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	at, told := m[1]+"/"+pages.AtFiles+"/1", tell+"/"+pages.AtFiles+"/1"
 	none := func(who string, b *browsertest.Browser, path string) {
 		t.Helper()
 		got, nothing := b.Open(c.server+path), b.Open(c.server+"/nothing")
@@ -279,18 +299,38 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 			t.Errorf("%s gets %d at %s, and %d for what does not exist", who, got.Status, path, nothing.Status)
 		}
 	}
+	members := map[string]*browsertest.Browser{}
 	for role := range ranks {
-		b := c.member(nameFor(role), role)
-		if !has(role, "see") {
-			none(role, b, at)
-			continue
-		}
-		if got := b.Open(c.server + at); got.Status != http.StatusOK || got.Body != drawing(t) {
-			t.Errorf("%s may see the story, and gets %d", role, got.Status)
-		}
+		members[role] = c.member(nameFor(role), role)
 	}
-	none("whoever is not signed in", browsertest.New(t, nil), at)
-	none("ann in another factory", c.ann, strings.Replace(at, "north", "south", 1))
+	guarded := func(when, at string) {
+		t.Helper()
+		for role, b := range members {
+			if !has(role, "see") {
+				none(role+" "+when, b, at)
+				continue
+			}
+			if got := b.Open(c.server + at); got.Status != http.StatusOK || got.Body != picture {
+				t.Errorf("%s may see the story, and %s gets %d", role, when, got.Status)
+			}
+		}
+		none("whoever is not signed in "+when, browsertest.New(t, nil), at)
+		none("ann in another factory "+when, c.ann, strings.Replace(at, "north", "south", 1))
+	}
+	guarded("with an answer", at)
+	guarded("with a message that waits", told)
+	sum := sha256.Sum256([]byte(picture))
+	by := patron
+	by.Place, by.Act, by.Roles = cloud.Web, path.Base(tell), []string{"patron", engine.Orchestrator}
+	n, err := c.north.book.TellWith("sto_1", "see it", []ledger.Attachment{{Name: "door.png", Type: "image/png", Size: int64(len(picture)), SHA256: hex.EncodeToString(sum[:])}}, by)
+	c.north.must(err)
+	by.Act = ""
+	c.north.must(c.north.book.AnswerWish(n, "It is seen", by))
+	c.north.send()
+	if shown := c.ann.Open(c.server + "/f/north/stories/sto_1"); !strings.Contains(shown.Body, "It is seen") || !strings.Contains(shown.Body, `src="`+told+`"`) {
+		t.Errorf("the answered message does not show its picture:\n%s", shown.Body)
+	}
+	guarded("with a message that was answered", told)
 	none("ann with a number that is not there", c.ann, path.Dir(at)+"/2")
 	none("ann with no number", c.ann, path.Dir(at)+"/x")
 	none("ann with another act", c.ann, "/f/north/acts/act_"+strings.Repeat("0", 32)+"/"+pages.AtFiles+"/1")

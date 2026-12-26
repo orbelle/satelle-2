@@ -497,7 +497,7 @@ func (h *Pages) send(ctx context.Context, factory string, r *http.Request) (home
 	if err != nil {
 		return false, err
 	}
-	if a.Attachments = h.source.Files(ctx); len(a.Attachments) != 0 && (!replies(a) || !a.Whole()) {
+	if a.Attachments = h.source.Files(ctx); len(a.Attachments) != 0 && (!takesFiles(a) || !a.Whole()) {
 		return false, errNotWhole
 	}
 	if err := h.judge(ctx, factory, a); err != nil {
