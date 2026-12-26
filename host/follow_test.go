@@ -613,6 +613,7 @@ func TestTheOfferStillReadsAsTheReleaseBeforeReadsIt(t *testing.T) {
 	if err := json.Unmarshal(w.offer(t.Context()), &before); err != nil || before.Items != 0 {
 		t.Errorf("a host that knows only its program is read as %+v %v", before, err)
 	}
+	w.checkPasses()
 	w.able.items, w.able.found["one"], w.able.found["two"] = 3, finding{}, finding{fault: "no"}
 	text := w.offer(t.Context())
 	if err := json.Unmarshal(text, &before); err != nil || before.Items != 3 || !slices.Equal(before.Has, []string{"one"}) || before.Lacks["two"] != "no" {

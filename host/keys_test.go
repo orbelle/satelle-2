@@ -93,7 +93,7 @@ func TestAComingRemoteIsEndedForARefusedKeyAndJoinsOnlyWhenNoneWaits(t *testing.
 	t.Parallel()
 	offers := func(l *later, serves bool, o offer) {
 		o.Remote = "rem_1"
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(t, err)
 		l.hosts = []cloud.Host{{ID: 5, Serves: serves, Offer: text}}
 	}
@@ -113,6 +113,10 @@ func TestAComingRemoteIsEndedForARefusedKeyAndJoinsOnlyWhenNoneWaits(t *testing.
 	if d := l.decides("that lasts for `silent`", "end rem_1 failed"); len(d) == 1 && d[0].ending.Reason != "it was not ready for work in 5m0s: K was neither" {
 		t.Errorf("it is ended because %s", d[0].ending.Reason)
 	}
+	offers(l, true, offer{Check: &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: "agent coder", Why: "it crashed"}, {Name: "script fit", Why: "no database"}}}})
+	if d := l.decides("its check has not passed for `silent`", "end rem_1 failed"); len(d) == 1 && d[0].ending.Reason != "it was not ready for work in 5m0s: its machine check has not passed: agent coder: it crashed; script fit: no database" {
+		t.Errorf("it is ended because %s", d[0].ending.Reason)
+	}
 	r.Started = l.now
 	offers(l, true, offer{Items: 1})
 	l.decides("each key was accepted", "join rem_1")
@@ -129,7 +133,6 @@ func (m *member) offered() (o offer, err error) {
 func TestARemoteGetsNoWorkWhileAKeyIsNeitherAcceptedNorRefused(t *testing.T) {
 	t.Setenv(farLogin, loginValue)
 	fl := newSite(t, cloudtest.Migrated(t)).keyed(signsInWith("coder", farLogin), nil)
-	runsAs(t, "far-coder", fails("API Error: 500"))
 	a := fl.hosts[0]
 	a.raise("sto_1")
 	a.until("the prime works", a.started("sto_1"))
@@ -304,44 +307,32 @@ func (m *member) givesUp(b *member, id string) {
 	m.until("it has ended", func() bool { return !m.remoteOf(id).Ended.IsZero() })
 }
 
-func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndWithATokenThatOnlyReads(t *testing.T) {
-	runsAs(t, "far-coder", fails("Invalid API key"))
+func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndNotWithATokenThatOnlyReads(t *testing.T) {
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.keyed(signsInWith("coder", farLogin), map[string]string{
-		"judged.toml": strings.NewReplacer("\"small\"\nstart", "\"judged\"\nstart", "pass =", "gates = [\"liked\"]\npass =").Replace(oneStep),
-		"writes.toml": strings.NewReplacer("\"small\"\nstart", "\"writes\"\nstart", "pass =", "writes = [\"**\"]\npass =").Replace(oneStep),
-		"rules.toml":  "[gates.liked]\nagents = [\"coder\"]\nreview = \"do\"\n" + seen,
-	})
+	fl := s.keyed(signsInWith("coder", farLogin), nil)
 	a := fl.hosts[0]
+	git(t, fl.bare, "config", "http.receivepack", "true")
 	address, refuse := gitHost(t, filepath.Dir(fl.bare))
-	push := "git-receive-pack"
-	refuse.Store(&push)
 	givesToken(t, "a-token-that-reads")
-	t.Setenv("SATELLE_FACTORY_URL", address+"/factory.git")
-	a.raise("sto_1")
-	a.until("the prime works", a.started("sto_1"))
 	id := a.startsFar()
 	b := fl.comesFrom(id, address+"/child.git", true)
 	a.joins(id)
-	raises := func(id, flow string) {
-		must(t, a.Book.Create(id, engine.Created{Title: id, Repository: "child", Workflow: flow}, ann))
-	}
-	raises("sto_judged", "judged")
-	a.waits("sto_judged", "it has not got agent coder: ", "Invalid API key")
-	if who := a.startedBy("sto_judged"); !slices.Equal(who, []string{"host 2"}) {
-		t.Errorf("its command was done by %v, or its gate was given to one of them", who)
-	}
-	raises("sto_writes", "writes")
-	a.lists("sto_writes", func(s Status) []Line { return s.Places }, "it only reads")
-	if a.runs("sto_writes") != "" || !a.remoteOf(id).Ending.IsZero() {
-		t.Errorf("it was given work that it cannot do, or is ended: %+v", a.remoteOf(id))
-	}
 	a.givesUp(b, id)
 
-	t.Setenv(farLogin, loginValue)
+	push := "git-receive-pack"
+	refuse.Store(&push)
 	id = a.startsFar()
-	fl.comesFrom(id, address+"/child.git", true)
-	a.refusedFor(id, loginValue, farLogin+" was refused by claude, for agent coder: ", "Invalid API key")
+	b = fl.comesFrom(id, address+"/child.git", true)
+	lack := "its machine check has not passed: a git remote of repository child: the remote origin takes no push"
+	a.until("the prime hears what it lacks", func() bool {
+		return slices.ContainsFunc(a.role.known(), func(h cloud.Host) bool {
+			return h.Remote() == id && h.Check() != nil && strings.HasPrefix(h.Check().Says(), lack)
+		})
+	})
+	if r := a.remoteOf(id); !r.Comes() || len(r.Took) != 0 {
+		t.Errorf("it joined, or was given work: %+v", r)
+	}
+	a.givesUp(b, id)
 }
 
 func TestARemoteWhoseAgentIsAtItsLimitJoins(t *testing.T) {

@@ -85,9 +85,9 @@ func (fl *fleet) ready() {
 	fl.hosts[0].until("every host says what it can do", func() bool {
 		known := fl.hosts[0].role.known()
 		return len(known) == len(fl.hosts) && !slices.ContainsFunc(known, func(h cloud.Host) bool {
-			o, ok := offered(h)
+			o, _ := offered(h)
 			remote, lacks := o.hasNot([]string{remoteOf("child")})
-			return !ok || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child")) || remote != "" && !lacks
+			return o.Check == nil || o.Check.State == cloud.CheckRuns || !h.Serves || o.Lacks[repositoryOf("child")] != "" || !slices.Contains(o.Has, repositoryOf("child")) || remote != "" && !lacks
 		})
 	})
 }
@@ -165,43 +165,33 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	})
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
+	getsMoon := func(m *member) {
+		git(t, filepath.Dir(m.Root), "clone", "--quiet", fl.bare, "moon")
+		m.able.forget(repositoryOf("moon"))
+		m.able.forget(remoteOf("moon"))
+	}
+	getsMoon(a)
 	a.raise("sto_1")
+	const lacks = "(machine 2): its machine check has not passed: repository moon: "
+	a.waits("sto_1", "(machine 1): it has not got secret ONE: ", lacks)
+	b.waits("sto_1", "(machine 1): it has not got secret ONE: ", lacks)
 	must(t, a.Book.Create("sto_2", engine.Created{Title: "two", Repository: "moon"}, ann))
-	a.waits("sto_1", "(machine 1): it has not got secret ONE: ", "(machine 2): it has not got secret ONE")
-	b.waits("sto_1", "(machine 1): it has not got secret ONE: ")
-	a.waits("sto_2", "(machine 2): it has not got ")
-	if len(a.did("sto_1", engine.OpStarted))+len(a.did("sto_2", engine.OpStarted)) != 0 {
+	a.until("the story without the secret ends", func() bool { return a.ended("sto_2") })
+	for _, step := range a.did("sto_2", engine.OpStarted) {
+		if step.Worker != "host 1" {
+			t.Errorf("AC5: %s has not got the repository and was given %s", step.Worker, step.Step)
+		}
+	}
+	if len(a.did("sto_1", engine.OpStarted)) != 0 {
 		t.Error("AC5: a step was given to a host that cannot do it")
 	}
 
 	write(t, filepath.Join(filepath.Dir(b.Root), "one"), value+"\n")
 	b.able.forget(secretOf("ONE"))
-	git(t, filepath.Dir(b.Root), "clone", "--quiet", fl.bare, "moon")
-	ids := []string{"sto_1", "sto_2"}
-	count := func(done func(string) bool) (n int) {
-		for _, id := range ids {
-			if done(id) {
-				n++
-			}
-		}
-		return n
-	}
-	for n := 1; n <= len(ids); n++ {
-		a.until(fmt.Sprintf("%d of the two are begun", n), func() bool {
-			return count(func(id string) bool { return len(a.did(id, engine.OpStarted)) != 0 }) >= n
-		})
-		a.until(fmt.Sprintf("%d of the two have ended", n), func() bool { return count(a.ended) >= n })
-	}
-	for _, id := range ids {
-		first := a.did(id, engine.OpStarted)[0]
-		if first.Worker != "host 2" || first.Step != "first" {
-			t.Errorf("AC5: the first step of %s was given to %q", id, first.Worker)
-		}
-	}
-	for _, step := range a.did("sto_2", engine.OpStarted) {
-		if step.Worker != "host 2" {
-			t.Errorf("AC5: %s has not got the repository and was given %s", step.Worker, step.Step)
-		}
+	getsMoon(b)
+	a.until("the other story ends", func() bool { return a.ended("sto_1") })
+	if first := a.did("sto_1", engine.OpStarted)[0]; first.Worker != "host 2" || first.Step != "first" {
+		t.Errorf("AC5: the first step of sto_1 was given to %q", first.Worker)
 	}
 	if got := read(t, fl.stage, "replies"); got != value+"\n"+value+"\n" {
 		t.Errorf("AC5: a question was looked at without the secret, or not twice: %q", strings.ReplaceAll(got, value, hidden))
@@ -235,14 +225,14 @@ func TestAStepGoesOnlyWhereItsSecretAndItsRepositoryAreAndTheCommitComesBackByTh
 	}
 }
 
-func TestAScriptGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
+func TestWorkGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))
 	fl := s.fleet(2, "", map[string]string{"../tools.toml": listOf("quill", "1.2")}, nil)
 	a, b := fl.hosts[0], fl.hosts[1]
 	fl.ready()
 	a.raise("sto_1")
-	const lack = "it has not got tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill"
+	const lack = "its machine check has not passed: tool quill 1.2: quill is not on the PATH; install quill 1.2 from https://tools.example/quill"
 	a.waits("sto_1", "no machine can do it: ", "(machine 1): "+lack, "(machine 2): "+lack)
 	b.gets("quill", "1.2")
 	a.until("the story ends", func() bool { return a.ended("sto_1") })
@@ -253,7 +243,7 @@ func TestAScriptGoesOnlyToAMachineThatHasTheToolsOfTheList(t *testing.T) {
 	}
 	b.until("the prime tells the others what it lacks and how to mend it", func() bool {
 		return slices.ContainsFunc(b.role.known(), func(h cloud.Host) bool {
-			return h.Prime && strings.Contains(strings.Join(h.TakesLess(), "\n"), lack) && len(h.Nowhere()) == 0
+			return h.Prime && h.Check() != nil && strings.Contains(h.Check().Says(), lack) && len(h.Nowhere()) == 0
 		})
 	})
 }
@@ -548,14 +538,6 @@ func TestWhatAHostHasIsLookedAtAgainWhenItWasFoundWantingAndForgottenWhenItFails
 	a.forget("one")
 	if o := a.offer(nil); len(o.Has) != 0 {
 		t.Errorf("an old answer is given: %+v", o)
-	}
-	refused := onlyReads("it only reads")
-	looks = 0
-	for range 3 {
-		a.learn("one", time.Hour, 0, look(refused))
-	}
-	if o := a.offer(nil); looks != 2 || o.Lacks["one"] != "it only reads" || !slices.Equal(o.Has, []string{"reading of one"}) {
-		t.Errorf("a push that is refused twice is tried %d times, and the offer is %+v", looks, o)
 	}
 }
 
@@ -950,7 +932,9 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 				m.serve()
 			}
 			write(t, a.runtime("work", "asleep"), "")
-			git(t, a.child, "remote", "set-url", "--push", "origin", filepath.Join(t.TempDir(), "away.git"))
+			refuses := filepath.Join(fl.bare, "hooks", "pre-receive")
+			write(t, refuses, "#!/bin/sh\nexit 1\n")
+			must(t, os.Chmod(refuses, 0o755))
 			a.raise("sto_1")
 			half := filepath.Join(a.workDir("sto_1"), "half")
 			a.until("the agent has changed the files", func() bool { return exists(half) })
@@ -997,7 +981,7 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 			if got := git(t, fl.bare, "for-each-ref", shared("sto_1", kept)); got != "" {
 				t.Fatalf("the git remote has %s", got)
 			}
-			git(t, a.child, "remote", "set-url", "--push", "origin", fl.bare)
+			must(t, os.Remove(refuses))
 			b.until("the story ends", func() bool {
 				a.Factory.paused.Clear()
 				b.Factory.paused.Clear()
@@ -1113,12 +1097,12 @@ func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	w.able.items = 3
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	numbers := func(two, three int) {
 		hosts := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
 		for i, n := range []int{two, three} {
-			text, err := json.Marshal(offer{Items: n, Has: has})
+			text, err := offerText(offer{Items: n, Has: has})
 			must(t, err)
 			hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: "attic", Serves: true, Offer: text})
 		}
@@ -1145,6 +1129,34 @@ func TestThePrimeGivesAnItemToTheMachineWithTheMostRoom(t *testing.T) {
 	goes("sto_1", "host 3")
 }
 
+func TestAMachineWhoseCheckHasFailedIsGivenNoStepAndNoGate(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.apply()
+	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
+	w.able.parts = []string{remoteOf("child")}
+	w.able.found[remoteOf("child")] = finding{fault: "the remote origin takes no push"}
+	failed := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: remoteOf("child"), Why: "the remote origin takes no push"}}}
+	text, err := offerText(offer{Items: 9, Has: []string{repositoryOf("child"), remoteOf("child"), agentOf("writer")}, Check: failed})
+	must(t, err)
+	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
+	all := []string{"**"}
+	for name, a := range map[string]engine.Action{
+		"a command":             {Kind: engine.KindCommand, Command: "small"},
+		"a command with writes": {Kind: engine.KindCommand, Command: "small", Writes: all},
+		"an agent":              {Kind: engine.KindAgent, Agent: "writer", Writes: all},
+		"a gate with a command": {Kind: engine.KindCommand, Command: "small", Gate: "seen"},
+		"a gate with a review":  {Kind: engine.KindCold, Agent: "writer", Gate: "seen"},
+		"a gate that asks":      {Kind: engine.KindAsk, Command: "small", Gate: "seen"},
+		"a look for an answer":  {Kind: engine.KindCheck, Command: "small", Gate: "seen"},
+	} {
+		a.Item, a.Step = "sto_1", "first"
+		if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.HasPrefix(why, nobody) || strings.Count(why, "its machine check has not passed: "+remoteOf("child")+": the remote origin takes no push") != 2 {
+			t.Errorf("%s is given to %q: %s", name, who, why)
+		}
+	}
+}
+
 func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
@@ -1153,7 +1165,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	w.apply()
 	must(t, w.learn(t.Context()))
 	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "One", Repository: "child"}, ann))
 	must(t, w.Book.Create("sto_2", engine.Created{Title: "Two", Repository: "child"}, ann))
@@ -1170,7 +1182,7 @@ func TestTheNumberThatIsOfferedFollowsTheLoadWithoutAnotherLook(t *testing.T) {
 	this := cloud.Host{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}
 	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: w.offer(t.Context())}
 	next := engine.Action{Item: "sto_2", Step: "first"}
-	two, err := json.Marshal(offer{Items: 2, Has: []string{repositoryOf("child"), remoteOf("child")}})
+	two, err := offerText(offer{Items: 2, Has: []string{repositoryOf("child"), remoteOf("child")}})
 	must(t, err)
 	w.role.know([]cloud.Host{this, {ID: 3, Machine: "shed", Serves: true, Offer: two}})
 	if who, why, _ := w.assign(t.Context(), next); who != "host 3" {
@@ -1273,7 +1285,7 @@ func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range append(has, agentOf("writer")) {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	for _, c := range []struct {
 		name  string
@@ -1289,7 +1301,7 @@ func TestAnItemWaitsForAPlaceOnlyOnTheHostsThatCouldTakeIt(t *testing.T) {
 		{"the other has no such agent", 1, offer{Items: 1, Has: has}, "writer", "", []string{"host 1"}},
 		{"this one has a place", 0, offer{Items: 1, Full: "pressed", Has: has}, "", "host 1", nil},
 	} {
-		text, err := json.Marshal(c.other)
+		text, err := offerText(c.other)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 		w.count("sto_2", c.here)
@@ -1311,21 +1323,22 @@ func TestAStepThatNoMachineCanDoIsMarkedAndOneThatWaitsForRoomIsNot(t *testing.T
 	const quill = "tool quill 1.2"
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
-	w.able.found[quill] = finding{fault: "it is gone"}
+	w.able.found[quill], w.able.parts = finding{fault: "it is gone"}, []string{quill}
+	lacks := &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: quill, Why: "it is gone"}}}
 	for _, c := range []struct {
 		name  string
 		other offer
 		off   bool
 		want  []string
 	}{
-		{"both lack the tool", offer{Items: 1, Has: has, Lacks: map[string]string{quill: "it is gone"}}, false, []string{"sto_1"}},
+		{"both lack the tool", offer{Items: 1, Has: has, Lacks: map[string]string{quill: "it is gone"}, Check: lacks}, false, []string{"sto_1"}},
 		{"the other is only full", offer{Items: 1, Has: append(has, quill), Full: "pressed"}, false, nil},
-		{"the other has not looked yet", offer{Items: 1, Has: has}, false, nil},
+		{"the other has not looked yet", offer{Items: 1, Has: has, Check: &cloud.Check{State: cloud.CheckRuns}}, false, nil},
 		{"the serve of the other is off", offer{Items: 1, Has: append(has, quill)}, true, []string{"sto_1"}},
 	} {
-		text, err := json.Marshal(c.other)
+		text, err := offerText(c.other)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: !c.off, Offer: text}})
 		who, why, full := w.assign(t.Context(), engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small"})
@@ -1345,9 +1358,9 @@ func TestALookStaysOnThePrime(t *testing.T) {
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
-	text, err := json.Marshal(offer{Items: 9, Has: has})
+	text, err := offerText(offer{Items: 9, Has: has})
 	must(t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 	a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand}
@@ -1411,7 +1424,7 @@ func TestAHostThatLacksTheAppliedCommitOrAnAgentIsNotOneWithoutAPlace(t *testing
 		{"this one is full, and the other is behind", "", 1, behind, "the applied commit", []string{"host 1"}},
 		{"this one is full, and the other is under pressure", "", 1, pressed, "under pressure", []string{"host 1", "host 2"}},
 	} {
-		text, err := json.Marshal(c.other)
+		text, err := offerText(c.other)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 		w.count("sto_4", c.here)
@@ -1608,7 +1621,7 @@ func TestWhatAppliesTheSubstrateRunsOnThePrime(t *testing.T) {
 	t.Parallel()
 	w := newRuled(t)
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "factory"}, ann))
-	has, err := json.Marshal(offer{Items: 2, Has: []string{repositoryOf("factory"), remoteOf("factory")}})
+	has, err := offerText(offer{Items: 2, Has: []string{repositoryOf("factory"), remoteOf("factory")}})
 	must(t, err)
 	that := cloud.Host{ID: 2, Machine: "attic", Serves: true, Offer: has}
 	w.role.know([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}, that})
@@ -1641,81 +1654,11 @@ func (w *trial) two(other offer) {
 	w.t.Helper()
 	other.Has = []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range other.Has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
-	text, err := json.Marshal(other)
+	text, err := offerText(other)
 	must(w.t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
-}
-
-func (w *trial) besideAReader() {
-	w.t.Helper()
-	reads := able{items: 9, found: map[string]finding{repositoryOf("child"): {}, agentOf("writer"): {}, remoteOf("child"): {fault: "it only reads", reads: true}}}
-	text, err := json.Marshal(reads.offer(nil))
-	must(w.t, err)
-	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
-}
-
-func TestAMachineThatOnlyReadsIsGivenGatesAndCommandsWithoutWrites(t *testing.T) {
-	t.Parallel()
-	w := newSmall(t)
-	w.apply()
-	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
-	w.besideAReader()
-	all := []string{"**"}
-	for name, c := range map[string]struct {
-		a   engine.Action
-		why string
-	}{
-		"a command":                    {engine.Action{Kind: engine.KindCommand, Command: "small"}, ""},
-		"a gate with a command":        {engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen"}, ""},
-		"a gate with a review":         {engine.Action{Kind: engine.KindCold, Agent: "writer", Gate: "seen"}, ""},
-		"a gate that asks":             {engine.Action{Kind: engine.KindAsk, Command: "small", Gate: "seen"}, ""},
-		"a look for an answer":         {engine.Action{Kind: engine.KindCheck, Command: "small", Gate: "seen"}, ""},
-		"a command with writes":        {engine.Action{Kind: engine.KindCommand, Command: "small", Writes: all}, "it only reads"},
-		"an agent that writes":         {engine.Action{Kind: engine.KindAgent, Agent: "writer", Writes: all}, "it only reads"},
-		"an agent without writes":      {engine.Action{Kind: engine.KindAgent, Agent: "writer"}, "it only reads"},
-		"a command that left a commit": {engine.Action{Kind: engine.KindCommand, Command: "small", Left: true}, "left a commit on such a machine before"},
-		"a gate that left a commit":    {engine.Action{Kind: engine.KindCommand, Command: "small", Gate: "seen", Left: true}, "left a commit on such a machine before"},
-	} {
-		c.a.Item, c.a.Step = "sto_1", "first"
-		who, why, _ := w.assign(t.Context(), c.a)
-		if c.why == "" && who != "host 2" || c.why != "" && (who != "" || !strings.Contains(why, c.why)) {
-			t.Errorf("%s goes to %q: %s", name, who, why)
-		}
-	}
-}
-
-func TestAMachineThatOnlyReadsWaitsForTheCommitToBeAtTheRemote(t *testing.T) {
-	t.Parallel()
-	for name, prime := range map[string]bool{"another machine": false, "the prime itself": true} {
-		t.Run(name, func(t *testing.T) {
-			t.Parallel()
-			w := newSmall(t)
-			w.apply()
-			w.story("sto_1", "child")
-			made := w.revision("sto_1")
-			want := "host 2"
-			if prime {
-				want = "host 1"
-				w.starts(begun{})
-				w.able.items, w.able.whole = 1, true
-				w.able.found = map[string]finding{repositoryOf("child"): {}, remoteOf("child"): {fault: "it only reads", reads: true}}
-				w.role.set(false, true, 1, time.Now().Add(time.Hour))
-				w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}})
-			} else {
-				w.besideAReader()
-			}
-			a := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, Command: "small", Revision: made}
-			if who, why, _ := w.assign(t.Context(), a); who != "" || !strings.Contains(why, "is not at the git remote yet") {
-				t.Errorf("before its commit is at the remote the work goes to %q: %s", who, why)
-			}
-			w.pushed.Store("sto_1", made.ID)
-			if who, why, _ := w.assign(t.Context(), a); who != want {
-				t.Errorf("once its commit is at the remote the work goes to %q: %s", who, why)
-			}
-		})
-	}
 }
 
 func TestAStepForThePrimeIsGivenToNoOtherMachine(t *testing.T) {
@@ -1761,14 +1704,14 @@ func (w *trial) withLabels() {
 	hosts := []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	for i, name := range []string{"x", "y"} {
 		id := "rem_" + name
 		host := cloud.Host{ID: int64(i + 2), Serves: true}
 		must(w.t, w.Book.StartRemote(id, name, "", satelle))
 		must(w.t, w.Book.JoinRemote(id, host.Worker(), satelle))
-		text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
+		text, err := offerText(offer{Items: 9, Has: has, Remote: id})
 		must(w.t, err)
 		host.Offer = text
 		hosts = append(hosts, host)
@@ -1842,6 +1785,9 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 	offers := func(lacks, because string, more ...string) {
 		t.Helper()
 		o := offer{Items: 9, Has: more, Lacks: map[string]string{}, Remote: "rem_x"}
+		if lacks != "" && lacks != secretOf("ONE") {
+			o.Check = &cloud.Check{State: cloud.CheckFailed, Parts: []cloud.Part{{Name: lacks, Why: because}}}
+		}
 		for _, need := range needs {
 			if need == lacks {
 				o.Lacks[need] = because
@@ -1849,7 +1795,7 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 				o.Has = append(o.Has, need)
 			}
 		}
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(t, err)
 		hosts[1].Offer = text
 		w.role.know(hosts)
@@ -1860,20 +1806,21 @@ func TestAMachineWithALabelIsGivenPlainWorkOnlyWithAllThatTheWorkNeeds(t *testin
 			t.Errorf("%s goes to %q, and not to the machine that has all it needs: %s", what, who, why)
 		}
 	}
+	const fails = "its machine check has not passed: "
 	for _, c := range []struct {
+		says           string
 		lacks, because string
 		more           []string
 		a              engine.Action
 	}{
-		{needs[0], "it is not there", nil, agent},
-		{needs[1], "it is not there", nil, command},
-		{needs[2], "it is not there", nil, command},
-		{needs[3], "it is not there", nil, command},
-		{needs[4], "it is not there", nil, command},
-		{needs[4], "it only reads", []string{readingOf("child")}, command},
+		{fails, needs[0], "it is not there", nil, agent},
+		{fails, needs[1], "it is not there", nil, command},
+		{"it has not got ", needs[2], "it is not there", nil, command},
+		{fails, needs[3], "it is not there", nil, command},
+		{fails, needs[4], "it is not there", nil, command},
 	} {
 		offers(c.lacks, c.because, c.more...)
-		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "machine 2: it has not got "+c.lacks+": "+c.because) {
+		if who, why, _ := w.assign(t.Context(), c.a); who != "" || !strings.Contains(why, "machine 2: "+c.says+c.lacks+": "+c.because) {
 			t.Errorf("without %s, as %s, it goes to %q: %s", c.lacks, c.because, who, why)
 		}
 	}
@@ -1895,9 +1842,9 @@ func (w *trial) awaitsRemote(id string, host int64) {
 	must(w.t, w.Book.StartRemote(id, "far", "", satelle))
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
-	text, err := json.Marshal(offer{Items: 9, Has: has, Remote: id})
+	text, err := offerText(offer{Items: 9, Has: has, Remote: id})
 	must(w.t, err)
 	w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: host, Serves: true, Offer: text}})
 }
@@ -1972,9 +1919,9 @@ func (w *trial) besideMachines(names ...string) (all []cloud.Host) {
 	must(w.t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
-	text, err := json.Marshal(offer{Items: 9, Has: has})
+	text, err := offerText(offer{Items: 9, Has: has})
 	must(w.t, err)
 	all = []cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}}
 	for i, name := range names {
@@ -2323,8 +2270,9 @@ func TestAStepWaitsWhileTheRemoteDoesNotAnswer(t *testing.T) {
 	m := alone(t, map[string]string{"scripts/small": "#!/bin/sh\necho $SATELLE_REVISION $SATELLE_BASE_COMMIT >> " + ran + "\n"})
 	bare := m.upstream("origin", "main")
 	tip := lands(t, bare, "main", "landed")
-	must(t, os.Rename(bare, bare+".away"))
 	m.serve()
+	m.until("its check passes", func() bool { return m.checkNow().State == cloud.CheckPassed })
+	must(t, os.Rename(bare, bare+".away"))
 	m.raise("sto_1")
 	m.until("the attempt lapses", func() bool { return len(m.did("sto_1", engine.OpLapsed)) == 1 })
 	other, err := Look(m.Root, t.TempDir())
@@ -2378,7 +2326,7 @@ func TestThePrimePublishesNothingForWorkThatWasNotDone(t *testing.T) {
 	bare := h.upstream("origin", "main")
 	h.able.items = 1
 	for _, need := range []string{repositoryOf("child"), remoteOf("child")} {
-		h.able.found[need] = finding{}
+		h.holdsAll(need)
 	}
 	a := h.begin("host 1")
 	a.Worker = "host 1"

@@ -152,7 +152,7 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 	for _, id := range []string{"sto_gates", "sto_asked", "sto_heavy", "sto_plain"} {
 		why[id] = "no machine"
 	}
-	offers, err := json.Marshal(offer{Items: 1, Waits: why})
+	offers, err := offerText(offer{Items: 1, Waits: why})
 	must(t, err)
 	name, err := os.Hostname()
 	must(t, err)
@@ -306,6 +306,8 @@ func TestStatusDropsTheReasonOfAnEarlierStep(t *testing.T) {
 	w := newStepped(t, strings.Replace(manySteps, "to = \"plan\"\n", "to = \"plan\"\ngates = [\"review\"]\n", 1))
 	w.story("sto_1", "child")
 	w.recorded("sto_1")
+	w.checkPasses()
+	must(t, w.noteCheck())
 	held, err := w.lock()
 	must(t, err)
 	defer held.Close()
@@ -504,7 +506,7 @@ func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.
 		}
 	}
 	must(t, w.Book.Follow())
-	said, err := json.Marshal(offer{Items: 1, Missing: missing})
+	said, err := offerText(offer{Items: 1, Missing: missing})
 	must(t, err)
 	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
 	must(t, err)
@@ -566,7 +568,7 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	must(t, err)
 	must(t, past.Revise(missing, engine.Revision{ID: "made"}, satelle))
 	must(t, w.Book.Follow())
-	said, err := json.Marshal(offer{Items: 1, Missing: []string{missing}})
+	said, err := offerText(offer{Items: 1, Missing: []string{missing}})
 	must(t, err)
 	hosts, err := json.Marshal([]cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true, Offer: said}, {ID: 2, Machine: "attic"}})
 	must(t, err)
