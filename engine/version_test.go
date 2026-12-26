@@ -321,9 +321,11 @@ func TestAStoryThatHasBegunKeepsItsWaitWhileOneThatHasNotTakesTheOneInForce(t *t
 	w.applies(waitsBy(t, "bbb", "after", "done"))
 	w.waits("sto_late", waits)
 	w.exits("test", 1)
-	w.loop.Take = nil
+	w.loop.Take = w.takes(func(a Action) (bool, bool) { return a.Item != "sto_tried", false })
 	w.until("sto_begun", "done")
 	w.begins("sto_begun", "first aaa", "second aaa", "first aaa", "second aaa")
+	w.loop.Take = nil
+	w.settle()
 	w.begins("sto_tried", "first ccc", "second ccc")
 	w.waits("sto_late", waits)
 	w.begins("sto_late")
