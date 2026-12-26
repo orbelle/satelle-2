@@ -8,12 +8,10 @@ import (
 	"maps"
 	"net/http"
 	"net/url"
-	"path/filepath"
 	"reflect"
 	"slices"
 	"strings"
 	"sync"
-	"syscall"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -285,6 +283,9 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	case r.Comes() && past(def.Silent, r.Started):
 		if o.KeyWaits != "" {
 			return ends(true, "it was not ready for work in %s: %s", def.Silent, o.KeyWaits)
+		}
+		if o.Check != nil && o.Check.Says() != "" {
+			return ends(true, "it was not ready for work in %s: %s", def.Silent, o.Check.Says())
 		}
 		return ends(true, "it was not ready for work in %s", def.Silent)
 	case !r.Comes() && !serves && !m.away.IsZero() && past(def.Silent, m.away):
@@ -714,17 +715,10 @@ func (f *Factory) remoteScript(ctx context.Context, d deed, does string) engine.
 		r = *state.Remotes[d.id]
 		def, source = applied.Of(&r)
 	})
-	within, cancel := context.WithTimeout(ctx, time.Duration(def.Limit))
-	defer cancel()
 	command := map[string]string{willCheck: def.Check, willStart: def.Start, willStop: def.Stop}[does]
-	said, err := f.remoteCommand(within, r, def, source, command, does == willStart, d.items)
-	if err != nil {
-		said = engine.Report{Verdict: engine.Cannot, Reason: veil(err.Error())}
-	}
-	if within.Err() != nil && ctx.Err() == nil && said.Verdict != engine.Passed {
-		said = engine.Report{Verdict: engine.Cannot, Reason: strings.TrimSpace(fmt.Sprintf("%s took longer than %s. %s", command, def.Limit, said.Reason))}
-	}
-	return said
+	return inTime(ctx, time.Duration(def.Limit), command, func(ctx context.Context) (engine.Report, error) {
+		return f.remoteCommand(ctx, r, def, source, command, does == willStart, d.items)
+	})
 }
 
 func (f *Factory) remoteCommand(ctx context.Context, r engine.RemoteRun, def engine.Remote, source, command string, starts bool, items []string) (engine.Report, error) {
@@ -760,13 +754,7 @@ func (f *Factory) remoteCommand(ctx context.Context, r engine.RemoteRun, def eng
 		}
 		env = append(env, signIn)
 	}
-	file, through, err := f.registered(ofScript, "")
-	if err != nil {
-		return none, err
-	}
-	defer ended(file)
-	return engine.Commands{Base: f.environ(c), Env: env, Through: through, End: syscall.SIGTERM, Hide: veil, Work: func(string) string { return f.Root },
-		Scripts: func(string) string { return filepath.Join(dir, "scripts") }}.Run(ctx, engine.Action{Command: command}), nil
+	return f.runsScript(ctx, c, dir, env, command)
 }
 
 func (f *Factory) address(ctx context.Context) string {

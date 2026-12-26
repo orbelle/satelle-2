@@ -168,7 +168,7 @@ end = true
 		return engine.Report{Verdict: engine.Passed, Reason: "fine", Session: a.Session}, nil
 	})
 	agents := w.runner(runs)
-	loop := engine.Loop{Book: w.Book, By: satelle, Worker: w.me(), Revisions: sight{w.Factory}, Every: 5 * time.Millisecond, Tell: func(s string) { t.Log(s) },
+	loop := engine.Loop{Book: w.Book, By: satelle, Worker: w.me(), Revisions: w.Factory, Every: 5 * time.Millisecond, Tell: func(s string) { t.Log(s) },
 		NewID: func() (string, error) { return w.NewID("tsk") },
 		Author: func(a engine.Action) (engine.Author, error) {
 			return engine.Author{Session: newUUID(), Agent: "writer", Family: "claude"}, nil

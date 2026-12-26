@@ -124,6 +124,7 @@ func TestAMachineRunsOneStepWithoutAPlaceAtATime(t *testing.T) {
 
 	w := newSmall(t)
 	w.apply()
+	w.checkPasses()
 	must(t, w.Book.Create("sto_1", engine.Created{Title: "one", Repository: "child"}, ann))
 	next := engine.Action{Item: "sto_1", Step: "first", Kind: engine.KindCommand, NoPlace: true}
 	free := w.occupy(engine.Action{Item: "sto_2", Step: "first", Kind: engine.KindCommand, NoPlace: true})

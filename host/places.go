@@ -589,6 +589,9 @@ func (f *Factory) keepPlaces(ctx context.Context, now time.Time) error {
 func (f *Factory) ownOffer() offer {
 	load := f.loaded()
 	o := f.able.offer(load)
+	if o.Check = f.checkNow(); o.Check.State == cloud.CheckRuns || o.Check.State == cloud.CheckFailed {
+		o.Items = 0
+	}
 	p := f.pool()
 	if p == nil || o.Items == 0 {
 		return o

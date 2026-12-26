@@ -60,6 +60,8 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.items` | Without effect, with any value: `max_stories` has taken its place, see "machines.toml". `satelle check` names it as a key to take out. |
 | `machine.load` | Without effect, with any keys and values: `machine_type` has taken its place, see "machines.toml". `satelle check` names it as a table to take out. |
 | `machine.pressure` | The same. |
+| `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Without it the check has no such part. Releases up to 2.3.233 do not know this key. |
+| `machine.check_time` | How long that script may take. Without it that is 2 minutes. Releases up to 2.3.233 do not know this key. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
@@ -325,8 +327,8 @@ the factory and are given, besides their secrets:
   remote does not count as ended, and both are tried again.
 - **The keys are tried.** A remote has joined only when each key that it was given was tried and accepted. Until then it
   gets no step and no gate. A refused key ends it at once as failed, without waiting for `silent`, and counts for
-  `tries`. `satelle status` and the ledger name the key and who refused it, and never its value. Which work needs which key
-  is under [What only some work needs](MACHINES.md#what-only-some-work-needs).
+  `tries`. `satelle status` and the ledger name the key and who refused it, and never its value. What each key is
+  needed for is under [What the machine check asks for](MACHINES.md#what-the-machine-check-asks-for).
 
   | Key | Who tries it | It is refused when |
   |---|---|---|
@@ -341,33 +343,24 @@ the factory and are given, besides their secrets:
     [Without a git token](RUN.md#without-a-git-token).
   - A token from the server is not a key that was given, so it is not refused in the sense of this table. When the
     server gives none, the machine says why, and a remote that cannot clone the factory ends when `silent` is over.
-  - A key that was not given is not refused: the machine joins, and does not get the steps that need it. The same holds
-    for a git token that only reads. An agent at its limit has not refused its key.
-  - The `fallback` of an agent whose key was not given does its steps there, when it works. A refused key ends the remote
-    also when the agent has a fallback.
+  - A key that was not given is not refused, but the machine joins only once its [machine check](RUN.md#check-a-machine)
+    has passed. So an agent whose key was not given needs a `fallback` that answers there, or another way to sign in. An
+    agent at its limit has not refused its key.
+  - A machine whose check has not passed when `silent` is over has failed, and `satelle status` and the ledger name each
+    part that it lacks. A git token that only reads is such a part.
+  - A refused key ends the remote also when the agent has a fallback.
   - An agent that fails in another way has neither accepted nor refused its key. The machine tries it again each minute,
     and when `silent` is over the remote has failed, with what the agent said. A git address that is "not found" does not
     say whether the token is wrong: that remote also ends when `silent` is over, if it cannot clone the factory.
-  - A key that is refused after the machine has joined takes only the steps away that need it.
+  - A key that is refused after the machine has joined fails its check: it gets no more work until a later check passes.
 - Hand the other secrets on in the environment, as `docker run --env NAME` does, and never as an argument: other programs on the
   machine can read those. What a script prints is recorded, with the values of the secrets taken out.
 - A variable of `agents.NAME.sign_in` cannot also be the name of a secret. Give the secret another name, and let
   `start` hand it on under the right one.
-- **A token that only reads.** The git token of a remote may be one that can fetch a repository and not push to it. Then
-  nothing that runs there can push, as a tag that starts a deploy. What the right to push is needed for on any machine is
-  under [What only some work needs](MACHINES.md#what-only-some-work-needs). In that repository such a machine:
-  - is given every gate, and every step with a `command` and no `writes`. It is given no step of an agent, and no command
-    with `writes`. Give `writes` to each command that leaves a commit or pushes by itself.
-  - works only on commits that are at the git remote. Until the machine that has a commit has pushed it, the work waits.
-  - gives a step or gate that left a commit all the same back as one that could not be done. The ledger holds the reason,
-    and the machine keeps the commit as `refs/satelle/left/ITEM/COMMIT` until the item has ended. A machine that can push
-    does the work again, and no machine that only reads is given it again for that item.
-  - is shown by `satelle status` and the page Status as one that only reads, with the work that it does not get. What
-    waits for another machine says the same.
-
-  A machine started with `satelle worker --start` tries by itself whether it can push, and notices a new token within
-  10 minutes. A machine whose token can neither fetch nor push gets nothing in that repository, and a remote
-  that has not joined yet is ended for it.
+- **A token that only reads** is not enough. The machine check tries a push to the git remote of each repository, and a
+  machine that may not push gets no step and no gate. A remote that has not joined yet is ended when `silent` is over, and
+  at once when its token can neither fetch nor push. A new token is noticed within 10 minutes, and within one while the
+  check fails.
 - **Awake.** Some providers pause a machine that is quiet, and a step can be quiet for an hour. While
   `SATELLE_REMOTE_ITEMS` is not empty, `check` must do what this provider counts as activity, such as a call into
   the machine, and wake it when it is paused. Set `every` shorter than the time after which the provider pauses it. A
@@ -537,7 +530,7 @@ history = "7d"
 Each machine that joins adds its own `max_stories`, and each one that leaves takes it away, without a change of a
 setting. A machine at `-1` adds the places that its load allows now, or what it works on where that is more, so the sum
 moves with them. For a remote that has not come yet such a machine counts as one place. The machines of remotes count
-like all others. A machine counts while it serves, may take work and lacks nothing that all work needs.
+like all others. A machine counts while it serves, may take work and its machine check has not failed.
 
 Releases up to 2.3.223 do not have this. The first one that has it is the first whose `satelle status` says
 `places of the machines that serve` for such a factory. An earlier one counts the keys of `parallel` only with
@@ -772,7 +765,7 @@ tries = 3
 | `agents.NAME.effort` | The thinking level: `low`, `medium`, `high`, `xhigh` or `max` for `claude` and `grok`, and also `none` for `agy`. Without it the level is `medium`, for every agent. It is always passed to the program, so a setting of the person or of the program does not count. A fallback has its own level. `satelle check` and `satelle apply` refuse a model whose name ends in a level of its program: instead of `model = "gemini-helium-high"` write `model = "gemini-helium"` with `effort = "high"`. A model that takes no level is shown as failing, with what its program said. A Satelle from before this key cannot read an `agents.toml` that has it, so set it once every machine runs a release that knows it. |
 | `agents.NAME.family` | The family of that model, which `other_family` compares. |
 | `agents.NAME.limit` | How long one session may take. |
-| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in and the fallback works, for the work of that machine alone: where this agent is signed in, it does its work itself. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
+| `agents.NAME.fallback` | The agent that takes over while the account of this one is at a usage or token limit. It also takes over on a machine where this agent is not signed in or not installed and the fallback works, for the work of that machine alone: where this agent works, it does its work itself. Such a machine passes its check. It has no fallback itself. A gate with `other_family` does not use one of a family that did the work. |
 | `agents.NAME.again` | How long after a limit for which the program names no time the agent is asked again. Without it, as long as `limit`. |
 | `agents.NAME.check` | How long after its last check `serve` asks the agent a short question again. A session that did its work counts as a check. Without it the agent is asked again 6 hours after a result, and 15 minutes after a failure. Each agent is also asked when `serve` starts. An agent at its limit is not asked before the limit ends. A result counts as current for twice the time to the next question and one `limit`; after that the agent is shown as not checked lately. |
 | `agents.NAME.at_once` | How many of its sessions run at once. Without it there is no limit but the machine's. |
@@ -780,20 +773,19 @@ tries = 3
 
 ## tools.toml
 
-The programs that the work of the factory needs. Every machine that serves the factory looks for them by the check of the list when it
-starts, when a list is applied, and after a step that could not run or a script that ended with 127, for a program that is not there.
+The programs that the work of the factory needs. Each is a part of the [machine check](RUN.md#check-a-machine), by the check of the
+list. They are looked for again after a step that could not run or a script that ended with 127, for a program that is not there.
 [What a machine needs](MACHINES.md#what-a-machine-needs) has what a machine needs besides these.
 
-- A script, or an agent that may run scripts, is not given to a machine that lacks one of them or has another version. It goes to a
-  machine that has them all. When there is none it waits, and `satelle status` and the page Active say that no machine can do it.
-- For a tool with the name of an agent program that `agents.toml` uses, no script is kept away. The check of the agent says whether its
-  work can be done.
+- A machine that lacks one of them or has another version gets no work. It goes to the machines that have them all. When there is none
+  it waits, and `satelle status` and the page Active say that no machine can do it.
+- A tool that is the program of agents may be missing where each agent that uses it has a `fallback` that answers there.
 - `satelle status`, `satelle doctor` and the page Status name each tool that is missing and how to mend it: install that version on the
   PATH of the login shell of the machine, or run `satelle worker MACHINE --tools`, which installs it for the use of Satelle alone, in
   `.satelle/runtime/tools`. What Satelle starts for this factory finds the programs there first. No other program does.
 - A machine started with `satelle worker --start` installs them by itself before it takes work. A list that is applied later it installs
-  at its next start, and it gets no script until then.
-- When a wrong list keeps away the script that applies commits, a person applies the mended one with
+  at its next start, and it gets no work until then.
+- When a wrong list keeps all machines from work, a person applies the mended one with
   `satelle apply --repair REASON --story ID`: see RUN.md.
 
 | Key | What it says |
@@ -811,6 +803,31 @@ url = "https://github.com/cli/cli/releases/download/v2.83.1/gh_2.83.1_linux_amd6
 sha256 = "0000000000000000000000000000000000000000000000000000000000000000"
 bin = ["gh_2.83.1_linux_amd64/bin/gh"]
 ```
+
+## A check of the factory's own
+
+Before a machine gets work it must pass its [machine check](RUN.md#check-a-machine): the tools, the agents, a push to each
+repository, and one script of the factory where it names one. The script is for what every machine needs and no file of the
+factory can name, such as a container engine or a database that answers:
+
+```toml
+[machine]
+check = "machine-ready"
+check_time = "1m"
+```
+
+- `machine-ready` is a file in `scripts/` that can be executed. `satelle check` and `satelle apply` refuse another name.
+- It runs in the folder of the factory, on every machine that serves, with the environment of the factory and no secret. It
+  runs again and again beside other work, so let it only look and change nothing.
+- Exit code 0 passes. Any other, 75 too, fails, and so does a script that has not ended after `check_time`. What it printed
+  is the reason that `satelle status` shows, so let it name what is missing and how to mend it.
+- A pass holds for 10 minutes. After a failure it runs again each minute.
+- It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs belongs to a
+  label instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
+
+Releases up to 2.3.233 do not have this. The first one that has it is the first whose `satelle help` lists
+`machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
+release.
 
 ## The workflow files
 
@@ -839,7 +856,7 @@ A file with `name` describes one workflow. Gates, principles, queues, groups and
 | `steps.NAME.principles` | The principles that the agent is given, by name. See "Principles". Only for a step with `agent`. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.command` | The script that does the step. |
 | `steps.NAME.person` | The person or role that does the step. |
-| `steps.NAME.writes` | For a command: that it leaves a commit or pushes, so the step goes only to a machine that can push, see "Remotes". The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
+| `steps.NAME.writes` | For a command: that it leaves a commit or pushes, which says so to whoever reads the workflow. The patterns are not enforced on a command. For an agent: the files it may write, as patterns. What it writes elsewhere is undone, and the step fails. What came with commits of the target branch during the step stays as git merged it. When git cannot merge a file by itself that the agent may not write, the step fails, the branch goes back to where the step started, and all that was written in the step is gone. |
 | `steps.NAME.commands` | The scripts the agent may run. |
 | `steps.NAME.branches` | The branches that the agent of this step may choose for the story, by name or as patterns, besides the one of the repository. See "The branch of a story". A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
 | `steps.NAME.secrets` | The secrets the command is given. |
@@ -1126,7 +1143,8 @@ no label.
   labels changes them at once.
 - The labels of a machine only add work, whether it was started from a remote or not, also when it is prime. It takes work
   that names one of them, work that names none, and work whose `label_wait` is over.
-- What a machine lacks still keeps work from it: an agent, a tool, a secret, a repository or the right to push. See
+- No label replaces the machine check: a machine that lacks an agent, a tool, a repository or the right to push gets no work
+  at all. A secret that it cannot read keeps only the work away that names it. See
   [What a machine needs](MACHINES.md#what-a-machine-needs).
 - A gate that names no labels has the labels and the `label_wait` of its step. It need not go to the same machine. The
   gates of a route follow the step that the item is at. `needs`, a gate with `room` and both scripts of a gate with `ask`

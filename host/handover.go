@@ -433,8 +433,10 @@ func (e entry) work() engine.Action {
 
 type keptFinding struct {
 	Until time.Time
-	Fault string `json:",omitempty"`
-	Reads bool   `json:",omitempty"`
+	Fault string    `json:",omitempty"`
+	At    time.Time `json:",omitzero"`
+	Again time.Time `json:",omitzero"`
+	None  bool      `json:",omitempty"`
 }
 
 type handover struct {
@@ -447,6 +449,9 @@ type handover struct {
 	Items     int                    `json:",omitempty"`
 	Unread    string                 `json:",omitempty"`
 	Found     map[string]keptFinding `json:",omitempty"`
+	Source    string                 `json:",omitempty"`
+	Parts     []string               `json:",omitempty"`
+	Passed    bool                   `json:",omitempty"`
 	Concealed []int                  `json:",omitempty"`
 }
 
@@ -487,8 +492,9 @@ func (f *Factory) fill(r *handover, l *loans) error {
 	f.able.mu.Lock()
 	r.Items, r.Unread, r.Found = f.able.items, f.able.unread, map[string]keptFinding{}
 	for need, found := range f.able.found {
-		r.Found[need] = keptFinding{found.until, found.fault, found.reads}
+		r.Found[need] = keptFinding{found.until, found.fault, found.at, found.again, found.none}
 	}
+	r.Source, r.Parts, r.Passed = f.able.listed, f.able.parts, f.able.passed
 	f.able.mu.Unlock()
 	concealed.Lock()
 	values, err := json.Marshal(concealed.values)
@@ -601,7 +607,7 @@ func (f *Factory) takeOver(ctx context.Context, r *handover, mine bool, unread e
 	}
 	if r != nil {
 		if mine {
-			f.takeKnown(r, tell)
+			f.takeKnown(ctx, r, tell)
 		}
 		open := f.Book.Begun(func(engine.Action) bool { return true })
 		for _, e := range r.Work {
@@ -617,7 +623,7 @@ func (f *Factory) takeOver(ctx context.Context, r *handover, mine bool, unread e
 	os.Remove(f.runtime(handedFile))
 }
 
-func (f *Factory) takeKnown(r *handover, tell func(string)) {
+func (f *Factory) takeKnown(ctx context.Context, r *handover, tell func(string)) {
 	var values []string
 	data, err := poured(r.Concealed)
 	if err == nil {
@@ -629,11 +635,19 @@ func (f *Factory) takeKnown(r *handover, tell func(string)) {
 	for _, value := range values {
 		conceal(value)
 	}
+	if r.Source != "" {
+		agents, err := f.agentsAt(ctx, r.Source)
+		tools, fault := f.toolsAt(ctx, r.Source)
+		if err := errors.Join(err, fault); err != nil {
+			tell("what the check of this machine was made of is not known: " + err.Error())
+		}
+		f.able.lists(r.Source, f.role.many(), agents, tools)
+	}
 	f.able.mu.Lock()
 	defer f.able.mu.Unlock()
-	f.able.items, f.able.unread = r.Items, r.Unread
+	f.able.items, f.able.unread, f.able.parts, f.able.passed = r.Items, r.Unread, r.Parts, r.Passed
 	for need, found := range r.Found {
-		f.able.found[need] = finding{found.Until, found.Fault, found.Reads}
+		f.able.found[need] = finding{at: found.At, again: found.Again, until: found.Until, fault: found.Fault, none: found.None}
 	}
 }
 

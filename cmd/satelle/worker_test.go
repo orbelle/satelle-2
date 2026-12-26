@@ -376,7 +376,7 @@ func TestAWorkerIsToldEachToolThatIsMissingOrOfAnotherVersion(t *testing.T) {
 		"fault  tool nib 2.0: "+filepath.Join(at, "nib")+" is not the right one: nib --version does not say 2.0: nib 1.9\n       fix: satelle worker nuc --tools\n",
 		"fault  tool pen 3: pen is not on the PATH\n       fix: satelle worker nuc --tools\n",
 		"ok     agent steady: works\n",
-		" has joined trial, and lacks tools: without nib, pen it does no script and gets no agent that may run scripts, and it does the work of its other agents")
+		" has joined trial, and lacks tools: it gets no work until it has nib, pen as the list has it")
 	if strings.Contains(out, "works for trial") {
 		t.Errorf("it says that the machine works for the factory:\n%s", out)
 	}

@@ -715,13 +715,10 @@ func (s *session) finish(ctx context.Context, d job) error {
 	if !s.current(a) {
 		return s.told(refuse("the result of attempt %d for %s came too late to count", a.Attempt, a.Item))
 	}
-	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred && d.report.Left == "" {
+	if a.Kind == KindCheck && d.report.Verdict == Cannot && !d.report.Barred {
 		return nil
 	}
 	if d.report.Lost != "" {
-		if a.Left = d.report.Left != ""; a.Left {
-			a.Worker = d.report.Left
-		}
 		return s.told(s.Book.lose(a, d.report.Lost, s.By))
 	}
 	return s.count(ctx, a, d.report)

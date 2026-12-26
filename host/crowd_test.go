@@ -1,7 +1,6 @@
 package host
 
 import (
-	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -33,10 +32,10 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	}
 	has := []string{repositoryOf("child"), remoteOf("child")}
 	for _, need := range has {
-		w.able.found[need] = finding{}
+		w.holdsAll(need)
 	}
 	other := func(o offer) {
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 	}
@@ -199,7 +198,7 @@ func TestAMachineThatTakesNothingForItsLoadIsNamedWhileItemsWait(t *testing.T) {
 		return due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })]
 	}
 	machines := func(full string) {
-		text, err := json.Marshal(offer{Items: 1, Full: full})
+		text, err := offerText(offer{Items: 1, Full: full})
 		must(t, err)
 		w.role.know([]cloud.Host{{ID: 1, This: true, Prime: true, Serves: true}, {ID: 2, Serves: true, Offer: text}})
 	}

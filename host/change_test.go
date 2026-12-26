@@ -82,6 +82,7 @@ func TestAProgramThatBreaksDuringTheWaitLapsesNothing(t *testing.T) {
 	w.edit(configFile, "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
 	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Hold")
 	w.apply()
+	w.checkPasses()
 	raise := func(id string) {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
@@ -146,6 +147,7 @@ func TestALoopThatEndedForAProgramThatThenBreaksIsBegunAgain(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.apply()
+	w.checkPasses()
 	r := w.replaceable(1)
 	ctx, cancel := context.WithCancel(t.Context())
 	done := make(chan error, 1)

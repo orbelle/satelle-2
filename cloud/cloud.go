@@ -208,6 +208,14 @@ var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged
 
 func SignedOut(reason string) bool { return signedOut.MatchString(reason) }
 
+const notInstalled = " is not installed on this machine"
+
+func NotInstalled(program string) string { return program + notInstalled }
+
+func Absent(reason string) bool { return strings.Contains(reason, notInstalled) }
+
+func Replaced(reason string) bool { return SignedOut(reason) || Absent(reason) }
+
 func StandIn(agents []Agent, name string) string {
 	named := func(name string) Agent {
 		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name == name })
@@ -217,7 +225,7 @@ func StandIn(agents []Agent, name string) string {
 		return agents[i]
 	}
 	a := named(name)
-	if a.Fallback == "" || a.State != Failing || !SignedOut(a.Reason) {
+	if a.Fallback == "" || a.State != Failing || !Replaced(a.Reason) {
 		return ""
 	}
 	if other := named(a.Fallback); other.State != Working && other.State != AtLimit {
@@ -422,6 +430,64 @@ func Lacking(lacks map[string]string) (all []Lack) {
 		}
 	}
 	return all
+}
+
+const (
+	CheckRuns   = "running"
+	CheckPassed = "passed"
+	CheckFailed = "failed"
+	CheckAgain  = "checked again"
+)
+
+type Part struct {
+	Name   string    `json:"name"`
+	Passed bool      `json:"passed"`
+	Due    bool      `json:"due,omitempty"`
+	Why    string    `json:"why,omitempty"`
+	At     time.Time `json:"at,omitzero"`
+}
+
+type Check struct {
+	State    string    `json:"state"`
+	At       time.Time `json:"at,omitzero"`
+	Parts    []Part    `json:"parts,omitempty"`
+	Answered []string  `json:"answered,omitempty"`
+}
+
+func (c Check) Lacks() (parts []Part) {
+	for _, p := range c.Parts {
+		if !p.Passed && p.Why != "" {
+			parts = append(parts, p)
+		}
+	}
+	return parts
+}
+
+func (c Check) Says() string {
+	var said []string
+	switch c.State {
+	case CheckPassed:
+		return ""
+	case CheckRuns:
+		return "its machine check has not ended"
+	case CheckAgain:
+		for _, p := range c.Parts {
+			if p.Due {
+				said = append(said, p.Name)
+			}
+		}
+		return strings.TrimSuffix("its machine check waits for what is checked again: "+strings.Join(said, ", "), ": ")
+	}
+	for _, p := range c.Lacks() {
+		said = append(said, p.Name+": "+p.Why)
+	}
+	return "its machine check has not passed: " + strings.Join(said, "; ")
+}
+
+func (h Host) Check() *Check {
+	var said struct{ Check *Check }
+	json.Unmarshal(h.Offer, &said)
+	return said.Check
 }
 
 func (h Host) Lacks() []Lack {

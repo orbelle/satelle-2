@@ -560,6 +560,7 @@ func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 	w.stories(-1)
 	w.parallel("", "")
 	w.sets("", "max_stories=2")
+	w.checkPasses()
 	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
 	now := time.Now()
 	offers := func(items int) {

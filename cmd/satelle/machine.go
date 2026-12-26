@@ -1,0 +1,32 @@
+package main
+
+import (
+	"fmt"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/host"
+)
+
+func (c call) machineCheck(f *host.Factory) error {
+	name, found, err := f.CheckMachine(c.ctx, c.args[0])
+	if err != nil {
+		return err
+	}
+	for _, p := range found.Parts {
+		line := p.Name + ": passed"
+		if !p.Passed {
+			line = p.Name + ": failed"
+		}
+		if p.Why != "" {
+			line += ": " + p.Why
+		}
+		if _, err := fmt.Fprintln(c.out, line); err != nil {
+			return err
+		}
+	}
+	if found.State != cloud.CheckPassed {
+		return fmt.Errorf("%s gets no work: %s", name, found.Says())
+	}
+	_, err = fmt.Fprintf(c.out, "the machine check of %s has passed\n", name)
+	return err
+}
