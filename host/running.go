@@ -126,11 +126,11 @@ func (c Config) with(r engine.Running, machine string) (Config, error) {
 	}
 	c.Machine.Items = r.Most(machine)
 	whole := engine.Parallel{}
-	if c.Parallel != nil {
+	if r.Paced = c.Parallel != nil; r.Paced {
 		whole = *c.Parallel
 	}
 	c.Parallel = nil
-	if whole.Limit, _ = strconv.Atoi(value(engine.RunningLimit)); whole.Limit != 0 {
+	if whole.Limit, _ = strconv.Atoi(value(engine.RunningLimit)); whole.Limit != 0 || r.Paced {
 		if fault := assume(&whole); fault != "" {
 			return c, engine.Refusal(fault)
 		}
@@ -280,6 +280,7 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 		return nil, err
 	}
 	r := f.inForce(c.written)
+	r.Paced = c.Parallel != nil
 	if machine != "" {
 		if machine, err = f.machineNamed(c, r, machine); err != nil {
 			return nil, err

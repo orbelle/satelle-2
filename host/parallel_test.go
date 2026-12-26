@@ -207,6 +207,95 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	}
 }
 
+func TestWithoutAHardLimitTheMachinesThatServeMakeTheNumber(t *testing.T) {
+	proc(t)
+	w := newSmall(t)
+	files := map[string]string{machinesFile: "[machines.work]\nalias = \"desk\"\n[machines.home]\nalias = \"box\"\n"}
+	for name, text := range farScripts() {
+		files["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(files)
+	w.parallel("items = 2\n", "items = 2\n"+strings.Replace(farAway, "most = 1", "most = 2", 1)+"[parallel]\n")
+	w.sets("work", "machine.items=3")
+	w.sets("home", "machine.items=1")
+	must(t, w.Book.StartRemote("rem_1", "far", "it is needed", satelle))
+	must(t, w.Book.JoinRemote("rem_1", "host 3", satelle))
+	home := offer{Items: 1, Remote: "rem_1"}
+	is := func(when string, want engine.Pace) {
+		t.Helper()
+		p := w.pace()
+		if !strings.Contains(p.Reason, want.Reason) {
+			t.Errorf("%s the reason is %q", when, p.Reason)
+		}
+		if want.Reason = p.Reason; p.Number != want.Number || p.Limit != want.Limit || p.Reach != want.Reach || p.By != want.By {
+			t.Errorf("%s it is %+v, and not %+v", when, p, want)
+		}
+	}
+	w.threeMachines(2, offer{Items: 2, Load: &cloud.Load{Number: 2, Most: 3, Why: "it is hot"}}, home)
+	is("with one that takes fewer for its load", engine.Pace{Number: 5, Limit: 6, Reach: 8, By: engine.ByLoad, Reason: "work takes 2 of at most 3, it is hot"})
+	w.threeMachines(2, offer{Items: 3}, home)
+	is("with 2, 3 and 1 places", engine.Pace{Number: 6, Limit: 6, Reach: 8, By: engine.ByMachines})
+
+	w.readyItems(7)
+	goes := func(id string) (who, why string) {
+		who, why, _ = w.assign(t.Context(), engine.Action{Item: id, Kind: engine.KindCommand, Step: "first"})
+		return who, why
+	}
+	for i, who := range []string{"host 1", "host 1", "host 2", "host 2", "host 2"} {
+		w.begin(fmt.Sprintf("sto_%d", i+1), who)
+	}
+	if who, why := goes("sto_6"); who != "host 3" {
+		t.Errorf("with one place free on the third machine the sixth goes to %q: %s", who, why)
+	}
+	w.begin("sto_6", "host 3")
+	if who, why := goes("sto_7"); who != "" || why != "the factory works on 6 of 6 items" {
+		t.Errorf("with all places taken the seventh goes to %q: %s", who, why)
+	}
+}
+
+func TestAMachineThatJoinsAddsItsPlacesUntilItLeaves(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "[parallel]\nhistory = \"2d\"\n", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	fl.bothWork()
+	a := fl.hosts[0]
+	number := func(want int) {
+		t.Helper()
+		a.until(fmt.Sprintf("the number is %d", want), func() bool {
+			now, err := a.Status(t.Context())
+			must(t, err)
+			return now.Parallel.Number == want && now.Parallel.Limit == want && now.Parallel.By == engine.ByMachines
+		})
+	}
+	places := func(s Status) []Line { return s.Places }
+	number(2)
+	a.raise("sto_3")
+	a.lists("sto_3", places, "the factory works on 2 of 2 items")
+
+	of := a.clone()
+	git(t, of.child, "remote", "set-url", "origin", fl.bare)
+	c := s.member(of, false)
+	_, err := c.Join(t.Context(), c.server, "")
+	must(t, err)
+	c.serve()
+	a.until("the third story is at work on the machine that joined", func() bool { return a.runs("sto_3") == "host 3" })
+	number(3)
+	fl.open("sto_3")
+	c.stop()
+	number(2)
+	a.raise("sto_4")
+	a.lists("sto_4", places, "the factory works on 2 of 2 items")
+	fl.open("sto_1", "sto_2", "sto_4")
+	if most := mostAtWork(t, a.events0()); most != 3 {
+		t.Errorf("%d were at work at once", most)
+	}
+	for _, e := range a.events0() {
+		if e.Operation == engine.OpRunningSet {
+			t.Errorf("a setting was changed: %s", e.Evidence)
+		}
+	}
+}
+
 func (w *trial) threeMachines(this int, work, home offer) {
 	w.t.Helper()
 	w.gauge.last = &cloud.Load{Number: this, Most: 24, Why: "it is hot"}
@@ -369,10 +458,20 @@ func TestAStoryIsParkedAtTheEndOfItsStep(t *testing.T) {
 }
 
 func TestFewerNewStoriesStartWhileManyWait(t *testing.T) {
+	for name, config := range map[string]string{
+		"with a hard limit": "room_after = \"15m\"\n[parallel]\nlimit = 3\nwaiting = 1\n",
+		"without one":       "items = 3\nroom_after = \"15m\"\n[parallel]\nwaiting = 1\n",
+	} {
+		t.Run(name, func(t *testing.T) { fewerStart(t, config) })
+	}
+}
+
+func fewerStart(t *testing.T, config string) {
+	t.Helper()
 	proc(t)
 	w := newSmall(t)
 	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"asked\"\n[steps.asked]\nperson = \"owner\"\npass = \"third\"\n[steps.third]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"})
-	w.parallel("items = 2\n", "room_after = \"15m\"\n[parallel]\nlimit = 3\nwaiting = 1\n")
+	w.parallel("items = 2\n", config)
 	refused := func(id string) string {
 		_, why, full := w.assign(t.Context(), engine.Action{Item: id, Kind: engine.KindCommand})
 		if (why != "") != (len(full) != 0) {

@@ -364,9 +364,9 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 		return false
 	}
 	if a.Kind != engine.KindCheck && f.paced(c, a) != "" {
-		byLoad := false
-		f.Book.View(func(_ engine.Applied, state engine.State) { byLoad = c.Parallel.Now(state.Pace).By == engine.ByLoad })
-		if !byLoad {
+		p, helps := f.parallel(c), false
+		f.Book.View(func(_ engine.Applied, state engine.State) { helps = p.Now(state.Pace).Short() })
+		if !helps {
 			return false
 		}
 	}
@@ -386,10 +386,8 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 	free, working := len(due), map[string]bool{}
 	if c.Parallel != nil {
 		working = f.atWork(c)
-		f.Book.View(func(_ engine.Applied, state engine.State) {
-			now := c.Parallel.Now(state.Pace)
-			free = min(now.History, now.Limit) - len(working)
-		})
+		p := f.parallel(c)
+		f.Book.View(func(_ engine.Applied, state engine.State) { free = p.Now(state.Pace).Allows() - len(working) })
 	}
 	for _, a := range due {
 		check := a.Kind == engine.KindCheck && len(a.Labels) != 0

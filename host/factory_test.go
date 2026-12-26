@@ -530,6 +530,8 @@ func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 		"[parallel]\nlimit = -1\n":                       "parallel.limit is -1",
 		"[parallel]\nlimit = 6\nleast = 2\n":             "parallel.least is 2",
 		"[parallel]\nlimit = 6\nwaiting = -1\n":          "parallel.waiting is -1",
+		"[parallel]\nleast = 2\n":                        "parallel.least is 2",
+		"[parallel]\nwaiting = -1\n":                     "parallel.waiting is -1",
 		"[parallel]\nlimit = 6\nmachines = 2\n":          "unknown key parallel.machines",
 		"[machine]\nitems = -1\n[parallel]\nlimit = 6\n": "machine.items is -1",
 	} {
@@ -540,6 +542,8 @@ func TestTheKeysOfParallelHaveDefaultsAndAreChecked(t *testing.T) {
 	for text, want := range map[string]engine.Parallel{
 		"[parallel]\nlimit = 6\n": {Limit: 6, History: 7 * day, Least: 5, Raise: day / 4, Waiting: 6},
 		"[parallel]\nlimit = 6\nhistory = \"2d\"\nleast = 3\nraise = \"2h\"\nwaiting = 1\n": {Limit: 6, History: 2 * day, Least: 3, Raise: day / 12, Waiting: 1},
+		"[parallel]\n": {History: 7 * day, Least: 5, Raise: day / 4},
+		"[parallel]\nhistory = \"2d\"\nleast = 3\nraise = \"2h\"\nwaiting = 1\n": {History: 2 * day, Least: 3, Raise: day / 12, Waiting: 1},
 	} {
 		if c, err := config(t, text); err != nil || *c.Parallel != want {
 			t.Errorf("AC7: %+v %v", c.Parallel, err)

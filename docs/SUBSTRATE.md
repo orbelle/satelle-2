@@ -25,19 +25,19 @@ restart and no story. They are kept in the ledger, which is in the database of t
 
 | Key | What it says | Without it |
 |---|---|---|
-| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit`. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". | `parallel.limit`, and 1 when that is not set |
-| `machine.dynamic` | Whether the load of the machine decides how many items it takes. With `false` it always takes up to `machine.items`: neither `machine.load`, `machine.pressure` nor the limits that `parallel.limit` brings count for it. `parallel.limit` and the history still do. | `true` |
-| `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". | with `parallel.limit` 85, else none |
-| `machine.load.memory` | The least free memory, in percent. | with `parallel.limit` 10, else none |
+| `machine.items` | How many items a machine works on at once, at least 1, and never more than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next". A machine that the service works at for several factories shares its places among them: see "How many items a machine takes". | `parallel.limit`, and 1 when that is not set |
+| `machine.dynamic` | Whether the load of the machine decides how many items it takes. With `false` it always takes up to `machine.items`: neither `machine.load`, `machine.pressure` nor the usual limits of the load count for it. `parallel.limit` and the history still do. | `true` |
+| `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". | 85 with `parallel.limit` or the table `parallel`, else none |
+| `machine.load.memory` | The least free memory, in percent. | 10 with `parallel.limit` or the table `parallel`, else none |
 | `machine.load.pressure.cpu` | The most CPU pressure, `avg10` in percent. | none |
 | `machine.load.pressure.memory` | The same for memory. | none |
 | `machine.load.pressure.io` | The same for input and output. | none |
-| `machine.load.down` | How long a measure stays past its limit before the machine takes one item less. | with `parallel.limit` `1m`, else none |
-| `machine.load.up` | How long all stay within their limits before it takes one item more. | with `parallel.limit` `3m`, else none |
+| `machine.load.down` | How long a measure stays past its limit before the machine takes one item less. | `1m` with `parallel.limit` or the table `parallel`, else none |
+| `machine.load.up` | How long all stay within their limits before it takes one item more. | `3m` with `parallel.limit` or the table `parallel`, else none |
 | `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. | none |
 | `machine.pressure.memory` | The same for memory. | none |
 | `machine.pressure.io` | The same for input and output. | none |
-| `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none |
+| `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 | `remotes.NAME.on` | Whether machines are started from the remote. With `false` none is started, neither by itself nor by a person, and each that is there is stopped once it has no work. | `true` |
 | `remotes.NAME.limit` | How many machines of the remote may be there at once, at least 1. | none, and no machine is started |
 
@@ -79,11 +79,11 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.work_grace` | How long the work of a machine that the server does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the server does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.room_after` | How long an item that is ready may find no machine with a free place before the page Active says that the factory is short of room. The same time holds for a machine that takes nothing at all for its load while items wait. Without the key there is no such row; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "Issues on Active" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
-| `parallel.limit` | Taken over once as a running setting, and then without effect: see "Running settings". The other keys of `parallel` stay here, and count only while that setting is set. |
+| `parallel.limit` | Taken over once as a running setting, and then without effect: see "Running settings". The other keys of `parallel` stay here. They count with that setting, and without it too: the table alone, also an empty one, lets the machines make the number. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories each of the two groups that are compared needs, and how many must end after a change of the history's number before it is lowered again, at least 3. Without it 5. |
 | `parallel.raise` | How long the history may hold the number down before one more is tried. Without it `6h`. A program from before this key cannot read it, as with `machine.follow_prime`. |
-| `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`. |
+| `parallel.waiting` | How many stories that have left the step at which they wait to start, the one that `waits` names or else the first, may be without a place before fewer new ones are started, at least 1. Without it `parallel.limit`, or else the sum of `machine.items` of the machines that serve. |
 | `repositories.NAME.path` | Where the repository is, from the root of the factory. |
 | `repositories.NAME.branch` | The branch its stories start from and land on, unless a step lets its agent choose another: see "The branch of a story". They start at the newest commit of it at the git remote, which is the remote that git names for this branch, or else `origin`. While the remote does not answer, the step waits. Without a remote they start from the local branch. |
 | `repositories.NAME.url` | The git address that a machine started with `satelle worker --start` clones it from when `path` is not there. It holds no sign-in. A program from before this key cannot read the file: set it only when every machine runs a release that knows it. |
@@ -375,6 +375,8 @@ the factory and are given, besides their secrets:
 - What waits for a repository without a commit at its git remote, or for the `limit` of an agent, starts none.
 - With `parallel.limit` one is started only while more machines let the factory work on more items. While the hard
   limit or the history holds the number down, none is.
+- With the table `parallel` and without `parallel.limit` one is started for work that waits when no machine has a free
+  place for it, up to `remotes.NAME.limit`. While the history holds the number down, none is.
 
 ### How many items a machine takes
 
@@ -442,13 +444,35 @@ up = "3m"
 
 ### How many stories a factory runs
 
+Satelle works out how many items the factory works on at once when it has the table `parallel` in `satelle.toml`, a hard
+limit, or both. With neither, each machine goes by its own number alone.
+
+**The machines make the number.** This is the way with the table and without the running setting `parallel.limit`. An
+empty table is enough, and its other keys count too:
+
+```toml
+[parallel]
+history = "7d"
+```
+
+Each machine that joins adds its own `machine.items`, and each one that leaves takes them away, without a change of a
+setting. The machines of remotes count like all others. A machine counts while it serves, may take work and lacks
+nothing that all work needs.
+
+Releases up to 2.3.218 do not have this. The first one that has it is the first whose `satelle status` says
+`places of the machines that serve` for such a factory. An earlier one counts the keys of `parallel` only with
+`parallel.limit`. See "Change how much runs" in RUN.md for how to change over.
+
+**A hard limit.** Whoever wants one number over all machines, for example for what the accounts of the agents bear, sets it:
+
 ```sh
 satelle setting parallel.limit=6 "What the accounts of the agents bear"
 ```
 
-With this running setting satelle works out how many items the factory works on at once. The number is the smallest of three:
+The number is the smallest of three:
 
-- The hard limit, `parallel.limit`. It is never exceeded, also when a machine joins, comes back or becomes prime.
+- The most: `parallel.limit` where it is set. This hard limit is never exceeded, also when a machine joins, comes back or
+  becomes prime. Without it, the sum of `machine.items` of the machines that serve.
 - The load: what is at work, and the free places of all machines that serve. The number of each machine comes from the
   load of that whole machine, as above. One that works on more than its number has no free place and takes none from
   another. No machine gets a new item while it has its number or more.
@@ -466,6 +490,9 @@ With this running setting satelle works out how many items the factory works on 
     lower the number at that moment. The time in which the load decides does not count.
   - When it allows more, for example because the stories that spoke against it are too old, its number rises to that at
     once.
+  - Without a hard limit it looks further than the machines that are there: up to their sum and what the remotes that are
+    on could still add. So it also says whether one more machine may be started. What it holds down stays so when a
+    machine joins or leaves.
 
 An item is at work from the start of a step to the end of it, with its gates. It is not while it waits for a person, an
 answer from outside or an agent, nor when its worker has stopped. One that cannot go on in the middle of its step, for
@@ -478,7 +505,13 @@ not at work, each one above `parallel.waiting` lowers the number for new ones by
 when nothing runs. Those that are set aside do not count.
 
 `satelle status` shows how many run and are parked, the number, the hard limit, and what decided
-the number. Each change of it is in `satelle log` as `parallel.changed`, with its reason.
+the number. Without a hard limit it says that the number comes from the machines:
+
+```
+3 run and 1 are parked, at most 6 now of the 6 places of the machines that serve, with no hard limit, by the machines: neither the load nor the history asks for fewer
+```
+
+Each change of it is in `satelle log` as `parallel.changed`, with its reason.
 
 ### A trial of a commit
 
