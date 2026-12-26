@@ -883,7 +883,7 @@ func TestTheRemotesOfTheFileAreInForceOnceTheyAreCommittedAndApplied(t *testing.
 	items := 8
 	far := engine.Remote{Check: "far-check", Start: "far-start", Stop: "far-stop", Key: "FAR_KEY", Secrets: []string{"FAR_TOKEN"}, Most: 7,
 		After: engine.Duration(time.Second), Idle: engine.Duration(2 * time.Second), Life: engine.Duration(time.Hour), Silent: engine.Duration(3 * time.Second),
-		Every: engine.Duration(4 * time.Second), Limit: engine.Duration(5 * time.Second), Tries: 6, By: []string{"ann"}, Labels: []string{"heavy"}, Items: &items}
+		Every: engine.Duration(4 * time.Second), Limit: engine.Duration(5 * time.Second), Tries: 6, By: []string{"ann"}, Labels: []string{"heavy"}, Items: &items, Limited: true}
 	var was map[string]engine.Remote
 	for _, on := range []string{"", "on = false\n", "on = true\n"} {
 		write(t, filepath.Join(w.Root, folder, remotesFile), "[remotes.far]\ncheck = \"far-check\"\nstart = \"far-start\"\nstop = \"far-stop\"\nkey = \"FAR_KEY\"\nsecrets = [\"FAR_TOKEN\"]\n"+on+

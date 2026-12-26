@@ -77,6 +77,18 @@ func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 	return s
 }
 
+func (p page) limitOf(s setting, name string) setting {
+	def := p.applied.Remotes()[name]
+	if !def.Limited {
+		return s
+	}
+	s.Note, s.Value = "from "+engine.RemotesFile, fmt.Sprint(def.Most)
+	if s.Set != nil {
+		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.RemotesFile + ", of the factory"
+	}
+	return s
+}
+
 func labelOf(key string) string {
 	switch key {
 	case engine.RunningDynamic:
@@ -145,9 +157,14 @@ func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
 	}
 	for _, k := range engine.RunningKeys {
 		label := map[string]string{engine.RemoteOn(engine.AnyRemote): "On", engine.RemoteLimit(engine.AnyRemote): "Limit"}[k.Name]
-		if label != "" {
-			own.Lines = append(own.Lines, p.setting(k, k.Of([]string{r.Name})[0], label, ""))
+		if label == "" {
+			continue
 		}
+		s := p.setting(k, k.Of([]string{r.Name})[0], label, "")
+		if s.Key == engine.RemoteLimit(r.Name) {
+			s = p.limitOf(s, r.Name)
+		}
+		own.Lines = append(own.Lines, s)
 	}
 	return p.offered(row, own)
 }
@@ -172,6 +189,9 @@ func (k *kept) judgeSettings(a cloud.Act) error {
 		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
 	}
 	_, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	if err == nil {
+		err = k.applied.Within(changes)
+	}
 	var refused engine.Refusal
 	if errors.As(err, &refused) {
 		return cloud.Refuse(http.StatusBadRequest, "%s.", err)

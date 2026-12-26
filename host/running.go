@@ -84,9 +84,6 @@ func writtenIn(dir string) (all []inFile, err error) {
 			tables(configFile, "remotes", func(name string, of any) {
 				add(configFile, "remotes."+name+".most", k, engine.RemoteLimit(name), "", pick(of, "most"))
 			})
-			tables(remotesFile, "remotes", func(name string, of any) {
-				add(remotesFile, engine.RemoteLimit(name), k, engine.RemoteLimit(name), "", pick(of, "limit"))
-			})
 		default:
 			add(configFile, k.Name, k, k.Name, "", pick(files[configFile], strings.Split(k.Name, ".")...))
 		}
@@ -261,6 +258,7 @@ type Setting struct {
 	Machine string     `json:",omitempty"`
 	Value   string     `json:",omitempty"`
 	Usual   bool       `json:",omitempty"`
+	From    string     `json:",omitempty"`
 	By      string     `json:",omitempty"`
 	At      *time.Time `json:",omitempty"`
 	Reason  string     `json:",omitempty"`
@@ -270,6 +268,26 @@ func settingOf(v engine.RunningValue) Setting {
 	s := Setting{Key: v.Key, Machine: v.Machine, Value: v.Value, By: v.By, Reason: v.Reason}
 	if !v.At.IsZero() {
 		s.At = &v.At
+	}
+	return s
+}
+
+func limitOf(name string, def engine.Remote, r engine.Running) Setting {
+	key := engine.RemoteLimit(name)
+	v, set := r.Of(key, "")
+	switch {
+	case def.Limited:
+		s := Setting{Key: key, Value: strconv.Itoa(def.Most), From: remotesFile, Reason: "written in " + remotesFile}
+		if set {
+			s.Reason += ", and the running setting " + v.Value + " is above it"
+		}
+		return s
+	case !set:
+		return Setting{Key: key, Usual: true}
+	}
+	s := settingOf(v)
+	if r.Taken {
+		s.From = engine.FromARunning
 	}
 	return s
 }
@@ -285,9 +303,14 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 			return nil, err
 		}
 	}
+	var remotes map[string]engine.Remote
+	f.Book.View(func(applied engine.Applied, _ engine.State) { remotes = applied.Remotes() })
+	names := slices.Sorted(maps.Keys(c.Remotes))
 	for _, k := range engine.RunningKeys {
-		for _, key := range k.Of(slices.Sorted(maps.Keys(c.Remotes))) {
-			if v, set := r.Of(key, machine); set {
+		for i, key := range k.Of(names) {
+			if k.Name == engine.RemoteLimit(engine.AnyRemote) {
+				all = append(all, limitOf(names[i], remotes[names[i]], r))
+			} else if v, set := r.Of(key, machine); set {
 				all = append(all, settingOf(v))
 			} else {
 				all = append(all, Setting{Key: key, Value: r.Usual(key, machine), Usual: true})
@@ -305,14 +328,24 @@ func (f *Factory) Settings(ctx context.Context, machine string) (all []Setting, 
 	return all, nil
 }
 
-func unusual(r engine.Running, remotes []string) (all []Setting) {
+func unusual(r engine.Running, remotes map[string]engine.Remote) (all []Setting) {
+	names := slices.Sorted(maps.Keys(remotes))
+	limits := map[string]Setting{}
+	for _, name := range names {
+		limits[engine.RemoteLimit(name)] = limitOf(name, remotes[name], r)
+	}
 	for _, v := range r.All() {
 		without := r.Usual(v.Key, v.Machine)
 		if of, set := r.Own(v.Key, ""); set && v.Machine != "" {
 			without = of.Value
 		}
-		if _, err := engine.RunningNamed(v.Key, remotes); err == nil && v.Value != without {
+		if _, err := engine.RunningNamed(v.Key, names); err != nil || v.Value == without {
+			continue
+		}
+		if s, limit := limits[v.Key]; !limit {
 			all = append(all, settingOf(v))
+		} else if s.From != remotesFile {
+			all = append(all, s)
 		}
 	}
 	return all

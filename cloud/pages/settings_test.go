@@ -303,3 +303,48 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		c.Wait("document.querySelector('.settings')?.textContent.includes('was carried out')")
 	}
 }
+
+func TestAnOpenedRemoteShowsTheLimitOfItsFileAndRefusesMore(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	applies := func(most int) {
+		t.Helper()
+		w.apply(func(set *engine.Set) {
+			staffedRoles(set)
+			set.Remotes = map[string]engine.Remote{"far": {Tries: 1, Most: most, Limited: true}}
+		})
+	}
+	const about, key = "remote far", "remote-far"
+	is := func(limit, line string) {
+		t.Helper()
+		if got, want := words(w.line(plants, key)), "far on 0 "+limit; got != want {
+			t.Errorf("the line is %q, and not %q", got, want)
+		}
+		w.has("the opened remote", w.openedAt(plants, key), line)
+	}
+	posts := func(value string) int {
+		t.Helper()
+		o, _ := w.formOfSettings(key, about, "ann")
+		got := w.post(o, "set.remotes.far.limit", value, "reason", "why")
+		if got.Code == http.StatusBadRequest {
+			w.has("the refusal", html.UnescapeString(got.Body.String()), "remotes.far.limit cannot be "+value+": the most is 3, the number in remotes.toml.")
+		}
+		return got.Code
+	}
+	applies(3)
+	w.takesOver()
+	is("3", "Limit 3 from remotes.toml")
+	if code := posts("4"); code != http.StatusBadRequest || len(w.source.acts) != 0 {
+		t.Errorf("a number above the file is answered %d, and stored is %+v", code, w.source.acts)
+	}
+	if code := posts("2"); code != http.StatusSeeOther || len(w.source.acts) != 1 {
+		t.Fatalf("a number below the file is answered %d, and stored is %+v", code, w.source.acts)
+	}
+	w.carriesOut(w.last())
+	is("2", "Limit 2 of the factory, set by ann at")
+	applies(1)
+	is("1", "Limit 1 instead of 2, held down by remotes.toml, of the factory, set by ann at")
+	if text := w.viewAs("ann", plants, key); !strings.Contains(text, `name="back" value="remotes.far.limit"`) {
+		t.Errorf("the running setting that is not in force cannot be taken back: %s", text)
+	}
+}

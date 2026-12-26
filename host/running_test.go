@@ -86,7 +86,7 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	refused("on nuc-one: machine.load and machine.pressure do not go together", "", "machine.pressure.cpu=30")
 }
 
-func TestTheValuesOfTheFilesAreTakenOverOnceAndThenHaveNoEffect(t *testing.T) {
+func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(t *testing.T) {
 	name, err := os.Hostname()
 	must(t, err)
 	remotes, rest := inRemotesFile(farAway)
@@ -146,6 +146,9 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndThenHaveNoEffect(t *testing.T) {
 		}
 		must(t, w.takeSettings(t.Context()))
 		was.Start = "far-check"
+		if own {
+			was.Most = 9
+		}
 		same("after an apply of other values", was)
 
 		none := strings.NewReplacer("limit = 1\n", "", "most = 1\n", "")
@@ -155,6 +158,9 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndThenHaveNoEffect(t *testing.T) {
 			w.put(files("[parallel]\nhistory = \"2d\"\n", "", none.Replace(farAway), ""))
 		}
 		was.Start = "far-start"
+		if own {
+			was.Most = 0
+		}
 		same("after an apply without the keys", was)
 
 		taken := 0
@@ -196,4 +202,10 @@ func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 		holds(t, w.Book.StartRemote("rem_1", "far", "", ann), "remotes.far.limit is not set")
 		must(t, w.takeSettings(t.Context()))
 	}
+	w.sets("", "remotes.far.limit=2")
+	w.Book.View(func(applied engine.Applied, state engine.State) {
+		if far := applied.RemoteStandings(state)[0]; far.Most != 2 {
+			t.Errorf("with a running setting alone the remote is %s", far)
+		}
+	})
 }

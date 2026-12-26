@@ -17,6 +17,7 @@ in force, and checks this again. Both refuse a key that is not on this page. A l
 `2h` or `5d`. NAME stands for a name the factory chooses.
 
 How much a machine and the factory take, and whether a remote is on, is in none of these files: see "Running settings".
+The most machines that a remote may have is in one: `limit` in `remotes.toml`.
 
 ## Running settings
 
@@ -39,7 +40,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.pressure.io` | The same for input and output. | none |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none |
 | `remotes.NAME.on` | Whether machines are started from the remote. With `false` none is started, neither by itself nor by a person, and each that is there is stopped once it has no work. | `true` |
-| `remotes.NAME.limit` | How many machines of the remote may be there at once, at least 1. | none, and no machine is started |
+| `remotes.NAME.limit` | How many machines of the remote may be there at once, at least 1. It is for having fewer than `limit` in `remotes.toml` says, and never more. | the number in `remotes.toml`; when that has none, no machine is started |
 
 - Each can be set for the factory. Those that begin with `machine.` can be set for one machine too, by its short or its
   full name, and that goes before. So the order is: the machine, the factory, and then the last column.
@@ -56,6 +57,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
   prime with a program that knows running settings takes over what the applied files say, once, and the ledger holds that
   as `running.taken`. Until then the files hold. After that such a key has no effect, also in a later commit, and
   `satelle check` names each one as a key to take out. See "Change how much runs" in RUN.md for when to do that.
+  `limit` in `remotes.toml` is the exception: it is not taken over, and each apply puts it in force. See "remotes.toml".
 
 ## satelle.toml
 
@@ -382,8 +384,8 @@ the factory and are given, besides their secrets:
     and not answered it stays for the looks, and `idle` counts. When it has ended by then, the next look goes to another
     machine and counts there.
   - When the machine that was started last from this remote was given its number, work that waits does not wait for `after`.
-  - The running setting `remotes.NAME.limit` counts a machine until its `stop` has passed. With 1 the next one starts
-    only then.
+  - A machine counts for the number in force, that of `limit` in `remotes.toml` or of the running setting
+    `remotes.NAME.limit`, until its `stop` has passed. With 1 the next one starts only then.
   - Such an end is not a failed one, unless the machine gave work back and finished none.
   - The ledger holds the count, and the next prime goes on with it. A machine keeps the number that its remote had when it
     was started.
@@ -610,7 +612,7 @@ may be left out.
 | `remotes.NAME.key` | The secret that holds the private half of a key for work. Only `start` is given it. May be left out: then each machine gets a pass of its own. |
 | `remotes.NAME.secrets` | The secrets that all three scripts are given. May be left out. |
 | `remotes.NAME.on` | Taken over once as a running setting, and then without effect: see "Running settings". |
-| `remotes.NAME.limit` | The same. |
+| `remotes.NAME.limit` | The most machines of the remote that may be there at once. May be left out: then the running setting `remotes.NAME.limit` alone says how many. |
 | `remotes.NAME.items` | How many items a machine may take before it is ended, at least 1. May be left out: then their number has no limit. See "Remotes". |
 | `remotes.NAME.after` | How long an item has waited for a machine before one is started for it. With `items` it does not always count, see "Remotes". |
 | `remotes.NAME.idle` | How long one may have no work before it is stopped. One that has done its `items` is stopped at once, see "Remotes". |
@@ -629,6 +631,7 @@ start = "box-start"
 stop = "box-stop"
 key = "WORKER_KEY"
 secrets = ["BOX_TOKEN"]
+limit = 2
 after = "2m"
 idle = "10m"
 life = "8h"
@@ -639,16 +642,25 @@ tries = 3
 ```
 
 - All keys but `on`, `limit`, `key`, `secrets`, `items`, `by` and `labels` are needed.
-- How many machines of a remote may be there is a running setting. A new remote starts none until it is set:
-  `satelle setting remotes.box.limit=2 REASON`.
+- **How many there may be.** `limit` is the most, and a commit that changes it counts from its apply. Satelle and
+  whoever may start and stop machines stay within it.
+  - The running setting `remotes.NAME.limit` is for having fewer for a while: `satelle setting remotes.box.limit=1 REASON`.
+    One above `limit` is refused. `satelle setting remotes.box.limit= REASON` takes it back, and `limit` holds again.
+  - A running setting from before that is above `limit` does not count. One that is not above it holds until it is taken
+    back, also when a later commit raises `limit`.
+  - Without `limit` the running setting alone says how many, and none is started until it is set.
+  - A lower number stops no machine that is there. No more are started until fewer are there than it says.
+  - `satelle status` and `satelle setting` say whether the number in force comes from `remotes.toml` or from a running setting.
+  - A program from before this release goes by the running setting alone, so update every machine and the server first.
+    A `limit` that such a program applied counts from the next apply.
 - `satelle remote off` is the quick stop. It switches off every remote, and `satelle remote on` ends that. One whose
   running setting `remotes.NAME.on` is `false` stays off until that setting is changed.
 - `satelle status` says for each remote whether it is on. When it is not, it says whether its setting or
   `satelle remote off` switched it off, who and when.
 - The file does not go together with the table `remotes` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
-- To move over, take the tables `remotes.NAME` out of `satelle.toml` and write them here in the same commit. `most` is taken
-  out once it is a running setting, and what was `limit` becomes `script_time`. The secrets stay in `satelle.toml`.
+- To move over, take the tables `remotes.NAME` out of `satelle.toml` and write them here in the same commit. `most`
+  becomes `limit`, and what was `limit` becomes `script_time`. The secrets stay in `satelle.toml`.
 - A program from before this file does not see it, and says nothing about it. When it applies the substrate, the factory
   has no remotes. When a newer one has applied it, an older prime starts them all the same, also those that are off,
   because it does not know running settings. So update every machine and the server first, and add the file after that.
