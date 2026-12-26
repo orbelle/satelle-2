@@ -88,8 +88,15 @@ func (b *Book) Head() (sequence uint64, hash string) {
 }
 
 func (b *Book) Restart() error {
+	return b.Replace(func() error { return nil })
+}
+
+func (b *Book) Replace(take func() error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := take(); err != nil {
+		return err
+	}
 	return b.anew()
 }
 

@@ -529,13 +529,15 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		if err := f.setAside(extra); err != nil {
 			return err
 		}
-		if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
-			return err
-		}
-		f.told = told{}
-		f.pending.forget()
-		err = f.Book.Restart()
-		f.restarts.Add(1)
+		err = f.Book.Replace(func() error {
+			if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
+				return err
+			}
+			f.told = told{}
+			f.pending.forget()
+			f.restarts.Add(1)
+			return nil
+		})
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}
