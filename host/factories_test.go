@@ -217,6 +217,7 @@ func TestAChangeThatIsTakenBackIsTakenBackInEveryFactory(t *testing.T) {
 			r := map[*trial]*replaceable{}
 			for _, w := range []*trial{busy, idle} {
 				w.apply()
+				w.checkPasses()
 				work := &work{done: make(chan struct{})}
 				s.works[w.Root] = work
 				w.lent = s.lend(work)

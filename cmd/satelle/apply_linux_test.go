@@ -74,3 +74,28 @@ func TestTheOwnerAppliesInPersonAtATerminal(t *testing.T) {
 		t.Errorf("AC6: status says %s", got)
 	}
 }
+
+func TestAPersonRepairsTheSubstrateWhileNoMachinePasses(t *testing.T) {
+	t.Parallel()
+	w := newRuledWorld(t)
+	w.edit("satelle.toml", "[machine]\n", "[machine]\ncheck = \"fit\"\n")
+	w.script(w.path("scripts/fit"), "echo no database here\nexit 1")
+	w.commit(w.factory, "Name a check that is wrong")
+	id := w.substrate("Change the plan", "make .satelle/skills/plan.md none | Plan it well.")
+	w.ok("hold", id, "the check is new")
+	if out, err := w.inPerson("apply", "--repair", "it needs a check", "--story", id); err != nil {
+		t.Fatalf("%v: %s", err, out)
+	}
+	w.serve()
+	other := w.story("Part one", part("one", "2", "2"))
+	w.until("no machine passes", func() bool { return strings.Contains(w.ok("status"), "no database here") })
+	w.script(w.path("scripts/fit"), "true")
+	w.commit(w.factory, "Mend the check")
+	if out, err := w.inPerson("apply", "--repair", "the check is broken", "--story", id); err != nil {
+		t.Fatalf("while no machine passes the repair is refused: %v: %s", err, out)
+	}
+	if _, said := w.lastApplied(); said.Brought.As != "repair" || said.Set.Source != w.head() {
+		t.Errorf("what is in force is %+v", said)
+	}
+	w.at("done", other)
+}

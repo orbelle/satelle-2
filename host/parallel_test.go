@@ -155,6 +155,7 @@ func (w *trial) pace() (p engine.Pace) {
 func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
+	w.checkPasses()
 	w.stories(4)
 	w.parallel("[machine]\n", "[machine]\n[parallel]\nlimit = 4\n")
 	start := time.Now()
@@ -193,7 +194,7 @@ func TestTheNumberOfEachMachineComesFromItsLoad(t *testing.T) {
 	}
 
 	other := func(takes int) json.RawMessage {
-		text, err := json.Marshal(offer{Items: takes, Load: &cloud.Load{Number: takes, Most: 4, Why: "it is hot"}})
+		text, err := offerText(offer{Items: takes, Load: &cloud.Load{Number: takes, Most: 4, Why: "it is hot"}})
 		must(t, err)
 		return text
 	}
@@ -341,9 +342,9 @@ func (w *trial) threeMachines(this int, work, home offer) {
 	for i, o := range []offer{work, home} {
 		o.Has = []string{repositoryOf("child"), remoteOf("child")}
 		for _, need := range o.Has {
-			w.able.found[need] = finding{}
+			w.holdsAll(need)
 		}
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(w.t, err)
 		hosts = append(hosts, cloud.Host{ID: int64(i + 2), Machine: []string{"work", "home"}[i], Serves: true, Offer: text})
 	}
@@ -510,6 +511,7 @@ func fewerStart(t *testing.T, config string) {
 	t.Helper()
 	proc(t)
 	w := newSmall(t)
+	w.checkPasses()
 	w.put(map[string]string{"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"asked\"\n[steps.asked]\nperson = \"owner\"\npass = \"third\"\n[steps.third]\ncommand = \"small\"\npass = \"last\"\n[steps.last]\nend = true\n"})
 	w.stories(3)
 	w.parallel("[machine]\n", "[machine]\n"+config)

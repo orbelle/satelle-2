@@ -1046,7 +1046,22 @@ func equipment(s host.Status) []section {
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
-	return []section{all, change, ill, old, lacking(s)}
+	return []section{all, change, ill, old, unchecked(s), lacking(s)}
+}
+
+func unchecked(s host.Status) section {
+	part := section{title: "machine check not passed"}
+	for _, u := range s.Unpassed {
+		if len(u.Lacks) == 0 {
+			part.rows = append(part.rows, []string{u.Machine, "", u.Why})
+			part.does = append(part.does, "")
+		}
+		for _, l := range u.Lacks {
+			part.rows = append(part.rows, []string{u.Machine, "", l.What, l.Why})
+			part.does = append(part.does, "satelle machine check "+u.Machine)
+		}
+	}
+	return part
 }
 
 func lacking(s host.Status) section {
@@ -1067,7 +1082,7 @@ func lacking(s host.Status) section {
 	if s.Joined != nil {
 		for _, h := range s.Joined.Hosts {
 			if !h.This {
-				add(cloud.NameOf(s.Joined.Hosts, h.ID), h.Lacks())
+				add(cloud.NameOf(s.Joined.Hosts, h.ID), host.WithoutParts(h.Lacks(), h.Check()))
 			}
 		}
 	}

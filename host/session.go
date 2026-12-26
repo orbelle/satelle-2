@@ -16,6 +16,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -127,7 +128,7 @@ func (f *Factory) begin(ctx context.Context, agent Agent, s session, env []strin
 	use := adapters[agent.Program]
 	program, err := f.finds(agent.Program)
 	if err != nil {
-		fault := fmt.Errorf("%s is not installed on this machine", agent.Program)
+		fault := errors.New(cloud.NotInstalled(agent.Program))
 		if why := f.begun.Tools[agent.Program]; why != "" {
 			fault = fmt.Errorf("%w: %s", fault, why)
 		}

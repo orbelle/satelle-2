@@ -165,7 +165,7 @@ func (s Start) bring(ctx context.Context) error {
 	if err == nil {
 		return nil
 	}
-	if why := tokenRefused(err.Error(), false); why != "" {
+	if why := tokenRefused(err.Error()); why != "" {
 		return errors.Join(err, s.tellsRefused(ctx, why))
 	}
 	return err

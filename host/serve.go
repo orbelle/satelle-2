@@ -105,6 +105,8 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	before, mine, unread := f.handedOver()
 	f.recall(time.Now())
 	os.Remove(f.runtime(lacksFile))
+	os.Remove(f.runtime(checkFile))
+	f.able.from = time.Now()
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
 	if err != nil {
@@ -212,18 +214,16 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 		}},
 		{every, f.keepingPlaces(tell)},
 		{looking, func(ctx context.Context) {
-			look := f.learnAlone
-			if f.role.many() {
-				look = f.learn
-			}
-			if err := look(ctx); err != nil && ctx.Err() == nil {
-				tell("what this machine can do is not known: " + err.Error())
-			}
-			if f.role.started {
-				for _, l := range f.lacking() {
-					tell("this machine lacks " + l.What + ": " + l.Why)
+			beside(func() {
+				if err := f.learn(ctx); err != nil && ctx.Err() == nil {
+					tell("what this machine can do is not known: " + err.Error())
 				}
-			}
+				if f.role.started {
+					for _, l := range f.lacking() {
+						tell("this machine lacks " + l.What + ": " + l.Why)
+					}
+				}
+			})
 		}},
 		{again, f.clearing(tell)},
 		{again, func(ctx context.Context) {
@@ -298,7 +298,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 		spreads[kind] = spread{f, local}
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
-	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: sight{f}, Every: every,
+	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: f, Every: every,
 		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Names: f.named,
 		Presence: func() engine.Presence {
 			p, err := f.presence()

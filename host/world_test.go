@@ -2,6 +2,7 @@ package host
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/pgtest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -149,6 +151,26 @@ func (w *trial) stories(most int) {
 	path := filepath.Join(w.Root, folder, machinesFile)
 	_, rest, _ := strings.Cut(read(w.t, w.Root, filepath.Join(folder, machinesFile)), "\n")
 	write(w.t, path, fmt.Sprintf("max_stories = %d\n", most)+rest)
+}
+
+func (w *trial) holdsAll(needs ...string) {
+	for _, need := range needs {
+		w.able.found[need] = finding{until: time.Now().Add(time.Hour)}
+	}
+	w.checkPasses()
+}
+
+func (w *trial) checkPasses() {
+	if w.able.parts == nil {
+		w.able.parts = []string{}
+	}
+}
+
+func offerText(o offer) ([]byte, error) {
+	if o.Check == nil {
+		o.Check = &cloud.Check{State: cloud.CheckPassed}
+	}
+	return json.Marshal(o)
 }
 
 func must(t *testing.T, err error) {

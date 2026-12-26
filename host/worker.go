@@ -696,24 +696,11 @@ func (w *newWorker) tool(ctx context.Context, name string, t Tool) (is bool) {
 }
 
 func (w *newWorker) without(agents map[string]Agent) error {
-	var scripts, programs, users []string
-	for _, name := range w.missing {
-		if of := usersOf(name, agents); of != nil {
-			programs, users = append(programs, name), append(users, of...)
-		} else {
-			scripts = append(scripts, name)
-		}
+	why := "it gets no work until it has " + strings.Join(w.missing, ", ") + " as the list has it"
+	if slices.ContainsFunc(w.missing, func(name string) bool { return usersOf(name, agents) != nil }) {
+		why += "; a program of an agent may be missing where the fallback of that agent answers"
 	}
-	var does []string
-	if len(scripts) != 0 {
-		does = append(does, "without "+strings.Join(scripts, ", ")+" it does no script and gets no agent that may run scripts, and it does the work of its other agents")
-	} else {
-		does = append(does, "it does the scripts")
-	}
-	if len(programs) != 0 {
-		does = append(does, "without "+strings.Join(programs, ", ")+" as the list has it, it does the work of "+strings.Join(users, ", ")+" only where the check above says that the agent works")
-	}
-	return errors.New(strings.Join(does, "; "))
+	return errors.New(why)
 }
 
 func (w *newWorker) trusts(ctx context.Context) error {
