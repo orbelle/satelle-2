@@ -1988,7 +1988,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. The image hands it to git, and git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. The image hands it to git, and the worker signs `gh` in with it in the commands of steps and gates. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 
@@ -2021,7 +2021,8 @@ gets a new one when one ends:
 
 A token of its own is still needed for a repository at another provider, for a push that changes files under
 `.github/workflows`, and for a script that calls git in a factory that names secrets: such a script takes the
-token as a secret.
+token as a secret. A token from the server does not sign `gh` in: a script that calls `gh` needs
+`SATELLE_GIT_TOKEN` on the worker, or a secret that signs `gh` in.
 
 ### A container that leads
 

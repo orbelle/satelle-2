@@ -23,6 +23,7 @@ var (
 		"/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
 		"host", "host.asked-again", "host.checked", "host.not-taken", "host.refused", "host.removed", "host.replaced", "host.seen", "host.set-aside", "host.",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE",
+		"hosts.yml",
 		"%s %q must be an origin (scheme, host, optional port; no path)",
 	}
 

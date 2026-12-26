@@ -357,6 +357,9 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 	for _, name := range []string{"ONE_TOKEN", "OTHER_LOGIN", "TRIAL_GIT_TOKEN", "TRIAL_COLOUR"} {
 		t.Setenv(name, "a-value")
 	}
+	t.Setenv("GH_CONFIG_DIR", "")
+	t.Setenv(gitToken, "the-token-for-git-1414")
+	t.Setenv("SATELLE_FACTORY_URL", "https://git.example.com/team/factory.git")
 	for _, started := range []bool{false, true} {
 		w := newSmall(t)
 		other := strings.NewReplacer("coder", "other", "\"one\"", "\"two\"").Replace(coder)
@@ -376,6 +379,9 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 			if got := strings.Contains(env, name+"=a-value\n"); got != want {
 				t.Errorf("AC5: started %v, the agent has %s: %v", started, name, got)
 			}
+		}
+		if started && (strings.Contains(env, "the-token-for-git-1414") || !strings.Contains(env, "GH_CONFIG_DIR=\n")) {
+			t.Error("an agent of a started machine is given the token for git or a sign-in for gh")
 		}
 	}
 }

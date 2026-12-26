@@ -118,7 +118,7 @@ func TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd(t
 	w := newWorld(t)
 	w.github = githubtest.New(t)
 	f := &forge{GitHub: w.github}
-	host, api := gitHost(t, w.remotes, f.good), w.github.Listener.Addr().String()
+	host, api := gitHost(t, w.remotes, f.good, nil), w.github.Listener.Addr().String()
 	f.address = oneAddress(t, func() string { return host.Listener.Addr().String() }, func() string { return api })
 	w.github.URL = "http://" + f.address
 	w.github.Installs(7, "acme", []string{"ann-at-github"}, githubtest.Repository{ID: 71, Name: "acme/trial"}, githubtest.Repository{ID: 72, Name: "acme/child"})
