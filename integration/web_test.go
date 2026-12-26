@@ -310,7 +310,7 @@ func TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer(t *testi
 	w.await("the page asks whether the brig leaves", func() bool {
 		page = w.item("/f/trial/needs?open=" + id)
 		action = form.FindStringSubmatch(page.Body)
-		return action != nil
+		return action != nil && strings.HasPrefix(page.URL.Path, "/f/trial/needs/")
 	})
 	if said := shown(page.Body); !regexp.MustCompile(`Shall the brig leave\? who.*Sail The ship leaves today\. Scuttle The ship is given up\. .*Open the story that waits: The brig`).MatchString(said) {
 		t.Errorf("the page shows the question as:\n%s", said)
