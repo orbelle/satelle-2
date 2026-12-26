@@ -102,12 +102,13 @@ type Parallel struct {
 	Parked int
 	Number int
 	Limit  int
+	Reach  int `json:",omitempty"`
 	By     string
 	Reason string
 }
 
 func (p Parallel) String() string {
-	return engine.Pace{Number: p.Number, Limit: p.Limit, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
+	return engine.Pace{Number: p.Number, Limit: p.Limit, Reach: p.Reach, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
 }
 
 type Line struct {
@@ -274,6 +275,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	there, gone := f.fleet(joined)
 	var named []string
 	limited, running := map[piece]bool{}, f.inForce(c.written)
+	var parallel engine.Parallel
+	if running.Paced = c.Parallel != nil; running.Paced {
+		parallel = f.parallel(c)
+	}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
 			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
@@ -358,8 +363,8 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Troubles = query.Listed(applied, state, due, time.Now(), gone)
 		s.Views = troubled(s.Views, s.Troubles)
 		if c.Parallel != nil {
-			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
-			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
+			now, flow := parallel.Now(state.Pace), applied.Flow(state, time.Now())
+			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.Reach, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)

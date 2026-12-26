@@ -55,6 +55,7 @@ func (p page) running(m machine) (dynamic, most string) {
 
 func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 	r := p.applied.Running
+	r.Paced = p.state.Pace.Reach != 0
 	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
 	if v, set := r.Of(key, machine); set {
 		s.Set, s.Own = &v, v.Machine == machine

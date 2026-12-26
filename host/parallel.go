@@ -22,7 +22,7 @@ func assume(p *engine.Parallel) string {
 	switch {
 	case p.Least < 3:
 		return fmt.Sprintf("parallel.least is %d, and fewer than 3 stories tell nothing", p.Least)
-	case p.Waiting < 1:
+	case p.Waiting < 0:
 		return fmt.Sprintf("parallel.waiting is %d, and the least is 1", p.Waiting)
 	}
 	return ""
@@ -137,7 +137,43 @@ func (f *Factory) paced(c Config, a engine.Action) string {
 	return why
 }
 
-func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
+func (f *Factory) parallel(c Config) engine.Parallel {
+	p := *c.Parallel
+	if p.Limit != 0 {
+		return p
+	}
+	r, came := f.inForce(c.written), map[string]int{}
+	for _, h := range f.role.known() {
+		if _, ok := f.offerOf(h); !ok || !h.Serves || h.Gone || h.TakesNone() || h.Cannot() != "" {
+			continue
+		}
+		came[f.remoteAt(h)]++
+		if h.This {
+			p.Limit += c.Machine.Items
+		} else {
+			p.Limit += r.Most(h.Machine)
+		}
+	}
+	p.Limit = cmp.Or(p.Limit, c.Machine.Items)
+	p.Reach, p.Waiting = p.Limit, cmp.Or(p.Waiting, p.Limit)
+	f.Book.View(func(applied engine.Applied, state engine.State) {
+		for name, def := range applied.Remotes() {
+			if offNow(applied, state, name) != "" {
+				continue
+			}
+			more := def.Most
+			for id, n := range came {
+				if run := state.Remotes[id]; run != nil && run.Name == name {
+					more -= n
+				}
+			}
+			p.Reach += max(0, more) * r.Most("")
+		}
+	})
+	return p
+}
+
+func (f *Factory) pacedBy(c Config, a engine.Action) (why string, short bool) {
 	if c.Parallel == nil || a.NoPlace {
 		return "", false
 	}
@@ -148,12 +184,13 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
 	}
 	working := f.atWork(c)
 	delete(working, a.Item)
+	p := f.parallel(c)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		pace := c.Parallel.Now(state.Pace)
+		pace := p.Now(state.Pace)
 		most := pace.Number
 		if len(working) >= most {
 			why = fmt.Sprintf("the factory works on %d of %d items", len(working), most)
-			load = pace.By == engine.ByLoad
+			short = pace.Short()
 			return
 		}
 		it := state.Items[a.Item]
@@ -162,11 +199,11 @@ func (f *Factory) pacedBy(c Config, a engine.Action) (why string, load bool) {
 			return
 		}
 		waiting := applied.Flow(state, now).Waiting
-		if fewer := max(1, most-max(0, waiting-c.Parallel.Waiting)); len(working) >= fewer {
+		if fewer := max(1, most-max(0, waiting-p.Waiting)); len(working) >= fewer {
 			why = fmt.Sprintf("the factory works on %d items, and starts a new one below %d while %d begun ones wait", len(working), fewer, waiting)
 		}
 	})
-	return why, load
+	return why, short
 }
 
 func (f *Factory) capacity(c Config) (number int, why string) {
@@ -222,13 +259,17 @@ func (f *Factory) notePace(ctx context.Context) error {
 	}
 	var pace engine.Pace
 	var changed bool
+	var p engine.Parallel
+	if c.Parallel != nil {
+		p = f.parallel(c)
+	}
 	load, why := f.capacity(c)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		if c.Parallel == nil {
 			pace, changed = engine.Pace{Reason: "parallel is not set any more"}, state.Pace.Limit != 0
 			return
 		}
-		pace, changed = applied.Pace(state, time.Now(), *c.Parallel, load, why)
+		pace, changed = applied.Pace(state, time.Now(), p, load, why)
 	})
 	if !changed {
 		return nil

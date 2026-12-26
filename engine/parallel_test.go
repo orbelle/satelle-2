@@ -386,3 +386,46 @@ func TestAC4AHeldStoryIsNewUntilItLeavesTheStepWhereStoriesWait(t *testing.T) {
 	w.at("sto_1", "plan")
 	counts(false, Flow{Parked: 1, Waiting: 1}, "past the backlog")
 }
+
+func TestTheHistoryIsJudgedPastThePlacesOfTheMachines(t *testing.T) {
+	t.Parallel()
+	f := newFactory(t, Parallel{Limit: 2, Reach: 6, History: Duration(7 * 24 * time.Hour), Least: 3, Raise: Duration(6 * time.Hour), Waiting: 2})
+	is := func(when string, number, history int, by string) {
+		t.Helper()
+		if got := f.asks(); got.Number != number || got.History != history || got.By != by {
+			t.Fatalf("%s it is %+v, and not %d by %s with a history that allows %d", when, got, number, by, history)
+		}
+	}
+	is("with nothing that ended", 2, 6, ByMachines)
+	f.slowed()
+	is("after the first lowering", 2, 5, ByMachines)
+	f.pass(10 * time.Hour)
+	is("while the history holds nothing back", 2, 5, ByMachines)
+	for want := 4; want >= 2; want-- {
+		for range f.Least {
+			f.together("small", 1, 10*time.Minute)
+		}
+		is("after one more lowering", 2, want, map[bool]string{true: ByHistory, false: ByMachines}[want == 2])
+	}
+	f.pass(5 * time.Hour)
+	is("before the time to try one more", 2, 2, ByHistory)
+	f.pass(time.Hour)
+	is("when one more may be tried", 2, 3, ByMachines)
+
+	f.Limit, f.Reach, f.load = 4, 8, 4
+	is("when a machine joined", 3, 3, ByHistory)
+	f.Limit, f.Reach, f.load = 1, 5, 1
+	_, state := f.fold()
+	if now := f.Now(state.Pace); now.Number != 1 || now.Limit != 1 || now.Allows() != 3 {
+		t.Errorf("as soon as machines left it is %+v", now)
+	}
+	is("when machines left", 1, 3, ByMachines)
+	f.Limit, f.Reach, f.load = 4, 8, 4
+	is("when they came back", 3, 3, ByHistory)
+
+	hard := Parallel{Limit: 4}
+	_, state = f.fold()
+	if now := hard.Now(state.Pace); now.By != ByLimit || now.Number != 4 {
+		t.Errorf("as soon as a hard limit is set it is %+v", now)
+	}
+}
