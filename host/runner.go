@@ -328,13 +328,22 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	free, attached := done, ""
+	free, attached, signIn := done, "", ""
 	defer func() {
 		if err != nil {
 			free()
 			os.RemoveAll(attached)
+			os.RemoveAll(signIn)
 		}
 	}()
+	base := f.environ(s.config)
+	if signIn, err = f.signsGhIn(); err != nil {
+		return nil, nil, false, err
+	}
+	if signIn != "" {
+		base = without(base, ghTokens)
+		s.env = append(s.env, "GH_CONFIG_DIR="+signIn)
+	}
 	for _, name := range a.Secrets {
 		value, err := f.read(ctx, name, s.config.Secrets[name])
 		if err != nil {
@@ -363,7 +372,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	if err != nil {
 		return nil, nil, false, err
 	}
-	commands := engine.Commands{Base: f.environ(s.config), Env: s.env, Through: through, Work: f.workDir, Hide: veil,
+	commands := engine.Commands{Base: base, Env: s.env, Through: through, Work: f.workDir, Hide: veil,
 		Scripts: func(string) string { return filepath.Dir(scriptIn(s.substrate, a.Command)) }}
 	if a.Raises != nil {
 		if err = os.Mkdir(filepath.Join(scratch, raiseFolder), 0o700); err != nil {
@@ -381,7 +390,7 @@ func (f *Factory) script(ctx context.Context, a engine.Action) (_ *child, done f
 	}
 	named := a
 	named.Command = filepath.Base(a.Command)
-	c := &child{file: file, scratch: scratch, attached: attached}
+	c := &child{file: file, scratch: scratch, attached: attached, signIn: signIn}
 	cmd, out, err := commands.Command(context.Background(), named, scratch)
 	if err == nil {
 		defer out.Close()
@@ -415,8 +424,7 @@ func (f *Factory) command(ctx context.Context, a engine.Action) (engine.Report, 
 	if err := c.wait(ctx); err != nil {
 		return engine.Report{}, err
 	}
-	defer os.RemoveAll(c.scratch)
-	defer os.RemoveAll(c.attached)
+	defer c.clear()
 	code, err := c.outcome()
 	if code == noProgram {
 		f.able.forgetTools()

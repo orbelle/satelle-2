@@ -318,6 +318,47 @@ echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed",
 	}
 }
 
+func TestACommandThatGoesOnUnderTheNewProgramKeepsGhSignedInUntilItEnds(t *testing.T) {
+	const token = "the-token-for-git-1618"
+	s, stage := newSite(t, cloudtest.Migrated(t)), t.TempDir()
+	givesGh(t, token, "https://git.example.com/team/factory.git")
+	m := s.lone(map[string]string{"scripts/small": "#!/bin/sh\nset -e\nprintf %s \"$GH_CONFIG_DIR\" > " + stage + "/part\nmv " + stage + "/part " + stage + "/folder\nwhile test ! -e " + stage +
+		"/open; do sleep 0.05; done\ngh auth token --hostname git.example.com > " + stage + "/given\n"}, begun{})
+	m.remote("")
+	left, err := m.signsGhIn()
+	must(t, err)
+	another := &Factory{Root: t.TempDir()}
+	another.role.started = true
+	others, err := another.signsGhIn()
+	must(t, err)
+	t.Cleanup(func() { os.RemoveAll(left); os.RemoveAll(others) })
+	m.serveNext(takes)
+	m.raise("sto_gh")
+	m.until("the step runs", func() bool { return exists(filepath.Join(stage, "folder")) })
+	folder := read(t, stage, "folder")
+	if exists(left) || !exists(others) || folder == left || !exists(folder) {
+		t.Errorf("what a serve that was killed left is there: %v; that of another factory: %v; that of the step: %v", exists(left), exists(others), exists(folder))
+	}
+	m.handsOver()
+	if strings.Contains(read(t, m.runtime(), handedFile), token) {
+		t.Error("the record of the change holds the token")
+	}
+	m.serveNext(takes)
+	m.until("the record is taken", func() bool { return !exists(m.runtime(handedFile)) })
+	m.checksEnd()
+	write(t, filepath.Join(stage, "open"), "")
+	m.once("sto_gh")
+	if got := read(t, stage, "given"); got != token+"\n" {
+		t.Errorf("gh has %q", got)
+	}
+	m.until("the sign-in of the step is gone", func() bool { return !exists(folder) })
+	for _, e := range m.events0() {
+		if strings.Contains(e.Evidence, token) {
+			t.Errorf("the ledger holds %s", e.Evidence)
+		}
+	}
+}
+
 func (m *member) nothingIsLeft(pid int) {
 	m.t.Helper()
 	if !dead(pid) || (group{id: pid}).alive() {
