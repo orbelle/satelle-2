@@ -239,6 +239,7 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 	const (
 		judged    = "machine.load"
 		assumed   = "parallel"
+		paced     = "parallel without a limit"
 		pressure  = "machine.pressure"
 		unlimited = "no limit"
 	)
@@ -246,6 +247,7 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 		unlimited: "[machine]\nitems = 3\n",
 		judged:    "[machine]\nitems = 3\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n",
 		assumed:   "[parallel]\nlimit = 3\n",
+		paced:     "[machine]\nitems = 3\n[parallel]\n",
 		pressure:  "[machine]\nitems = 3\n[machine.pressure]\ncpu = 30\n",
 	}
 	for name, c := range map[string]struct {
@@ -253,9 +255,9 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 		with     []string
 		all      bool
 	}{
-		"dynamic is false":          {"[machines.\"this.lan\"]\ndynamic = false\n", []string{judged, assumed, pressure}, true},
+		"dynamic is false":          {"[machines.\"this.lan\"]\ndynamic = false\n", []string{judged, assumed, paced, pressure}, true},
 		"dynamic is true":           {"[machines.\"this.lan\"]\ndynamic = true\n", []string{judged}, false},
-		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, pressure, unlimited}, false},
+		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, paced, pressure, unlimited}, false},
 		"only another one is named": {"[machines.other]\ndynamic = false\n", []string{judged}, false},
 	} {
 		for _, of := range c.with {
@@ -271,7 +273,7 @@ func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
 				write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
 				start := time.Now()
 				items, refused := 3, of == pressure && !c.all
-				if (of == judged || of == assumed) && !c.all {
+				if (of == judged || of == assumed || of == paced) && !c.all {
 					items = 1
 				}
 				config, err := w.Config(t.Context())

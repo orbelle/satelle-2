@@ -62,7 +62,8 @@ containers, and `systemctl --user status satelle` the processor time and memory 
 Change one thing, and watch it for a day before the next.
 
 1. **The most stories of a machine.** `machine.items` is the most that a machine takes at once, and `parallel.limit` the
-   most of the whole factory. Begin low: this limit holds before any load is measured. See
+   most of the whole factory. With the table `parallel` in `satelle.toml` you may leave `parallel.limit` out: then each
+   machine that joins adds its own places. Begin low: this limit holds before any load is measured. See
    [Change how much runs](RUN.md#change-how-much-runs).
 2. **The limits of its load.** Below its most, a machine takes fewer items while it is busy. `machine.load.cpu` and
    `machine.load.memory` limit the use, and `machine.load.pressure.cpu`, `machine.load.pressure.memory` and

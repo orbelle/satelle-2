@@ -400,6 +400,35 @@ func TestOneMoreMachineIsSoughtOnlyWhereItHelps(t *testing.T) {
 	if waits := w.awaiting(t.Context()); len(waits) != 2 {
 		t.Errorf("AC2: 3 of at most 5 are at work, and %+v seek a machine", waits)
 	}
+
+	scripts := map[string]string{}
+	for name, text := range farScripts() {
+		scripts["scripts/"+name] = "#!/bin/sh\n" + text
+	}
+	w.put(scripts)
+	limits("[parallel]\nlimit = 5\n", strings.Replace(farAway, "most = 1", "most = 2", 1)+"[parallel]\n")
+	other(false, busy)
+	if p := w.pace(); p.By != engine.ByMachines || p.Number != 2 {
+		t.Fatalf("%+v", p)
+	}
+	for _, id := range []string{"sto_5", "sto_6"} {
+		due, err := w.Book.Due()
+		must(t, err)
+		sh.loop.Take(due[slices.IndexFunc(due, func(a engine.Action) bool { return a.Item == id })])
+	}
+	asks("without a hard limit all places of the machines are taken", "", true)
+	if waits := w.awaiting(t.Context()); len(waits) != 3 {
+		t.Errorf("without a hard limit %+v seek a machine", waits)
+	}
+	must(t, w.Book.Note(engine.OpParallel, "", engine.Pace{Number: 2, Limit: 2, History: 4, Reach: 6, By: engine.ByMachines, Reason: "it is so"}, satelle))
+	if waits := w.awaiting(t.Context()); len(waits) != 1 {
+		t.Errorf("3 are at work, the history allows 4, and %+v seek a machine", waits)
+	}
+	must(t, w.Book.Note(engine.OpParallel, "", engine.Pace{Number: 2, Limit: 2, History: 2, Reach: 6, By: engine.ByHistory, Reason: "more finished no more"}, satelle))
+	asks("without a hard limit the history holds it back", "", false)
+	other(true, free)
+	must(t, w.Book.Note(engine.OpParallel, "", engine.Pace{Number: 4, Limit: 4, History: 8, Reach: 8, By: engine.ByMachines, Reason: "it is so"}, satelle))
+	asks("without a hard limit another machine has a free place", "", false)
 	if newSmall(t).seeksForThird(noPlace) {
 		t.Error("a step without a place that waits for its turn seeks a machine")
 	}
@@ -437,6 +466,32 @@ func TestARemoteLetsAFactoryWithAHardLimitWorkOnMoreAndNeverOnTooMany(t *testing
 	a.firstRemote("has ended", func(r engine.RemoteRun) bool { return !r.Ended.IsZero() })
 	if !a.ended(waits) || mostAtWork(t, a.events0()) != 2 || len(a.remotesNow()) != 1 {
 		t.Errorf("AC2: %+v", a.remotesNow())
+	}
+}
+
+func TestWithoutAHardLimitARemoteIsStartedWhenNoMachineHasAPlace(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.far(1, "[parallel]\n"+passed)
+	a := fl.hosts[0]
+	a.raise("sto_1")
+	a.until("the prime works", a.started("sto_1"))
+	a.raise("sto_2")
+	r := a.firstRemote("is started", func(engine.RemoteRun) bool { return true })
+	if !strings.Contains(r.Reason, "sto_2") || !strings.Contains(r.Reason, "the factory works on 1 of 1 items") {
+		t.Errorf("it is started because %s", r.Reason)
+	}
+	fl.comesAs(r.ID)
+	a.until("the remote works", func() bool { return a.runs("sto_2") == "host 2" })
+	a.raise("sto_3")
+	a.lists("sto_3", func(s Status) []Line { return s.Places }, "the factory works on 2 of 2 items")
+	a.until("the third waits longer than a remote needs to be started", func() bool { return a.waitsSince("sto_3", 3*time.Second) })
+	if all := a.remotesNow(); len(all) != 1 {
+		t.Errorf("past the limit of the remote %+v were started", all)
+	}
+	fl.open("sto_2", "sto_1", "sto_3")
+	if who := a.did("sto_2", engine.OpStarted)[0].Worker; who != "host 2" || mostAtWork(t, a.events0()) != 2 {
+		t.Errorf("the second was done by %s, and %d were at work at once", who, mostAtWork(t, a.events0()))
 	}
 }
 

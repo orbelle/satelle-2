@@ -556,6 +556,26 @@ and `remotes.toml`. Move over in this order:
    taken over from it before, take that back, or it holds when `limit` is raised:
    `satelle setting remotes.NAME.limit= REASON`.
 
+**Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
+let each machine add its own places instead, change over in this order:
+
+1. Update every machine first. A prime of an earlier release then counts neither the history nor `parallel.waiting`.
+2. Set `machine.items` where it is not set. Until now `parallel.limit` counted there, and without both a machine takes 1.
+3. See that the applied `satelle.toml` has the table `parallel`. An empty one is enough, and its other keys go on.
+4. Take the hard limit back. These are the commands of 2 and 4:
+
+   ```sh
+   satelle setting machine.items=4 "What a machine bears"
+   satelle setting parallel.limit= "The machines make the number"
+   ```
+
+`satelle status` then says `places of the machines that serve`, and names no hard limit. A machine that joins raises the
+number, one that leaves lowers it, and a remote is started when no machine has a free place. A factory that has the table
+and no `parallel.limit` already changes in this way with the update. To go back, set `parallel.limit` again.
+Releases up to 2.3.223 do not have this. The first one that has it is the first whose `satelle status` says
+`places of the machines that serve` for such a factory.
+See [How many stories a factory runs](SUBSTRATE.md#how-many-stories-a-factory-runs).
+
 ## Start a schedule now or put it on hold
 
 ```sh

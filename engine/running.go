@@ -161,6 +161,7 @@ type runningPlace struct{ key, machine string }
 
 type Running struct {
 	Taken  bool
+	Paced  bool
 	values map[runningPlace]RunningValue
 }
 
@@ -221,7 +222,7 @@ func (r Running) Usual(key, machine string) string {
 		return cmp.Or(limit.Value, "1")
 	case key == RunningDynamic || strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
 		return "true"
-	case limit.Value != "" && !r.Judges(machine):
+	case (limit.Value != "" || r.Paced) && !r.Judges(machine):
 		return runningAssumed[key]
 	}
 	return ""
