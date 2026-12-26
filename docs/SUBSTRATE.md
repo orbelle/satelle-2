@@ -48,9 +48,12 @@ restart and no story. They are kept in the ledger, which is in the database of t
   those that are set count.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.
-- Only a person with the right `answer` changes one, and no agent. A change needs a reason. A value that cannot be is
-  refused, also when it does not go together with what one machine has set.
-- `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why.
+- A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
+  factory and for one machine. The agent of a step, a script and an AI client do not.
+- A change needs a reason. A value that cannot be is refused, also when it does not go together with what one machine has
+  set. That holds for the orchestrator as for a person.
+- `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why. One of the
+  orchestrator is named as such, as in `claude as orchestrator`.
 - `satelle status` lists each value that is not the usual one, with who set it and when.
 - A machine that does not reach the server goes on with the last ones that it had.
 - **Taken over from the files.** They were once keys of `satelle.toml`, `machines.toml` and `remotes.toml`. The first
@@ -144,7 +147,7 @@ which rights each has is the choice of the factory. The rights are these:
 | `see` | See everything of the factory. It includes `follow`. |
 | `contribute` | Revise, move, hold and take off hold the stories that one contributes to, and answer a gate or a step of them that asks a person. It includes `see`, raising a request and leaving the orchestrator a message, and nothing else of `change`. |
 | `change` | Write to the agent about any request, and raise a draft of the talk as a story. Raise, revise, tag, try, move, order and hold stories, answer a gate or a step that asks a person, add, pass and withdraw an action, answer one that waits for the orchestrator and that it did not add itself, start a queue, start, stop and hold remotes and schedules, write and carry the messages of an item, and answer or decline a message to the orchestrator. It includes raising a request, and `contribute` for every story. |
-| `answer` | Answer any action, also one that only the operator can, and say yes to what `permits` asks for. |
+| `answer` | Answer any action, also one that only the operator can, change the [running settings](#running-settings), and say yes to what `permits` asks for. |
 | `manage` | Apply the substrate, which holds the settings, and on the web invite members, register services, give them another role and take them out, switch the address for mail on and off, let in or drop mail that is held, let mail go again to an address that it came back from, and connect the factory to [Slack](RUN.md#ask-a-factory-in-slack) and to [GitHub](RUN.md#connect-a-factory-to-github). Where `apply.manage` is set, also start a change of the process, and take up or decline a request for one. |
 
 ```toml
@@ -187,7 +190,7 @@ monitor = ["service"]
 - The people and roles that `by` and `person` name hold beside the rights: who takes a route that is for `owner` needs
   both that role and `change`, or `contribute` for a story of their own.
 - The orchestrator, which is an agent session in a shell, has `ask`, `follow`, `see` and `change`, and never `answer` or
-  `manage`. No role is called `orchestrator`.
+  `manage`. It changes the [running settings](#running-settings) all the same. No role is called `orchestrator`.
 - An AI client has the rights of the person who connected it, but never `answer` or `manage`.
 - A service has at most `ask` and `follow`, also when its role gives more. It has exactly these two where the factory
   describes no role. Whoever has `manage` adds it on the page Members, see "Connect a monitoring service" in RUN.md.

@@ -3,6 +3,8 @@ package engine
 import (
 	"testing"
 	"time"
+
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func fits(Running) error { return nil }
@@ -61,7 +63,7 @@ func TestARunningSettingOfAMachineGoesBeforeThatOfTheFactoryAndIsTakenBack(t *te
 	}
 }
 
-func TestOnlyWhoMayAnswerForTheFactoryChangesARunningSetting(t *testing.T) {
+func TestOnlyWhoMayAnswerForTheFactoryOrTheOrchestratorChangesARunningSetting(t *testing.T) {
 	set := far()
 	set.Roles = map[string][]string{"admin": {RightAnswer, RightManage}, "maker": {RightAsk, RightChange}}
 	set.People = map[string][]string{"ann": {"admin"}, "bo": {"maker"}}
@@ -69,8 +71,17 @@ func TestOnlyWhoMayAnswerForTheFactoryChangesARunningSetting(t *testing.T) {
 	w.must(w.book.TakeRunning(nil, "no file has such a value", satelle))
 	changes := []RunningChange{{Key: "machine.items", To: "2"}}
 	w.refused(w.book.SetRunning(changes, "why", fits, bystander), "this needs the right answer")
-	w.refused(w.book.SetRunning(changes, "why", fits, Actor{Name: "claude", Kind: "agent", Roles: []string{Orchestrator}}), "which only a person has")
+	for _, by := range []Actor{{Name: "coder", Kind: ledger.KindAgent}, Client("Claude for ann", "ann")} {
+		w.refused(w.book.SetRunning(changes, "why", fits, by), "which only a person has")
+	}
 	w.must(w.book.SetRunning(changes, "why", fits, owner))
+	if got := roleOf(t, w.store); got != "admin" {
+		t.Errorf("ann changes it as %q", got)
+	}
+	w.must(w.book.SetRunning([]RunningChange{{Key: "machine.items", To: "3"}}, "why", fits, orchestrator))
+	if got := roleOf(t, w.store); got != Orchestrator {
+		t.Errorf("the orchestrator changes it as %q", got)
+	}
 }
 
 func TestARunningSettingAboveTheNumberOfTheFileIsRefused(t *testing.T) {

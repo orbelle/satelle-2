@@ -132,9 +132,9 @@ var usage = `satelle COMMAND
   setting [--machine MACHINE]       show the running settings, who set each and when; with --machine those that hold on
                                     that machine
   setting KEY=VALUE... [--machine MACHINE] REASON
-                                    for whoever may answer for the factory: change running settings, for the factory or
-                                    for one machine, which goes before; KEY= takes one back. It holds on every machine
-                                    within a minute, and what runs goes on
+                                    for whoever may answer for the factory, and for the orchestrator: change running
+                                    settings, for the factory or for one machine, which goes before; KEY= takes one
+                                    back. It holds on every machine within a minute, and what runs goes on
   schedule start NAME [--machine MACHINE]
                                     start the task of a schedule now: on each machine that serves when it has one for
                                     each machine, and with --machine only on that one

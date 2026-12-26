@@ -381,8 +381,6 @@ func MayAct(c Caller, act string) error {
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says what such a commit was", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "install automode":
 		return fmt.Errorf("%s is refused: this is a session of %s, and only a person says yes to it", act, c.Name)
-	case c.Kind == ledger.KindAgent && act == "setting":
-		return fmt.Errorf("%s is refused: this is a session of %s, and only a person who may answer for the factory changes a running setting", act, c.Name)
 	case c.Kind == ledger.KindAgent && act == "answer":
 		return fmt.Errorf("%s is refused: this is a session of %s, and the workflow asks a person", act, c.Name)
 	}

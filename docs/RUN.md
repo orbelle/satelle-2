@@ -344,7 +344,8 @@ says it without the question, as a script has to:
 - `satelle status`, the page Machines and the screen show whose each machine is and
   what it does.
 - The orchestrator is not one of the four. It is a session of an agent in the shell
-  of a person, with the right `change`, and works from any machine that has joined.
+  of a person, with the right `change`, and works from any machine that has joined. It
+  may also [change how much runs](#change-how-much-runs).
   Commands that change the factory are run on the prime.
 - Update the server before the machines, and every machine that does `lead` before
   one joins to do `own` or `watch`: a prime from before does not see such a machine,
@@ -522,8 +523,9 @@ The most machines that a remote may have is `limit` in `remotes.toml`: a commit 
 apply. The running setting `remotes.NAME.limit` is for having fewer. One above the file is refused, and one from
 before that is above it does not count. A remote without `limit` in the file goes by its running setting alone.
 
-- Run it on the machine that is prime, as a person with the right `answer`. No agent
-  may do it. The reason is needed, and `satelle log` keeps it.
+- Run it on the machine that is prime, as a person with the right `answer` or as the
+  orchestrator. The agent of a step may not do it. The reason is needed, and `satelle log`
+  keeps it.
 - The page Machines does the same: open the machine or the remote there, enter the new value and the reason, and press
   Change. Whoever has the right `answer` finds the form, and everybody else reads the same values. Take back, beside a
   value that was set, takes it back. The view of the machine also has the values that hold for every machine without one of

@@ -1,6 +1,7 @@
 package main
 
 import (
+	"os"
 	"os/user"
 	"path/filepath"
 	"slices"
@@ -80,6 +81,9 @@ boss = ["admin"]`, "satelle.toml", `["owner", "editor"]`, `["user"]`)
 		t.Errorf("the ledger does not name the orchestrator: %s", out)
 	}
 	w.refused("this needs the right manage", "apply")
+	machine, err := os.Hostname()
+	w.must(err)
+	w.orchestrates(machine)
 }
 
 func TestAContributorInAShellChangesOnlyTheStoriesTheyContributeTo(t *testing.T) {

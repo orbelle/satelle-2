@@ -28,6 +28,18 @@ func (a Applied) May(by Actor, right string) error {
 	return err
 }
 
+func (a Applied) MaySet(by Actor) error {
+	_, err := a.sets(by)
+	return err
+}
+
+func (a Applied) sets(by Actor) (string, error) {
+	if by.Kind == ledger.KindAgent && by.For == "" && slices.Contains(by.Roles, Orchestrator) {
+		return Orchestrator, nil
+	}
+	return a.role(by, RightAnswer)
+}
+
 func (a Applied) MayWork(by Actor, it *Item) error {
 	_, err := a.works(by, it)
 	return err
