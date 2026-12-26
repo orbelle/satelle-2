@@ -109,12 +109,24 @@ func NewChromium(t testing.TB, switches ...string) *Chromium {
 		stop.Stop()
 		out.Close()
 	})
+	c.Tab()
+	return c
+}
+
+func (c *Chromium) Tab() (back func()) {
+	c.t.Helper()
+	before := c.session
+	c.session = ""
 	var made struct{ TargetID, SessionID string }
 	c.call("Target.createTarget", map[string]any{"url": "about:blank"}, &made)
 	c.call("Target.attachToTarget", map[string]any{"targetId": made.TargetID, "flatten": true}, &made)
 	c.session = made.SessionID
 	c.call("Network.enable", map[string]any{}, nil)
-	return c
+	return func() {
+		c.t.Helper()
+		c.session = before
+		c.call("Page.bringToFront", map[string]any{}, nil)
+	}
 }
 
 func (c *Chromium) listen(in *os.File) {

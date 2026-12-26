@@ -571,13 +571,16 @@
     });
   }
 
-  // Every tab learns which session was ended.
+  // Every tab learns which sessions were ended. Each has a line of its own, as
+  // another person may sign in and out while a tab still shows the first one.
+  var ended = 'satelle-out ';
+
   function signOut(event) {
     if (!event.target.closest('#account')) {
       return;
     }
     try {
-      localStorage.setItem('satelle-out', session(document));
+      localStorage.setItem(ended + session(document), '');
     } catch (e) {
       /* the next page that is loaded forgets the lists too */
     }
@@ -587,7 +590,7 @@
 
   function live() {
     try {
-      return !out && localStorage.getItem('satelle-out') !== session(document);
+      return !out && localStorage.getItem(ended + session(document)) === null;
     } catch (e) {
       return false;
     }

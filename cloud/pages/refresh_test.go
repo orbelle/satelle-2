@@ -167,6 +167,17 @@ const (
 	orange = "['rgb(194, 65, 12)', 'rgb(224, 133, 95)'].includes(getComputedStyle(" + now + ").color)"
 )
 
+func (w *world) nextSession() {
+	site := site
+	layout := site.Layout
+	site.Layout = func(r *http.Request) assets.Layout {
+		l := layout(r)
+		l.Account.Form = "token of the next session"
+		return l
+	}
+	w.handler = pages.New(w.source, site, pages.Kept)
+}
+
 func TestEveryPageOfAFactoryHasTheBarAC1(t *testing.T) {
 	t.Parallel()
 	w := filled(t)
@@ -550,14 +561,7 @@ func TestARefreshLeavesWhatThePersonDoesAC5(t *testing.T) {
 		window.form = reason.form;
 	})()`, nil)
 	d.change(func() { w.toInking("sto_5") })
-	site := site
-	layout := site.Layout
-	site.Layout = func(r *http.Request) assets.Layout {
-		l := layout(r)
-		l.Account.Form = "token of the next session"
-		return l
-	}
-	w.handler = pages.New(w.source, site, pages.Kept)
+	w.nextSession()
 	refreshed("the story moves on", "document.querySelector('tr[aria-current=\"step\"] td').textContent === 'inking'")
 	d.is("AC5: a reason that is being typed", "form.isConnected && reason.isConnected && reason.value === 'because I sa' && document.activeElement === reason")
 	d.is("AC5: a form with text can still be sent", "[...document.querySelectorAll('input[name=form]')].every(i => i.value === 'token of the next session')")
@@ -942,6 +946,13 @@ func (d *desk) opensRow() {
 	d.requests()
 }
 
+func (d *desk) signsOut() {
+	d.w.t.Helper()
+	d.Click("button.account")
+	d.Click("#account form button")
+	d.Wait("document.title === 'Out'")
+}
+
 func (d *desk) silence() (answer func()) {
 	hold := make(chan struct{})
 	d.serve(0, hold)
@@ -1017,7 +1028,7 @@ func TestAListFromBeforeSaysItsAgeAndTakesInWhatIsNewOnceTheServerAnswers(t *tes
 			}
 			d.Click(".back")
 			d.Wait(inList)
-			d.is("the age", bar+".querySelector('time').dateTime === '"+confirmed+"' && /^Shown 1m \\d+s ago/.test("+bar+".innerText)")
+			d.is("the age", "(age => age >= 95 && "+bar+".querySelector('time').dateTime === '"+confirmed+"' && "+bar+".innerText.startsWith(`Shown ${Math.floor(age / 60)}m ${age % 60}s ago`))(Math.floor((Date.now() - Date.parse('"+confirmed+"')) / 1000))")
 			if c.before {
 				d.is("at once", unheard)
 			}
@@ -1037,11 +1048,21 @@ func TestAfterTheSignOutTheArrowShowsNoListFromBefore(t *testing.T) {
 	t.Parallel()
 	for what, leaves := range map[string]func(d *desk){
 		"signed out here": func(d *desk) {
-			d.Click("button.account")
-			d.Click("#account form button")
-			d.Wait("document.title === 'Out'")
+			d.signsOut()
 			d.Run("history.back()", nil)
 			d.Wait(inItem + " && window.tick && document.readyState === 'complete'")
+		},
+		"signed out in another tab, and the next person too": func(d *desk) {
+			back := d.Tab()
+			d.Open(d.base + listed)
+			d.signsOut()
+			d.mu.Lock()
+			d.w.nextSession()
+			d.mu.Unlock()
+			d.Open(d.base + listed)
+			d.Wait("document.querySelector('#account input[name=form]').value === 'token of the next session'")
+			d.signsOut()
+			back()
 		},
 		"signed out elsewhere": func(d *desk) {
 			d.serve(http.StatusSeeOther, nil)
@@ -1069,12 +1090,16 @@ func TestAfterTheSignOutTheArrowShowsNoListFromBefore(t *testing.T) {
 func TestTheArrowAsksTheServerForAListThatTheTabHasNotShown(t *testing.T) {
 	t.Parallel()
 	w := lengthy(t)
-	d := w.desk(w.itemOf(listed+"?tag=aim:14", "sto_14"))
+	d := w.desk(listed + "?tag=aim:01")
+	d.Wait("document.querySelectorAll('tr.row').length === 1")
+	d.open(w.itemOf(listed+"?tag=aim:14", "sto_14"))
 	answer := d.silence()
+	d.Run(watchful, nil)
 	d.Click(".back")
 	d.asksForAPage("the arrow")
 	answer()
 	d.Wait(inList)
+	d.is("no other list came before the answer", "!sessionStorage.getItem('early')")
 }
 
 func TestWhatWasTypedInAnItemIsThereAfterTheArrowAndTheBackOfTheBrowser(t *testing.T) {
