@@ -32,7 +32,6 @@ type tile struct {
 	Waits   int
 	Word    string
 	ends    []time.Time
-	lates   []int64
 }
 
 type count struct {
@@ -77,25 +76,16 @@ func (h *Pages) factories(w http.ResponseWriter, r *http.Request) {
 	}
 	now := time.Now()
 	var tiles []tile
-	var lates []int64
 	for _, f := range list {
-		t := h.tile(r.Context(), f, now)
-		tiles, lates = append(tiles, t), append(lates, t.lates...)
+		tiles = append(tiles, h.tile(r.Context(), f, now))
 	}
 	p := page{Layout: h.layout(r, "Factories"), Content: tiles, Ask: Root + "changes"}
 	faulty := slices.ContainsFunc(tiles, func(t tile) bool { return t.Fault })
-	var asks []string
 	if faulty {
-		asks = append(asks, "again=1")
-	}
-	if len(lates) != 0 {
-		asks = append(asks, dueIn(lates))
-	}
-	if len(asks) != 0 {
-		p.Ask += "?" + strings.Join(asks, "&")
+		p.Ask += "?again=1"
 	}
 	if unseen == nil {
-		p.Mark = markOfList(said, faulty, lates, now)
+		p.Mark = markOfList(said, faulty, now)
 	}
 	body, err := render("factories", p)
 	if err != nil {
@@ -129,10 +119,9 @@ func (h *Pages) tile(ctx context.Context, f Factory, now time.Time) tile {
 		t.Fault = true
 		return t
 	}
-	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(now, h.source.Issues(ctx, f.ID))
-	t.Waits = k.persons(k.view(engine.InActions).entries)
+	t.Waits = k.persons(k.demands().entries)
+	t.Serving, t.Last, t.Rows = serving(hosts), k.last, k.measures(t.Waits)
 	t.ends, t.Word = k.ended(now)
-	t.lates = k.status.lates()
 	return t
 }
 
@@ -155,26 +144,20 @@ func serving(hosts []cloud.Host) (n int) {
 	return n
 }
 
-func (k *kept) measures(now time.Time, record []cloud.Issue) []measure {
+func (k *kept) measures(needs int) []measure {
 	at := func(label string, size int, tone, path string) measure {
 		if size == 0 {
 			tone = toneQuiet
 		}
 		return measure{Label: label, Size: size, Tone: tone, Href: k.to(path)}
 	}
-	issues, _ := parted(k.found(now), record)
-	tone := ""
-	if slices.ContainsFunc(issues, func(i issue) bool { return i.Level >= slows }) {
-		tone = toneSome
-	}
-	actions, running, backlog := k.view(engine.InActions), k.view(engine.InRunning), k.backlog()
+	running, backlog := k.view(engine.InRunning), k.backlog()
 	inbox := measure{Label: "Inbox", Tone: toneQuiet, Lacks: true}
 	if asked := engine.NewRequests(k.applied, k.state); asked != nil {
 		inbox = at(inbox.Label, len(asked.Entries), "", atInbox)
 	}
 	return []measure{
-		at("Actions", actions.number(), k.tone(actions.entries), actions.at),
-		at("Issues", len(issues), tone, "#list-issues"),
+		at("Actions", needs, toneSome, atActions),
 		at("Running", running.number(), "", running.at),
 		at("Next", k.next.number(), "", "#list-coming"),
 		at(backlog.Label, backlog.number(), "", backlog.at),
@@ -214,20 +197,19 @@ func (h *Pages) glance(ctx context.Context) (said []any, err error) {
 			continue
 		}
 		if seen, err := h.seen(ctx, f.ID); err == nil {
-			said = append(said, seen.Head, noted(seen.Issues))
+			said = append(said, seen.Head, seen.Cleared)
 			for _, h := range seen.Hosts {
-				said = append(said, troublesOf(h, time.Now()))
+				said = append(said, shownOf(h))
 			}
 		}
 	}
 	return said, nil
 }
 
-func markOfList(said []any, again bool, lates []int64, now time.Time) string {
+func markOfList(said []any, again bool, now time.Time) string {
 	if again {
 		said = append(said, now.Truncate(time.Minute).Unix())
 	}
-	said = append(said, overdue(lates, now)...)
 	data, _ := json.Marshal(said)
 	return digest(data)
 }
@@ -239,5 +221,5 @@ func (h *Pages) changesOfList(w http.ResponseWriter, r *http.Request) {
 		h.site.Fault(w, r, errUnlisted)
 		return
 	}
-	tell(w, markOfList(said, r.URL.Query().Has("again"), latesOf(r), time.Now()), map[string]time.Time{})
+	tell(w, markOfList(said, r.URL.Query().Has("again"), time.Now()), map[string]time.Time{})
 }

@@ -229,7 +229,7 @@ func TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn(t *testing.T) {
 	answer := w.browser.Submit(page, action[1], url.Values{"option": {"2"}, "reason": {"it is cheap"}})
 	w.carriedOut(answer)
 	now := w.browser.Open(w.server + "/f/trial/now")
-	if said := shown(now.Body); strings.Contains(said, "answer action") || !strings.Contains(said, "Actions 0 / 1 ") {
+	if said := shown(now.Body); strings.Contains(said, "answer action") || !strings.Contains(said, "Actions 0 Inbox") {
 		t.Errorf("after the answer Active says:\n%s", said)
 	}
 	row := regexp.MustCompile(`<tr class="row" id="(act_[0-9a-f]+)">`).FindStringSubmatch(w.open("/f/trial/needs"))

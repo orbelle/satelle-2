@@ -33,6 +33,7 @@ const (
 	kindChannel    = "channel"
 	kindEpic       = "epic"
 	kindRepository = "repository"
+	kindTrouble    = "trouble"
 
 	noEpic = "no-epic"
 
@@ -88,7 +89,7 @@ func addressed(path string, q url.Values) address {
 func viewAt(at, key string) string { return at + "/" + url.PathEscape(key) }
 
 func (k *kept) isList(path string) bool {
-	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atIssues, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
+	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
 		return true
 	}
 	at, key, _ := strings.Cut(path, "/")
@@ -162,6 +163,10 @@ func (p page) keptIn() url.Values {
 
 func (k *kept) viewAt(e placed) string {
 	switch {
+	case e.trouble != nil:
+		return demandAt(e.trouble.ID)
+	case e.silent != nil:
+		return viewAt(atMachines, e.key())
 	case e.answer != nil:
 		return viewAt(atActs, e.answer.ID)
 	case e.it == nil:
@@ -241,13 +246,12 @@ func (p page) spotsOf(list address) (all []spot) {
 	k := p.kept
 	switch list.path {
 	case "":
-		all = rows(p.as(list, nil).Issues().table)
-		for _, f := range []folder{*k.view(engine.InActions), *k.view(engine.InRunning), k.next} {
-			all = append(all, k.spots(f.entries)...)
+		for _, f := range []folder{k.demanded(list.query, false), *k.view(engine.InRunning), k.next} {
+			all = append(all, k.spots(f.all())...)
 		}
 		return all
 	case atActions:
-		return k.spots(k.answerable().entries)
+		return k.spots(k.demanded(list.query, true).all())
 	case atInbox:
 		_, content, _ := inbox(k, r)
 		return requests(content.(wishes).whole)
@@ -307,14 +311,8 @@ func (p page) usual() (list, value, row string) {
 		return p.kept.leads(c.id), c.id, "s-" + c.id
 	case asked:
 		return atActions, c.id, c.id
-	case trouble:
-		if i := p.standing(c); i != nil {
-			return "?", i.Key, i.Key
-		}
-		if c.open {
-			return "?", c.Key, c.Key
-		}
-		return atIssues, c.ID, c.ID
+	case cloud.Issue:
+		return atActions, "", ""
 	case thing:
 		if c.kind == kindQueue {
 			return p.kept.leads(c.key), c.key, c.key
@@ -340,10 +338,6 @@ func (p page) Way() way {
 			return ""
 		}
 		return p.Base + path
-	}
-	if c, ok := p.Content.(trouble); ok && list.path == atIssues {
-		w.Before, w.After = to(c.before), to(c.after)
-		return w
 	}
 	before, after := p.beside(*list, value)
 	w.Before, w.After = to(listedIn(before, list.String())), to(listedIn(after, list.String()))
@@ -379,10 +373,8 @@ func (p page) opened() error {
 		path := ""
 		if i := slices.IndexFunc(all, func(s spot) bool { return s.value == key }); i >= 0 {
 			path = all[i].path
-		} else if i := slices.IndexFunc(p.issues, func(i cloud.Issue) bool { return i.Key == key }); i >= 0 && list.path == "" {
-			path = viewAt(atIssues, p.issues[i].ID)
 		} else {
-			path = p.kept.viewOf(key)
+			path = cmp.Or(p.kept.viewOf(key), p.kept.turnedInto(key, p.now))
 		}
 		if path != "" {
 			return elsewhere(p.Base + listedIn(path, list.String()))
@@ -414,6 +406,7 @@ func (t thing) about() []string { return t.asks }
 type item struct {
 	Title    string
 	Gone     string
+	Over     string
 	Stand    *stand
 	Slots    []slot
 	Fields   []field
@@ -506,6 +499,12 @@ func (p page) shown(t thing) *item {
 			found = true
 			v.Title = t.name
 			p.showRepository(v, t.name)
+		}
+	case kindTrouble:
+		id, _ := strconv.ParseUint(t.name, 10, 64)
+		if of := p.kept.troubles[id]; of != nil {
+			found = true
+			p.showTrouble(v, of)
 		}
 	case kindQueue:
 		if e, ok := p.kept.entry(t.key); ok && e.it == nil {

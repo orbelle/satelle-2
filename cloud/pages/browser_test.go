@@ -29,9 +29,6 @@ func (w *world) chromium(path string, switches ...string) (*browsertest.Chromium
 	mux.Handle(assets.Prefix, assets.Handler())
 	mux.HandleFunc("/f/", func(rw http.ResponseWriter, r *http.Request) {
 		asked.Add(1)
-		if !strings.Contains(r.URL.Path, "/changes") {
-			w.notes()
-		}
 		w.handler.ServeHTTP(rw, r)
 	})
 	ts := httptest.NewServer(mux)
@@ -688,7 +685,7 @@ func TestTheMenuIsReadableAndReachedByTheKeyboardInBothThemes(t *testing.T) {
 			c.Run(`(() => {
 				const box = e => e.getBoundingClientRect(), first = document.querySelector('.views a'), counts = first.querySelectorAll('.count');
 				return {Marked: document.querySelector('.views [aria-current]').firstChild.data.trim(),
-					Beside: counts.length === 1 && counts[0].innerText === '3 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
+					Beside: counts.length === 1 && counts[0].innerText === '2 / 1 / 2' && box(counts[0]).top >= box(first).top && box(counts[0]).right <= box(first).right,
 					Links: [...document.querySelectorAll('.views a')].map(e => e.innerText)};
 			})()`, &menu)
 			if menu.Marked != marked || !menu.Beside || len(menu.Links) != 9 {
@@ -1068,14 +1065,16 @@ func TestAnActionIsAnsweredByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t
 	}
 }
 
-func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
+func TestALimitIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	first, silent := working(4, "home"), working(5, "nuc-of-the-northern-abbey-and-its-daughter-houses")
-	first.Agents, silent.Gone = limited("spare", time.Now().Add(time.Hour)), true
-	first.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"lacks":{"tool quill":"it is not installed"}`)
-	silent.Offer = first.Offer
-	w.source.beat(first, silent)
+	silent := away()
+	silent.Title, silent.Machines = "nuc-of-the-northern-abbey-and-its-daughter-houses: no answer", []string{"nuc-of-the-northern-abbey-and-its-daughter-houses (host 5)"}
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.asks("sto_2", errand)
+	w.source.beat(working(4, "home"), working(5, "nuc-of-the-northern-abbey-and-its-daughter-houses"))
+	w.finds(silent, spent(), lacking("sto_1"))
+	row, other := "#"+w.rowAt(noServe), "#"+w.rowAt(atLimit)
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)
@@ -1095,10 +1094,10 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		t.Fatalf("the keyboard does not reach %s", what)
 	}
 	for _, scheme := range []string{"light", "dark"} {
-		w.source.issues = nil
+		w.source.cleared = nil
 		w.chosen(c, base, home, scheme, 360)
-		c.Wait("!document.querySelector('.issues button, .issues form')")
-		reach("the row", "#issue-away-5 .title")
+		c.Wait("!document.querySelector('.rows button, .rows form')")
+		reach("the row", row+" .title")
 		c.Press("Enter")
 		c.Wait("document.readyState === 'complete' && document.querySelector('.item-title')")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
@@ -1126,7 +1125,7 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		}
 		w.equal(scheme+": the names of the buttons", at.Names, "Clear nuc-of-the-northern-abbey-and-its-daughter-houses: no answer")
 		if dir := os.Getenv("SATELLE_TEST_SHOTS"); dir != "" {
-			c.Shoot(filepath.Join(dir, "issues-"+scheme+".png"))
+			c.Shoot(filepath.Join(dir, "limit-"+scheme+".png"))
 		}
 		var bad []string
 		if c.Run(unreadable, &bad); len(bad) != 0 {
@@ -1134,10 +1133,10 @@ func TestAWarningIsClearedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 		}
 		reach("the button Clear", ".panel form button")
 		c.Press("Enter")
-		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('#issue-away-5') && document.querySelector('#issue-limit-scribe')")
+		c.Wait("location.pathname === '" + atNow + "' && document.readyState === 'complete' && !document.querySelector('" + row + "') && document.querySelector('" + other + "')")
 		reach("the link to what was cleared", "a[href='?cleared=1']")
 		c.Press("Enter")
-		c.Wait("document.readyState === 'complete' && document.querySelector('#issue-away-5 .stage .cue')?.textContent === 'cleared' && !document.querySelector('.issues form button')")
+		c.Wait("document.readyState === 'complete' && document.querySelector('" + row + " .stage .cue')?.textContent === 'cleared' && !document.querySelector('.rows form button') && document.documentElement.scrollWidth <= innerWidth")
 		c.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		if c.Run(unreadable, &bad); len(bad) != 0 {
 			t.Errorf("%s, with what was cleared: these are below 4.5:1: %s", scheme, strings.Join(bad, ", "))
@@ -1158,7 +1157,7 @@ func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *te
 	}
 	c, _ := w.chromium(home)
 	base := originOf(c)
-	looks := func(when, colour string, backs int, want ...string) {
+	looks := func(when, colour, number string, want ...string) {
 		t.Helper()
 		for _, path := range []string{home, needs} {
 			for _, scheme := range []string{"light", "dark"} {
@@ -1170,30 +1169,31 @@ func TestAMarkedActionStandsFirstAndColoursTheNumberOfActionsWhileItIsOpen(t *te
 				c.Run(fmt.Sprintf(`(() => {
 					const probe = document.createElement('div');
 					document.body.append(probe);
-					const [want, muted] = ['%s', '--muted'].map(name => { probe.style.color = 'var(' + name + ')'; return getComputedStyle(probe).color; });
+					probe.style.color = 'var(%s)';
+					const want = getComputedStyle(probe).color;
 					probe.remove();
 					return {Rows: [...document.querySelectorAll('tr.row[id^=s-]')].map(e => e.id.slice(2)),
-						Got: [...document.querySelectorAll('.views a[href$="/needs"] .count > span')].map((e, i) => { const got = getComputedStyle(e).color; return i ? (got === muted ? 'quiet' : got) : got === want ? 'right' : got; }), Want: want};
+						Got: [...document.querySelectorAll('.views a[href$="/needs"] .count > span')].map(e => e.textContent + (getComputedStyle(e).color === want ? ' right' : ' ' + getComputedStyle(e).color)), Want: want};
 				})()`, colour), &at)
-				if numbers := []string{"right", "quiet"}[:1+min(backs, 1)]; !slices.Equal(at.Rows, want) || !slices.Equal(at.Got, numbers) {
-					t.Errorf("%s: %s, %s: the rows are %q, and not %q, and the numbers are %q, and the first is not %s", when, path, scheme, at.Rows, want, at.Got, at.Want)
+				if !slices.Equal(at.Rows, want) || !slices.Equal(at.Got, []string{number + " right"}) {
+					t.Errorf("%s: %s, %s: the rows are %q, and not %q, and the numbers are %q, and not %s in %s", when, path, scheme, at.Rows, want, at.Got, number, at.Want)
 				}
 			}
 		}
 	}
-	looks("with none marked", "--muted", 0, "sto_1", "sto_2", "sto_3", "sto_4")
+	looks("with none marked", "--muted", "0", "sto_1", "sto_2", "sto_3", "sto_4")
 	w.must(w.book.Release(actions[3], itsKey, keeper))
 	w.must(w.book.Release(actions[1], itsKey, keeper))
-	looks("with two marked", "--state-waiting", 0, "sto_2", "sto_4", "sto_1", "sto_3")
+	looks("with two marked", "--state-waiting", "2", "sto_2", "sto_4", "sto_1", "sto_3")
 	answers := func(i int) {
 		a := cloud.Act{ID: idOf(i), By: "ann", What: cloud.ActReply, About: fmt.Sprintf("sto_%d", i+1), For: actions[i], Answer: engine.ReplyDone, Made: time.Now()}
 		w.source.acts = append(w.source.acts, a)
 		w.carries(a)
 	}
 	answers(3)
-	looks("with one of the marked answered", "--state-waiting", 1, "sto_2", "sto_1", "sto_3")
+	looks("with one of the marked answered", "--state-waiting", "1", "sto_2", "sto_1", "sto_3")
 	answers(1)
-	looks("with the marked ones answered", "--muted", 2, "sto_1", "sto_3")
+	looks("with the marked ones answered", "--muted", "0", "sto_1", "sto_3")
 }
 
 func TestTheFirstNumberOfActiveIsAmberOnlyWhileAnActionWaitsForTheOperator(t *testing.T) {
@@ -1227,7 +1227,7 @@ func TestTheFirstNumberOfActiveIsAmberOnlyWhileAnActionWaitsForTheOperator(t *te
 	}
 	looks("with no action", "0 / 0 / 1", "muted")
 	action := w.asks("sto_1", errand)
-	looks("with an action of the orchestrator", "1 / 0 / 1", "muted")
+	looks("with an action of the orchestrator", "0 / 0 / 1", "muted")
 	w.must(w.book.Release(action, itsKey, keeper))
 	looks("once it is passed on to the operator", "1 / 0 / 1", "state-waiting")
 	w.must(w.book.Reply(action, engine.ReplyDone, "", patron))
@@ -1253,10 +1253,11 @@ func TestALabelNamesItsTopicWhereTheHeadingsAreHidden(t *testing.T) {
 	scribe := cloud.Agent{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in", Checked: beaten}
 	w.source.hosts = []cloud.Host{{ID: 4, Machine: "nuc", Prime: true, Serves: true, Seen: beaten, Agents: []cloud.Agent{scribe}, Offer: offers("2.3.32", "0123abcd", 6, 6, "")},
 		{ID: 5, Machine: "shed", Gone: true, Seen: beaten, Offer: offers("2.3.32", "0123abcd", 6, 6, "")}}
+	w.finds(away())
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	for path, want := range map[string]map[string]string{
-		home:              {"s-sto_1": "", "s-sto_2": "", "issue-fails-scribe": ""},
+		home:              {"s-sto_1": "", "s-sto_2": "", w.rowAt(noServe): ""},
 		home + "machines": {"machine-4": "max stories: role:"},
 		home + "agents":   {"agent-scribe": "state: machine:"},
 		home + "status":   {"machine-4": "role:", "machine-5": "state: role:", "agent-scribe": "state: machine:"},

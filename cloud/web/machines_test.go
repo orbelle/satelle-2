@@ -17,7 +17,7 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoIssue(t *testing.T) {
+func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoAction(t *testing.T) {
 	t.Parallel()
 	c := newCounter(t).caller()
 	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at, works: true}
@@ -43,8 +43,8 @@ func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoIssue(t *testing.T) {
 				found = append(found, page)
 			}
 		}
-		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, "issue-away-") {
-			found = append(found, "an issue")
+		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, "attic-box: ") {
+			found = append(found, "an action")
 		}
 		if text, fault := called(t, c.session, "machines", map[string]any{"factory": "north"}); fault || strings.Contains(text, "attic-box") {
 			found = append(found, "an AI client")
@@ -65,10 +65,10 @@ func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoIssue(t *testing.T) {
 		var got []string
 		testutil.Until(t, 50*time.Millisecond, when, func() bool { got = places(); return slices.Equal(got, want) }, func() string { return fmt.Sprintf("it is in %q, and not in %q", got, want) })
 	}
-	everywhere := []string{"machines", "status", "now", "an issue", "an AI client", "satelle status"}
+	everywhere := []string{"machines", "status", "now", "an action", "an AI client", "satelle status"}
 	beat()
 	unseen(2)
-	is("a machine that is not seen for 2 minutes is an issue", everywhere...)
+	is("a machine that is not seen for 2 minutes is an action", everywhere...)
 	unseen(11)
 	is("a machine that is not seen for 11 minutes is nowhere")
 	beat()

@@ -170,8 +170,8 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	if len(lists) != 4 {
 		t.Fatalf("the menu has not three lists: %q", lists)
 	}
-	w.equal("the work", textsOf(linksOf(lists[1])), "Active 3 / 1 / 2", "Actions 3", "Inbox 0", "Stories 8")
-	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="open actions: 3, running: 1, next: 2">`)
+	w.equal("the work", textsOf(linksOf(lists[1])), "Active 2 / 1 / 2", "Actions 2", "Inbox 0", "Stories 8")
+	w.has("the numbers of Active in words", lists[1], `<span class="count" role="img" aria-label="for the operator: 2, running: 1, next: 2">`)
 	w.equal("the rest", textsOf(linksOf(lists[2])), "Performance 1", "Machines 1", "Agents 1", "Members")
 	w.equal("the repositories", textsOf(linksOf(lists[3])), "Scriptorium 8")
 	w = newWorld(t)
@@ -179,7 +179,7 @@ func TestTheMenuHasActiveActionsAndStoriesAndNoStepQueueOrState(t *testing.T) {
 	w.shows(home, "No machine has been seen yet.")
 }
 
-func TestTheMenuCountsTheAnswersThatCanBeTakenBackBesideTheOpenActions(t *testing.T) {
+func TestTheNumberOfActionsInTheMenuIsWhatNeedsTheOperatorAlone(t *testing.T) {
 	t.Parallel()
 	for _, held := range []bool{false, true} {
 		w := newWorld(t)
@@ -190,23 +190,28 @@ func TestTheMenuCountsTheAnswersThatCanBeTakenBackBesideTheOpenActions(t *testin
 			w.must(w.book.Pause("sto_1", "", time.Time{}, "no ink", keeper))
 			open = 0
 		}
-		tag := ""
+		tag, body := "", ""
 		menu := func(when, says, label string) {
 			t.Helper()
 			got := w.get(listed, "If-None-Match", tag)
-			if got.Code != http.StatusOK {
+			switch got.Code {
+			case http.StatusOK:
+				tag, body = got.Header().Get("ETag"), got.Body.String()
+			case http.StatusNotModified:
+			default:
 				t.Fatalf("on hold %t, %s: Stories answers %d", held, when, got.Code)
 			}
-			tag = got.Header().Get("ETag")
-			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(got.Body.String()))[1:2], says)
-			w.has(when, between(got.Body.String(), `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
+			w.equal(fmt.Sprintf("on hold %t, %s", held, when), textsOf(viewsOf(body))[1:2], says)
+			w.has(when, between(body, `/needs"`, "</a>"), `role="img" aria-label="`+label+`"`)
 		}
-		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("open actions: %d", open)
+		before, label := fmt.Sprintf("Actions %d", open), fmt.Sprintf("for the operator: %d", open)
 		menu("before the answer", before, label)
 		w.post(form, "option", "2")
-		menu("once it was answered", "Actions 0 / 1", "open actions: 0, answers that can still be taken back: 1")
+		menu("once it was answered", "Actions 0", "for the operator: 0")
 		w.post(backOf(w.last()))
 		menu("once it was taken back", before, label)
+		w.finds(away(), spent(), lacking("sto_1"))
+		menu("with what the orchestrator or nobody can mend", before, label)
 	}
 }
 
@@ -233,7 +238,7 @@ func (w *world) grouped(person, name string) (all []string) {
 	}
 }
 
-func TestActiveInTheMenuCountsTheRowsOfActionsRunningAndNext(t *testing.T) {
+func TestActiveInTheMenuCountsWhatNeedsTheOperatorAndTheRowsOfRunningAndNext(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.create("sto_ended", engine.Created{Title: "Ended"})
@@ -247,7 +252,7 @@ func TestActiveInTheMenuCountsTheRowsOfActionsRunningAndNext(t *testing.T) {
 		w.raise(id)
 		w.toInking(id)
 	}
-	const active = "Active 2 / 1 / 34"
+	const active = "Active 1 / 1 / 34"
 	for _, person := range viewers {
 		for _, path := range []string{home, home + "?coming=2", needs, listed, home + "machines"} {
 			w.equal("the first entry of "+path+" for "+person, textsOf(viewsOf(w.as(person, path)))[:1], active)
@@ -273,10 +278,8 @@ func TestActiveInTheMenuCountsTheRowsOfActionsRunningAndNext(t *testing.T) {
 		t.Fatalf("no task is open: %s", filterOf(every))
 	}
 	w.equal("the entry of all stories", menu[3:4], strings.Replace(filterOf(only), "All", "Stories", 1))
-	nuc := working(5, "nuc")
-	nuc.Serves = false
-	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
-	w.equal("the group of a machine in trouble", headsOf(w.page(home))[:1], "Issues 1")
+	w.finds(away())
+	w.equal("the group of a machine in trouble", headsOf(w.page(home))[:1], "Actions 3")
 	w.equal("the first entry with a machine in trouble", textsOf(viewsOf(w.page(home)))[:1], active)
 }
 
@@ -503,7 +506,7 @@ func TestAC5EachViewHasAnAddress(t *testing.T) {
 	}
 }
 
-func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
+func TestActiveShowsActionsRunningAndNextInThisOrder(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	calm := w.page(home)
@@ -511,12 +514,10 @@ func TestActiveShowsIssuesActionsRunningAndNextInThisOrder(t *testing.T) {
 	if old := regexp.MustCompile(`(?i)"[^"/]*\b(stopped|waiting)\b[^"/]*"|>\s*(stopped|waiting)\b`).FindString(regexp.MustCompile(` (class|id|name|value|formaction)="[^"]*"`).ReplaceAllString(calm, "")); old != "" {
 		t.Errorf("Active calls something %s", old)
 	}
-	nuc := working(5, "nuc")
-	nuc.Serves = false
-	w.source.hosts = []cloud.Host{working(4, "home"), nuc}
+	w.finds(away(), lacking("sto_waits"))
 	body := w.page(home)
-	w.equal("the groups of Active", headsOf(body), "Issues 1", "Actions 3", "Running 1", "Next 2")
-	w.equal("the entries of Active", entriesOf(body), "issue-away-5", "sto_asks", "queue-monday", "sto_stopped", "sto_runs", "sto_waits", "sto_queue")
+	w.equal("the groups of Active", headsOf(body), "Actions 5", "Running 1", "Next 2")
+	w.equal("the entries of Active", entriesOf(body), "sto_asks", "queue-monday", w.rowAt(noQuill), "sto_stopped", w.rowAt(noServe), "sto_runs", "sto_waits", "sto_queue")
 	w.equal("what waits for the orchestrator", []string{w.ageless("what waits for the orchestrator", w.line(home, "s-sto_stopped"))}, "sto_stopped attic orchestrator Title of sto_stopped: no ink")
 }
 
@@ -845,7 +846,7 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 			t.Helper()
 			s := w.source
 			s.listed, s.calls, s.asked, s.about, s.read = 0, 0, 0, 0, 0
-			w.alone(path)
+			w.page(path)
 			if s.listed != 1 || s.calls != 1 || s.asked != 1 || s.about > 1 || s.read != 0 {
 				t.Errorf("AC15: with %d more, %s asks %d times for the factories, %d for the events, %d for the hosts and %d for the acts, and reads %d events", n, path, s.listed, s.calls, s.asked, s.about, s.read)
 			}
@@ -855,23 +856,11 @@ func TestAC15AViewAsksTheStoreOnce(t *testing.T) {
 			asks(reach(l))
 		}
 		calm := asks(home)
-		full, away := working(7, "attic"), working(9, "shed")
-		full.Offer, away.Gone = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool quill":"it is away"}`), true
-		full.Agents = []cloud.Agent{{Name: "scribe", Program: "quill", Model: "goose", State: cloud.Failing, Reason: "nobody is signed in"}}
-		for i := range w.source.hosts {
-			if h := &w.source.hosts[i]; h.Prime {
-				h.Offer = roomIn(offers("2.3.32", "0123abcd", 6, 6, ""), `{"items":1,"since":"2026-12-24T11:02:00Z","full":[7]}`)
-			}
-		}
-		w.source.hosts = append(w.source.hosts, full, away)
-		issues := issuesOf(w.page(home))
-		w.equal("the issues of Active", issues, "issue-lacks-7", "issue-room", "issue-fails-scribe", "issue-away-9")
-		for _, path := range append([]string{home}, issues...) {
-			if path != home {
-				path = html.UnescapeString(aTitle.FindStringSubmatch(w.line(home, path))[1])
-			}
+		w.finds(away(), spent(), lacking("sto_waits"))
+		w.page(home)
+		for _, path := range []string{home, fmt.Sprintf("%s/%d", needs, w.numberOf(noQuill))} {
 			if got := asks(path); got != calm {
-				t.Errorf("with issues %s asks %d times for the acts, and without %d", path, got, calm)
+				t.Errorf("with a blocker %s asks %d times for the acts, and without %d", path, got, calm)
 			}
 		}
 	}
@@ -1258,7 +1247,7 @@ func TestAStoryThatTheOrchestratorMayMoveIsNotInAmber(t *testing.T) {
 	}
 	numbers := func(when string, amber bool) {
 		t.Helper()
-		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">2</dd>`) != amber {
+		if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, `<dd class="tone-waiting">1</dd>`) != amber {
 			t.Errorf("%s: Actions on the tile is in amber: %t\n%s", when, !amber, tile)
 		}
 		if entry := between(w.page(home), `/needs"`, "</a>"); strings.Contains(entry, "tone-waiting") != amber {

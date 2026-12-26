@@ -18,6 +18,7 @@ type Access struct {
 	Rights  []string
 	Members []staff.Member
 	Out     map[string]bool
+	Cleared []uint64
 }
 
 func (a Access) May(right string) bool { return slices.Contains(a.Rights, right) }
