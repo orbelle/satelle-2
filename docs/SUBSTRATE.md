@@ -2174,9 +2174,11 @@ files. These variables are set, and those that do not apply are empty or missing
 | `SATELLE_MOVE_BY` | For a gate on a route: who asked for the move. |
 | `SATELLE_MOVE_TO` | The step the move goes to. |
 | `SATELLE_MOVE_REASON` | The reason given for it. |
+| `SATELLE_GIT_SIGNIN` | On a machine that was started with `satelle worker --start` and `SATELLE_GIT_TOKEN`: a folder, removed when the command ends, from which Satelle signs git in for the command. It is for Satelle itself: a script calls git as usual, and neither reads nor prints what is in it. |
 
 Each secret that the step or gate lists is a variable of its own name. When the factory names any secret, a variable
 whose name looks like one (token, secret, key, password, credential) is taken out of the environment.
+`GIT_CONFIG_KEY_` with a number stays, because it names a setting of git.
 
 The script of a secret runs in the root of the factory with `SATELLE_SECRET`, the name of the secret, and prints the
 value. The commands an agent runs also find `SATELLE_SESSION`, the session they are in.
