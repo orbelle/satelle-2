@@ -117,6 +117,9 @@ func (a *able) excuses(need, fault string) (why string, passed, known bool) {
 			if !there {
 				return "", false, false
 			}
+			if found.fault == "" {
+				continue
+			}
 			note, passed, known := a.excuses(agentOf(user), found.fault)
 			if !known {
 				return "", false, false

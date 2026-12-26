@@ -205,6 +205,18 @@ func TestAnAgentPassesWhereItsFallbackAnswers(t *testing.T) {
 			}
 		})
 	}
+	t.Run("it is not installed, its fallback answers, and another agent of its program is at its limit", func(t *testing.T) {
+		w := newSmall(t)
+		w.put(map[string]string{toolsFile: listOf("grok", "1.2"),
+			agentsFile: agent("coder", "grok", "well", "fallback = \"spare\"\n") + agent("spare", "claude", "well", "") + agent("tired", "grok", "tired", "")})
+		limit := engine.Limit{Account: engine.Account{Agent: "tired", Program: "grok", Model: "tired"}, Until: time.Now().Add(time.Hour)}
+		w.Book.View(func(_ engine.Applied, state engine.State) { state.Limits[limit.Account] = limit })
+		must(t, w.learn(t.Context()))
+		now := w.checkNow()
+		if p := partOf(t, now, grokTool); now.State != cloud.CheckPassed || !p.Passed || !strings.Contains(p.Why, "agent coder: not installed; its fallback spare answers") || strings.Contains(p.Why, "tired") {
+			t.Errorf("the part of its program is %+v, and the check %+v", p, now)
+		}
+	})
 }
 
 func TestWorkWaitsUntilAPartPastItsTimeIsCheckedAgain(t *testing.T) {
