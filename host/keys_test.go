@@ -308,12 +308,14 @@ func (m *member) givesUp(b *member, id string) {
 }
 
 func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndNotWithATokenThatOnlyReads(t *testing.T) {
+	runsAs(t, "far-coder", fails("Invalid API key"))
 	s := newSite(t, cloudtest.Migrated(t))
-	fl := s.keyed(signsInWith("coder", farLogin), nil)
+	fl := s.keyed(signsInWith("coder", farLogin)+"fallback = \"spare\"\n"+signsInWith("spare", otherLogin), nil)
 	a := fl.hosts[0]
 	git(t, fl.bare, "config", "http.receivepack", "true")
 	address, refuse := gitHost(t, filepath.Dir(fl.bare))
 	givesToken(t, "a-token-that-reads")
+	t.Setenv("SATELLE_FACTORY_URL", address+"/factory.git")
 	id := a.startsFar()
 	b := fl.comesFrom(id, address+"/child.git", true)
 	a.joins(id)
@@ -333,6 +335,11 @@ func TestARemoteJoinsWithoutAKeyThatItWasNotGivenAndNotWithATokenThatOnlyReads(t
 		t.Errorf("it joined, or was given work: %+v", r)
 	}
 	a.givesUp(b, id)
+
+	t.Setenv(farLogin, loginValue)
+	id = a.startsFar()
+	fl.comesFrom(id, address+"/child.git", true)
+	a.refusedFor(id, loginValue, farLogin+" was refused by claude, for agent coder: ", "Invalid API key")
 }
 
 func TestARemoteWhoseAgentIsAtItsLimitJoins(t *testing.T) {

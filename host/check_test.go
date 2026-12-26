@@ -71,7 +71,7 @@ func TestEveryMachineChecksTheSameParts(t *testing.T) {
 			t.Parallel()
 			m := alone(t, map[string]string{toolsFile: listOf("quill", "1.2"), agentsFile: coder})
 			m.gets("quill", "1.2")
-			m.remote("")
+			bare := m.remote("")
 			m.published()
 			m.checksWith("#!/bin/sh\n", "")
 			is(m)
@@ -83,6 +83,13 @@ func TestEveryMachineChecksTheSameParts(t *testing.T) {
 			}
 			if c.State != cloud.CheckPassed || !slices.Equal(names, want) {
 				t.Errorf("its check is %+v", c)
+			}
+			m.onlyReads(bare)
+			m.able.forget(remoteOf("child"))
+			must(t, m.learn(t.Context()))
+			c = m.checkNow()
+			if p := partOf(t, c, remoteOf("child")); c.State != cloud.CheckFailed || p.Passed || !strings.Contains(p.Why, "the remote origin takes no push") {
+				t.Errorf("where git takes no push its check is %+v", c)
 			}
 		})
 	}

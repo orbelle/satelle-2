@@ -25,7 +25,7 @@ func (m *member) lacksNothing() {
 	m.until("status names no lack", func() bool {
 		now, err := m.Status(m.t.Context())
 		must(m.t, err)
-		return len(now.Lacks) == 0
+		return len(now.Lacks)+len(now.Unpassed) == 0
 	})
 }
 
