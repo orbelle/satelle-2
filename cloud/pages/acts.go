@@ -476,7 +476,7 @@ func (h *Pages) change(do func(ctx context.Context, factory string, r *http.Requ
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActSchedule {
-			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atMachines, scheduleKey(r.PostFormValue("about")))), http.StatusSeeOther)
+			http.Redirect(w, r, sameView(r, Address(f.ID)+viewAt(atSchedules, scheduleKey(r.PostFormValue("about")))), http.StatusSeeOther)
 			return
 		}
 		if sees && r.PostFormValue("what") == cloud.ActDecline {

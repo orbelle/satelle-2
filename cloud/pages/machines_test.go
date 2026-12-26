@@ -106,8 +106,6 @@ func TestMachinesIsReadInOneLookOnEveryScreen(t *testing.T) {
 	t.Parallel()
 	w := walled(t, func(set *engine.Set) {
 		set.Remotes = map[string]engine.Remote{"far": {Most: 3, Tries: 1}, "near": {Most: 1, Tries: 1}}
-		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
-		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
 		set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1}
 	})
 	w.crammed()

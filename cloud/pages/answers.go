@@ -839,6 +839,7 @@ func (h *Pages) Machines(ctx context.Context, factory string, page, agents, sche
 			}),
 		}
 		a.Schedules = pick(k.schedules(), perList, schedules, k.scheduleOf)
+		a.Schedules.Page = h.site.Base + Address(f.ID) + atSchedules
 		a.Agents.Page = h.site.Base + Address(f.ID) + atAgents
 		a.Remotes = a.More.part(k.remotes(), sizeReason, cloud.Remotes)
 		return Answer{atMachines, a}, nil

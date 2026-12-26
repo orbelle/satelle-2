@@ -1262,8 +1262,8 @@ to an end with `carried = "fail"`. The schedule is then listed for the orchestra
 `satelle status` and under Actions on the web and on the screen, until a later run passes or finds nothing. There is one entry for the schedule on a machine, however many runs failed. A person is asked
 only where the workflow says so: by a step or gate with `person`, an action, or a parked step with `for = "person"`.
 
-`satelle status`, the screen and the page Machines show each schedule with its last run, how that ended, and when the
-next is due. [RUN.md](RUN.md) says how one is started now or put on hold.
+`satelle status` and the screen show each schedule with its last run, how that ended, and when the next is due. The page
+Schedules shows each with when the next is due, and its view has every run that ended. [RUN.md](RUN.md) says how one is started now or put on hold.
 
 ### An agent that acts as the orchestrator
 
