@@ -87,7 +87,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a, b := s.member(w, false), s.member(w.clone(), false)
 	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
-	start := Start{Server: b.server, Root: b.Root}
+	start := Start{Server: b.server, Root: b.Root, Type: engine.Dedicated}
 	must(t, start.join(t.Context()))
 	must(t, os.RemoveAll(b.child))
 	must(t, start.equip(t.Context(), func(string) {}))
@@ -96,6 +96,9 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	must(t, err)
 	if why := b.begun.Repositories["child"]; !b.role.started || !strings.Contains(why, "repositories.child.url") {
 		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)
+	}
+	if o := b.offers(); o.Type != engine.Dedicated || b.settings().Machine.Type != engine.Dedicated {
+		t.Errorf("a machine that began as a dedicated one says %q and is %s", o.Type, b.settings().Machine.Type)
 	}
 	b.serve()
 	b.says("this machine is prime under number")

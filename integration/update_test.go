@@ -9,7 +9,7 @@ import (
 func TestAMachineTakesANewReleaseWhileAnAgentWorks(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	prime, _ := w.shared(w.older, "items = 1\nfollow_prime = true\nload = { cpu = 100, down = \"1m\", up = \"1h\" }")
+	prime, _ := w.shared(w.older, "items = 1\nfollow_prime = true")
 	runs := func(r release) func() bool {
 		return func() bool {
 			var versions []string

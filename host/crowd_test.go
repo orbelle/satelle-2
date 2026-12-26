@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 
@@ -235,19 +234,4 @@ func TestAMachineThatTakesNothingForItsLoadIsNamedWhileItemsWait(t *testing.T) {
 	at(34, "sto_2", false)
 	at(42, "sto_1", false)
 	at(50, "sto_2", true)
-}
-
-func TestAMachineThatIsAloneOffersThatItsLoadLetsItTakeNothing(t *testing.T) {
-	proc(t)
-	w := newSmall(t)
-	w.parallel("[machine]\n", "[machine]\npressure = { io = 20 }\n")
-	write(t, filepath.Join(procDir, "pressure", "io"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
-	c, err := w.Config(t.Context())
-	must(t, err)
-	w.able.under(c.Machine.Pressure)
-	var o offer
-	must(t, json.Unmarshal(w.offer(t.Context()), &o))
-	if !strings.Contains(o.Full, "under pressure") || o.Pressed != "io" {
-		t.Errorf("it offers %+v", o)
-	}
 }

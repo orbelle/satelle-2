@@ -175,7 +175,7 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 	p := &places{}
 	for _, w := range []*trial{one, two} {
 		w.stories(3)
-		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
+		w.parallel("", "")
 		w.lentBy(p)
 	}
 	start := time.Now()
@@ -183,14 +183,14 @@ func TestOneReadingOfTheMachineMovesTheNumberOfEveryFactory(t *testing.T) {
 	stat(t, 0, 0)
 	must(t, one.measure(t.Context(), start))
 	must(t, two.measure(t.Context(), start.Add(5*time.Second)))
-	for i := 1; i <= 3; i++ {
+	for i := 1; i <= 6; i++ {
 		at := start.Add(time.Duration(i) * measuring)
 		stat(t, 100*i, 0)
 		must(t, one.measure(t.Context(), at))
 		stat(t, 100*i, 100*i)
 		must(t, two.measure(t.Context(), at.Add(5*time.Second)))
 		a, b := one.kept(), two.kept()
-		if !reflect.DeepEqual(a.Measures, b.Measures) || a.Number != b.Number || a.Number != []int{3, 2, 2}[i-1] {
+		if !reflect.DeepEqual(a.Measures, b.Measures) || a.Number != b.Number || a.Number != []int{3, 3, 3, 3, 2, 2}[i-1] {
 			t.Errorf("after %d readings one factory has %d by %+v, and the other %d by %+v", i, a.Number, a.Measures[0], b.Number, b.Measures[0])
 		}
 	}
@@ -213,7 +213,7 @@ func TestTheSharedPlacesOfAMachineRiseOnlyWhenAllAreTaken(t *testing.T) {
 			text, err := json.Marshal(cloud.Load{At: now, Number: left, Most: left, Dynamic: true})
 			must(t, err)
 			write(t, w.runtime(loadFile), string(text))
-			w.recall(false, now)
+			w.recall(now)
 		}
 		must(t, p.joins([]string{one.Root, two.Root}, now))
 	}
@@ -329,8 +329,9 @@ func TestAFactoryGetsNoMoreThanItsOwnLimitsAllow(t *testing.T) {
 	proc(t)
 	calm, pressed := newSmall(t), newSmall(t)
 	calm.apply()
+	calm.sets("", "machine_type=dedicated")
 	pressed.stories(3)
-	pressed.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"1h\" }\n")
+	pressed.parallel("", "")
 	p := &places{}
 	start := time.Now()
 	must(t, p.joins([]string{calm.Root, pressed.Root}, start))
@@ -338,7 +339,7 @@ func TestAFactoryGetsNoMoreThanItsOwnLimitsAllow(t *testing.T) {
 		w.lentBy(p)
 		must(t, w.speaks(w.settings(), false, start))
 	}
-	for i := range 6 {
+	for i := range 11 {
 		stat(t, 100*i, 0)
 		for _, w := range []*trial{calm, pressed} {
 			must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
@@ -458,7 +459,7 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 	start := time.Now()
 	for _, w := range []*trial{alone, before} {
 		w.stories(3)
-		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"30s\" }\n")
+		w.parallel("", "")
 		must(t, w.learn(t.Context()))
 		must(t, w.Book.Create("sto_1", engine.Created{Title: "One", Repository: "child"}, ann))
 	}
@@ -481,7 +482,7 @@ func TestAFactoryAloneOnItsMachineHasTheNumberOfItsOwn(t *testing.T) {
 		return s
 	}
 	busy, numbers := 0, []int{}
-	for i, cpu := range []int{0, 100, 100, 100, 100, 0, 0, 0, 0, 0, 0} {
+	for i, cpu := range slices.Concat([]int{0}, slices.Repeat([]int{100}, 10), slices.Repeat([]int{0}, 10)) {
 		busy += cpu
 		stat(t, busy, 100*i-busy+100)
 		for _, w := range []*trial{alone, before} {

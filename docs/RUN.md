@@ -551,6 +551,7 @@ satelle setting max_stories=4 --machine nuc "I work at it"    # for one machine
 satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
 satelle setting max_stories=-1 --machine nuc "I am away"      # its load decides
 satelle setting max_stories= --machine nuc "As the others"    # take that of the machine back
+satelle setting machine_type=dedicated --machine nuc "It only does stories"
 satelle setting remotes.box.on=false "The provider is down"
 satelle setting remotes.box.limit=1 "Fewer for a while"       # not more than remotes.toml says
 ```
@@ -560,6 +561,13 @@ taken and it is within its limits, and one less while it is not. The most storie
 `machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The running setting
 moves within that number. One above it is refused, and one from before that is above it does not count.
 See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
+
+`machine_type` says by which limits the load is judged. A `balanced` machine, which each one is of which nothing else is
+said, takes one story less after 1 minute above 85% use of the processors, below 10% free memory, above a CPU pressure
+of 30 or above an io pressure of 10. A `dedicated` one only processes stories: the use of its processors is no limit, and
+its CPU pressure may be up to 60. Both take one more after 1 minute within all their limits.
+`machines.toml` can say the type too, for all machines or for one, and a worker says its own with `SATELLE_MACHINE_TYPE`,
+see [A worker in a container](#a-worker-in-a-container). The running setting goes before both.
 
 The most machines that a remote may have is `limit` in `remotes.toml`: a commit changes it, and it counts from its
 apply. The running setting `remotes.NAME.limit` is for having fewer. One above the file is refused, and one from
@@ -576,10 +584,9 @@ before that is above it does not count. A remote without `limit` in the file goe
   the machine or remote then says by itself that it was carried out, or why it was refused. The ledger names the person.
 - It holds on every machine within a minute, without an apply or a restart. What runs
   goes on: a machine with more than it may take gets nothing new until it has less.
-- Settings that hold only together are set together, as `machine.load.cpu=70
-  machine.load.down=1m machine.load.up=3m`.
 - `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
-  `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`.
+  `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`. It also says the `machine_type`, the
+  measures of the load, and which limit holds the machine back, if any.
 - `satelle status` and `satelle setting` say of the number of a remote whether it comes from `remotes.toml` or from a
   running setting.
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
@@ -614,6 +621,22 @@ this order:
    `machines.toml` first.
 4. `satelle check` names `machine.items` in `satelle.toml` and `dynamic` in `machines.toml` as keys without effect. They
    stop nothing. Take them out, and apply.
+
+**From `machine.load` and `machine.pressure` to `machine_type`.** The type of a machine has taken the place of the ten
+values. Change over in this order:
+
+1. Update every machine, and then the server. In between, the page Machines of the older server still offers the old
+   settings, and the prime refuses them and names `machine_type`.
+2. With the update the old values stop counting, those in the ledger and those in the files, and each machine is
+   `balanced`. A machine with a number and without `parallel` in the factory had no limits before, and now has those of its
+   type. So it begins with the places that it had within the last hour, or else with the items that it still has, at
+   least one, and rises by one a minute up to its number.
+3. Say which machines only do stories: `satelle setting machine_type=dedicated --machine NAME REASON`. A worker that a
+   script starts says it itself, with `SATELLE_MACHINE_TYPE=dedicated`.
+4. Only when all machines and the server run this release, you may write `machine_type` in `machines.toml`, and apply. A
+   program from before cannot read a `machines.toml` with this key: its machine takes no work.
+5. `satelle check` names `machine.load` and `machine.pressure` in `satelle.toml` as without effect. They stop nothing.
+   Take them out, and apply.
 
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:
@@ -954,8 +977,7 @@ story in it began to wait. Its view begins with the question, and has the catego
 See "Actions for the operator".
 
 The view of a machine and `satelle status` say whose it is and what it does, how many items it takes at once,
-of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`. The
-first number is 0 while `machine.pressure` lets the machine take nothing new.
+of how many, and what limits it: processors, memory or disk, as in `takes 8 of 12, limited by disk`.
 
 A machine shows a light for each of its places, up to 15, and an agent the
 machines that have it. A click on the machine of a story or of an agent, or in the view of an item on a category or a tag,
@@ -1989,6 +2011,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
 | `SATELLE_GIT_TOKEN` | Optional: the token for git over https. It is [not needed](#without-a-git-token) for a factory that is connected to GitHub. The image hands it to git, and the worker signs `gh` in with it in the commands of steps and gates. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. One that is given is used until it ends, and the server is not asked for another: then start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_MACHINE_TYPE` | Optional: `dedicated` when the machine only processes stories, so that it [may be loaded to the full](SUBSTRATE.md#how-many-items-a-machine-takes), or `balanced`. `off` and an empty text mean `balanced`, which it is without the variable too. Anything else ends the start. A running setting and `machines.toml` go before it. |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 

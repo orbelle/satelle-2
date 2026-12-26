@@ -462,9 +462,12 @@ func head(s host.Status) []string {
 	if own := ownStories(s); own != "" {
 		lines = append(lines, own)
 	}
+	if own := ownType(s); own != "" {
+		lines = append(lines, engine.RunningType+" "+own)
+	}
 	switch {
 	case s.Machine != nil:
-		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
+		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
 	case s.Serving:
 		lines = append(lines, "load: not measured yet")
 	}
@@ -543,6 +546,24 @@ func attended(o *host.Orchestrates) []string {
 		return []string{"orchestrator: a session is there, last heard " + age(time.Since(*o.Heard)) + " ago"}
 	}
 	return []string{fmt.Sprintf("orchestrator: no session is there, last heard %s ago, at %s", age(time.Since(*o.Heard)), clock(*o.Heard))}
+}
+
+func ownType(s host.Status) string {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.Types[h.ID]
+			}
+		}
+	}
+	return s.Type
+}
+
+func heldBack(l cloud.Load) string {
+	if l.By == "" || strings.HasPrefix(l.Why, l.By) {
+		return l.Takes()
+	}
+	return l.Takes() + ", held back by " + l.By
 }
 
 func outage(s host.Status) []string {
@@ -1129,11 +1150,15 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		}
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
-			load = l.Takes()
+			load = heldBack(*l) + "; " + l.Measured()
 		}
 		stories := ""
 		if of, known := joined.Stories[h.ID]; known {
 			stories = of.String()
+		}
+		ofType := ""
+		if is := joined.Types[h.ID]; is != "" {
+			ofType = engine.RunningType + " " + is
 		}
 		nothing := ""
 		switch {
@@ -1156,7 +1181,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)

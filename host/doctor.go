@@ -232,12 +232,6 @@ func (d *doctor) substrate(ctx context.Context, commit string) {
 		path := d.f.runtime(checksFile)
 		d.found("results of the agents", err, "mv "+path+" "+path+".old")
 	}
-	for _, r := range c.Machine.Pressure.limits() {
-		if r.limit != 0 {
-			_, err := pressed(r.name)
-			d.found("pressure of "+r.name, err, edit)
-		}
-	}
 	for _, name := range slices.Sorted(maps.Keys(agents)) {
 		if change := agents[name].instead(); change != "" {
 			d.findings = append(d.findings, Finding{What: "level of agent " + name, Works: true, Note: "in " + agentsFile + " write " + change})

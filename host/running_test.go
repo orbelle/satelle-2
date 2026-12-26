@@ -4,10 +4,10 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
@@ -64,14 +64,8 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 		{"parallel.limit=1.5", "a whole number of at least 1"},
 		{"remotes.far.limit=-1", "a whole number of at least 1"},
 		{"remotes.far.on=off", "true or false"},
-		{"machine.pressure.cpu=101", "a percentage from 0 to 100"},
-		{"machine.pressure.io=NaN", "a percentage from 0 to 100"},
-		{"machine.load.down=0s", "a length of time above 0"},
-		{"machine.load.up=soon", "a length of time above 0"},
 		{"machine.colour=1", `"machine.colour" is no running setting: they are max_stories`},
 		{"remotes.moon.on=true", `"moon" is not an applied remote`},
-		{"machine.load.cpu=80", "machine.load: it needs down and up"},
-		{"machine.load.down=1m", "machine.load: it needs a limit"},
 	} {
 		refused(c.want, "", c.value)
 	}
@@ -79,23 +73,25 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 		for _, value := range []string{"0", "-2", "1.5", "many"} {
 			refused(`max_stories cannot be "`+value+`": it is -1 or a whole number of at least 1`, machine, "max_stories="+value)
 		}
+		for _, value := range []string{"off", "fast", "Dedicated"} {
+			refused(`machine_type cannot be "`+value+`": it is dedicated or balanced`, machine, "machine_type="+value)
+		}
 	}
 	refused(`"moon" is no machine of this factory`, "moon", "max_stories=1")
 	refused("parallel.limit is a setting of the factory", "nuc", "parallel.limit=2")
-	refused("on nuc-one: machine.load: it needs down and up", "nuc", "machine.load.cpu=80")
 
-	w.sets("nuc", "machine.load.cpu=80", "machine.load.down=60s", "machine.load.up=2m")
-	if l := w.on("nuc-one").Machine.Load; l == nil || *l != (Limits{CPU: 80, Down: engine.Duration(time.Minute), Up: engine.Duration(2 * time.Minute)}) {
-		t.Errorf("the machine that is named by its short name has the limits %+v", l)
+	w.sets("", "machine_type=balanced")
+	w.sets("nuc", "machine_type=dedicated")
+	if m := w.on("nuc-one").Machine; m.Type != engine.Dedicated || m.Limits != limitsOf(engine.Dedicated) {
+		t.Errorf("the machine that is named by its short name is %+v", m)
 	}
-	if l := w.on("another").Machine.Load; l == nil || !l.Assumed {
-		t.Errorf("another machine has the limits %+v", l)
+	if m := w.on("another").Machine; m.Type != engine.Balanced || m.Limits != limitsOf(engine.Balanced) {
+		t.Errorf("another machine is %+v", m)
 	}
-	refused("on nuc-one: machine.load and machine.pressure do not go together", "", "machine.pressure.cpu=30")
 }
 
 func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
-	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}}
+	values := map[string][]string{engine.RunningStories.Says: {"-1", "6", "1"}, engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}, engine.RunningTypes.Says: {"dedicated", "balanced"}}
 	for _, people := range []string{"[people]\nann = []\n", roster} {
 		w := newTrial(t)
 		files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + farAway + people,
@@ -112,9 +108,9 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 			})
 			return value
 		}
-		changes := func(machine, key, to string, with ...string) {
+		changes := func(machine, key, to string) {
 			t.Helper()
-			must(t, w.changesTo(lead, machine, append(with, key+"="+to)...))
+			must(t, w.changesTo(lead, machine, key+"="+to))
 			full := ""
 			if machine != "" {
 				full = "nuc-one"
@@ -129,21 +125,9 @@ func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t 
 				if machine != "" && !k.OfMachine() {
 					continue
 				}
-				to, with, back := values[k.Kind.Says], []string(nil), []string(nil)
-				switch {
-				case key == engine.RunningLoad+"down" || key == engine.RunningLoad+"up":
-					other := map[string]string{"down": "up", "up": "down"}[strings.TrimPrefix(key, engine.RunningLoad)]
-					to, with, back = []string{"2m"}, []string{"machine.load.cpu=70", engine.RunningLoad + other + "=1m"}, []string{"machine.load.cpu=", engine.RunningLoad + other + "="}
-				case strings.HasPrefix(key, engine.RunningLoad):
-					to, with, back = []string{"70"}, []string{"machine.load.down=1m", "machine.load.up=3m"}, []string{"machine.load.down=", "machine.load.up="}
-				case strings.HasPrefix(key, engine.RunningPressure):
-					to = []string{"30", "60", "40"}
+				for _, to := range append(values[k.Kind.Says], "") {
+					changes(machine, key, to)
 				}
-				changes(machine, key, to[0], with...)
-				for _, next := range to[1:] {
-					changes(machine, key, next)
-				}
-				changes(machine, key, "", back...)
 			}
 		}
 	}
@@ -185,7 +169,9 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 			here, there := w.on(name), w.on("another")
 			var far engine.Remote
 			w.Book.View(func(applied engine.Applied, _ engine.State) { far = applied.Remotes()["far"] })
-			here.Machine.Items, there.Machine.Items = nil, nil
+			for _, m := range []*Machine{&here.Machine, &there.Machine} {
+				m.Items, m.Load = nil, nil
+			}
 			return held{here.Machine, there.Machine, *here.Parallel, far.Off, far.Most, far.Start, here.Machines[name]}
 		}
 		same := func(when string, want held) {
@@ -195,7 +181,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 			}
 		}
 		was := now()
-		if was.Here.Load == nil || was.Here.Load.CPU != 80 || was.Here.Most != 5 || !was.Here.Dynamic || was.Parallel.Limit != 5 || was.Off != own || was.Most != 1 {
+		if was.Here.Limits != limitsOf(engine.Balanced) || was.Here.Most != 5 || !was.Here.Dynamic || was.Parallel.Limit != 5 || was.Off != own || was.Most != 1 {
 			t.Fatalf("the files give %+v", was)
 		}
 		must(t, w.takeSettings(t.Context()))
@@ -233,7 +219,7 @@ func TestTheValuesOfTheFilesAreTakenOverOnceAndOnlyTheLimitOfARemoteStillCounts(
 		for _, e := range events {
 			if e.Operation == engine.OpRunningTaken {
 				taken++
-				if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml") || strings.Contains(e.Evidence, "machine.items") || strings.Contains(e.Evidence, "machine.dynamic") {
+				if e.Actor != satelle.Name || !strings.Contains(e.Evidence, "taken over from satelle.toml") || strings.Contains(e.Evidence, "machine.") {
 					t.Errorf("the ledger holds %+v", e)
 				}
 			}
@@ -255,8 +241,7 @@ func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 	for _, when := range []string{"before", "after"} {
 		c, err := w.Config(t.Context())
 		must(t, err)
-		usual := Limits{CPU: 85, Memory: 10, Down: engine.Duration(time.Minute), Up: engine.Duration(3 * time.Minute), Assumed: true}
-		if !c.Machine.Dynamic || c.Machine.Most != 0 || c.Machine.Load == nil || *c.Machine.Load != usual || c.Machine.Pressure != (Pressure{}) || c.Parallel != nil {
+		if !c.Machine.Dynamic || c.Machine.Most != 0 || c.Machine.Limits != limitsOf(engine.Balanced) || c.Parallel != nil {
 			t.Errorf("%s the first run: %+v %+v", when, c.Machine, c.Parallel)
 		}
 		w.Book.View(func(applied engine.Applied, state engine.State) {
@@ -265,7 +250,7 @@ func TestAFactoryWithoutSettingsHasTheUsualValues(t *testing.T) {
 			}
 		})
 		holds(t, w.Book.StartRemote("rem_1", "far", "", ann), "remotes.far.limit is not set")
-		must(t, w.takeSettings(t.Context()))
+		must(t, w.Book.TakeRunning([]engine.RunningChange{{Key: "machine.load.cpu", To: "1"}, {Key: "machine.pressure.cpu", To: "1"}}, "taken over from satelle.toml", satelle))
 	}
 	w.sets("", "remotes.far.limit=2")
 	w.Book.View(func(applied engine.Applied, state engine.State) {
@@ -303,4 +288,35 @@ func TestALowerNumberInTheFileCountsFromItsApply(t *testing.T) {
 	writes(6)
 	w.apply()
 	takes("with the first number again", 5, "it is so")
+}
+
+func TestSettingSaysWhereTheTypeOfAMachineComesFrom(t *testing.T) {
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "machine_type = \"dedicated\"\n[machines.desk]\nmachine_type = \"off\"\n"})
+	w.role.know(nil)
+	box := cloud.Host{ID: 2, Machine: "box", Offer: []byte(`{"type":"dedicated"}`)}
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true}, box, {ID: 3, Machine: "desk"}}}
+	}))
+	says := func(machine string, want ...string) {
+		t.Helper()
+		all, err := w.Settings(t.Context(), machine)
+		must(t, err)
+		var got []string
+		for _, s := range all {
+			if s.Key == engine.RunningType {
+				got = append(got, strings.TrimSpace(s.Machine+" "+s.Value+" "+s.Reason))
+			}
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("of %q it says %q, and not %q", machine, got, want)
+		}
+	}
+	says("", "dedicated written in machines.toml", "desk balanced written in machines.toml")
+	w.sets("desk", "machine_type=dedicated")
+	says("", "dedicated written in machines.toml", "desk dedicated it is so")
+	says("box", "dedicated written in machines.toml")
+	w.put(map[string]string{machinesFile: "max_stories = 2\n"})
+	says("", "balanced", "box dedicated said by the machine when it joined", "desk dedicated it is so")
+	says("box", "box dedicated said by the machine when it joined")
 }

@@ -27,30 +27,18 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | Key | What it says | Without it |
 |---|---|---|
 | `max_stories` | How many stories a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to the load of the machine. It is never more than the number in `machines.toml`, nor than `parallel.limit` where that is set. An item that only waits for a person or for an answer from outside takes no place, nor does the command of a step with `no_place`. A free place goes first to a task that carries items, then to an item that has left the step at which it waits, then to a new one, and within each to the one that holds the most others back, when `depends.passes` is set. See "Which item is next" and "How many items a machine takes". | the number in `machines.toml`, and `-1` when that has none |
-| `machine.load.cpu` | The most CPU use of the machine, in percent. See "How many items a machine takes". | 85 with `max_stories` at `-1`, `parallel.limit` or the table `parallel`, else none |
-| `machine.load.memory` | The least free memory, in percent. | 10 with `max_stories` at `-1`, `parallel.limit` or the table `parallel`, else none |
-| `machine.load.pressure.cpu` | The most CPU pressure, `avg10` in percent. | none |
-| `machine.load.pressure.memory` | The same for memory. | none |
-| `machine.load.pressure.io` | The same for input and output. | none |
-| `machine.load.down` | How long a measure stays past its limit before the machine takes one item less. | `1m` with `max_stories` at `-1`, `parallel.limit` or the table `parallel`, else none |
-| `machine.load.up` | How long all stay within their limits before it takes one item more. | `3m` with `max_stories` at `-1`, `parallel.limit` or the table `parallel`, else none |
-| `machine.pressure.cpu` | No new item is taken while the CPU pressure of the machine, `avg10` in percent, is above this. | none |
-| `machine.pressure.memory` | The same for memory. | none |
-| `machine.pressure.io` | The same for input and output. | none |
+| `machine_type` | By which limits the load of a machine is judged: `dedicated` for a machine that only processes stories, or `balanced` for one that is used for other things too. See "How many items a machine takes". | what `machines.toml` says, then what the machine said when it joined, and else `balanced` |
 | `parallel.limit` | The hard limit of the factory: how many items it works on at once at most, over all its machines, at least 1. See "How many stories a factory runs". | none: with the table `parallel` the places of the machines make the number, and without it each machine goes by its own |
 | `remotes.NAME.on` | Whether machines are started from the remote. With `false` none is started, neither by itself nor by a person, and each that is there is stopped once it has no work. | `true` |
 | `remotes.NAME.limit` | How many machines of the remote may be there at once, at least 1. It is for having fewer than `limit` in `remotes.toml` says, and never more. | the number in `remotes.toml`; when that has none, no machine is started |
 
-- Each can be set for the factory. `max_stories` and those that begin with `machine.` can be set for one machine
+- Each can be set for the factory. `max_stories` and `machine_type` can be set for one machine
   too, by its short or its full name, and that goes before. So the order is: the machine, the factory, and then the last column.
-- The usual limits of the load hold only while no key of `machine.load` is set. Once one is, only those that are set
-  count. A key of `machine.pressure` takes them away too, except where `max_stories` is `-1`: there the load always decides.
 - A change holds on every machine within a minute. Work that runs is not stopped by it: a machine that has more than it
   may take gets nothing new until it has less.
 - A person with the right `answer` changes one, and so does the orchestrator with `satelle setting`: up and down, for the
   factory and for one machine. The agent of a step, a script and an AI client do not.
-- A change needs a reason. A value that cannot be is refused, also when it does not go together with what one machine has
-  set. That holds for the orchestrator as for a person.
+- A change needs a reason. A value that cannot be is refused, for the orchestrator as for a person.
 - `satelle log` holds each change as `running.set`: who made it and when, from which value to which, and why. One of the
   orchestrator is named as such, as in `claude as orchestrator`.
 - `satelle status` lists each value that is not the usual one, with who set it and when.
@@ -60,8 +48,9 @@ restart and no story. They are kept in the ledger, which is in the database of t
   as `running.taken`. Until then the files hold. After that such a key has no effect, also in a later commit, and
   `satelle check` names each one as a key to take out. See "Change how much runs" in RUN.md for when to do that.
   `limit` in `remotes.toml` is the exception: it is not taken over, and each apply puts it in force. See "remotes.toml".
-- `machine.items` and `machine.dynamic` are no running settings any more: `max_stories` has taken their place.
-  `satelle setting` refuses them. Values that the ledger has of them have no effect, and `satelle log` still shows them.
+- `machine.items` and `machine.dynamic` are no running settings any more: `max_stories` has taken their place. Nor are
+  the keys of `machine.load` and `machine.pressure`: `machine_type` has taken theirs. `satelle setting` refuses them all
+  and names what to use. Values that the ledger has of them have no effect, and `satelle log` still shows them.
 
 ## satelle.toml
 
@@ -69,22 +58,14 @@ restart and no story. They are kept in the ledger, which is in the database of t
 |---|---|
 | `name` | The name of the factory. |
 | `machine.items` | Without effect, with any value: `max_stories` has taken its place, see "machines.toml". `satelle check` names it as a key to take out. |
-| `machine.pressure.cpu` | Taken over once as a running setting, and then without effect: see "Running settings". So are the other keys of `machine.pressure` and those of `machine.load`. |
-| `machine.pressure.memory` | Taken over once, and then without effect. |
-| `machine.pressure.io` | Taken over once, and then without effect. |
-| `machine.load.cpu` | Taken over once, and then without effect. |
-| `machine.load.memory` | Taken over once, and then without effect. |
-| `machine.load.pressure.cpu` | Taken over once, and then without effect. |
-| `machine.load.pressure.memory` | Taken over once, and then without effect. |
-| `machine.load.pressure.io` | Taken over once, and then without effect. |
-| `machine.load.down` | Taken over once, and then without effect. |
-| `machine.load.up` | Taken over once, and then without effect. |
+| `machine.load` | Without effect, with any keys and values: `machine_type` has taken its place, see "machines.toml". `satelle check` names it as a table to take out. |
+| `machine.pressure` | The same. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.work_grace` | How long the work of a machine that the server does not hear is kept, from when it was last heard, before the prime starts it again. Without it that is 5 minutes; with `0s` it is started again when the lease of 20 seconds ends. See "When the server does not answer" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `machine.quiet_after` | How long nothing comes from what runs before the screen of `satelle` says that it is quiet, and for how long. Without it that is 5 minutes; `0s` is refused. A program from before this key cannot read it, as with `machine.follow_prime`. |
-| `machine.room_after` | How long an item that is ready may find no machine with a free place before the list Actions has the limit `short of room`. The same time holds for a machine that takes nothing at all for its load while items wait. Without the key there is no such limit; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "What holds the factory back" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
+| `machine.room_after` | How long an item that is ready may find no machine with a free place before the list Actions has the limit `short of room`. Without the key there is no such limit; `0s` is refused. The prime counts the time in memory, so with a new prime, or when `serve` is started again, it begins anew. See "What holds the factory back" in RUN.md. A program from before this key cannot read it, as with `machine.follow_prime`. |
 | `parallel.limit` | Taken over once as a running setting, and then without effect: see "Running settings". The other keys of `parallel` stay here. They count with that setting, and without it too: the table alone, also an empty one, lets the machines make the number. See "How many stories a factory runs". |
 | `parallel.history` | How far back the stories that ended count. Without it `7d`. |
 | `parallel.least` | How many stories each of the two groups that are compared needs, and how many must end after a change of the history's number before it is lowered again, at least 3. Without it 5. |
@@ -433,31 +414,53 @@ A changed number in the file counts from its apply. `parallel.limit`, where it i
 **With `-1` the load decides.** There is no highest number.
 
 - The machine takes one more when all its places have been taken, and all measures within their limits, for the whole of
-  `machine.load.up`. While a place is free it takes no more. So an idle machine offers at most one place above what it
+  1 minute. While a place is free it takes no more. So an idle machine offers at most one place above what it
   last worked on.
-- It takes one less when a measure is past its limit for `machine.load.down`, down to one.
-- Without a key of `machine.load` the usual limits hold: `cpu = 85`, `memory = 10`, `down = "1m"`, `up = "3m"`. Of
-  these, a measure that cannot be read does not count.
+- It takes one less when a measure is past its limit for 1 minute, down to one.
 - A machine that is changed from a number to `-1` goes on with at most one place more than it works on.
 
 **With a number of at least 1** the machine takes no more than that. While its load is past a limit it takes fewer, by one
-at a time and at least one, and then more again up to the number, whether its places are taken or not. Limits hold where
-`machine.load` is set, and the usual ones with `parallel.limit` or the table `parallel`. Without any it takes the number.
+at a time and at least one, and then more again up to the number, whether its places are taken or not. This holds with and
+without `parallel.limit`.
 
-When satelle starts, a machine with limits begins with the number of places that it had when it stopped, if that was less
+**The limits follow from the type of the machine**, and nobody sets them one by one:
+
+| Measure | `balanced` | `dedicated` |
+|---|---|---|
+| CPU use, at most | 85 % | no limit |
+| Free memory, at least | 10 % | 10 % |
+| CPU pressure, at most | 30 | 60 |
+| Memory pressure | no limit | no limit |
+| Input and output pressure, at most | 10 | 10 |
+| One item less, after it was past a limit for | 1 minute | 1 minute |
+| One item more, after it was within all for | 1 minute | 1 minute |
+
+A pressure is `avg10` in percent. A measure that the machine cannot read does not count.
+
+- `balanced` is a machine that somebody also works at, or that does other things. It is the type of each machine of which
+  nothing else is said.
+- `dedicated` is a machine that only processes stories, such as one that a script starts. It may be loaded to the full:
+  only what makes the work itself fail holds it back.
+
+The type of a machine is the first of these that is there:
+
+1. The running setting `machine_type` of the machine, and then the one for all.
+2. `machines.NAME.machine_type` in `machines.toml`, and then `machine_type` for all there.
+3. What the machine said when it joined: a worker that is started with `SATELLE_MACHINE_TYPE=dedicated` says that it is
+   dedicated. See "A worker in a container" in RUN.md.
+4. `balanced`.
+
+When satelle starts, a machine begins with the number of places that it had when it stopped, if that was less
 than an hour ago, and otherwise with the number of items that it still has, at least one and never more than its most.
 It also begins with the items that it still has when it stopped with a number and starts with `-1`.
 
-The keys of `machine.load` are running settings too. They need `down`, `up` and at least one limit, set together in one
-command, from 0 to 100; a limit that is 0 or left out does not count. They do not go together with `machine.pressure`,
-which can refuse even the first item.
-
-`serve` measures every 15 seconds, and the number changes only then, or when a setting does. A measure that has a limit and cannot be read
-counts as past it. When the number falls soon after it rose, the wait for the next rise is doubled, up to 8 times `up`; a rise that
-holds for its whole wait sets it back to `up`. Work that runs is not stopped when the number falls, and one item can
+`serve` measures every 15 seconds, and the number changes only then, or when a setting does. When the
+number falls soon after it rose, the wait for the next rise is doubled, up to 8 minutes; a rise that holds for its whole
+wait sets it back to 1 minute. Work that runs is not stopped when the number falls, and one item can
 always run. `satelle status` shows `max_stories` of each machine beside the number in force, as in
-`max_stories dynamic, 3 in force`. It and the page Status show the measures, the number and why, and where the number
-began, until it moves.
+`max_stories dynamic, 3 in force`, then its `machine_type`, its measures, the number and why. That names the limit that
+holds the machine back, as in `held back by io pressure`, and where the number began, until it moves. The page Status
+shows the measures, the number and why too.
 
 A machine that takes fewer items than its most is no limit. `machine.room_after` says how long work that is ready may
 find no place before Active says that the factory is short of room.
@@ -467,14 +470,14 @@ The command of a step with `no_place` is not counted here, and starts also on a 
 ```sh
 satelle setting max_stories=4 "The machines have room for more"
 satelle setting max_stories=-1 --machine nuc "The load of nuc decides"
-satelle setting machine.load.cpu=70 machine.load.memory=10 machine.load.down=1m machine.load.up=3m --machine nuc "I work at it too"
+satelle setting machine_type=dedicated --machine nuc "It only does stories"
 ```
 
 #### Several factories on one machine
 
 The service works for every factory that is given to it, and they share the places of the machine. All together never
-begin more than that number, and no factory gets more than its own `max_stories`, `machine.load` and
-`machine.pressure` allow. All of them go by the same measurement.
+begin more than that number, and no factory gets more than its own `max_stories` and
+`machine_type` allow. All of them go by the same measurement.
 
 How many places the machine has is set by the user who runs the service, in `~/.config/satelle/machine.toml`, or in
 `satelle/machine.toml` in the folder that `XDG_CONFIG_HOME` names. It is not part of any factory, and
@@ -491,8 +494,12 @@ up = "3m"
 ```
 
 - `items` is the most places of the machine, at least 1. It is needed.
-- `load` holds the limits of the machine, with the keys and the rules of `machine.load`. With it the number moves between
-  1 and `items`, and begins after a restart as that of a factory does. Without it the number is `items`.
+- `load` holds limits for all factories together. `cpu` is the most CPU use and `memory` the least free memory, and
+  `pressure.cpu`, `pressure.memory` and `pressure.io` are the most pressure, all in percent from 0 to 100. A limit that is
+  0 or left out does not count, nor does a measure that cannot be read. `down` is how long a measure is past its limit
+  before there is one place less, and `up` how long all are within theirs before there is one more. It needs these two
+  and at least one limit. With `load` the number moves between 1 and `items`, and begins after a restart as that of a
+  factory does. Without it the number is `items`.
 - Without the file, the machine has as many places as the factory that allows the most at that moment: the largest
   number of its factories, and not their sum. A machine with one factory so takes what that factory allows.
   Factories at `-1` take one more each while all these places are taken, and one that is full below that number rises to
@@ -545,7 +552,7 @@ The number is the smallest of three:
 - The load: what is at work, and the free places of all machines that serve. The number of each machine comes from the
   load of that whole machine, as above. One that works on more than its number has no free place and takes none from
   another. No machine gets a new item while it has its number or more.
-  Without `machine.load` the usual limits hold, see "How many items a machine takes".
+  Its `machine_type` says by which limits, see "How many items a machine takes".
 - The history. For each story that ended within `parallel.history`, the ledger tells how long it was at work and how many
   were at work with it. Only stories of the same workflow are compared. For a number N they fall into two groups: those
   that worked with N or more at once, and those that worked with fewer. A group finishes as many stories an hour as the
@@ -659,6 +666,8 @@ The machines of the factory with their settings: what holds for all, and a table
 |---|---|
 | `max_stories` | The most stories that a machine takes at once: a whole number of at least 1, or `-1`, which leaves it to its load. It is for each machine without one of its own. Without it `-1`. The running setting `max_stories` moves within it, see "How many items a machine takes". It counts from its apply. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.max_stories` | The same for this machine, in place of the one for all. |
+| `machine_type` | What a machine is for: `dedicated`, when it only processes stories, or `balanced`. `off` and an empty text mean `balanced`. It says by which limits the load is judged, see "How many items a machine takes". It is for each machine without one of its own. Without it, what the machine said when it joined counts, and else `balanced`. The running setting `machine_type` goes before it. A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
+| `machines.NAME.machine_type` | The same for this machine, in place of the one for all. |
 | `machines.NAME.alias` | The short name of the machine: one word without `@`. A name that is given twice is refused. Without it the machine has none. See "What a machine is called". |
 | `machines.NAME.labels` | The labels that the machine carries. They only add work: it is given the work that names one of them, and still takes work that names none. May be left out: then the machine has none. See "Which machine a step goes to". A program from before this key cannot read the file: set it only when every machine and the server run a release that knows it. |
 | `machines.NAME.dynamic` | Without effect, with any value: `max_stories` has taken its place. `satelle check` names it as a key to take out. |
@@ -673,11 +682,12 @@ max_stories = 2
 [machines."nuc.lan"]
 alias = "nuc"
 labels = ["signer"]
+machine_type = "dedicated"
 ```
 
 - NAME is the full name of the machine, in quotes when it holds a dot.
-- `max_stories` for all machines stands above the first table.
-- A machine that the file does not name has no alias and no labels, and takes `max_stories` for all.
+- `max_stories` and `machine_type` for all machines stand above the first table.
+- A machine that the file does not name has no alias and no labels, and has `max_stories` and `machine_type` for all.
 - The file does not go together with the table `machines` of `satelle.toml`. `satelle check` and `satelle apply` refuse the
   two: keep the file, and take the table out.
 - A program from before this file does not see it, and says nothing about it: it gives its machine

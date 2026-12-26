@@ -103,7 +103,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	defer held.Close()
 	before, mine, unread := f.handedOver()
-	f.recall(mine, time.Now())
+	f.recall(time.Now())
 	os.Remove(f.runtime(lacksFile))
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
@@ -218,8 +218,6 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			look := f.learnAlone
 			if f.role.many() {
 				look = f.learn
-			} else if c, err := f.Config(ctx); err == nil {
-				f.able.under(c.Machine.Pressure)
 			}
 			if err := look(ctx); err != nil && ctx.Err() == nil {
 				tell("what this machine can do is not known: " + err.Error())
@@ -423,9 +421,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		}
 	}
 	if !full && !a.NoPlace {
-		if why, _ = c.Machine.Pressure.over(); why == "" {
-			why = f.placeless(c, a.Item)
-		}
+		why = f.placeless(c, a.Item)
 	}
 	return why, why != ""
 }

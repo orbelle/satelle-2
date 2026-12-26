@@ -450,6 +450,14 @@ func (h Host) can() (c can) {
 	return c
 }
 
+func (h Host) Type() string {
+	var offer struct{ Type string }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return ""
+	}
+	return offer.Type
+}
+
 func (h Host) Full() string { return h.can().Full }
 
 type Room struct {

@@ -1,6 +1,7 @@
 package pages_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"html"
 	"net/http"
@@ -92,10 +93,7 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is("without a value", "dynamic", "dynamic")
 	w.sets(patron, "it is small", "nuc", "max_stories=1")
 	is("with a number for one", "1", "dynamic")
-	w.has("the opened machine with a number and without a pace", words(w.openedAt(plants, "machine-4")), "machine.load.cpu not set")
-	w.has("the opened machine that goes by its load", words(w.openedAt(plants, "machine-5")), "Max stories dynamic the usual value", "machine.load.cpu 85 the usual value")
-	w.must(w.book.Note(engine.OpParallel, "", engine.Pace{Number: 2, Limit: 2, History: 2, Reach: 2, By: engine.ByMachines, Reason: "nothing asks for fewer"}, machine))
-	w.has("the opened machine when the machines make the number", words(w.openedAt(plants, "machine-4")), "machine.load.cpu 85 the usual value")
+	w.has("the opened machine that goes by its load", words(w.openedAt(plants, "machine-5")), "Max stories dynamic the usual value")
 	w.sets(patron, "there is room", "", "max_stories=8")
 	is("with a value for every machine", "1", "8")
 	w.sets(patron, "it is hot", "nuc", "max_stories=3")
@@ -112,12 +110,34 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 	is("when the load decides below the file", "dynamic up to 4", "dynamic up to 4")
 }
 
+func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
+	t.Parallel()
+	w := settable(t)
+	w.takesOver()
+	box := working(5, "attic")
+	box.Offer = json.RawMessage(`{"type":"dedicated"}`)
+	w.source.beat(working(4, "nuc"), box)
+	is := func(when, nuc, attic string) {
+		t.Helper()
+		w.has("the first machine "+when, words(w.openedAt(plants, "machine-4")), "Machine type "+nuc)
+		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
+	}
+	is("with nothing set", "balanced the usual value", "dedicated said by the machine when it joined")
+	w.apply(func(set *engine.Set) {
+		staffedRoles(set)
+		set.MachineTypes = map[string]string{"": "balanced", "nuc": "dedicated"}
+	})
+	is("with a file", "dedicated from machines.toml", "balanced from machines.toml")
+	w.sets(patron, "it is ours alone", "attic", "machine_type=dedicated")
+	is("with a setting", "dedicated from machines.toml", "dedicated of this machine, set by ann at")
+}
+
 func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
 	w.sets(patron, "I work at it", "nuc", "max_stories=4")
-	w.sets(patron, "all of them", "", "machine.load.cpu=70", "machine.load.down=1m", "machine.load.up=3m")
+	w.sets(patron, "all of them", "", "machine_type=dedicated")
 	const own, every, follows = "machine nuc", cloud.AboutMachines, `http-equiv="refresh"`
 	open := func(person string) string {
 		return w.viewAs(person, plants, "machine-4")
@@ -125,7 +145,7 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	for person, may := range map[string]bool{"ann": true, "bo": false, "eve": false} {
 		text := open(person)
 		w.has("the machine opened by "+person, words(text), "Max stories 4 of this machine, set by ann at 20", ": I work at it",
-			"machine.load.cpu 70 of every machine, set by ann", "machine.pressure.io not set", "For every machine without a value of its own")
+			"Machine type dedicated of every machine, set by ann", "For every machine without a value of its own")
 		if fields := aControl.FindAllString(text, -1); (len(fields) != 0) != may {
 			t.Errorf("%s is offered the fields %q", person, fields)
 		}
@@ -148,13 +168,13 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	if got := backs(own); got != "max_stories" {
 		t.Errorf("of the machine %q can be taken back", got)
 	}
-	if got := backs(every); got != "machine.load.cpu machine.load.down machine.load.up" {
+	if got := backs(every); got != "machine_type" {
 		t.Errorf("of every machine %q can be taken back", got)
 	}
 
 	o, _ := w.formOfSettings("machine-4", own, "ann")
 	at := plants + "/machine-4"
-	got := w.post(o, "set.max_stories", " 2 ", "set.machine.load.cpu", "", "reason", "it is hot")
+	got := w.post(o, "set.max_stories", " 2 ", "set.machine_type", "", "reason", "it is hot")
 	if to := got.Header().Get("Location"); got.Code != http.StatusSeeOther || to != at || len(w.source.acts) != 1 {
 		t.Fatalf("the press answers %d, leads to %s, and stored is %+v", got.Code, to, w.source.acts)
 	}
@@ -186,11 +206,11 @@ func TestAnOpenedMachineShowsItsSettingsAndOnlyWhoMayAnswerCanChangeThem(t *test
 	w.shows(at, "take back max_stories on nuc was refused : the prime will not", "Max stories 2")
 
 	o, _ = w.formOfSettings("machine-4", every, "ann")
-	w.post(o, "set.machine.load.cpu", "60", "reason", "all are hot")
-	if a := w.last(); a.About != every || a.At != "" || fmt.Sprint(a.Settings) != "[{machine.load.cpu 60}]" {
+	w.post(o, "set.machine_type", "balanced", "reason", "all are hot")
+	if a := w.last(); a.About != every || a.At != "" || fmt.Sprint(a.Settings) != "[{machine_type balanced}]" {
 		t.Errorf("the change for every machine is %+v", a)
 	}
-	w.shows(opens(plants, "machine-5"), "set machine.load.cpu to 60 waits")
+	w.shows(opens(plants, "machine-5"), "set machine_type to balanced waits")
 }
 
 func TestAnOpenedRemoteIsSwitchedAndItsLimitIsChangedThere(t *testing.T) {
@@ -246,7 +266,8 @@ func TestAValueThatCannotBeIsRefusedBeforeItIsSent(t *testing.T) {
 		{[]string{"set.max_stories", "0", "reason", "why"}, http.StatusBadRequest, `max_stories cannot be "0": it is -1 or a whole number of at least 1.`},
 		{[]string{"set.max_stories", "6", "reason", "why"}, http.StatusBadRequest, "max_stories on nuc cannot be 6: the most is 4, the number in machines.toml."},
 		{[]string{"set.machine.items", "3", "reason", "why"}, http.StatusBadRequest, "machine.items is no running setting any more: max_stories says"},
-		{[]string{"set.machine.load.cpu", "101", "reason", "why"}, http.StatusBadRequest, "it is a percentage from 0 to 100"},
+		{[]string{"set.machine_type", "fast", "reason", "why"}, http.StatusBadRequest, "it is dedicated or balanced"},
+		{[]string{"set.machine.load.cpu", "80", "reason", "why"}, http.StatusBadRequest, "machine.load.cpu is no running setting any more: machine_type says"},
 		{[]string{"set.machine.colour", "red", "reason", "why"}, http.StatusBadRequest, `"machine.colour" is no running setting`},
 		{[]string{"set.parallel.limit", "3", "reason", "why"}, http.StatusBadRequest, "no machine has one of its own"},
 		{[]string{"set.max_stories", " ", "reason", "why"}, http.StatusBadRequest, "Nothing is changed."},
@@ -270,7 +291,7 @@ func TestASettingIsChangedByKeyboardWithoutScriptsOnANarrowScreenInBothThemes(t 
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
-	w.sets(patron, "all of them", "", "machine.load.cpu=70", "machine.load.down=1m", "machine.load.up=3m")
+	w.sets(patron, "all of them", "", "machine_type=dedicated")
 	c, _ := w.chromium(home)
 	base := originOf(c)
 	c.Scripts(false)

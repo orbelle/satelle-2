@@ -105,7 +105,7 @@ func (w *world) orchestrates(machine string) {
 func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
-	w.edit("satelle.toml", "[machine]\n", "[machine]\nitems = -7\nroom_after = \"15m\"\n")
+	w.edit("satelle.toml", "[machine]\n", "[machine]\nitems = -7\nroom_after = \"15m\"\nload = { cpu = \"hot\", colour = 1 }\n[machine.pressure]\nio = -1\n")
 	w.write(w.path("machines.toml"), "max_stories = 4\n[machines.nuc]\nalias = \"desk\"\ndynamic = \"seldom\"\n")
 	w.rents("on = false\n", "")
 	notes := func() (of []string) {
@@ -123,7 +123,9 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 		return of
 	}
 	const instead = " has no effect: take it out, and use max_stories in machines.toml or with satelle setting"
-	old := []string{"note: machines.toml: machines.nuc.dynamic" + instead, "note: satelle.toml: machine.items" + instead}
+	const typed = " has no effect: take it out, and use machine_type in machines.toml or with satelle setting"
+	old := []string{"note: machines.toml: machines.nuc.dynamic" + instead, "note: satelle.toml: machine.items" + instead,
+		"note: satelle.toml: machine.load" + typed, "note: satelle.toml: machine.pressure" + typed}
 	if got := notes(); !slices.Equal(got, old) {
 		t.Errorf("before the values are taken over check says %q", got)
 	}
@@ -133,6 +135,8 @@ func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {
 		old[0],
 		"note: remotes.toml: remotes.far.on has no effect: take it out, and change remotes.far.on with satelle setting",
 		old[1],
+		old[2],
+		old[3],
 	}
 	if got := notes(); !slices.Equal(got, want) {
 		t.Errorf("after they are taken over check says\n%s", strings.Join(got, "\n"))
@@ -149,17 +153,23 @@ func TestTheOldSettingsOfAMachineAreRefusedAndOnlyTheLogStillShowsThem(t *testin
 	f, err := host.Open(w.factory)
 	w.must(err)
 	satelle := engine.Actor{Name: "satelle", Kind: ledger.KindSatelle}
-	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "machine.items", To: "9"}, {Key: "machine.dynamic", To: "false"}}, "taken over from satelle.toml", satelle))
+	w.must(f.Book.TakeRunning([]engine.RunningChange{{Key: "machine.items", To: "9"}, {Key: "machine.dynamic", To: "false"}, {Key: "machine.load.cpu", To: "1"}, {Key: "machine.pressure.cpu", To: "1"}}, "taken over from satelle.toml", satelle))
 	w.must(f.Close())
 	for _, change := range []string{"machine.items=2", "machine.items=", "machine.dynamic=true", "machine.dynamic="} {
 		key, _, _ := strings.Cut(change, "=")
 		w.refused(key+" is no running setting any more: max_stories says how many stories a machine takes, and -1 leaves it to the load", "setting", change, "why")
 	}
+	for _, key := range []string{"machine.load.cpu", "machine.load.memory", "machine.load.pressure.cpu", "machine.load.pressure.memory", "machine.load.pressure.io", "machine.load.down", "machine.load.up",
+		"machine.pressure.cpu", "machine.pressure.memory", "machine.pressure.io"} {
+		for _, value := range []string{"5", ""} {
+			w.refused(key+" is no running setting any more: machine_type says by which limits the load of a machine is judged", "setting", key+"="+value, "why")
+		}
+	}
 	out := w.ok("setting") + w.ok("status")
-	if strings.Contains(out, "machine.items") || strings.Contains(out, "machine.dynamic") || !strings.Contains(out, "\nmax_stories dynamic\n") {
+	if regexp.MustCompile(`machine\.(items|dynamic|load|pressure)`).MatchString(out) || !strings.Contains(out, "\nmachine_type balanced\n") || !strings.Contains(out, "\nmax_stories dynamic\n") {
 		t.Errorf("setting and status say\n%s", out)
 	}
-	if log := w.ok("log"); !strings.Contains(log, "machine.items from not set to 9, machine.dynamic from not set to false") {
+	if log := w.ok("log"); !strings.Contains(log, "machine.items from not set to 9, machine.dynamic from not set to false, machine.load.cpu from not set to 1, machine.pressure.cpu from not set to 1") {
 		t.Errorf("the log says\n%s", log)
 	}
 }
