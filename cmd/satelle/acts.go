@@ -630,6 +630,59 @@ func (c call) ask(f *host.Factory) error {
 	return nil
 }
 
+func (c call) raise(f *host.Factory) error {
+	if len(c.args) == 0 {
+		return errUsage
+	}
+	const act = "raise"
+	r := engine.Raising{Kind: c.args[0]}
+	story, args, err := option(c.args[1:], "--story")
+	if err != nil {
+		return err
+	}
+	if r.Mends, args, err = option(args, "--mends"); err != nil {
+		return err
+	}
+	number, args, err := option(args, "--same")
+	if err != nil {
+		return err
+	}
+	same := uint64(0)
+	if number != "" {
+		if same, err = strconv.ParseUint(number, 10, 64); err != nil || same == 0 {
+			return errUsage
+		}
+	}
+	if len(args) != 0 || !isTerminal(os.Stdin) {
+		if r.Wrong, err = wordsGiven(args); err != nil {
+			return err
+		}
+	}
+	by, err := c.who(f, act)
+	if err != nil {
+		return err
+	}
+	if by.IsAgentOfAStep() {
+		if story != "" && story != by.Item {
+			return fmt.Errorf("raise is refused: this agent works on %s, and raises nothing about %s", by.Item, story)
+		}
+		action, err := f.RaiseFromAgent(c.ctx, by.Item, cloud.Raise{Kind: r.Kind, Wrong: r.Wrong, Mends: r.Mends, Same: same, Agent: os.Getenv("SATELLE_AGENT"), Session: os.Getenv("SATELLE_SESSION")})
+		if err == nil {
+			c.say("%s", action)
+		}
+		return err
+	}
+	if err := c.here(f, act, by); err != nil {
+		return err
+	}
+	r.Item = story
+	action, err := f.Raise(r, same, by.Actor)
+	if err == nil {
+		c.say("%d", action)
+	}
+	return err
+}
+
 func (c call) reply(f *host.Factory) error {
 	action, err := strconv.ParseUint(c.args[0], 10, 64)
 	if err != nil {
@@ -683,6 +736,10 @@ func (c call) actionPass(f *host.Factory) error {
 
 func (c call) actionWithdraw(f *host.Factory) error {
 	return c.rules(f, "action withdraw", f.WithdrawAction)
+}
+
+func (c call) actionResolve(f *host.Factory) error {
+	return c.rules(f, "action resolve", f.ResolveAction)
 }
 
 func (c call) rules(f *host.Factory, act string, do func(uint64, string, engine.Actor) error) error {

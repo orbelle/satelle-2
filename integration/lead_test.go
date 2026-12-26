@@ -11,10 +11,10 @@ import (
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
-func (m *machine) keyOfAPerson(name string) (private string) {
+func (m *machine) keyOf(name string, more ...string) (private string) {
 	m.w.t.Helper()
 	vault := filepath.Join(m.home, "vault")
-	made := m.command("key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`)
+	made := m.command(append([]string{"key", "new", name, "--factory", "trial", "--to", `umask 077; cat > "$VAULT"`}, more...)...)
 	made.Env = append(slices.Clone(made.Env), "VAULT="+vault)
 	m.w.confirmed(made)
 	return strings.TrimSpace(readIf(m.w.t, vault))
@@ -51,7 +51,7 @@ func TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost(t *testing.T) {
 	person.makeFactory("trial", map[string]string{"satelle.toml": settings("trial", "items = 1\nwork_grace = \"0s\"")})
 	person.login()
 	person.ok("join", "--as", "lead", "--no-service")
-	key := person.keyOfAPerson("containers")
+	key := person.keyOf("containers")
 	const leads = "SATELLE_DOES=lead"
 
 	lost := w.container("lost", key, leads)

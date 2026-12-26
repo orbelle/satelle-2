@@ -23,7 +23,7 @@ func kindsOfItem(t *testing.T) (*world, []kindOfItem) {
 	answer, action := w.last().ID, w.itemOf(needs, "sto_asks")
 	path := func(to string) string { to, _, _ = strings.Cut(to, "?"); return to }
 	return w, []kindOfItem{
-		{home, "issue-away-5", path(w.itemOf(home, "issue-away-5")), "nuc: Takes no work, it goes on at home"},
+		{home, w.rowAt(noServe), path(w.itemOf(home, w.rowAt(noServe))), "nuc: not serving"},
 		{needs, "s-sto_asks", path(action), errand.Title},
 		{needs, answer, home + "acts/" + answer, ""},
 		{home, "s-sto_runs", listed + "/sto_runs", "Title of sto_runs"},
@@ -120,7 +120,7 @@ func TestAnItemLeadsToTheOneBeforeAndAfterItInItsListAcrossPages(t *testing.T) {
 		}
 		if c.name == "Active" {
 			moved := slices.IndexFunc(keys, func(key string) bool {
-				return !strings.HasPrefix(key, "issue-") && !strings.HasPrefix(key, "s-sto_a") && key != "queue-monday"
+				return !strings.HasPrefix(key, "trouble-") && !strings.HasPrefix(key, "sto_a") && key != "queue-monday"
 			})
 			if moved >= 0 {
 				keys, all = keys[:moved], all[:moved]
@@ -173,7 +173,7 @@ func TestEachKindOfItemShowsWhatItNeedsAndNoEmptyField(t *testing.T) {
 	w, kinds := kindsOfItem(t)
 	const field, clear = "Message the orchestrator about this story", "It is then gone for you"
 	parts := map[string][]string{
-		"issue-away-5":           {"Who can mend it the orchestrator Why its serve does not run", "Began 20", "Open the machine nuc", clear},
+		w.rowAt(noServe):         {"Kind limit Who orchestrator What follows Takes no work", "Why its serve does not run", "Since 20", "Machines nuc", clear},
 		"s-sto_asks":             append([]string{errand.Reason, "waiting :", "Open the story that waits: Title of sto_asks", " Done "}, errand.Steps...),
 		"s-sto_runs":             {"step :inking", "Runs now", "Checks", field, "Way", "Ledger", "ID sto_runs", "workflow :"},
 		"s-sto_90":               {"Request Who asked", "Decline", "The critic is slow.", "Ledger"},
@@ -241,7 +241,7 @@ func TestTheViewHasWhatTheRowLeavesOut(t *testing.T) {
 		{w, needs, "s-sto_asks", "Category verse"},
 		{w, needs, answer, "Category verse"},
 		{w, wanted, "s-sto_90", "Who asked cy"},
-		{w, home, "issue-limit-scribe", "at its limit until 20"},
+		{w, home, w.rowAt(atLimit), "Until 20"},
 		{asks, asked, "s-ask_1", "Source slack"},
 		{asks, asked, "s-ask_1", "Progress "},
 	} {
@@ -304,8 +304,8 @@ func TestAnItemThatEndsWhileItIsOpenSaysSoAndStays(t *testing.T) {
 	w.source.crew = staffed()
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	action := w.asks("sto_2", errand)
-	w.notes()
-	issue, _, _ := strings.Cut(w.itemOf(home, "issue-away-5"), "?")
+	w.finds(away())
+	limit, _, _ := strings.Cut(w.itemOf(home, w.rowAt(noServe)), "?")
 	d := w.desk(listed + "/sto_1")
 	for _, c := range []struct {
 		path, says string
@@ -314,7 +314,7 @@ func TestAnItemThatEndsWhileItIsOpenSaysSoAndStays(t *testing.T) {
 	}{
 		{listed + "/sto_1", "This story ended at binned", func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) }, true},
 		{w.itemOf(needs, "sto_2"), "bo answered it at ", func() { w.must(w.book.Reply(action, engine.ReplyDone, "", bo)) }, true},
-		{issue, "This issue is over, since ", func() { second.Serves = true; w.source.beat(first, second); w.notes() }, false},
+		{limit, "This action is over, since ", func() { w.finds() }, false},
 		{home + "machines/machine-5", "There is no such machine here now.", func() { w.source.beat(first) }, false},
 	} {
 		d.open(c.path)

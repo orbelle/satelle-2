@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/slacktest"
@@ -74,6 +75,7 @@ type world struct {
 	issuer       *oidctest.Issuer
 	mail         *posttest.Resend
 	slack        *slacktest.Slack
+	github       *githubtest.GitHub
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -138,6 +140,7 @@ type service struct {
 	w       *world
 	name    string
 	env     []string
+	at      string
 	program *testutil.Program
 }
 
@@ -149,7 +152,8 @@ func (s *service) start() {
 	s.w.await(s.name+" says where it listens", func() bool {
 		at := regexp.MustCompile(`requests listening on (\S+)\n`).FindStringSubmatch(s.program.Said())
 		if at != nil {
-			s.PassTo(at[1])
+			s.at = at[1]
+			s.PassTo(s.at)
 		}
 		return at != nil
 	})
@@ -184,6 +188,11 @@ func (w *world) pages(hub *service) *service {
 	if w.slack != nil {
 		s.env = append(s.env, "SATELLE_SERVER_SLACK_URL="+w.slack.URL, "SATELLE_SERVER_SLACK_CLIENT_ID="+slacktest.ClientID,
 			"SATELLE_SERVER_SLACK_CLIENT_SECRET="+slacktest.ClientSecret, "SATELLE_SERVER_SLACK_SIGNING_SECRET="+slacktest.SigningSecret)
+	}
+	if w.github != nil {
+		s.env = append(s.env, "SATELLE_SERVER_GITHUB_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_API_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_APP_ID="+githubtest.ID,
+			"SATELLE_SERVER_GITHUB_APP_SLUG="+githubtest.Slug, "SATELLE_SERVER_GITHUB_APP_CLIENT_ID="+githubtest.ClientID,
+			"SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET="+githubtest.ClientSecret, "SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY="+w.github.PrivateKey)
 	}
 	return s
 }
@@ -354,6 +363,10 @@ type standing struct {
 			Prime, This, Serves bool
 		}
 	}
+	Session struct {
+		There bool
+		Heard *time.Time
+	}
 }
 
 func (s standing) prime() bool {
@@ -382,7 +395,7 @@ func (m *machine) status() (s standing) {
 type entry struct {
 	At                     time.Time
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To, Schedule, Reason string }
+	Evidence               struct{ Gate, To, Schedule, Reason, Agent, For, Worker string }
 }
 
 type record []entry
@@ -490,7 +503,8 @@ func (m *machine) makeFactory(name string, files map[string]string) {
 	t.Helper()
 	m.factory = filepath.Join(m.home, name)
 	all := map[string]string{
-		"satelle.toml":         settings(name, "items = 1"),
+		"satelle.toml":         settings(name, ""),
+		"machines.toml":        "max_stories = 1\n",
 		".gitignore":           "/runtime/\n",
 		"agents.toml":          coder,
 		"skills/do.md":         "Do it.\n",

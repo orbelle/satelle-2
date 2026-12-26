@@ -63,11 +63,11 @@ func (f *Factory) fullFor(ctx context.Context, a engine.Action, full []string) [
 	if err != nil || c.Machine.RoomAfter == nil {
 		return nil
 	}
-	why, load := f.pacedBy(c, a)
+	why, short := f.pacedBy(c, a)
 	if why == "" {
 		return full
 	}
-	if !load {
+	if !short {
 		return nil
 	}
 	who, _, full := f.seat(ctx, c, a, f.isLate(a))

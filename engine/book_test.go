@@ -1,6 +1,10 @@
 package engine
 
-import "testing"
+import (
+	"slices"
+	"testing"
+	"time"
+)
 
 func TestAC4TheBookSaysWhatAnActMade(t *testing.T) {
 	t.Parallel()
@@ -28,6 +32,47 @@ func TestAC4TheBookSaysWhatAnActMade(t *testing.T) {
 		says("run_two", "sto_1", made+1, true)
 		says("", "", 0, false)
 		w.must(w.book.Restart())
+	}
+}
+
+func TestWhoeverAsksWhileTheLedgerIsReplacedIsAnsweredFromTheNewOne(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	theirs := &memory{events: slices.Clone(w.store.events)}
+	other, err := Open(theirs, "host-2", w.now)
+	w.must(err)
+	w.must(w.book.Create("sto_mine", Created{Title: "mine"}, satelle))
+	w.must(other.Create("sto_theirs", Created{Title: "theirs"}, satelle))
+	if len(w.store.events) != len(theirs.events) {
+		t.Fatalf("the ledgers hold %d and %d events", len(w.store.events), len(theirs.events))
+	}
+	var mine, taken bool
+	var recorded error
+	answered := make(chan struct{})
+	w.must(w.book.Replace(func() error {
+		w.store.mu.Lock()
+		w.store.events = slices.Clone(theirs.events)
+		w.store.mu.Unlock()
+		go func() {
+			defer close(answered)
+			w.book.View(func(_ Applied, state State) {
+				mine, taken = state.Items["sto_mine"] != nil, state.Items["sto_theirs"] != nil
+			})
+			recorded = w.book.Create("sto_next", Created{Title: "next"}, satelle)
+		}()
+		select {
+		case <-answered:
+		case <-time.After(200 * time.Millisecond):
+		}
+		return nil
+	}))
+	<-answered
+	if mine || !taken {
+		t.Errorf("the story that was taken away is there: %v, and the one that came: %v", mine, taken)
+	}
+	w.must(recorded)
+	if _, err := Open(w.store, "host-1", w.now); err != nil {
+		t.Errorf("the ledger cannot be read after a record that was made meanwhile: %v", err)
 	}
 }
 

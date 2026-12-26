@@ -89,6 +89,18 @@ func (l briefed) rest() string {
 	return fmt.Sprintf("and %d more: satelle status\n", len(l.rows)-l.shown)
 }
 
+func followsOf(t engine.Trouble) string {
+	if t.Follows != "" {
+		return t.Follows
+	}
+	for _, r := range t.Raised {
+		if r.Mends != "" {
+			return mendedBy(r)
+		}
+	}
+	return "nobody said what would mend it"
+}
+
 func briefOf(s host.Status, root, words string) string {
 	answers := func(kind string) string { return strings.Join(engine.Call{Kind: kind}.Answers(), ", ") }
 	text := briefLine("This is the Satelle factory %s, in %s", s.Name, root) + fmt.Sprintf(howToAsk, answers(engine.CallDo), answers(engine.CallDecide), answers(engine.CallAllow))
@@ -99,7 +111,11 @@ func briefOf(s host.Status, root, words string) string {
 	for _, v := range s.Views {
 		for _, e := range v.Entries {
 			if e.Trouble != nil && e.Asks == engine.Orchestrator {
-				waits = append(waits, briefLine("- action %d, %s: %s", e.Trouble.ID, e.Line(), e.Trouble.Follows))
+				says := followsOf(*e.Trouble)
+				if e.Trouble.Answered != nil {
+					says = answeredBy(*e.Trouble.Answered)
+				}
+				waits = append(waits, briefLine("- action %d, %s: %s", e.Trouble.ID, e.Line(), says))
 				continue
 			}
 			if e.Asks == engine.Orchestrator {

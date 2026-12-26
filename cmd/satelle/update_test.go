@@ -279,7 +279,7 @@ func TestServeWaitsForAProgramThatCannotTakeOver(t *testing.T) {
 
 func TestTheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
 	t.Parallel()
-	w := newOlderWorld(t, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
+	w := newOlderWorld(t, "satelle.toml", "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
 	id := w.story("Part one", part("one", "2", "2"))
 	goOn := w.pause(id)
 	w.serve()
@@ -297,7 +297,7 @@ func TestTheTimeDoesNotStopWhatIsTakenOver(t *testing.T) {
 
 func TestWhatCannotBeTakenOverIsStoppedWhenTheTimeIsOver(t *testing.T) {
 	t.Parallel()
-	w := newWorldWith(t, unable, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1s\"")
+	w := newWorldWith(t, unable, "satelle.toml", "[machine]\n", "[machine]\nchange_wait = \"1s\"\n")
 	goOn := w.pause("code")
 	id := w.story("Part one", part("one", "2", "2"))
 	w.serve()
@@ -318,7 +318,7 @@ func TestStatusSaysWhatServeWaitsForAndTheFirstSignalEndsIt(t *testing.T) {
 	for name, sent := range map[string]os.Signal{"ctrl-c": syscall.SIGINT, "SIGTERM": syscall.SIGTERM} {
 		t.Run(name, func(t *testing.T) {
 			t.Parallel()
-			w := newWorldWith(t, unable, "satelle.toml", "items = 4", "items = 4\nchange_wait = \"1h\"")
+			w := newWorldWith(t, unable, "satelle.toml", "[machine]\n", "[machine]\nchange_wait = \"1h\"\n")
 			w.pause("code")
 			id := w.story("Part one", part("one", "2", "2"))
 			w.serve()

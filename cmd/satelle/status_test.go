@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"fmt"
 	"os"
 	"regexp"
@@ -9,7 +8,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -213,27 +211,21 @@ func TestAMachineThatWorksAloneDoesTheStepOfItsLabelAndStatusNamesIt(t *testing.
 	w.at("signed", id)
 }
 
-func TestStatusPrintsThatAMachineComesLast(t *testing.T) {
+func TestStatusSaysWhetherASessionIsThereAndWhenItWasLastHeard(t *testing.T) {
 	t.Parallel()
 	s := busy()
-	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "attic"}}
-	s.Joined.Last = []int64{1}
-	print := func(s host.Status) string {
-		var out bytes.Buffer
-		call{out: &out}.print(s)
-		return out.String()
+	if text := printed(s); strings.Contains(text, "orchestrator:") {
+		t.Errorf("where no time is set it says of a session:\n%s", text)
 	}
-	_, list, _ := strings.Cut(print(s), "\nmachines\n")
-	if rows := strings.Split(list, "\n"); len(rows) < 2 || !strings.HasPrefix(rows[0], "  nuc ") || !strings.Contains(rows[0], "  comes last  ") || strings.Contains(rows[1], "comes last") {
-		t.Errorf("the machines are\n%s", list)
-	}
-	const alone = "this machine: comes last"
-	s.Joined = nil
-	if out := print(s); strings.Contains(out, alone) {
-		t.Errorf("without the mark it says %q", alone)
-	}
-	s.Last = true
-	if out := print(s); !strings.Contains(out, alone) {
-		t.Errorf("it does not say %q:\n%s", alone, out)
+	heard := ago(2*time.Hour + time.Second)
+	for want, now := range map[string]host.Orchestrates{
+		"orchestrator: a session is there, last heard 2h ago":                       {There: true, Heard: heard},
+		"orchestrator: no session is there, last heard 2h ago, at " + clock(*heard): {Heard: heard},
+		"orchestrator: no session is there, and none was heard yet":                 {},
+	} {
+		s.Session = &now
+		if text := printed(s); !strings.Contains(text, "\n"+want+"\n") {
+			t.Errorf("it does not say %q:\n%s", want, text)
+		}
 	}
 }

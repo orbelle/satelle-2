@@ -34,6 +34,7 @@ type Change struct {
 type served struct {
 	Program string
 	Version string
+	Process int
 	Service bool `json:",omitempty"`
 	*Change `json:",omitempty"`
 }
@@ -82,7 +83,7 @@ type Replaced struct{ Program string }
 func (r Replaced) Error() string { return "serve goes on as the program that is now at " + r.Program }
 
 func (f *Factory) watched(program, version string) (*change, error) {
-	c := &change{served: served{Program: program, Version: version, Service: f.lent != nil}, file: f.runtime("serve.json")}
+	c := &change{served: served{Program: program, Version: version, Process: os.Getpid(), Service: f.lent != nil}, file: f.runtime("serve.json")}
 	if f.lent != nil {
 		c.watch = f.lent.watch
 		return c, c.write()
@@ -202,7 +203,7 @@ func replies(ctx context.Context, program string, args ...string) (string, error
 	defer cancel()
 	ask := func() ([]byte, error) {
 		cmd := exec.CommandContext(ctx, program, args...)
-		cmd.WaitDelay = drained
+		cmd.Env, cmd.WaitDelay = withoutMarkers(os.Environ()), drained
 		return cmd.Output()
 	}
 	out, err := ask()

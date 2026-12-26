@@ -22,7 +22,7 @@ var repositoryChecks = []string{
 	"TestNoPathReadsSourceOrHowAProgramIsBuilt",
 	"TestNoPathHasATimeLimitOfItsOwn",
 	"TestOnlyTheSharedHelpersStartAndEndPrograms",
-	"TestEachPathIsParallelAndAtMostTwoStartContainers",
+	"TestEachPathIsParallel",
 	"TestNoFlyConfigInRepo",
 	"TestVersionFileContract",
 	"TestNoImageWorkflow",

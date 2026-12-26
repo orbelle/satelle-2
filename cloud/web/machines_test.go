@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,10 +9,74 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/query"
+	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
+
+func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoAction(t *testing.T) {
+	t.Parallel()
+	c := newCounter(t).caller()
+	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at, works: true}
+	key, _ := m.key("remotes", "north")
+	said := m.statement(key)
+	said.Host = "attic-box"
+	status, answer := m.send(signed(key, said))
+	var made cloud.Credential
+	if err := json.Unmarshal([]byte(answer), &made); err != nil || status != http.StatusOK {
+		t.Fatalf("the key signs in with %d: %v", status, err)
+	}
+	box := client.SignIn{Server: c.server, Hub: made.Hub, Principal: made.Principal, Token: made.Token, Key: made.Key}
+	_, err := box.Join(t.Context(), "north", c.factory.kept[0], "")
+	c.factory.must(err)
+	beat := func() {
+		t.Helper()
+		_, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+		c.factory.must(err)
+	}
+	places := func() (found []string) {
+		for _, page := range []string{"machines", "status", "now"} {
+			if strings.Contains(c.browser.Open(c.server+"/f/north/"+page).Body, "attic-box") {
+				found = append(found, page)
+			}
+		}
+		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, "attic-box: ") {
+			found = append(found, "an action")
+		}
+		if text, fault := called(t, c.session, "machines", map[string]any{"factory": "north"}); fault || strings.Contains(text, "attic-box") {
+			found = append(found, "an AI client")
+		}
+		hosts, err := c.factory.at.Hosts(t.Context(), "north")
+		c.factory.must(err)
+		if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == "attic-box" }) {
+			found = append(found, "satelle status")
+		}
+		return found
+	}
+	unseen := func(minutes int) {
+		t.Helper()
+		cloudtest.Exec(t, c.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '%d minutes', serves = clock_timestamp() - interval '%d minutes' WHERE host = (SELECT max(id) FROM cloud.credentials)", minutes, minutes))
+	}
+	is := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		testutil.Until(t, 50*time.Millisecond, when, func() bool { got = places(); return slices.Equal(got, want) }, func() string { return fmt.Sprintf("it is in %q, and not in %q", got, want) })
+	}
+	everywhere := []string{"machines", "status", "now", "an action", "an AI client", "satelle status"}
+	beat()
+	unseen(2)
+	is("a machine that is not seen for 2 minutes is an action", everywhere...)
+	unseen(11)
+	is("a machine that is not seen for 11 minutes is nowhere")
+	beat()
+	unseen(2)
+	is("a machine that was seen again is back", everywhere...)
+}
 
 func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	t.Parallel()
@@ -98,4 +163,56 @@ func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	if !slices.ContainsFunc(at, func(line string) bool { return strings.Contains(line, `"prime":true`) }) {
 		t.Errorf("no machine was named prime:\n%s", strings.Join(at, "\n"))
 	}
+}
+
+func TestARemovedMachineLeavesThePagesTheActionsAndTheAnswersForAnAIClient(t *testing.T) {
+	t.Parallel()
+	c := newClub(t, cloudtest.New(t))
+	if n, err := c.at.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)}); err != nil || !n.Prime {
+		t.Fatalf("the first machine is not prime: %+v %v", n, err)
+	}
+	other := signedIn(t, c.server, c.hub, c.ann)
+	n, err := other.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	prime, gone := n.Hosts[0].ID, n.Hosts[1].ID
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.credentials SET machine = 'attic' WHERE id = "+fmt.Sprint(gone), "UPDATE cloud.hosts SET seen = seen - interval '10 hours', serves = seen - interval '10 hours' WHERE host = "+fmt.Sprint(gone))
+	finds := func() []uint64 {
+		t.Helper()
+		hosts, err := c.at.Hosts(t.Context(), "north")
+		c.north.must(err)
+		return c.north.finds(query.Finder{Hosts: hosts, At: time.Now()}.Troubles(nil, nil, nil)...)
+	}
+	open := finds()
+	if len(open) != 1 {
+		t.Fatalf("the silent machine is %d actions", len(open))
+	}
+	session := connected(t, c.Stage, c.server, c.ann)
+	seen := func() (in []bool) {
+		t.Helper()
+		for path, holds := range map[string]string{"machines": fmt.Sprintf(`id="machine-%d"`, gone), "status": "attic", "": fmt.Sprintf(`id="trouble-%d"`, open[0])} {
+			in = append(in, strings.Contains(c.ann.Open(c.server+"/f/north/"+path).Body, holds))
+		}
+		text, fault := called(t, session, "machines", map[string]any{"factory": "north"})
+		if fault {
+			t.Fatalf("the client is answered %s", text)
+		}
+		return append(in, strings.Contains(text, "attic"))
+	}
+	testutil.Until(t, 100*time.Millisecond, "the silent machine is on every page, an action and in the answer", func() bool { return !slices.Contains(seen(), false) }, nil)
+	removes := func(id int64) *browsertest.Page {
+		view := fmt.Sprintf("/f/north/machines/machine-%d", id)
+		return c.ann.Submit(c.ann.Open(c.server+view+"?remove=1"), view+"/remove", nil)
+	}
+	if page := removes(prime); page.Status != http.StatusConflict || !strings.Contains(page.Body, "is prime and answers, so it cannot be removed") {
+		t.Errorf("the removal of the prime is answered %d:\n%s", page.Status, page.Body)
+	}
+	if page := removes(gone); page.Status != http.StatusSeeOther {
+		t.Fatalf("the removal is answered %d:\n%s", page.Status, page.Body)
+	}
+	if left := finds(); len(left) != 0 {
+		t.Errorf("the removed machine is still %d actions", len(left))
+	}
+	testutil.Until(t, 100*time.Millisecond, "the removed machine is nowhere", func() bool { return !slices.Contains(seen(), true) }, nil)
 }

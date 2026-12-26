@@ -65,6 +65,7 @@ func newSite(t *testing.T, d cloudtest.Database) *site {
 func (s *site) member(w *trial, asDevice bool) *member {
 	s.t.Helper()
 	m := &member{trial: w, line: s.line, stop: func() {}}
+	w.left(9, time.Now())
 	to, err := url.Parse(s.hub)
 	must(s.t, err)
 	forward := httputil.NewSingleHostReverseProxy(to)
@@ -720,13 +721,102 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 		hosts, err := m.askHosts(t.Context(), m.server, "trial")
 		must(t, err)
 		l := hosts[0].Load()
-		return l != nil && l.Number == 2 && l.Most == 2 && l.Why == "machine.load is not set" && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
+		return l != nil && l.Number == 2 && l.Most == 2 && strings.HasPrefix(l.Why, "all is within the limits") && len(l.Measures) == 5 && l.Measures[0].Name == cpuUse
 	})
 	for _, e := range m.events0() {
-		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "machine.load") {
+		if strings.Contains(e.Evidence, cpuUse) || strings.Contains(e.Evidence, "within the limits") {
 			t.Errorf("the ledger holds the load: %+v", e)
 		}
 	}
+}
+
+func (s *site) attendedPair() (a, b *member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.edit(configFile, "[machine]\n", "[session]\ngone_after = \"1h\"\n[machine]\n")
+	git(s.t, w.Root, "commit", "--quiet", "--all", "-m", "Say how long a session counts")
+	return s.pairOf(w)
+}
+
+func (m *member) attended() Orchestrates {
+	m.t.Helper()
+	now, err := m.Status(m.t.Context())
+	must(m.t, err)
+	if now.Session == nil {
+		m.t.Fatal("the status does not say whether a session is there")
+	}
+	return *now.Session
+}
+
+func TestThePrimeKnowsOfASessionOnAMachineThatStandsBy(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	if now := a.attended(); now.There || now.Heard != nil {
+		t.Fatalf("before a session was heard the prime says %+v", now)
+	}
+	at := time.Now()
+	must(t, b.hearSession(at))
+	a.until("the prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
+}
+
+func TestTheNextPrimeGoesByWhatWasLastHeardOfASession(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	at := time.Now().Add(-30 * time.Minute)
+	must(t, a.hearSession(at))
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	b.until("the other machine keeps when the session was heard", func() bool {
+		heard, err := b.sessionHeard()
+		must(t, err)
+		return heard.Equal(at)
+	})
+	a.stop()
+	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 1")
+	b.says("this machine is prime under number")
+	b.until("the machine before is gone at the hub", func() bool {
+		hosts, err := b.askHosts(t.Context(), b.server, "trial")
+		must(t, err)
+		return len(hosts) == 1
+	})
+	if now := b.attended(); !now.There || !now.Heard.Equal(at) {
+		t.Errorf("of a session heard at %s the next prime says %+v", at, now)
+	}
+}
+
+func TestTheNextPrimeGoesByASessionHeardOnAMachineThatHasLeftTheList(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	s.onlyWorks(a, 2, "attic")
+	a.stop()
+	b.says("this machine is prime under number")
+	at := time.Now().Add(-30 * time.Minute)
+	must(t, b.hearSession(at))
+	b.until("the hub has when the session was heard", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		return slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == 2 && h.SessionHeard().Equal(at) })
+	})
+	b.stop()
+	s.silent(11*time.Minute, 2)
+	if a.listsMachine(2) {
+		t.Fatal("the machine is still listed")
+	}
+	a.serve()
+	a.until("the next prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
 }
 
 func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
@@ -738,16 +828,20 @@ func (s *site) withKey(w *trial, work bool) (m *member, b *browsertest.Browser) 
 	s.t.Helper()
 	m = s.member(w, false)
 	b = s.SignIn(m.server, cloudtest.Ann)
-	at, err := client.SignedIn(m.server)
-	must(s.t, err)
-	var private string
-	_, err = at.NewKey(s.t.Context(), "remotes", "trial", work, func(_ string, args ...any) {
-		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
-	}, func(text string) error { private = text; return nil })
-	must(s.t, err)
-	_, err = client.LoginWithKey(s.t.Context(), m.server, private)
+	_, err := client.LoginWithKey(s.t.Context(), m.server, m.newKey(b, "remotes", "trial", work))
 	must(s.t, err)
 	return m, b
+}
+
+func (m *member) newKey(b *browsertest.Browser, name, factory string, work bool) (private string) {
+	m.t.Helper()
+	at, err := client.SignedIn(m.server)
+	must(m.t, err)
+	_, err = at.NewKey(m.t.Context(), name, factory, work, func(_ string, args ...any) {
+		cloudtest.Confirm(b, m.server, args[2].(string), "approve")
+	}, func(text string) error { private = text; return nil })
+	must(m.t, err)
+	return private
 }
 
 func TestAPersonActsInTheBrowserAndNotAtAMachineForWork(t *testing.T) {
@@ -851,4 +945,59 @@ func TestALoneMachineThatDoesNotLeadDoesNotActAsPrime(t *testing.T) {
 	must(t, m.MayChange(t.Context(), "apply"))
 	m.raise("sto_1")
 	m.until("it does the work", func() bool { return m.ended("sto_1") })
+}
+
+func TestARemovedMachineStopsItsWorkAndWorksAgainOnceItJoins(t *testing.T) {
+	t.Parallel()
+	const removed = "this machine was removed from this factory, and satelle join brings it back"
+	t.Run("one that works", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		fl, left := s.leaving()
+		a, b := fl.hosts[0], fl.hosts[1]
+		s.removes(a, 2)
+		b.says(removed)
+		b.until("what its step started has ended", func() bool { return allDead(left["sto_2"]) })
+		a.until("the prime takes the work back", func() bool { return len(a.did("sto_2", engine.OpLapsed)) == 1 })
+		for _, when := range []string{"while its serve runs", "without its serve"} {
+			if when == "without its serve" {
+				b.stop()
+			}
+			now, err := b.Status(t.Context())
+			must(t, err)
+			if !now.Joined.Removed || slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.This || h.ID == 2 }) {
+				t.Errorf("%s its status is %+v", when, now.Joined)
+			}
+		}
+		b.serve()
+		if got := a.did("sto_2", engine.OpStarted); slices.ContainsFunc(got[1:], func(a engine.Action) bool { return a.Worker == "host 2" }) {
+			t.Errorf("the removed machine was given work: %+v", got)
+		}
+		_, err := b.Join(t.Context(), b.server, "")
+		must(t, err)
+		if j := b.at(); j.Removed || !thisOf(j.Hosts).TakesAny() {
+			t.Errorf("once it has joined it stands as %+v", j)
+		}
+		a.until("it works again", func() bool {
+			got := a.did("sto_2", engine.OpStarted)
+			return len(got) > 1 && got[len(got)-1].Worker == "host 2"
+		})
+	})
+	t.Run("one that was alone", func(t *testing.T) {
+		t.Parallel()
+		s := newSite(t, cloudtest.Migrated(t))
+		w := newSmall(t)
+		w.apply()
+		m := s.member(w, false)
+		_, err := m.Join(t.Context(), m.server, "")
+		must(t, err)
+		m.serve()
+		m.says("this machine is prime under number")
+		m.stop()
+		must(t, m.MayChange(t.Context(), "apply"))
+		s.removes(m, 1)
+		refused := m.MayChange(t.Context(), "apply")
+		holds(t, refused, "apply is refused here: ")
+		holds(t, refused, removed)
+	})
 }

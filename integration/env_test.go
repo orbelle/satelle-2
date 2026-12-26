@@ -24,19 +24,19 @@ func TestMain(m *testing.M) {
 	for _, marker := range []string{"CLAUDECODE", "GEMINI_CLI", "GROK_SESSION_ID", "AI_AGENT"} {
 		os.Unsetenv(marker)
 	}
+	os.Exit(testutil.Main(suite{m}))
+}
+
+type suite struct{ m *testing.M }
+
+func (s suite) Run() int {
 	buildEnv = testutil.ToolchainEnv()
 	var err error
 	if shelf, err = os.MkdirTemp("", "satelle-paths-"); err != nil {
 		panic(err)
 	}
-	code := testutil.Main(suite{m})
-	os.RemoveAll(shelf)
-	os.Exit(code)
+	return pgtest.Main(s.m)
 }
-
-type suite struct{ m *testing.M }
-
-func (s suite) Run() int { return pgtest.Main(s.m) }
 
 var fixtureSettings = map[string]string{
 	"GIT_AUTHOR_NAME": "Fixture", "GIT_AUTHOR_EMAIL": "fixture@example.com",

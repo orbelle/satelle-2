@@ -103,7 +103,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	}
 	defer held.Close()
 	before, mine, unread := f.handedOver()
-	f.recall(mine, time.Now())
+	f.recall(time.Now())
 	os.Remove(f.runtime(lacksFile))
 	f.program.starts(version)
 	s, err := f.shift(ctx, program, version, tell)
@@ -113,6 +113,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 	if j, _ := f.joined(); j != nil {
 		f.role.set(true, j.others(), 0, time.Time{})
 		f.role.know(j.Hosts)
+		f.role.expects(j.Others)
 	}
 	f.hires()
 	f.clearing(tell)(ctx)
@@ -122,7 +123,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell("the number of items that this machine begins with cannot be written: " + err.Error())
 		}
 	}
-	files, spared, attached := f.taken()
+	files, spared, attached, signIns := f.taken()
 	for _, file := range f.runningFiles() {
 		if slices.Contains(files, file) {
 			continue
@@ -132,6 +133,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	}
 	f.dropCopies(attached)
+	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	for _, dir := range checkouts {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {
@@ -204,10 +206,7 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 		}},
 		{looking, func(ctx context.Context) { f.supply(ctx, tell) }},
 		{looking, func(ctx context.Context) {
-			if f.lacks(ctx) != nil {
-				return
-			}
-			if err := f.measure(ctx, time.Now()); err != nil && ctx.Err() == nil && f.lacks(ctx) == nil {
+			if err := f.measure(ctx, time.Now()); err != nil && ctx.Err() == nil {
 				tell("the load of this machine is not known: " + err.Error())
 			}
 		}},
@@ -216,11 +215,14 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			look := f.learnAlone
 			if f.role.many() {
 				look = f.learn
-			} else if c, err := f.Config(ctx); err == nil {
-				f.able.under(c.Machine.Pressure)
 			}
 			if err := look(ctx); err != nil && ctx.Err() == nil {
 				tell("what this machine can do is not known: " + err.Error())
+			}
+			if f.role.started {
+				for _, l := range f.lacking() {
+					tell("this machine lacks " + l.What + ": " + l.Why)
+				}
 			}
 		}},
 		{again, f.clearing(tell)},
@@ -297,7 +299,7 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 	}
 	s := &shift{f: f, ctx: ctx, tell: tell, change: c}
 	s.loop = engine.Loop{Book: f.Book, By: satelle, Worker: worker, Revisions: sight{f}, Every: every,
-		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(),
+		NewID: func() (string, error) { return f.NewID("tsk") }, Machines: f.scheduling(), Names: f.named,
 		May:  func() bool { _, may := f.role.may(); return may },
 		Ends: func() bool { return f.ends.Load() || f.role.draining() },
 		Take: func(a engine.Action) (string, []string) {
@@ -332,6 +334,9 @@ func (f *Factory) shift(ctx context.Context, program, version string, tell func(
 			return s.leave(ctx, jobs)
 		},
 		Tell: tell,
+		At: func(a engine.Action, who string, author engine.Author) (engine.Author, error) {
+			return f.authorAt(ctx, a, who, author)
+		},
 		Author: func(a engine.Action) (engine.Author, error) {
 			who, err := f.author(ctx, a)
 			if err != nil {
@@ -413,9 +418,7 @@ func (f *Factory) room(ctx context.Context, a engine.Action) (why string, full b
 		}
 	}
 	if !full && !a.NoPlace {
-		if why, _ = c.Machine.Pressure.over(); why == "" {
-			why = f.placeless(c, a.Item)
-		}
+		why = f.placeless(c, a.Item)
 	}
 	return why, why != ""
 }

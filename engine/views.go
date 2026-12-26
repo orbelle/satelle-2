@@ -127,7 +127,7 @@ func Views(applied Applied, state State, due []Action, now time.Time, gone []str
 		switch view.Kind {
 		case InActions, InStopped:
 			view.Entries = append(view.Entries, offers[view.Kind]...)
-			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return a.after() - b.after() })
+			InTurn(view.Entries)
 		case InBefore, InStart, InQueue, InWaiting:
 			slices.SortStableFunc(view.Entries, func(a, b Entry) int { return back[b.ID] - back[a.ID] })
 		}
@@ -187,6 +187,10 @@ func (v view) comes() bool {
 	}
 	_, asks := v.awaits()
 	return !asks || v.step.Park || v.it.Call != nil || len(v.it.Open) != 0
+}
+
+func InTurn(entries []Entry) {
+	slices.SortStableFunc(entries, func(a, b Entry) int { return a.after() - b.after() })
 }
 
 func (e Entry) after() int {
@@ -270,7 +274,7 @@ func (v viewing) entry(it *Item, kind string) Entry {
 		open := it.Open[key]
 		switch {
 		case kind == InRunning && worked(open):
-			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started, open.Event(), open.NoPlace})
+			e.Runs = append(e.Runs, Working{open.Who(), open.Where(), open.Started, open.Event(), open.NoPlace})
 		case kind == InActions && person(open):
 		default:
 			continue

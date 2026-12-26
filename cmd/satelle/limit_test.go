@@ -127,7 +127,7 @@ func TestAGateDoesNotUseAFallbackOfTheFamilyOfTheAuthor(t *testing.T) {
 
 func TestAnItemWaitsForTheFirstLimitToEndAndTakesNoPlace(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1",
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1",
 		"agents.toml", "[agents.coder]", fmt.Sprintf(spare, "gemini"),
 		"agents.toml", "model = \"planner-model\"", "model = \"planner-model\"\nfallback = \"spare\"",
 		"agents.toml", "at_once = 2", "at_once = 2\nagain = \"6s\"")

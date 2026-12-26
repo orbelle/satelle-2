@@ -136,7 +136,7 @@ func (w *world) factories(n int) (paths []string) {
 func (w *world) reads(path string) int {
 	w.t.Helper()
 	w.source.read = 0
-	w.alone(path)
+	w.page(path)
 	return w.source.read
 }
 

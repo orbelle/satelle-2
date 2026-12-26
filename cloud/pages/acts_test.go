@@ -3,6 +3,7 @@ package pages_test
 import (
 	"fmt"
 	"html"
+	"maps"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
@@ -342,6 +343,13 @@ func TestMachinesHasALineForEachRemoteAndNoLineOffersAnAct(t *testing.T) {
 	w.has("AC6: the open row", w.opened("machine-7"), "State works", "Remote far rem_works has joined Started by satelle Started", "Runs for less than a minute Why sto_1 waits <long>", "Works on One step :"+run.Step)
 	w.has("AC6: a remote that comes", w.closed("machine-rem_comes"), "rem_comes — lead — —")
 	w.has("AC6: the open row", w.opened("machine-rem_comes"), "State coming Remote far rem_comes is coming Started by satelle", "Why sto_1 waits <long>")
+	joined := w.source.hosts
+	w.source.hosts = joined[:1]
+	rows := rowsOf(w.page(home))
+	if _, listed := rows["machine-rem_works"]; listed || rows["machine-rem_comes"] == "" {
+		t.Errorf("without the machine that a remote joined as, the machines are %v", slices.Collect(maps.Keys(rows)))
+	}
+	w.source.hosts = joined
 	remotes := func(when, want string) {
 		t.Helper()
 		if got := words(between(w.page(home), "<h2>Remotes</h2>", "</section>")); got != want {
@@ -352,6 +360,16 @@ func TestMachinesHasALineForEachRemoteAndNoLineOffersAnAct(t *testing.T) {
 		}
 	}
 	remotes("with remotes on", "Remote State Machines Limit far on 2 3 near on 0 1")
+	listed := w.source.hosts
+	w.source.beat(listed[0])
+	rows = rowsOf(w.page(home))
+	for key, want := range map[string]bool{"machine-7": false, "machine-rem_works": false, "machine-rem_comes": true} {
+		if _, ok := rows[key]; ok != want {
+			t.Errorf("once the machine of a remote has left the list, %s is listed: %t", key, ok)
+		}
+	}
+	remotes("once the machine of a remote has left the list", "Remote State Machines Limit far on 2 3 near on 0 1")
+	w.source.beat(listed...)
 	w.hides(home, "it did not answer", "rem_over")
 	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {
 		t.Error("AC6: a remote that has ended is listed")

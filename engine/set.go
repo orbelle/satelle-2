@@ -35,7 +35,8 @@ type Set struct {
 	Commit       Commit               `json:"-"`
 	Remotes      map[string]Remote    `json:",omitempty"`
 	Machines     map[string][]string  `json:",omitempty"`
-	Last         []string             `json:",omitempty"`
+	MaxStories   map[string]int       `json:",omitempty"`
+	MachineTypes map[string]string    `json:",omitempty"`
 	Schedules    map[string]Schedule  `json:",omitempty"`
 	Principles   map[string]Principle `json:",omitempty"`
 	Requests     *Requests            `json:",omitempty"`

@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
@@ -167,6 +168,7 @@ type Stage struct {
 
 	Slack    *slacktest.Slack
 	Carriers []*slack.Carrier
+	GitHub   *githubtest.GitHub
 
 	t testing.TB
 }
@@ -218,6 +220,9 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	if s.Slack != nil {
 		c.Slack = slack.Start(s.Slack.App(), held, at, c.Base, slackPause)
 		s.Carriers = append(s.Carriers, c.Slack)
+	}
+	if s.GitHub != nil {
+		c.GitHub = s.GitHub.App()
 	}
 	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts))
 	works.Go(func() { site.Run(running) })

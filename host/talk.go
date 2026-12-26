@@ -121,9 +121,6 @@ func (f *Factory) answerNext(ctx context.Context, it engine.Item, talk *engine.T
 	if err != nil {
 		return err
 	}
-	if why, _ := c.Machine.Pressure.over(); why != "" {
-		return nil
-	}
 	name, agent, free, err := f.talker(ctx, c.source, talk.Agent)
 	if err != nil || !free {
 		return err
@@ -154,9 +151,13 @@ func (f *Factory) talker(ctx context.Context, source, name string) (string, Agen
 	if err != nil {
 		return "", Agent{}, false, err
 	}
+	var states []cloud.Agent
+	for name, a := range agents {
+		states = append(states, f.agentNow(name, a, kept[name], time.Now()))
+	}
 	for _, name := range []string{name, agents[name].Fallback} {
 		agent, ok := agents[name]
-		if !ok || f.agentNow(name, agent, kept[name], time.Now()).State == cloud.AtLimit {
+		if !ok || f.agentNow(name, agent, kept[name], time.Now()).State == cloud.AtLimit || cloud.StandIn(states, name) != "" {
 			continue
 		}
 		most := agent.AtOnce

@@ -19,7 +19,7 @@ func (h *Hub) Order(ctx context.Context, who Machine, name string, o cloud.Order
 		return a, err
 	}
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := held(ctx, tx, who, name)
+		f, err := heldStill(ctx, tx, who, name)
 		if err != nil {
 			return err
 		}

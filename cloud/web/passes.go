@@ -10,14 +10,20 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/store"
 )
 
-func (w *web) ofPrime(out http.ResponseWriter, r *http.Request, asked any) (token string, err error) {
-	token = service.Bearer(r)
-	if _, err := w.store.Holder(r.Context(), token); errors.Is(err, cloud.ErrNotFound) {
-		return "", cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")
-	} else if err != nil {
-		return "", err
+func (w *web) ofMachine(out http.ResponseWriter, r *http.Request, asked any) (who store.Holder, err error) {
+	who, err = w.store.Holder(r.Context(), service.Bearer(r))
+	if errors.Is(err, cloud.ErrNotFound) {
+		return who, cloud.Refuse(http.StatusUnauthorized, "this machine is not signed in")
 	}
-	return token, service.Read(out, r, small, asked)
+	if err != nil {
+		return who, err
+	}
+	return who, service.Read(out, r, small, asked)
+}
+
+func (w *web) ofPrime(out http.ResponseWriter, r *http.Request, asked any) (token string, err error) {
+	_, err = w.ofMachine(out, r, asked)
+	return service.Bearer(r), err
 }
 
 func notPrime(err error, factory string) error {
@@ -55,6 +61,20 @@ func (w *web) endPass(out http.ResponseWriter, r *http.Request) error {
 		return notPrime(err, asked.Factory)
 	}
 	out.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (w *web) passRefused(out http.ResponseWriter, r *http.Request) error {
+	var asked cloud.EndPass
+	token, err := w.ofPrime(out, r, &asked)
+	if err != nil {
+		return err
+	}
+	refused, err := w.store.PassRefused(r.Context(), token, asked.Factory, asked.Remote)
+	if err != nil {
+		return notPrime(err, asked.Factory)
+	}
+	service.Write(out, http.StatusOK, cloud.PassRefused{Refused: refused})
 	return nil
 }
 

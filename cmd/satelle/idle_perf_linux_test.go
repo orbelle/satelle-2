@@ -96,7 +96,7 @@ func TestAPrimeOfThreeFactoriesLeavesTheProcessorToItsMachine(t *testing.T) {
 	open := filepath.Join(w.stage, "open")
 	var factories []*world
 	for _, name := range []string{"long", "second", "third"} {
-		f := w.small(name, resting, "satelle.toml", fmt.Sprintf("name = %q\n[machine]\nitems = %d\n[repositories.own]\npath = \".\"\nbranch = \"main\"\n", name, atWork))
+		f := w.small(name, resting, "satelle.toml", fmt.Sprintf("name = %q\n[repositories.own]\npath = \".\"\nbranch = \"main\"\n", name), "machines.toml", fmt.Sprintf("max_stories = %d\n", atWork))
 		f.script(f.path("scripts/rest"), "while [ ! -e '"+open+"' ]; do sleep 1; done\n")
 		f.commit(f.factory, "A step that rests")
 		remote := filepath.Join(w.stage, name+".git")

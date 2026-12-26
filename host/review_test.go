@@ -13,7 +13,7 @@ import (
 
 var conductor = engine.Actor{Name: ann.Name, Kind: ann.Kind, Roles: []string{engine.Orchestrator}}
 
-const judgedDo = "items = 2\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 2\n"
+const judgedDo = "[machine]\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 2\n[actions.do]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 2\n"
 
 func (w *trial) nextOf(id string) engine.Action {
 	w.t.Helper()
@@ -50,7 +50,7 @@ func TestTheReviewerIsGivenTheActionTheStoryTheResultAndWhatWasDecidedBefore(t *
 	toDo := &engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
 	for _, dealt := range []bool{true, false} {
 		w := newTrial(t)
-		w.edit(configFile, "items = 2\n", judgedDo)
+		w.edit(configFile, "[machine]\n", judgedDo)
 		if !dealt {
 			w.edit(configFile, "dealt = 2\n", "")
 		}
@@ -119,7 +119,7 @@ func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 	t.Parallel()
 	w := newRouted(t)
 	w.put(map[string]string{agentsFile: reader, "skills/do.md": "Is it for a person?\n",
-		configFile: strings.Replace(read(t, w.Root, folder+"/"+configFile), "items = 2\n", "items = 2\n[people]\nann = []\n[actions.do]\nagent = \"reader\"\nskill = \"do\"\nrefusals = 1\n", 1)})
+		configFile: strings.Replace(read(t, w.Root, folder+"/"+configFile), "[machine]\n", "[machine]\n[people]\nann = []\n[actions.do]\nagent = \"reader\"\nskill = \"do\"\nrefusals = 1\n", 1)})
 	must(t, w.Book.Create("sto_2", engine.Created{Title: "sto_2", Repository: "child"}, ann))
 	must(t, w.Book.Revise("sto_2", engine.Revision{ID: "r1"}, satelle))
 	call := engine.Call{Kind: "do", Title: "Approve it", Reason: "only a person may", Steps: []string{"Open the link"}}
@@ -162,7 +162,7 @@ func TestAReviewThatWasSetAsideCountsOnlyForItsOwnAction(t *testing.T) {
 
 func TestAPermissionIsInTheInstructionsOfItsRunAndChangesNoSettingOfTheProgram(t *testing.T) {
 	w := newTrial(t)
-	w.edit(configFile, "items = 2\n", "items = 2\n[people]\nann = []\n")
+	w.edit(configFile, "[machine]\n", "[machine]\n[people]\nann = []\n")
 	w.edit("workflows/delivery.toml", `start = "backlog"`, `start = "plan"`)
 	git(t, w.Root, "commit", "--quiet", "-am", "Name who allows")
 	w.apply()

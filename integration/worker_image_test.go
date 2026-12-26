@@ -2,33 +2,34 @@ package integration
 
 import (
 	"archive/tar"
-	"bufio"
 	"bytes"
 	"compress/gzip"
-	"crypto/rand"
 	"crypto/sha256"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"html"
 	"io"
+	"io/fs"
 	"net"
 	"net/http"
 	"net/http/cgi"
 	"net/http/httptest"
-	"net/url"
 	"os"
 	"os/exec"
+	"path"
 	"path/filepath"
 	"regexp"
 	"runtime"
 	"slices"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/orbelle/satelle/v2/internal/pgtest"
+	"github.com/orbelle/satelle/v2/internal/imagetest"
 	"github.com/orbelle/satelle/v2/internal/testutil"
 )
 
@@ -78,137 +79,93 @@ func packed(t *testing.T, name, text string) string {
 	return all.String()
 }
 
-func dockerCommand(args ...string) *exec.Cmd {
-	cmd := toolchainCommand("docker", args...)
-	for _, name := range []string{"DOCKER_HOST", "DOCKER_CONTEXT", "DOCKER_CONFIG", "XDG_RUNTIME_DIR"} {
-		if value, ok := os.LookupEnv(name); ok {
-			cmd.Env = append(cmd.Env, name+"="+value)
-		}
-	}
-	return cmd
-}
-
-func docker(t *testing.T, args ...string) (string, error) {
-	t.Helper()
-	out, err := dockerCommand(args...).CombinedOutput()
-	return strings.TrimSpace(string(out)), err
-}
-
-func dockerOK(t *testing.T, args ...string) string {
-	t.Helper()
-	out, err := docker(t, args...)
-	if err != nil {
-		t.Fatalf("docker %v: %v\n%s", args, err, out)
-	}
-	return out
-}
-
-func dockerRun(t *testing.T, named []string, args ...string) (id string) {
-	t.Helper()
-	counters := os.Getenv(testutil.CoverEnv)
-	if counters != "" {
-		args = append([]string{"--volume", counters + ":/counters", "--env", testutil.CoverEnv + "=/counters"}, args...)
-	}
-	id, remove, err := pgtest.Run(t.Context(), append(dockerCommand().Env, named...), "satelle-worker-test-"+strings.ToLower(rand.Text()), args...)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() {
-		if t.Failed() {
-			said, _ := docker(t, "logs", id)
-			t.Logf("the container %s says:\n%s", id, said)
-		}
-		if counters != "" {
-			docker(t, "stop", id)
-		}
-		remove()
-	})
-	return id
-}
-
-func (w *world) workerImage() (image string) {
+func (w *world) workerImage() imagetest.Image {
 	t := w.t
 	t.Helper()
 	programs, out := t.TempDir(), t.TempDir()
-	for _, program := range []string{"satelle", "satelle-server", "satelle-hub"} {
-		if err := os.Link(w.newer.program, filepath.Join(programs, program)); err != nil {
-			t.Fatal(err)
-		}
-	}
-	serving, port, remove, err := pgtest.Publish(t.Context(), dockerCommand().Env, "satelle-registry-test-", 5000,
-		"--tmpfs", "/var/lib/registry:size=1g", "--env", "OTEL_TRACES_EXPORTER=none", "registry:3")
-	if err != nil {
+	if err := os.Link(w.newer.program, filepath.Join(programs, "satelle")); err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(remove)
-	registry := fmt.Sprintf("127.0.0.1:%d", port)
-	w.await("the registry answers", func() bool {
-		said, err := http.Get("http://" + registry + "/v2/")
-		if err != nil {
-			return false
-		}
-		said.Body.Close()
-		return said.StatusCode == http.StatusOK
-	})
-	name := strings.ToLower(rand.Text())
-	image = registry + "/satelle-2-worker:" + name
-	build := toolchainCommand("go", "run", "./cmd/images", "-programs", programs, "-commit", name, "-version", "2.3.0", "-created", time.Now().Format(time.RFC3339),
-		"-arch", runtime.GOARCH, "-out", out, "server", "hub", "worker")
+	build := toolchainCommand("go", "run", "./cmd/images", "-programs", programs, "-commit", "built", "-version", "2.3.0", "-created", time.Now().Format(time.RFC3339),
+		"-arch", runtime.GOARCH, "-out", out, "worker")
 	build.Dir = repoRoot(t)
 	if said, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("the images cannot be built: %v\n%s", err, said)
+		t.Fatalf("the image cannot be built: %v\n%s", err, said)
 	}
-	for _, kind := range []string{"server", "hub", "worker"} {
-		archive := "satelle-2-" + kind + "-" + name + ".oci.tar"
-		dockerOK(t, "run", "--rm", "--user", "1001:1001", "--cap-drop", "ALL", "--security-opt", "no-new-privileges", "--network", "container:"+serving,
-			"--volume", out+":/archives:ro", "quay.io/skopeo/stable:v1.20.0", "copy", "--preserve-digests", "--dest-tls-verify=false",
-			"oci-archive:/archives/"+archive, "docker://127.0.0.1:5000/satelle-2-"+kind+":"+name)
-		var index struct{ Manifests []struct{ Digest string } }
-		if said, err := toolchainCommand("tar", "-xOf", filepath.Join(out, archive), "index.json").Output(); err != nil || json.Unmarshal(said, &index) != nil || len(index.Manifests) != 1 {
-			t.Fatalf("%s does not name one image: %v\n%s", archive, err, said)
-		}
-		if got, want := manifestDigest(t, "http://"+registry+"/v2/satelle-2-"+kind+"/manifests/"+name), index.Manifests[0].Digest; got != want {
-			t.Errorf("skopeo copied the image of the %s as %s, and its archive names %s", kind, got, want)
-		}
-	}
-	for _, kind := range []string{"server", "hub"} {
-		loaded := "satelle-2-" + kind + ":" + name
-		t.Cleanup(func() { docker(t, "rmi", "--force", loaded) })
-		if said := dockerOK(t, "load", "--input", filepath.Join(out, "satelle-2-"+kind+"-"+name+".oci.tar")); !strings.Contains(said, "Loaded image: "+loaded) {
-			t.Errorf("docker load does not name %s:\n%s", loaded, said)
-		}
-	}
-	t.Cleanup(func() { docker(t, "rmi", "--force", image) })
-	if out, err := docker(t, "image", "inspect", image); err == nil {
-		t.Fatalf("docker still holds %s, so nothing would be pulled:\n%s", image, out)
-	}
-	return image
+	return imagetest.Read(t, filepath.Join(out, "satelle-2-worker-built.oci.tar"))
 }
 
-func manifestDigest(t *testing.T, url string) string {
+func (w *world) holdsWhatAWorkerNeeds(image imagetest.Image) {
+	t := w.t
 	t.Helper()
-	asked, err := http.NewRequestWithContext(t.Context(), http.MethodGet, url, nil)
+	if user := image.Config.User; user != "10001:10001" || !strings.Contains(image.Files["etc/passwd"].Text, "\nsatelle:x:10001:10001:") {
+		t.Errorf("the image starts as %q, and its users are\n%s", user, image.Files["etc/passwd"].Text)
+	}
+	var home []string
+	for name, f := range image.Files {
+		if strings.HasPrefix("/"+name, image.Config.WorkingDir+"/") {
+			if f.UID != 10001 || f.GID != 10001 {
+				t.Errorf("%s belongs to %d:%d", name, f.UID, f.GID)
+			}
+			if f.Kind != tar.TypeDir {
+				home = append(home, name)
+			}
+		}
+		runs := f.Kind != tar.TypeDir && f.Mode&0o111 != 0
+		if base := path.Base(name); base == "docker.sock" || runs && slices.Contains([]string{"docker", "claude", "grok", "agy", "quill"}, base) {
+			t.Errorf("the image holds %s", name)
+		}
+	}
+	slices.Sort(home)
+	if !slices.Equal(home, []string{"home/satelle/.bash_logout", "home/satelle/.bashrc", "home/satelle/.local/bin/satelle", "home/satelle/.profile"}) {
+		t.Errorf("the home of the image holds %q", home)
+	}
+	released, err := os.ReadFile(w.newer.program)
 	if err != nil {
 		t.Fatal(err)
 	}
-	asked.Header.Set("Accept", "application/vnd.oci.image.manifest.v1+json")
-	said, err := http.DefaultClient.Do(asked)
-	if err != nil {
-		t.Fatal(err)
+	if image.Files["home/satelle/.local/bin/satelle"].Text != string(released) {
+		t.Error("the program of the image is not the one that was released")
 	}
-	defer said.Body.Close()
-	body, err := io.ReadAll(said.Body)
-	if err != nil || said.StatusCode != http.StatusOK {
-		t.Fatalf("%s answers %s: %v\n%s", url, said.Status, err, body)
+	for _, name := range []string{"usr/bin/bash", "usr/bin/git", "usr/bin/ps", "usr/bin/tini", "usr/bin/xz", "home/satelle/.local/bin/satelle"} {
+		if f := image.Files[name]; f.Kind != tar.TypeReg || f.Mode&0o111 != 0o111 || f.Text == "" {
+			t.Errorf("%s is no program that each user can run: its kind is %q and its mode %o", name, f.Kind, f.Mode)
+		}
 	}
-	return fmt.Sprintf("sha256:%x", sha256.Sum256(body))
+	for name, part := range map[string]string{"etc/gitconfig": "[credential]", "etc/ssl/certs/ca-certificates.crt": "BEGIN CERTIFICATE"} {
+		if !strings.Contains(image.Files[name].Text, part) {
+			t.Errorf("%s of the image holds no %s", name, part)
+		}
+	}
 }
 
 type gate struct {
-	mu    sync.Mutex
-	free  *sync.Cond
-	shut  bool
-	conns map[net.Conn]bool
+	address string
+	mu      sync.Mutex
+	free    *sync.Cond
+	shut    bool
+	conns   map[net.Conn]bool
+}
+
+func gateTo(t *testing.T, to string) *gate {
+	t.Helper()
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	g := &gate{address: l.Addr().String(), conns: map[net.Conn]bool{}}
+	g.free = sync.NewCond(&g.mu)
+	t.Cleanup(func() { l.Close(); g.open() })
+	go func() {
+		for {
+			from, err := l.Accept()
+			if err != nil {
+				return
+			}
+			go g.pass(from, to)
+		}
+	}()
+	return g
 }
 
 func (g *gate) pass(from net.Conn, to string) {
@@ -240,82 +197,188 @@ func (g *gate) open() {
 	g.free.Broadcast()
 }
 
-func (w *world) reachable(image string, addresses ...string) (relay string, gates map[string]*gate) {
+type started struct {
+	*testutil.Program
+	w                *world
+	root, home, port string
+}
+
+func (w *world) starts(image imagetest.Image, named ...string) *started {
 	t := w.t
 	t.Helper()
-	gates = map[string]*gate{}
-	sockets, err := os.MkdirTemp("", "relay")
+	root, err := os.MkdirTemp(commandRoot(t), "worker-")
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { os.RemoveAll(sockets) })
-	for _, address := range addresses {
-		to, err := url.Parse(address)
-		if err != nil {
+	s := &started{w: w, root: root, home: filepath.Join(root, image.Config.WorkingDir)}
+	tmp := filepath.Join(root, "tmp")
+	for _, dir := range []string{s.home, tmp} {
+		if err := os.MkdirAll(dir, 0o700); err != nil {
 			t.Fatal(err)
 		}
-		l, err := net.Listen("unix", filepath.Join(sockets, to.Port()+".sock"))
-		if err != nil {
+	}
+	for name, f := range image.Files {
+		at := "/" + name
+		if f.Kind != tar.TypeReg || !strings.HasPrefix(at, image.Config.WorkingDir+"/") && at != image.Config.Entrypoint[0] && at != "/etc/gitconfig" {
+			continue
+		}
+		to := filepath.Join(root, name)
+		if err := os.MkdirAll(filepath.Dir(to), 0o700); err != nil {
 			t.Fatal(err)
 		}
-		g := &gate{conns: map[net.Conn]bool{}}
-		g.free = sync.NewCond(&g.mu)
-		gates[address] = g
-		t.Cleanup(func() { l.Close(); g.open() })
-		go func() {
-			for {
-				from, err := l.Accept()
-				if err != nil {
-					return
-				}
-				go g.pass(from, to.Host)
+		if err := writeLocked(to, []byte(f.Text), os.FileMode(f.Mode)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	words := slices.Concat(image.Config.Entrypoint, image.Config.Cmd)
+	for i, word := range words {
+		if strings.HasPrefix(word, "/") {
+			words[i] = filepath.Join(root, word)
+		}
+	}
+	cmd := fixtureCommand(t, words[0], words[1:]...)
+	cmd.Dir, cmd.Env = s.home, nil
+	for _, e := range image.Config.Env {
+		cmd.Env = append(cmd.Env, strings.ReplaceAll(e, image.Config.WorkingDir, s.home))
+	}
+	cmd.Env = slices.Concat(cmd.Env, handedOn(), []string{"TMPDIR=" + tmp, "GIT_CONFIG_SYSTEM=" + filepath.Join(root, "etc", "gitconfig")}, named)
+	s.Program = testutil.Start(t, cmd)
+	return s
+}
+
+func (w *world) startsWithAPort(image imagetest.Image, named ...string) *started {
+	w.t.Helper()
+	for {
+		free, err := net.Listen("tcp", ":0")
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		_, port, err := net.SplitHostPort(free.Addr().String())
+		if err != nil {
+			w.t.Fatal(err)
+		}
+		free.Close()
+		s := w.starts(image, append(slices.Clone(named), "SATELLE_HEALTH_PORT="+port)...)
+		s.port = port
+		taken := false
+		w.await("the worker answers", func() bool {
+			if taken = s.Ended() && strings.Contains(s.Said(), "address already in use"); taken {
+				return true
 			}
-		}()
-	}
-	program := filepath.Join(t.TempDir(), "relay")
-	build := toolchainCommand("go", "build", "-o", program, "./integration/testdata/relay")
-	build.Env, build.Dir = toolchainEnv("CGO_ENABLED=0"), repoRoot(t)
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("%v\n%s", err, out)
-	}
-	return dockerRun(t, nil, "--user", "0", "--network", "none", "--volume", sockets+":/sockets", "--volume", program+":/relay:ro", "--entrypoint", "/relay", image, "/sockets"), gates
-}
-
-func listening(t *testing.T, relay string) (addresses []string) {
-	t.Helper()
-	for _, line := range strings.Split(dockerOK(t, "exec", relay, "cat", "/proc/net/tcp", "/proc/net/tcp6"), "\n") {
-		if at := strings.Fields(line); len(at) > 3 && at[3] == "0A" {
-			addresses = append(addresses, at[1])
+			s.Alive()
+			status, _ := s.health()
+			return status != 0
+		})
+		if !taken {
+			w.runs = append(w.runs, s.Program)
+			return s
 		}
 	}
-	slices.Sort(addresses)
-	return addresses
 }
 
-func healthOf(t *testing.T, relay string) (status int, body string) {
-	t.Helper()
-	out, err := docker(t, "exec", relay, "bash", "-c", `exec 3<> /dev/tcp/127.0.0.1/8080 && printf 'GET /healthz HTTP/1.0\r\n\r\n' >&3 && cat <&3`)
+func (s *started) health() (status int, body string) {
+	said, err := http.Get("http://127.0.0.1:" + s.port + "/healthz")
 	if err != nil {
-		return 0, out
-	}
-	said, err := http.ReadResponse(bufio.NewReader(strings.NewReader(out)), nil)
-	if err != nil {
-		return 0, out
+		return 0, err.Error()
 	}
 	defer said.Body.Close()
 	text, _ := io.ReadAll(said.Body)
 	return said.StatusCode, strings.TrimSpace(string(text))
 }
 
-func (w *world) phase(relay string, status int, phase string) {
-	w.t.Helper()
-	w.await(fmt.Sprintf("the worker answers %d and %s", status, phase), func() bool {
-		got, said := healthOf(w.t, relay)
+func (s *started) phase(status int, phase string) {
+	s.w.t.Helper()
+	s.w.await(fmt.Sprintf("the worker answers %d and %s", status, phase), func() bool {
+		got, said := s.health()
 		return got == status && said == `{"phase":"`+phase+`"}`
 	})
 }
 
-func gitHost(t *testing.T, repositories string) *httptest.Server {
+func (s *started) satelle(args ...string) string {
+	t := s.w.t
+	t.Helper()
+	cmd := fixtureCommand(t, filepath.Join(s.home, ".local", "bin", "satelle"), args...)
+	cmd.Dir, cmd.Env = s.home, s.Cmd.Env
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("satelle %v of the worker: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func (s *started) commandLines() string {
+	t := s.w.t
+	t.Helper()
+	args := []string{"-ww", "-o", "args="}
+	for _, pid := range testutil.ProcessesUnder(s.root) {
+		args = append(args, "-p", strconv.Itoa(pid))
+	}
+	out, err := fixtureCommand(t, "ps", args...).CombinedOutput()
+	if err != nil {
+		t.Fatalf("ps %v: %v\n%s", args, err, out)
+	}
+	return string(out)
+}
+
+func (s *started) listening() (ports []string) {
+	t := s.w.t
+	t.Helper()
+	own := map[string]bool{}
+	for _, pid := range testutil.ProcessesUnder(s.root) {
+		open, _ := filepath.Glob(fmt.Sprintf("/proc/%d/fd/*", pid))
+		for _, fd := range open {
+			if to, err := os.Readlink(fd); err == nil {
+				own[to] = true
+			}
+		}
+	}
+	for _, table := range []string{"/proc/net/tcp", "/proc/net/tcp6"} {
+		text, err := os.ReadFile(table)
+		if errors.Is(err, fs.ErrNotExist) {
+			continue
+		}
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(text), "\n") {
+			at := strings.Fields(line)
+			if len(at) < 10 || at[3] != "0A" || !own["socket:["+at[9]+"]"] {
+				continue
+			}
+			port, err := strconv.ParseUint(at[1][strings.LastIndex(at[1], ":")+1:], 16, 16)
+			if err != nil {
+				t.Fatal(err)
+			}
+			ports = append(ports, strconv.FormatUint(port, 10))
+		}
+	}
+	return ports
+}
+
+func (s *started) diskHolds(secret string) (files string) {
+	t := s.w.t
+	t.Helper()
+	code := 0
+	s.w.await("the disk is searched while no file goes away", func() bool {
+		search := fixtureCommand(t, "grep", "-rlF", "-f", "-", s.root)
+		search.Stdin = strings.NewReader(secret)
+		out, err := search.CombinedOutput()
+		files, code = string(out), 0
+		var left *exec.ExitError
+		if errors.As(err, &left) {
+			code = left.ExitCode()
+		} else if err != nil {
+			t.Fatal(err)
+		}
+		return code != 2
+	})
+	if code == 1 {
+		return ""
+	}
+	return files
+}
+
+func gitHost(t *testing.T, repositories string, good func(token string) bool, statuses chan<- string) *httptest.Server {
 	t.Helper()
 	at, err := fixtureCommand(t, "git", "--exec-path").Output()
 	if err != nil {
@@ -323,7 +386,16 @@ func gitHost(t *testing.T, repositories string) *httptest.Server {
 	}
 	backend := &cgi.Handler{Path: filepath.Join(strings.TrimSpace(string(at)), "git-http-backend"), Env: []string{"GIT_PROJECT_ROOT=" + repositories, "GIT_HTTP_EXPORT_ALL=1"}}
 	host := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if _, word, _ := r.BasicAuth(); word != gitToken {
+		if at, ok := strings.CutPrefix(r.URL.Path, "/api/v3/repos/team/child/statuses/"); ok {
+			if word, signed := strings.CutPrefix(r.Header.Get("Authorization"), "token "); r.Method != http.MethodPost || !signed || !good(word) {
+				w.WriteHeader(http.StatusUnauthorized)
+				return
+			}
+			statuses <- at + " " + r.FormValue("context") + " " + r.FormValue("state")
+			w.WriteHeader(http.StatusCreated)
+			return
+		}
+		if _, word, _ := r.BasicAuth(); !good(word) {
 			w.Header().Set("WWW-Authenticate", `Basic realm="git"`)
 			w.WriteHeader(http.StatusUnauthorized)
 			return
@@ -364,28 +436,10 @@ func (w *world) machineWith(text string) (key string) {
 	return ""
 }
 
-func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.serveThePages()
-	image := w.workerImage()
-
-	files := map[string]string{"claude": agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"),
-		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill}
-	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
-	}))
-	t.Cleanup(tools.Close)
-	gits := gitHost(t, w.remotes)
-	tool := func(name, file, more string) string {
-		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, tools.URL, file, sha256.Sum256([]byte(files[file])), more)
-	}
-	flow := func(name, second string) string {
-		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, second)
-	}
-
-	m := w.machine("laptop", w.newer)
-	child, bare := filepath.Join(m.home, "child"), filepath.Join(w.remotes, "child.git")
+func (m *machine) makeChild() {
+	t := m.w.t
+	t.Helper()
+	child, bare := filepath.Join(m.home, "child"), filepath.Join(m.w.remotes, "child.git")
 	writeFile(t, filepath.Join(child, "README"), "a child\n")
 	git(t, child, "init", "-q", "-b", "main")
 	git(t, child, "add", "--all")
@@ -393,16 +447,46 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	git(t, child, "clone", "-q", "--bare", child, bare)
 	git(t, child, "remote", "add", "origin", bare)
 	git(t, bare, "config", "http.receivepack", "true")
+}
+
+func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	image := w.workerImage()
+	w.holdsWhatAWorkerNeeds(image)
+
+	files := map[string]string{"claude": agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"),
+		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill, "gh": testutil.Gh}
+	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
+	}))
+	t.Cleanup(tools.Close)
+	statuses := make(chan string, 8)
+	repositories, downloads := gateTo(t, gitHost(t, w.remotes, func(token string) bool { return token == gitToken }, statuses).Listener.Addr().String()), gateTo(t, tools.Listener.Addr().String())
+	gitURL, toolURL := "https://"+repositories.address, "https://"+downloads.address
+	tool := func(name, file, more string) string {
+		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, toolURL, file, sha256.Sum256([]byte(files[file])), more)
+	}
+	asksGh := fmt.Sprintf("signed=$(gh auth token --hostname %s)\ntest \"$(printf %%s \"$signed\" | sha256sum | cut -c 1-64)\" = %x\nif gh auth token --hostname github.com; then exit 1; fi\n",
+		repositories.address, sha256.Sum256([]byte(gitToken)))
+	flow := func(name, second string) string {
+		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, second)
+	}
+
+	m := w.machine("laptop", w.newer)
+	m.makeChild()
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gits.URL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
 			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
-		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]"),
+		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\""),
 		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
 		"workflows/held.toml":  flow("held", "command = \"hold\""),
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
-		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e /tmp/open; do sleep 0.1; done\n",
+		"scripts/work": "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\ngit push --quiet origin HEAD:refs/heads/by-the-step\n" +
+			"gh api --hostname " + repositories.address + " --method POST \"repos/team/child/statuses/$(git rev-parse HEAD)\" -f state=success -f context=trial\n",
+		"scripts/hold": "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
@@ -417,58 +501,37 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	}
 	workKey := strings.TrimSpace(string(raw))
 
-	ca := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw})
-	addresses := []string{gits.URL, tools.URL}
+	ca := filepath.Join(m.home, "ca.pem")
+	writeFile(t, ca, string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: tools.Certificate().Raw})))
+	gates := []*gate{repositories, downloads}
 	for _, s := range w.services {
-		addresses = append(addresses, s.URL)
+		g := gateTo(t, s.at)
+		s.PassTo(g.address)
+		gates = append(gates, g)
 	}
-	relay, gates := w.reachable(image, addresses...)
-	network, server, hub := "container:"+relay, gates[w.services[0].URL], gates[w.services[1].URL]
-	beginSignedOut := func(more ...string) (id string) {
-		t.Helper()
-		server.close()
-		args := append(more, "--network", network, "--env", "SSL_CERT_FILE=/ca.pem", "--env", "GIT_SSL_CAINFO=/ca.pem",
-			"--env", "SATELLE_SERVER="+w.server, "--env", "SATELLE_FACTORY_URL="+gits.URL+"/trial.git",
-			"--env", "SATELLE_AGENT_SIGNIN_KEY", "--env", "SATELLE_GIT_TOKEN", "--env", "CODER_KEY", "--env", "READER_KEY", image)
-		id = dockerRun(t, []string{"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}, args...)
-		write := dockerCommand("exec", "--interactive", "--user", "0", id, "sh", "-c", "cat > /ca.pem")
-		write.Stdin = bytes.NewReader(ca)
-		if out, err := write.CombinedOutput(); err != nil {
-			t.Fatalf("the certificate cannot be written: %v\n%s", err, out)
-		}
-		return id
-	}
+	server, hub := gates[2], gates[3]
+	given := []string{"SSL_CERT_FILE=" + ca, "GIT_SSL_CAINFO=" + ca, "SATELLE_SERVER=" + w.server, "SATELLE_FACTORY_URL=" + gitURL + "/trial.git",
+		"SATELLE_AGENT_SIGNIN_KEY=" + workKey, "SATELLE_GIT_TOKEN=" + gitToken, "CODER_KEY=" + coderKey, "READER_KEY=" + readerKey}
 	client := w.client()
 	raises := func(title, category string) string {
 		t.Helper()
 		return client.raises(map[string]any{"key": title, "title": title, "category": category, "repository": "child", "text": "a text"})
 	}
 
-	if held := strings.Fields(dockerOK(t, "exec", relay, "find", "/home/satelle", "-type", "f")); !slices.Equal(slices.Sorted(slices.Values(held)),
-		[]string{"/home/satelle/.bash_logout", "/home/satelle/.bashrc", "/home/satelle/.local/bin/satelle", "/home/satelle/.profile"}) {
-		t.Errorf("the home of the image holds %q", held)
-	}
-	lacks := func(container string, programs ...string) {
-		t.Helper()
-		for _, program := range programs {
-			if out, err := docker(t, "exec", container, "bash", "-c", `! type -P "$0"`, program); err != nil {
-				t.Errorf("the container finds %s: %v\n%s", program, err, out)
-			}
-		}
-	}
-	lacks(relay, "claude", "grok", "quill", "docker")
-
-	unused := listening(t, relay)
-	first := beginSignedOut()
-	server.open()
-	lacks(first, "docker")
-	dockerOK(t, "exec", first, "test", "!", "-e", "/var/run/docker.sock")
-	if mounts := dockerOK(t, "inspect", "--format", "{{json .Mounts}}", first); mounts != "[]" && os.Getenv(testutil.CoverEnv) == "" {
-		t.Errorf("the worker was given the volumes %s", mounts)
-	}
+	first := w.starts(image, given...)
+	w.runs = append(w.runs, first.Program)
 	w.await("the page shows the machine, with nothing to do", func() bool { return w.machineWith("Works on nothing") != "" })
 	small := raises("a small one", "small")
 	w.await("the page shows the first story done", func() bool { return w.pageShows(small, "last") })
+	pushed := git(t, filepath.Join(w.remotes, "child.git"), "rev-parse", "refs/heads/by-the-step")
+	select {
+	case got := <-statuses:
+		if got != strings.TrimSpace(pushed)+" trial success" {
+			t.Errorf("the step pushed %s, and the status is %q", pushed, got)
+		}
+	default:
+		t.Error("the step set no status")
+	}
 
 	held := raises("a held one", "held")
 	var machine string
@@ -477,69 +540,64 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 		return machine != "" && w.pageShows(held, "second")
 	})
 
-	if now := listening(t, relay); !slices.Equal(now, unused) {
-		t.Errorf("without a port for its health the worker listens: %v and before %v", now, unused)
+	if ports := first.listening(); len(ports) != 0 {
+		t.Errorf("without a port for its health the worker listens on %v", ports)
 	}
-	lines := dockerOK(t, "exec", first, "ps", "-eo", "args")
+	if said := first.satelle("log", "--json"); !strings.Contains(said, "signed in with [hidden]") {
+		t.Errorf("the log does not say that gh is signed in in a step:\n%s", said)
+	}
+	lines := first.commandLines()
 	if !strings.Contains(lines, "satelle serve") {
 		t.Errorf("satelle serve is not among\n%s", lines)
 	}
-	places := map[string]string{"a command line": lines, "docker logs": dockerOK(t, "logs", first), "satelle log": dockerOK(t, "exec", first, "satelle", "log", "--json"),
+	places := map[string]string{"a command line": lines, "what the worker printed": first.Said(), "satelle log": first.satelle("log", "--json"),
 		"the page": w.open("/f/trial/"), "the stories": w.open("/f/trial/stories"), "the machines": w.open("/f/trial/machines"), "the agents": w.open("/f/trial/agents"),
 		"the page of the machine": w.opened("status", machine), "the page of the coder": w.opened("agents", "agent-coder"), "the page of the reader": w.opened("agents", "agent-reader"),
-		"the image": dockerOK(t, "image", "inspect", image), "the history of the image": dockerOK(t, "history", "--no-trunc", image)}
+		"the settings of the image": fmt.Sprintf("%+v", image.Config)}
 	for name, secret := range map[string]string{"the key for work": workKey, "the token for git": gitToken, "the key of the coder": coderKey, "the key of the reader": readerKey} {
 		for where, text := range places {
 			if text == "" || secret == "" || strings.Contains(text, secret) {
 				t.Errorf("%s holds %s, or one of them is empty", where, name)
 			}
 		}
-		var out string
-		var code int
-		w.await("the disk is searched for "+name+" while no file goes away", func() bool {
-			var err error
-			out, err = docker(t, "exec", first, "grep", "-rlF", "-e", secret, "/home/satelle", "/tmp")
-			code = 0
-			if left, ok := err.(*exec.ExitError); ok {
-				code = left.ExitCode()
-			} else if err != nil {
-				t.Fatal(err)
+		for file, f := range image.Files {
+			if strings.Contains(f.Text, secret) {
+				t.Errorf("%s of the image holds %s", file, name)
 			}
-			return code != 2
-		})
-		if code != 1 {
-			t.Errorf("%s is on the disk, or the disk cannot be searched: grep ended with %d\n%s", name, code, out)
+		}
+		if files := first.diskHolds(secret); files != "" {
+			t.Errorf("%s is on the disk:\n%s", name, files)
 		}
 	}
 
-	dockerOK(t, "stop", "-t", "-1", first)
-	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", first); code != "0" {
-		t.Errorf("the container did not end by itself, but with %s", code)
-	}
+	w.stop(first.Program)
+	w.await("nothing of the worker runs", func() bool { return len(testutil.ProcessesUnder(first.root)) == 0 })
 	w.await("the page says that the machine has left", func() bool { return strings.Contains(w.opened("status", machine), "its serve does not run") })
 
 	for _, g := range gates {
 		g.close()
 	}
-	port := []string{"--env", "SATELLE_HEALTH_PORT=8080"}
-	second := beginSignedOut(port...)
-	w.phase(relay, http.StatusOK, "signing in")
+	second := w.startsWithAPort(image, given...)
+	second.phase(http.StatusOK, "signing in")
 	server.open()
-	w.phase(relay, http.StatusOK, "cloning")
-	gates[gits.URL].open()
-	w.phase(relay, http.StatusOK, "joining")
+	second.phase(http.StatusOK, "cloning")
+	repositories.open()
+	second.phase(http.StatusOK, "joining")
 	hub.open()
-	w.phase(relay, http.StatusOK, "installing")
-	gates[tools.URL].open()
-	w.phase(relay, http.StatusOK, "working")
+	second.phase(http.StatusOK, "installing")
+	downloads.open()
+	second.phase(http.StatusOK, "working")
 	w.await("the page shows another machine at the second step", func() bool {
 		next := w.machineWith("Works on a held one step :second")
 		return next != "" && next != machine
 	})
-	dockerOK(t, "exec", second, "touch", "/tmp/open")
+	if ports := second.listening(); !slices.Equal(ports, []string{second.port}) {
+		t.Errorf("the worker listens on %v, and the port for its health is %s", ports, second.port)
+	}
+	writeFile(t, filepath.Join(second.home, "open"), "")
 	w.await("the page shows the held story done", func() bool { return w.pageShows(held, "last") })
 	var log record
-	if err := json.Unmarshal([]byte(dockerOK(t, "exec", second, "satelle", "log", "--json")), &log); err != nil {
+	if err := json.Unmarshal([]byte(second.satelle("log", "--json")), &log); err != nil {
 		t.Fatal(err)
 	}
 	w.endedOnce(log, small, held)
@@ -554,20 +612,18 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 
 	server.close()
 	hub.close()
-	dockerOK(t, "kill", "--signal", "TERM", second)
-	w.phase(relay, http.StatusOK, "stopping")
+	w.runs = slices.DeleteFunc(w.runs, func(p *testutil.Program) bool { return p == second.Program })
+	left := make(chan error, 1)
+	go func() { left <- second.Stop() }()
+	second.phase(http.StatusOK, "stopping")
 	server.open()
 	hub.open()
-	if code := dockerOK(t, "wait", second); code != "0" {
-		t.Errorf("the container that was asked for its health ended with %s", code)
-	}
-	if now := listening(t, relay); !slices.Equal(now, unused) {
-		t.Errorf("after the worker has stopped something listens: %v and before %v", now, unused)
+	if err := <-left; err != nil {
+		t.Errorf("the worker that was asked for its health ended with %v", err)
 	}
 
-	third := beginSignedOut(port...)
-	server.open()
-	w.phase(relay, http.StatusOK, "working")
+	third := w.startsWithAPort(image, given...)
+	third.phase(http.StatusOK, "working")
 	listed := func() bool { return regexp.MustCompile(`(?m)^worker\s.*for work only`).MatchString(m.ok("key", "ls")) }
 	if !listed() {
 		t.Error("satelle key ls does not show the key for work")
@@ -576,13 +632,14 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	if listed() {
 		t.Error("satelle key ls still shows the key that was revoked")
 	}
-	w.phase(relay, http.StatusServiceUnavailable, "signed out")
-	dockerOK(t, "stop", "-t", "-1", third)
+	third.phase(http.StatusServiceUnavailable, "signed out")
+	w.stop(third.Program)
 
-	fourth := dockerRun(t, nil, append(port, "--env", "SATELLE_AGENT_SIGNIN_KEY=a-key-and-no-server", "--network", network, image)...)
-	w.phase(relay, http.StatusServiceUnavailable, "ended")
-	dockerOK(t, "stop", "-t", "-1", fourth)
-	if code := dockerOK(t, "inspect", "--format", "{{.State.ExitCode}}", fourth); code != "1" {
-		t.Errorf("the container whose worker ended by itself ended with %s", code)
+	fourth := w.startsWithAPort(image, "SATELLE_AGENT_SIGNIN_KEY=a-key-and-no-server")
+	fourth.phase(http.StatusServiceUnavailable, "ended")
+	w.runs = slices.DeleteFunc(w.runs, func(p *testutil.Program) bool { return p == fourth.Program })
+	var code *exec.ExitError
+	if err := fourth.Stop(); !errors.As(err, &code) || code.ExitCode() != 1 {
+		t.Errorf("the worker that ended by itself ended with %v", err)
 	}
 }

@@ -34,6 +34,11 @@ func Status(err error) int {
 	return f.Status
 }
 
+func Removed(err error) bool {
+	var f cloud.Fault
+	return errors.As(err, &f) && f.Removed
+}
+
 var ErrContent = errors.New("its content is not the one that the ledger recorded")
 
 type content struct {
@@ -111,7 +116,7 @@ func take(server string, redeem func(replaces string) (cloud.Credential, error))
 		if err != nil {
 			return fmt.Errorf("the address of the hub, %q: %w", c.Hub, err)
 		}
-		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key, Work: c.Work}
+		got = SignIn{Server: server, Hub: hub, Principal: c.Principal, Token: c.Token, Key: c.Key, Work: c.Work, Factory: c.Factory}
 		return got.keep(path)
 	})
 	return got, err

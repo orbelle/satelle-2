@@ -617,10 +617,8 @@ func (f *Factory) shareWork(ctx context.Context, tell func(string), beside func(
 			err = errors.Join(err, p.repository.there(ctx))
 			s.held = err == nil && p.repository.tree().commit(ctx, s.revision) != ""
 		}
-		if err != nil {
-			f.unpushed.Store(s.id, s.revision)
-		}
 		if err != nil || !p.hasCommits() || !s.held && !prime {
+			f.unpushed.Store(s.id, s.revision)
 			f.paused.Store(s.ref(), time.Now().Add(again))
 			continue
 		}

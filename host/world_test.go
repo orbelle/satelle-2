@@ -34,6 +34,13 @@ func TestMain(m *testing.M) {
 		}
 		os.Exit(0)
 	}
+	if len(os.Args) > 1 && os.Args[1] == GivesGit {
+		if err := GitCredential(context.Background(), os.Args[2:], os.Stdin, os.Stdout); err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		os.Exit(0)
+	}
 	for name := range adapters {
 		for _, marker := range adapters[name].markers {
 			os.Unsetenv(marker)
@@ -50,6 +57,7 @@ func TestMain(m *testing.M) {
 	if err := os.MkdirAll(filepath.Join(home, "sessions"), 0o755); err != nil {
 		panic(err)
 	}
+	procDir = filepath.Join(home, "proc")
 	config := filepath.Join(home, "gitconfig")
 	os.WriteFile(config, []byte("[user]\n\tname = Tester\n\temail = tester@example.com\n[init]\n\tdefaultBranch = main\n[gc]\n\tauto = 0\n"), 0o644)
 	os.Setenv("GIT_CONFIG_GLOBAL", config)
@@ -89,8 +97,9 @@ func newTrial(t *testing.T) *trial {
 	must(t, os.CopyFS(w.child, os.DirFS(stage+"/child")))
 	must(t, os.CopyFS(filepath.Join(root, folder), os.DirFS(stage+"/factory")))
 	must(t, os.CopyFS(filepath.Join(root, folder, "workflows"), os.DirFS("../engine/testdata/factory")))
-	write(t, filepath.Join(root, folder, configFile), "name = \"trial\"\n[machine]\nitems = 2\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n"+
+	write(t, filepath.Join(root, folder, configFile), "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\n"+
 		"[repositories.factory]\npath = \".\"\nbranch = \"main\"\n")
+	write(t, filepath.Join(root, folder, machinesFile), "max_stories = 2\n")
 	write(t, filepath.Join(root, folder, ".gitignore"), "/runtime/\n")
 	for _, at := range []string{w.child, root} {
 		git(t, at, "init", "--quiet")
@@ -133,6 +142,13 @@ func (w *trial) edit(name, from, to string) {
 		w.t.Fatalf("%s does not hold %q", name, from)
 	}
 	write(w.t, path, strings.Replace(string(data), from, to, 1))
+}
+
+func (w *trial) stories(most int) {
+	w.t.Helper()
+	path := filepath.Join(w.Root, folder, machinesFile)
+	_, rest, _ := strings.Cut(read(w.t, w.Root, filepath.Join(folder, machinesFile)), "\n")
+	write(w.t, path, fmt.Sprintf("max_stories = %d\n", most)+rest)
 }
 
 func must(t *testing.T, err error) {

@@ -27,66 +27,6 @@ limit = "1m"
 tries = 1
 `
 
-func TestAMarkedMachineLeavesAStoryToARemoteAndWorksOnceRemotesAreOff(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	w.serveThePages()
-	person, err := user.Current()
-	if err != nil {
-		t.Fatal(err)
-	}
-	name, err := os.Hostname()
-	if err != nil {
-		t.Fatal(err)
-	}
-	m := w.machine("laptop", w.newer)
-	files := map[string]string{
-		"satelle.toml":  settings("trial", "items = 1") + fmt.Sprintf("%q = []\n", person.Username) + box,
-		"machines.toml": fmt.Sprintf("[machines.%q]\nlast = true\n", name),
-	}
-	maps.Copy(files, keepsWhatItIsGiven())
-	m.makeFactory("trial", files)
-	m.works()
-	doneBy := func(id string) (own, others int) {
-		this := ""
-		for _, h := range m.status().Joined.Hosts {
-			if h.This {
-				this = fmt.Sprintf("host %d", h.ID)
-			}
-		}
-		for _, b := range m.begun(id) {
-			if b.Evidence.Worker == this {
-				own++
-			} else {
-				others++
-			}
-		}
-		return own, others
-	}
-
-	id := m.raise("The first", "Do it\nmake one made | changed")
-	given, _ := w.nextRemote()
-	if own, others := doneBy(id); own+others != 0 {
-		t.Errorf("before a remote has joined %d steps and gates were begun", own+others)
-	}
-	if out := m.ok("status"); !strings.Contains(out, "comes last") {
-		t.Errorf("status does not say that the machine comes last:\n%s", out)
-	}
-	w.startsWith(w.machine("box", w.newer), given)
-	w.await("the first story ends", func() bool { return m.ended(id) })
-	if own, others := doneBy(id); own != 0 || others == 0 {
-		t.Errorf("of the first story the marked machine did %d steps and gates, and the remote %d", own, others)
-	}
-
-	m.ok("remote", "off")
-	next := m.raise("The second", "Do it\nmake two made | changed")
-	w.await("the second story ends", func() bool { return m.ended(next) })
-	if own, others := doneBy(next); own == 0 || others != 0 {
-		t.Errorf("of the second story the marked machine did %d steps and gates, and the remote %d", own, others)
-	}
-	w.endedOnce(m.log(), id, next)
-}
-
 func readIf(t *testing.T, path string) string {
 	t.Helper()
 	data, err := os.ReadFile(path)
@@ -173,9 +113,13 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 	}
 	writeFile(t, filepath.Join(b.bin, "claude"), keeps("agent", "exec "+stand+" \"$@\"\n"))
 	cloned := filepath.Join(b.home, "trial")
-	pass := w.startsWith(b, given)
+	pass := w.startsWith(b, given, "SATELLE_MACHINE_TYPE=dedicated")
 	w.await("the page shows the second story done", func() bool { return w.pageShows(id, "last") })
 	b.factory = cloned
+	w.await("status says that the box is dedicated and the laptop is not", func() bool {
+		said := m.ok("status")
+		return regexp.MustCompile(`(?m)^  .*  machine_type dedicated`).MatchString(said) && strings.Contains(said, "\nmachine_type balanced\n")
+	})
 
 	places := map[string]string{"what the prime says": m.serving.Said(), "what the remote says": b.serving.Said(),
 		"satelle log on the prime": m.ok("log", "--json"), "satelle log on the remote": b.ok("log", "--json")}
@@ -208,5 +152,62 @@ func TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut(t *te
 	b.factory = ""
 	finish()
 	w.await("the first story ends on the machine that began it", func() bool { return m.ended(kept, id) })
+	w.endedOnce(m.log(), kept, id)
+}
+
+func TestARemoteWhoseAgentKeyIsRefusedIsEndedAndTheNextOneDoesTheStory(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.serveThePages()
+	person, err := user.Current()
+	if err != nil {
+		t.Fatal(err)
+	}
+	const wrong, right = "the-wrong-key-of-the-coder", "the-right-key-of-the-coder"
+	m := w.machine("laptop", w.newer)
+	files := map[string]string{
+		"satelle.toml": settings("trial", "items = 1") + fmt.Sprintf("%q = []\n", person.Username) + box,
+		"agents.toml":  coder + "sign_in = [\"CODER_KEY\"]\n",
+	}
+	maps.Copy(files, keepsWhatItIsGiven())
+	m.makeFactory("trial", files)
+	m.works()
+	goOn := w.pauses("first")
+	kept := m.raise("The first", "Do it\nmake one made | changed")
+	w.await("the machine works on the first story", func() bool { return m.status().workers() == 1 })
+	finish := w.pauses(kept)
+	goOn()
+	id := m.raise("The second", "Do it\nmake two made | changed")
+	comes := func(name, given, key string) *machine {
+		b := w.machine(name, w.newer)
+		stand, err := exec.LookPath(filepath.Join(strings.Split(b.path, ":")[1], "claude"))
+		if err != nil {
+			t.Fatal(err)
+		}
+		writeFile(t, filepath.Join(b.bin, "claude"), "#!/bin/sh\ntest \"$CODER_KEY\" != "+wrong+" || { echo '{\"type\":\"result\",\"is_error\":true,\"result\":\"Invalid API key\"}'; exit 1; }\nexec "+stand+" \"$@\"\n")
+		w.startsWith(b, given, "CODER_KEY="+key)
+		return b
+	}
+
+	given, refused := w.nextRemote()
+	bad := comes("bad", given, wrong)
+	w.await("the stop of the remote is run", func() bool { return readIf(t, filepath.Join(w.stage, "box-"+refused)) == "" })
+	w.stop(bad.serving)
+	places := map[string]string{"satelle status": m.ok("status"), "satelle log": m.ok("log", "--json")}
+	for where, text := range places {
+		if !strings.Contains(text, "CODER_KEY was refused by claude") || !strings.Contains(text, "Invalid API key") || strings.Contains(text, wrong) {
+			t.Errorf("%s does not name the key and who refused it, or holds its value:\n%s", where, text)
+		}
+	}
+	if n := m.log().times(id, "started", "first"); n != 0 {
+		t.Errorf("the second story was started %d times before a remote had joined", n)
+	}
+
+	m.ok("remote", "start", "box")
+	given, _ = w.nextRemote()
+	comes("good", given, right)
+	w.await("the page shows the second story done", func() bool { return w.pageShows(id, "last") })
+	finish()
+	w.await("the first story ends", func() bool { return m.ended(kept, id) })
 	w.endedOnce(m.log(), kept, id)
 }

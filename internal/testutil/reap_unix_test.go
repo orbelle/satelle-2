@@ -3,6 +3,7 @@
 package testutil
 
 import (
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -215,5 +216,67 @@ func TestAC1ReapStopsOnlyWhatNamesTheDirectory(t *testing.T) {
 	}
 	if len(alive(otherPids)) != len(otherPids) {
 		t.Fatalf("a stub not naming %s was stopped: %v of %v", mine, alive(otherPids), otherPids)
+	}
+}
+
+func TestARunThatIsToBeKilled(t *testing.T) {
+	if !ToBeKilled() {
+		return
+	}
+	dir := t.TempDir()
+	startStub(t, dir, filepath.Join(dir, "pids"), true)
+	pids, err := os.ReadFile(filepath.Join(dir, "pids"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	Started(t, string(pids))
+}
+
+func TestARunThatEndsOrIsKilledLeavesNoFolder(t *testing.T) {
+	t.Parallel()
+	for name, ends := range map[string]func(t *testing.T, run *exec.Cmd) (pids string){
+		"ends": func(t *testing.T, run *exec.Cmd) string {
+			out := t.TempDir()
+			run.Args = append(run.Args, "-test.run=^TestReapHelper$")
+			run.Env = append(run.Env, helperMode+"=leak", helperOut+"="+out)
+			if said, err := run.CombinedOutput(); err == nil || !strings.Contains(string(said), Leftovers) {
+				t.Fatalf("the run left nothing: %v\n%s", err, said)
+			}
+			return strings.Trim(fmt.Sprint(stubPids(t, out)), "[]")
+		},
+		"is killed": func(t *testing.T, run *exec.Cmd) string {
+			run.Args = append(run.Args, "-test.run=^TestARunThatIsToBeKilled$")
+			return Killed(t, run, syscall.SIGKILL)
+		},
+	} {
+		t.Run(name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			run := exec.Command(os.Args[0], "-test.count=1")
+			run.Env = append(os.Environ(), "TMPDIR="+dir, "GOTMPDIR="+dir)
+			var pids []int
+			for _, f := range strings.Fields(ends(t, run)) {
+				pid, err := strconv.Atoi(f)
+				if err != nil {
+					t.Fatal(err)
+				}
+				pids = append(pids, pid)
+			}
+			if len(pids) == 0 {
+				t.Fatal("the run started nothing")
+			}
+			var left []string
+			Until(t, 50*time.Millisecond, "the programs and the folders of the run are gone", func() bool {
+				entries, err := os.ReadDir(dir)
+				if err != nil {
+					t.Fatal(err)
+				}
+				left = nil
+				for _, e := range entries {
+					left = append(left, e.Name())
+				}
+				return len(left) == 0 && len(alive(pids)) == 0
+			}, func() string { return fmt.Sprintf("the folder holds %v, and %v run", left, alive(pids)) })
+		})
 	}
 }

@@ -139,7 +139,7 @@ func TestStatusNamesTheLabelThatEachWaitingGateWaitsFor(t *testing.T) {
 		for id, want := range map[string][]string{
 			"sto_gates": {"gate one waits for a machine with the label x: " + why, "gate two waits for a machine with the label y: " + why},
 			"sto_asked": {"gate asked waits for an answer from outside, and nobody looks for it: waits for a machine with the label y: " + why},
-			"sto_heavy": {"waits for a machine with the label x, or one without a label once 1h0m0s are over: " + why},
+			"sto_heavy": {"waits for a machine with the label x, or any other once 1h0m0s are over: " + why},
 			"sto_plain": {plain},
 		} {
 			if !slices.Equal(got[id], want) {
@@ -168,7 +168,7 @@ func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
 	w.withLabels()
 	name, err := os.Hostname()
 	must(t, err)
-	w.put(map[string]string{machinesFile: fmt.Sprintf("[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n", name)})
+	w.put(map[string]string{machinesFile: fmt.Sprintf("max_stories = 2\n[machines.%q]\nlabels = [\"signer\", \"desk\"]\n[machines.attic]\nlabels = [\"old\"]\n[machines.bare]\nalias = \"bare\"\n", name)})
 	far := w.role.known()[1]
 	far.Machine = "far"
 	must(t, w.setJoined(func(*joined) *joined {
@@ -181,27 +181,64 @@ func TestStatusHasTheLabelsOfEveryMachineOfTheFactory(t *testing.T) {
 	}
 }
 
-func TestStatusSaysWhichMachinesComeLast(t *testing.T) {
+func TestStatusHasTheMaxStoriesOfEveryMachineAndTheNumberInForce(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.withLabels()
 	name, err := os.Hostname()
 	must(t, err)
-	w.put(map[string]string{machinesFile: fmt.Sprintf("[machines.%q]\nlast = true\n[machines.attic]\nlast = true\n[machines.bare]\nlast = false\n", name)})
-	far := w.role.known()[1]
-	far.Machine = name
-	alone, err := w.Status(t.Context())
-	must(t, err)
-	if !alone.Last {
-		t.Error("a marked machine that works alone does not come last")
-	}
-	must(t, w.setJoined(func(*joined) *joined {
-		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true}, far, {ID: 3, Machine: "attic"}, {ID: 4, Machine: "bare"}}}
-	}))
+	w.put(map[string]string{machinesFile: "[machines.attic]\nmax_stories = 4\n[machines.work]\nmax_stories = 6\n"})
 	s, err := w.Status(t.Context())
 	must(t, err)
-	if want := []int64{1, 3}; !slices.Equal(s.Joined.Last, want) {
-		t.Errorf("the machines %v come last, and not %v", s.Joined.Last, want)
+	if s.Stories == nil || *s.Stories != (Stories{Max: -1}) {
+		t.Errorf("a machine alone that does not serve has %+v", s.Stories)
+	}
+	offers := func(n int) json.RawMessage {
+		text, err := json.Marshal(offer{Items: n, Load: &cloud.Load{Number: n, Most: n}})
+		must(t, err)
+		return text
+	}
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: name, This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: offers(3)}, {ID: 3, Machine: "work", Serves: true, Offer: offers(5)}, {ID: 4, Machine: "bare", Offer: offers(2)}, {ID: 5, Machine: "desk", Serves: true, Offer: offers(2)}}}
+	}))
+	w.sets("work", "max_stories=-1")
+	w.sets("desk", "max_stories=2")
+	s, err = w.Status(t.Context())
+	must(t, err)
+	if want := map[int64]Stories{1: {Max: -1}, 2: {Max: 4, Now: 3}, 3: {Max: -1, UpTo: 6, Now: 5}, 4: {Max: -1}, 5: {Max: 2, Now: 2}}; !maps.Equal(s.Joined.Stories, want) {
+		t.Errorf("the machines take %v, and not %v", s.Joined.Stories, want)
+	}
+}
+
+func TestStatusHasTheTypeOfEveryMachine(t *testing.T) {
+	t.Parallel()
+	w := newSmall(t)
+	w.put(map[string]string{machinesFile: "max_stories = 2\n[machines.attic]\nmachine_type = \"dedicated\"\n[machines.work]\nmachine_type = \"off\"\n"})
+	alone := func(want string) {
+		t.Helper()
+		s, err := w.Status(t.Context())
+		must(t, err)
+		if s.Type != want {
+			t.Errorf("a machine alone is %q, and not %q", s.Type, want)
+		}
+	}
+	alone(engine.Balanced)
+	w.begun.Type = engine.Dedicated
+	alone(engine.Dedicated)
+	w.sets("", "machine_type=balanced")
+	alone(engine.Balanced)
+	w.sets("", "machine_type=")
+	said := json.RawMessage(`{"items":2,"type":"dedicated"}`)
+	must(t, w.setJoined(func(*joined) *joined {
+		return &joined{Server: "http://127.0.0.1:1", Name: "trial", Hosts: []cloud.Host{{ID: 1, Machine: hostname(), This: true, Prime: true},
+			{ID: 2, Machine: "attic", Serves: true, Offer: json.RawMessage(`{"items":2}`)}, {ID: 3, Machine: "work", Serves: true, Offer: said},
+			{ID: 4, Machine: "box", Serves: true, Offer: said}, {ID: 5, Machine: "desk", Serves: true, Offer: said}, {ID: 6, Machine: "old", Serves: true, Offer: json.RawMessage(`{"items":2}`)}}}
+	}))
+	w.sets("desk", "machine_type=balanced")
+	s, err := w.Status(t.Context())
+	must(t, err)
+	if want := map[int64]string{1: engine.Dedicated, 2: engine.Dedicated, 3: engine.Balanced, 4: engine.Dedicated, 5: engine.Balanced, 6: engine.Balanced}; !maps.Equal(s.Joined.Types, want) {
+		t.Errorf("the machines are %v, and not %v", s.Joined.Types, want)
 	}
 }
 
@@ -226,7 +263,7 @@ func TestOnlyACommitThatChangesTheSubstrateAndIsAheadIsNewer(t *testing.T) {
 	write(t, filepath.Join(w.Root, "notes.txt"), "a note\n")
 	commit("Outside the substrate")
 	newer("a commit outside .satelle", "")
-	w.edit(configFile, "items = 2", "items = 3")
+	w.edit(machinesFile, "max_stories = 2", "max_stories = 3")
 	newer("a change that is not committed", "")
 	head := commit("More items")
 	newer("a commit to .satelle", head)
@@ -350,7 +387,7 @@ func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 	must(t, os.RemoveAll(flows))
 	write(t, filepath.Join(flows, "small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\npass = \"out\"\n[steps.out]\nend = true\n[workflows]\ndefault = \"small\"\n")
 	write(t, filepath.Join(flows, "written.toml"), "name = \"written\"\nstart = \"draft\"\n[steps.draft]\nagent = \"writer\"\nskill = \"write-article\"\npass = \"out\"\n[steps.out]\nend = true\n")
-	w.edit(configFile, "[machine]\n", fmt.Sprintf("[machines]\n%q = \"desk\"\n[machine]\n", name))
+	write(t, filepath.Join(w.Root, folder, machinesFile), fmt.Sprintf("max_stories = 2\n[machines.%q]\nalias = \"desk\"\n", name))
 	git(t, w.Root, "add", "--all")
 	git(t, w.Root, "commit", "--quiet", "-m", "Names")
 	w.apply()
@@ -406,7 +443,7 @@ func TestStatusNamesWhoRunsAndWhere(t *testing.T) {
 func TestAnItemThatWaitsLongForACommitNeedsAPersonAndNamesTheMachine(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []")
+	w.edit(configFile, "[machine]\n", "[machine]\n[people]\nann = []\n")
 	w.put(map[string]string{
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\ngates = [\"one\", \"two\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"workflows/rules.toml": "[gates.one]\ncommand = \"small\"\n[gates.two]\ncommand = \"small\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
@@ -509,7 +546,7 @@ func TestStatusNamesAStuckTrialWithItsStoryAndAsksNoPerson(t *testing.T) {
 	t.Parallel()
 	w := newSmall(t)
 	w.allows("first", "")
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []")
+	w.edit(configFile, "[machine]\n", "[machine]\n[people]\nann = []\n")
 	git(t, w.Root, "commit", "--quiet", "--all", "-m", "Name the people")
 	w.apply()
 	commit := w.beside(func() {})

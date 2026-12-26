@@ -12,6 +12,7 @@ import (
 	"sync"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/release"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -42,8 +43,8 @@ func TestInitWritesTwoFilesAndLeavesNoWorkflow(t *testing.T) {
 	w.write(w.path("workflows/small.toml"), "name = \"small\"\nstart = \"first\"\n[steps.first]\nperson = \"owner\"\npass = \"last\"\n[steps.last]\nend = true\n[[workflows.rule]]\nworkflow = \"small\"\n")
 	w.commit(dir, "A workflow")
 	w.ok("apply")
-	if s := w.status(); s.Items != 1 {
-		t.Errorf("without a number of its own the machine takes %d items", s.Items)
+	if s := w.status(); s.Stories.Max != engine.Dynamic {
+		t.Errorf("without a number of its own the machine has max_stories %d", s.Stories.Max)
 	}
 }
 

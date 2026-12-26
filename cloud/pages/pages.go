@@ -48,17 +48,15 @@ type Source interface {
 	Crew(ctx context.Context, factory string) (cloud.Crew, error)
 	HeldSender(ctx context.Context, factory string, mail int64) (address string, err error)
 	ChangeCrew(ctx context.Context, factory string, c cloud.CrewChange) (secret string, err error)
+	Remove(ctx context.Context, factory string, host int64) error
 	Slack(ctx context.Context, factory string) (cloud.SlackLink, error)
 	ChangeSlack(ctx context.Context, factory string, c cloud.SlackChange) error
+	GitHub(ctx context.Context, factory string) (cloud.GitHubLink, error)
+	ChangeGitHub(ctx context.Context, factory string, c cloud.GitHubChange) error
 	Post(ctx context.Context, head uint64, place func(held []cloud.Act, notice bool) (cloud.Act, error)) (request string, wait time.Duration, err error)
 	Posts(ctx context.Context, request string) ([]cloud.Act, error)
-	Issues(ctx context.Context, factory string) []cloud.Issue
 	Issue(ctx context.Context, factory, id string) (cloud.Issue, error)
-	Ended(ctx context.Context, factory string, skip, most int) ([]cloud.Issue, error)
-	Clear(ctx context.Context, factory, id string, level int) error
-	Watched(ctx context.Context, each func(ctx context.Context, factory string)) error
-	Noting(ctx context.Context, factory string) (open []cloud.Issue, turn int64, err error)
-	Note(ctx context.Context, factory string, turn int64, begun, changed, ended []cloud.Issue) (noted bool, err error)
+	Clear(ctx context.Context, factory string, event uint64) error
 }
 
 type Site struct {
@@ -124,7 +122,6 @@ type page struct {
 	named   bool
 	offers  offers
 	access  Access
-	issues  []cloud.Issue
 	query   url.Values
 	from    *address
 	within  *address
@@ -133,7 +130,6 @@ type page struct {
 
 	Item    *item
 	Inquiry *inquiry
-	Trouble *troubled
 
 	machines, agents int
 }
@@ -150,12 +146,16 @@ func (p page) Title(id string) string {
 }
 
 func (p page) On(worker string) string {
-	return cloud.Called(worker, p.Hosts)
+	return p.kept.called(worker)
 }
 
-func (p page) Who(l line) string { return l.on(p.Hosts) }
+func (p page) Who(l line) string { return p.kept.whoOf(l) }
 
-func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Worker, hosts) }
+func (k *kept) whoOf(l line) string { return l.Who + "@" + k.short(l.Where) }
+
+func (k *kept) called(worker string) string { return cloud.Called(k.state.Named(worker), k.hosts) }
+
+func (k *kept) short(worker string) string { return cloud.Short(k.state.Named(worker), k.hosts) }
 
 func (p page) Says(l line) string { return p.kept.says(l) }
 
@@ -175,9 +175,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/to/{page}", h.toPage)
 	mux.HandleFunc("GET "+Root+"{factory}/{$}", h.front(h.either(h.page("now", now), h.own("own", engine.RightFollow, ownList))))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atNow, h.page("now", now))
-	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues, h.ended)
+	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues, h.toActions)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atIssues+"/{issue}", h.issue)
-	mux.HandleFunc("POST "+Root+"{factory}/"+atIssues+"/{issue}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atInbox, h.page("inbox", inbox))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atProcess, h.page("process", process))
 	mux.HandleFunc("GET "+Root+"{factory}/changes", h.changes)
@@ -188,12 +187,14 @@ func New(source Source, site Site, most int64) *Pages {
 	for _, kind := range []string{engine.InBefore, engine.InStart} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+kind+"/{name}", h.toFilter(kind))
 	}
-	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}", h.page("asking", asks))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}", h.demand)
+	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.page("asking", asks))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.page("item", queueView))
 	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
+	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.managed(h.members))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.manages(h.slack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
@@ -202,6 +203,8 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack, h.manages(h.slack))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atSlack, h.manages(h.changeSlack))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atGitHub, h.manages(h.github))
+	mux.HandleFunc("POST "+Root+"{factory}/"+atGitHub, h.manages(h.changeGitHub))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atStatus, h.page("status", health))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atEpics, h.page("epics", aims))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atPerformance, h.page("performance", performance))
@@ -362,11 +365,11 @@ func (h *Pages) page(template string, build build) http.HandlerFunc {
 		seen, unseen := h.seen(r.Context(), f.ID)
 		k := h.keep(f)
 		defer h.release(k)
-		body, tag, err := k.page(h, f, all, template, build, w, r, func(all, less bool, lates []int64, now time.Time) string {
+		body, tag, err := k.page(h, f, all, template, build, w, r, func(all, less bool, now time.Time) string {
 			if unseen != nil {
 				return ""
 			}
-			return mark(seen, all, less, lates, now)
+			return mark(seen, all, less, now)
 		})
 		if err != nil {
 			h.fault(w, r, err)
@@ -384,7 +387,7 @@ func (h *Pages) fault(w http.ResponseWriter, r *http.Request, err error) {
 	h.site.Fault(w, r, err)
 }
 
-func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, lates []int64, now time.Time) string) (body []byte, tag string, err error) {
+func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, build build, w http.ResponseWriter, r *http.Request, mark func(all, less bool, now time.Time) string) (body []byte, tag string, err error) {
 	k.mu.Lock()
 	defer k.mu.Unlock()
 	if err := k.refresh(r.Context(), h.source, h.grow(k)); err != nil {
@@ -404,7 +407,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	}
 	k.meet(hosts)
 	seen, known := len(machines(hosts, k.status.Runs, k.state)), len(query.Agents(hosts, time.Now()))
-	key, err := k.keyOf(l, r, access, seen, known)
+	key, err := k.keyOf(l, r, access, seen, known, k.persons(k.demands().entries))
 	if err != nil {
 		return nil, "", err
 	}
@@ -449,7 +452,7 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		}
 	}
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
-		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, issues: h.source.Issues(r.Context(), f.ID), person: h.who(r.Context(), f.ID), now: time.Now()}
+		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, person: h.who(r.Context(), f.ID), now: time.Now()}
 	p.comes(r)
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)
@@ -467,9 +470,10 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	case question:
 		p.Inquiry = p.inquires(c)
 		title = p.Inquiry.Title
-	case trouble:
-		p.Trouble = p.troubles(c)
-		title = p.Trouble.Title
+	case cloud.Issue:
+		if to := k.turnedInto(c.Key, c.Began); c.Ended.IsZero() && to != "" {
+			return nil, "", elsewhere(p.keeps(to))
+		}
 	}
 	p.Layout.Title = title + " · " + f.Name
 	if template == "act" && p.Asked().State == stateWaits {
@@ -486,19 +490,13 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 		left = without(ids, p.Asked().ID)
 	}
 	one, _ := content.(thing)
-	all, less := one.kind == kindMachine, slices.Contains([]string{"now", "issue", "issues", "status"}, template)
-	var lates []int64
-	if template == "now" {
-		lates = p.Status.lates()
-	}
-	switch p.Mark, p.Ask = mark(all, less, lates, p.now), p.Base+"changes"; {
+	all, less := one.kind == kindMachine, slices.Contains([]string{"now", "view", "status"}, template)
+	switch p.Mark, p.Ask = mark(all, less, p.now), p.Base+"changes"; {
 	case all:
 		p.Ask += "?all=1"
 	case less:
-		if p.Ask += "?less=1"; len(lates) != 0 {
-			p.Ask += "&" + dueIn(lates)
-		}
-	case template == "members" && r.Method == http.MethodPost:
+		p.Ask += "?less=1"
+	case template == "github", template == "members" && r.Method == http.MethodPost:
 		p.Ask = ""
 	}
 	body, err = render(template, p)

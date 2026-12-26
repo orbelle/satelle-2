@@ -52,16 +52,20 @@ func (w *web) hears(out http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func slackState(s *session, factory string) string {
-	return base64.RawURLEncoding.EncodeToString([]byte(factory)) + "." + derived(s.secret, "slack "+factory)
+func stateFor(s *session, site, factory string) string {
+	return base64.RawURLEncoding.EncodeToString([]byte(factory)) + "." + derived(s.secret, site+" "+factory)
+}
+
+func (s session) began(site, state string) (factory string, ok bool) {
+	of, _, _ := strings.Cut(state, ".")
+	name, err := base64.RawURLEncoding.DecodeString(of)
+	return string(name), err == nil && same(state, stateFor(&s, site, string(name)))
 }
 
 func (w *web) slackConnected(out http.ResponseWriter, r *http.Request, s session) error {
 	q := r.URL.Query()
-	of, _, _ := strings.Cut(q.Get("state"), ".")
-	name, err := base64.RawURLEncoding.DecodeString(of)
-	factory := string(name)
-	if err != nil || !same(q.Get("state"), slackState(&s, factory)) {
+	factory, ok := s.began(cloud.Slack, q.Get("state"))
+	if !ok {
 		return cloud.Refuse(http.StatusBadRequest, "This was not started in this browser. Open the page Slack of the factory, and connect the workspace there.")
 	}
 	if !s.In(factory).May(staff.Manage) {
@@ -89,7 +93,7 @@ func (o source) Slack(ctx context.Context, factory string) (cloud.SlackLink, err
 	}
 	s := sessionOf(ctx)
 	l, err := o.slack.Store.Link(ctx, s.ID, factory)
-	l.Connect = o.slack.App.SignIn(o.base+cloud.SlackConnectedPath, slackState(s, factory))
+	l.Connect = o.slack.App.SignIn(o.base+cloud.SlackConnectedPath, stateFor(s, cloud.Slack, factory))
 	return l, err
 }
 

@@ -62,13 +62,14 @@ func (w *world) small(name, flow string, more ...string) *world {
 	w.t.Helper()
 	other := *w
 	other.factory = filepath.Join(filepath.Dir(w.stage), name)
-	files := []string{"satelle.toml", "name = \"" + name + "\"\n[machine]\nitems = 1\n", ".gitignore", "/runtime/\n",
+	files := []string{"satelle.toml", "name = \"" + name + "\"\n[machine]\n", "machines.toml", "max_stories = 1\n", ".gitignore", "/runtime/\n",
 		"workflows/small.toml", flow, "workflows/rules.toml", "[[workflows.rule]]\nworkflow = \"small\"\n", "skills/coder.md", "Do it.\n",
 		"agents.toml", "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"claude\"\nlimit = \"60s\"\n"}
 	files = append(files, more...)
 	for i := 0; i < len(files); i += 2 {
 		other.write(other.path(files[i]), files[i+1])
 	}
+	other.hadPlaces()
 	for _, script := range []string{"small", "send", "reply"} {
 		text := map[string]string{"small": "echo it is so\n", "send": "echo sent\n",
 			"reply": "echo reply >> \"$STAGE/order\"\ntest -e \"$STAGE/answer\" || exit 75\n"}[script]
@@ -301,6 +302,7 @@ func TestAFactoryGivenBeforeItsFirstApplyIsWorkedForAfterIt(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	early := w.small("early", oneCommand)
+	w.must(os.RemoveAll(early.path("runtime")))
 	if out := early.ok("service", "add"); !strings.Contains(out, "nothing is applied yet") {
 		t.Errorf("add says %s", out)
 	}
@@ -393,7 +395,7 @@ func TestASingleStoryStartsAtTheNextFreePlaceBesideABusyFactory(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	const script = "echo \"$SATELLE_ITEM\" >> \"$STAGE/order\"\nwhile test ! -e \"$STAGE/open-$SATELLE_ITEM\"; do sleep 0.1; done\n"
-	crowded := w.small("crowded", oneCommand, "satelle.toml", "name = \"crowded\"\n[machine]\nitems = 3\n")
+	crowded := w.small("crowded", oneCommand, "machines.toml", "max_stories = 3\n")
 	single := w.small("single", oneCommand)
 	for _, f := range []*world{crowded, single} {
 		f.script(f.path("scripts/small"), script)
@@ -449,7 +451,7 @@ func TestAReplacedProgramIsTakenWhenTheWorkUnderWayHasEndedInEveryFactory(t *tes
 		"workflows/rules.toml", "[gates.asked]\nask = \"send\"\nanswer = \"reply\"\nlimit = \"1h\"\n[[workflows.rule]]\nworkflow = \"asked\"\ncategory = \"letter\"\n[[workflows.rule]]\nworkflow = \"small\"\n")
 	f.script(f.path("scripts/reply"), "echo reply "+as+"test -e \"$STAGE/answer\" || exit 75\n")
 	f.commit(f.factory, "Say who looks")
-	hasty := w.small("hasty", oneCommand, "satelle.toml", "name = \"hasty\"\n[machine]\nitems = 1\nchange_wait = \"1s\"\n")
+	hasty := w.small("hasty", oneCommand, "satelle.toml", "name = \"hasty\"\n[machine]\nchange_wait = \"1s\"\n")
 	hasty.script(hasty.path("scripts/small"), "echo hasty "+as+"while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n")
 	hasty.commit(hasty.factory, "Work long")
 	bin := filepath.Join(w.stage, "bin")
@@ -504,7 +506,7 @@ func TestWhatRunsInEveryFactoryOfTheServiceGoesOnUnderTheNewProgram(t *testing.T
 	t.Parallel()
 	w := newOlderWorld(t)
 	const waits = "while test ! -e \"$STAGE/open\"; do sleep 0.1; done\n"
-	f := w.small("small", oneAgent, "satelle.toml", "name = \"small\"\n[machine]\nitems = 2\n")
+	f := w.small("small", oneAgent, "machines.toml", "max_stories = 2\n")
 	other := w.small("other", oneCommand)
 	other.script(other.path("scripts/small"), "echo script >> \"$STAGE/order\"\n"+waits)
 	other.commit(other.factory, "Work long")

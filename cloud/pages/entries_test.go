@@ -104,14 +104,18 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 	scribe.State, scribe.Reason, scribe.Until = cloud.AtLimit, "enough of it, "+strings.Repeat("and more ", 20), time.Date(2126, 12, 28, 20, 38, 0, 0, time.UTC)
 	troubled.Agents = []cloud.Agent{scribe}
 	troubled.Offer = offers("2.3.32", "0123abcd", 5, 12, `,"lacks":{"tool a-quill-from-the-goose-behind-the-barn":"it is away and nobody knows when it comes back to this machine"},"room":{"items":3,"since":"2026-12-24T11:02:00Z","full":[4]}`)
-	issues := []string{"issue-lacks-4", "issue-limit-" + scribe.Name, "issue-room"}
+	long := lacking("sto_41c29c84")
+	long.Title, long.Follows = "tool a-quill-from-the-goose-behind-the-barn: missing "+strings.Repeat("and more ", 20), strings.Repeat("No machine can do it. ", 20)
+	w.finds(long, spent(), away())
+	troubles := []string{w.rowAt(noQuill), w.rowAt(atLimit), w.rowAt(noServe)}
+	slices.Sort(troubles)
 	for _, width := range []int{400, 819, 820, 1440} {
 		for path, want := range map[string][2]string{
 			home:              {entry, narrow},
 			filter("running"): {entry, narrow},
 			filter("stopped"): {entry, narrow},
 			listed:            {entry, narrow},
-			home + "machines": {"says alias dynamic most whose version role places updated", "says alias updated|whose version role places|dynamic most"},
+			home + "machines": {"says alias most whose version role places updated", "says alias updated|whose version role places|most"},
 			home + "agents":   {"says state on  ", "says state|on  "},
 			home + "status":   {"says version role places updated", "says updated|version role places"},
 		} {
@@ -140,7 +144,7 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 			}
 			for _, r := range at.Rows {
 				lines := lines
-				if strings.HasPrefix(r.ID, "issue-") {
+				if strings.HasPrefix(r.ID, "trouble-") {
 					seen = append(seen, r.ID)
 				}
 				if path == home+"status" && strings.HasPrefix(r.ID, "agent-") {
@@ -161,8 +165,8 @@ func TestAClosedRowIsOneLineOrAtMostThreeOnANarrowScreen(t *testing.T) {
 					t.Errorf("at %d pixels %s of %s: %d of %d parts end in dots", width, r.ID, path, r.Cut, r.Says)
 				}
 			}
-			if slices.Sort(seen); path == home && !slices.Equal(seen, issues) {
-				t.Errorf("at %d pixels Now has the issues %q", width, seen)
+			if slices.Sort(seen); path == home && !slices.Equal(seen, troubles) {
+				t.Errorf("at %d pixels Active has the blockers and limits %q", width, seen)
 			}
 		}
 	}
@@ -328,9 +332,11 @@ func TestAStepIsQuietAndRedOnlyWhereAFaultStoppedIt(t *testing.T) {
 			for _, l := range got {
 				colour, title := "quiet", ""
 				if strings.HasSuffix(l.Text, "limbo") {
-					colour, title = "red", "stopped by a fault"
+					if title = "stopped by a fault"; path != home && path != needs {
+						colour = "red"
+					}
 				}
-				if l.Colour != colour || l.Title != title || strings.Contains(l.Text, "! ") != (colour == "red") {
+				if l.Colour != colour || l.Title != title || strings.Contains(l.Text, "! ") != (title != "") {
 					t.Errorf("%s: on %s the step %q of %s is %s and says %q, and not %s and %q", scheme, path, l.Text, l.ID, l.Colour, l.Title, colour, title)
 				}
 			}
@@ -397,7 +403,7 @@ func TestWhoSaysInEveryListHowAnItemStands(t *testing.T) {
 	}
 }
 
-func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
+func TestNoRowOfAnItemARequestABlockerOrALimitHasADot(t *testing.T) {
 	t.Parallel()
 	check := func(w *world, paths ...string) {
 		t.Helper()
@@ -424,20 +430,9 @@ func TestNoRowOfAnItemARequestOrAnIssueHasADot(t *testing.T) {
 	w.work("sto_ends")
 	w.must(w.book.Move("sto_ends", "binned", "", "no", patron))
 	check(w, home, listed+"?ended=1", filter("running"), filter("hold"), filter("before/porch"), filter("start/idea"), filter("queues/monday"), filter("waiting"))
-	nuc := w.source.hosts[0]
-	calm := nuc
-	scribe := nuc.Agents[0]
-	scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour)
-	nuc.Agents = []cloud.Agent{scribe}
-	nuc.Offer = offers("2.3.32", "0123abcd", 6, 6, `,"lacks":{"tool quill":"it is not installed"}`)
-	w.source.hosts = []cloud.Host{nuc}
-	if heads := headsOf(w.page(home)); len(heads) < 4 || !strings.HasPrefix(heads[0], "Issues") {
-		t.Errorf("Active has the parts %q, and no Issues", heads)
-	}
-	check(w, home)
-	nuc.Agents, nuc.Offer = calm.Agents, calm.Offer
-	w.source.hosts = []cloud.Host{nuc}
-	check(w, home+"issues")
+	w.finds(spent(), lacking("sto_waits"))
+	w.line(home, w.rowAt(noQuill))
+	check(w, home, needs)
 	for _, path := range []string{home + "status", "/f/"} {
 		if !strings.Contains(w.page(path), `class="dot tone-`) {
 			t.Errorf("%s has lost its dot", path)

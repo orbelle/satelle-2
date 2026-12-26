@@ -20,6 +20,7 @@ type SignIn struct {
 	Token     string `json:"token"`
 	Key       string `json:"key,omitempty"`
 	Work      bool   `json:"work,omitempty"`
+	Factory   string `json:"factory,omitempty"`
 }
 
 func signInsFolder() (string, error) { return Folder("sign-ins") }

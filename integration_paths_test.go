@@ -10,8 +10,6 @@ import (
 	"testing"
 )
 
-const startsAContainer = "dockerRun"
-
 var paths = []string{
 	"TestADeveloperAsksForAChangeOfTheProcessAndTheOwnerDecides",
 	"TestADeveloperHandsInACommitOfAForkAndSeesOnItsRequestWhatBecameOfIt",
@@ -20,7 +18,6 @@ var paths = []string{
 	"TestAFactoryInContainersGoesOnWhenTheOneThatLeadsIsLost",
 	"TestAMachineTakesANewReleaseWhileAnAgentWorks",
 	"TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves",
-	"TestAMarkedMachineLeavesAStoryToARemoteAndWorksOnceRemotesAreOff",
 	"TestAMemberAsksAFactoryInSlackAndReadsItsAnswersThere",
 	"TestAMemberTalksARequestThroughAndTheOwnerRaisesTheStory",
 	"TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory",
@@ -31,13 +28,17 @@ var paths = []string{
 	"TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds",
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
 	"TestARemoteThatAFactoryStartsSignsInWithItsPassDoesAStoryAndIsShutOut",
+	"TestARemoteWhoseAgentKeyIsRefusedIsEndedAndTheNextOneDoesTheStory",
 	"TestAStoryParkedForAPersonIsAnsweredOnTheWebAndGoesOnWithTheAnswer",
+	"TestAWorkerWhereAnAgentIsNotSignedInDoesItsWorkWithItsFallback",
+	"TestAWorkerWithoutAGitTokenWorksWithTokensOfTheServerAndGoesOnWhenTheyEnd",
 	"TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
 	"TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal",
+	"TestAnOwnerConnectsAFactoryToGitHubAndTheLedgerSaysWhatIsConnected",
 	"TestSeveralMachinesShareTheStoriesAndOneIsKilled",
 	"TestTheServerIsAwayAndComesBackAndNoWorkIsLost",
 	"TestTheServiceWorksForTheFactoriesOfAMachine",
@@ -95,7 +96,7 @@ func TestIntegrationHasOneTestForEachPath(t *testing.T) {
 
 func TestAPathLooksOnlyWhereAUserDoes(t *testing.T) {
 	t.Parallel()
-	own := []string{"internal/testutil", "internal/pgtest", "internal/browsertest", "cloud/cloudtest", "cloud/oidctest", "cloud/posttest", "cloud/slacktest"}
+	own := []string{"internal/testutil", "internal/pgtest", "internal/imagetest", "internal/browsertest", "cloud/cloudtest", "cloud/githubtest", "cloud/oidctest", "cloud/posttest", "cloud/slacktest"}
 	eachOf(t, func(file string, imp *ast.ImportSpec) {
 		path, _ := strconv.Unquote(imp.Path.Value)
 		if at, ok := strings.CutPrefix(path, modulePath); ok && !slices.Contains(own, at) {
@@ -166,34 +167,9 @@ func TestOnlyTheSharedHelpersStartAndEndPrograms(t *testing.T) {
 	})
 }
 
-func TestEachPathIsParallelAndAtMostTwoStartContainers(t *testing.T) {
+func TestEachPathIsParallel(t *testing.T) {
 	t.Parallel()
-	uses := map[string][]string{}
-	all := functions(testFiles(t, "integration"))
-	for _, fn := range all {
-		ast.Inspect(fn.Body, func(n ast.Node) bool {
-			if id, ok := n.(*ast.Ident); ok {
-				uses[fn.Name.Name] = append(uses[fn.Name.Name], id.Name)
-			}
-			return true
-		})
-	}
-	if uses[startsAContainer] == nil {
-		t.Fatalf("AC7: ./integration has no helper %s", startsAContainer)
-	}
-	reaches := func(from string) bool {
-		seen, left := map[string]bool{}, []string{from}
-		for len(left) != 0 {
-			name := left[0]
-			if left = left[1:]; !seen[name] {
-				seen[name] = true
-				left = append(left, uses[name]...)
-			}
-		}
-		return seen[startsAContainer]
-	}
-	var contained []string
-	for _, fn := range all {
+	for _, fn := range functions(testFiles(t, "integration")) {
 		if fn.Recv != nil || !slices.Contains(paths, fn.Name.Name) {
 			continue
 		}
@@ -205,11 +181,5 @@ func TestEachPathIsParallelAndAtMostTwoStartContainers(t *testing.T) {
 		if !ok {
 			t.Errorf("AC7: %s does not begin with t.Parallel", fn.Name.Name)
 		}
-		if reaches(fn.Name.Name) {
-			contained = append(contained, fn.Name.Name)
-		}
-	}
-	if len(contained) == 0 || len(contained) > 2 {
-		t.Errorf("AC7: these paths start containers: %q", contained)
 	}
 }

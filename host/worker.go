@@ -817,9 +817,11 @@ func (w *newWorker) agents(ctx context.Context) error {
 		return w.stops("agents", err, "satelle check")
 	}
 	left := slices.Sorted(maps.Keys(agents))
+	var gone []string
 	left = slices.DeleteFunc(left, func(name string) bool {
 		_, err := w.f.finds(agents[name].Program)
 		if err != nil {
+			gone = append(gone, name)
 			w.fault("agent "+name, fmt.Errorf("%s is missing", agents[name].Program), w.over(true, adapters[agents[name].Program].install))
 		}
 		return err != nil
@@ -836,12 +838,22 @@ func (w *newWorker) agents(ctx context.Context) error {
 		if err != nil {
 			return w.stops("agents", err, w.again())
 		}
-		over := ctx.Err() != nil || time.Now().After(end)
-		left = slices.DeleteFunc(left, func(name string) bool {
+		over, now := ctx.Err() != nil || time.Now().After(end), time.Now()
+		var states []cloud.Agent
+		for name, a := range agents {
+			if !slices.Contains(gone, name) {
+				states = append(states, stateOf(name, a, kept[name], engine.Limit{}, now))
+			}
+		}
+		waits := func(name string) bool {
+			return slices.Contains(left, name) && !answers(name, agents[name], kept[name], asked, now)
+		}
+		left = slices.DeleteFunc(slices.Clone(left), func(name string) bool {
 			a, n := agents[name], kept[name]
-			done := answers(name, a, n, asked, time.Now())
+			answered := !waits(name)
+			done := answered && !(n.State == cloud.Failing && cloud.SignedOut(n.Reason) && waits(a.Fallback))
 			if done || over {
-				w.judge(name, a, n, done)
+				w.judge(name, a, n, answered, cloud.StandIn(states, name))
 			}
 			return done
 		})
@@ -851,7 +863,7 @@ func (w *newWorker) agents(ctx context.Context) error {
 	}
 }
 
-func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool) {
+func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool, standIn string) {
 	what, use := "agent "+name, adapters[a.Program]
 	if !a.counts(kept) || kept.Checked.IsZero() {
 		w.fault(what, errors.New("it is not checked yet: the service did not ask it in "+toAnswer.String()), w.again())
@@ -872,7 +884,9 @@ func (w *newWorker) judge(name string, a Agent, kept cloud.Agent, now bool) {
 		w.fault(what, fmt.Errorf("it is not checked yet: it was at its limit until %s, and has not worked since", kept.Until.Local().Format(time.DateTime)), w.again())
 	case kept.State != cloud.Failing:
 		w.ok(what, "works"+then)
-	case signedOut.MatchString(kept.Reason):
+	case standIn != "":
+		w.ok(what, a.Program+" is not signed in"+then+", and its fallback "+standIn+" does its work here")
+	case cloud.SignedOut(kept.Reason):
 		w.fault(what, fmt.Errorf("%s is not signed in%s: %s", a.Program, then, kept.Reason), w.over(true, systemOf(runtime.GOOS).within(use.signIn)))
 	case untold != nil:
 		w.fault(what, fmt.Errorf("%s does not work%s: %s; %w", a.Program, then, kept.Reason, untold), fix)

@@ -33,6 +33,7 @@ type role struct {
 	stands  bool
 	others  bool
 	hires   bool
+	absent  bool
 	term    uint64
 	until   time.Time
 	hosts   []cloud.Host
@@ -47,6 +48,12 @@ func (r *role) know(hosts []cloud.Host) {
 	r.hosts = hosts
 }
 
+func (r *role) expects(others bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.absent = others
+}
+
 func (r *role) known() []cloud.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -56,7 +63,7 @@ func (r *role) known() []cloud.Host {
 func (r *role) many() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.started || r.hires || len(r.hosts) > 1
+	return r.started || r.hires || r.absent || len(r.hosts) > 1
 }
 
 func (r *role) hiring() bool {
@@ -250,7 +257,7 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(again)
 	lacks := f.lacks(ctx)
 	drains := s.done != nil && f.role.draining()
-	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, Attachments: true}
+	b := cloud.Beat{Leaves: lacks != nil && s.done == nil || drains && f.role.leaves(), Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Duties: true, Slack: true, GitHub: true, Machines: true, Attachments: true}
 	if s.done != nil && !drains {
 		if b.Term, _ = f.role.may(); b.Term != 0 {
 			if err := f.endLeases(); err != nil {
@@ -276,7 +283,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(true, true, term, time.Time{})
 		s.halt()
 		return errors.Join(err, f.take(s.ctx, nil), f.amend(j, func(now *joined) {
-			now.Until = time.Time{}
+			now.Until, now.Removed = time.Time{}, client.Removed(err)
 			for i := range now.Hosts {
 				if out && now.Hosts[i].This {
 					now.Hosts[i].Does, now.Hosts[i].Manages = staff.Nothing, false
@@ -300,18 +307,28 @@ func (s *shift) take(ctx context.Context) error {
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
 	f.role.know(n.Hosts)
+	f.role.expects(n.Others)
+	everyone := slices.Concat(n.Hosts, n.Left)
+	if err := f.hearOthers(everyone); err != nil {
+		s.tell("when a session was last heard cannot be written: " + err.Error())
+	}
 	if f.share.busy() {
 		s.next = asked.Add(brisk)
 	}
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
 		var kept []cloud.Lease
-		kept, unheard = f.unheard(n.Hosts, n.Leases)
-		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string { return cloud.NameOf(n.Hosts, id) }, f.barring(n.Hosts))
+		kept, unheard = f.unheard(everyone, n.Leases)
+		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string {
+			if !slices.ContainsFunc(everyone, func(h cloud.Host) bool { return h.ID == id }) {
+				return cloud.NameOf(j.Hosts, id)
+			}
+			return cloud.NameOf(everyone, id)
+		}, f.barring(everyone))
 	}
 	f.share.keeps(unheard)
 	until := asked.Add(left)
-	others := len(n.Hosts) > 1
+	others := len(n.Hosts) > 1 || n.Others
 	term, _ := f.role.may()
 	leads := n.Yield || n.Prime && s.done != nil && term == n.Term
 	prime, named := cloud.PrimeOf(n.Hosts)
@@ -325,7 +342,8 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(!leads, others, n.Term, until)
 	}
 	if err := f.amend(j, func(now *joined) {
-		if now.Hosts = n.Hosts; !n.Prime || n.Yield {
+		now.Removed = false
+		if now.Hosts, now.Others = n.Hosts, n.Others; !n.Prime || n.Yield {
 			now.Until = time.Time{}
 		}
 		if named && !n.Prime {
@@ -383,7 +401,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.begin(ctx)
 		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
 		var fault error
-		if s.answers, fault = f.orders(ctx, n.Hosts, n.Orders); len(s.answers) != 0 {
+		if s.answers, fault = f.orders(ctx, everyone, n.Orders); len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
 		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))
@@ -529,13 +547,15 @@ func (f *Factory) follow(ctx context.Context, s client.SignIn, j *joined, head c
 		if err := f.setAside(extra); err != nil {
 			return err
 		}
-		if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
-			return err
-		}
-		f.told = told{}
-		f.pending.forget()
-		err = f.Book.Restart()
-		f.restarts.Add(1)
+		err = f.Book.Replace(func() error {
+			if err := f.store.TakeOver(extra[len(extra)-1].Sequence, common, theirs); err != nil {
+				return err
+			}
+			f.told = told{}
+			f.pending.forget()
+			f.restarts.Add(1)
+			return nil
+		})
 	} else {
 		err = errors.Join(f.store.Append(theirs), f.Book.Follow())
 	}
@@ -636,6 +656,8 @@ func (f *Factory) MayChange(ctx context.Context, act string) error {
 	hosts, err := f.askHosts(ctx, j.Server, j.Name)
 	prime := slices.IndexFunc(hosts, func(h cloud.Host) bool { return h.Prime })
 	switch {
+	case client.Removed(err):
+		return fmt.Errorf("%s is refused here: %w", act, err)
 	case keeps && unanswered(err):
 		if !j.Away.IsZero() {
 			asked = j.Away

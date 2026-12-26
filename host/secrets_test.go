@@ -85,7 +85,7 @@ func TestNoSecretReachesAnActionOrItsNote(t *testing.T) {
 	w := newTrial(t)
 	const action = "kind = \"do\"\ntitle = \"use s3cret-value-1234\"\nreason = \"s3cret-value-1234\"\nsteps = [\"s3cret-value-1234\"]\nlinks = [\"s3cret-value-1234\"]\ncommand = \"s3cret-value-1234\"\nvalue = \"s3cret-value-1234\"\n"
 	w.edit("scripts/pr", "point pr-before", "printf '%s' '"+action+"' > \"$SATELLE_ACTION\"; printf 's3cret-value-1234\\ns3cret-value-1234' > \"$SATELLE_WORDING\"; exit 0")
-	w.edit(configFile, "items = 2", "items = 2\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1")
+	w.edit(configFile, "[machine]\n", "[machine]\n[people]\nann = []\n[actions]\nfirst = \"orchestrator\"\ndealt = 9\n[actions.decide]\nagent = \"reviewer\"\nskill = \"plan-review\"\nrefusals = 1\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Ask")
 	w.apply()
 	t.Setenv("TRIAL_TOKEN", "s3cret-value-1234")
@@ -357,6 +357,9 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 	for _, name := range []string{"ONE_TOKEN", "OTHER_LOGIN", "TRIAL_GIT_TOKEN", "TRIAL_COLOUR"} {
 		t.Setenv(name, "a-value")
 	}
+	t.Setenv("GH_CONFIG_DIR", "")
+	t.Setenv(gitToken, "the-token-for-git-1414")
+	t.Setenv("SATELLE_FACTORY_URL", "https://git.example.com/team/factory.git")
 	for _, started := range []bool{false, true} {
 		w := newSmall(t)
 		other := strings.NewReplacer("coder", "other", "\"one\"", "\"two\"").Replace(coder)
@@ -376,6 +379,9 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 			if got := strings.Contains(env, name+"=a-value\n"); got != want {
 				t.Errorf("AC5: started %v, the agent has %s: %v", started, name, got)
 			}
+		}
+		if started && (strings.Contains(env, "the-token-for-git-1414") || !strings.Contains(env, "GH_CONFIG_DIR=\n")) {
+			t.Error("an agent of a started machine is given the token for git or a sign-in for gh")
 		}
 	}
 }

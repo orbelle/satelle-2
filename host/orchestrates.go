@@ -1,0 +1,134 @@
+package host
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"syscall"
+	"time"
+
+	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/engine"
+)
+
+const (
+	sessionFile = "session-heard.json"
+	leastGone   = time.Minute
+)
+
+type Orchestrates struct {
+	There     bool
+	Heard     *time.Time `json:",omitempty"`
+	GoneAfter engine.Duration
+}
+
+func orchestrates(heard time.Time, after engine.Duration, now time.Time) *Orchestrates {
+	o := &Orchestrates{GoneAfter: after}
+	if !heard.IsZero() {
+		o.Heard, o.There = &heard, !now.After(heard.Add(time.Duration(after)))
+	}
+	return o
+}
+
+func (f *Factory) sessionHeard() (at time.Time, err error) {
+	path := f.runtime(sessionFile)
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return at, nil
+	}
+	if err == nil {
+		err = json.Unmarshal(data, &at)
+	}
+	if err != nil {
+		return time.Time{}, fmt.Errorf("%s cannot be read: remove it: %w", path, err)
+	}
+	return at, nil
+}
+
+func (f *Factory) hearSession(at time.Time) error {
+	lock, err := os.OpenFile(f.runtime("session-heard.lock"), os.O_CREATE|os.O_RDWR, 0o600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX); err != nil {
+		return err
+	}
+	last, err := f.sessionHeard()
+	if err != nil || !at.After(last) {
+		return err
+	}
+	data, err := json.Marshal(at.UTC())
+	if err != nil {
+		return err
+	}
+	return writeSynced(f.runtime(sessionFile), data)
+}
+
+func (f *Factory) lastSession(hosts []cloud.Host) (time.Time, error) {
+	last, err := f.sessionHeard()
+	for _, h := range hosts {
+		if o, _ := offered(h); o.Session != nil && o.Session.After(last) {
+			last = *o.Session
+		}
+	}
+	return last, err
+}
+
+func (f *Factory) hearOthers(hosts []cloud.Host) error {
+	last, err := f.lastSession(hosts)
+	if err != nil || last.IsZero() {
+		return err
+	}
+	return f.hearSession(last)
+}
+
+func keepsSessions(ctx context.Context, root, form string) bool {
+	f, err := Read(root, form)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	if c, err := f.files(ctx); err != nil || c.Session.GoneAfter == nil {
+		return false
+	}
+	inside, _, _, err := f.inside()
+	return err == nil && inside == ""
+}
+
+func HearSession(ctx context.Context, dir, form string, serves bool) (done func(), err error) {
+	nothing := func() {}
+	if agentAround() == "" {
+		return nothing, nil
+	}
+	root, err := Find(dir)
+	if err != nil {
+		return nothing, nil
+	}
+	f := &Factory{Root: root}
+	if now, err := f.served(); serves && err == nil && now.Process == os.Getpid() {
+		return nothing, nil
+	}
+	if !exists(f.runtime("ledger.db")) || !keepsSessions(ctx, root, form) {
+		return nothing, nil
+	}
+	if err := f.hearSession(time.Now()); err != nil || serves {
+		return nothing, err
+	}
+	over, ended := make(chan struct{}), make(chan struct{})
+	go func() {
+		defer close(ended)
+		for {
+			select {
+			case <-over:
+				f.hearSession(time.Now())
+				return
+			case <-time.After(again):
+				f.hearSession(time.Now())
+			}
+		}
+	}()
+	return func() { close(over); <-ended }, nil
+}

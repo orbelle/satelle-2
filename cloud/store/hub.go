@@ -42,6 +42,8 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	return at, nil
 }
 
+const forWork = "(c.factory <> '' AND c.signed = '" + cloud.ByDevice + "')"
+
 type Machine struct {
 	Host    int64
 	Account int64
@@ -51,7 +53,7 @@ type Machine struct {
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2, makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, "+forWork+", makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token)).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
 	return m, missing(err)
 }
 
@@ -81,7 +83,7 @@ func (h *Hub) Join(ctx context.Context, who Machine, name string, first ledger.E
 			return err
 		}
 		if _, err := tx.Exec(ctx, `INSERT INTO cloud.hosts AS h (factory, host, seen, serves, does) VALUES ($1, $2, $3, $3, $4)
-			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
+			ON CONFLICT (factory, host) DO UPDATE SET seen = $3, handed = false, removed = NULL, does = CASE WHEN $4 = '' THEN h.does ELSE $4 END`, f.id, who.Host, f.now, does); err != nil {
 			return err
 		}
 		if len(fresh) != 0 {
@@ -124,7 +126,7 @@ func (h *Hub) Events(ctx context.Context, who Machine, name string, after uint64
 
 func (h *Hub) Add(ctx context.Context, who Machine, name string, term uint64, events []ledger.Event) (head cloud.Head, err error) {
 	err = pgx.BeginFunc(ctx, h.pool, func(tx pgx.Tx) error {
-		f, err := held(ctx, tx, who, name)
+		f, err := heldStill(ctx, tx, who, name)
 		if err != nil {
 			return err
 		}
