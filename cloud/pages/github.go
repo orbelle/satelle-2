@@ -12,6 +12,7 @@ import (
 const (
 	DoConnect = "connect"
 	DoSave    = "save"
+	DoLabel   = "label"
 
 	atGitHub = "github"
 )
@@ -88,7 +89,7 @@ func (h *Pages) github(w http.ResponseWriter, r *http.Request) error {
 
 func (h *Pages) changeGitHub(w http.ResponseWriter, r *http.Request) error {
 	factory := r.PathValue("factory")
-	change := cloud.GitHubChange{Do: r.PostFormValue("do")}
+	change := cloud.GitHubChange{Do: r.PostFormValue("do"), Label: r.PostFormValue("label")}
 	change.Installation, _ = strconv.ParseInt(r.PostFormValue("installation"), 10, 64)
 	for _, value := range r.PostForm["repository"] {
 		id, err := strconv.ParseInt(value, 10, 64)

@@ -145,3 +145,29 @@ func TestOnlyAMachineOfWhoeverMayLeadOrWorkReadsTheConnectionOfAFactory(t *testi
 		}
 	}
 }
+
+func TestAnIssueWaitsForAPrimeThatTakesIssues(t *testing.T) {
+	t.Parallel()
+	d := manned(t)
+	held := d.server.GitHub()
+	d.installs("trial", 7)
+	must(t, held.Choose(t.Context(), d.ann.ID, "trial", 7, repositories("acme/a")))
+	b := cloud.Beat{Term: d.term, Acts: true, Clients: true, Members: true, Services: true, Mail: true, Letters: true, Slack: true, GitHub: true}
+	if d.with(t, d.prime, cloud.Beat{Term: d.term, Leaves: true}).Prime {
+		t.Fatal("the machine is still prime")
+	}
+	issue := cloud.Act{ID: "act_issue", What: cloud.ActIssue, Story: &cloud.Story{Title: "A leak", Text: "It rains in.", Source: cloud.GitHub, Link: "https://github.example/1"}}
+	must(t, held.Raise(t.Context(), 7, repositories("acme/a")[0].ID, issue))
+	b.Term = d.with(t, d.prime, cloud.Beat{}).Term
+	issues := func() []cloud.Act {
+		return slices.DeleteFunc(d.with(t, d.prime, b).Acts, func(a cloud.Act) bool { return a.What == cloud.ActGitHub })
+	}
+	if given := issues(); len(given) != 0 {
+		t.Errorf("a prime that does not take issues is given %+v", given)
+	}
+	b.Issues = true
+	given := issues()
+	if len(given) != 1 || given[0].ID != issue.ID || given[0].What != cloud.ActIssue || given[0].By != "satelle" || given[0].Story == nil || given[0].Story.Title != "A leak" {
+		t.Errorf("a prime that takes issues is given %+v", given)
+	}
+}

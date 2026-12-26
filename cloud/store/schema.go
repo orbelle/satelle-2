@@ -503,6 +503,8 @@ CREATE TABLE cloud.github_offers (
 	until timestamptz NOT NULL,
 	PRIMARY KEY (factory, browser, installation)
 );
+`}, {Lowest: 2, Rights: outgoingRights, Tables: `
+ALTER TABLE cloud.github ADD COLUMN label text NOT NULL DEFAULT 'request';
 `}}
 
 type plain string

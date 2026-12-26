@@ -192,7 +192,7 @@ func (w *world) pages(hub *service) *service {
 	if w.github != nil {
 		s.env = append(s.env, "SATELLE_SERVER_GITHUB_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_API_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_APP_ID="+githubtest.ID,
 			"SATELLE_SERVER_GITHUB_APP_SLUG="+githubtest.Slug, "SATELLE_SERVER_GITHUB_APP_CLIENT_ID="+githubtest.ClientID,
-			"SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET="+githubtest.ClientSecret, "SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY="+w.github.PrivateKey)
+			"SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET="+githubtest.ClientSecret, "SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY="+w.github.PrivateKey, "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET="+w.github.WebhookSecret)
 	}
 	return s
 }

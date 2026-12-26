@@ -426,6 +426,32 @@ func TestTheAnswerToAMachineSaysWhyAFactoryHasNoGitToken(t *testing.T) {
 	says(c, http.StatusConflict, gone)
 }
 
+func (c *club) tables() map[string]string {
+	c.t.Helper()
+	conn, err := pgx.Connect(c.t.Context(), c.Owner)
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	defer conn.Close(c.t.Context())
+	rows, err := conn.Query(c.t.Context(), "SELECT tablename::text FROM pg_tables WHERE schemaname = 'cloud'")
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		c.t.Fatal(err)
+	}
+	all := map[string]string{}
+	for _, table := range tables {
+		var text string
+		if err := conn.QueryRow(c.t.Context(), "SELECT coalesce(string_agg(to_jsonb(r)::text, ' '), '') FROM "+pgx.Identifier{"cloud", table}.Sanitize()+" r").Scan(&text); err != nil {
+			c.t.Fatal(err)
+		}
+		all["the table "+table] = text
+	}
+	return all
+}
+
 func TestAGitTokenIsInNoTableLogPageOrLedger(t *testing.T) {
 	t.Parallel()
 	c := newForge(t)
@@ -452,26 +478,7 @@ func TestAGitTokenIsInNoTableLogPageOrLedger(t *testing.T) {
 	for _, e := range c.north.kept {
 		places["the ledger"] += e.Evidence
 	}
-	conn, err := pgx.Connect(t.Context(), c.Owner)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer conn.Close(t.Context())
-	rows, err := conn.Query(t.Context(), "SELECT tablename::text FROM pg_tables WHERE schemaname = 'cloud'")
-	if err != nil {
-		t.Fatal(err)
-	}
-	tables, err := pgx.CollectRows(rows, pgx.RowTo[string])
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, table := range tables {
-		var text string
-		if err := conn.QueryRow(t.Context(), "SELECT coalesce(string_agg(to_jsonb(r)::text, ' '), '') FROM "+pgx.Identifier{"cloud", table}.Sanitize()+" r").Scan(&text); err != nil {
-			t.Fatal(err)
-		}
-		places["the table "+table] = text
-	}
+	maps.Copy(places, c.tables())
 	for _, place := range []string{"the page github", "the ledger", "the table github_repositories"} {
 		if !strings.Contains(places[place], "acme/North") {
 			t.Errorf("%s does not name what is connected, so it was not read:\n%s", place, places[place])

@@ -1,13 +1,16 @@
 package githubtest
 
 import (
+	"bytes"
 	"cmp"
 	"crypto"
+	"crypto/hmac"
 	"crypto/rand"
 	"crypto/rsa"
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
 	"fmt"
@@ -23,6 +26,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/github"
 )
 
@@ -41,6 +45,21 @@ const (
 type Repository struct {
 	ID   int64
 	Name string
+}
+
+type Issue struct {
+	Action       string
+	Label        string
+	Sender       string
+	Installation int64
+	Repository   Repository
+	Number       int
+	Title        string
+	Text         string
+	Writer       string
+	Closed       bool
+	PullRequest  bool
+	Again        int
 }
 
 type installation struct {
@@ -62,7 +81,8 @@ type code struct{ person, redirect string }
 
 type GitHub struct {
 	*httptest.Server
-	PrivateKey string
+	PrivateKey    string
+	WebhookSecret string
 
 	t             testing.TB
 	key           *rsa.PrivateKey
@@ -71,6 +91,8 @@ type GitHub struct {
 	installations map[int64]*installation
 	codes         map[string]code
 	grants        map[string]grant
+	permissions   map[string]string
+	questions     int
 	issued        []string
 	fault         string
 	shut          chan struct{}
@@ -82,7 +104,7 @@ func New(t testing.TB) *GitHub {
 	if err != nil {
 		t.Fatal(err)
 	}
-	g := &GitHub{t: t, key: key, installations: map[int64]*installation{}, codes: map[string]code{}, grants: map[string]grant{}, shut: make(chan struct{}),
+	g := &GitHub{t: t, key: key, installations: map[int64]*installation{}, codes: map[string]code{}, grants: map[string]grant{}, permissions: map[string]string{}, WebhookSecret: "github-webhook-secret-1", shut: make(chan struct{}),
 		PrivateKey: string(pem.EncodeToMemory(&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)}))}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /login/oauth/authorize", g.authorize)
@@ -92,6 +114,7 @@ func New(t testing.TB) *GitHub {
 	mux.HandleFunc("GET /app/installations/{id}", g.look)
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", g.give)
 	mux.HandleFunc("GET /installation/repositories", g.list)
+	mux.HandleFunc("GET /repos/{account}/{name}/collaborators/{login}/permission", g.permission)
 	g.Server = httptest.NewServer(g.faulty(mux))
 	t.Cleanup(func() {
 		close(g.shut)
@@ -102,7 +125,7 @@ func New(t testing.TB) *GitHub {
 
 func (g *GitHub) App() *github.App {
 	g.t.Helper()
-	a, err := github.New(github.App{URL: g.URL, API: g.URL, ID: ID, Slug: Slug, ClientID: ClientID, ClientSecret: ClientSecret}, g.PrivateKey)
+	a, err := github.New(github.App{URL: g.URL, API: g.URL, ID: ID, Slug: Slug, ClientID: ClientID, ClientSecret: ClientSecret, WebhookSecret: g.WebhookSecret}, g.PrivateKey)
 	if err != nil {
 		g.t.Fatal(err)
 	}
@@ -125,6 +148,70 @@ func (g *GitHub) Suspends(id int64, suspended bool) {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	g.installations[id].suspended = suspended
+}
+
+func (g *GitHub) Permits(repository, person, permission string) {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	g.permissions[repository+" "+person] = permission
+}
+
+func (g *GitHub) Questions() int {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	return g.questions
+}
+
+func (i Issue) Address() string {
+	return fmt.Sprintf("%s/%s/issues/%d", github.Site, i.Repository.Name, i.Number)
+}
+
+func (i Issue) Event() []byte {
+	state := "open"
+	if i.Closed {
+		state = "closed"
+	}
+	login := func(name string) map[string]string { return map[string]string{"login": name} }
+	issue := map[string]any{"number": i.Number, "title": i.Title, "body": nil, "state": state, "html_url": i.Address(), "user": login(i.Writer), "comments": i.Again}
+	if i.Text != "" {
+		issue["body"] = i.Text
+	}
+	if i.PullRequest {
+		issue["pull_request"] = map[string]string{"url": i.Address()}
+	}
+	body, _ := json.Marshal(map[string]any{"action": cmp.Or(i.Action, "labeled"), "label": map[string]string{"name": cmp.Or(i.Label, "request")}, "sender": login(i.Sender),
+		"installation": map[string]int64{"id": i.Installation}, "repository": map[string]any{"id": i.Repository.ID, "full_name": i.Repository.Name}, "issue": issue})
+	return body
+}
+
+func Sign(secret string, body []byte) string {
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(body)
+	return "sha256=" + hex.EncodeToString(mac.Sum(nil))
+}
+
+func (g *GitHub) Delivers(server string, i Issue) (status int) {
+	body := i.Event()
+	return g.Posts(server, "issues", body, Sign(g.WebhookSecret, body))
+}
+
+func (g *GitHub) Posts(server, event string, body []byte, signature string) (status int) {
+	g.t.Helper()
+	r, err := http.NewRequestWithContext(g.t.Context(), http.MethodPost, server+cloud.GitHubHookPath, bytes.NewReader(body))
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	r.Header.Set("Content-Type", "application/json")
+	r.Header.Set("X-GitHub-Event", event)
+	if signature != "" {
+		r.Header.Set("X-Hub-Signature-256", signature)
+	}
+	resp, err := http.DefaultClient.Do(r)
+	if err != nil {
+		g.t.Fatal(err)
+	}
+	resp.Body.Close()
+	return resp.StatusCode
 }
 
 func (g *GitHub) SignsIn(person string) {
@@ -156,7 +243,11 @@ func (g *GitHub) Secrets() []string {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	lines := strings.Split(strings.TrimSpace(g.PrivateKey), "\n")
-	return append([]string{ClientSecret, lines[1], lines[len(lines)-2]}, g.issued...)
+	secrets := append([]string{ClientSecret, lines[1], lines[len(lines)-2]}, g.issued...)
+	if g.WebhookSecret != "" {
+		secrets = append(secrets, g.WebhookSecret)
+	}
+	return secrets
 }
 
 func (g *GitHub) Given(token string) (repositories []int64, permissions map[string]string, ends time.Time) {
@@ -341,6 +432,22 @@ func (g *GitHub) give(w http.ResponseWriter, r *http.Request) {
 	ends := time.Now().Add(time.Hour).UTC().Truncate(time.Second)
 	token := g.token("ghs_", grant{installation: id, repositories: said.Repositories, permissions: said.Permissions, ends: ends})
 	says(w, http.StatusCreated, map[string]any{"token": token, "expires_at": ends, "permissions": said.Permissions})
+}
+
+func (g *GitHub) permission(w http.ResponseWriter, r *http.Request) {
+	g.questions++
+	name := r.PathValue("account") + "/" + r.PathValue("name")
+	i := g.installations[g.grants[bearer(r)].installation]
+	if i == nil || i.suspended {
+		refuses(w, http.StatusUnauthorized)
+		return
+	}
+	may, known := g.permissions[name+" "+r.PathValue("login")]
+	if !known || !slices.ContainsFunc(i.repositories, func(one Repository) bool { return one.Name == name }) {
+		refuses(w, http.StatusNotFound)
+		return
+	}
+	says(w, http.StatusOK, map[string]any{"permission": may, "user": map[string]string{"login": r.PathValue("login")}})
 }
 
 func (g *GitHub) list(w http.ResponseWriter, r *http.Request) {

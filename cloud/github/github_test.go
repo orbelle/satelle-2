@@ -127,3 +127,57 @@ func TestNoFaultOfGitHubNamesACodeATokenOrAKey(t *testing.T) {
 		}
 	}
 }
+
+func TestTheAppTellsWhoMayWriteToARepository(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t)
+	app := g.App()
+	g.Installs(7, "acme", nil, githubtest.Repository{ID: 71, Name: "acme/north"})
+	for permission, want := range map[string]bool{"admin": true, "write": true, "read": false, "none": false} {
+		g.Permits("acme/north", "some[one]", permission)
+		if may, err := app.Writes(t.Context(), 7, "acme/north", "some[one]"); err != nil || may != want {
+			t.Errorf("that an account with the permission %s may write is %v: %v", permission, may, err)
+		}
+	}
+	if may, err := app.Writes(t.Context(), 7, "acme/north", "nobody"); err != nil || may {
+		t.Errorf("that an unknown account may write is %v: %v", may, err)
+	}
+	g.Permits("acme/north", "ann", "admin")
+	for _, how := range []string{githubtest.Away, githubtest.Garbled} {
+		g.Fails(how)
+		var fault github.Fault
+		if may, err := app.Writes(t.Context(), 7, "acme/north", "ann"); !errors.As(err, &fault) || may {
+			t.Errorf("while GitHub is %s, that ann may write is %v: %v", how, may, err)
+		}
+		g.Fails("")
+	}
+	g.Uninstalls(7)
+	if may, err := app.Writes(t.Context(), 7, "acme/north", "ann"); err == nil || may {
+		t.Errorf("once the App is uninstalled, that ann may write is %v: %v", may, err)
+	}
+}
+
+func TestOnlyWhatTheWebhookSecretSignedCountsAsFromGitHub(t *testing.T) {
+	t.Parallel()
+	g := githubtest.New(t)
+	body := []byte(`{"action":"labeled"}`)
+	signed := func(app *github.App, signature string) bool {
+		return app.Signed(http.Header{"X-Hub-Signature-256": {signature}}, body)
+	}
+	good := githubtest.Sign(g.WebhookSecret, body)
+	app := g.App()
+	if !signed(app, good) {
+		t.Error("what the secret signed does not count")
+	}
+	for what, signature := range map[string]string{"nothing": "", "no kind": strings.TrimPrefix(good, "sha256="), "a part": good[:len(good)-2], "another secret": githubtest.Sign("another", body), "another body": githubtest.Sign(g.WebhookSecret, body[1:])} {
+		if signed(app, signature) {
+			t.Errorf("a signature with %s counts", what)
+		}
+	}
+	g.WebhookSecret = ""
+	for _, signature := range []string{"", good, githubtest.Sign("", body)} {
+		if signed(g.App(), signature) {
+			t.Errorf("an App without a secret accepts the signature %q", signature)
+		}
+	}
+}

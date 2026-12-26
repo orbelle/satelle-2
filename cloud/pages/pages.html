@@ -224,7 +224,8 @@
 {{define "github"}}{{template "open" .}}{{if .Sees}}{{template "find" .}}{{end}}
 <h1>GitHub</h1>{{$page := .}}
 {{with .Content}}<p><a href="{{.Members}}">Members</a></p>
-{{if .Installation}}<section class="panel"><h2>{{.Account}}</h2>
+{{if not .Hears}}<p><strong>Issues do not come in yet.</strong> This server lacks the webhook secret of the App.</p>
+{{end}}{{if .Installation}}<section class="panel"><h2>{{.Account}}</h2>
 {{if .Gone}}<p><strong>The App was uninstalled at GitHub.</strong> What is below was confirmed before. To go on, disconnect, and connect the factory again.</p>
 {{else if .Suspended}}<p><strong>The App is suspended at GitHub.</strong> What is below was confirmed before. It holds again once somebody ends the suspension there.</p>
 {{else if .Fault}}<p><strong>GitHub does not answer now.</strong> What is below was confirmed before. Open the page again in a minute.</p>
@@ -246,6 +247,11 @@
 {{end}}</ul>
 {{else}}<p>None belongs to the factory.</p>
 {{end}}</section>
+<section class="panel"><h2>Issues</h2>
+<p>An open issue of a repository that belongs to the factory becomes a request when it gets this label. The label counts only from somebody who may write to the repository.</p>
+<form class="filters" method="post" action="{{.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}">
+<label>Label <input name="label" value="{{.Label}}" maxlength="50" required></label>
+<button type="submit" name="do" value="label">Save the label</button></form></section>
 {{else}}{{if .Offers}}<section class="panel"><h2>Choose the installation</h2>
 <p>You reach these at GitHub. No repository belongs to the factory before you confirm it on the next page.</p>
 {{range .Offers}}<form class="filters" method="post" action="{{$page.Content.At}}"><input type="hidden" name="form" value="{{$page.Account.Form}}"><input type="hidden" name="installation" value="{{.ID}}">

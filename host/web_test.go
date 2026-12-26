@@ -1215,3 +1215,30 @@ func TestThePrimeWritesWhoChangedTheConnectionToGitHub(t *testing.T) {
 		t.Errorf("the change of somebody without the right is the event %+v", e)
 	}
 }
+
+func TestThePrimeRaisesAnIssueAsSatelleAndOnceWithWhatAScriptPassedOn(t *testing.T) {
+	t.Parallel()
+	w := newLetterbox(t, "[roles]\nreader = []\nkeeper = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\n[people]\nann = [\"reader\", \"keeper\"]\n")
+	issue := func(id, number string) cloud.Act {
+		return cloud.Act{ID: id, By: ledger.KindSatelle, What: cloud.ActIssue, Story: &cloud.Story{Title: "A leak", Text: "It rains in.", Source: "github", SourceName: "octo", Link: "https://github.example/issues/" + number}}
+	}
+	must(t, w.obey(t.Context(), []cloud.Act{issue("act_one", "1"), issue("act_one", "1")}))
+	e := w.last()
+	it, err := w.item(e.Subject)
+	must(t, err)
+	if e.Session != "act_one" || e.Operation != engine.OpCreated || e.ActorKind != ledger.KindSatelle || it.Raised.For != "" || it.Workflow != "letters" || it.Title != "A leak" || it.Text != "It rains in." ||
+		it.Origin != (engine.Origin{Source: "github", Name: "octo", Link: "https://github.example/issues/1"}) {
+		t.Errorf("the issue is %+v and the request %+v", e, it)
+	}
+	_, _, err = w.Book.Request("sto_script", engine.Created{Title: "Passed on", Text: "By a script.", Origin: engine.Origin{Source: "github", Link: "https://github.example/issues/2"}}, ann)
+	must(t, err)
+	must(t, w.obey(t.Context(), []cloud.Act{issue("act_two", "2")}))
+	if e := w.last(); e.Session != "act_two" || e.Operation != cloud.OpAskedAgain || e.Subject != "sto_script" {
+		t.Errorf("an issue that a script passed on before is settled by %+v", e)
+	}
+	events, err := w.store.Read(0)
+	must(t, err)
+	if n := created(events); n != 2 {
+		t.Errorf("two issues are %d requests", n)
+	}
+}

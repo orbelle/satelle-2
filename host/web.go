@@ -63,7 +63,7 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 		by = engine.Client(a.By, person)
 		by.Maker = a.Maker
 	}
-	if a.What == cloud.ActCarried || a.What == cloud.ActMail && a.To == cloud.MailAnswers || a.What == cloud.ActLetter {
+	if a.What == cloud.ActCarried || a.What == cloud.ActMail && a.To == cloud.MailAnswers || a.What == cloud.ActLetter || a.What == cloud.ActIssue {
 		by, named = satelle, true
 	}
 	by.Place, by.Act = cloud.Web, a.ID
@@ -153,7 +153,7 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 		return f.actOnSchedule(a, by)
 	case cloud.ActNew, cloud.ActChange:
 		return f.word(ctx, a, by)
-	case cloud.ActRequest:
+	case cloud.ActRequest, cloud.ActIssue:
 		return f.takeRequest(a, by)
 	case cloud.ActAlert:
 		return f.takeAlert(a, by)

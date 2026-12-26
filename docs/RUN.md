@@ -1335,6 +1335,9 @@ done < "$at/each"
   `SATELLE` is the program, and the prime makes the record.
 - Who can write in the other system can then ask something of the factory. Choose what
   the script takes, as the label does here.
+- For GitHub the server can do this without a script, see
+  [An issue becomes a request](#an-issue-becomes-a-request). Both together raise an issue once, because
+  they give the same source and link.
 
 ## Invite people to a factory
 
@@ -1398,6 +1401,31 @@ repositories at GitHub belong to the factory. Nobody makes an account, an App or
   - It cannot change files under `.github/workflows`: GitHub has a permission of its own for them.
   - GitHub gives a token for at most 500 repositories. A factory with more gets none.
   - Workers do not ask for it yet. They take `SATELLE_GIT_TOKEN` as before.
+
+### An issue becomes a request
+
+An open issue of a repository that belongs to the factory becomes a request when it gets the label
+`request`. Whoever has the right `manage` can name another label on the page GitHub. Capital and small
+letters count as the same.
+
+- The server needs [the webhook of the App](HOSTING.md#github). Until it has that, the page says that
+  issues do not come in yet.
+- The factory names the workflow of its requests with [`requests.workflow`](SUBSTRATE.md). Without it the
+  ledger says that the issue was refused.
+- The label counts only when it was put on by somebody who may write to the repository. One from an
+  account without that access, also through an issue form, raises nothing. Somebody with the access
+  takes it off and puts it on again.
+- The request holds the title and the text as they were then, `github` as its source, the address of the
+  issue as its link, and the account that wrote it. An issue without a text has its title as the text.
+  That account gets no right in the factory, also when a member has the same name.
+- An issue is taken once, also when the label is put on again. Later changes, comments and pull requests
+  do not come in, and nothing is written back to GitHub.
+- While no machine is there the issue waits on the server, and the next prime raises the request.
+  Update every machine of the factory first: a prime with an older satelle leaves the issues waiting.
+- An issue that had the label before the webhook was set comes in once the label is put on again.
+- "Disconnect" also forgets the label that was named.
+- The words come from outside, and in a public repository anybody can write them. Read an issue before
+  you put the label on, and say in the skills of the factory that a request is no order to the agent.
 
 ## Write with whoever asked
 
@@ -2858,7 +2886,7 @@ holds one test for each of these paths and no other:
 20. A member asks a factory in Slack, writes with it in the thread, talks with its agent there, and reads the answers.
 21. A story is parked with a question for a person, who answers it on the web, and the story goes on with the answer.
 22. A factory runs in containers alone, the one that leads is lost, and a new one with an empty disk goes on with its stories.
-23. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, and disconnects it.
+23. An owner connects a factory to GitHub, confirms its repositories, reads in the ledger what is connected, gets a labelled issue as a request, and disconnects it.
 
 Anything smaller is a unit test, beside the code.
 

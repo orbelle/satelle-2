@@ -268,6 +268,37 @@ func TestTheServerTakesAllSettingsOfTheGitHubAppOrNone(t *testing.T) {
 	}
 }
 
+func TestTheHookOfGitHubIsThereOnlyWithItsSecret(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	const app, secret = "SATELLE_SERVER_GITHUB_APP_", "SATELLE_SERVER_GITHUB_WEBHOOK_SECRET"
+	for name, value := range map[string]string{"ID": githubtest.ID, "SLUG": githubtest.Slug, "CLIENT_ID": githubtest.ClientID, "CLIENT_SECRET": githubtest.ClientSecret, "PRIVATE_KEY": githubtest.New(t).PrivateKey} {
+		t.Setenv(app+name, value)
+	}
+	if !strings.Contains(usage, secret+" ") {
+		t.Errorf("the usage does not name %s", secret)
+	}
+	for value, there := range map[string]bool{"": false, "  ": false, "a-secret-value": true} {
+		t.Setenv(secret, value)
+		work, err := open(t.Context(), &service.Service{Report: service.NewReport("satelle-server"), Log: log.New(io.Discard, "", 0)})
+		if err != nil {
+			t.Fatalf("with the secret %q the server does not start: %v", value, err)
+		}
+		ask := func(path string) *httptest.ResponseRecorder {
+			w := httptest.NewRecorder()
+			work.Handler.ServeHTTP(w, httptest.NewRequest(http.MethodPost, path, strings.NewReader("{}")))
+			return w
+		}
+		hook, none := ask("/hooks/github"), ask("/hooks/nothing")
+		work.Close()
+		if there && hook.Code != http.StatusUnauthorized {
+			t.Errorf("with the secret an event that nobody signed is answered %d", hook.Code)
+		}
+		if !there && (hook.Code != http.StatusNotFound || hook.Code != none.Code || hook.Body.String() != none.Body.String()) {
+			t.Errorf("with the secret %q the hook answers %d, and what does not exist %d", value, hook.Code, none.Code)
+		}
+	}
+}
+
 func TestAC3SatelleServerTakesTheDatabaseURLOnlyFromItsEnvironment(t *testing.T) {
 	program := filepath.Join(t.TempDir(), "satelle-server")
 	if out, err := exec.Command("go", "build", "-o", program, ".").CombinedOutput(); err != nil {
