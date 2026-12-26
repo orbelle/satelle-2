@@ -33,6 +33,7 @@ type role struct {
 	stands  bool
 	others  bool
 	hires   bool
+	absent  bool
 	term    uint64
 	until   time.Time
 	hosts   []cloud.Host
@@ -47,6 +48,12 @@ func (r *role) know(hosts []cloud.Host) {
 	r.hosts = hosts
 }
 
+func (r *role) expects(others bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.absent = others
+}
+
 func (r *role) known() []cloud.Host {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -56,7 +63,7 @@ func (r *role) known() []cloud.Host {
 func (r *role) many() bool {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	return r.started || r.hires || len(r.hosts) > 1
+	return r.started || r.hires || r.absent || len(r.hosts) > 1
 }
 
 func (r *role) hiring() bool {
@@ -300,18 +307,20 @@ func (s *shift) take(ctx context.Context) error {
 	left := time.Duration(n.Milliseconds) * time.Millisecond
 	s.next = asked.Add(min(left/4, again))
 	f.role.know(n.Hosts)
+	f.role.expects(n.Others)
 	if f.share.busy() {
 		s.next = asked.Add(brisk)
 	}
+	everyone := slices.Concat(n.Hosts, n.Left)
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
 		var kept []cloud.Lease
-		kept, unheard = f.unheard(n.Hosts, n.Leases)
-		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string { return cloud.NameOf(n.Hosts, id) }, f.barring(n.Hosts))
+		kept, unheard = f.unheard(everyone, n.Leases)
+		f.share.told(b, n.Leases, append(f.awaited(), kept...), func(id int64) string { return cloud.NameOf(everyone, id) }, f.barring(everyone))
 	}
 	f.share.keeps(unheard)
 	until := asked.Add(left)
-	others := len(n.Hosts) > 1
+	others := len(n.Hosts) > 1 || n.Others
 	term, _ := f.role.may()
 	leads := n.Yield || n.Prime && s.done != nil && term == n.Term
 	prime, named := cloud.PrimeOf(n.Hosts)
@@ -325,7 +334,7 @@ func (s *shift) take(ctx context.Context) error {
 		f.role.set(!leads, others, n.Term, until)
 	}
 	if err := f.amend(j, func(now *joined) {
-		if now.Hosts = n.Hosts; !n.Prime || n.Yield {
+		if now.Hosts, now.Others = n.Hosts, n.Others; !n.Prime || n.Yield {
 			now.Until = time.Time{}
 		}
 		if named && !n.Prime {
@@ -383,7 +392,7 @@ func (s *shift) take(ctx context.Context) error {
 		s.begin(ctx)
 		taken, kept := f.take(s.ctx, n.Leases), f.carryOutKept()
 		var fault error
-		if s.answers, fault = f.orders(ctx, n.Hosts, n.Orders); len(s.answers) != 0 {
+		if s.answers, fault = f.orders(ctx, everyone, n.Orders); len(s.answers) != 0 {
 			f.share.hurry.Store(true)
 		}
 		return errors.Join(noted, taken, kept, fault, f.obey(ctx, n.Acts), f.noteRefusals(n.Hosts), f.noteAgents(ctx, n.Hosts, true), f.noteTroubles(ctx, n.Hosts), f.takeSettings(ctx), f.notePace(ctx))

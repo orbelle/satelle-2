@@ -253,7 +253,7 @@ var parts = []part{
 		field(text, "step: the step", func(r run) any { return r.it.Step }),
 		field(text, "gate: the gate, or none for the work of the step", func(r run) any { return r.Gate }),
 		field(text, "agent: the agent that works", func(r run) any { return r.Agent }),
-		field(text, "machine: the machine it runs on", func(r run) any { return r.f.Worker(r.Worker) }),
+		field(text, "machine: the machine it runs on", func(r run) any { return r.f.Worker(r.Where()) }),
 		field(instant, "since: when it began", func(r run) any { return r.Started }),
 		field(number, "attempt: which try it is", func(r run) any { return int64(r.Attempt.Attempt) }),
 	}},
@@ -433,7 +433,7 @@ func (f *Facts) eachTrouble(look looking) error {
 	if err != nil {
 		return err
 	}
-	for _, t := range Listed(f.Applied, f.State, due, f.At, GoneOf(f.Hosts)) {
+	for _, t := range Listed(f.Applied, f.State, due, f.At, slices.Concat(GoneOf(f.Hosts), LeftOf(f.Hosts, f.State))) {
 		a := action{OpenCall: engine.OpenCall{Call: engine.Call{Kind: t.Kind, Title: t.Title, Reason: t.Reason, By: t.By}, ID: t.ID, At: t.Since}, it: &engine.Item{}, trouble: t}
 		for _, name := range t.Machines {
 			a.machines = append(a.machines, cloud.Called(name, f.Hosts))

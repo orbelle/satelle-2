@@ -545,7 +545,7 @@ func (k *kept) nowOf(id string) string {
 	for _, l := range k.now[id] {
 		text := strings.TrimSuffix(l.Says()+": "+l.Why, ": ")
 		if l.Who != "" {
-			text += " (" + l.on(k.hosts) + ", on " + cloud.Called(l.Worker, k.hosts) + ")"
+			text += " (" + l.on(k.hosts) + ", on " + cloud.Called(l.Where, k.hosts) + ")"
 		}
 		said = append(said, text)
 	}

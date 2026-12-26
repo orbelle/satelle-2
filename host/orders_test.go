@@ -456,6 +456,23 @@ func TestAnOrderFromAMachineOfAContributorChangesOnlyTheirStories(t *testing.T) 
 	refused(mayOrder([]cloud.Host{{ID: 2, Principal: "ann", Does: staff.Watch}}, cloud.Order{Host: 2}, nil), "the machine that asks changes nothing: it does watch")
 }
 
+func TestAnOrderOfAMachineThatLeftTheListIsCarriedOut(t *testing.T) {
+	t.Parallel()
+	s, a, b := standing(t)
+	s.onlyWorks(a, 2, "attic")
+	b.stop()
+	s.silent(11*time.Minute, 2)
+	a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
+	id, err := b.runNew("sto_caller", noted(t, "one"))
+	must(t, err)
+	if it, err := a.item(id); err != nil || it.Title != "one" {
+		t.Errorf("the order of a machine that left raised %+v %v", it, err)
+	}
+	if a.listsMachine(2) {
+		t.Error("the order brought the machine back into the list")
+	}
+}
+
 func TestAnOrderFromAMachineWithoutManageStartsNoChangeOfTheProcess(t *testing.T) {
 	t.Parallel()
 	w := newGoverned(t, "orchestrator = true\n")

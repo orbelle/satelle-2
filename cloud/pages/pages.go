@@ -157,7 +157,7 @@ func (p page) On(worker string) string {
 
 func (p page) Who(l line) string { return l.on(p.Hosts) }
 
-func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Worker, hosts) }
+func (l line) on(hosts []cloud.Host) string { return l.Who + "@" + cloud.Short(l.Where, hosts) }
 
 func (p page) Says(l line) string { return p.kept.says(l) }
 

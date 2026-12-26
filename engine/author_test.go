@@ -38,8 +38,9 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	w.loop.Author = func(a Action) (Author, error) {
 		return Author{Session: "session of " + a.Agent, Family: "family of " + a.Agent}, nil
 	}
+	w.loop.Names = func(worker string) string { return "nuc of " + worker }
 	w.until("sto_1", "done")
-	told := 0
+	told, named := 0, map[Kind]int{}
 	for _, a := range w.seen {
 		if a.Kind == KindAgent && a.Session == "session of "+a.Agent && a.Family == "family of "+a.Agent {
 			told++
@@ -49,11 +50,19 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	for _, e := range events {
 		if e.Operation == OpStarted {
 			w.must(with(e, func(a Action) {
+				if a.Works() {
+					if named[a.Kind]++; a.Worker != "host-1" || a.Machine != "nuc of host-1" {
+						t.Errorf("the start of %s on %s records the machine %q", a.Kind, a.Worker, a.Machine)
+					}
+				}
 				if a.Kind == KindAgent && a.Family == "family of "+a.Agent {
 					told--
 				}
 			}))
 		}
+	}
+	if named[KindAgent] == 0 || named[KindCommand] == 0 {
+		t.Errorf("no start of an agent and of a command is recorded: %v", named)
 	}
 	if it := w.item("sto_1"); told != 0 || !slices.Contains(it.Families, "family of coder") || slices.Contains(it.Families, "family of planner") {
 		t.Fatalf("%d, and the authors are %v", told, it.Families)

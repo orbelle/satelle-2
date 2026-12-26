@@ -358,26 +358,102 @@ func TestAC2AHostWithAKeyForWorkRecordsNoActOfAPersonButOneSentInTheBrowser(t *t
 	}
 }
 
-func TestAC3ARemoteNotSeenForADayIsNotListed(t *testing.T) {
+func (s stage) enters(t *testing.T, token string) store.Machine {
+	t.Helper()
+	who, err := s.hub.Who(t.Context(), token)
+	must(t, err)
+	_, err = s.hub.Join(t.Context(), who, "trial", cloudtest.Ledger(1, "{}")[0], "")
+	must(t, err)
+	return who
+}
+
+func (s stage) unseen(t *testing.T, d time.Duration, machines ...store.Machine) {
+	t.Helper()
+	for _, who := range machines {
+		cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '%d seconds', serves = clock_timestamp() - interval '%d seconds' WHERE host = %d", int(d.Seconds()), int(d.Seconds()), who.Host))
+	}
+}
+
+func idsOf(hosts []cloud.Host) (ids []int64) {
+	for _, h := range hosts {
+		ids = append(ids, h.ID)
+	}
+	return ids
+}
+
+func TestAMachineThatAPersonSignedInStaysInTheListHoweverLongItIsOff(t *testing.T) {
 	t.Parallel()
 	s := open(t)
 	account, _ := s.ann(t)
-	prime, laptop, old, fresh := s.joined(t, account, "person"), s.joined(t, account, "device"), s.joined(t, account, "device"), s.joined(t, account, "device")
-	s.with(t, laptop, cloud.Beat{Offer: json.RawMessage(`{"places":1}`)})
-	s.with(t, old, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
-	s.with(t, fresh, cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_fresh"}`)})
-	listed := func() (ids []int64) {
-		for _, h := range s.beat(t, prime, false).Hosts {
-			ids = append(ids, h.ID)
+	prime := s.joined(t, account, cloud.ByPerson)
+	off := []store.Machine{s.joined(t, account, cloud.ByPerson), s.joined(t, account, cloud.ByKey), s.joined(t, account, cloud.ByDevice), s.joined(t, account, cloud.ByDevice)}
+	s.with(t, off[3], cloud.Beat{Offer: json.RawMessage(`{"places":1,"remote":"rem_old"}`)})
+	s.unseen(t, 400*24*time.Hour, off...)
+	want := []int64{prime.Host}
+	for _, who := range off {
+		want = append(want, who.Host)
+	}
+	if got := idsOf(s.beat(t, prime, false).Hosts); !slices.Equal(got, want) {
+		t.Errorf("after 400 days %v are listed, and not %v", got, want)
+	}
+}
+
+func TestAMachineWithAKeyForWorkLeavesTheListWhenItIsNotSeenForTenMinutes(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	token, prime := s.serves(t, account, "trial")
+	box := s.enters(t, s.withKey(t, s.keyOf(t, account, "remotes", "trial", true), ""))
+	guest := s.enters(t, s.withPass(t, token, "trial", "rem_1"))
+	lists := func(when string, want ...int64) {
+		t.Helper()
+		asked, err := s.hub.Hosts(t.Context(), prime, "trial")
+		must(t, err)
+		shown, err := s.server.Hosts(t.Context(), account, "trial")
+		must(t, err)
+		for where, hosts := range map[string][]cloud.Host{"the prime": s.beat(t, prime, false).Hosts, "a machine that asks": asked, "the web": shown} {
+			if got := idsOf(hosts); !slices.Equal(got, want) {
+				t.Errorf("%s: %s lists %v, and not %v", when, where, got, want)
+			}
 		}
-		return ids
 	}
-	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, old.Host, fresh.Host}) {
-		t.Fatalf("AC3: %v are listed", got)
+	s.unseen(t, 9*time.Minute, box, guest)
+	lists("after 9 minutes", prime.Host, box.Host, guest.Host)
+	s.unseen(t, 11*time.Minute, box, guest)
+	lists("after 11 minutes", prime.Host)
+	own, err := s.hub.Hosts(t.Context(), box, "trial")
+	must(t, err)
+	if got := idsOf(own); !slices.Equal(got, []int64{prime.Host, box.Host}) || thisIn(t, own).ID != box.Host {
+		t.Errorf("a machine that asks while it has left lists %v", got)
 	}
-	cloudtest.Exec(t, s.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '25 hours', serves = clock_timestamp() WHERE host IN (%d, %d)", laptop.Host, old.Host))
-	if got := listed(); !slices.Equal(got, []int64{prime.Host, laptop.Host, fresh.Host}) {
-		t.Errorf("AC3: after a day %v are listed, and not the prime, the laptop that is gone and the fresh remote", got)
+}
+
+func TestAMachineThatLeftIsListedAndGetsWorkAgainWhenItIsSeen(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	prime := s.joined(t, account, cloud.ByPerson)
+	term := s.beat(t, prime, false).Term
+	token := s.withKey(t, s.keyOf(t, account, "remotes", "trial", true), "")
+	box := s.enters(t, token)
+	s.beat(t, box, false)
+	gives := func(event uint64) cloud.Naming {
+		t.Helper()
+		return s.with(t, prime, cloud.Beat{Term: term, Gives: []cloud.Lease{{Event: event, Host: box.Host}}})
+	}
+	s.unseen(t, 11*time.Minute, box)
+	if n := gives(1); len(n.Leases) != 0 || len(n.Hosts) != 1 {
+		t.Fatalf("while it has left it is given %+v, and %v are listed", n.Leases, idsOf(n.Hosts))
+	}
+	again, err := s.hub.Who(t.Context(), token)
+	must(t, err)
+	s.beat(t, again, false)
+	n := gives(2)
+	if got := idsOf(n.Hosts); again.Host != box.Host || !slices.Equal(got, []int64{prime.Host, box.Host}) {
+		t.Errorf("machine %d is seen again as %d, and %v are listed", box.Host, again.Host, got)
+	}
+	if len(n.Leases) != 1 || n.Leases[0].Host != box.Host || n.Leases[0].Milliseconds <= 0 {
+		t.Errorf("seen again it is given %+v", n.Leases)
 	}
 }
 

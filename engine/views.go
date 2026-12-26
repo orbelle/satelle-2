@@ -270,7 +270,7 @@ func (v viewing) entry(it *Item, kind string) Entry {
 		open := it.Open[key]
 		switch {
 		case kind == InRunning && worked(open):
-			e.Runs = append(e.Runs, Working{open.Who(), open.Worker, open.Started, open.Event(), open.NoPlace})
+			e.Runs = append(e.Runs, Working{open.Who(), open.Where(), open.Started, open.Event(), open.NoPlace})
 		case kind == InActions && person(open):
 		default:
 			continue

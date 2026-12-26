@@ -84,13 +84,15 @@ type check struct {
 }
 
 type said struct {
-	Kind                                                                                               engine.Kind
-	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Cause, Workflow, Version, Who, By string
-	Part                                                                                               int
-	Full, Withdrawn                                                                                    bool
-	ForMessage                                                                                         uint64
-	Stood                                                                                              *engine.Stood
+	Kind                                                                                                        engine.Kind
+	Gate, Command, Agent, Family, To, Verdict, Reason, Rule, Worker, Machine, Cause, Workflow, Version, Who, By string
+	Part                                                                                                        int
+	Full, Withdrawn                                                                                             bool
+	ForMessage                                                                                                  uint64
+	Stood                                                                                                       *engine.Stood
 }
+
+func (s said) where() string { return cmp.Or(s.Machine, s.Worker) }
 
 type visit struct {
 	Step    string
@@ -478,6 +480,7 @@ type line struct {
 	Why     string
 	Since   time.Time
 	Worker  string
+	Where   string
 	Who     string
 	Agent   string
 	Command string
@@ -504,12 +507,14 @@ func (k *kept) sheet() page {
 
 func (k *kept) meet(hosts []cloud.Host) {
 	prime, led := cloud.PrimeOf(hosts)
-	k.hosts, k.waits, k.led = hosts, prime.Waits(), led
-	if gone := query.GoneOf(hosts); !slices.Equal(gone, k.gone) {
-		k.gone = gone
+	was := k.away()
+	k.hosts, k.gone, k.waits, k.led = hosts, query.GoneOf(hosts), prime.Waits(), led
+	if !slices.Equal(k.away(), was) {
 		k.lists(k.due)
 	}
 }
+
+func (k *kept) away() []string { return slices.Concat(k.gone, query.LeftOf(k.hosts, k.state)) }
 
 func (k *kept) instead(id string) string {
 	if len(k.hosts) != 0 && !k.led {
@@ -628,7 +633,7 @@ func (k *kept) summary(due []engine.Action) status {
 			s.Waits = append(s.Waits, l)
 		}
 	}
-	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.gone), engine.StuckTrials(k.applied, k.state, time.Now())) {
+	for _, e := range slices.Concat(engine.Failures(k.applied, k.state, k.away()), engine.StuckTrials(k.applied, k.state, time.Now())) {
 		s.Orchestrator = append(s.Orchestrator, line{Item: e.ID, Title: e.Title, Step: e.Step, What: e.What, Since: e.Since})
 	}
 	if set := k.applied.Sets[k.applied.Current]; set != nil {
@@ -641,7 +646,7 @@ func (k *kept) summary(due []engine.Action) status {
 }
 
 func lineIn(it *engine.Item, open engine.Attempt) line {
-	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Agent: open.Agent, Command: open.Command, NoPlace: open.NoPlace}
+	return line{Item: it.ID, Title: it.Title, Step: it.Step, Gate: open.Gate, Part: open.Part, What: engine.WorkOf(open.Gate), Since: open.Started, Worker: open.Worker, Where: open.Where(), Agent: open.Agent, Command: open.Command, NoPlace: open.NoPlace}
 }
 
 func personal(it *engine.Item, open engine.Attempt) line {

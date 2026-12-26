@@ -212,7 +212,7 @@ func (k *kept) sort(due []engine.Action) {
 	}
 	back := engine.HoldsBack(k.applied, k.state)
 	k.views, k.placed = nil, map[string]placed{}
-	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.gone) {
+	for _, v := range engine.Views(k.applied, k.state, due, time.Now(), k.away()) {
 		if v.Kind == engine.InStopped {
 			v.Label = k.view(engine.InActions).Label
 		}
@@ -734,7 +734,7 @@ func (p page) workers(e placed) (all [][]chip) {
 		if l.Agent != "" {
 			who = p.called(ofAssignee, l.Agent, l.Agent)
 		}
-		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Worker), cloud.Short(l.Worker, p.Hosts))})
+		all = append(all, []chip{who, p.called(ofMachine, p.On(l.Where), cloud.Short(l.Where, p.Hosts))})
 	}
 	return all
 }
@@ -933,7 +933,7 @@ func (p page) Standing(it *engine.Item) (fields []field) {
 		add(field{Label: "Who", Names: p.awaited(e)})
 	}
 	for _, l := range e.runs() {
-		add(field{Label: "Machine", Text: p.On(l.Worker) + ", since ", At: l.Since})
+		add(field{Label: "Machine", Text: p.On(l.Where) + ", since ", At: l.Since})
 	}
 	if h := e.held; h != nil {
 		add(field{Label: "Raised", Text: "by " + h.Raised.By + " through " + p.Means(h.Raised) + ", ", At: h.Raised.At})

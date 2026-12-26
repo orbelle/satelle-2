@@ -352,6 +352,16 @@ func TestMachinesHasALineForEachRemoteAndNoLineOffersAnAct(t *testing.T) {
 		}
 	}
 	remotes("with remotes on", "Remote State Machines Limit far on 2 3 near on 0 1")
+	listed := w.source.hosts
+	w.source.beat(listed[0])
+	rows := rowsOf(w.page(home))
+	for key, want := range map[string]bool{"machine-7": false, "machine-rem_works": false, "machine-rem_comes": true} {
+		if _, ok := rows[key]; ok != want {
+			t.Errorf("once the machine of a remote has left the list, %s is listed: %t", key, ok)
+		}
+	}
+	remotes("once the machine of a remote has left the list", "Remote State Machines Limit far on 2 3 near on 0 1")
+	w.source.beat(listed...)
 	w.hides(home, "it did not answer", "rem_over")
 	if _, ok := rowsOf(w.page(home))["machine-9"]; ok {
 		t.Error("AC6: a remote that has ended is listed")

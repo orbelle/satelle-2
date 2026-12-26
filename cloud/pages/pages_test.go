@@ -479,6 +479,39 @@ func (w *world) start(id string) engine.Action {
 	return a
 }
 
+type revisions struct{ *engine.Book }
+
+func (r revisions) Revision(_ context.Context, id string) (engine.Revision, error) {
+	it, _, err := r.Item(id)
+	return it.Revision, err
+}
+
+type runs func()
+
+func (r runs) Run(context.Context, engine.Action) engine.Report {
+	r()
+	return engine.Report{}
+}
+
+func (w *world) startsAt(id, worker, name string, by engine.Actor) engine.Action {
+	w.t.Helper()
+	a := w.next(id)
+	ctx, cancel := context.WithCancel(w.t.Context())
+	defer cancel()
+	loop := engine.Loop{Book: w.book, By: by, Every: time.Millisecond, Revisions: revisions{w.book}, Names: func(string) string { return name },
+		Take: func(due engine.Action) (string, []string) {
+			if due.Item != id {
+				return "", nil
+			}
+			return worker, nil
+		},
+		Runners: map[engine.Kind]engine.Runner{a.Kind: runs(cancel)}}
+	if err := loop.Settle(ctx); !errors.Is(err, context.Canceled) {
+		w.t.Fatalf("%s does not start at %s: %v", id, name, err)
+	}
+	return a
+}
+
 func (w *world) finish(a engine.Action, v engine.Verdict, reason string, by engine.Actor) {
 	w.t.Helper()
 	r := a.Answer(v, reason)
@@ -960,10 +993,10 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	alone, both := []cloud.Host{{ID: 7, Machine: "attic"}}, []cloud.Host{{ID: 7, Machine: "attic"}, {ID: 9, Machine: "attic"}}
-	for id, c := range map[string]struct{ place, gone string }{"sto_1": {"host 7", "machine 7"}, "sto_2": {"attic (host 7)", "attic"}} {
+	for id, c := range map[string]struct{ place, gone, name, was string }{"sto_1": {"host 7", "machine 7", "", "machine 7"}, "sto_2": {"attic (host 7)", "attic", "", "machine 7"}, "sto_3": {"attic (host 7)", "attic", "attic (host 7)", "attic"}} {
 		w.source.hosts = alone
 		w.create(id, engine.Created{Title: "One"})
-		w.must(w.book.Do(w.next(id), engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place}, "host 7"))
+		w.startsAt(id, "host 7", c.name, engine.Actor{Name: "satelle", Kind: ledger.KindSatelle, Place: c.place})
 		events := w.source.events["fac_1"]
 		page := fmt.Sprintf("/f/fac_1/stories/%s?event=%d", id, events[len(events)-1].Sequence)
 		if body := w.page(page); !strings.Contains(words(body), "Runs now gate worthy: weigh Checks 0 of 1 passed, worthy waits for the command weigh Next waits for gate worthy Who worthy @ attic Machine attic, since") || !strings.Contains(body, "<dt>Machine</dt><dd>attic</dd>") || strings.Contains(body, "<dt>Host</dt>") {
@@ -972,7 +1005,7 @@ func TestAC1TheStoryPageNamesTheMachine(t *testing.T) {
 		w.source.hosts = both
 		w.shows(page, "Who worthy @ attic (machine 7) Machine attic (machine 7), since", "Machine attic (machine 7) Hash")
 		w.source.hosts = nil
-		w.shows(page, "Who worthy @ machine 7 Machine machine 7, since", "Machine "+c.gone+" Hash")
+		w.shows(page, "Who worthy @ "+c.was+" Machine "+c.was+", since", "Machine "+c.gone+" Hash")
 	}
 }
 

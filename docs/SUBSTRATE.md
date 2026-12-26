@@ -1197,7 +1197,8 @@ When a run is due:
 - When no machine served for a while, one run is made for all that were missed.
 - A machine that serves for the first time has its first run as soon as one is due.
 - A machine that has not served for longer than `machine.work_grace` has its open run left out, once nothing of it is
-  under way. That is not a failure. The machine has a run again when it serves again.
+  under way. So has one that has left the list of machines, see [Sign a machine in](RUN.md#sign-a-machine-in). That is
+  not a failure. The machine has a run again when it serves again.
 
 With a server, a run begins only when the server holds the record that it was made. So a machine that is cut off starts
 none that the next prime would make again.

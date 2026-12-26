@@ -257,6 +257,28 @@ func TestAMachineThatWasSwitchedOffOrTakenOutIsNoIssue(t *testing.T) {
 	check("a remote that is being stopped", []cloud.Host{working(4, "home"), nuc})
 }
 
+func TestAFailedRunOfAMachineThatLeftAsksForNothing(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	nuc, box := cloud.Host{ID: 4, Machine: "nuc", Serves: true}, cloud.Host{ID: 7, Machine: "box", Serves: true}
+	w.source.beat(nuc, box)
+	w.apply(func(set *engine.Set) {
+		set.Workflows["sweeping"] = engine.Workflow{Name: "sweeping", Start: "sweep", Steps: map[string]engine.Step{"sweep": {Command: "sweep", Pass: "swept"}, "swept": {End: true}}}
+		set.Schedules = map[string]engine.Schedule{"dust": {Workflow: "sweeping", Every: engine.Duration(6 * time.Hour), On: engine.OnMachine, Repository: "attic"}}
+	})
+	w.ends(w.starts("dust", "host 7", "host 4", "host 7")[0], engine.Failed, "", "the broom broke")
+	for _, c := range []struct {
+		when  string
+		hosts []cloud.Host
+		want  string
+	}{{"while the machine is listed", []cloud.Host{nuc, box}, "Actions 1"}, {"once it has left the list", []cloud.Host{nuc}, "Actions 0"}, {"when it is back", []cloud.Host{nuc, box}, "Actions 1"}} {
+		w.source.beat(c.hosts...)
+		if got := words(between(w.page(home+"needs"), "<h1>", "</h1>")); got != c.want {
+			t.Errorf("%s the page says %q, and not %q", c.when, got, c.want)
+		}
+	}
+}
+
 func roomIn(offer json.RawMessage, room string) json.RawMessage {
 	return json.RawMessage(strings.TrimSuffix(string(offer), "}") + `,"room":` + room + `}`)
 }

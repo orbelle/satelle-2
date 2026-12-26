@@ -971,6 +971,8 @@ type Naming struct {
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
 	Orders []Order `json:"orders,omitempty"`
+	Left   []Host  `json:"left,omitempty"`
+	Others bool    `json:"others,omitempty"`
 }
 
 type Reader interface {
