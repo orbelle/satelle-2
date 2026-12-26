@@ -22,6 +22,7 @@ type message struct {
 	From     string
 	At       time.Time
 	Text     string
+	Came     []attached
 	Href     string
 	Open     bool
 	Back     bool
@@ -37,18 +38,28 @@ func unanswered(it *engine.Item) bool {
 	return it != nil && slices.ContainsFunc(it.Wishes, func(w engine.Wish) bool { return w.State == engine.WishOpen })
 }
 
+func (k *kept) actAt(id string, event uint64) string {
+	for _, e := range k.log[id] {
+		if e.Sequence == event {
+			return e.Session
+		}
+	}
+	return ""
+}
+
 func (p page) Messages(it *engine.Item) *messages {
 	m := &messages{}
 	for _, w := range it.Wishes {
 		m.All = append(m.All, message{From: engine.As(w.From, w.Role), At: w.At, Text: w.Text, Open: w.State == engine.WishOpen,
-			By: engine.As(w.By, w.ByRole), Answered: w.Answered, Answer: w.Answer, Affects: w.Affects})
+			By: engine.As(w.By, w.ByRole), Answered: w.Answered, Answer: w.Answer, Affects: w.Affects,
+			Came: p.attached(p.kept.actAt(it.ID, w.ID), it, w.ID, nil)})
 	}
 	for _, a := range p.of(it.ID) {
 		if a.What != cloud.ActTell {
 			continue
 		}
 		s := p.sent(a)
-		shown := message{From: a.By, At: a.Made, Text: a.Reason, Href: s.Href, Back: s.Back, Beyond: s.Beyond}
+		shown := message{From: a.By, At: a.Made, Text: a.Reason, Came: s.Came, Href: s.Href, Back: s.Back, Beyond: s.Beyond}
 		switch s.State {
 		case stateWaits:
 			shown.Open = true

@@ -42,7 +42,7 @@ const (
 var (
 	errBusy   = cloud.Refuse(http.StatusServiceUnavailable, "The server is busy. Go back and send it again in a few seconds.")
 	errBroken = cloud.Refuse(http.StatusBadRequest, "The form did not arrive whole, and nothing was sent. Go back and send it again.")
-	errStore  = cloud.Refuse(http.StatusBadGateway, "The place that keeps the files does not answer, and nothing was sent. Go back and send it again, or send the answer without them.")
+	errStore  = cloud.Refuse(http.StatusBadGateway, "The place that keeps the files does not answer, and nothing was sent. Go back and send it again, or send it without them.")
 	errForm   = cloud.Refuse(http.StatusForbidden, "This form did not come from a page of this server. Open the page again.")
 )
 
@@ -160,7 +160,7 @@ func (s *session) keep(part *multipart.Part) error {
 	case size == 0 && said["filename"] == "":
 		return nil
 	case len(s.files) == cloud.AttachmentsMost:
-		return cloud.Refuse(http.StatusRequestEntityTooLarge, "At most %d files go with one answer, and %q is one more. Nothing was sent. Go back and leave some out.", cloud.AttachmentsMost, name)
+		return cloud.Refuse(http.StatusRequestEntityTooLarge, "At most %d files go with one answer or message, and %q is one more. Nothing was sent. Go back and leave some out.", cloud.AttachmentsMost, name)
 	case size > cloud.AttachmentMost:
 		return cloud.Refuse(http.StatusRequestEntityTooLarge, "%q is larger than %d MiB, and nothing was sent. Go back and leave it out, or make it smaller.", name, cloud.AttachmentMost>>20)
 	}
@@ -233,7 +233,7 @@ func (o source) Keep(ctx context.Context, factory string) error {
 		defer cancel()
 		for _, f := range s.files {
 			if err := o.web.Contents.Put(sending, s.In(factory).Content(f.SHA256), f.Size, f.SHA256, io.NewSectionReader(f.content, 0, f.Size)); err != nil {
-				o.web.Log.Printf("a file of an answer was not kept: %v", err)
+				o.web.Log.Printf("a file of an answer or a message was not kept: %v", err)
 				return errStore
 			}
 		}
@@ -281,7 +281,7 @@ func (w *web) attachment(out http.ResponseWriter, r *http.Request) error {
 		if errors.Is(err, blob.ErrNotFound) {
 			return errNoPage
 		}
-		w.Log.Printf("a file of an answer cannot be shown: %v", err)
+		w.Log.Printf("a file of an answer or a message cannot be shown: %v", err)
 		return cloud.Refuse(http.StatusServiceUnavailable, "The place that keeps the files does not answer. Ask again in a few seconds.")
 	}
 	h := out.Header()

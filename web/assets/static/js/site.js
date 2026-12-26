@@ -4,7 +4,7 @@
 // the zone of the reader, counts ages on, lets a press anywhere on a row
 // of a list open its item, leads back to the place in a list, reads the numbers
 // of the list of factories, refreshes their pages, and adds pictures and files
-// that are pasted, dropped or chosen to an answer.
+// that are pasted, dropped or chosen to an answer or a message.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -1023,7 +1023,7 @@
     }
   }
 
-  // A file that is dropped beside the action would open in place of the page, and take what was typed.
+  // A file that is dropped beside the form would open in place of the page, and take what was typed.
   function dragged(event) {
     if (!event.dataTransfer.types.includes('Files') || !document.querySelector('.attach')) {
       return;

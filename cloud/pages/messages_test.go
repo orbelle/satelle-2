@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
 )
 
@@ -22,7 +23,7 @@ const (
 )
 
 var (
-	aTell    = regexp.MustCompile(`(?s)<form class="reply message" method="post" action="([^"]*)">(.*?)</form>`)
+	aTell    = regexp.MustCompile(`(?s)<form class="reply message" method="post"[^>]* action="([^"]*)">(.*?)</form>`)
 	aMessage = regexp.MustCompile(`(?s)<article class="message">(.*?)</article>`)
 )
 
@@ -168,6 +169,63 @@ func TestAMessageStandsWithItsTimeAndWaitsForTheOrchestratorUntilTheAnswerIsBelo
 			t.Errorf("after the prime refused it %s shows %q", path, got)
 		}
 	}
+}
+
+func TestAMessageShowsWhatCameWithItWhileItWaitsAndAfterItsAnswer(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.keeps()
+	const story = listed + "/sto_1"
+	both := []ledger.Attachment{came("the door.png", "image/png", 3<<10), came("notes.txt", "text/plain", 7)}
+	shows := func(when string, i int, a cloud.Act, below string) string {
+		t.Helper()
+		all := aMessage.FindAllStringSubmatch(w.page(story), -1)
+		if len(all) != len(w.source.acts) {
+			t.Fatalf("%s the story has %d messages, and not %d", when, len(all), len(w.source.acts))
+		}
+		body := all[i][1]
+		text, files, under := strings.Index(body, a.Reason), strings.Index(body, `<ul class="came">`), strings.Index(body, below)
+		if text < 0 || files < text || under < files || strings.Count(body, `<ul class="came">`) != 1 {
+			t.Errorf("%s what came does not stand between the words %q and %q:\n%s", when, a.Reason, below, body)
+		}
+		return body
+	}
+	sends := func(id int, text string) cloud.Act {
+		w.source.acts = append(w.source.acts, cloud.Act{ID: idOf(id), By: "ann", What: cloud.ActTell, About: "sto_1", Reason: text, Made: time.Now(), Attachments: both})
+		return w.last()
+	}
+	recorded := func(a cloud.Act) uint64 {
+		t.Helper()
+		n, err := w.book.TellWith("sto_1", a.Reason, both, as(a))
+		w.must(err)
+		w.source.acts[len(w.source.acts)-1].Event = n
+		return n
+	}
+
+	first := sends(1, "See the picture")
+	w.arrived("before a machine took it,", shows("before a machine took it", 0, first, awaitsAnswer), first.ID)
+	n := recorded(first)
+	w.arrived("once it is recorded,", shows("once it is recorded", 0, first, awaitsAnswer), first.ID)
+	w.must(w.book.AnswerWish(n, "It is on hold", keeper))
+	w.arrived("after the answer,", shows("after the answer", 0, first, "It is on hold"), first.ID)
+
+	second := sends(2, "Bin it")
+	declined := recorded(second)
+	w.must(w.book.DeclineWish(declined, "sto_2 waits for it", "It is needed", keeper))
+	w.arrived("after it was declined,", shows("after it was declined", 1, second, "It is needed"), second.ID)
+	w.arrived("beside a second message,", shows("beside a second message", 0, first, "It is on hold"), first.ID)
+
+	third := sends(3, "Print it")
+	w.refuse(third, "the ledger is full")
+	w.arrived("after the prime refused it,", shows("after the prime refused it", 2, third, "the ledger is full"), third.ID)
+
+	w.must(w.book.Detach("sto_1", n, "the door.png", keeper))
+	body := shows("after one was taken away", 0, first, "It is on hold")
+	if strings.Contains(body, "attachments/1") || !strings.Contains(body, "attachments/2") {
+		t.Errorf("the message leads to what was taken away, or not to what is left:\n%s", body)
+	}
+	w.has("the message", words(body), "the door.png 3 KiB, taken away by ann at ")
 }
 
 func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIsAnswered(t *testing.T) {
