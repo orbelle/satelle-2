@@ -175,14 +175,14 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc — — — 2.4.0 prime", "attic — — — — lead")
+	w.shows(page, "nuc — — — 2.4.0 prime", "attic — — — — worker")
 	w.shows(home+"agents", "scribe works nuc , attic quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true
 	if whole, _ = told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "sto_3", "machine 7", 0)); !strings.HasPrefix(whole.Text, "attic\ndoes lead\n") {
 		t.Errorf("AC1: the text of a machine, asked for with a story that no machine works on: %q", whole.Text)
 	}
-	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
+	for of, want := range map[string]string{"machine 4": "Signed in by ann (person) Does lead Prime it is prime now Version satelle v2.4.0", "machine 7": "Works on Run here", "agent scribe 7": "attic fails: no ink", "queue monday": "Why it waits queue monday holds nothing"} {
 		_, page := told[pages.TextAnswer](w)(p.Text(ctx, "fac_1", "", of, 0))
 		w.shows(page, want)
 	}

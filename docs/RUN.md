@@ -353,8 +353,11 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  page Machines the column Role says what it does, and the view of a machine names the
-  account in Signed in by.
+  pages Machines and Status the column Role has one of the words `prime`, `worker`, `own`,
+  `watch` and `nothing`. A `worker` is each machine that does `lead` or `work` and is not
+  prime, also one that has not joined yet. The view of a machine that has joined names the
+  account in Signed in by, has the word of `satelle join` at Does, and says at Prime
+  whether it is prime now, can become prime or cannot.
 - The orchestrator is not one of the four. It is a session of an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -795,7 +798,8 @@ A group that holds at least two items, and more than all the other groups togeth
 The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
-joined yet, and until the prime has taken over the values of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
+joined yet, and until the prime has taken over the values of the files. The role is `prime`, `worker`, or the word of a machine
+that takes less, see [what a machine does](#sign-a-machine-in). The alias is the word behind the @ in names such as
 `code@home`, and a machine without one has a dash there. A click on a line, or Enter on its name, opens the machine
 with its two [running settings](#change-how-much-runs), max stories and the type: the value in force, where it comes
 from, which is this machine, every machine, `machines.toml`, what the machine said when it joined or the usual value, and
