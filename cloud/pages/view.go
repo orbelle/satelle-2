@@ -43,7 +43,8 @@ const (
 var kindQueue = strings.TrimSuffix(queueKey(""), "-")
 
 var kindsOf = map[string][]string{
-	atMachines:    {kindMachine, kindRemote, kindSchedule},
+	atMachines:    {kindMachine, kindRemote},
+	atSchedules:   {kindSchedule},
 	atAgents:      {kindAgent},
 	atMembers:     {kindMember, kindInvitation},
 	atSlack:       {kindChannel},
@@ -89,12 +90,12 @@ func addressed(path string, q url.Values) address {
 func viewAt(at, key string) string { return at + "/" + url.PathEscape(key) }
 
 func (k *kept) isList(path string) bool {
-	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
+	if slices.Contains([]string{"", atActions, atInbox, atProcess, atStories, atMachines, atSchedules, atAgents, atStatus, atMembers, atSlack, atEpics, atPerformance}, path) {
 		return true
 	}
 	at, key, _ := strings.Cut(path, "/")
 	key, err := url.PathUnescape(key)
-	return at == atEpics && err == nil && viewAt(at, key) == path && k.epicOf(key) != nil
+	return err == nil && viewAt(at, key) == path && (at == atEpics && k.epicOf(key) != nil || at == atSchedules && k.hasSchedule(key))
 }
 
 func (k *kept) listIn(text string) (address, bool) {
@@ -260,7 +261,9 @@ func (p page) spotsOf(list address) (all []spot) {
 	case atMachines:
 		_, content, _ := plants(k, r)
 		q := p.as(list, content)
-		return rows(q.Machines(), q.Remotes(), q.Timetable())
+		return rows(q.Machines(), q.Remotes())
+	case atSchedules:
+		return rows(p.as(list, nil).Timetable())
 	case atStatus:
 		q := p.as(list, nil)
 		return rows(q.MachineStatus(), q.AgentStatus())
@@ -283,9 +286,13 @@ func (p page) spotsOf(list address) (all []spot) {
 			return p.spotsOf(list)
 		}
 	}
-	if at, key, _ := strings.Cut(list.path, "/"); at == atEpics {
-		key, _ = url.PathUnescape(key)
+	at, key, _ := strings.Cut(list.path, "/")
+	key, _ = url.PathUnescape(key)
+	switch at {
+	case atEpics:
 		return k.spots(k.epicOf(key).open)
+	case atSchedules:
+		return requests(k.ranOf(strings.TrimPrefix(key, scheduleKey(""))))
 	}
 	return nil
 }
@@ -369,6 +376,9 @@ func (p page) opened() error {
 	for _, key := range slices.Backward(asked) {
 		if _, id, ok := nested(key); ok {
 			key = id
+		}
+		if list.path == atMachines && strings.HasPrefix(key, scheduleKey("")) {
+			return elsewhere(p.Base + viewAt(atSchedules, key))
 		}
 		path := ""
 		if i := slices.IndexFunc(all, func(s spot) bool { return s.value == key }); i >= 0 {

@@ -102,7 +102,7 @@ func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpe
 	if len(order) != 3 {
 		t.Fatalf("the page Factories has %q", order)
 	}
-	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "github", "acts/" + idOf(1)} {
+	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "schedules", "agents", "status", "members", "slack", "github", "acts/" + idOf(1)} {
 		head := header(w.page(home + path))
 		all := choicesOf(head)
 		if !slices.Equal(namesOf(all), order) || !strings.Contains(head, `popovertarget="factories" title="Scriptorium"><span>Scriptorium</span>`) {
@@ -210,6 +210,7 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		"now":                        {"", ""},
 		"needs":                      {"needs", "needs"},
 		"machines":                   {"machines", "machines"},
+		"schedules":                  {"schedules", "schedules"},
 		"agents":                     {"agents", "agents"},
 		"status?open=machine-4":      {"status", "status"},
 		"performance?days=7":         {"performance", "performance"},

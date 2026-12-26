@@ -673,8 +673,8 @@ satelle schedule hold tidy "the disk of nuc is replaced"
 satelle schedule unhold tidy
 ```
 
-- A person of the factory or the orchestrator does this. The page Machines has
-  the same acts, and so does an AI client. "Schedules" in
+- A person of the factory or the orchestrator does this. The page Schedules has
+  the same acts, in the view of each schedule, and so does an AI client. "Schedules" in
   [The files of a factory](SUBSTRATE.md) says how one is written.
 - `start` prints the ID of each task that it starts. For a schedule with a task
   on each machine that is one for each machine that serves and has none going;
@@ -724,8 +724,8 @@ A factory opens on Active. On a wide screen the menu stands on the left:
   apart. See "Ask for a change of the process"
 - Stories, with how many are open. Tasks are not counted
 - under the heading Operations: Epics, in a factory that names them, Performance, with
-  the number of its repositories, Machines and Agents once one is known, and Members
-  for those who may manage the factory
+  the number of its repositories, Machines and Agents once one is known, Schedules with
+  their number, in a factory that has some, and Members for those who may manage the factory
 - under the heading Repos: each repository that the applied substrate names, in its order, and
   the one of the factory itself last. The number is that of its open stories, without tasks, and
   one with none has a 0. A story without a repository belongs to the one of the factory. That
@@ -801,11 +801,18 @@ holds a machine back is in its view, at Load. How many stories wait to start and
 backlog is full are in `satelle status`. Under the table each remote has a line: its name, on
 or off, how many of its machines there are, and its limit. Its view says who or what switched it off
 and when, and there it is switched on or off and given another limit.
-Below them is a row for each schedule, with whether it waits, runs or is on hold, when it is due and
-the next time. Its view has the run that goes and the last one of each machine or of the factory, how
-that ended, and the forms to start it, put it on hold and take it off. After one of them you
-are in that view again, with what was sent. A task that found nothing to do is in no view: the last
-run links to it. The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
+
+Schedules, in a factory that has some, has a row for each: Schedule, State, When and Next. The state says whether it
+waits, runs or is on hold, When how often or at what time it runs, and Next the next time, or that it is due. When a
+schedule runs, and what, is set in the files of the factory, and no page changes that. The view of a schedule has the
+run that goes and the next time, for each machine or for the factory, and the forms to start it, put it on hold and take
+it off. After one of them you are in that view again, with what was sent. Below them is the list of the runs that ended,
+the newest first, also those that found nothing to do. Each has a link to its task, when it began and ended, how it
+ended, the reason, and the machine. A dash stands for a reason that was not given, and for the machine where the run was one for the
+factory. The list has 25 runs at once, and Older and Newer lead to the others. An address of the view under Machines,
+from before, leads to the one under Schedules. A task that found nothing to do is in no view of the page Stories.
+
+The search looks through all views, and also through what the view of an item says of what runs, why it waits, the
 question, a message and an answer. When a word is there and not in the title or the ID of the row, a line below the
 title says in which part, as in `found in: Why it waits`. A click on a category or a tag of an item opens Stories
 with that filter. In a tag that names an item, the click for that is on the topic, as the ID copies.
@@ -859,8 +866,8 @@ one line with five places, always in this order and at the same left edges, and 
 
 A screen reader hears the name of each place. The state is a plain word without a frame, and one that says a fault keeps
 its mark and its colour. The rest, such as the category, the source of a request and how many of its stories are done, is
-in the view of the item. The tags in the menu still filter by category. Performance, Machines and Remotes are tables of
-figures and settings, and keep their headings.
+in the view of the item. The tags in the menu still filter by category. Performance, Machines, Remotes, Schedules and the
+runs of a schedule are tables of figures and settings, and keep their headings.
 
 On a narrow screen, as at 360 pixels, the title has a line of its own below the other four places. All this is so in both
 themes and without scripts. With scripts the age counts on, and without them it is that of the last time the page was loaded.
@@ -924,7 +931,7 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
 | Queue | what it waits for, what it holds, and the form that starts it |
 | Machine, remote | its state, its work and its running settings |
-| Schedule | its runs, and the forms to start it, put it on hold and take it off |
+| Schedule | its state, the run that goes, the forms to start it, put it on hold and take it off, and the list of the runs that ended |
 | Agent | the machines that have it, and what is wrong there |
 | Member, invitation, Slack channel | what can be changed of it |
 | Epic | its open stories |

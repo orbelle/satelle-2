@@ -195,13 +195,15 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("POST "+Root+"{factory}/"+atActions+"/{item}/clear", h.clear)
 	mux.HandleFunc("GET "+Root+"{factory}/"+atActions+"/{item}/{number}", h.page("asking", asks))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atQueues+"/{name}", h.page("item", queueView))
-	for _, at := range []string{atMachines, atAgents, atEpics, atPerformance} {
+	for _, at := range []string{atSchedules, atAgents, atEpics, atPerformance} {
 		mux.HandleFunc("GET "+Root+"{factory}/"+at+"/{key}", h.page("item", views(at)))
 	}
+	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines+"/{key}", h.toSchedule(h.page("item", views(atMachines))))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMachines+"/{key}/remove", h.manages(h.remove))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers+"/{key}", h.managed(h.members))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atSlack+"/{key}", h.manages(h.slack))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMachines, h.page("machines", plants))
+	mux.HandleFunc("GET "+Root+"{factory}/"+atSchedules, h.page("schedules", timetables))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atAgents, h.page("agents", crew))
 	mux.HandleFunc("GET "+Root+"{factory}/"+atMembers, h.managed(h.members))
 	mux.HandleFunc("POST "+Root+"{factory}/"+atMembers, h.managed(h.changeMembers))
@@ -356,6 +358,22 @@ func (h *Pages) toFilter(kind string) http.HandlerFunc {
 		q.Del("page")
 		q.Set("show", cloud.ViewAt(kind, name))
 		http.Redirect(w, r, Address(f.ID)+atStories+"?"+q.Encode(), http.StatusFound)
+	}
+}
+
+func (h *Pages) toSchedule(other http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		key := r.PathValue("key")
+		if !strings.HasPrefix(key, scheduleKey("")) {
+			other(w, r)
+			return
+		}
+		f, err := h.find(r.Context(), r.PathValue("factory"), engine.RightSee)
+		if err != nil {
+			h.site.Fault(w, r, err)
+			return
+		}
+		http.Redirect(w, r, Address(f.ID)+viewAt(atSchedules, key), http.StatusFound)
 	}
 }
 

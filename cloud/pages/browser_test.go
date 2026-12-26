@@ -1536,7 +1536,7 @@ func TestWhatAListOffersIsReachedInItsOpenedRowByKeyboardWithoutScripts(t *testi
 				reason            bool
 				then              string
 			}{
-				{plants, "schedule-dust", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
+				{timetables, "schedule-dust", "form:has(.why) button", true, "document.querySelector('.asked')?.textContent.includes('hold schedule dust')"},
 				{wanted, "s-sto_90", "form:has(.why) button", true, "document.querySelector('#s-sto_90 .who .cue')?.textContent === 'sent'"},
 				{home + "slack", "channel-C1", "form button", false, "!document.querySelector('.item-title') && !document.querySelector('#channel-C1') && document.querySelector('[name=channel]')"},
 				{needs, answer, "form[action$='/back'] button", false, "location.pathname === '" + atNow + "' && document.querySelector('#s-sto_told')"},

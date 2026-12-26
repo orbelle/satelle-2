@@ -162,9 +162,12 @@
 <section class="group">{{template "list" .Machines}}</section>
 {{if .Content.Remotes}}<section class="group"><h2>Remotes</h2>
 {{template "list" .Remotes}}</section>
-{{end}}{{with .Timetable}}{{if .Rows}}<section class="group"><h2>Schedules</h2>
-{{template "list" .}}</section>
-{{end}}{{end}}{{template "close" .}}{{end}}
+{{end}}{{template "close" .}}{{end}}
+
+{{define "schedules"}}{{template "open" .}}{{template "find" .}}
+{{with .Timetable}}<h1>Schedules <span class="count">{{len .Rows}}</span></h1>
+{{template "list" .}}{{end}}
+{{template "close" .}}{{end}}
 
 {{define "agents"}}{{template "open" .}}{{template "find" .}}
 <h1>Agents <span class="count">{{.Crew}}</span></h1>

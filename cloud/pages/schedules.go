@@ -1,7 +1,10 @@
 package pages
 
 import (
+	"cmp"
+	"fmt"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
@@ -67,13 +70,28 @@ func (p page) Schedules() (all []timetable) {
 	return all
 }
 
+func (k *kept) hasSchedule(key string) bool {
+	name, ok := strings.CutPrefix(key, scheduleKey(""))
+	_, there := k.rules().Schedules[name]
+	return ok && there
+}
+
+func (k *kept) ranOf(name string) (ended []*engine.Item) {
+	for _, id := range slices.Backward(k.state.Order) {
+		if it := k.state.Items[id]; it.Run != nil && it.Run.Schedule == name && !it.Run.Ended.IsZero() {
+			ended = append(ended, it)
+		}
+	}
+	return ended
+}
+
 func scheduleKey(name string) string { return kindSchedule + "-" + name }
 
 func (p page) Timetable() table {
-	t := p.table("schedules", "", "Schedule", "State", "When", "Next")
+	t := p.table("schedules", "This factory has no schedule.", "Schedule", "State", "When", "Next")
 	t.Class = "schedules"
 	for _, s := range p.Schedules() {
-		r, next, due := p.row(scheduleKey(s.Name), viewAt(atMachines, scheduleKey(s.Name)), s.Name), time.Time{}, false
+		r, next, due := p.row(scheduleKey(s.Name), viewAt(atSchedules, scheduleKey(s.Name)), s.Name), time.Time{}, false
 		for _, of := range s.Rows {
 			due = due || of.Due
 			if next.IsZero() || !of.Next.IsZero() && of.Next.Before(next) {
@@ -112,6 +130,27 @@ func (p page) showSchedule(v *item, s timetable) {
 		v.Do = append(v.Do, of.Do...)
 	}
 	v.Do = append(v.Do, s.Do...)
+	t := p.ranBefore(s.Name)
+	v.Within = &t
+}
+
+func (p page) ranBefore(name string) table {
+	t, all := p.table("page", "No run has ended.", "Task", "Began", "Ended", "Result", "Reason", "Machine"), p.kept.ranOf(name)
+	if i := pointed(p.query, all, func(it *engine.Item) string { return it.ID }); i >= 0 {
+		t.query.Set("page", fmt.Sprint(i/some+1))
+	}
+	all, t.part = cut(all, some, t.query, "page")
+	t.Name, t.Class, t.part.query = "The runs of "+name, "runs", p.keptIn()
+	for _, it := range all {
+		r, on := p.row("s-"+it.ID, cloud.StoryAt(it.ID), it.ID), none
+		if r.Value = it.ID; it.Run.Machine != "" {
+			on = p.On(it.Run.Machine)
+		}
+		r.Cells = append(r.Cells, cell{Class: "began", Label: "began", Text: utc(it.Run.Began)}, cell{Class: "ended", Label: "ended", Text: utc(it.Run.Ended)},
+			cell{Class: "result", Label: "result", Text: it.Run.Result()}, cell{Class: "reason", Label: "reason", Text: cmp.Or(p.Short(it.Run.Reason), none)}, cell{Class: "machine", Label: "machine", Text: on})
+		t.Rows = append(t.Rows, r)
+	}
+	return t
 }
 
 func (p page) scheduled(s timetable) []field {
@@ -131,15 +170,6 @@ func (p page) scheduled(s timetable) []field {
 		if run := of.Running; run != nil {
 			f.List = append(f.List, point{Href: p.Story(run.Item), Text: run.Item, Note: "goes since " + utc(run.Began)})
 		}
-		if run := of.Last; run != nil {
-			says := "the last run, ended at " + utc(run.Ended) + ": " + run.Result()
-			if run.Reason != "" {
-				says += ": " + p.Short(run.Reason)
-			}
-			f.List = append(f.List, point{Href: p.Story(run.Item), Text: run.Item, Note: says})
-		} else {
-			f.List = append(f.List, point{Text: "no run has ended"})
-		}
 		switch {
 		case of.Due:
 			f.List = append(f.List, point{Text: "the next is due"})
@@ -148,7 +178,7 @@ func (p page) scheduled(s timetable) []field {
 		}
 		fields = append(fields, f)
 	}
-	return fields
+	return filledIn(fields...)
 }
 
 func scheduleAct(a cloud.Act) string {

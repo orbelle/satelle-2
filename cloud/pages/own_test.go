@@ -104,7 +104,7 @@ func TestWhoeverOnlyFollowsReadsTheirOwnRequestsAndNoCountOfOthers(t *testing.T)
 	}
 
 	nothing := w.get("/f/fac_9/").Body.String()
-	for _, path := range []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "agents", "epics", "stories", "inbox", "performance", "stories?q=bell", "changes", "before/x", "queues/monday",
+	for _, path := range []string{"now", "needs", "running", "stopped", "hold", "waiting", "machines", "machines/schedule-dust", "schedules", "schedules/schedule-dust", "agents", "epics", "stories", "inbox", "performance", "stories?q=bell", "changes", "before/x", "queues/monday",
 		"stories/sto_2", "stories/sto_92", "stories/none", "acts/" + idOf(2), "acts/" + idOf(9)} {
 		if got := w.get("/f/fac_1/" + path); got.Code != http.StatusNotFound || got.Body.String() != nothing {
 			t.Errorf("%s answers %d: %s", path, got.Code, got.Body)

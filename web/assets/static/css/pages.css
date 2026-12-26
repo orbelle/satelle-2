@@ -232,6 +232,19 @@ details .write { margin-top: var(--space-3); }
 .schedules th:nth-child(1) { width: 30%; }
 .schedules th:nth-child(2) { width: 6.5rem; }
 .schedules .row td { white-space: normal; overflow-wrap: anywhere; }
+.runs th:nth-child(1) { width: clamp(6.8rem, 14cqi, 9rem); }
+.runs :is(th:nth-child(2), th:nth-child(3)) { width: clamp(5.6rem, 17cqi, 10.5rem); }
+.runs th:nth-child(4) { width: clamp(4.8rem, 11cqi, 7rem); }
+.runs th:nth-child(6) { width: clamp(4.8rem, 12cqi, 9rem); }
+.runs .row td { white-space: normal; overflow-wrap: anywhere; }
+.runs .row td:not(.says) { font-size: var(--text-meta); }
+@container (max-width: 50rem) {
+  .runs, .runs tbody { display: block; }
+  .runs thead { display: none; }
+  .runs .row { display: block; padding: 7px 4px; border-bottom: 1px solid var(--line); }
+  .runs .row td { display: block; padding: 0 4px; border: 0; }
+  .runs .row td[data-label]::before { content: attr(data-label) ": "; color: var(--muted); }
+}
 .epics > thead > tr > th:nth-child(1) { width: 30%; }
 .epics > thead > tr > th:nth-child(3) { width: 4.5rem; }
 .epics > thead > tr > th:nth-child(4) { width: 9.5rem; }

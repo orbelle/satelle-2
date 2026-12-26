@@ -16,6 +16,7 @@ import (
 
 const (
 	atMachines    = "machines"
+	atSchedules   = "schedules"
 	atAgents      = "agents"
 	atMembers     = "members"
 	atStatus      = "status"
@@ -551,11 +552,6 @@ func (p plant) about() []string { return p.names }
 
 func plants(k *kept, _ *http.Request) (string, any, bool) {
 	p := plant{at: k.to(atMachines), Remotes: k.applied.RemoteStandings(k.state)}
-	for _, s := range k.schedules() {
-		if !slices.Contains(p.names, s.Name) {
-			p.names = append(p.names, s.Name)
-		}
-	}
 	for _, h := range k.hosts {
 		p.names = append(p.names, cloud.AboutMachine(h.Machine))
 	}
@@ -563,6 +559,10 @@ func plants(k *kept, _ *http.Request) (string, any, bool) {
 		p.names = append(p.names, cloud.AboutRemote(r.Name))
 	}
 	return "Machines", p, true
+}
+
+func timetables(k *kept, _ *http.Request) (string, any, bool) {
+	return "Schedules", plant{at: k.to(atSchedules)}, true
 }
 
 func crew(k *kept, _ *http.Request) (string, any, bool) {
@@ -634,6 +634,9 @@ func (p page) Views() []section {
 	rest = add(rest, "Performance", atPerformance, fmt.Sprint(len(p.kept.homes())))
 	if p.machines != 0 {
 		rest = add(rest, "Machines", atMachines, fmt.Sprint(p.machines))
+	}
+	if n := len(p.kept.rules().Schedules); n != 0 {
+		rest = add(rest, "Schedules", atSchedules, fmt.Sprint(n))
 	}
 	if p.agents != 0 {
 		rest = add(rest, "Agents", atAgents, fmt.Sprint(p.agents))
