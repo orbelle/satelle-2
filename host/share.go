@@ -31,10 +31,7 @@ const (
 
 const onlyPrime = "only the prime does this step"
 
-const (
-	noLabel   = "it has not got a label of this work"
-	onlyLabel = "it takes only work that names its label"
-)
+const noLabel = "it has not got a label of this work"
 
 const nobody = "no machine can do it: "
 
@@ -958,19 +955,10 @@ func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
 
 func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
 	has := f.labelsOf(h)
-	if len(has) != 0 && engine.Fits(a.Labels, has, false) {
-		return true, ""
+	if !engine.Fits(a.Labels, has, late) {
+		return false, noLabel
 	}
-	if f.remoteAt(h) == "" {
-		has = nil
-	}
-	switch {
-	case engine.Fits(a.Labels, has, late):
-		return false, ""
-	case len(a.Labels) == 0:
-		return false, onlyLabel
-	}
-	return false, noLabel
+	return engine.Names(a.Labels, has), ""
 }
 
 func (f *Factory) sated(id string, a engine.Action) (why string) {
