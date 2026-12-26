@@ -380,7 +380,7 @@ func TestAnAgentOfAStartedMachineGetsOnlyItsOwnSignIn(t *testing.T) {
 				t.Errorf("AC5: started %v, the agent has %s: %v", started, name, got)
 			}
 		}
-		if started && (strings.Contains(env, "the-token-for-git-1414") || !strings.Contains(env, "GH_CONFIG_DIR=\n")) {
+		if started && (strings.Contains(env, "the-token-for-git-1414") || strings.Contains(env, gitSignIn+"=") || !strings.Contains(env, "GH_CONFIG_DIR=\n")) {
 			t.Error("an agent of a started machine is given the token for git or a sign-in for gh")
 		}
 	}
