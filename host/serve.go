@@ -122,7 +122,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 			tell("the number of items that this machine begins with cannot be written: " + err.Error())
 		}
 	}
-	files, spared, attached := f.taken()
+	files, spared, attached, signIns := f.taken()
 	for _, file := range f.runningFiles() {
 		if slices.Contains(files, file) {
 			continue
@@ -132,6 +132,7 @@ func (f *Factory) serveAs(ctx context.Context, program, version string, tell fun
 		}
 	}
 	f.dropCopies(attached)
+	f.dropSignIns(signIns)
 	checkouts, _ := filepath.Glob(f.runtime("sessions", "*", "checkout"))
 	for _, dir := range checkouts {
 		if !slices.Contains(spared, filepath.Base(filepath.Dir(dir))) {

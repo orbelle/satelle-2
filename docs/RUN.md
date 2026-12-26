@@ -1893,7 +1893,7 @@ package is private: sign in to `ghcr.io` with a GitHub token that has
 | `SATELLE_AGENT_SIGNIN_KEY` | The private half of a key of `satelle key new NAME --work --factory FACTORY --to COMMAND`, which signs machines in only to work for that factory. [A container that leads](#a-container-that-leads) needs another key. Without it, a pass is read from the standard input. |
 | `SATELLE_DOES` | Optional, and only `lead`: the container [leads](#a-container-that-leads). Without it the container hands the role of prime back. |
 | `SATELLE_REMOTE` | The ID that a factory gave the machine when it [started it](#remotes). Needed with a pass. |
-| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git gives it only to the host of `SATELLE_FACTORY_URL`, and never over plain http. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
+| `SATELLE_GIT_TOKEN` | Optional: the token for git over https. Git and `gh` sign in with it, `gh` in the commands of steps and gates. It goes only to the host of `SATELLE_FACTORY_URL`, and never over plain http. A secret of the step or gate that signs `gh` in goes before it. When it ends, start the container again with a new one. One that may only read is enough for gates and for commands without `writes`, see "A token that only reads" under [Remotes](SUBSTRATE.md#remotes). |
 | `SATELLE_HEALTH_PORT` | Optional: the port, from 1 to 65535, on which the worker answers [whether it is well](#whether-a-worker-is-well). Without it the worker listens on nothing. |
 | those of `agents.NAME.sign_in` | What each agent program signs in with. |
 

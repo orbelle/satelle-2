@@ -435,7 +435,7 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	w.holdsWhatAWorkerNeeds(image)
 
 	files := map[string]string{"claude": agentProgram("claude", "CODER_KEY", coderKey, "READER_KEY"),
-		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill}
+		"grok.tar.gz": packed(t, "grok-7.1/bin/grok", agentProgram("grok", "READER_KEY", readerKey, "CODER_KEY")), "quill": quill, "gh": testutil.Gh}
 	tools := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		io.WriteString(w, files[strings.TrimPrefix(r.URL.Path, "/")])
 	}))
@@ -445,6 +445,8 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	tool := func(name, file, more string) string {
 		return fmt.Sprintf("[tools.%s]\nurl = \"%s/%s\"\nsha256 = \"%x\"\n%s\n", name, toolURL, file, sha256.Sum256([]byte(files[file])), more)
 	}
+	asksGh := fmt.Sprintf("signed=$(gh auth token --hostname %s)\ntest \"$(printf %%s \"$signed\" | sha256sum | cut -c 1-64)\" = %x\nif gh auth token --hostname github.com; then exit 1; fi\n",
+		repositories.address, sha256.Sum256([]byte(gitToken)))
 	flow := func(name, second string) string {
 		return fmt.Sprintf("name = %q\nstart = \"first\"\n[steps.first]\nagent = \"coder\"\nskill = \"do\"\nwrites = [\"**\"]\npass = \"second\"\n[steps.second]\n%s\npass = \"last\"\n[steps.last]\nend = true\n", name, second)
 	}
@@ -459,15 +461,16 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 	git(t, child, "remote", "add", "origin", bare)
 	git(t, bare, "config", "http.receivepack", "true")
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[people]\nann = [\"owner\"]\n",
+		"satelle.toml": "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nurl = \"" + gitURL + "/child.git\"\n[secrets.UNUSED]\ncommand = \"unused\"\n[people]\nann = [\"owner\"]\n",
 		"agents.toml": "[agents.coder]\nprogram = \"claude\"\nmodel = \"one\"\nfamily = \"one\"\nlimit = \"2h\"\nsign_in = [\"CODER_KEY\"]\n" +
 			"[agents.reader]\nprogram = \"grok\"\nmodel = \"two\"\nfamily = \"two\"\nlimit = \"2h\"\nsign_in = [\"READER_KEY\"]\n",
-		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]"),
+		"tools.toml":           tool("claude", "claude", "version = \"7.1\"") + tool("grok", "grok.tar.gz", "version = \"7.1\"\nbin = [\"grok-7.1/bin/grok\"]") + tool("quill", "quill", "version = \"3.2\"\ncheck = [\"version\"]") + tool("gh", "gh", "version = \"2.108.0\""),
 		"workflows/small.toml": flow("small", "command = \"work\"\ngates = [\"seen\"]"),
 		"workflows/held.toml":  flow("held", "command = \"hold\""),
 		"workflows/rules.toml": "[gates.seen]\nreview = \"do\"\nagents = [\"reader\"]\n[[workflows.rule]]\nworkflow = \"held\"\ncategory = \"held\"\n[[workflows.rule]]\nworkflow = \"small\"\n",
-		"scripts/work":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
-		"scripts/hold":         "#!/bin/sh\nset -e\ntest -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
+		"scripts/unused":       "#!/bin/sh\nexit 1\n",
+		"scripts/work":         "#!/bin/sh\nset -e\n" + asksGh + "echo \"signed in with $signed\"\ntest -e \"made-$SATELLE_ITEM\"\nquill > written\ngit add written\ngit commit --quiet -m written\n",
+		"scripts/hold":         "#!/bin/sh\nset -e\n" + asksGh + "test -e \"made-$SATELLE_ITEM\"\nwhile test ! -e \"$HOME/open\"; do sleep 0.1; done\n",
 	})
 	m.login()
 	m.ok("join", "--as", "lead", "--no-service")
@@ -514,6 +517,9 @@ func TestAMachineWithNobodyPresentBecomesAWorkerDoesAStoryAndLeaves(t *testing.T
 
 	if ports := first.listening(); len(ports) != 0 {
 		t.Errorf("without a port for its health the worker listens on %v", ports)
+	}
+	if said := first.satelle("log", "--json"); !strings.Contains(said, "signed in with [hidden]") {
+		t.Errorf("the log does not say that gh is signed in in a step:\n%s", said)
 	}
 	lines := first.commandLines()
 	if !strings.Contains(lines, "satelle serve") {
