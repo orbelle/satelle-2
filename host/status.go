@@ -46,6 +46,7 @@ type Status struct {
 	Agents       []cloud.Agent
 	Machine      *cloud.Load     `json:",omitempty"`
 	Labels       []string        `json:",omitempty"`
+	Stories      *Stories        `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -68,6 +69,35 @@ type Status struct {
 	Attached []Attachments `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
+}
+
+type Stories struct {
+	Max  int
+	UpTo int `json:",omitempty"`
+	Now  int
+}
+
+func (s Stories) String() string {
+	text := engine.RunningMax + " " + engine.StoriesSaid(s.Max, s.UpTo)
+	if s.Now != 0 {
+		text += fmt.Sprintf(", %d in force", s.Now)
+	}
+	return text
+}
+
+func (f *Factory) storiesOf(c Config, r engine.Running, h cloud.Host) (s Stories) {
+	s.Max, s.UpTo = r.Stories(h.Machine)
+	o, _ := offered(h)
+	switch {
+	case h.Gone || !h.Serves || h.TakesNone() || h.Cannot() != "":
+	case h.This:
+		s.Now, _ = f.allows(c)
+	case o.Load != nil:
+		s.Now = o.Load.Number
+	default:
+		s.Now = o.Items
+	}
+	return s
 }
 
 type Strayed struct {
@@ -259,7 +289,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			said, prime = waits(joined.Hosts)
 		}
 	}
-	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
+	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
 	if now, err := f.served(); serving && err == nil {
@@ -274,9 +304,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
 	var named []string
-	limited, running := map[piece]bool{}, f.inForce(c.written)
+	limited, running := map[piece]bool{}, f.inForce(c)
 	var parallel engine.Parallel
-	if running.Paced = c.Parallel != nil; running.Paced {
+	if c.Parallel != nil {
 		parallel = f.parallel(c)
 	}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
@@ -458,14 +488,17 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
-		joined.Labels = map[int64][]string{}
+		joined.Labels, joined.Stories = map[int64][]string{}, map[int64]Stories{}
 		for _, h := range joined.Hosts {
 			if labels := f.labelsOf(h); len(labels) != 0 {
 				joined.Labels[h.ID] = labels
 			}
+			joined.Stories[h.ID] = f.storiesOf(c, running, h)
 		}
 	} else {
 		s.Labels = f.labelsOf(cloud.Host{This: true})
+		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
+		s.Stories = &of
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {

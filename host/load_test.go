@@ -59,16 +59,16 @@ type driven struct {
 	t      *testing.T
 	g      governor
 	limits *Limits
-	most   int
-	now    time.Time
-	start  time.Time
-	why    string
-	by     string
+	bounds
+	now   time.Time
+	start time.Time
+	why   string
+	by    string
 }
 
 func drive(t *testing.T, most int, down, up time.Duration) *driven {
 	start := time.Now()
-	return &driven{t: t, most: most, now: start, start: start,
+	return &driven{t: t, bounds: bounds{most: most}, now: start, start: start,
 		limits: &Limits{CPU: 80, Memory: 10, Pressure: Pressure{IO: 20}, Down: engine.Duration(down), Up: engine.Duration(up)}}
 }
 
@@ -76,9 +76,9 @@ func (d *driven) reads(cpu float64) int { return d.sees(cloud.Measure{Name: cpuU
 
 func (d *driven) sees(m ...cloud.Measure) int {
 	d.t.Helper()
-	l := d.g.next(d.now, d.limits, d.most, m)
+	l := d.g.next(d.now, d.limits, d.bounds, m)
 	d.now = d.now.Add(measuring)
-	if l.Number < 1 || l.Number > d.most || l.Most != d.most || l.Why == "" {
+	if l.Number < 1 || l.Number > l.Most || l.Most != d.highest(l.Number) || l.Dynamic != d.dynamic || l.Why == "" {
 		d.t.Fatalf("%+v", l)
 	}
 	if d.why, d.by = l.Why, l.By; l.Number == l.Most && l.By != "" {
@@ -235,76 +235,149 @@ func TestTheLoadIsRenewedAtMostEvery15Seconds(t *testing.T) {
 	}
 }
 
-func TestAMachineWhoseLoadIsNotJudgedTakesAllItsItems(t *testing.T) {
-	const (
-		judged    = "machine.load"
-		assumed   = "parallel"
-		paced     = "parallel without a limit"
-		pressure  = "machine.pressure"
-		unlimited = "no limit"
-	)
-	limits := map[string]string{
-		unlimited: "[machine]\nitems = 3\n",
-		judged:    "[machine]\nitems = 3\n[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n",
-		assumed:   "[parallel]\nlimit = 3\n",
-		paced:     "[machine]\nitems = 3\n[parallel]\n",
-		pressure:  "[machine]\nitems = 3\n[machine.pressure]\ncpu = 30\n",
+func TestWithoutAHighestNumberOnlyTheLoadEndsTheRise(t *testing.T) {
+	d := drive(t, 0, 30*time.Second, 30*time.Second)
+	d.dynamic, d.holds = true, 1
+	for n := 1; n < 13; n++ {
+		d.expect(50, n, n, n+1)
+		d.holds = n + 1
 	}
-	for name, c := range map[string]struct {
-		machines string
-		with     []string
-		all      bool
-	}{
-		"dynamic is false":          {"[machines.\"this.lan\"]\ndynamic = false\n", []string{judged, assumed, paced, pressure}, true},
-		"dynamic is true":           {"[machines.\"this.lan\"]\ndynamic = true\n", []string{judged}, false},
-		"the key is left out":       {"[machines.\"this.lan\"]\nalias = \"desk\"\n", []string{judged, assumed, paced, pressure, unlimited}, false},
-		"only another one is named": {"[machines.other]\ndynamic = false\n", []string{judged}, false},
-	} {
-		for _, of := range c.with {
-			t.Run(name+" with "+of, func(t *testing.T) {
-				w := newTrial(t)
-				proc(t)
-				w.edit(configFile, "[machine]\nitems = 2\n", limits[of])
-				write(t, filepath.Join(w.Root, folder, machinesFile), c.machines)
-				git(t, w.Root, "add", "--all")
-				git(t, w.Root, "commit", "--quiet", "-m", "Set the machines")
-				w.apply()
-				w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
-				write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
-				start := time.Now()
-				items, refused := 3, of == pressure && !c.all
-				if (of == judged || of == assumed || of == paced) && !c.all {
-					items = 1
-				}
-				config, err := w.Config(t.Context())
-				must(t, err)
-				w.left(1, start.Add(-5*time.Minute))
-				w.recall(false, start)
-				if got := w.number(config); got != items {
-					t.Errorf("it begins with %d items, and not %d", got, items)
-				}
-				for i := range 12 {
-					stat(t, 100*i, 0)
-					must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
-				}
-				must(t, w.learn(t.Context()))
-				var o offer
-				must(t, json.Unmarshal(w.offer(t.Context()), &o))
-				why, full := w.room(t.Context(), engine.Action{Item: "sto_1"})
-				if got := w.number(config); got != items || o.Items != items {
-					t.Errorf("it takes %d items and offers %d, and not %d", got, o.Items, items)
-				}
-				if full != refused || (o.Full != "") != refused {
-					t.Errorf("it has no room: %t (%s), and offers %q", full, why, o.Full)
-				}
-				if said := o.Load.Why == "machine.dynamic is false for this machine"; said != c.all {
-					t.Errorf("the reason of the number is %q", o.Load.Why)
-				}
-				if o.Load.Measures[0] != (cloud.Measure{Name: cpuUse, Value: 100}) {
-					t.Errorf("the load is not shown: %+v", o.Load.Measures)
-				}
-			})
+	d.expect(90, 13, 13, 12, 12, 12, 11)
+	for range 60 {
+		d.reads(90)
+	}
+	d.expect(90, 1, 1)
+	d.expect(50, 1)
+
+	w := newSmall(t)
+	proc(t)
+	w.stories(-1)
+	w.parallel("", "")
+	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
+		w.count(id, 1)
+	}
+	now := time.Now()
+	w.recall(false, now)
+	var numbers []int
+	for i := range 11 {
+		stat(t, 100*i, 0)
+		must(t, w.measure(t.Context(), now.Add(time.Duration(i)*measuring)))
+		numbers = append(numbers, w.offers().Items)
+	}
+	if !slices.Equal(numbers, []int{3, 3, 3, 3, 3, 2, 2, 2, 2, 2, 1}) {
+		t.Errorf("a hot machine without any limit of its own offers %v", numbers)
+	}
+}
+
+func (w *trial) offers() (o offer) {
+	w.t.Helper()
+	must(w.t, json.Unmarshal(w.offer(w.t.Context()), &o))
+	return o
+}
+
+func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
+	begins := func(t *testing.T, most int) (w *trial, offers func(rounds, want int)) {
+		w = newSmall(t)
+		proc(t)
+		w.stories(most)
+		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"15s\", up = \"30s\" }\n")
+		w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
+		now, all := time.Now(), 0
+		w.recall(false, now)
+		return w, func(rounds, want int) {
+			t.Helper()
+			for range rounds {
+				now, all = now.Add(measuring), all+100
+				stat(t, 0, all)
+				must(t, w.measure(t.Context(), now))
+			}
+			if o := w.offers(); o.Items != want || o.Load.Number != want {
+				t.Fatalf("it offers %d of %+v, and not %d", o.Items, o.Load, want)
+			}
 		}
+	}
+	t.Run("idle from its start", func(t *testing.T) {
+		_, offers := begins(t, -1)
+		offers(40, 1)
+	})
+	t.Run("full and then with one place free", func(t *testing.T) {
+		w, offers := begins(t, -1)
+		w.count("sto_1", 1)
+		w.count("sto_2", 1)
+		w.recall(false, time.Now())
+		offers(3, 2)
+		offers(1, 3)
+		offers(40, 3)
+		w.count("sto_2", -1)
+		w.count("sto_1", -1)
+		offers(40, 3)
+	})
+	t.Run("its number is taken away", func(t *testing.T) {
+		w, offers := begins(t, -1)
+		w.sets("", "max_stories=8")
+		w.left(8, time.Now())
+		w.recall(false, time.Now())
+		offers(1, 8)
+		w.sets("", "max_stories=-1")
+		must(t, w.measure(t.Context(), time.Now()))
+		if o := w.offers(); o.Items != 1 {
+			t.Errorf("before the next measurement it offers %d", o.Items)
+		}
+		offers(40, 1)
+	})
+	t.Run("it starts again after a number was taken away", func(t *testing.T) {
+		w, offers := begins(t, -1)
+		w.left(8, time.Now())
+		w.recall(false, time.Now())
+		offers(40, 1)
+	})
+}
+
+func TestAMachineWithANumberTakesFewerOnlyForALimitThatHolds(t *testing.T) {
+	for name, c := range map[string]struct {
+		limits  string
+		items   int
+		refused bool
+	}{
+		"no limit":                 {"", 3, false},
+		"machine.load":             {"[machine.load]\ncpu = 80\ndown = \"15s\"\nup = \"1m\"\n", 1, false},
+		"parallel":                 {"[parallel]\nlimit = 3\n", 1, false},
+		"parallel without a limit": {"[parallel]\n", 1, false},
+		"machine.pressure":         {"[machine.pressure]\ncpu = 30\n", 3, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			w := newTrial(t)
+			proc(t)
+			w.stories(3)
+			w.parallel("[machine]\n", "[machine]\n"+c.limits)
+			w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}})
+			write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
+			start := time.Now()
+			config, err := w.Config(t.Context())
+			must(t, err)
+			w.left(1, start.Add(-5*time.Minute))
+			w.recall(false, start)
+			if got := w.number(config); got != c.items {
+				t.Errorf("it begins with %d items, and not %d", got, c.items)
+			}
+			for i := range 12 {
+				stat(t, 100*i, 0)
+				must(t, w.measure(t.Context(), start.Add(time.Duration(i)*measuring)))
+			}
+			must(t, w.learn(t.Context()))
+			o := w.offers()
+			why, full := w.room(t.Context(), engine.Action{Item: "sto_1"})
+			if got := w.number(config); got != c.items || o.Items != c.items {
+				t.Errorf("it takes %d items and offers %d, and not %d", got, o.Items, c.items)
+			}
+			if full != c.refused || (o.Full != "") != c.refused {
+				t.Errorf("it has no room: %t (%s), and offers %q", full, why, o.Full)
+			}
+			if o.Load.Measures[0] != (cloud.Measure{Name: cpuUse, Value: 100}) {
+				t.Errorf("the load is not shown: %+v", o.Load.Measures)
+			}
+		})
 	}
 }
 
@@ -323,8 +396,8 @@ func (w *trial) kept() (l cloud.Load) {
 
 func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
 	const (
-		judged  = "items = 4\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n"
-		assumed = "items = 4\n[parallel]\nlimit = 4\n"
+		judged  = "[machine]\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n"
+		assumed = "[machine]\n[parallel]\nlimit = 4\n"
 	)
 	for name, c := range map[string]struct {
 		config string
@@ -348,7 +421,8 @@ func TestAMachineBeginsWithThePlacesItHadOrTheItemsItStillHas(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			w := newSmall(t)
 			proc(t)
-			w.parallel("items = 2\n", c.config)
+			w.stories(4)
+			w.parallel("[machine]\n", c.config)
 			for i := range c.items {
 				id := fmt.Sprintf("sto_%d", i+1)
 				must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
@@ -382,7 +456,8 @@ func TestTheNumberMovesByOneFromWhereItBegan(t *testing.T) {
 	begins := func(t *testing.T) (w *trial, reads func(busy, want int, says bool)) {
 		w = newSmall(t)
 		proc(t)
-		w.parallel("items = 2\n", "items = 4\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n")
+		w.stories(4)
+		w.parallel("[machine]\n", "[machine]\nload = { cpu = 80, down = \"30s\", up = \"45s\" }\n")
 		now, all, used := time.Now(), 0, 0
 		w.left(2, now.Add(-time.Minute))
 		w.recall(false, now)
@@ -421,7 +496,8 @@ func TestTheNumberMovesByOneFromWhereItBegan(t *testing.T) {
 	t.Run("the machine may take fewer", func(t *testing.T) {
 		w, reads := begins(t)
 		reads(50, 2, true)
-		w.parallel("items = 4\n", "items = 1\n")
+		w.stories(1)
+		w.parallel("", "")
 		reads(50, 1, false)
 	})
 }
@@ -452,7 +528,9 @@ func TestAMachineThatWasAwayCountsOnlyTheItemsThatTheOthersLeftIt(t *testing.T) 
 func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 	w := newSmall(t)
 	proc(t)
-	w.apply()
+	w.stories(-1)
+	w.parallel("", "")
+	w.sets("", "max_stories=2")
 	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
 	now := time.Now()
 	offers := func(items int, full bool) {
@@ -465,9 +543,9 @@ func TestAChangedSettingIsOfferedWithoutAnotherLookAtTheMachine(t *testing.T) {
 		}
 	}
 	offers(2, false)
-	w.sets("", "machine.items=1")
+	w.sets("", "max_stories=1")
 	offers(1, false)
-	w.sets("", "machine.items=5")
+	w.sets("", "max_stories=5")
 	offers(5, false)
 	write(t, filepath.Join(procDir, "pressure", "cpu"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
 	w.sets("", "machine.pressure.cpu=30")

@@ -390,6 +390,7 @@ type Load struct {
 	Most     int       `json:"most"`
 	Why      string    `json:"why"`
 	By       string    `json:"by,omitempty"`
+	Dynamic  bool      `json:"dynamic,omitempty"`
 }
 
 type Measure struct {
@@ -529,6 +530,13 @@ func (h Host) TakesLess() (why []string) {
 }
 
 func (l Load) Takes() string {
+	if l.Dynamic && l.Number == l.Most {
+		items := "items"
+		if l.Number == 1 {
+			items = "item"
+		}
+		return fmt.Sprintf("takes %d %s at once, dynamic: %s", l.Number, items, l.Why)
+	}
 	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
 }
 

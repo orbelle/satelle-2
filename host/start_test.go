@@ -111,7 +111,7 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	stage := t.TempDir()
 	w := newSmall(t)
 	bare := w.remote("")
-	w.edit(configFile, "items = 2", "items = 1")
+	w.edit(machinesFile, "max_stories = 2", "max_stories = 1")
 	w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "\"small\"\npass", "\"hold\"\npass", 1), "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
 	back := s.member(w, false)
 	of := w.clone()

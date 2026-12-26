@@ -713,13 +713,13 @@ func TestASettingFromTheWebIsRecordedAsThePersonOnceAndHoldsOnTheMachine(t *test
 		must(t, err)
 		return events[len(events)-1], len(events)
 	}
-	set := act("act_set", name, "machine.items=3")
+	set := act("act_set", name, "max_stories=1")
 	must(t, w.obey(t.Context(), []cloud.Act{set}))
 	e, before := last()
 	if e.Operation != engine.OpRunningSet || e.Actor != "ann" || e.ActorKind != ledger.KindPerson || e.Host != cloud.Web || e.Session != "act_set" {
 		t.Errorf("the event is %+v", e)
 	}
-	if items := w.on(name).Machine.Items; items != 3 {
+	if items := w.on(name).Machine.Most; items != 1 {
 		t.Errorf("the machine takes %d", items)
 	}
 	must(t, w.obey(t.Context(), []cloud.Act{set}))
@@ -730,11 +730,11 @@ func TestASettingFromTheWebIsRecordedAsThePersonOnceAndHoldsOnTheMachine(t *test
 	if e, _ := last(); e.Operation != cloud.OpRefused || !strings.Contains(e.Evidence, "it needs down and up") {
 		t.Errorf("a limit that does not hold alone is answered with %+v", e)
 	}
-	must(t, w.obey(t.Context(), []cloud.Act{act("act_back", name, "machine.items=")}))
+	must(t, w.obey(t.Context(), []cloud.Act{act("act_back", name, "max_stories=")}))
 	if e, _ := last(); e.Operation != engine.OpRunningSet {
 		t.Errorf("taking it back is answered with %+v", e)
 	}
-	if _, own := w.inForce(nil).Own(engine.RunningItems, name); own {
+	if _, own := w.inForce(Config{}).Own(engine.RunningMax, name); own {
 		t.Error("the value of the machine was not taken back")
 	}
 }
@@ -958,7 +958,7 @@ cy = ["user"]
 		{move("act_client", "Claude for cy", "cy"), "change"},
 		{cloud.Act{ID: "act_raise", By: "cy", What: cloud.ActRaise, To: "sto_2", For: 1}, "change"},
 		{cloud.Act{ID: "act_reply", By: "bo", What: cloud.ActReply, For: action, Answer: engine.ReplyDone}, "answer"},
-		{cloud.Act{ID: "act_set", By: "bo", What: cloud.ActSetting, Reason: "why", Settings: []cloud.Setting{{Key: engine.RunningItems, To: "2"}}}, "answer"},
+		{cloud.Act{ID: "act_set", By: "bo", What: cloud.ActSetting, Reason: "why", Settings: []cloud.Setting{{Key: engine.RunningMax, To: "2"}}}, "answer"},
 	} {
 		if e, said := made(c.act); e.Operation != cloud.OpRefused || !strings.Contains(said.Reason, "this needs the right "+c.right) || said.ByRole != "" {
 			t.Errorf("%s: %s %s, and not a refusal with the right %s", c.act.ID, e.Operation, e.Evidence, c.right)

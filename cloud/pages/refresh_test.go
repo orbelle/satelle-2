@@ -856,13 +856,13 @@ func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
-	w.sets(patron, "I work at it", "nuc", "machine.items=4")
+	w.sets(patron, "I work at it", "nuc", "max_stories=4")
 	d := w.desk(home + "machines/machine-4")
 	const tick = "document.querySelector('.settings [name=back]')"
 	follows := func(what, value, now string) {
 		t.Helper()
 		d.requests()
-		d.change(func() { w.sets(patron, "it is hot", "nuc", "machine.items="+value) })
+		d.change(func() { w.sets(patron, "it is hot", "nuc", "max_stories="+value) })
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("%s: the page asks for %q", what, got)
 		}

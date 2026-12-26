@@ -39,7 +39,7 @@ func TestAPersonAnswersTheQuestionOfAGateByEitherCommand(t *testing.T) {
 
 func TestTheQuestionOfAGateReachesTheOwnerWithARecommendation(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, append([]string{"satelle.toml", "items = 4", orchestrated}, worded...)...)
+	w := newWorld(t, append([]string{"machines.toml", "max_stories = 4", "max_stories = 1", "satelle.toml", "[machine]\n", orchestrated}, worded...)...)
 	id := w.story("Part one", part("one", "2", "2"), risky)
 	w.serve()
 	open := w.action(id)

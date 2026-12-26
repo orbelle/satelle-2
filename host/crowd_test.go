@@ -96,7 +96,7 @@ func TestReadyWorkIsShortOfRoomOnlyWhenNoMachineHasAPlaceForItForLongEnough(t *t
 	other(busy)
 	asks("without the key", false, nil)
 
-	w.parallel("items = 2\n", "items = 2\nroom_after = \"15m\"\n")
+	w.parallel("[machine]\n", "[machine]\nroom_after = \"15m\"\n")
 	settle()
 	asks("all are full", true, nil)
 	other(free)
@@ -183,7 +183,7 @@ func TestThePrimeTellsTheOtherMachinesThatWorkWaitsForAPlaceUntilItHasOne(t *tes
 func TestAMachineThatTakesNothingForItsLoadIsNamedWhileItemsWait(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
-	w.parallel("items = 2\n", "items = 2\nroom_after = \"15m\"\n")
+	w.parallel("[machine]\n", "[machine]\nroom_after = \"15m\"\n")
 	for _, id := range []string{"sto_1", "sto_2"} {
 		must(t, w.Book.Create(id, engine.Created{Title: id, Repository: "child"}, ann))
 	}
@@ -240,7 +240,7 @@ func TestAMachineThatTakesNothingForItsLoadIsNamedWhileItemsWait(t *testing.T) {
 func TestAMachineThatIsAloneOffersThatItsLoadLetsItTakeNothing(t *testing.T) {
 	proc(t)
 	w := newSmall(t)
-	w.parallel("items = 2\n", "items = 2\npressure = { io = 20 }\n")
+	w.parallel("[machine]\n", "[machine]\npressure = { io = 20 }\n")
 	write(t, filepath.Join(procDir, "pressure", "io"), "some avg10=90.00 avg60=1.00 avg300=0.00 total=1\n")
 	c, err := w.Config(t.Context())
 	must(t, err)

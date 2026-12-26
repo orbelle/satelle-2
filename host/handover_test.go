@@ -412,7 +412,7 @@ func TestWhatHasNotStartedYetDoesNotHoldTheChangeUp(t *testing.T) {
 	t.Parallel()
 	stage := t.TempDir()
 	m := alone(t, map[string]string{
-		configFile:             "name = \"trial\"\n[machine]\nitems = 2\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
+		configFile:             "name = \"trial\"\n[machine]\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
 		"workflows/small.toml": "name = \"small\"\nstart = \"first\"\n[steps.first]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"\n[steps.last]\nend = true\n",
 		"scripts/one":          "#!/bin/sh\ntouch " + stage + "/asked\nwhile [ ! -e " + stage + "/open ]; do sleep 0.1; done\necho the-value-of-one-5512\n",
 		"scripts/small":        "#!/bin/sh\necho ran >> " + stage + "/ran\n",

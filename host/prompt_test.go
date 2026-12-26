@@ -13,7 +13,7 @@ import (
 
 func TestAnAgentAndAReviewerGetAMessageAsTheWordsOfTheMemberWithTheirRole(t *testing.T) {
 	w := newTrial(t)
-	w.edit(configFile, "items = 2", "items = 2\n[roles]\nuser = [\"ask\"]\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\n[people]\nann = [\"admin\"]\ncy = [\"user\"]")
+	w.edit(configFile, "[machine]\n", "[machine]\n[roles]\nuser = [\"ask\"]\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\n[people]\nann = [\"admin\"]\ncy = [\"user\"]\n")
 	git(t, w.Root, "commit", "--quiet", "-am", "Roles")
 	w.apply()
 	w.story("sto_1", "child")

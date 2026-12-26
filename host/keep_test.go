@@ -42,7 +42,7 @@ func TestWhatAStepLeftRunningHasEndedWhenItsResultIsRecorded(t *testing.T) {
 	at := t.TempDir()
 	const id = "sto_left"
 	m := alone(t, agentWork(
-		configFile, "name = \"trial\"\n[machine]\nitems = 2\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
+		configFile, "name = \"trial\"\n[machine]\n[secrets.ONE]\ncommand = \"one\"\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n",
 		"workflows/small.toml", strings.Replace(works, "pass = \"last\"\n", "pass = \"second\"\n[steps.second]\ncommand = \"small\"\nsecrets = [\"ONE\"]\ngates = [\"seen\"]\npass = \"last\"\n", 1),
 		"workflows/rules.toml", seen,
 		"scripts/one", "#!/bin/sh\nleave "+at+"/secret\necho the-value-of-one-5513\n",

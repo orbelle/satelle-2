@@ -505,19 +505,26 @@ earlier program refuses a ledger with a record that it does not know.
 
 ## Change how much runs
 
-How many items a machine takes, whether its load is judged and by which limits, the
+How many stories a machine takes, by which limits its load is judged, the
 hard limit of the factory, and whether a remote is on are running settings. They are
 changed while the factory works:
 
 ```sh
 satelle setting                                               # all of them, who set each and when
 satelle setting --machine nuc                                 # those that hold on that machine
-satelle setting machine.items=4 --machine nuc "I work at it"  # for one machine
-satelle setting machine.items=8 "The others have room"        # for every machine that has none of its own
-satelle setting machine.items= --machine nuc "I am away"      # take that of the machine back
+satelle setting max_stories=4 --machine nuc "I work at it"    # for one machine
+satelle setting max_stories=8 "The others have room"          # for every machine that has none of its own
+satelle setting max_stories=-1 --machine nuc "I am away"      # its load decides
+satelle setting max_stories= --machine nuc "As the others"    # take that of the machine back
 satelle setting remotes.box.on=false "The provider is down"
 satelle setting remotes.box.limit=1 "Fewer for a while"       # not more than remotes.toml says
 ```
+
+With `-1`, which holds where nothing is set, the load of a machine decides: it takes one more while all its places are
+taken and it is within its limits, and one less while it is not. The most stories of a machine is `max_stories` in
+`machines.toml`, for all machines or for one: a commit changes it, and it counts from its apply. The running setting
+moves within that number. One above it is refused, and one from before that is above it does not count.
+See [How many items a machine takes](SUBSTRATE.md#how-many-items-a-machine-takes).
 
 The most machines that a remote may have is `limit` in `remotes.toml`: a commit changes it, and it counts from its
 apply. The running setting `remotes.NAME.limit` is for having fewer. One above the file is refused, and one from
@@ -536,7 +543,8 @@ before that is above it does not count. A remote without `limit` in the file goe
   goes on: a machine with more than it may take gets nothing new until it has less.
 - Settings that hold only together are set together, as `machine.load.cpu=70
   machine.load.down=1m machine.load.up=3m`.
-- `satelle status` lists each one that is not the usual one.
+- `satelle status` lists each one that is not the usual one. For each machine it says `max_stories`, with `dynamic` for
+  `-1`, beside the number in force: `max_stories dynamic up to 6, 3 in force`.
 - `satelle status` and `satelle setting` say of the number of a remote whether it comes from `remotes.toml` or from a
   running setting.
 - [Running settings](SUBSTRATE.md#running-settings) has every key and what holds without it.
@@ -556,16 +564,32 @@ and `remotes.toml`. Move over in this order:
    taken over from it before, take that back, or it holds when `limit` is raised:
    `satelle setting remotes.NAME.limit= REASON`.
 
+**From `machine.items` and `machine.dynamic` to `max_stories`.** One value has taken the place of the two. Change over in
+this order:
+
+1. Update every machine, and then the server. In between, the page Machines of the older server still offers the old
+   settings, and the prime refuses them and names `max_stories`.
+2. With the update the old numbers stop counting, those in the ledger and those in the files, and each machine is at
+   `-1`. It goes on with at most one story more than it works on, and its load decides from there. Where a number is
+   wanted, set it now: `satelle setting max_stories=4 "What a machine bears"`. A machine with an earlier program does not
+   know this setting, and goes on with the old number until it is updated.
+3. Only when all machines and the server run this release, write `max_stories` in `machines.toml`, and apply. A program
+   from before cannot read a `machines.toml` with this key: its machine takes no work, and an older server cannot show
+   the most that the file says. A factory that has the table `machines` in `satelle.toml` moves its names to
+   `machines.toml` first.
+4. `satelle check` names `machine.items` in `satelle.toml` and `dynamic` in `machines.toml` as keys without effect. They
+   stop nothing. Take them out, and apply.
+
 **Without one number for the whole factory.** `parallel.limit` holds the whole factory down, also when a machine joins. To
 let each machine add its own places instead, change over in this order:
 
 1. Update every machine first. A prime of an earlier release then counts neither the history nor `parallel.waiting`.
-2. Set `machine.items` where it is not set. Until now `parallel.limit` counted there, and without both a machine takes 1.
+2. Set `max_stories` where a machine shall have a highest number. Without it each goes by its load alone.
 3. See that the applied `satelle.toml` has the table `parallel`. An empty one is enough, and its other keys go on.
 4. Take the hard limit back. These are the commands of 2 and 4:
 
    ```sh
-   satelle setting machine.items=4 "What a machine bears"
+   satelle setting max_stories=4 "What a machine bears"
    satelle setting parallel.limit= "The machines make the number"
    ```
 
@@ -697,9 +721,9 @@ these views, by the first that holds:
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
 Machines starts with the applied commit and the load of the groups, a bar for each with its
-count and its state. Its table has a line for each machine: the name, the alias, Dynamic, Most stories, whose it is, the
-version, the role, the places and when it was last seen. Dynamic says whether the load of the machine decides how many
-stories it takes, and Most stories how many it takes at most. Both are the values in force, wherever they were changed,
+count and its state. Its table has a line for each machine: the name, the alias, Max stories, whose it is, the
+version, the role, the places and when it was last seen. Max stories is how many it takes at most, or `dynamic` where its
+load decides, and `dynamic up to 6` where the file has a number for that. It is the value in force, wherever it was changed,
 and a dash until the prime has taken over those of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
 `code@home`, and a machine without one has a dash there. A click on a line, or Enter on its name, opens the machine
 with its [running settings](#change-how-much-runs): each value, whether it is that of this machine, that of every
@@ -2078,7 +2102,7 @@ properties:
   the container. Azure Container Apps gives a container 1 GiB with up to 0.25
   vCPU, 2 GiB up to 0.5, 4 GiB up to 1, and 8 GiB above that.
 - Memory: what the agent programs and the commands of the steps need, times the
-  items at once (`machine.items`). No least amount has been measured, so watch the
+  items at once (`max_stories`). No least amount has been measured, so watch the
   first stories.
 
 A step that needs docker cannot run where the service gives none. Azure Container

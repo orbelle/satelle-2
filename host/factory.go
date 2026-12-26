@@ -25,7 +25,7 @@ import (
 const (
 	folder       = ".satelle"
 	configFile   = "satelle.toml"
-	machinesFile = "machines.toml"
+	machinesFile = engine.MachinesFile
 	remotesFile  = engine.RemotesFile
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
@@ -53,6 +53,8 @@ type Config struct {
 	rented  string   `toml:"-"`
 
 	carried map[string][]string `toml:"-"`
+	stories map[string]int      `toml:"-"`
+	idle    []string            `toml:"-"`
 }
 
 type Session struct {
@@ -60,9 +62,10 @@ type Session struct {
 }
 
 type Named struct {
-	Alias   *string
-	Dynamic *bool
-	Labels  []string
+	Alias      *string
+	Dynamic    any
+	Labels     []string
+	MaxStories any `toml:"max_stories"`
 }
 
 type Rented struct {
@@ -86,7 +89,7 @@ type Rented struct {
 }
 
 type Machine struct {
-	Items      int
+	Items      any
 	Pressure   Pressure
 	Load       *Limits
 	ChangeWait engine.Duration `toml:"change_wait"`
@@ -98,7 +101,8 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
-	steady bool `toml:"-"`
+	Most    int  `toml:"-"`
+	Dynamic bool `toml:"-"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -397,7 +401,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	c, err := f.configs.read(dir, filesIn, configFile, machinesFile, remotesFile)
 	c.Repositories, c.Secrets = maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if err == nil {
-		c, err = c.with(f.inForce(c.written), f.fullName())
+		c, err = c.with(f.inForce(c), f.fullName())
 	}
 	c.source = commit
 	for name, r := range c.Repositories {
@@ -459,8 +463,6 @@ func filesIn(dir string) (Config, error) {
 	switch {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
-	case c.Machine.Items < 0:
-		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, engine.RunningCount.Says)
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
@@ -484,6 +486,9 @@ func filesIn(dir string) (Config, error) {
 		if err := plain("the repository", r.URL); err != nil {
 			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
 		}
+	}
+	if c.Machine.Items != nil {
+		c.unheeded(configFile, "machine.items")
 	}
 	if err := c.rents(dir); err != nil {
 		return c, err
@@ -538,12 +543,25 @@ func (c *Config) name(dir string) error {
 	if len(c.Machines) != 0 {
 		return bothHave("machines", machinesFile)
 	}
-	var file struct{ Machines map[string]Named }
+	var file struct {
+		MaxStories any `toml:"max_stories"`
+		Machines   map[string]Named
+	}
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried = map[string]string{}, map[string][]string{}
-	for name, m := range file.Machines {
+	c.Machines, c.carried, c.stories = map[string]string{}, map[string][]string{}, map[string]int{}
+	if err := c.takes("", engine.RunningMax, file.MaxStories); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
+		m := file.Machines[name]
+		if err := c.takes(name, "machines."+name+"."+engine.RunningMax, m.MaxStories); err != nil {
+			return err
+		}
+		if m.Dynamic != nil {
+			c.unheeded(machinesFile, "machines."+name+".dynamic")
+		}
 		if len(m.Labels) != 0 {
 			c.carried[name] = m.Labels
 		}
@@ -552,6 +570,22 @@ func (c *Config) name(dir string) error {
 		}
 	}
 	return wrongNames(machinesFile, c.Machines)
+}
+
+func (c *Config) takes(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	n, whole := value.(int64)
+	if _, ok := engine.RunningStories.Plain(fmt.Sprint(n)); !whole || !ok {
+		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, engine.RunningStories.Says)
+	}
+	c.stories[machine] = int(n)
+	return nil
+}
+
+func (c *Config) unheeded(file, key string) {
+	c.idle = append(c.idle, fmt.Sprintf("%s: %s has no effect: take it out, and use %s in %s or with satelle setting", file, key, engine.RunningMax, machinesFile))
 }
 
 func wrongNames(file string, machines map[string]string) error {

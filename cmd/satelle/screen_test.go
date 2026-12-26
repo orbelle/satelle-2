@@ -285,6 +285,26 @@ func TestStatusShowsTheLoadAndWhy(t *testing.T) {
 	said("measured", "load: takes 3 of 4 items at once: cpu use is 93% and the most is 80%", "cpu use 93%, io pressure cannot be read")
 }
 
+func TestStatusSaysMaxStoriesBesideTheNumberInForce(t *testing.T) {
+	t.Parallel()
+	s := busy()
+	s.Joined.Hosts = []cloud.Host{{ID: 1, Machine: "nuc", Prime: true, This: true}, {ID: 2, Machine: "box"}, {ID: 3, Machine: "attic"}}
+	s.Joined.Stories = map[int64]host.Stories{1: {Max: -1, Now: 3}, 2: {Max: -1, UpTo: 4, Now: 2}, 3: {Max: 4}}
+	text := printed(s)
+	for _, want := range []string{`\nmax_stories dynamic, 3 in force\n`, `\n  nuc .*  max_stories dynamic, 3 in force`, `\n  box .*  max_stories dynamic up to 4, 2 in force`, `\n  attic .*  max_stories 4(  .*)?\n`} {
+		if !regexp.MustCompile(want).MatchString(text) {
+			t.Errorf("status of the machines does not say %q:\n%s", want, text)
+		}
+	}
+	s.Joined, s.Stories = nil, &host.Stories{Max: 4, Now: 3}
+	s.Machine = &cloud.Load{Number: 3, Most: 3, Why: "all is within the limits", Dynamic: true}
+	for _, want := range []string{"\nmax_stories 4, 3 in force\n", "\nload: takes 3 items at once, dynamic: all is within the limits\n"} {
+		if text := printed(s); !strings.Contains(text, want) {
+			t.Errorf("status of a machine alone does not say %q:\n%s", want, text)
+		}
+	}
+}
+
 func TestStatusSaysWhyAMachineTakesNothing(t *testing.T) {
 	t.Parallel()
 	s := busy()
@@ -420,7 +440,7 @@ func TestStatusMarksStoriesOnAnotherCommit(t *testing.T) {
 	if out := w.ok("status"); !strings.Contains(out, "applied "+first[:12]+" of "+date+": "+title) || strings.Contains(out, "on commit") {
 		t.Errorf("status says\n%s", out)
 	}
-	w.edit("satelle.toml", "items = 4", "items = 5")
+	w.edit("machines.toml", "max_stories = 4", "max_stories = 5")
 	w.commit(w.factory, "The next one")
 	w.ok("apply")
 	s := w.status()

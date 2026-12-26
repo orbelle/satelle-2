@@ -142,19 +142,35 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 	if p.Limit != 0 {
 		return p
 	}
-	r, came := f.inForce(c.written), map[string]int{}
+	r, came := f.inForce(c), map[string]int{}
+	var has map[string]map[string][]engine.Action
+	adds := func(most, number int, who string) int {
+		if most != 0 {
+			return most
+		}
+		if has == nil {
+			has = f.has(c)
+		}
+		return max(number, len(has[who]))
+	}
 	for _, h := range f.role.known() {
-		if _, ok := f.offerOf(h); !ok || !h.Serves || h.Gone || h.TakesNone() || h.Cannot() != "" {
+		o, ok := f.offerOf(h)
+		if !ok || !h.Serves || h.Gone || h.TakesNone() || h.Cannot() != "" {
 			continue
 		}
 		came[f.remoteAt(h)]++
-		if h.This {
-			p.Limit += c.Machine.Items
-		} else {
-			p.Limit += r.Most(h.Machine)
+		switch {
+		case h.This:
+			p.Limit += adds(c.Machine.Most, f.number(c), f.me())
+		case o.Load != nil:
+			p.Limit += adds(r.Most(h.Machine), o.Load.Number, h.Worker())
+		default:
+			p.Limit += adds(r.Most(h.Machine), o.Items, h.Worker())
 		}
 	}
-	p.Limit = cmp.Or(p.Limit, c.Machine.Items)
+	if p.Limit == 0 {
+		p.Limit = adds(c.Machine.Most, f.number(c), f.me())
+	}
 	p.Reach, p.Waiting = p.Limit, cmp.Or(p.Waiting, p.Limit)
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for name, def := range applied.Remotes() {
@@ -167,7 +183,7 @@ func (f *Factory) parallel(c Config) engine.Parallel {
 					more -= n
 				}
 			}
-			p.Reach += max(0, more) * r.Most("")
+			p.Reach += max(0, more) * max(1, r.Most(""))
 		}
 	})
 	return p
@@ -223,14 +239,16 @@ func (f *Factory) capacity(c Config) (number int, why string) {
 		whys = append(whys, said)
 	}
 	if !f.role.many() {
-		adds("this machine", f.me(), f.number(c), c.Machine.Items, f.loaded())
+		takes, most := f.allows(c)
+		adds("this machine", f.me(), takes, most, f.loaded())
 		return number, whys[0]
 	}
 	hosts := f.role.known()
 	for _, h := range hosts {
 		name, who := cloud.NameOf(hosts, h.ID), h.Worker()
 		if h.This && !h.TakesNone() {
-			adds(name, who, f.number(c), c.Machine.Items, f.loaded())
+			takes, most := f.allows(c)
+			adds(name, who, takes, most, f.loaded())
 			continue
 		}
 		o, ok := offered(h)

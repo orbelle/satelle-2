@@ -2,6 +2,7 @@ package engine
 
 import (
 	"cmp"
+	"fmt"
 	"maps"
 	"slices"
 	"strconv"
@@ -15,14 +16,18 @@ const (
 	OpRunningTaken = "running.taken"
 	OpRunningSet   = "running.set"
 
-	RunningItems    = "machine.items"
-	RunningDynamic  = "machine.dynamic"
+	RunningMax      = "max_stories"
 	RunningLimit    = "parallel.limit"
 	RunningLoad     = "machine.load."
 	RunningPressure = "machine.pressure."
 
 	AnyRemote = "NAME"
+
+	MachinesFile = "machines.toml"
+	Dynamic      = -1
 )
+
+var runningGone = []string{"machine.items", "machine.dynamic"}
 
 type RunningKind struct {
 	Says  string
@@ -33,6 +38,10 @@ var (
 	RunningCount = RunningKind{"a whole number of at least 1", func(value string) (string, bool) {
 		n, err := strconv.Atoi(value)
 		return strconv.Itoa(n), err == nil && n >= 1
+	}}
+	RunningStories = RunningKind{"-1 or a whole number of at least 1", func(value string) (string, bool) {
+		n, err := strconv.Atoi(value)
+		return strconv.Itoa(n), err == nil && (n == Dynamic || n >= 1)
 	}}
 	RunningEither = RunningKind{"true or false", func(value string) (string, bool) { return value, value == "true" || value == "false" }}
 
@@ -60,8 +69,7 @@ type RunningKey struct {
 }
 
 var RunningKeys = []RunningKey{
-	{RunningItems, RunningCount},
-	{RunningDynamic, RunningEither},
+	{RunningMax, RunningStories},
 	{RunningLoad + "cpu", runningPercentage},
 	{RunningLoad + "memory", runningPercentage},
 	{RunningLoad + "pressure.cpu", runningPercentage},
@@ -79,7 +87,9 @@ var RunningKeys = []RunningKey{
 
 var runningAssumed = map[string]string{RunningLoad + "cpu": "85", RunningLoad + "memory": "10", RunningLoad + "down": "1m", RunningLoad + "up": "3m"}
 
-func (k RunningKey) OfMachine() bool { return strings.HasPrefix(k.Name, "machine.") }
+func (k RunningKey) OfMachine() bool {
+	return k.Name == RunningMax || strings.HasPrefix(k.Name, "machine.")
+}
 
 func (k RunningKey) Of(remotes []string) (names []string) {
 	if !strings.Contains(k.Name, AnyRemote) {
@@ -92,6 +102,9 @@ func (k RunningKey) Of(remotes []string) (names []string) {
 }
 
 func RunningNamed(name string, remotes []string) (RunningKey, error) {
+	if slices.Contains(runningGone, name) {
+		return RunningKey{}, refuse("%s is no running setting any more: %s says how many stories a machine takes, and %d leaves it to the load", name, RunningMax, Dynamic)
+	}
 	var known []string
 	for _, k := range RunningKeys {
 		if slices.Contains(k.Of(remotes), name) {
@@ -160,9 +173,10 @@ type RunningValue struct {
 type runningPlace struct{ key, machine string }
 
 type Running struct {
-	Taken  bool
-	Paced  bool
-	values map[runningPlace]RunningValue
+	Taken   bool
+	Paced   bool
+	Written map[string]int
+	values  map[runningPlace]RunningValue
 }
 
 func (r Running) With(changes []RunningChange, by string, at time.Time, reason string) Running {
@@ -208,21 +222,74 @@ func (r Running) Machines() (names []string) {
 	return names
 }
 
-func (r Running) Judges(machine string) bool {
+func (r Running) Judges(machine, keys string) bool {
 	return slices.ContainsFunc(RunningKeys, func(k RunningKey) bool {
 		_, set := r.Of(k.Name, machine)
-		return set && (strings.HasPrefix(k.Name, RunningLoad) || strings.HasPrefix(k.Name, RunningPressure))
+		return set && strings.HasPrefix(k.Name, keys)
 	})
+}
+
+func (r Running) InFile(machine string) (number int, of string) {
+	if n, own := r.Written[machine]; own {
+		return n, machine
+	}
+	if n, all := r.Written[""]; all {
+		return n, ""
+	}
+	return Dynamic, ""
+}
+
+func (r Running) Stories(machine string) (most, upTo int) {
+	file, _ := r.InFile(machine)
+	v, set := r.Of(RunningMax, machine)
+	switch n, _ := strconv.Atoi(v.Value); {
+	case !set || file != Dynamic && n > file:
+		return file, 0
+	case n == Dynamic && file != Dynamic:
+		return Dynamic, file
+	default:
+		return n, 0
+	}
+}
+
+func (r Running) Counts(v RunningValue, machine string) bool {
+	most, _ := r.Stories(machine)
+	return v.Key != RunningMax || v.Value == strconv.Itoa(most)
+}
+
+func (r Running) WithStories() []string {
+	names := slices.Collect(maps.Keys(r.Written))
+	for _, v := range r.values {
+		if v.Key == RunningMax {
+			names = append(names, v.Machine)
+		}
+	}
+	slices.Sort(names)
+	return slices.DeleteFunc(slices.Compact(names), func(name string) bool { return name == "" })
+}
+
+func StoriesSaid(most, upTo int) string {
+	switch {
+	case most != Dynamic:
+		return strconv.Itoa(most)
+	case upTo != 0:
+		return fmt.Sprintf("dynamic up to %d", upTo)
+	}
+	return "dynamic"
 }
 
 func (r Running) Usual(key, machine string) string {
 	limit, _ := r.Of(RunningLimit, "")
+	most, _ := r.Stories(machine)
 	switch {
-	case key == RunningItems:
-		return cmp.Or(limit.Value, "1")
-	case key == RunningDynamic || strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
+	case key == RunningMax:
+		file, _ := r.InFile(machine)
+		return strconv.Itoa(file)
+	case strings.HasPrefix(key, "remotes.") && strings.HasSuffix(key, ".on"):
 		return "true"
-	case (limit.Value != "" || r.Paced) && !r.Judges(machine):
+	case r.Judges(machine, RunningLoad):
+		return ""
+	case most == Dynamic || (limit.Value != "" || r.Paced) && !r.Judges(machine, RunningPressure):
 		return runningAssumed[key]
 	}
 	return ""
@@ -236,8 +303,15 @@ func (r Running) Value(key, machine string) string {
 }
 
 func (r Running) Most(machine string) int {
-	most, _ := strconv.Atoi(r.Value(RunningItems, machine))
-	if limit, _ := strconv.Atoi(r.Value(RunningLimit, "")); limit != 0 {
+	most, upTo := r.Stories(machine)
+	if upTo != 0 {
+		most = upTo
+	}
+	limit, _ := strconv.Atoi(r.Value(RunningLimit, ""))
+	switch {
+	case most == Dynamic:
+		return limit
+	case limit != 0:
 		return min(most, limit)
 	}
 	return most
@@ -256,7 +330,23 @@ func (r Running) remote(name string, def Remote) Remote {
 	return def
 }
 
+func (a Applied) Runs() Running {
+	r := a.Running
+	r.Written = a.set(a.Current).MaxStories
+	return r
+}
+
 func (a Applied) Within(changes []RunningChange) error {
+	for _, c := range changes {
+		file, _ := a.Runs().InFile(c.Machine)
+		if n, _ := strconv.Atoi(c.To); c.Key == RunningMax && file != Dynamic && n > file {
+			where := c.Key
+			if c.Machine != "" {
+				where += " on " + c.Machine
+			}
+			return refuse("%s cannot be %d: the most is %d, the number in %s", where, n, file, MachinesFile)
+		}
+	}
 	for name, r := range a.set(a.Current).Remotes {
 		for _, c := range changes {
 			if most, _ := strconv.Atoi(c.To); r.Limited && c.Key == RemoteLimit(name) && most > r.Most {

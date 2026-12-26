@@ -46,15 +46,24 @@ func yes(value string) string {
 	return "no"
 }
 
-func (p page) running(m machine) (dynamic, most string) {
-	if m.Host.Machine == "" || !p.applied.Running.Taken {
-		return none, none
+func (p page) stories(m machine) string {
+	r := p.applied.Runs()
+	if m.Host.Machine == "" || !r.Taken {
+		return none
 	}
-	return yes(p.applied.Running.Value(engine.RunningDynamic, m.Host.Machine)), fmt.Sprint(p.applied.Running.Most(m.Host.Machine))
+	return heldDown(r, m.Host.Machine)
+}
+
+func heldDown(r engine.Running, machine string) string {
+	most, upTo := r.Stories(machine)
+	if most != engine.Dynamic {
+		most = r.Most(machine)
+	}
+	return engine.StoriesSaid(most, upTo)
 }
 
 func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
-	r := p.applied.Running
+	r := p.applied.Runs()
 	r.Paced = p.state.Pace.Reach != 0
 	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
 	if v, set := r.Of(key, machine); set {
@@ -65,15 +74,31 @@ func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 			s.Note = "of the factory"
 		}
 	}
-	if most := fmt.Sprint(r.Most(machine)); key == engine.RunningItems && most != s.Value {
-		s.Note = "instead of " + s.Value + ", held down by " + engine.RunningLimit + ", " + s.Note
-		s.Value = most
+	if key == engine.RunningMax {
+		s = p.storiesSet(r, s, machine)
 	}
 	switch {
 	case s.Value == "":
 		s.Value, s.Note = "not set", ""
 	case s.Choice:
 		s.Value = yes(s.Value)
+	}
+	return s
+}
+
+func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
+	most, upTo := r.Stories(machine)
+	_, of := r.InFile(machine)
+	_, written := r.Written[of]
+	switch {
+	case s.Set != nil && !r.Counts(*s.Set, machine):
+		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.MachinesFile + ", " + s.Note
+	case s.Set == nil && written:
+		s.Note = "from " + engine.MachinesFile
+	}
+	s.Value = heldDown(r, machine)
+	if said := engine.StoriesSaid(most, upTo); said != s.Value {
+		s.Note = "instead of " + said + ", held down by " + engine.RunningLimit + ", " + s.Note
 	}
 	return s
 }
@@ -91,11 +116,8 @@ func (p page) limitOf(s setting, name string) setting {
 }
 
 func labelOf(key string) string {
-	switch key {
-	case engine.RunningDynamic:
-		return "Dynamic"
-	case engine.RunningItems:
-		return "Most stories"
+	if key == engine.RunningMax {
+		return "Max stories"
 	}
 	return key
 }
@@ -189,7 +211,7 @@ func (k *kept) judgeSettings(a cloud.Act) error {
 	for _, s := range a.Settings {
 		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
 	}
-	_, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	changes, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
 	if err == nil {
 		err = k.applied.Within(changes)
 	}

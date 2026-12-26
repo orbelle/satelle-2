@@ -188,7 +188,7 @@ func TestTheLiveViewSaysWhichCommitIsInForceWithoutAskingTheServer(t *testing.T)
 	}
 	first := head()
 	is("at first", first, "")
-	w.edit(configFile, "items = 2", "items = 3")
+	w.edit(machinesFile, "max_stories = 2", "max_stories = 3")
 	git(t, w.Root, "commit", "--quiet", "-am", "More items")
 	second := head()
 	is("after a commit", first, second)

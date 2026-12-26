@@ -73,7 +73,7 @@ func TestServeAsksEachAgentWhenItStartsAndThenAtItsInterval(t *testing.T) {
 
 func TestACheckTakesNoPlaceFromAStory(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1", "agents.toml", "[agents.coder]", "[agents.coder]\nat_once = 1\ncheck = \"1s\"")
 	hold := filepath.Join(w.stage, "hold", "coder-model")
 	w.write(hold, "")
 	w.serve()
