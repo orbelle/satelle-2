@@ -154,8 +154,8 @@ monitor = ["service"]
   applied. It is refused with the right that is missing. `see` and `follow` are judged for what `satelle` shows in a
   shell: `story ls` lists only what the person may see. The server judges each page, list, count and search, and each
   tool of an AI client, before it answers. What somebody may not see answers as what does not exist.
-- Who has `follow` and not `see` finds on the web their own requests with title, text, step, times,
-  contributors and the talk with the agent, and nothing else of the factory: also no count of others, no machine and no
+- Who has `follow` and not `see` finds on the web their own requests with title, text, the files that
+  came with it, step, times, contributors and the talk with the agent, and nothing else of the factory: also no count of others, no machine and no
   name of an agent. A request with code also shows what became of that code: what was kept, changed and left out, with
   the reasons of the steps, and what each gate said of it. An own request is one that they raised, or that an AI client
   raised for them.

@@ -17,6 +17,7 @@ type spoken struct {
 	Stood  time.Time
 	Reason string
 	Text   string
+	Came   []attached
 }
 
 func exchangeOf(it *engine.Item) []spoken {
@@ -25,7 +26,7 @@ func exchangeOf(it *engine.Item) []spoken {
 	}
 	all := []spoken{{Who: cmp.Or(it.Origin.Name, it.Raised.For, it.Raised.By), Way: it.Origin.Source, At: it.Raised.At, Text: it.Text}}
 	for _, m := range it.Messages {
-		all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.State, m.Stood, m.Reason, cmp.Or(m.Sent, m.Text)})
+		all = append(all, spoken{m.Direction == engine.MessageOut, m.From, m.Way, m.At, m.State, m.Stood, m.Reason, cmp.Or(m.Sent, m.Text), nil})
 	}
 	return all
 }

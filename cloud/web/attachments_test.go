@@ -7,6 +7,7 @@ import (
 	"image"
 	"image/png"
 	"io"
+	"maps"
 	"net/http"
 	"net/url"
 	"os"
@@ -296,6 +297,70 @@ func TestWhoeverMayNotSeeTheStoryGetsAPageThatDoesNotExist(t *testing.T) {
 	none("ann with another act", c.ann, "/f/north/acts/act_"+strings.Repeat("0", 32)+"/"+pages.AtFiles+"/1")
 	if now := c.ann.Open(c.server + m[1]); strings.Contains(now.Body, s.Store.Endpoint) || strings.Contains(now.Body, s.Store.Bucket) {
 		t.Errorf("the page names the store:\n%s", now.Body)
+	}
+}
+
+func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	c := newClub(t, s)
+	cy, bo := c.member("cy", "user"), c.member("bo", "user")
+	c.carriesOut()
+	c.north.keepsFiles(s, c.server)
+	page := cy.Open(c.server + "/f/north/")
+	m := regexp.MustCompile(`(?s)<h2>Raise a request</h2>\s*<form class="write" method="post"[^>]* action="([^"]+)"`).FindStringSubmatch(page.Body)
+	if m == nil || !strings.Contains(page.Body, fileField) {
+		t.Fatalf("cy has no form that takes files:\n%s", page.Body)
+	}
+	lamp := drawing(t)
+	sent := cy.Upload(page, m[1], pages.FilesField, url.Values{"text": {"The lamp flickers"}}, file("lamp.png", "image/png", lamp))
+	own := sent.Header.Get("Location")
+	if sent.Status != http.StatusSeeOther || !cloud.ActID(path.Base(own)) {
+		t.Fatalf("the request is met with %d and leads to %q:\n%s", sent.Status, own, sent.Body)
+	}
+	held := slices.Collect(maps.Keys(c.Store.Held()))
+	if len(held) != 1 {
+		t.Fatalf("the store keeps %v", held)
+	}
+	with := []ledger.Attachment{{Name: "lamp.png", Type: "image/png", Size: int64(len(lamp)), SHA256: path.Base(held[0])}}
+	act := func(n int) string { return fmt.Sprintf("act_%032x", n) }
+	by := func(name, id string) engine.Actor {
+		return engine.Actor{Name: name, Kind: ledger.KindPerson, Place: cloud.Web, Act: id}
+	}
+	requests := func(id, name, act string) {
+		t.Helper()
+		_, _, err := c.north.book.Request(id, engine.Created{Title: "A lamp", Text: "The lamp flickers", Attachments: with}, by(name, act))
+		c.north.must(err)
+	}
+	requests("sto_cy", "cy", path.Base(own))
+	requests("sto_ann", "ann", act(1))
+	_, err := c.north.book.TellWith("sto_cy", "See here", with, by("ann", act(2)))
+	c.north.must(err)
+	action, err := c.north.book.Ask("sto_cy", question, engine.Client("an AI client", "ann"))
+	c.north.must(err)
+	c.north.must(c.north.book.ReplyWith(action, engine.ReplyDone, "", with, by("ann", act(3))))
+	c.north.send()
+
+	gets := func(who string, b *browsertest.Browser, at string, want bool) {
+		t.Helper()
+		got, nothing := b.Open(c.server+at), b.Open(c.server+"/nothing")
+		if want && (got.Status != http.StatusOK || got.Body != lamp) || !want && (got.Status != http.StatusNotFound || got.Body != nothing.Body) {
+			t.Errorf("%s gets %d with %d bytes at %s", who, got.Status, len(got.Body), at)
+		}
+	}
+	at := func(act string) string { return "/f/north/acts/" + act + "/" + pages.AtFiles + "/1" }
+	first := at(path.Base(own))
+	if story := cy.Open(c.server + "/f/north/stories/sto_cy"); !strings.Contains(story.Body, `<img src="`+first+`"`) {
+		t.Errorf("the request of cy does not show the picture:\n%s", story.Body)
+	}
+	gets("cy", cy, first, true)
+	gets("bo, who did not ask,", bo, first, false)
+	gets("ann, who sees the factory,", c.ann, first, true)
+	gets("cy with a number that is not there", cy, path.Dir(first)+"/2", false)
+	for what, n := range map[string]int{"the request of ann": 1, "a message": 2, "an answer": 3} {
+		gets("cy, at the file of "+what+",", cy, at(act(n)), false)
+		gets("ann, at the file of "+what+",", c.ann, at(act(n)), true)
 	}
 }
 

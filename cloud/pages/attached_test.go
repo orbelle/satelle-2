@@ -79,7 +79,7 @@ func TestAnOpenedAnswerShowsItsWordsAndWhatCameWithIt(t *testing.T) {
 
 func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t)
+	w := requesting(t)
 	w.asks("sto_1", choosing)
 	w.source.beat(cloud.Host{ID: 1, Machine: "attic", Prime: true, Seen: time.Now(), Attachments: true})
 	path := opens(needs, "s-sto_1")
@@ -88,6 +88,18 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 		body := w.page(path)
 		if strings.Contains(body, `type="file"`) != want || strings.Contains(body, `enctype="multipart/form-data"`) != want || !strings.Contains(body, `<form class="reply" method="post"`) {
 			t.Errorf("%s the form offers files: %t:\n%s", when, !want, body)
+		}
+		for person, at := range raisers {
+			w.source.person = person
+			o, there := w.raising(at)
+			body := w.page(at)
+			if !there || strings.Contains(body, `type="file"`) != want || strings.Contains(body, `enctype="multipart/form-data"`) != want {
+				t.Errorf("%s the form of a request offers files to %s: %t:\n%s", when, person, !want, body)
+			}
+			if got := w.post(o, "text", "A lamp"); got.Code != http.StatusSeeOther || len(w.source.acts) != 1 {
+				t.Errorf("%s a request of words is met with %d, and %d are stored", when, got.Code, len(w.source.acts))
+			}
+			w.source.person, w.source.acts = "", nil
 		}
 	}
 	offers("without a store", false)
@@ -108,6 +120,10 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 	o.fields = map[string][]string{"form": {"token"}, "what": {cloud.ActReply}, "about": {"sto_1"}, "for": {fmt.Sprint(w.called("sto_1"))}, "answer": {"back"}, "reason": {"why"}}
 	if got := w.post(o); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
 		t.Errorf("with a file that is not kept the answer is met with %d, and %d are stored", got.Code, len(w.source.acts))
+	}
+	o, _ = w.raising(asked)
+	if got := w.post(o, "text", "A lamp"); got.Code == http.StatusSeeOther || len(w.source.acts) != 0 {
+		t.Errorf("with a file that is not kept the request is met with %d, and %d are stored", got.Code, len(w.source.acts))
 	}
 }
 

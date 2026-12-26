@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"crypto/rand"
 	"fmt"
 	"slices"
 	"strconv"
@@ -48,8 +49,19 @@ func sized(bytes int64) string {
 	return fmt.Sprintf("%.1f MiB", float64(bytes)/(1<<20))
 }
 
+func takesFiles(a cloud.Act) bool { return replies(a) || a.What == cloud.ActRequest }
+
+func (p page) Raises() *form {
+	if p.Account == nil || !p.access.May(engine.RightAsk) || !p.applied.TakesRequests() {
+		return nil
+	}
+	f := p.form(cloud.Act{What: cloud.ActRequest})
+	f.Seed = rand.Text()
+	return &f
+}
+
 func (p page) attach(a cloud.Act) *attach {
-	if prime, found := cloud.PrimeOf(p.Hosts); !p.files || !found || !prime.Attachments || !replies(a) {
+	if prime, found := cloud.PrimeOf(p.Hosts); !p.files || !found || !prime.Attachments || !takesFiles(a) {
 		return nil
 	}
 	return &attach{a.ID}
@@ -67,6 +79,10 @@ func cameWith(it *engine.Item, event uint64) (all []engine.Attached) {
 	return all
 }
 
+func (a Access) reads(name string, it *engine.Item, file engine.Attached) bool {
+	return a.May(engine.RightSee) || a.May(engine.RightFollow) && it.RaisedBy(name) && file.With == engine.WithRequest
+}
+
 func (p page) attached(act string, it *engine.Item, event uint64, sent []ledger.Attachment) (all []attached) {
 	came := cameWith(it, event)
 	if len(came) == 0 {
@@ -79,7 +95,7 @@ func (p page) attached(act string, it *engine.Item, event uint64, sent []ledger.
 		switch {
 		case a.Away != nil:
 			one.Away = "taken away by " + a.Away.By + " at " + utc(a.Away.At)
-		case p.files && cloud.ActID(act) && p.access.May(engine.RightSee):
+		case p.files && cloud.ActID(act) && p.access.reads(p.person, it, a):
 			one.Href = p.address(act) + "/" + AtFiles + "/" + strconv.Itoa(i+1)
 		}
 		all = append(all, one)
@@ -91,14 +107,34 @@ func (p page) Came(e entry) []attached {
 	return p.attached(e.Session, p.state.Items[e.Subject], e.Sequence, nil)
 }
 
+func (p page) Enclosed(it *engine.Item) (all []attached) {
+	var of uint64
+	for _, a := range it.Attached {
+		if a.With == engine.WithRequest && a.Event != of {
+			of = a.Event
+			all = append(all, p.attached(p.kept.event(it.ID, of).Session, it, of, nil)...)
+		}
+	}
+	return all
+}
+
+func (p page) Exchange(it *engine.Item, all []spoken) []spoken {
+	if len(all) != 0 {
+		all[0].Came = p.Enclosed(it)
+	}
+	return all
+}
+
 func (h *Pages) Attachment(ctx context.Context, factory, act string, n int) (found ledger.Attachment, err error) {
 	if !cloud.ActID(act) {
 		return found, ErrNotFound
 	}
-	_, err = h.read(ctx, factory, engine.RightSee, func(_ Factory, k *kept) (Answer, error) {
+	access, name := h.source.Access(ctx, factory), h.who(ctx, factory)
+	_, err = h.read(ctx, factory, anyRight, func(_ Factory, k *kept) (Answer, error) {
 		e := k.acts[act]
-		came := cameWith(k.state.Items[e.Subject], e.Sequence)
-		if len(came) == 0 {
+		it := k.state.Items[e.Subject]
+		came := cameWith(it, e.Sequence)
+		if len(came) == 0 && access.May(engine.RightSee) {
 			acts, err := h.source.Acts(ctx, factory, act)
 			if err != nil {
 				return Answer{}, err
@@ -108,7 +144,7 @@ func (h *Pages) Attachment(ctx context.Context, factory, act string, n int) (fou
 				came = append(came, engine.Attached{Attachment: one})
 			}
 		}
-		if n < 1 || n > len(came) || came[n-1].Away != nil {
+		if n < 1 || n > len(came) || came[n-1].Away != nil || !access.reads(name, it, came[n-1]) {
 			return Answer{}, ErrNotFound
 		}
 		found = came[n-1].Attachment

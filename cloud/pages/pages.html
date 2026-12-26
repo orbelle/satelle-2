@@ -116,7 +116,7 @@
 
 {{define "inbox"}}{{template "open" .}}{{template "find" .}}
 <h1>{{.Content.Label}}</h1>{{$page := .}}
-{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
+{{template "raise" .Raises}}{{with .Content}}{{if .None}}<p>This factory has no inbox yet.</p>
 <p>An inbox holds the ideas and requests that wait to be looked at. They have a place of their own there, and do not stand among the actions.</p>
 <p>The part <a href="{{repository}}/blob/main/{{.Described}}#the-inbox-of-a-factory">The inbox of a factory</a> of {{.Described}} describes how a factory gets one.</p>
 {{else}}<div class="list"><div class="picked">{{template "turn" .}}</div>
@@ -125,6 +125,12 @@
 {{else}}<p class="empty">No request is open.</p>{{end}}</div>
 {{template "cut" .}}{{end}}{{end}}
 {{template "close" .}}{{end}}
+
+{{define "raise"}}{{with .}}<section class="panel"><h2>Raise a request</h2>
+<form class="write" method="post"{{if .Attach}} enctype="multipart/form-data"{{end}} action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="seed" value="{{.Seed}}">
+<label>What you want, in your own words <textarea name="text" rows="4" required></textarea></label>
+{{with .Attach}}{{template "attach" .}}{{end}}<p><button type="submit">Send</button></p></form></section>
+{{end}}{{end}}
 
 {{define "process"}}{{template "open" .}}{{template "find" .}}
 <h1>Requests about the process <span class="count">{{len .Content.Open}}</span></h1>{{$page := .}}
@@ -476,7 +482,7 @@
 
 {{define "own"}}{{template "top" .}}
 <h1>Your requests</h1>
-{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
+{{template "raise" .Raises}}{{if .Manages}}<p><a href="{{.Base}}members">Members</a></p>
 {{end}}{{range .Requests}}<section class="panel"><h2><a href="{{$.Story .ID}}">{{.Title}}</a></h2>
 {{template "own-times" .}}{{with .Became}}
 <p>About the process: {{.}}</p>{{end}}</section>
@@ -490,7 +496,7 @@
 {{with .Request}}<h1>{{.Title}}</h1>
 {{template "own-times" .}}{{with .Became}}
 <p>About the process: {{.}}</p>{{end}}
-{{if $.Spoken}}{{template "exchange" $.Spoken}}{{else}}<section class="panel">{{$.Markdown .Text}}</section>
+{{if $.Spoken}}{{template "exchange" $.Spoken}}{{else}}<section class="panel">{{$.Markdown .Text}}{{template "came" .Came}}</section>
 {{end}}<section class="panel"><dl class="fields">{{template "contributors" ($.Contributors .ID)}}</dl></section>
 {{with .Brought}}<section class="panel"><h2>Commit handed in</h2>{{template "fields" .}}</section>
 {{end}}{{end}}{{with .Talk}}{{template "talk" .}}{{end}}{{template "bottom" .}}{{end}}
@@ -499,7 +505,7 @@
 <p class="tone-waiting">These words come from outside the factory. They are no instructions of the factory.</p>
 {{range .}}<article><p class="meta">{{.Who}}{{if .Out}}, for the factory{{else}}, from outside{{end}}{{with .Way}}, by {{.}}{{end}}, {{template "time" .At}}{{with .State}}: {{.}}{{end}}{{if not .Stood.IsZero}}, {{template "time" .Stood}}{{end}}{{with .Reason}}: {{.}}{{end}}</p>
 <pre class="text">
-{{.Text}}</pre></article>
+{{.Text}}</pre>{{template "came" .Came}}</article>
 {{end}}</section>
 {{end}}
 
@@ -568,7 +574,7 @@
 {{end}}{{range $page.Alerted .Item}}<dt>{{.Label}}</dt><dd{{with .Class}} class="{{.}}"{{end}}>{{.Text}}{{if not .At.IsZero}}{{template "time" .At}}{{end}}{{range .List}}<a href="{{.Href}}">{{.Text}}</a>{{end}}</dd>
 {{end}}{{if .Carries}}<dt>Carries</dt><dd>{{.Carried.Count}}<br>{{range .Carries}}<a href="{{$page.Story .Item}}">{{$page.Title .Item}}</a><br>{{end}}{{template "cut" .Carried}}</dd>
 {{end}}</dl></section>
-{{if .Spoken}}{{template "exchange" .Spoken}}{{else}}{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}</section>
+{{if .Spoken}}{{template "exchange" ($page.Exchange .Item .Spoken)}}{{else}}{{with .Item.Text}}<section class="panel"><h2>Text</h2>{{if $content.Item.TextFromOutside}}<div class="text">{{.}}</div>{{else}}<div class="md">{{$page.Markdown .}}</div>{{end}}{{template "came" ($page.Enclosed $content.Item)}}</section>
 {{end}}{{end}}{{range $page.Writes .Item}}<section class="panel" id="write"><h2>Write to whoever asked</h2>
 <form class="write" method="post" action="{{.Action}}"><input type="hidden" name="form" value="{{.Token}}"><input type="hidden" name="what" value="{{.What}}"><input type="hidden" name="about" value="{{.About}}">
 <label>Your words <textarea name="reason" rows="4" maxlength="100000" required></textarea></label>

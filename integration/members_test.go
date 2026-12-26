@@ -23,8 +23,12 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 	w := newWorld(t)
 	w.serveThePages()
 	m := w.machine("laptop", w.newer)
-	m.makeFactory("trial", map[string]string{"satelle.toml": strings.Replace(settings("trial", "items = 1"), "ann = [\"reader\"]\n", fmt.Sprintf("ann = [\"reader\", \"admin\"]\n%q = [\"admin\"]\ncy = [\"admin\"]\n"+
-		"[roles]\nreader = []\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nuser = [\"ask\", \"follow\"]\n", u.Username), 1)})
+	m.makeFactory("trial", map[string]string{
+		"workflows/wish.toml":  "name = \"wish\"\nstart = \"heard\"\n[steps.heard]\ncommand = \"look\"\npass = \"granted\"\n[steps.granted]\nend = true\n",
+		"workflows/rules.toml": rules + "[requests]\nworkflow = \"wish\"\n",
+		"satelle.toml": strings.Replace(settings("trial", "items = 1"), "ann = [\"reader\"]\n", fmt.Sprintf("ann = [\"reader\", \"admin\"]\n%q = [\"admin\"]\ncy = [\"admin\"]\n"+
+			"[roles]\nreader = []\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\nuser = [\"ask\", \"follow\"]\n", u.Username), 1),
+	})
 	m.works()
 	other := m.raise("Not for cy", "Do it\nmake one made | changed")
 
@@ -66,6 +70,28 @@ func TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut(t *testing.T) {
 
 	if joined := row("cy"); strings.Contains(joined, "invited") || !strings.Contains(joined, "cy@example.com") || !strings.Contains(joined, "<time data-ago") {
 		t.Errorf("cy, who joined and opened the factory, is shown as %s", joined)
+	}
+
+	const words = "The bell is *silent*.\n\nCan somebody look at it?"
+	yours := cys.browser.Open(w.server + "/f/trial/")
+	form := regexp.MustCompile(`(?s)<h2>Raise a request</h2>\s*<form class="write" method="post" action="([^"]+)"`).FindStringSubmatch(yours.Body)
+	if form == nil {
+		t.Fatalf("cy has no form for a request:\n%s", yours.Body)
+	}
+	done := cys.carriedOut(cys.browser.Submit(yours, form[1], url.Values{"text": {strings.ReplaceAll(words, "\n", "\r\n")}}))
+	asked := regexp.MustCompile(`<a href="/f/trial/stories/([^"]+)">The bell is \*silent\*\.</a>`).FindStringSubmatch(done.Body)
+	if asked == nil {
+		t.Fatalf("the act of cy names no request:\n%s", done.Body)
+	}
+	type raised struct{ Title, Text, Workflow string }
+	var onPage, atTerminal raised
+	m.reads(&onPage, "story", "show", asked[1])
+	m.reads(&atTerminal, "story", "show", strings.Fields(m.ok("request", words))[0])
+	if onPage != atTerminal || onPage != (raised{"The bell is *silent*.", words, "wish"}) {
+		t.Errorf("the page raised %+v, and satelle request %+v", onPage, atTerminal)
+	}
+	if page := cys.open("/f/trial/"); !strings.Contains(page, `href="/f/trial/stories/`+asked[1]+`"`) {
+		t.Errorf("cy does not find their request:\n%s", page)
 	}
 
 	client := cys.client()

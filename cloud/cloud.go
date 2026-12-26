@@ -165,7 +165,7 @@ func Means(kind, host string) string {
 
 var (
 	ErrNotFound = errors.New("not found")
-	ErrNoFiles  = Refuse(http.StatusConflict, "No machine that takes files leads this factory now, and nothing was sent. Go back and send the answer without them, or later.")
+	ErrNoFiles  = Refuse(http.StatusConflict, "No machine that takes files leads this factory now, and nothing was sent. Go back and send it without the files, or later.")
 )
 
 var actID = regexp.MustCompile(`^act_[0-9a-f]{32}$`)
