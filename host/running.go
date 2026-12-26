@@ -224,7 +224,7 @@ func (f *Factory) machineNamed(c Config, r engine.Running, name string) (string,
 
 func (f *Factory) Set(ctx context.Context, changes []engine.RunningChange, machine, reason string, by engine.Actor) error {
 	var may error
-	f.Book.View(func(applied engine.Applied, _ engine.State) { may = applied.May(by, engine.RightAnswer) })
+	f.Book.View(func(applied engine.Applied, _ engine.State) { may = applied.MaySet(by) })
 	if may != nil {
 		return may
 	}

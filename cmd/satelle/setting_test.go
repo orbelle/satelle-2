@@ -69,9 +69,34 @@ func TestAnOperatorSetsShowsAndTakesBackASettingWithOneCommand(t *testing.T) {
 			t.Errorf("the log does not hold %q:\n%s", want, log)
 		}
 	}
-	w.env = append(w.env, "CLAUDECODE=1")
-	w.refused("only a person who may answer for the factory", "setting", "machine.items=2", "why")
-	shows("machine.items 1 by")
+	env := w.env
+	w.env = append(slices.Clone(env), "CLAUDECODE=1", "SATELLE_SESSION=s")
+	w.refused("this is an agent's session", "setting", "machine.items=2", "why")
+	w.env = append(slices.Clone(env), "CLAUDECODE=1")
+	w.refused("needs a reason", "setting", "machine.items=2")
+	shows("machine.items 1 by " + u.Username)
+	w.orchestrates(machine)
+}
+
+func (w *world) orchestrates(machine string) {
+	w.t.Helper()
+	w.ok("setting", "machine.items=6", "there is room")
+	w.ok("setting", "machine.items=5", "it is hot")
+	w.ok("setting", "machine.items=7", "--machine", machine, "it bears more")
+	if s := w.status(); s.Items != 7 {
+		w.t.Errorf("the machine takes %d", s.Items)
+	}
+	w.ok("setting", "machine.items=", "--machine", machine, "it is hot too")
+	if s := w.status(); s.Items != 5 {
+		w.t.Errorf("after its own value was taken back the machine takes %d", s.Items)
+	}
+	log := w.ok("log")
+	for _, want := range []string{"machine.items from 6 to 5 .*it is hot", "machine.items on " + regexp.QuoteMeta(machine) + " from not set to 7 .*it bears more",
+		"machine.items on " + regexp.QuoteMeta(machine) + " from 7 to not set .*it is hot too"} {
+		if !regexp.MustCompile(`(?m)^.*claude as orchestrator .*running\.set +` + want).MatchString(log) {
+			w.t.Errorf("the log does not name the orchestrator with %q:\n%s", want, log)
+		}
+	}
 }
 
 func TestCheckNamesEachKeyOfTheFilesThatHasNoEffect(t *testing.T) {

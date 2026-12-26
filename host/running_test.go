@@ -10,21 +10,24 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
-func (w *trial) changesTo(machine string, pairs ...string) error {
+var lead = engine.Actor{Name: "claude", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}}
+
+func (w *trial) changesTo(by engine.Actor, machine string, pairs ...string) error {
 	w.t.Helper()
 	var changes []engine.RunningChange
 	for _, pair := range pairs {
 		key, value, _ := strings.Cut(pair, "=")
 		changes = append(changes, engine.RunningChange{Key: key, To: value})
 	}
-	return w.Set(w.t.Context(), changes, machine, "it is so", ann)
+	return w.Set(w.t.Context(), changes, machine, "it is so", by)
 }
 
 func (w *trial) sets(machine string, pairs ...string) {
 	w.t.Helper()
-	must(w.t, w.changesTo(machine, pairs...))
+	must(w.t, w.changesTo(ann, machine, pairs...))
 }
 
 func (w *trial) on(machine string) Config {
@@ -48,7 +51,9 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 	refused := func(want, machine string, pairs ...string) {
 		t.Helper()
 		before, _ := w.Book.Head()
-		holds(t, w.changesTo(machine, pairs...), want)
+		for _, by := range []engine.Actor{ann, lead} {
+			holds(t, w.changesTo(by, machine, pairs...), want)
+		}
 		if after, _ := w.Book.Head(); after != before {
 			t.Errorf("%v is refused, and the ledger has a new event", pairs)
 		}
@@ -84,6 +89,61 @@ func TestASettingThatCannotBeIsRefusedWithTheReason(t *testing.T) {
 		t.Errorf("another machine has the limits %+v", l)
 	}
 	refused("on nuc-one: machine.load and machine.pressure do not go together", "", "machine.pressure.cpu=30")
+}
+
+func TestTheOrchestratorSetsAndTakesBackEachRunningSettingWithAndWithoutRoles(t *testing.T) {
+	values := map[string][]string{engine.RunningCount.Says: {"4", "6", "3"}, engine.RunningEither.Says: {"false", "true"}}
+	for _, people := range []string{"[people]\nann = []\n", roster} {
+		w := newTrial(t)
+		files := map[string]string{configFile: read(t, w.Root, filepath.Join(folder, configFile)) + farAway + people,
+			machinesFile: "[machines.nuc-one]\nalias = \"nuc\"\n"}
+		for name, text := range farScripts() {
+			files["scripts/"+name] = "#!/bin/sh\n" + text
+		}
+		w.put(files)
+		must(t, w.takeSettings(t.Context()))
+		own := func(key, machine string) (value string) {
+			w.Book.View(func(applied engine.Applied, _ engine.State) {
+				v, _ := applied.Running.Own(key, machine)
+				value = v.Value
+			})
+			return value
+		}
+		changes := func(machine, key, to string, with ...string) {
+			t.Helper()
+			must(t, w.changesTo(lead, machine, append(with, key+"="+to)...))
+			full := ""
+			if machine != "" {
+				full = "nuc-one"
+			}
+			if got := own(key, full); got != to {
+				t.Errorf("%s on %q is %q, and not %q", key, machine, got, to)
+			}
+		}
+		for _, k := range engine.RunningKeys {
+			key := k.Of([]string{"far"})[0]
+			for _, machine := range []string{"", "nuc"} {
+				if machine != "" && !k.OfMachine() {
+					continue
+				}
+				to, with, back := values[k.Kind.Says], []string(nil), []string(nil)
+				switch {
+				case key == engine.RunningLoad+"down" || key == engine.RunningLoad+"up":
+					other := map[string]string{"down": "up", "up": "down"}[strings.TrimPrefix(key, engine.RunningLoad)]
+					to, with, back = []string{"2m"}, []string{"machine.load.cpu=70", engine.RunningLoad + other + "=1m"}, []string{"machine.load.cpu=", engine.RunningLoad + other + "="}
+				case strings.HasPrefix(key, engine.RunningLoad):
+					to, with, back = []string{"70"}, []string{"machine.load.down=1m", "machine.load.up=3m"}, []string{"machine.load.down=", "machine.load.up="}
+				case strings.HasPrefix(key, engine.RunningPressure):
+					to = []string{"30", "60", "40"}
+				}
+				changes(machine, key, to[0], with...)
+				for _, next := range to[1:] {
+					changes(machine, key, next)
+				}
+				changes(machine, key, "", back...)
+			}
+		}
+	}
 }
 
 func TestTheValuesOfTheFilesAreTakenOverOnceAndThenHaveNoEffect(t *testing.T) {

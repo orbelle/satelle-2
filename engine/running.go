@@ -263,7 +263,7 @@ func (b *Book) TakeRunning(changes []RunningChange, reason string, by Actor) err
 }
 
 func (b *Book) SetRunning(changes []RunningChange, reason string, judge func(Running) error, by Actor) error {
-	return b.record(by, RightAnswer, func() (entry, error) {
+	return b.judged(by, func() (string, error) { return b.f.applied.sets(by) }, one(func() (entry, error) {
 		now := b.f.applied.Running
 		if !now.Taken {
 			return entry{}, refuse("the values of the files are not taken over yet, so no setting is changed")
@@ -292,7 +292,7 @@ func (b *Book) SetRunning(changes []RunningChange, reason string, judge func(Run
 			return entry{}, err
 		}
 		return entry{op: OpRunningSet, payload: runningEvent{full, reason}}, nil
-	})
+	}))
 }
 
 func (f *folder) running(e ledger.Event) error {
