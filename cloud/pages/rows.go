@@ -264,6 +264,9 @@ func (p page) facts(m machine) []cell {
 	if runs := m.Host.Runs(); runs != nil {
 		version = strings.TrimPrefix(runs.Version, "v")
 	}
+	if m.TakesAny() {
+		role = badge("", "worker")
+	}
 	if m.Prime {
 		role = badge(toneGood, "prime")
 	}
@@ -311,7 +314,7 @@ func (p page) machine(h machine) []field {
 	if fields = append(fields, p.remote(h.Remote)...); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
-	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Version", List: version}}...)
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Prime", Text: h.primacy()}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
@@ -323,6 +326,19 @@ func (p page) machine(h machine) []field {
 		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
 	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
+}
+
+func (m machine) primacy() string {
+	const only = ": only a machine that does lead can"
+	switch {
+	case m.Prime && m.Leads():
+		return "it is prime now"
+	case m.Prime:
+		return "it is prime now, and cannot become prime again" + only
+	case m.Leads():
+		return "it can become prime"
+	}
+	return "it cannot become prime" + only
 }
 
 func (m machine) measured() string {

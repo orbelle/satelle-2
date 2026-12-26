@@ -250,7 +250,7 @@ func TestAMachineIsShortClosedAndWholeOpenAC2(t *testing.T) {
 		cloud.Host{ID: 13, Machine: "desk", Principal: "bo", Does: staff.Own, Chose: staff.Work, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")},
 		cloud.Host{ID: 14, Machine: "pad", Principal: "cy", Does: staff.Watch, Serves: true, Offer: offers("2.3.32", "0123abcd", 2, 2, "")})
 	for key, want := range map[string]string{
-		"machine-4": "lacks something nuc 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic 2.3.32 lead ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — lead — —", "machine-12": "loft — lead — —",
+		"machine-4": "lacks something nuc 2.3.32 prime █ ░░░░░ 1 / 6 2h 10m", "machine-7": "attic 2.3.32 worker ░░ 0 / 2 3h 4m", "machine-9": "not serving shed — worker — —", "machine-12": "loft — worker — —",
 		"machine-13": "desk 2.3.32 own ░░ 0 / 2 —", "machine-14": "pad 2.3.32 watch — —",
 	} {
 		if got := w.closed(key); got != want {
@@ -321,12 +321,12 @@ func TestAMachineThatDoesNotServeShowsNoPlacesOfAnOldOfferAC2(t *testing.T) {
 		offer        json.RawMessage
 		closed, load string
 	}{
-		{true, false, throttled, "attic 2.3.32 lead ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
-		{false, false, throttled, "not serving attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{true, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, true, throttled, "no answer attic 2.3.32 lead — 3h 4m", "Load not reported"},
-		{false, false, json.RawMessage(`{"items":3}`), "not serving attic — lead — 3h 4m", "Load not reported"},
-		{true, true, json.RawMessage(`{"items":3}`), "no answer attic — lead — 3h 4m", "Load not reported"},
+		{true, false, throttled, "attic 2.3.32 worker ░░░░░░ 0 / 6 3h 4m", "Places takes 2 of 6 Load cpu use 93.5%"},
+		{false, false, throttled, "not serving attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{true, true, throttled, "no answer attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, true, throttled, "no answer attic 2.3.32 worker — 3h 4m", "Load not reported"},
+		{false, false, json.RawMessage(`{"items":3}`), "not serving attic — worker — 3h 4m", "Load not reported"},
+		{true, true, json.RawMessage(`{"items":3}`), "no answer attic — worker — 3h 4m", "Load not reported"},
 	} {
 		h := &w.source.hosts[1]
 		h.Serves, h.Gone, h.Offer = c.serves, c.gone, c.offer
@@ -341,7 +341,7 @@ func TestAMachineThatCannotWorkSaysSoAndWhyAC2(t *testing.T) {
 	t.Parallel()
 	w := busy(t)
 	w.source.hosts[1].Serves, w.source.hosts[1].Offer = false, json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)
-	if got, want := w.closed("machine-7"), "cannot work attic — lead — 3h 4m"; got != want {
+	if got, want := w.closed("machine-7"), "cannot work attic — worker — 3h 4m"; got != want {
 		t.Errorf("AC2: the closed row says %q, and not %q", got, want)
 	}
 	open := w.opened("machine-7")
