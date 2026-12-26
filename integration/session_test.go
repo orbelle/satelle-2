@@ -21,8 +21,8 @@ type found struct {
 	Parts struct {
 		Actions struct {
 			Rows []struct {
-				ID          int
-				Item, Title string
+				ID               int
+				Item, Title, For string
 			}
 		}
 	}

@@ -11,6 +11,7 @@ import (
 )
 
 var paths = []string{
+	"TestABlockerOfAnAgentIsAskedAboutAnsweredAndResolvedAndEnds",
 	"TestADeveloperAsksForAChangeOfTheProcessAndTheOwnerDecides",
 	"TestADeveloperHandsInACommitOfAForkAndSeesOnItsRequestWhatBecameOfIt",
 	"TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt",
@@ -21,9 +22,11 @@ var paths = []string{
 	"TestAMemberAsksAFactoryInSlackAndReadsItsAnswersThere",
 	"TestAMemberTalksARequestThroughAndTheOwnerRaisesTheStory",
 	"TestAMonitoringServicePutsItsAlertIntoTheInboxOfAFactory",
+	"TestAPersonAddsAContributorOnTheWebAndTheirMachineTakesAStep",
 	"TestAPersonFollowsAStoryOnTheScreenOfTheTerminalToItsEnd",
 	"TestAPersonInstallsSatelleReplacesAnOlderOneAndUpdatesIt",
 	"TestAPersonMakesAnotherMachineAWorkerWithOneCommandAndItDoesAStory",
+	"TestAPersonRepairsTheProcessAtATerminalAndItsStoryEnds",
 	"TestAPersonSignsInJoinsRaisesAStoryAndSeesItReleasedOnTheWeb",
 	"TestAPersonStartsAFactoryFromOneThatWorksAndItsFirstStoryEnds",
 	"TestAPersonWritesToAFactoryByMailAndItsPageShowsTheExchange",
@@ -36,6 +39,7 @@ var paths = []string{
 	"TestAnAIClientChangesMovesAndStartsUntilThePersonEndsItsAccess",
 	"TestAnAIClientRaisesAStoryAndReadsHowItGoes",
 	"TestAnInvitedPersonRaisesARequestFollowsItAndIsTakenOut",
+	"TestAnOperatorAllowsAnActOnceOnTheWebAndTheStoryGoesOn",
 	"TestAnOperatorChangesHowMuchAMachineTakesOnTheWebAndAtATerminal",
 	"TestAnOperatorDecidesOnTheWebAndTheStoryGoesOn",
 	"TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal",

@@ -35,6 +35,29 @@ func (m *machine) begun(id string) (all []begun) {
 	return slices.DeleteFunc(all, func(b begun) bool { return b.Item != id || b.Did != "started" })
 }
 
+const members = "/f/trial/members"
+
+func (w *world) bosWorld() *world {
+	w.t.Helper()
+	var link string
+	w.await("the owner invites bo", func() bool {
+		page := w.browser.Open(w.server + members)
+		if !strings.Contains(page.Body, "Invite a person") {
+			return false
+		}
+		made := w.browser.Submit(page, members, url.Values{"do": {"invite"}, "address": {"bo@example.com"}, "name": {"bo"}, "role": {"developer"}})
+		link = regexp.MustCompile(`http://[^<\s]+/invitation/[^<\s]+`).FindString(made.Body)
+		return link != ""
+	})
+	bos := *w
+	bos.browser = browsertest.New(w.t, nil)
+	invited := cloudtest.SignIn(bos.browser, w.issuer, w.server, cloudtest.Person{Subject: "sub-bo", Email: "bo@example.com"}, strings.TrimPrefix(link, w.server))
+	if page := bos.browser.Follow(bos.browser.Submit(invited, link, nil)); page.Status != http.StatusOK || page.URL.Path != "/f/trial/" {
+		w.t.Fatalf("bo does not join: %d at %s\n%s", page.Status, page.URL, page.Body)
+	}
+	return &bos
+}
+
 func TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt(t *testing.T) {
 	t.Parallel()
 	u, err := user.Current()
@@ -48,24 +71,7 @@ func TestADeveloperWorksOnTheirOwnStoryAndAnotherMachineJudgesIt(t *testing.T) {
 		"[roles]\nreader = []\nadmin = [\"ask\", \"follow\", \"see\", \"change\", \"answer\", \"manage\"]\ndeveloper = [\"contribute\"]\nguest = [\"see\"]\n", u.Username), 1)})
 	owners.works()
 
-	const members = "/f/trial/members"
-	var link string
-	w.await("the owner invites bo", func() bool {
-		page := w.browser.Open(w.server + members)
-		if !strings.Contains(page.Body, "Invite a person") {
-			return false
-		}
-		made := w.browser.Submit(page, members, url.Values{"do": {"invite"}, "address": {"bo@example.com"}, "name": {"bo"}, "role": {"developer"}})
-		link = regexp.MustCompile(`http://[^<\s]+/invitation/[^<\s]+`).FindString(made.Body)
-		return link != ""
-	})
-	bos := *w
-	bos.browser = browsertest.New(t, nil)
-	invited := cloudtest.SignIn(bos.browser, w.issuer, w.server, cloudtest.Person{Subject: "sub-bo", Email: "bo@example.com"}, strings.TrimPrefix(link, w.server))
-	if page := bos.browser.Follow(bos.browser.Submit(invited, link, nil)); page.Status != http.StatusOK || page.URL.Path != "/f/trial/" {
-		t.Fatalf("bo does not join: %d at %s\n%s", page.Status, page.URL, page.Body)
-	}
-
+	bos := w.bosWorld()
 	theirs := bos.machine("theirs", w.newer)
 	w.machines = append(w.machines, theirs)
 	theirs.clones("trial")
