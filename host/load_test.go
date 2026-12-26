@@ -248,6 +248,7 @@ func TestWithoutAHighestNumberOnlyTheLoadEndsTheRise(t *testing.T) {
 	proc(t)
 	w.stories(-1)
 	w.parallel("", "")
+	w.checkPasses()
 	w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
 	for _, id := range []string{"sto_1", "sto_2", "sto_3"} {
 		w.count(id, 1)
@@ -277,6 +278,7 @@ func TestAnIdleMachineOffersAtMostOneMoreThanItLastWorkedOn(t *testing.T) {
 		proc(t)
 		w.stories(most)
 		w.parallel("", "")
+		w.checkPasses()
 		w.role.know([]cloud.Host{{ID: 1, Machine: "this.lan", This: true}, {ID: 2, Machine: "other.lan"}})
 		now, all := time.Now(), 0
 		w.recall(now)
