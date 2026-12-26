@@ -143,13 +143,9 @@ func New(s *service.Service, held *store.Hub, contents *blob.Store) http.Handler
 			if err != nil {
 				return err
 			}
-			none := cloud.Refuse(http.StatusNotFound, "the server holds no such content")
-			if !ledger.IsSHA256(sum) {
-				return none
-			}
 			content, size, err := contents.Get(r.Context(), key)
 			if errors.Is(err, blob.ErrNotFound) {
-				return none
+				return store.ErrNoContent
 			}
 			if err != nil {
 				return err

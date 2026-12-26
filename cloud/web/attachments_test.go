@@ -28,6 +28,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -402,6 +403,26 @@ func TestWhoeverSeesOnlyTheirOwnRequestsGetsTheFilesOfThoseAndNoOthers(t *testin
 		gets("cy, at the file of "+what+",", cy, at(act(n)), false)
 		gets("ann, at the file of "+what+",", c.ann, at(act(n)), true)
 	}
+
+	presses := func(b *browsertest.Browser, at string) *browsertest.Page {
+		settings := b.Open(c.server + "/settings")
+		return b.Post(settings, at+"/away", url.Values{"form": {settings.Field("form")}})
+	}
+	if got := presses(bo, first); got.Status != http.StatusNotFound {
+		t.Errorf("bo, who did not ask, takes the picture of cy away and is answered %d", got.Status)
+	}
+	for what, n := range map[string]int{"the request of ann": 1, "a message": 2, "an answer": 3} {
+		if got := presses(cy, at(act(n))); got.Status != http.StatusNotFound {
+			t.Errorf("cy takes away the file of %s and is answered %d", what, got.Status)
+		}
+	}
+	gets("cy, before it was taken away,", cy, first, true)
+	story := cy.Follow(cy.Submit(cy.Open(c.server+"/f/north/stories/sto_cy"), first+"/away", nil))
+	if story.Status != http.StatusOK || !strings.Contains(story.Body, "The lamp flickers") || !strings.Contains(story.Body, "taken away by cy at ") {
+		t.Errorf("after cy took it away the request is answered %d:\n%s", story.Status, story.Body)
+	}
+	gets("cy, who took it away,", cy, first, false)
+	gets("ann, after cy took it away,", c.ann, first, false)
 }
 
 func TestOnlyAMachineOfTheFactoryReadsItsContent(t *testing.T) {
@@ -422,24 +443,168 @@ func TestOnlyAMachineOfTheFactoryReadsItsContent(t *testing.T) {
 	joined(t, c.factory.at, "south")
 	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at}
 	private, _ := m.key("ci", "south")
+	const noFactory, noContent = "no such factory has joined", "the server holds no such content"
 	for name, r := range map[string]struct {
 		at      client.SignIn
 		factory string
 		asked   ledger.Attachment
 		status  int
+		says    string
 	}{
-		"another factory":              {c.factory.at, "south", want, http.StatusNotFound},
-		"a factory that is not there":  {c.factory.at, "west", want, http.StatusNotFound},
-		"a machine of another factory": {m.signIn(private), "north", want, http.StatusForbidden},
-		"a machine without a sign-in":  {client.SignIn{Server: c.server, Hub: c.server, Token: "x"}, "north", want, http.StatusUnauthorized},
-		"content that is not there":    {c.factory.at, "north", ledger.Attachment{SHA256: strings.Repeat("0a", 32)}, http.StatusNotFound},
-		"what is not a hash":           {c.factory.at, "north", ledger.Attachment{SHA256: "..%2F1%2F" + sum}, http.StatusNotFound},
+		"another factory":              {c.factory.at, "south", want, http.StatusNotFound, noContent},
+		"a factory that is not there":  {c.factory.at, "west", want, http.StatusNotFound, noFactory},
+		"a machine of another factory": {m.signIn(private), "north", want, http.StatusForbidden, "for the factory south only"},
+		"a machine without a sign-in":  {client.SignIn{Server: c.server, Hub: c.server, Token: "x"}, "north", want, http.StatusUnauthorized, "is no longer good"},
+		"content that is not there":    {c.factory.at, "north", ledger.Attachment{SHA256: strings.Repeat("0a", 32)}, http.StatusNotFound, noContent},
+		"what is not a hash":           {c.factory.at, "north", ledger.Attachment{SHA256: "..%2F1%2F" + sum}, http.StatusNotFound, noContent},
 	} {
 		got, err := r.at.Attachment(t.Context(), r.factory, r.asked)
 		var refused cloud.Fault
-		if !errors.As(err, &refused) || refused.Status != r.status {
+		if !errors.As(err, &refused) || refused.Status != r.status || !strings.Contains(refused.Text, r.says) {
 			t.Errorf("%s: %q %v", name, got, err)
 		}
+	}
+}
+
+func (c *counter) none(when, path string, all map[string]*browsertest.Browser) {
+	c.t.Helper()
+	for who, b := range all {
+		if got, nothing := b.Open(c.server+path), b.Open(c.server+"/nothing"); got.Status != http.StatusNotFound || got.Status != nothing.Status || got.Body != nothing.Body {
+			c.t.Errorf("%s %s gets %d at %s", when, who, got.Status, path)
+		}
+	}
+}
+
+func (c *counter) handedOut(when, sum string) {
+	c.t.Helper()
+	got, err := c.factory.at.Attachment(c.t.Context(), "north", ledger.Attachment{SHA256: sum})
+	var refused cloud.Fault
+	if !errors.As(err, &refused) || refused.Status != http.StatusNotFound || !strings.HasSuffix(refused.Text, "says: the server holds no such content") {
+		c.t.Errorf("%s a machine gets %q %v", when, got, err)
+	}
+}
+
+func (c *counter) takesAway(at string) *browsertest.Page {
+	c.t.Helper()
+	page := c.browser.Follow(c.browser.Submit(c.browser.Open(c.server+"/f/north/stories/sto_1"), at+"/away", nil))
+	if page.Status != http.StatusOK || !strings.Contains(page.Body, "taken away by ann at ") || !strings.Contains(page.Body, "it hangs askew") {
+		c.t.Fatalf("after the yes the page is answered %d:\n%s", page.Status, page.Body)
+	}
+	return page
+}
+
+func TestAnAttachmentThatWasTakenAwayIsGoneAtOnceWithNoMachine(t *testing.T) {
+	t.Parallel()
+	c := newFiles(t)
+	page, action := c.reply()
+	if sent := c.uploads(page, action, file("door.png", "image/png", drawing(t)), file("notes.txt", "text/plain", "askew")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	sums := map[string]string{}
+	for key, content := range c.Store.Held() {
+		sums[string(content)] = path.Base(key)
+	}
+	cloudtest.Exec(t, c.Owner, "UPDATE cloud.primes SET until = clock_timestamp()")
+	all := map[string]*browsertest.Browser{"whoever sent it": c.browser, "whoever is not signed in": browsertest.New(t, nil)}
+	at := action + "/" + pages.AtFiles + "/"
+	if now := c.takesAway(at + "1"); !strings.Contains(now.Body, "No machine has recorded it yet.") || strings.Contains(now.Body, "The store has not deleted") {
+		t.Errorf("the page says:\n%s", now.Body)
+	}
+	if held := c.Store.Held(); len(held) != 1 || len(sums) != 2 {
+		t.Errorf("the store holds %d of %d", len(held), len(sums))
+	}
+	c.none("once it is gone", at+"1", all)
+	c.handedOut("once it is gone", sums[drawing(t)])
+
+	c.Store.Fail(func(method string, _ int) bool { return method == http.MethodDelete })
+	c.takesAway(at + "2")
+	if held := c.Store.Held(); len(held) != 1 {
+		t.Errorf("the store that deletes nothing holds %d", len(held))
+	}
+	c.none("while the store still has it", at+"2", all)
+	c.handedOut("while the store still has it", sums["askew"])
+}
+
+func TestTheServerRefusesToTakeAwayWhatIsNotTheirs(t *testing.T) {
+	t.Parallel()
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	c := newClub(t, s)
+	c.north.asksFor("sto_1")
+	c.north.keepsFiles(s, c.server)
+	page := c.ann.Follow(c.ann.Open(c.server + atReply))
+	m := theReply.FindStringSubmatch(page.Body)
+	if m == nil {
+		t.Fatalf("the action has no form:\n%s", page.Body)
+	}
+	if sent := c.ann.Upload(page, m[1], pages.FilesField, isDone, file("door.png", "image/png", drawing(t))); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	at := m[1] + "/" + pages.AtFiles + "/1"
+	presses := func(b *browsertest.Browser, form string) int {
+		return b.Post(b.Open(c.server+"/settings"), at+"/away", url.Values{"form": {form}}).Status
+	}
+	token := func(b *browsertest.Browser) string { return b.Open(c.server + "/settings").Field("form") }
+	may := map[string]*browsertest.Browser{}
+	for role := range ranks {
+		b := c.member(nameFor(role), role)
+		want := http.StatusForbidden
+		switch {
+		case !has(role, "see"):
+			want = http.StatusNotFound
+		case has(role, "change"):
+			may[role] = b
+			continue
+		}
+		if got := presses(b, token(b)); got != want {
+			t.Errorf("%s is answered %d, and not %d", role, got, want)
+		}
+	}
+	if got := presses(c.ann, "another"); got != http.StatusForbidden {
+		t.Errorf("a form of another page is answered %d", got)
+	}
+	if got := c.ann.Open(c.server + at); len(s.Store.Held()) != 1 || got.Status != http.StatusOK || got.Body != drawing(t) {
+		t.Errorf("after they were refused %d are held, and the picture is answered %d", len(s.Store.Held()), got.Status)
+	}
+	if len(may) == 0 {
+		t.Fatal("no role sees the story and may change it")
+	}
+	for role, b := range may {
+		if got := presses(b, token(b)); got != http.StatusSeeOther || len(s.Store.Held()) != 0 {
+			t.Errorf("%s may change, and is answered %d with %d held", role, got, len(s.Store.Held()))
+		}
+	}
+}
+
+func TestContentThatTheStoreKeptIsDeletedLaterAlsoAfterARestart(t *testing.T) {
+	t.Parallel()
+	const undeleted = "The store has not deleted its content yet. The server tries again until it is gone."
+	s := cloudtest.New(t)
+	s.Store = blobtest.New(t)
+	first := s.StartServer(cloudtest.Ann, "")
+	c := counterAt(t, s, first.URL, first.URL)
+	c.factory.asksFor("sto_1")
+	c.factory.keepsFiles(s, first.URL)
+	page, action := c.reply()
+	if sent := c.uploads(page, action, file("notes.txt", "text/plain", "askew")); sent.Status != http.StatusSeeOther {
+		t.Fatalf("the answer is met with %d:\n%s", sent.Status, sent.Body)
+	}
+	s.Store.Fail(func(method string, _ int) bool { return method == http.MethodDelete })
+	if now := c.takesAway(action + "/" + pages.AtFiles + "/1"); !strings.Contains(now.Body, undeleted) || len(s.Store.Held()) != 1 {
+		t.Errorf("the store holds %d, and the page says:\n%s", len(s.Store.Held()), now.Body)
+	}
+	s.Stop()
+	first.Close()
+	s.Store.Fail(nil)
+	server := s.StartServer(cloudtest.Ann, "").URL
+	b := s.SignIn(server, cloudtest.Ann)
+	story := ""
+	testutil.Await(t, "the content is deleted and the page says so", func() bool {
+		story = b.Open(server + "/f/north/stories/sto_1").Body
+		return len(s.Store.Held()) == 0 && strings.Contains(story, "taken away by ann at ") && !strings.Contains(story, undeleted)
+	}, func() string { return s.Log.String() + story })
+	if log := s.Log.String(); !strings.Contains(log, "is not deleted yet") || strings.Contains(log, s.Store.Secret) {
+		t.Errorf("the log says:\n%s", log)
 	}
 }
 
@@ -489,6 +654,7 @@ func TestAPictureOfAnAnswerFitsANarrowScreenAndOpensLarger(t *testing.T) {
 		b.Open(server + "/f/north/stories/sto_1")
 		b.Run("document.documentElement.setAttribute('data-theme', '"+scheme+"')", nil)
 		b.Wait("(e => (e.scrollIntoView(), e.complete && e.naturalWidth === 1200))(document.querySelector('.came img'))")
+		b.Run("document.querySelectorAll('.came details').forEach(e => { e.open = true; })", nil)
 		var over, faint []string
 		b.Run("[...document.querySelectorAll('.came, .came *')].filter(e => e.getBoundingClientRect().right > innerWidth).map(e => e.outerHTML)", &over)
 		b.Run(fmt.Sprintf(browsertest.Unreadable, ".came, .came *"), &faint)

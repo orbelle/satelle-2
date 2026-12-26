@@ -160,6 +160,10 @@ func (h *Pages) ownStory(o *owned, r *http.Request, k *kept, name string) (strin
 	if err := h.ownActs(o, r, k, name, id); err != nil {
 		return "", err
 	}
+	var err error
+	if o.away, err = h.away(r.Context(), k.id); err != nil {
+		return "", err
+	}
 	o.item, o.mine = k.state.Items[id], name
 	o.Request, o.Spoken = k.requestOf(o.item), o.Exchange(o.item, ownExchange(o.item))
 	o.Request.Came = o.Enclosed(o.item)

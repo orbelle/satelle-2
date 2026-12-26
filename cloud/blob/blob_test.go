@@ -42,6 +42,39 @@ func TestContentComesBackAsItWasPut(t *testing.T) {
 	}
 }
 
+func TestDeletedContentIsGoneAndDeletingItAgainIsNoFault(t *testing.T) {
+	t.Parallel()
+	held := blobtest.New(t)
+	s := held.Open(t)
+	for _, key := range []string{"7/ab", "7/cd"} {
+		if err := put(t, s, key, "a door"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for range 2 {
+		if err := s.Delete(t.Context(), "7/ab"); err != nil {
+			t.Errorf("content is not deleted: %v", err)
+		}
+	}
+	if _, _, err := s.Get(t.Context(), "7/ab"); !errors.Is(err, blob.ErrNotFound) {
+		t.Errorf("deleted content: %v", err)
+	}
+	if left := held.Held(); len(left) != 1 || left["7/cd"] == nil {
+		t.Errorf("%d are left", len(left))
+	}
+	none := httptest.NewServer(http.NotFoundHandler())
+	t.Cleanup(none.Close)
+	settings := held.Settings
+	settings.Endpoint = none.URL
+	missing, err := blob.New(settings)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := missing.Delete(t.Context(), "7/ab"); err == nil {
+		t.Error("a bucket that is not there deletes content")
+	}
+}
+
 func TestAFaultOfTheStoreHoldsNoSecret(t *testing.T) {
 	t.Parallel()
 	held := blobtest.New(t)
@@ -61,7 +94,7 @@ func TestAFaultOfTheStoreHoldsNoSecret(t *testing.T) {
 			t.Fatal(err)
 		}
 		_, _, got := s.Get(t.Context(), "7/ab")
-		for _, err := range []error{put(t, s, "7/ab", "a door"), got} {
+		for _, err := range []error{put(t, s, "7/ab", "a door"), got, s.Delete(t.Context(), "7/ab")} {
 			if err == nil || !strings.Contains(err.Error(), want) || strings.Contains(err.Error(), "store-secret") || strings.Contains(err.Error(), settings.KeyID) || strings.Contains(err.Error(), "7/ab") {
 				t.Errorf("a store where %q is expected says %v", want, err)
 			}

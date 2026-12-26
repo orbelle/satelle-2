@@ -39,6 +39,8 @@ type Source interface {
 	Send(ctx context.Context, factory string, a cloud.Act) error
 	Files(ctx context.Context) []ledger.Attachment
 	Keep(ctx context.Context, factory string) error
+	Detached(ctx context.Context, factory string) ([]cloud.Detached, error)
+	Detach(ctx context.Context, factory string, a cloud.Act, act string, n int, sum string) error
 	TakeBack(ctx context.Context, factory, act string) error
 	Look(ctx context.Context, factory string) func(context.Context) (Seen, error)
 	LookAll(ctx context.Context) func(context.Context) (Seen, error)
@@ -131,6 +133,7 @@ type page struct {
 	person  string
 	now     time.Time
 	files   bool
+	away    map[string]cloud.Detached
 
 	Item    *item
 	Inquiry *inquiry
@@ -218,6 +221,9 @@ func New(source Source, site Site, most int64) *Pages {
 	mux.HandleFunc("GET "+Root+"{factory}/acts/{act}", h.either(h.page("act", act), h.own("own-act", engine.RightFollow, h.ownAct)))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}", h.change(h.send))
 	mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/back", h.change(h.takeBack))
+	if site.Files {
+		mux.HandleFunc("POST "+Root+"{factory}/acts/{act}/"+AtFiles+"/{n}/away", h.takeAway)
+	}
 	return h
 }
 
@@ -457,6 +463,9 @@ func (k *kept) page(h *Pages, f Factory, factories []Factory, template string, b
 	}
 	p := page{Layout: l, kept: k, Name: f.Name, Base: Address(f.ID), Status: k.status, Hosts: hosts, Content: content, views: k.views, menu: k.menu, machines: seen, agents: known,
 		applied: k.applied, state: k.state, settled: k.acts, acts: acts, offers: k.known, access: access, person: h.who(r.Context(), f.ID), now: time.Now(), files: h.site.Files}
+	if p.away, err = h.away(r.Context(), f.ID); err != nil {
+		return nil, "", err
+	}
 	p.comes(r)
 	if p.Account != nil {
 		p.who, p.named = p.applied.Person(p.Account.Name)

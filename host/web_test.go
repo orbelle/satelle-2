@@ -114,13 +114,12 @@ func (d *desk) send(by string, a cloud.Act) {
 
 func (d *desk) settled(id string) ledger.Event {
 	d.t.Helper()
+	var found []ledger.Event
 	d.a.until(id+" is settled", func() bool {
-		acts, err := d.held.Acts(d.t.Context(), d.account, "trial", id)
-		return err == nil && len(acts) == 1 && acts[0].Event != 0
+		events, err := d.held.Events(d.t.Context(), d.account, "trial", 0)
+		found = slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != id })
+		return err == nil && len(found) != 0
 	})
-	events, err := d.held.Events(d.t.Context(), d.account, "trial", 0)
-	must(d.t, err)
-	found := slices.DeleteFunc(events, func(e ledger.Event) bool { return e.Session != id })
 	if len(found) != 1 {
 		d.t.Fatalf("%d events carry %s", len(found), id)
 	}

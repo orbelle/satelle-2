@@ -19,7 +19,7 @@ const (
 	actColumns = "a.act, a.id, a.principal, a.subject, a.made, a.handed, a.back IS NOT NULL, coalesce(a.event, 0), a.person, a.back_by, a.back"
 	actOpen    = "a.event IS NULL AND (a.handed OR a.back IS NULL)"
 	toHand     = "a.event IS NULL AND (a.handed OR a.back IS NULL OR a.act->>'what' = '" + cloud.ActReply + "')"
-	unasked    = "act->>'what' NOT IN ('" + cloud.ActMember + "', '" + cloud.ActAlert + "', '" + cloud.ActMail + "', '" + cloud.ActLetter + "', '" + cloud.ActGitHub + "', '" + cloud.ActMachine + "', '" + cloud.ActIssue + "', '" + ofSlack + "')"
+	unasked    = "act->>'what' NOT IN ('" + cloud.ActMember + "', '" + cloud.ActAlert + "', '" + cloud.ActMail + "', '" + cloud.ActLetter + "', '" + cloud.ActGitHub + "', '" + cloud.ActMachine + "', '" + cloud.ActIssue + "', '" + cloud.ActDetach + "', '" + ofSlack + "')"
 	ofSlack    = cloud.ActHeard + "', '" + cloud.ActCarried + "', '" + cloud.ActSlack
 	ofService  = "(a.act->>'what' = '" + cloud.ActAlert + "' OR coalesce((a.act->>'service')::boolean, false))"
 	notTaken   = "NOT EXISTS (SELECT FROM cloud.acts t WHERE t.factory = p.factory AND t.id = p.id)"
@@ -84,7 +84,12 @@ func (a Access) told(act cloud.Act, person string) ([]byte, error) {
 }
 
 func (s *Server) Send(ctx context.Context, account Account, factory string, a cloud.Act) error {
-	return s.inFactory(ctx, account, factory, a.ID, func(tx pgx.Tx, in Access) error {
+	return s.SendKept(ctx, account, factory, a, time.Time{})
+}
+
+func (s *Server) SendKept(ctx context.Context, account Account, factory string, a cloud.Act, since time.Time) error {
+	var lost bool
+	err := s.inFactory(ctx, account, factory, a.ID, func(tx pgx.Tx, in Access) error {
 		id := in.id
 		text, err := in.told(a, account.Principal)
 		if err != nil {
@@ -98,6 +103,9 @@ func (s *Server) Send(ctx context.Context, account Account, factory string, a cl
 			if !takes {
 				return cloud.ErrNoFiles
 			}
+			if lost, err = lostSince(ctx, tx, id, a.Attachments, since); err != nil {
+				return err
+			}
 		}
 		var back bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.proposals WHERE factory = $1 AND id = $2 AND back IS NOT NULL)", id, a.ID).Scan(&back); err != nil {
@@ -106,10 +114,19 @@ func (s *Server) Send(ctx context.Context, account Account, factory string, a cl
 		if back {
 			return ErrTakenBack
 		}
-		_, err = tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
-			id, a.ID, account.ID, account.Principal, a.About, string(text))
-		return err
+		if !lost {
+			stored, err := tx.Exec(ctx, "INSERT INTO cloud.acts (factory, id, account, principal, subject, act) VALUES ($1, $2, $3, $4, $5, $6) ON CONFLICT DO NOTHING",
+				id, a.ID, account.ID, account.Principal, a.About, string(text))
+			if err != nil || stored.RowsAffected() != 0 {
+				return err
+			}
+		}
+		return keptAgain(ctx, tx, id, a.Attachments)
 	})
+	if err == nil && lost {
+		err = errLost
+	}
+	return err
 }
 
 func (s *Server) SendFor(ctx context.Context, client int64, account Account, maker, factory string, a cloud.Act, proposed bool) error {
@@ -213,7 +230,7 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 }
 
 func (f *factory) acts(ctx context.Context, b cloud.Beat) ([]cloud.Act, error) {
-	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND ($9 OR a.act->>'what' <> '"+cloud.ActMachine+"') AND ($10 OR a.act->>'what' <> '"+cloud.ActIssue+"') AND ($11 OR a.act->'attachments' IS NULL) AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments)
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND ($9 OR a.act->>'what' <> '"+cloud.ActMachine+"') AND ($10 OR a.act->>'what' <> '"+cloud.ActIssue+"') AND ($11 OR a.act->'attachments' IS NULL AND a.act->>'what' <> '"+cloud.ActDetach+"') AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.Issues, b.AnswerAttachments)
 	return collectActs(rows, err)
 }
 

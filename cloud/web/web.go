@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 	"unicode"
 
@@ -74,6 +75,7 @@ type web struct {
 	turns    turns
 	sends    turns
 	uploads  chan struct{}
+	drops    chan struct{}
 	holding  waits
 	over     context.Context
 	stop     context.CancelFunc
@@ -86,13 +88,18 @@ type Site struct {
 }
 
 func (s Site) Run(ctx context.Context) {
+	var clearing sync.WaitGroup
+	if s.web.Contents != nil {
+		clearing.Go(func() { s.web.clears(ctx) })
+	}
 	<-ctx.Done()
 	s.web.stop()
+	clearing.Wait()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
 	c.Hub = cmp.Or(c.Hub, c.Base)
-	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(atWork, atWait), sends: newTurns(sending, toSend), uploads: make(chan struct{}, uploading), holding: waits{of: map[int64]int{}}}
+	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(atWork, atWait), sends: newTurns(sending, toSend), uploads: make(chan struct{}, uploading), drops: make(chan struct{}, dropping), holding: waits{of: map[int64]int{}}}
 	w.over, w.stop = context.WithCancel(context.Background())
 	w.pages = w.newPages()
 	w.made = w.newPublic()
@@ -235,6 +242,7 @@ type session struct {
 	client  store.Client
 	service store.Service
 	files   []received
+	since   time.Time
 }
 
 func (s session) as(factory string) store.Account {

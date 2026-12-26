@@ -3,6 +3,9 @@ package pages_test
 import (
 	"fmt"
 	"net/http"
+	"net/http/httptest"
+	"net/url"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -145,4 +148,116 @@ func TestAFormOffersFilesOnlyWhenTheyCanArrive(t *testing.T) {
 func (w *world) called(id string) (action uint64) {
 	w.book.View(func(_ engine.Applied, s engine.State) { action = s.Items[id].Call.ID })
 	return action
+}
+
+func awayAt(act string, n int) string {
+	return home + "acts/" + act + "/attachments/" + fmt.Sprint(n) + "/away"
+}
+
+func (w *world) takesAway(name, act string, n int) *httptest.ResponseRecorder {
+	w.t.Helper()
+	w.source.person = name
+	return w.post(offered{awayAt(act, n), url.Values{"form": {"token"}}, ""})
+}
+
+func TestOnlyWhoSentAnAttachmentOrMayChangeCanTakeItAway(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.source.staffed = true
+	w.apply(func(set *engine.Set) {
+		set.Roles = map[string][]string{"patron": {}, "admin": staff.Rights(), "judge": {"see", "answer"}, "changer": {"see", "change"}, "viewer": {"see"}, "user": {"ask", "follow"}}
+		set.People = map[string][]string{"ann": {"patron", "admin"}, "bo": {"judge"}, "cy": {"judge"}, "di": {"changer"}, "eve": {"viewer"}, "gus": {"user"}}
+	})
+	n := w.asks("sto_1", choosing)
+	w.keeps()
+	a := cloud.Act{ID: idOf(1), By: "bo", What: cloud.ActReply, About: "sto_1", For: n, Answer: "1", Reason: "it hangs askew", Made: time.Now(), Attachments: []ledger.Attachment{came("the door.png", "image/png", 3), came("notes.txt", "text/plain", 7)}}
+	w.source.acts = []cloud.Act{a}
+	const story = listed + "/sto_1"
+	check := func(when string) {
+		t.Helper()
+		for name, may := range map[string]bool{"bo": true, "di": true, "ann": true, "cy": false, "eve": false} {
+			body := w.readBy(name, story)
+			if !strings.Contains(body, `alt="the door.png"`) || strings.Contains(body, `action="`+awayAt(a.ID, 1)+`"`) != may {
+				t.Errorf("%s %s sees no picture, or is offered to take it away: %t\n%s", when, name, !may, body)
+			}
+		}
+		for name, status := range map[string]int{"cy": http.StatusForbidden, "eve": http.StatusForbidden, "gus": http.StatusNotFound} {
+			if got := w.takesAway(name, a.ID, 1); got.Code != status || len(w.source.detaches) != 0 {
+				t.Errorf("%s %s takes it away and is answered %d, with %+v", when, name, got.Code, w.source.detaches)
+			}
+		}
+	}
+	check("before a machine took it")
+	w.must(w.book.ReplyWith(n, "1", a.Reason, a.Attachments, engine.Actor{Name: "bo", Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID}))
+	event := uint64(len(w.source.events["fac_1"]))
+	w.source.acts[0].Event = event
+	check("in the history")
+	for range 2 {
+		if got := w.takesAway("bo", a.ID, 1); got.Code != http.StatusSeeOther || got.Header().Get("Location") != story {
+			t.Errorf("bo is answered %d %s: %s", got.Code, got.Header().Get("Location"), got.Body)
+		}
+	}
+	want := cloud.Act{ID: cloud.DetachOf(a.ID, 1), What: cloud.ActDetach, About: "sto_1", For: event, At: "the door.png"}
+	if len(w.source.detaches) != 1 || !reflect.DeepEqual(w.source.detaches[0], want) || !want.Whole() {
+		t.Errorf("what is sent is %+v", w.source.detaches)
+	}
+	if body := w.readBy("bo", story); strings.Contains(body, "attachments/1") || !strings.Contains(body, awayAt(a.ID, 2)) {
+		t.Errorf("what was taken away is offered, or what is left is not:\n%s", body)
+	}
+	for _, n := range []int{0, 3} {
+		if got := w.takesAway("ann", a.ID, n); got.Code != http.StatusNotFound {
+			t.Errorf("attachment %d, which is not there, is answered %d", n, got.Code)
+		}
+	}
+}
+
+func TestThePageSaysWhoTookAnAttachmentAwayAndWhetherItIsRecorded(t *testing.T) {
+	t.Parallel()
+	const (
+		unrecorded = "No machine has recorded it yet."
+		undeleted  = "The store has not deleted its content yet. The server tries again until it is gone."
+		refusal    = "The machine that leads the factory refused to record it: it cannot be."
+	)
+	w := newWorld(t)
+	n := w.asks("sto_1", choosing)
+	w.keeps()
+	a := cloud.Act{ID: idOf(1), By: "ann", What: cloud.ActReply, About: "sto_1", For: n, Answer: "1", Reason: "it hangs askew", Made: time.Now(), Attachments: []ledger.Attachment{came("the door.png", "image/png", 3), came("notes.txt", "text/plain", 7)}}
+	w.source.acts = []cloud.Act{a}
+	at := time.Date(2026, 12, 27, 8, 5, 0, 0, time.UTC)
+	w.source.detached = []cloud.Detached{{Act: a.ID, N: 1, By: "bo", At: at}, {Act: a.ID, N: 2, By: "bo", At: at, Gone: true}}
+	says := func(when string, want ...string) {
+		t.Helper()
+		for _, path := range []string{listed + "/sto_1", home + "acts/" + a.ID} {
+			body := words(w.page(path))
+			w.has(path, body, "it hangs askew", "the door.png 3 bytes, taken away by bo at 2026-12-27 08:05 UTC", "notes.txt 7 bytes, taken away by bo at 2026-12-27 08:05 UTC")
+			for _, note := range []string{unrecorded, undeleted, refusal} {
+				got := strings.Count(body, note)
+				if wanted := slices.Index(want, note) >= 0; (got > 0) != wanted {
+					t.Errorf("%s %s says %d times %q:\n%s", when, path, got, note, body)
+				}
+			}
+		}
+	}
+	says("before a machine took the answer", unrecorded, undeleted)
+	w.source.detached[0].Gone = true
+	says("once the content is gone", unrecorded)
+
+	w.must(w.book.ReplyWith(n, "1", a.Reason, a.Attachments, as(a)))
+	event := uint64(len(w.source.events["fac_1"]))
+	w.source.acts[0].Event = event
+	says("once the answer is recorded", unrecorded)
+	w.must(w.book.Detach("sto_1", event, "the door.png", as(cloud.Act{ID: cloud.DetachOf(a.ID, 1)})))
+	refused := func(id string) {
+		t.Helper()
+		w.must(w.book.Note(cloud.OpRefused, "sto_1", map[string]string{"Reason": "it cannot be"}, as(cloud.Act{ID: id})))
+	}
+	refused(cloud.DetachOf(a.ID, 2))
+	says("once one is recorded and one refused", refusal)
+
+	a.ID = idOf(2)
+	refused(a.ID)
+	a.Event = uint64(len(w.source.events["fac_1"]))
+	w.source.acts = []cloud.Act{a}
+	w.source.detached = []cloud.Detached{{Act: a.ID, N: 1, By: "bo", At: at, Gone: true}, {Act: a.ID, N: 2, By: "bo", At: at, Gone: true}}
+	says("with an answer that the ledger never took")
 }

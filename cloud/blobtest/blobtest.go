@@ -110,6 +110,11 @@ func (s *Store) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()
 		defer s.mu.Unlock()
 		s.held[key] = content
+	case r.Method == http.MethodDelete:
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		delete(s.held, key)
+		w.WriteHeader(http.StatusNoContent)
 	default:
 		s.mu.Lock()
 		content, found := s.held[key]

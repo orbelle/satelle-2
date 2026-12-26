@@ -177,6 +177,19 @@ func BackOf(act string) string {
 	return "act_" + hex.EncodeToString(sum[:16])
 }
 
+func DetachOf(act string, n int) string {
+	sum := sha256.Sum256([]byte(ActDetach + "\x00" + act + "\x00" + strconv.Itoa(n)))
+	return "act_" + hex.EncodeToString(sum[:16])
+}
+
+type Detached struct {
+	Act  string
+	N    int
+	By   string
+	At   time.Time
+	Gone bool
+}
+
 type Factory struct {
 	Name   string
 	Maker  int64

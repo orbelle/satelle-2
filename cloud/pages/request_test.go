@@ -165,6 +165,14 @@ func TestARequestShowsWhatCameWithItBesideItsText(t *testing.T) {
 		}
 	}
 	first, second := listed+"/ask_1", listed+"/ask_2"
+	for person, may := range map[string]bool{"cy": true, "ann": true, "di": false, "ed": false} {
+		for path, act := range map[string]string{first: idOf(1), second: idOf(2)} {
+			if body := w.readBy(person, path); strings.Contains(body, `action="`+awayAt(act, 1)+`"`) != may {
+				t.Errorf("%s is offered at %s to take a file of the request away: %t\n%s", person, path, !may, body)
+			}
+		}
+	}
+	w.source.person = ""
 	beside("whoever sees the request", first, "<h2>Text</h2>", "</section>", idOf(1))
 	beside("whoever opens it from the inbox", w.itemOf(asked, "ask_1"), "<h2>Text</h2>", "</section>", idOf(1))
 	beside("whoever reads the exchange", second, "<h2>Exchange</h2>", "</article>", idOf(2))

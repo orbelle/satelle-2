@@ -24,6 +24,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/pages"
+	"github.com/orbelle/satelle/v2/cloud/store"
 	"github.com/orbelle/satelle/v2/ledger"
 )
 
@@ -31,6 +32,8 @@ const (
 	sending   = 16
 	toSend    = 32
 	uploading = 4
+	dropping  = 2
+	dropEvery = 2 * time.Second
 	longSend  = 10 * time.Minute
 
 	nameMost = 255
@@ -228,6 +231,10 @@ func (o source) Keep(ctx context.Context, factory string) error {
 	if len(s.files) == 0 {
 		return nil
 	}
+	var err error
+	if s.since, err = o.store.Now(ctx); err != nil {
+		return err
+	}
 	return o.web.aside(ctx, func() error {
 		sending, cancel := context.WithTimeout(ctx, longSend)
 		defer cancel()
@@ -239,6 +246,53 @@ func (o source) Keep(ctx context.Context, factory string) error {
 		}
 		return nil
 	})
+}
+
+func (o source) Detached(ctx context.Context, factory string) ([]cloud.Detached, error) {
+	return o.store.Detached(ctx, sessionOf(ctx).ID, factory)
+}
+
+func (o source) Detach(ctx context.Context, factory string, a cloud.Act, act string, n int, sum string) error {
+	c, err := o.store.Detach(ctx, sessionOf(ctx).as(factory), factory, a, act, n, sum)
+	if err != nil {
+		return err
+	}
+	return o.web.aside(ctx, func() error {
+		o.web.drop(ctx, c)
+		return nil
+	})
+}
+
+func (w *web) drop(ctx context.Context, c store.Content) {
+	select {
+	case w.drops <- struct{}{}:
+	case <-ctx.Done():
+		return
+	}
+	defer func() { <-w.drops }()
+	if err := w.store.DropContent(ctx, c, w.Contents.Delete); err != nil {
+		w.Log.Printf("content that was taken away is not deleted yet, and is tried again: %v", err)
+	}
+}
+
+func (w *web) clears(ctx context.Context) {
+	for {
+		err := w.store.SendDetached(ctx)
+		due, unread := w.store.DueContent(ctx)
+		if err = errors.Join(err, unread); err != nil && ctx.Err() == nil {
+			w.Log.Printf("what was taken away cannot be read, and is tried again: %v", err)
+		}
+		for _, c := range due {
+			if ctx.Err() == nil {
+				w.drop(ctx, c)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(dropEvery):
+		}
+	}
 }
 
 func (w *web) attachment(out http.ResponseWriter, r *http.Request) error {
