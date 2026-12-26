@@ -249,8 +249,14 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 		n.Orders, err = f.orders(ctx, b.Answers)
 	}
 	n.Others = len(left) != 0
+	last, heard := time.Time{}, int64(0)
+	for _, h := range slices.Concat(n.Hosts, left) {
+		if at := h.SessionHeard(); at.After(last) {
+			last, heard = at, h.ID
+		}
+	}
 	for _, h := range left {
-		if slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == h.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == h.ID }) {
+		if h.ID == heard || slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == h.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == h.ID }) {
 			n.Left = append(n.Left, h)
 		}
 	}

@@ -778,6 +778,21 @@ func TestHowLongWorkMayBeWithoutAPlaceIsASettingOfTheFactory(t *testing.T) {
 	}
 }
 
+func TestHowLongASessionCountsAsThereIsASettingOfTheFactory(t *testing.T) {
+	t.Parallel()
+	const machine = "[machine]\nitems = 1\n"
+	if c, err := config(t, machine); err != nil || c.Session.GoneAfter != nil {
+		t.Errorf("without the key it is %v: %v", c.Session.GoneAfter, err)
+	}
+	if c, err := config(t, machine+"[session]\ngone_after = \"15m\"\n"); err != nil || c.Session.GoneAfter == nil || time.Duration(*c.Session.GoneAfter) != 15*time.Minute {
+		t.Errorf("with 15m it is %v: %v", c.Session.GoneAfter, err)
+	}
+	for text, want := range map[string]string{"0s": "session.gone_after is 0s, and it is at least 1m", "59s": "session.gone_after is 59s, and it is at least 1m", "-1m": "is not a length of time"} {
+		_, err := config(t, machine+"[session]\ngone_after = \""+text+"\"\n")
+		holds(t, err, want)
+	}
+}
+
 func TestAPermitIsOnePlainSentence(t *testing.T) {
 	const machine = "[machine]\n[permits]\n"
 	for text, want := range map[string]string{

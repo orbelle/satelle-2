@@ -776,6 +776,8 @@ type offer struct {
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
+
+	Session *time.Time `json:"session,omitempty"`
 }
 
 type obstacle struct {

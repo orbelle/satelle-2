@@ -453,7 +453,8 @@ func head(s host.Status) []string {
 	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, outage(s)...)
+	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
+	lines = append(lines, outage(s)...)
 	lines = append(append(lines, versions(s)...), cmp.Or(newerCommit(s.Newer, s.Applies), "no newer commit waits"))
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
@@ -527,6 +528,18 @@ func ownStories(s host.Status) string {
 		}
 	}
 	return ""
+}
+
+func attended(o *host.Orchestrates) []string {
+	switch {
+	case o == nil:
+		return nil
+	case o.Heard == nil:
+		return []string{"orchestrator: no session is there, and none was heard yet"}
+	case o.There:
+		return []string{"orchestrator: a session is there, last heard " + age(time.Since(*o.Heard)) + " ago"}
+	}
+	return []string{fmt.Sprintf("orchestrator: no session is there, last heard %s ago, at %s", age(time.Since(*o.Heard)), clock(*o.Heard))}
 }
 
 func outage(s host.Status) []string {

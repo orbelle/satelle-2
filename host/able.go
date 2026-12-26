@@ -516,11 +516,12 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	refused, drains, missing := f.refusals(), f.drains(), f.missingNow()
 	stops, kept := f.stops.Load(), f.share.kept()
 	does, short := f.doing(time.Now()), ""
+	session, _ := f.sessionHeard()
 	if err := f.lacks(ctx); err != nil {
 		if o = (offer{Cannot: err.Error(), Runs: o.Runs}); o.Runs != nil {
 			o.Runs.Unread = ""
 		}
-	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" {
+	} else if short = f.given(ctx); o.Items == 0 && o.Load == nil && o.Full == "" && o.Room == nil && o.Runs == nil && aside == nil && !stops && len(refused)+len(drains)+len(missing)+len(kept)+len(does)+len(o.Lacks) == 0 && short == "" && session.IsZero() {
 		return nil
 	}
 	if f.unchecked() {
@@ -529,6 +530,9 @@ func (f *Factory) offerWith(ctx context.Context, aside *ofAside) json.RawMessage
 	o.Remote, o.Short, o.Missing, o.Does = f.remoteID, short, missing, does
 	o.Aside, o.Ends, o.Refused, o.Drains = aside, f.ends.Load(), refused, drains
 	o.Stops, o.Kept = stops, kept
+	if !session.IsZero() {
+		o.Session = &session
+	}
 	o.Waits = map[string]string{}
 	f.Book.View(func(_ engine.Applied, state engine.State) {
 		f.waits.Range(func(id, why any) bool {

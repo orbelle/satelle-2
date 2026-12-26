@@ -580,6 +580,14 @@ func (p Program) Same(o Program) bool {
 	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
 }
 
+func (h Host) SessionHeard() time.Time {
+	var offer struct{ Session time.Time }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return time.Time{}
+	}
+	return offer.Session
+}
+
 func (h Host) Runs() *Program {
 	var offer struct{ Runs *Program }
 	if json.Unmarshal(h.Offer, &offer) == nil && offer.Runs != nil {

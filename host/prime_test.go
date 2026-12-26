@@ -729,6 +729,95 @@ func TestTheLoadReachesTheHubOutsideTheLedger(t *testing.T) {
 	}
 }
 
+func (s *site) attendedPair() (a, b *member) {
+	s.t.Helper()
+	w := newSmall(s.t)
+	w.edit(configFile, "[machine]\n", "[session]\ngone_after = \"1h\"\n[machine]\n")
+	git(s.t, w.Root, "commit", "--quiet", "--all", "-m", "Say how long a session counts")
+	return s.pairOf(w)
+}
+
+func (m *member) attended() Orchestrates {
+	m.t.Helper()
+	now, err := m.Status(m.t.Context())
+	must(m.t, err)
+	if now.Session == nil {
+		m.t.Fatal("the status does not say whether a session is there")
+	}
+	return *now.Session
+}
+
+func TestThePrimeKnowsOfASessionOnAMachineThatStandsBy(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	if now := a.attended(); now.There || now.Heard != nil {
+		t.Fatalf("before a session was heard the prime says %+v", now)
+	}
+	at := time.Now()
+	must(t, b.hearSession(at))
+	a.until("the prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
+}
+
+func TestTheNextPrimeGoesByWhatWasLastHeardOfASession(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	at := time.Now().Add(-30 * time.Minute)
+	must(t, a.hearSession(at))
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	b.until("the other machine keeps when the session was heard", func() bool {
+		heard, err := b.sessionHeard()
+		must(t, err)
+		return heard.Equal(at)
+	})
+	a.stop()
+	cloudtest.Exec(t, s.Owner, "DELETE FROM cloud.credentials WHERE id = 1")
+	b.says("this machine is prime under number")
+	b.until("the machine before is gone at the hub", func() bool {
+		hosts, err := b.askHosts(t.Context(), b.server, "trial")
+		must(t, err)
+		return len(hosts) == 1
+	})
+	if now := b.attended(); !now.There || !now.Heard.Equal(at) {
+		t.Errorf("of a session heard at %s the next prime says %+v", at, now)
+	}
+}
+
+func TestTheNextPrimeGoesByASessionHeardOnAMachineThatHasLeftTheList(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	a, b := s.attendedPair()
+	a.serve()
+	a.says("this machine is prime under number")
+	b.serve()
+	b.says("(machine 1) is prime under number")
+	s.onlyWorks(a, 2, "attic")
+	a.stop()
+	b.says("this machine is prime under number")
+	at := time.Now().Add(-30 * time.Minute)
+	must(t, b.hearSession(at))
+	b.until("the hub has when the session was heard", func() bool {
+		hosts, err := a.askHosts(t.Context(), a.server, "trial")
+		must(t, err)
+		return slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.ID == 2 && h.SessionHeard().Equal(at) })
+	})
+	b.stop()
+	s.silent(11*time.Minute, 2)
+	if a.listsMachine(2) {
+		t.Fatal("the machine is still listed")
+	}
+	a.serve()
+	a.until("the next prime knows of the session", func() bool { now := a.attended(); return now.There && now.Heard.Equal(at) })
+}
+
 func (s *site) forWork(w *trial) (m *member, b *browsertest.Browser) {
 	s.t.Helper()
 	return s.withKey(w, true)

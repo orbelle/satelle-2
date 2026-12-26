@@ -308,10 +308,13 @@ func (s *shift) take(ctx context.Context) error {
 	s.next = asked.Add(min(left/4, again))
 	f.role.know(n.Hosts)
 	f.role.expects(n.Others)
+	everyone := slices.Concat(n.Hosts, n.Left)
+	if err := f.hearOthers(everyone); err != nil {
+		s.tell("when a session was last heard cannot be written: " + err.Error())
+	}
 	if f.share.busy() {
 		s.next = asked.Add(brisk)
 	}
-	everyone := slices.Concat(n.Hosts, n.Left)
 	var unheard []Unheard
 	if n.Prime && !n.Yield && b.Term == n.Term {
 		var kept []cloud.Lease

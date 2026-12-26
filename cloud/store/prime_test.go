@@ -457,6 +457,31 @@ func TestAMachineThatLeftIsListedAndGetsWorkAgainWhenItIsSeen(t *testing.T) {
 	}
 }
 
+func TestAMachineThatLeftIsStillToldOfWhileItAloneKnowsWhenASessionWasLastHeard(t *testing.T) {
+	t.Parallel()
+	s := open(t)
+	account, _ := s.ann(t)
+	prime := s.joined(t, account, cloud.ByPerson)
+	s.beat(t, prime, false)
+	key := s.keyOf(t, account, "remotes", "trial", true)
+	early, late := s.enters(t, s.withKey(t, key, "")), s.enters(t, s.withKey(t, key, ""))
+	hears := func(who store.Machine, at string) cloud.Naming {
+		t.Helper()
+		return s.with(t, who, cloud.Beat{Offer: json.RawMessage(`{"session":"2026-12-25T` + at + `Z"}`)})
+	}
+	hears(early, "10:00:00")
+	hears(late, "10:00:00.5")
+	s.unseen(t, 11*time.Minute, early, late)
+	for when, n := range map[string]cloud.Naming{"nothing": s.beat(t, prime, false), "an earlier time": hears(prime, "09:00:00")} {
+		if !slices.Equal(idsOf(n.Hosts), []int64{prime.Host}) || !slices.Equal(idsOf(n.Left), []int64{late.Host}) {
+			t.Errorf("a prime that knows %s is told of %v, and of %v that left", when, idsOf(n.Hosts), idsOf(n.Left))
+		}
+	}
+	if n := hears(prime, "10:00:00.5"); len(n.Left) != 0 {
+		t.Errorf("a prime that knows the time is told of %v that left", idsOf(n.Left))
+	}
+}
+
 func TestAC3AHostForWorkRecordsNoActOfAClientThatNobodySent(t *testing.T) {
 	t.Parallel()
 	d := newDesk(t)
