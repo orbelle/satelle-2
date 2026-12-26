@@ -90,6 +90,15 @@ func (s *Server) Send(ctx context.Context, account Account, factory string, a cl
 		if err != nil {
 			return err
 		}
+		if len(a.Attachments) != 0 {
+			var takes bool
+			if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.primes p JOIN cloud.hosts h ON h.factory = p.factory AND h.host = p.host WHERE p.factory = $1 AND p.until > clock_timestamp() AND h.attachments)", id).Scan(&takes); err != nil {
+				return err
+			}
+			if !takes {
+				return cloud.ErrNoFiles
+			}
+		}
 		var back bool
 		if err := tx.QueryRow(ctx, "SELECT EXISTS (SELECT FROM cloud.proposals WHERE factory = $1 AND id = $2 AND back IS NOT NULL)", id, a.ID).Scan(&back); err != nil {
 			return err
@@ -204,7 +213,7 @@ func (s *Server) TakeBackFor(ctx context.Context, client int64, account Account,
 }
 
 func (f *factory) acts(ctx context.Context, b cloud.Beat) ([]cloud.Act, error) {
-	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND ($9 OR a.act->>'what' <> '"+cloud.ActMachine+"') AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines)
+	rows, err := f.tx.Query(ctx, "UPDATE cloud.acts a SET handed = true WHERE a.factory = $1 AND (a.person = '' OR $2) AND ($3 OR a.act->>'what' <> '"+cloud.ActMember+"') AND ($4 OR NOT "+ofService+") AND ($5 OR a.act->>'what' <> '"+cloud.ActMail+"') AND ($6 OR a.act->>'what' <> '"+cloud.ActLetter+"') AND ($7 OR a.act->>'what' NOT IN ('"+ofSlack+"')) AND ($8 OR a.act->>'what' <> '"+cloud.ActGitHub+"') AND ($9 OR a.act->>'what' <> '"+cloud.ActMachine+"') AND ($10 OR a.act->'attachments' IS NULL) AND "+toHand+" RETURNING "+actColumns, f.id, b.Clients, b.Members, b.Services, b.Mail, b.Letters, b.Slack, b.GitHub, b.Machines, b.AnswerAttachments)
 	return collectActs(rows, err)
 }
 

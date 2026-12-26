@@ -278,7 +278,7 @@ func TestAMachineTellsTheServerThatItKnowsAttachments(t *testing.T) {
 	}
 	a.asked.Store(&look)
 	a.serve()
-	if b := <-beats; !b.Attachments {
+	if b := <-beats; !b.Attachments || !b.AnswerAttachments {
 		t.Errorf("the machine says %+v", b)
 	}
 }

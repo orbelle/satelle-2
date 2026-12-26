@@ -19,6 +19,7 @@ import (
 	"github.com/jackc/pgx/v5"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
@@ -165,6 +166,7 @@ type Stage struct {
 	Stop   func()
 	Issuer *oidctest.Issuer
 	Mail   *posttest.Resend
+	Store  *blobtest.Store
 
 	Slack    *slacktest.Slack
 	Carriers []*slack.Carrier
@@ -191,7 +193,7 @@ func (s *Stage) StartHub() *httptest.Server {
 	s.t.Helper()
 	held, err := store.OpenHub(s.t.Context(), s.Hub, nil)
 	must(s.t, err)
-	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held))
+	hub := httptest.NewServer(machine.New(s.service(cloud.HubName), held, nil))
 	s.t.Cleanup(func() {
 		hub.Close()
 		held.Close()
@@ -217,6 +219,9 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 		must(s.t, err)
 		works.Go(func() { c.Mail.Run(running) })
 	}
+	if s.Store != nil {
+		c.Contents = s.Store.Open(s.t)
+	}
 	if s.Slack != nil {
 		c.Slack = slack.Start(s.Slack.App(), held, at, c.Base, slackPause)
 		s.Carriers = append(s.Carriers, c.Slack)
@@ -224,7 +229,7 @@ func (s *Stage) StartServer(owner Person, hub string) *httptest.Server {
 	if s.GitHub != nil {
 		c.GitHub = s.GitHub.App()
 	}
-	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts))
+	site := web.New(c, &oidc.RP{Issuer: s.Issuer.URL, ClientID: s.Issuer.ClientID, ClientSecret: s.Issuer.ClientSecret}, at, held, machine.New(at, hosts, c.Contents))
 	works.Go(func() { site.Run(running) })
 	server.Config.Handler = at.Report.Watch(site)
 	server.Start()

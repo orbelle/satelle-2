@@ -13,7 +13,7 @@ func TestAPageThatWaitsTooLongIsRefusedAndTheNextOneGetsItsTurn(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
 		leave := make(chan struct{})
-		gate := newTurns().gate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-leave }))
+		gate := newTurns(atWork, atWait).gate(http.HandlerFunc(func(http.ResponseWriter, *http.Request) { <-leave }))
 		ask := func() <-chan *httptest.ResponseRecorder {
 			done := make(chan *httptest.ResponseRecorder, 1)
 			go func() {
@@ -58,7 +58,7 @@ func TestAPageThatWaitsTooLongIsRefusedAndTheNextOneGetsItsTurn(t *testing.T) {
 func TestAWaitingCallLeavesItsTurnToOthers(t *testing.T) {
 	t.Parallel()
 	synctest.Test(t, func(t *testing.T) {
-		all, over := newTurns(), make(chan struct{})
+		all, over := newTurns(atWork, atWait), make(chan struct{})
 		gate := all.gate(http.HandlerFunc(func(out http.ResponseWriter, r *http.Request) {
 			if r.URL.Path == "/waits" {
 				mine := r.Context().Value(turnKey{}).(*place)

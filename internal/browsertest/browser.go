@@ -4,9 +4,12 @@ import (
 	"fmt"
 	"html"
 	"io"
+	"mime"
+	"mime/multipart"
 	"net"
 	"net/http"
 	"net/http/cookiejar"
+	"net/textproto"
 	"net/url"
 	"regexp"
 	"strings"
@@ -61,7 +64,7 @@ func (b *Browser) Open(raw string) *Page {
 	if err != nil {
 		b.t.Fatalf("browser: open %q: %v", raw, err)
 	}
-	return b.send("GET", "", []*url.URL{u}, nil, "")
+	return b.send("GET", "", []*url.URL{u}, nil, "", "")
 }
 
 func (b *Browser) Click(p *Page, text string) *Page {
@@ -70,7 +73,7 @@ func (b *Browser) Click(p *Page, text string) *Page {
 	if !ok {
 		b.t.Fatalf("browser: %s has no link %q:\n%s", p.URL, text, p.Body)
 	}
-	return b.send("GET", Origin(p.URL), []*url.URL{p.URL.ResolveReference(href)}, nil, "")
+	return b.send("GET", Origin(p.URL), []*url.URL{p.URL.ResolveReference(href)}, nil, "", "")
 }
 
 func (b *Browser) Submit(p *Page, action string, values url.Values) *Page {
@@ -91,16 +94,67 @@ func (b *Browser) Submit(p *Page, action string, values url.Values) *Page {
 
 func (b *Browser) Post(p *Page, action string, form url.Values) *Page {
 	b.t.Helper()
+	return b.post(p, action, strings.NewReader(form.Encode()), "application/x-www-form-urlencoded")
+}
+
+type File struct {
+	Name, Type string
+	Content    io.Reader
+}
+
+func (b *Browser) Upload(p *Page, action, field string, values url.Values, files ...File) *Page {
+	b.t.Helper()
+	form, ok := p.Form(action)
+	if !ok {
+		b.t.Fatalf("browser: %s has no form posting to %s:\n%s", p.URL, action, p.Body)
+	}
+	token := form["form"]
+	delete(form, "form")
+	for k, v := range values {
+		form[k] = v
+	}
+	in, out := io.Pipe()
+	defer in.Close()
+	w := multipart.NewWriter(out)
+	go func() {
+		out.CloseWithError(func() error {
+			for _, v := range token {
+				if err := w.WriteField("form", v); err != nil {
+					return err
+				}
+			}
+			for name, all := range form {
+				for _, v := range all {
+					if err := w.WriteField(name, v); err != nil {
+						return err
+					}
+				}
+			}
+			for _, f := range files {
+				part, err := w.CreatePart(textproto.MIMEHeader{
+					"Content-Disposition": {mime.FormatMediaType("form-data", map[string]string{"name": field, "filename": f.Name})}, "Content-Type": {f.Type}})
+				if err != nil {
+					return err
+				}
+				if _, err := io.Copy(part, f.Content); err != nil {
+					return err
+				}
+			}
+			return w.Close()
+		}())
+	}()
+	return b.post(p, action, in, w.FormDataContentType())
+}
+
+func (b *Browser) post(p *Page, action string, body io.Reader, kind string) *Page {
+	b.t.Helper()
 	ref, err := url.Parse(action)
 	if err != nil {
 		b.t.Fatalf("browser: form action %q: %v", action, err)
 	}
 	target := p.URL.ResolveReference(ref)
-	if form == nil {
-		form = url.Values{}
-	}
 	origin := RequestOrigin(ReferrerPolicy(p.Header), p.URL, target)
-	return b.send("POST", Origin(p.URL), []*url.URL{target}, form, origin)
+	return b.send("POST", Origin(p.URL), []*url.URL{target}, body, kind, origin)
 }
 
 func (b *Browser) Follow(p *Page) *Page {
@@ -120,7 +174,7 @@ func (b *Browser) Follow(p *Page) *Page {
 			b.t.Fatalf("browser: %s redirected to %q", p.URL, p.Header.Get("Location"))
 		}
 		chain := append(append([]*url.URL(nil), p.chain...), p.URL.ResolveReference(loc))
-		p = b.send("GET", p.initiator, chain, nil, "")
+		p = b.send("GET", p.initiator, chain, nil, "", "")
 	}
 	b.t.Fatalf("browser: too many redirects from %s", p.URL)
 	return nil
@@ -149,19 +203,15 @@ func (b *Browser) SetCookie(base string, c *http.Cookie) {
 	b.client.Jar.SetCookies(u, []*http.Cookie{c})
 }
 
-func (b *Browser) send(method, initiator string, chain []*url.URL, form url.Values, origin string) *Page {
+func (b *Browser) send(method, initiator string, chain []*url.URL, body io.Reader, kind, origin string) *Page {
 	b.t.Helper()
 	target := chain[len(chain)-1]
-	var body io.Reader
-	if form != nil {
-		body = strings.NewReader(form.Encode())
-	}
 	req, err := http.NewRequest(method, target.String(), body)
 	if err != nil {
 		b.t.Fatalf("browser: %s %s: %v", method, target, err)
 	}
-	if form != nil {
-		req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	if kind != "" {
+		req.Header.Set("Content-Type", kind)
 	}
 	if method != "GET" && method != "HEAD" {
 		req.Header.Set("Origin", origin)

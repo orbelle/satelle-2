@@ -16,6 +16,7 @@ import (
 	"unicode"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/blob"
 	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -57,6 +58,7 @@ type Config struct {
 	Mail      *post.Office
 	Slack     *slack.Carrier
 	GitHub    *github.App
+	Contents  *blob.Store
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
@@ -70,6 +72,8 @@ type web struct {
 	pages    *pages.Pages
 	limits   limits
 	turns    turns
+	sends    turns
+	uploads  chan struct{}
 	holding  waits
 	over     context.Context
 	stop     context.CancelFunc
@@ -88,7 +92,7 @@ func (s Site) Run(ctx context.Context) {
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
 	c.Hub = cmp.Or(c.Hub, c.Base)
-	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(), holding: waits{of: map[int64]int{}}}
+	w := &web{Config: c, Service: s, provider: provider, store: held, reader: held, limits: limits{of: map[int64]*bucket{}}, turns: newTurns(atWork, atWait), sends: newTurns(sending, toSend), uploads: make(chan struct{}, uploading), holding: waits{of: map[int64]int{}}}
 	w.over, w.stop = context.WithCancel(context.Background())
 	w.pages = w.newPages()
 	w.made = w.newPublic()
@@ -141,6 +145,8 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	factory := w.signedIn(w.factory)
 	page("GET "+pages.Root, factory)
 	page("POST "+pages.Root, factory)
+	page("POST "+pages.Root+"{factory}/acts/{act}", w.signedInBy(w.withFiles, w.factory))
+	page("GET "+pages.Root+"{factory}/acts/{act}/"+pages.AtFiles+"/{n}", w.attachment)
 	page("GET "+eventsPath, w.signedIn(w.events))
 	at(service.KindPage, "GET "+assets.Prefix, assets.Handler())
 	mux.Handle("/v1/", machines)
@@ -225,6 +231,7 @@ type session struct {
 	secret  string
 	client  store.Client
 	service store.Service
+	files   []received
 }
 
 func (s session) as(factory string) store.Account {
@@ -248,7 +255,27 @@ func (w *web) session(r *http.Request) (session, error) {
 	return session{Account: account, secret: secret}, err
 }
 
+func (w *web) form(out http.ResponseWriter, r *http.Request, s *session) (done func(), err error) {
+	most := int64(small)
+	if strings.HasPrefix(r.URL.Path, pages.Root) {
+		most = written
+	}
+	r.Body = http.MaxBytesReader(out, r.Body, most)
+	var large *http.MaxBytesError
+	if errors.As(r.ParseForm(), &large) {
+		return nil, tooLong(most)
+	}
+	if !same(r.PostFormValue("form"), s.form()) {
+		return nil, errForm
+	}
+	return func() {}, nil
+}
+
 func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) error) service.Do {
+	return w.signedInBy(w.form, do)
+}
+
+func (w *web) signedInBy(read func(http.ResponseWriter, *http.Request, *session) (func(), error), do func(http.ResponseWriter, *http.Request, session) error) service.Do {
 	return func(out http.ResponseWriter, r *http.Request) error {
 		s, err := w.session(r)
 		if errors.Is(err, cloud.ErrNotFound) {
@@ -263,18 +290,11 @@ func (w *web) signedIn(do func(http.ResponseWriter, *http.Request, session) erro
 			return err
 		}
 		if r.Method == http.MethodPost {
-			most := int64(small)
-			if strings.HasPrefix(r.URL.Path, pages.Root) {
-				most = written
+			done, err := read(out, r, &s)
+			if err != nil {
+				return err
 			}
-			r.Body = http.MaxBytesReader(out, r.Body, most)
-			var large *http.MaxBytesError
-			if errors.As(r.ParseForm(), &large) {
-				return cloud.Refuse(http.StatusRequestEntityTooLarge, "What was typed is larger than %d KiB, and more is not taken. Go back, and make it shorter.", most>>10)
-			}
-			if !same(r.PostFormValue("form"), s.form()) {
-				return cloud.Refuse(http.StatusForbidden, "This form did not come from a page of this server. Open the page again.")
-			}
+			defer done()
 		}
 		return do(out, r, s)
 	}
