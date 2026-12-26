@@ -78,7 +78,7 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.load.pressure.io` | Taken over once, and then without effect. |
 | `machine.load.down` | Taken over once, and then without effect. |
 | `machine.load.up` | Taken over once, and then without effect. |
-| `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Releases up to 2.3.226 do not know this key. | the check has no such part |
+| `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Releases up to 2.3.232 do not know this key. | the check has no such part |
 | `machine.check_time` | How long that script may take. | `2m` |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
@@ -765,7 +765,7 @@ check_time = "1m"
 - It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs belongs to a
   label instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
 
-Releases up to 2.3.226 do not have this. The first one that has it is the first whose `satelle help` lists
+Releases up to 2.3.232 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
 release.
 
