@@ -914,6 +914,12 @@ and at the same height, by the arrow and by the button of the browser. The item 
 the one that is shown, so that the button of the browser still leads to the list. The address names the list in `in`. Without it, or when
 the filter is longer than 1000 bytes, the arrow leads to the usual list of the item.
 
+With scripts, the arrow shows a list that this tab has shown before at once, as you last saw it, also while the server
+does not answer. "Shown ... ago" says how long ago the server last confirmed it. While the server does not answer, the
+list says so, and it takes in what is new by itself once the server answers. After you log out, no list that was kept is
+shown. A list that this tab has not shown, or no longer keeps because the storage of the browser is full, is loaded from
+the server, as it is without scripts.
+
 | Item | What its view has |
 |---|---|
 | Action, gate or parked step | the question, why it is asked, what follows from each answer, the answers, and a link to the story that waits |

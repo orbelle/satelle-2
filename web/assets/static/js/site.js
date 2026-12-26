@@ -2,9 +2,11 @@
 // then shows the theme toggle and the copy buttons, makes each ID on the pages
 // of the factories copy itself, writes the times of an opened blocker or limit in
 // the zone of the reader, counts ages on, lets a press anywhere on a row
-// of a list open its item, leads back to the place in a list, reads the numbers
-// of the list of factories, refreshes their pages, and adds pictures and files
-// that are pasted, dropped or chosen to an answer, a message or a request.
+// of a list open its item, leads back to the place in a list, keeps the lists
+// that this tab has shown until the person signs out, so that the arrow back
+// shows them at once, reads the numbers of the list of factories, refreshes
+// their pages, and adds pictures and files that are pasted, dropped or chosen
+// to an answer, a message or a request.
 // Every page reads fully without it; it is loaded from the same origin (no inline script).
 (function () {
   var root = document.documentElement;
@@ -501,11 +503,104 @@
   }
 
   function save(all) {
+    store('satelle-places', JSON.stringify(all.slice(0, 10)));
+  }
+
+  // The lists that this tab keeps. Each is a line about it, and then its page.
+  var prefix = 'satelle-list ';
+
+  function record(name) {
+    var text = sessionStorage.getItem(name);
+    var end = text.indexOf('\n');
+    var about = JSON.parse(text.slice(0, end));
+    about.name = name;
+    about.page = text.slice(end + 1);
+    return about;
+  }
+
+  function records() {
     try {
-      sessionStorage.setItem('satelle-places', JSON.stringify(all.slice(0, 10)));
+      return Object.keys(sessionStorage).filter(function (name) { return name.indexOf(prefix) === 0; }).map(record);
     } catch (e) {
-      /* the way back leads to the list, and not to the place in it */
+      return [];
     }
+  }
+
+  // A full storage gives up the list that was left longest ago. Without room
+  // the arrow is a link, and leads to the list and not to the place in it.
+  function store(name, value) {
+    for (;;) {
+      try {
+        sessionStorage.setItem(name, value);
+        return;
+      } catch (e) {
+        var oldest = records().sort(function (a, b) { return a.left - b.left; })[0];
+        if (!oldest) {
+          return;
+        }
+        sessionStorage.removeItem(oldest.name);
+      }
+    }
+  }
+
+  // The address of the page that is shown, the pages that were shown in this
+  // document before, whether the server said that the person is signed out, and
+  // what shows another page here.
+  var shownAt = here();
+  var views = new Map();
+  var out = false;
+  var turn = null;
+
+  // What the forms of a page send, which is another one for each session.
+  function session(page) {
+    var field = page.querySelector('#account input[name=form]');
+    return field ? field.value : '';
+  }
+
+  // Leaves only what was kept in the given session.
+  function forget(but) {
+    records().forEach(function (list) {
+      if (list.form !== but) {
+        sessionStorage.removeItem(list.name);
+      }
+    });
+    views.forEach(function (view, address) {
+      if (session(view.page) !== but) {
+        views.delete(address);
+      }
+    });
+  }
+
+  // Every tab learns which session was ended.
+  function signOut(event) {
+    if (!event.target.closest('#account')) {
+      return;
+    }
+    try {
+      localStorage.setItem('satelle-out', session(document));
+    } catch (e) {
+      /* the next page that is loaded forgets the lists too */
+    }
+    out = true;
+    forget('');
+  }
+
+  function live() {
+    try {
+      return !out && localStorage.getItem('satelle-out') !== session(document);
+    } catch (e) {
+      return false;
+    }
+  }
+
+  // Keeps the page that is left when it is a list that the server confirmed.
+  function keep(place) {
+    var bar = document.querySelector('.mail #refresh');
+    if (!bar || bar.querySelector('time').parentNode.hidden || !place && document.querySelector('a.back') || !live()) {
+      return;
+    }
+    var about = { form: session(document), left: Date.now(), place: place };
+    store(prefix + listAt(shownAt), JSON.stringify(about) + '\n' + root.outerHTML);
   }
 
   // The address of a list, without the item that it is asked for and the order of its filters.
@@ -527,14 +622,18 @@
   }
 
   function leave() {
+    hush();
     var rows = Array.from(document.querySelectorAll('tr.row[id]'));
     if (!rows.length) {
+      keep(null);
       return;
     }
     function top(row) { return row.getBoundingClientRect().top; }
     var row = rows.find(function (e) { return top(e) >= 0; }) || rows[rows.length - 1];
-    var at = listAt(here());
-    save([{ at: at, row: row.id, top: top(row) }].concat(places().filter(function (place) { return place.at !== at; })));
+    var at = listAt(shownAt);
+    var place = { at: at, row: row.id, top: top(row) };
+    save([place].concat(places().filter(function (other) { return other.at !== at; })));
+    keep(place);
   }
 
   function come(event) {
@@ -549,12 +648,20 @@
       delete place.back;
       save(all);
     }
-    var row = again && place && document.getElementById(place.row);
+    if (again && place) {
+      land(place);
+    }
+  }
+
+  // Scrolls to a place in the list, and to the row of the item that was open when that is out of view.
+  function land(place) {
+    var row = document.getElementById(place.row);
     if (!row) {
       return;
     }
     reach(scrollY + row.getBoundingClientRect().top - place.top);
-    var item = document.querySelector('tr.row:target');
+    var opened = document.getElementById(decodeURIComponent(location.hash.slice(1)));
+    var item = opened && opened.closest('tr.row');
     var at = item && item.getBoundingClientRect();
     if (at && (at.top < 0 || at.bottom > innerHeight)) {
       item.scrollIntoView({ behavior: 'instant', block: 'center' });
@@ -567,11 +674,43 @@
     if (!arrow || !plain(event)) {
       return;
     }
+    if (turn && live()) {
+      var list = records().find(function (e) { return e.name === prefix + listAt(arrow.href) && e.form === session(document); });
+      if (list) {
+        event.preventDefault();
+        leave();
+        // A list that was seen again, and not confirmed then, has a newer place than its copy.
+        var place = places().find(function (e) { return e.at === listAt(arrow.href); }) || list.place;
+        history.pushState(null, '', arrow.href);
+        var page = new DOMParser().parseFromString(list.page, 'text/html');
+        turn(page, page.querySelector('.mail'), function () {
+          reach(0);
+          if (place) {
+            land(place);
+          }
+        });
+        return;
+      }
+    }
     var all = places();
     all.forEach(function (place) {
       place.back = place.at === listAt(arrow.href);
     });
     save(all);
+  }
+
+  // The browser goes back and forward between the pages that were shown in this document.
+  function step() {
+    if (here() === shownAt) {
+      return;
+    }
+    var view = views.get(here());
+    if (!turn || !view || !live()) {
+      location.reload();
+      return;
+    }
+    leave();
+    turn(view.page, view.mail, function () { reach(view.top); });
   }
 
   // The item before or after takes the place of the one that is shown, so that
@@ -732,6 +871,7 @@
       document.querySelectorAll('input[type=hidden][name=form]').forEach(function (field) {
         field.value = token ? token.value : field.value;
       });
+      forget(session(document));
       return changed;
     }
 
@@ -764,7 +904,38 @@
       plan(wait);
     }
 
+    // Shows another page in this document. The one that was shown is held as it is, with what was typed in it.
+    turn = function (page, mail, scroll) {
+      views.set(shownAt, { page: document.cloneNode(true), mail: main.querySelector('.mail'), top: scrollY });
+      shownAt = here();
+      var its = page.getElementById('refresh');
+      var then = its.querySelector('time');
+      mail.querySelectorAll('#refresh').forEach(function (copy) { copy.remove(); });
+      mail.querySelector('.entries').prepend(bar);
+      main.querySelector('.mail').replaceWith(mail);
+      children(document.querySelector('.site-header nav'), page.querySelector('.site-header nav'));
+      var list = document.getElementById('factories');
+      if (list && page.getElementById('factories')) {
+        merge(list, page.getElementById('factories'));
+      }
+      document.title = page.title;
+      bar.setAttribute('data-ask', its.getAttribute('data-ask'));
+      held = null;
+      mark = '';
+      wait = beat;
+      time.parentNode.hidden = then.parentNode.hidden;
+      if (!then.parentNode.hidden) {
+        checked = Date.parse(then.dateTime);
+        shown();
+      }
+      copies();
+      main.focus({ preventScroll: true });
+      scroll();
+      ask();
+    };
+
     function good() {
+      out = false;
       wait = beat;
       if (!fault.hidden) {
         still(function () { fault.hidden = true; });
@@ -775,6 +946,10 @@
     function bad(error) {
       began = Date.now();
       wait = Math.min(longest, wait * 2);
+      if (error.message === 'out') {
+        out = true;
+        forget('');
+      }
       var text = error.message === 'out' ? 'You are signed out. Sign in in another tab.' : 'The server does not answer.';
       text += ' This page goes on when it can.';
       var first = fault.hidden || fault.textContent !== text;
@@ -1095,6 +1270,9 @@
     document.addEventListener('click', openRow);
     document.addEventListener('click', goBack);
     document.addEventListener('click', goBeside);
+    document.addEventListener('submit', signOut);
+    forget(session(document));
+    addEventListener('popstate', step);
     addEventListener('pagehide', leave);
     addEventListener('pageshow', come);
     var bar = document.getElementById('refresh');
