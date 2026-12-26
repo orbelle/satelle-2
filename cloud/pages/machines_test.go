@@ -37,7 +37,7 @@ func TestTheLoadOnMachinesIsOnlyTheBarsOfTheGroups(t *testing.T) {
 	w := walled(t, func(set *engine.Set) { set.Waiting = &engine.Waiting{Min: 9, Max: 9, Last: 1, Window: 1} })
 	w.crammed()
 	for _, path := range []string{plants, plants + "?above=1"} {
-		if got, want := words(between(w.page(path), "<h2>Load</h2>", "</section>")), "Atelier ████ 0 of 4, normal"; got != want {
+		if got, want := words(between(w.page(path), "<h2>Load</h2>", "</section>")), "Atelier 0"; got != want {
 			t.Errorf("%s shows as the load %q, and not %q", path, got, want)
 		}
 		w.hides(path, "three are enough", "waiting for room", "ready to start", "to start, and at most", "hard limit", "the machine is hot", "above the limit", "Haiku", "sto_3")

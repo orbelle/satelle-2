@@ -552,7 +552,7 @@ func filled(t *testing.T) *world {
 func TestTheOverviewShowsWhatStatusPrintsAC1(t *testing.T) {
 	w := filled(t)
 	w.shows(home, "Scriptorium", "sto_2 inking scribe @ desk Sonnet of dust", "Actions 3")
-	w.shows(home+"machines", "Atelier", "2 of 4, busy")
+	w.shows(home+"machines", "Atelier", "2, most of the work")
 	w.shows(home+"start/idea", "sto_5 idea backlog Untouched haiku")
 	w.has("what sto_5 waits for", w.openedAt(home+"start/idea", "s-sto_5"), "Why it waits gate worthy has no result that stands for this revision")
 	w.shows(filter("queues/monday"), "queue monday holds 1 and waits to be started by person", "sto_4 shelf next Ballad")

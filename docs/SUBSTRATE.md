@@ -1336,8 +1336,8 @@ yields_after = "1h"
 | `epics.titles.NAME` | The title of the epic NAME, on one line. Without it the epic is shown by its name. |
 | `groups.name` | The name of a group of steps that is shown as one. |
 | `groups.steps` | Its steps. |
-| `groups.busy` | The number of items from which it is shown as busy. |
-| `groups.over` | The number of items from which it is shown as over. |
+| `groups.busy` | The number of items from which `satelle status` and the answer to an AI client show it as busy. It limits nothing, and the page Machines does not use it. |
+| `groups.over` | The number of items from which `satelle status` and the answer to an AI client show it as over. It limits nothing, and the page Machines does not use it. |
 | `groups.at_once` | How many items one machine works on at these steps at once. Without it there is no limit but the machine's. |
 
 A request is a story like any other, and the limit of [How many stories may wait](#how-many-stories-may-wait) holds for

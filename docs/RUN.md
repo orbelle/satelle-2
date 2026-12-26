@@ -786,8 +786,12 @@ these views, by the first that holds:
 7. A view for each queue.
 8. Waiting: the rest. An item whose answer waits for the machine that is prime is here too.
 
-Machines starts with the applied commit and the load of the groups, a bar for each with its
-count and its state. Its table has a line for each machine: Machine, Alias, Type, Max stories,
+Machines starts with the applied commit and the box Load, which shows how the work in progress is spread. It has a line
+for each group of the factory, in the order of the factory, with a bar and the number of items in progress there, without
+those on hold. All bars have one scale, so groups with the same number have bars of the same length. No number is a limit.
+A group that holds at least two items, and more than all the other groups together, has the words `most of the work`.
+
+The table of Machines has a line for each machine: Machine, Alias, Type, Max stories,
 Version, Role, Places and Last seen. Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
 where its load decides. Both are the values in force, wherever they were changed, and a dash for a machine that has not
 joined yet, and until the prime has taken over the values of the files. The role is `prime`, or what the machine does. The alias is the word behind the @ in names such as
@@ -1058,10 +1062,10 @@ No colour says anything that words do not say too.
 | --- | --- | --- | --- |
 | quiet grey | the step of an item, whatever its place in the workflow and whichever version it goes by; the status of a request; an action that you cleared; an answer that can still be taken back; a machine that is idle or switched off | none: a step has no colour | the name of the step or the status, as a plain word under State |
 | red | the step of an item where work has stopped by a fault, but not in the list Actions, where it is grey and keeps its `!`: work or a check failed or could not be judged, and the item stays where that put it. It is no fault to be on hold, to wait for an answer or for room, or to be moved by hand | the same step | `!` before the step, as in `! blocked`, and on the pages the title `stopped by a fault` |
-| red | a machine that cannot work, an agent that fails, a group that is over its limit | | the trouble or the state, as a plain word |
+| red | a machine that cannot work, an agent that fails | | the trouble or the state, as a plain word |
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
 | amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
-| amber | a machine that is coming or being stopped, an agent at its limit, a group that is busy | | the trouble or the state, as a plain word |
+| amber | a machine that is coming or being stopped, an agent at its limit | | the trouble or the state, as a plain word |
 | green | a machine or an agent that works, the role `prime`, the places that are taken, a figure that is better than before | | the state, the role or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
