@@ -2598,14 +2598,12 @@ func unbarred(cloud.Lease) string { return "" }
 func (w *trial) joinedBy(names map[string]offer) {
 	w.t.Helper()
 	has := []string{repositoryOf("child"), remoteOf("child")}
-	for _, need := range has {
-		w.able.found[need] = finding{}
-	}
+	w.holdsAll(has...)
 	all := []cloud.Host{{ID: 1, Machine: "nuc", This: true, Prime: true, Serves: true}}
 	for i, name := range slices.Sorted(maps.Keys(names)) {
 		o := names[name]
 		o.Has = append(slices.Clone(has), o.Has...)
-		text, err := json.Marshal(o)
+		text, err := offerText(o)
 		must(w.t, err)
 		all = append(all, cloud.Host{ID: int64(i + 2), Machine: name, Serves: true, Offer: text})
 	}

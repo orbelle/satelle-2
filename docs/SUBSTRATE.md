@@ -60,8 +60,8 @@ restart and no story. They are kept in the ledger, which is in the database of t
 | `machine.items` | Without effect, with any value: `max_stories` has taken its place, see "machines.toml". `satelle check` names it as a key to take out. |
 | `machine.load` | Without effect, with any keys and values: `machine_type` has taken its place, see "machines.toml". `satelle check` names it as a table to take out. |
 | `machine.pressure` | The same. |
-| `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Without it the check has no such part. Releases up to 2.3.233 do not know this key. |
-| `machine.check_time` | How long that script may take. Without it that is 2 minutes. Releases up to 2.3.233 do not know this key. |
+| `machine.check` | A script of `scripts/` that is a part of the machine check, for what this factory needs of every machine and no other file names. See "A check of the factory's own". Without it the check has no such part. Releases up to 2.3.240 do not know this key. |
+| `machine.check_time` | How long that script may take. Without it that is 2 minutes. Releases up to 2.3.240 do not know this key. |
 | `machine.change_wait` | How long `satelle serve` waits for what runs to end before it goes on as a new program that cannot take it over. What still runs then is stopped, and the new program starts it again. Without it, or with `0s`, it waits until all has ended. It does not count for a program that takes over what runs. |
 | `machine.follow_prime` | With `true`, a machine that is not prime installs the release that the prime runs, when that one is newer, and goes on as it. Without it nothing is installed by itself. A program from before this key cannot read it: see "Take a new release" in RUN.md. |
 | `machine.prime_grace` | How long the machine that was prime is waited for after an outage of the server, from the moment the server answers again. Without it that is 1 minute; with `0s` the first machine to ask is prime. A program from before this key cannot read it, as with `machine.follow_prime`. |
@@ -825,7 +825,7 @@ check_time = "1m"
 - It is one part of the one check. A machine on which it fails gets no work at all. What only some work needs belongs to a
   label instead: see [Which machine a step goes to](#which-machine-a-step-goes-to).
 
-Releases up to 2.3.233 do not have this. The first one that has it is the first whose `satelle help` lists
+Releases up to 2.3.240 do not have this. The first one that has it is the first whose `satelle help` lists
 `machine check`. An earlier one refuses the two keys, so set them only when every machine of the factory runs such a
 release.
 
