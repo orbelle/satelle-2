@@ -15,6 +15,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
+	"github.com/orbelle/satelle/v2/ledger"
 )
 
 func working(id int64, name string) cloud.Host {
@@ -417,7 +418,7 @@ func TestALimitThatTheOperatorIsAskedAboutNeedsTheOperatorAlsoWhereItWasCleared(
 	w.equal("the number", textsOf(viewsOf(body))[1:2], "Actions 1")
 	w.equal("who has it", []string{whoIn(rowsOf(body)[row])}, "operator")
 	view := w.viewed(home, row)
-	w.has("its view", words(view), "Who operator", "Which quill", "Two would do", "1: The grey one: It is there tomorrow (recommended)", fmt.Sprintf("satelle reply %d 1|2|none|back NOTE", number))
+	w.has("its view", words(view), "Who operator", "Which quill", "Two would do", "1: The grey one recommended It is there tomorrow", fmt.Sprintf("satelle reply %d 1|2|none|back NOTE", number))
 	if strings.Contains(view, ">Clear<") {
 		t.Errorf("a question to the operator can be cleared: %s", view)
 	}
@@ -442,10 +443,154 @@ func TestWhatWasRaisedByHandIsInTheListAndEndsOnThePagesOnceItIsResolved(t *test
 	w.must(err)
 	row := troubleRow(number)
 	w.sees("once it is raised", true, row, "ann", "bo")
-	w.has("its view", words(w.viewed(home, row)), "Kind blocker", "Who orchestrator", "The shop is closed", "It opens on Monday", "Raised by "+keeper.Name, "what would mend it: another shop", "Stories Ode")
+	w.has("its view", words(w.viewed(home, row)), "Kind blocker", "Who orchestrator", "The shop is closed", "It opens on Monday", "Raised by "+keeper.Name, "What would mend it another shop", "Stories Ode")
 	w.must(w.book.Resolve(number, "found another", keeper))
 	w.sees("once it is resolved", false, row, "ann", "bo")
 	w.has("the ended action", words(viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))), "This action is over, since 20", "resolved it: found another", "Ended 20")
+}
+
+func (w *world) viewOfNumber(number uint64) string {
+	w.t.Helper()
+	return viewIn(w.page(fmt.Sprintf("%s/%d", needs, number)))
+}
+
+func saysIn(view string) string { return words(between(view, `<p class="stands">`, "</p>")) }
+
+func TestAnOpenedBlockerBeginsWithWhatIsWrongAndWhatMendsItAboveTheWordsOfTheMachines(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.create("sto_2", engine.Created{Title: "Elegy"})
+	w.source.beat(working(4, "home"), working(5, "nuc"))
+	lack := lacking("sto_1")
+	lack.Reason, lack.Machines = "home: it is not installed; nuc: it is not installed", []string{"home (host 4)", "nuc (host 5)"}
+	w.finds(lack)
+	const lost = "The shop is closed. Nobody is there\n  It opens on Monday\n\n  at the earliest"
+	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_1", Wrong: lost, Mends: "another shop. It may be far"}, 0, keeper)
+	w.must(err)
+	_, err = w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_2", Wrong: lost, Mends: "another shop. It may be far"}, number, conductor)
+	w.must(err)
+	for _, c := range []struct {
+		number        uint64
+		says, whole   string
+		who           []string
+		first, second string
+	}{
+		{w.numberOf(noQuill), "tool quill is missing on home, nuc. It is mended once each of these machines has it.", "it is not installed", []string{"home", "nuc"}, "Why", "Raised by"},
+		{number, "The shop is closed. What would mend it: another shop.", lost, []string{keeper.Name + "; the orchestrator, " + conductor.Name}, "Why", "What would mend it"},
+	} {
+		view := w.viewOfNumber(c.number)
+		w.equal("the sentences", []string{saysIn(view)}, c.says)
+		w.inOrder("the view", view, `<section class="panel"`, `<p class="stands">`, "<dl", "<dt", ">"+c.first+"</dt>", ">"+c.second+"</dt>")
+		if between(view, `<section class="panel"`, `<p class="stands">`) != ` data-near="`+between(view, `data-near="`, `"`)+`">` {
+			t.Errorf("something stands before the sentences: %s", view)
+		}
+		if n := strings.Count(html.UnescapeString(view), c.whole); n != 1 {
+			t.Errorf("the words of the machines are there %d times, and not once: %s", n, view)
+		}
+		w.has("the reason", words(fieldsOf(view)["Why"]), c.who...)
+	}
+	w.showsField("what would mend it", w.viewOfNumber(number), "What would mend it", "another shop. It may be far")
+}
+
+func TestAnOpenedBlockerNamesWhoRaisedItAndLinksEachStoryThatItStops(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	var stops, links []string
+	for i := range 30 {
+		id := fmt.Sprintf("sto_%02d", i)
+		w.create(id, engine.Created{Title: "Ode " + id})
+		stops, links = append(stops, id), append(links, listed+"/"+id)
+	}
+	w.finds(lacking(stops...))
+	w.toInking("sto_07")
+	at := w.start("sto_07")
+	number, err := w.book.Raise(engine.Raising{Kind: engine.KindBlocker, Item: "sto_07", Wrong: "No ink"}, w.numberOf(noQuill), engine.Actor{Name: at.Agent, Kind: ledger.KindAgent})
+	w.must(err)
+	fields := fieldsOf(w.viewOfNumber(number))
+	w.equal("the links to the stories", hrefs(linksOf(fields["Stories"])), links...)
+	w.has("the stories", words(fields["Stories"]), "Ode sto_00", "Ode sto_29")
+	w.has("who raised it", words(fields["Raised by"]), "satelle", at.Agent+" at step "+at.Step+" of sto_07 20")
+}
+
+func TestAnOpenedBlockerSaysWhatWasDoneWithItAndWhenOrThatNobodyLookedYet(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	limit := lacking()
+	limit.Kind = engine.KindLimit
+	w.finds(limit)
+	number := w.numberOf(noQuill)
+	done := func() string { return words(fieldsOf(w.viewOfNumber(number))["What was done"]) }
+	const nobody = "Nobody has looked at it yet."
+	w.equal("at first", []string{done()}, nobody)
+	w.finds(lacking("sto_1"))
+	w.equal("once it became a blocker", []string{done()}, nobody)
+	w.must(w.book.AskAbout(number, question(), conductor))
+	asked := "the orchestrator, " + conductor.Name + " put a question to the operator: Which quill 20"
+	w.inOrder("once the operator was asked", done(), asked, "UTC")
+	w.must(w.book.Reply(number, "1", "by noon", keeper))
+	w.must(w.book.Resolve(number, "bought it", conductor))
+	w.inOrder("once it was resolved", done(), asked, "UTC", keeper.Name+" answered 1: The grey one: by noon 20", "UTC", "the orchestrator, "+conductor.Name+" resolved it: bought it 20", "UTC")
+	if strings.Contains(done(), "Nobody") {
+		t.Errorf("somebody looked at it, and it says %s", done())
+	}
+	w.finds()
+	w.finds(limit)
+	number = w.numberOf(noQuill)
+	w.finds()
+	w.equal("one that ended by itself", []string{done()}, "It ended before anybody looked at it.")
+}
+
+func TestALimitForNobodySaysUntilWhenItLastsAndThatNothingIsToBeDone(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	known, open := spent(), spent()
+	known.Until = time.Now().Add(90 * time.Minute)
+	open.Key, open.Until = "limit-clerk pen steel", time.Time{}
+	w.finds(known, open, lacking("sto_1"))
+	blocker := w.numberOf(noQuill)
+	w.must(w.book.Resolve(blocker, "it is on its way", keeper))
+	for number, ends := range map[uint64]string{
+		w.numberOf(atLimit):  "It ends by itself, which is expected at " + known.Until.UTC().Format("2006-01-02 15:04") + " UTC, and nothing is to be done.",
+		w.numberOf(open.Key): "It ends by itself, and nothing is to be done.",
+		blocker:              "It ends by itself, and nothing is to be done.",
+	} {
+		view := w.viewOfNumber(number)
+		w.showsField("the view", view, "Who", "nobody")
+		if says := saysIn(view); !strings.HasSuffix(says, ". "+ends) {
+			t.Errorf("one for nobody says %q, and not at last %q", says, ends)
+		}
+	}
+}
+
+func TestWhatTheOperatorIsAskedAboutABlockerStandsFirstWithItsAnswers(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t)
+	w.create("sto_1", engine.Created{Title: "Ode"})
+	w.finds(lacking("sto_1"), away())
+	errand := engine.Call{Kind: engine.CallDo, Title: "Buy a quill", Reason: "None is left", Only: "the purse", Steps: []string{"Go to the shop", "Pay"}, Links: []string{"https://shop.example/quills"}, Command: "buy --quill", Value: "the price"}
+	first, second := w.numberOf(noQuill), w.numberOf(noServe)
+	w.must(w.book.AskAbout(first, errand, conductor))
+	w.must(w.book.AskAbout(second, question(), conductor))
+	for number, c := range map[uint64]struct {
+		call engine.Call
+		want []string
+	}{
+		first:  {errand, []string{"Buy a quill", "None is left", "Go to the shop", "Pay", `href="https://shop.example/quills"`, "buy --quill", "the purse", "you did it", "the price", "you cannot do it", "can ask anew"}},
+		second: {question(), []string{"Which quill", "Two would do", "1: The grey one", "recommended", "It is there tomorrow", "2: The white one", "It costs more", "no option fits", "can ask anew"}},
+	} {
+		view := w.viewOfNumber(number)
+		reply := fmt.Sprintf("satelle reply %d %s NOTE", number, strings.Join(c.call.Answers(), "|"))
+		w.inOrder("the view of "+c.call.Title, view, append(append([]string{`<section class="panel"`, `<div class="action">`}, c.want...), reply, `<p class="stands">`, "<dl")...)
+		if strings.Contains(view, "The step begins again") {
+			t.Errorf("an answer about a blocker says that a step begins again: %s", view)
+		}
+		if n := strings.Count(view, c.call.Title); n != 2 {
+			t.Errorf("%q is there %d times, and not once as the question and once in what was done: %s", c.call.Title, n, view)
+		}
+	}
 }
 
 func troubleRow(number uint64) string { return fmt.Sprint("trouble-", number) }

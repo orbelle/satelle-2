@@ -22,6 +22,10 @@ const (
 const (
 	nobody = engine.ForNobody
 	silent = "the machine or its serve is off, or it does not reach the server"
+
+	noAnswer   = "no answer"
+	notServing = "not serving"
+	cannotWork = "cannot work"
 )
 
 type Machine struct {
@@ -225,11 +229,11 @@ func OfMachine(m Machine, works []Machine) []Issue {
 	lacks := m.Lacks()
 	switch {
 	case m.Gone:
-		i.For, i.Trouble, i.Reason, i.Since = engine.ForPerson, "no answer", silent, m.Seen
+		i.For, i.Trouble, i.Reason, i.Since = engine.ForPerson, noAnswer, silent, m.Seen
 	case m.Cannot() != "":
-		i.Trouble, i.Reason = "cannot work", m.Cannot()
+		i.Trouble, i.Reason = cannotWork, m.Cannot()
 	case !m.Serves:
-		i.Trouble, i.Reason = "not serving", "its serve does not run"
+		i.Trouble, i.Reason = notServing, "its serve does not run"
 	case len(lacks) != 0:
 		i.lacks(lacks, works)
 		i.Key = fmt.Sprintf("issue-lacks-%d", m.ID)

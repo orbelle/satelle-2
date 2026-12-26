@@ -1,6 +1,7 @@
 // The only script: it applies the saved colour theme before first paint,
 // then shows the theme toggle and the copy buttons, makes each ID on the pages
-// of the factories copy itself, counts ages on, lets a press anywhere on a row
+// of the factories copy itself, writes the times of an opened blocker or limit in
+// the zone of the reader, counts ages on, lets a press anywhere on a row
 // of a list open its item, leads back to the place in a list, reads the numbers
 // of the list of factories, refreshes their pages, and adds pictures and files
 // that are pasted, dropped or chosen to an answer.
@@ -90,6 +91,91 @@
       id.setAttribute('role', 'button');
       id.setAttribute('aria-label', does);
       id.title = does;
+    });
+  }
+
+  function local(at) {
+    function two(n) { return String(n).padStart(2, '0'); }
+    return { day: [at.getFullYear(), two(at.getMonth() + 1), two(at.getDate())].join('-'), clock: two(at.getHours()) + ':' + two(at.getMinutes()) };
+  }
+
+  // The moment that a clock in a zone shows, or NaN for a zone that the browser does not know.
+  function inZone(zone, asUTC) {
+    try {
+      var parts = {};
+      new Intl.DateTimeFormat('en-US', { timeZone: zone, hourCycle: 'h23', year: 'numeric', month: 'numeric', day: 'numeric', hour: 'numeric', minute: 'numeric', second: 'numeric' })
+        .formatToParts(new Date(asUTC)).forEach(function (part) { parts[part.type] = Number(part.value); });
+      return asUTC - (Date.UTC(parts.year, parts.month - 1, parts.day, parts.hour, parts.minute, parts.second) - asUTC);
+    } catch (e) {
+      return NaN;
+    }
+  }
+
+  // The times in the words of a page, each with what reads it. One without a
+  // date is shown as a clock alone. One without a year is of the year nearest to near.
+  var months = 'Jan|Feb|Mar|Apr|May|Jun|Jul|Aug|Sep|Oct|Nov|Dec';
+  var wordings = [
+    [/(?<![\w\/=.-])(\d{4}-\d\d-\d\d)[T ](\d\d:\d\d)(:\d\d)?(?:[.,]\d+)? ?(Z|UTC|[+-]\d\d:?\d\d)\b(?: UTC\b)?/g, function (m) {
+      var zone = /^[+-]/.test(m[4]) ? m[4].slice(0, 3) + ':' + m[4].slice(-2) : 'Z';
+      return { at: Date.parse(m[1] + 'T' + m[2] + (m[3] || ':00') + zone), dated: true };
+    }],
+    [new RegExp('(?<![\\w:-])(\\d{1,2}) (' + months + ') (?:(\\d{4}) )?(\\d\\d):(\\d\\d)(?::\\d\\d)? UTC\\b', 'g'), function (m, near) {
+      var year = new Date(near).getUTCFullYear();
+      var all = (m[3] ? [Number(m[3])] : [year - 1, year, year + 1]).map(function (y) { return Date.UTC(y, months.split('|').indexOf(m[2]), m[1], m[4], m[5]); });
+      return { at: all.sort(function (a, b) { return Math.abs(a - near) - Math.abs(b - near); })[0], dated: true };
+    }],
+    [/(?<![\w:.-])([01]\d|2[0-3]):([0-5]\d)(?::[0-5]\d)? UTC\b/g, function (m, near) {
+      return { at: new Date(near).setUTCHours(m[1], m[2], 0, 0) };
+    }],
+    [/(?<![\w:.-])(1[0-2]|[1-9])(?::([0-5]\d))?([ap])m \(([A-Za-z]+(?:[\/_+-][A-Za-z0-9]+)*)\)/g, function (m, near) {
+      return { at: inZone(m[4], new Date(near).setUTCHours(m[1] % 12 + (m[3] === 'p' ? 12 : 0), m[2] || 0, 0, 0)) };
+    }]
+  ];
+
+  // Writes each time of an opened blocker or limit in the zone of the reader,
+  // and keeps what was written as its title. A fetched page gets it before it is merged.
+  function zones(page) {
+    var panel = page.querySelector('[data-near]');
+    if (!panel) {
+      return;
+    }
+    var near = Date.parse(panel.getAttribute('data-near'));
+    var view = panel.closest('.entries');
+    view.querySelectorAll('time[datetime]').forEach(function (time) {
+      var at = local(new Date(time.dateTime));
+      if (time.hasAttribute('data-ago')) {
+        time.title = at.day + ' ' + at.clock;
+      } else {
+        time.title = time.textContent;
+        time.textContent = at.day + ' ' + at.clock;
+      }
+    });
+    wordings.forEach(function (wording) {
+      var walk = page.createTreeWalker(view, NodeFilter.SHOW_TEXT);
+      var texts = [];
+      while (walk.nextNode()) {
+        if (walk.currentNode.data.search(wording[0]) >= 0 && !walk.currentNode.parentElement.closest('.fresh, nav, button, input, textarea, select, datalist, time, pre, code, [data-id]')) {
+          texts.push(walk.currentNode);
+        }
+      }
+      texts.forEach(function (text) {
+        var parts = page.createDocumentFragment();
+        var from = 0;
+        Array.from(text.data.matchAll(wording[0])).forEach(function (found) {
+          var read = wording[1](found, near);
+          if (isNaN(read.at)) {
+            return;
+          }
+          var at = local(new Date(read.at));
+          var time = page.createElement('time');
+          time.title = found[0];
+          time.textContent = read.dated ? at.day + ' ' + at.clock : at.clock;
+          parts.append(text.data.slice(from, found.index), time);
+          from = found.index + found[0].length;
+        });
+        parts.append(text.data.slice(from));
+        text.replaceWith(parts);
+      });
     });
   }
 
@@ -296,6 +382,7 @@
         return false;
       }
       stamp(old, Date.parse(now.dateTime));
+      old.title = now.title || old.title;
       return !old.hasAttribute('data-seen');
     }
     var changed = false;
@@ -654,6 +741,7 @@
       if (!its) {
         throw new Error('fault');
       }
+      zones(now);
       ids(now);
       held = now;
       checked = Date.now();
@@ -997,6 +1085,7 @@
     });
     document.addEventListener('click', takeOut);
     addEventListener('pageshow', again);
+    zones(document);
     ids(document);
     if (factory()) {
       document.body.append(speaker);

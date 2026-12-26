@@ -911,7 +911,7 @@ the filter is longer than 1000 bytes, the arrow leads to the usual list of the i
 |---|---|
 | Action, gate or parked step | the question, why it is asked, what follows from each answer, the answers, and a link to the story that waits |
 | Answer | what was answered, by whom, and Take back while it can be taken back |
-| Blocker, limit | its number, who can mend it, what follows, why, who raised it, since and until when, the machines and stories, what became of it, and Clear for a limit |
+| Blocker, limit | what the operator is asked, if anything, what is wrong and what mends it, why, who raised it, the machines and every story, what was done, since and until when, its number, and Clear for a limit |
 | Story | its page: its text, where it is, its checks, its history and a message to the orchestrator |
 | Task | its page, with the stories that it carries |
 | Request | its page: who asked and from where, its stories, and the exchange with whoever asked |
@@ -1670,7 +1670,7 @@ satelle ask 412 question.toml
 - The action keeps its number and is in the list once, now for the `operator`, with the question under it. When the
   factory limits how many actions are open at once, the question waits for room, and is for the orchestrator until then.
 - A person who may answer actions does so in a terminal, as with any other: `satelle reply 412 done "it is in the drawer"`.
-  The page of the factory shows the question with this command, but takes no answer to it yet. The answer has no
+  The page of the factory shows the question first, with its answers and this command, but takes no answer to it yet. The answer has no
   attachments and cannot be taken back.
 - After the answer the action is for the orchestrator again, with the answer under it in `satelle status` and in
   `satelle brief`. The orchestrator resolves it or asks again. While the operator is asked it cannot be resolved.
@@ -1709,17 +1709,28 @@ satelle raise blocker --story sto_2 --same 412 "sto_2 needs the quill as well"
 - One about stories ends by itself, within seconds, when the last of them has ended. One that joined an action of Satelle
   ends with the cause of that action. One about the factory stays open until the orchestrator resolves it.
 - The orchestrator can resolve each one that was raised in this way, and it then ends at once.
-- The pages of the factory show it in the list Actions as any other, and its view says who raised it and what would mend
-  it.
+- The pages of the factory show it in the list Actions as any other. Its view begins with the first sentence of what is
+  wrong and of what would mend it, and has both whole below that, with who raised it.
 
 Update the server and every machine before the first one is raised by hand. An older prime ends it at once, and an older
 server drops what an agent on another machine says.
 
 On the pages it is a row of the list Actions with its number, `blocker` or `limit` as its state, and who has it
 now under Who: `operator` while the operator is asked about it, and `nobody` once one that Satelle found was resolved.
-Its view, at `/f/FACTORY/needs/412`, has what the ledger has of it, also after its end: what follows, why, the machines,
-the stories or the queue, who raised it, the open question, and each time it became a blocker or a limit, was asked
-about, answered or resolved. The search finds it by its whole number.
+Its view, at `/f/FACTORY/needs/412`, has what the ledger has of it, also after its end. The search finds it by its whole
+number.
+
+- It begins with one or two sentences that say what is wrong and what mends it, as `tool quill 1.2 is missing on nuc. It
+  is mended once nuc has it.` While the operator is asked, the question stands before them, with its answers.
+- Why has the text of the machines, or of whoever raised it, whole. What several of them gave alike is there once, with
+  who gave it.
+- It says who raised it, and names every story that it stops or slows, with a link.
+- What was done says who asked the operator, answered or resolved it, and when. An agent is named as the orchestrator.
+  Until then it is `Nobody has looked at it yet.`
+- One for `nobody` says that it ends by itself, when that is expected if it is known, and that nothing is to be done.
+- Each time is in the time zone of the browser, also one inside a sentence, and shows what was written when the mouse
+  rests on it. A time that names no zone stays as it was written, and so does a command to copy. Without scripts each
+  time that the server writes is in UTC and says so.
 
 A limit is a warning, and its view has the button Clear. The limit is then gone for you, on each of your devices, and
 stays for the other members. Nothing changes in the factory, and nothing is written to its ledger. It comes back when it

@@ -406,6 +406,8 @@ func (t thing) about() []string { return t.asks }
 type item struct {
 	Title    string
 	Gone     string
+	Says     string
+	Near     time.Time
 	Over     string
 	Stand    *stand
 	Slots    []slot

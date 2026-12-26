@@ -326,6 +326,8 @@ details .write { margin-top: var(--space-3); }
 .action .question { margin: 0; font-size: 1.25rem; line-height: 1.35; overflow-wrap: anywhere; }
 .action .tags { display: flex; flex-wrap: wrap; gap: var(--space-1); }
 .action + :is(.where, .fields) { margin-top: var(--space-3); }
+.stands { max-width: 90ch; margin: 0 0 var(--space-3); font-family: var(--font-body); overflow-wrap: anywhere; }
+.action + .stands { margin-top: var(--space-4); }
 .action pre { padding: var(--space-2) var(--space-3); border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
 .action [data-copy] { padding: 0 var(--space-2); border: 1px solid var(--line); border-radius: 6px; color: var(--ink); }
 .action [data-copy]:hover { border-color: var(--accent); }

@@ -173,6 +173,72 @@ func TestAToolThatSeveralMachinesLackIsOneActionWithAllThatWaitForIt(t *testing.
 	}
 }
 
+func TestWhatSeveralMachinesReportAlikeIsReadAsOneText(t *testing.T) {
+	t.Parallel()
+	lacks := func(why string) string {
+		return fmt.Sprintf(`{"items":2,"lacks":{"tool quill":%q}}`, why)
+	}
+	const odd = "quill: exit 1; see box: it is empty"
+	f := finder(hostWith(1, "desk", lacks("it is not installed")), hostWith(2, "nuc", lacks(odd)), hostWith(3, "attic", lacks("it is not installed")))
+	found := f.Troubles(nil, nil, nil)
+	if len(found) != 1 {
+		t.Fatalf("one tool that is missing is %+v", found)
+	}
+	if got, want := fmt.Sprintf("%q", query.Reasons(found[0], f.Hosts)), fmt.Sprintf("%q", []query.Reason{{Machines: []string{"desk", "attic"}, Text: "it is not installed"}, {Machines: []string{"nuc"}, Text: odd}}); got != want {
+		t.Errorf("what three machines report is read as %s, and not %s", got, want)
+	}
+	found[0].Reason = "It has gone; nuc: it is not installed"
+	if got, want := fmt.Sprintf("%q", query.Reasons(found[0], f.Hosts)), fmt.Sprintf("%q", []query.Reason{{Text: found[0].Reason}}); got != want {
+		t.Errorf("a text that begins with no machine is read as %s, and not whole as %s", got, want)
+	}
+}
+
+func TestEachKindOfTroubleSaysWhatIsWrongAndWhatMendsIt(t *testing.T) {
+	t.Parallel()
+	hosts := []cloud.Host{hostWith(1, "desk", "{}"), hostWith(2, "nuc", "{}")}
+	one, both := []string{"nuc (host 2)"}, []string{"desk (host 1)", "nuc (host 2)"}
+	raised := func(wrong, mends string) engine.Trouble {
+		r := engine.Raising{Wrong: wrong, Mends: mends}
+		title, reason := r.Words()
+		return engine.Trouble{Title: title, Reason: reason, Raised: []engine.Raising{{Wrong: "before"}, r}}
+	}
+	const itself = "It ends by itself, which is expected at 2026-12-24 12:00 UTC, and "
+	for name, c := range map[string]struct {
+		trouble      engine.Trouble
+		whose        string
+		wrong, mends string
+	}{
+		"a tool that one lacks":        {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: one}, wrong: "tool quill is missing on nuc.", mends: "It is mended once nuc has it."},
+		"a tool that several lack":     {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: both}, wrong: "tool quill is missing on desk, nuc.", mends: "It is mended once each of these machines has it."},
+		"a tool that is nowhere":       {trouble: engine.Trouble{Key: "lacks-tool quill"}, wrong: "No machine has tool quill.", mends: "It is mended once a machine has it."},
+		"no answer":                    {trouble: engine.Trouble{Key: "away-2", Title: "nuc: no answer", Reason: "off", Machines: one}, wrong: "nuc takes no work.", mends: "It is mended once it is on and its serve runs and reaches the server."},
+		"no serve":                     {trouble: engine.Trouble{Key: "away-2", Title: "nuc: not serving", Reason: "off", Machines: one}, wrong: "nuc takes no work.", mends: "It is mended once its serve runs."},
+		"it cannot work":               {trouble: engine.Trouble{Key: "away-2", Title: "nuc: cannot work", Reason: "the commit is away", Machines: one}, wrong: "nuc takes no work.", mends: "It is mended once the reason below is put right."},
+		"an agent that fails":          {trouble: engine.Trouble{Key: "fails-scribe quill goose", Title: "scribe: unreachable", Reason: "signed out", Machines: one}, wrong: "scribe cannot be reached on nuc.", mends: "It is mended once the reason below is put right and the agent answers there again."},
+		"a failure with no reason":     {trouble: engine.Trouble{Key: "fails-scribe quill goose", Title: "scribe: unreachable", Machines: one}, wrong: "scribe cannot be reached on nuc.", mends: "It is mended once its cause is put right and the agent answers there again."},
+		"a limit":                      {trouble: engine.Trouble{Key: "limit-scribe quill goose", Title: "scribe: at its limit", Machines: both, Until: noon}, whose: engine.ForNobody, wrong: "scribe is at its limit on desk, nuc.", mends: itself + "nothing is to be done."},
+		"a limit that somebody joined": {trouble: engine.Trouble{Key: "limit-scribe quill goose", Title: "scribe: at its limit", Machines: one, Until: noon}, wrong: "scribe is at its limit on nuc.", mends: itself + "the orchestrator sees whether more is needed."},
+		"no room":                      {trouble: engine.Trouble{Key: "room", Title: "short of room"}, whose: engine.ForNobody, wrong: "Items that are ready wait, for no machine has a free place.", mends: "It ends by itself, and nothing is to be done."},
+		"a step":                       {trouble: engine.Trouble{Key: "step-sto_a", Title: "Ode: cannot be done", Reason: "it only reads"}, wrong: "No machine can do the work that waits.", mends: "It is mended once the reason below is put right and a machine can do it."},
+		"a full step":                  {trouble: engine.Trouble{Key: "full-open", Title: "open: full", Reason: "12 of 12"}, wrong: "Stories wait to get in at open, which is full.", mends: "It is mended once one there starts or ends."},
+		"a queue":                      {trouble: engine.Trouble{Key: "queue-press", Title: "queue press: nothing moves"}, wrong: "Nothing moves in queue press.", mends: "It is mended once something leaves it."},
+		"a parked step":                {trouble: engine.Trouble{Key: "parked-way-shut", Title: "shut of way: nothing moves"}, wrong: "Nothing moves at shut of way.", mends: "It is mended once something leaves it."},
+		"a message":                    {trouble: engine.Trouble{Key: "message-7", Title: "Ode: not sent", Reason: "switched off"}, wrong: "A message to whoever asked was not sent.", mends: "It is mended once the reason below is put right."},
+		"one of a later version":       {trouble: engine.Trouble{Key: "moon-1", Title: "moon: it is full"}, wrong: "moon: it is full.", mends: "The orchestrator decides what mends it."},
+		"raised by hand":               {trouble: raised("The shop is closed. Nobody is there\nIt opens on Monday", "another shop, or a key. Ask ann"), wrong: "The shop is closed.", mends: "What would mend it: another shop, or a key."},
+		"raised with no remedy":        {trouble: raised("Is the shop closed?", ""), wrong: "Is the shop closed?", mends: "The orchestrator decides what mends it."},
+		"one that was resolved":        {trouble: engine.Trouble{Key: "lacks-tool quill", Machines: one, Told: engine.Told{Done: &engine.Handled{By: "ann"}}}, wrong: "tool quill is missing on nuc.", mends: "It ends by itself, and nothing is to be done."},
+	} {
+		c.trouble.For = engine.ForOrchestrator
+		if c.whose != "" {
+			c.trouble.For = c.whose
+		}
+		if wrong, mends := query.Says(c.trouble, hosts); wrong != c.wrong || mends != c.mends {
+			t.Errorf("%s says %q and %q, and not %q and %q", name, wrong, mends, c.wrong, c.mends)
+		}
+	}
+}
+
 func rowsOf(t *testing.T, f *query.Facts, parts string) (rows []map[string]any) {
 	t.Helper()
 	line, err := reads(t, parts).Tell().Whole(f)
