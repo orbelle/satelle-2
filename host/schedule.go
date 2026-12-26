@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 )
 
@@ -81,6 +82,13 @@ func (f *Factory) fleet(j *Joined) (there, gone []string) {
 		}
 	}
 	return there, gone
+}
+
+func (j *Joined) left(state engine.State) []string {
+	if j == nil {
+		return nil
+	}
+	return query.LeftOf(j.Hosts, state)
 }
 
 func hostname() string {

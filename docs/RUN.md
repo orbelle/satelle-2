@@ -385,6 +385,12 @@ satelle login URL --key --key-from "read-secret nuc"
 - A key made with `satelle key new NAME --work --factory FACTORY --to COMMAND`
   signs machines in as devices that can only work for that factory. Several may
   use it at once.
+- A machine that signed in with such a key, or with a pass, leaves the list of machines
+  by itself when the server has not seen it for 10 minutes, and is then no issue any more. It is
+  back in the list, and gets work, as soon as it is seen, without a new join. What it
+  worked on starts again as with any machine that stops, and the stories and the log still name it.
+- A machine that a person signed in, also with `satelle login --device`, stays in the
+  list however long it is off.
 - When a key is lost or no longer needed, find its name with `satelle key ls` and
   end it with `satelle key revoke NAME`: the machines that it signed in stop. On the web,
   open the key on the page Settings and press Revoke.
@@ -1009,6 +1015,8 @@ limit ends at its time. The title begins with where it is, as in `nuc: Takes no 
 and then says what follows, as which fallback takes over. Where it is, is the ID of the story, or else the
 machine, or each of them. Only what stands still at a queue or a parked step, or a full backlog, has neither,
 and begins with the name of the queue or the step. The age counts from when the server first saw the trouble.
+The issue of a machine that signed in with a key for work ends when the machine leaves the list, 10 minutes after it was
+last seen: see "Sign a machine in".
 The view of an issue begins with who can mend it. Then it has the whole reason, when the machine last answered or
 until when a limit lasts, where that is known, and links to the machine on Status or to the agent.
 

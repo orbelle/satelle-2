@@ -704,7 +704,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 						return entry{}, refuse("%s of %s does not go to remote %s: %s", WorkOf(a.Gate), a.Item, r.ID, why)
 					}
 				}
-				n.Worker = worker
+				n.Worker, n.Machine = worker, author.Machine
 			} else {
 				unlike := ""
 				if a.Last != nil {

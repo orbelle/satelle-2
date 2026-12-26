@@ -206,12 +206,11 @@ func (q *inquiry) meets() error {
 }
 
 func (q *inquiry) machine(worker string) string {
-	id := q.f.worksAt(worker)
-	if id == 0 {
+	if q.f.worksAt(worker) == 0 {
 		name, _ := os.Hostname()
 		return name
 	}
-	return cloud.NameOf(q.hosts, id)
+	return cloud.Called(q.f.whereOf(worker), q.hosts)
 }
 
 func (q *inquiry) sees() error {

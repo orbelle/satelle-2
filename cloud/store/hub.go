@@ -42,6 +42,8 @@ func (h *Hub) Known(ctx context.Context) (int, error) {
 	return at, nil
 }
 
+const forWork = "(c.factory <> '' AND c.signed = '" + cloud.ByDevice + "')"
+
 type Machine struct {
 	Host    int64
 	Account int64
@@ -51,7 +53,7 @@ type Machine struct {
 }
 
 func (h *Hub) Who(ctx context.Context, token string) (m Machine, err error) {
-	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, factory <> '' AND signed = $2, makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token), cloud.ByDevice).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
+	err = h.pool.QueryRow(ctx, "SELECT id, account, factory, "+forWork+", makes FROM cloud.credentials c WHERE hash = $1 AND "+live, hash(token)).Scan(&m.Host, &m.Account, &m.Only, &m.Works, &m.Makes)
 	return m, missing(err)
 }
 

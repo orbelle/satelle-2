@@ -76,7 +76,7 @@ func Machines(hosts []cloud.Host, state engine.State) (all []Machine) {
 		all = append(all, Machine{Host: h, Called: cloud.NameOf(hosts, h.ID), Short: shorts[h.ID], Remote: r})
 	}
 	for _, r := range state.OpenRemotes() {
-		if !shown[r.ID] {
+		if !shown[r.ID] && r.Joined.IsZero() {
 			all = append(all, Machine{Called: r.ID, Short: r.ID, Remote: r})
 		}
 	}
@@ -124,6 +124,20 @@ func GoneOf(hosts []cloud.Host) (gone []string) {
 		}
 	}
 	return gone
+}
+
+func LeftOf(hosts []cloud.Host, state engine.State) (left []string) {
+	if len(hosts) == 0 {
+		return nil
+	}
+	for _, t := range state.Schedules {
+		for worker := range t.Runs {
+			if _, numbered := cloud.Recorded(worker); numbered && !slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Worker() == worker }) {
+				left = with(left, worker)
+			}
+		}
+	}
+	return left
 }
 
 func Late(s engine.Stall) int64 { return s.Late().Add(time.Second - 1).Unix() }

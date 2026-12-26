@@ -223,9 +223,10 @@ func (f *Factory) liveNow(ctx context.Context, h *heard, latest int) (Live, erro
 	there, gone := f.fleet(joined)
 	ran := make([][]engine.Working, len(events))
 	f.Book.View(func(applied engine.Applied, state engine.State) {
-		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), gone), state)
+		away := slices.Concat(gone, joined.left(state))
+		l.Views = unstopped(engine.Views(applied, state, due, time.Now(), away), state)
 		l.Next = nextOf(applied, state, due, l.Views, l.Hosts, left)
-		l.Views = troubled(l.Views, query.Listed(applied, state, due, time.Now(), gone))
+		l.Views = troubled(l.Views, query.Listed(applied, state, due, time.Now(), away))
 		l.Inbox = engine.NewRequests(applied, state)
 		l.Wishes = wished(applied, state)
 		l.Schedules = ofThis(engine.Schedules(applied, state, time.Now(), there, nil), f.me())

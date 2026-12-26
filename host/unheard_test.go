@@ -3,9 +3,11 @@ package host
 import (
 	"fmt"
 	"slices"
+	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
 	"github.com/orbelle/satelle/v2/engine"
 )
@@ -85,6 +87,86 @@ func TestTheWorkOfAMachineOutOfReachGoesOnAndCounts(t *testing.T) {
 			a.until("the others end", func() bool { return a.ended("sto_1") && a.ended("sto_3") })
 		})
 	}
+}
+
+func (s *site) onlyWorks(prime *member, id int64, name string) {
+	s.t.Helper()
+	cloudtest.Exec(s.t, s.Owner, fmt.Sprintf("UPDATE cloud.credentials SET factory = 'trial', signed = '%s', machine = '%s' WHERE id = %d", cloud.ByDevice, name, id))
+	prime.until("the prime knows "+name, func() bool { return cloud.NameOf(prime.role.known(), id) == name })
+}
+
+func (m *member) listsMachine(id int64) bool {
+	m.t.Helper()
+	now, err := m.Status(m.t.Context())
+	must(m.t, err)
+	return slices.ContainsFunc(now.Joined.Hosts, func(h cloud.Host) bool { return h.ID == id })
+}
+
+func TestWhatAMachineThatLeftWorkedOnStartsAgainAndStillNamesIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := outageOf(s, "")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	s.onlyWorks(a, 2, "attic")
+	fl.works(a, "sto_1")
+	fl.works(b, "sto_2")
+	b.cutOff()
+	s.silent(11*time.Minute, 2)
+	a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
+	a.opens("sto_1")
+	a.until("its work starts again", func() bool { return a.runs("sto_2") == "host 1" })
+	started, lapsed := a.did("sto_2", engine.OpStarted), a.did("sto_2", engine.OpLapsed)
+	if len(started) != 2 || started[0].Worker != "host 2" || started[0].Machine != "attic (host 2)" {
+		t.Errorf("the work began as %+v", started)
+	}
+	if len(lapsed) != 1 || !strings.Contains(lapsed[0].Reason, "attic") {
+		t.Errorf("the work lapsed as %+v", lapsed)
+	}
+	l, err := a.liveView().Read(t.Context(), 1000)
+	must(t, err)
+	var who []string
+	for _, e := range l.Latest {
+		if e.Subject == "sto_2" && e.Operation == engine.OpStarted || e.Operation == engine.OpLapsed {
+			who = append(who, e.Who)
+		}
+	}
+	if len(who) != 3 || !strings.HasSuffix(who[1], "@attic") || !strings.HasSuffix(who[2], "@attic") {
+		t.Errorf("the log names %q for the second start, the lapse and the first start", who)
+	}
+	b.cut.Store(false)
+	a.until("the machine is listed again", func() bool { return a.listsMachine(2) })
+	fl.works(b, "sto_3")
+	a.opens("sto_2")
+	b.opens("sto_3")
+	a.until("all end", func() bool { return a.ended("sto_1") && a.ended("sto_2") && a.ended("sto_3") })
+}
+
+func TestWorkIsKeptForTheWholeGraceAlsoWhenItsMachineHasLeftTheList(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	s.grace = "work_grace = \"30m\"\n"
+	fl := outageOf(s, "")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	s.onlyWorks(a, 2, "attic")
+	fl.works(a, "sto_1")
+	fl.works(b, "sto_2")
+	b.cutOff()
+	s.silent(11*time.Minute, 2)
+	a.keepsWorkOf(2, 11*time.Minute)
+	if a.listsMachine(2) {
+		t.Error("the machine is still listed")
+	}
+	b.cut.Store(false)
+	b.opens("sto_2")
+	a.until("its work counts", func() bool { return a.ended("sto_2") })
+	fl.begins("sto_2", 1)
+	if lapsed := a.did("sto_2", engine.OpLapsed); len(lapsed) != 0 {
+		t.Errorf("its work lapsed as %+v", lapsed)
+	}
+	a.opens("sto_1")
+	a.until("the other ends", func() bool { return a.ended("sto_1") })
 }
 
 func TestAMachineThatSaysItStopsIsNotWaitedFor(t *testing.T) {

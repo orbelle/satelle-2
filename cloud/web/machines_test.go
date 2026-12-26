@@ -1,6 +1,7 @@
 package web_test
 
 import (
+	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
@@ -8,10 +9,72 @@ import (
 	"slices"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/internal/testutil"
 )
+
+func TestAMachineThatLeftIsOnNoPageInNoAnswerToAClientAndNoIssue(t *testing.T) {
+	t.Parallel()
+	c := newCounter(t).caller()
+	m := maker{t: t, server: c.server, browser: c.browser, at: c.factory.at, works: true}
+	key, _ := m.key("remotes", "north")
+	said := m.statement(key)
+	said.Host = "attic-box"
+	status, answer := m.send(signed(key, said))
+	var made cloud.Credential
+	if err := json.Unmarshal([]byte(answer), &made); err != nil || status != http.StatusOK {
+		t.Fatalf("the key signs in with %d: %v", status, err)
+	}
+	box := client.SignIn{Server: c.server, Hub: made.Hub, Principal: made.Principal, Token: made.Token, Key: made.Key}
+	_, err := box.Join(t.Context(), "north", c.factory.kept[0], "")
+	c.factory.must(err)
+	beat := func() {
+		t.Helper()
+		_, err := box.Beat(t.Context(), "north", cloud.Beat{Version: "1", Offer: json.RawMessage(`{"items":1}`)})
+		c.factory.must(err)
+	}
+	places := func() (found []string) {
+		for _, page := range []string{"machines", "status", "now"} {
+			if strings.Contains(c.browser.Open(c.server+"/f/north/"+page).Body, "attic-box") {
+				found = append(found, page)
+			}
+		}
+		if strings.Contains(c.browser.Open(c.server+"/f/north/now").Body, "issue-away-") {
+			found = append(found, "an issue")
+		}
+		if text, fault := called(t, c.session, "machines", map[string]any{"factory": "north"}); fault || strings.Contains(text, "attic-box") {
+			found = append(found, "an AI client")
+		}
+		hosts, err := c.factory.at.Hosts(t.Context(), "north")
+		c.factory.must(err)
+		if slices.ContainsFunc(hosts, func(h cloud.Host) bool { return h.Machine == "attic-box" }) {
+			found = append(found, "satelle status")
+		}
+		return found
+	}
+	unseen := func(minutes int) {
+		t.Helper()
+		cloudtest.Exec(t, c.Owner, fmt.Sprintf("UPDATE cloud.hosts SET seen = clock_timestamp() - interval '%d minutes', serves = clock_timestamp() - interval '%d minutes' WHERE host = (SELECT max(id) FROM cloud.credentials)", minutes, minutes))
+	}
+	is := func(when string, want ...string) {
+		t.Helper()
+		var got []string
+		testutil.Until(t, 50*time.Millisecond, when, func() bool { got = places(); return slices.Equal(got, want) }, func() string { return fmt.Sprintf("it is in %q, and not in %q", got, want) })
+	}
+	everywhere := []string{"machines", "status", "now", "an issue", "an AI client", "satelle status"}
+	beat()
+	unseen(2)
+	is("a machine that is not seen for 2 minutes is an issue", everywhere...)
+	unseen(11)
+	is("a machine that is not seen for 11 minutes is nowhere")
+	beat()
+	unseen(2)
+	is("a machine that was seen again is back", everywhere...)
+}
 
 func TestMachinesGetTheSameAnswersFromTheServerAsFromTheHub(t *testing.T) {
 	t.Parallel()

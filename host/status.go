@@ -254,6 +254,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		f.role.know(joined.Hosts)
+		f.role.expects(joined.Others)
 		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
@@ -358,9 +359,10 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
 		s.Wishes = engine.UnansweredWishes(state)
-		s.Views = engine.Views(applied, state, due, time.Now(), gone)
+		away := slices.Concat(gone, joined.left(state))
+		s.Views = engine.Views(applied, state, due, time.Now(), away)
 		linked(s.Views, state)
-		s.Troubles = query.Listed(applied, state, due, time.Now(), gone)
+		s.Troubles = query.Listed(applied, state, due, time.Now(), away)
 		s.Views = troubled(s.Views, s.Troubles)
 		if c.Parallel != nil {
 			now, flow := parallel.Now(state.Pace), applied.Flow(state, time.Now())
@@ -370,7 +372,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.remotes(applied, state)
 		s.Settings = unusual(running, applied.Remotes())
 		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
-		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
+		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
 	})
@@ -472,11 +474,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			if l.Worker == "" {
 				continue
 			}
-			if id := f.worksAt(l.Worker); id != 0 {
-				lines[i].Host = f.role.name(id)
+			if f.worksAt(l.Worker) != 0 {
+				lines[i].Host = f.whereOf(cmp.Or(l.Host, l.Worker))
 			}
 			if l.Who != "" {
-				lines[i].Who = f.whoAt(l.Who, l.Worker, hosts, here)
+				lines[i].Who = f.whoAt(l.Who, cmp.Or(l.Host, l.Worker), hosts, here)
 			}
 		}
 	}
@@ -502,11 +504,21 @@ func (f *Factory) worksAt(worker string) int64 {
 }
 
 func (f *Factory) whoAt(who, worker string, hosts []cloud.Host, here string) string {
-	if id := f.worksAt(worker); id != 0 {
-		here = cloud.Short(f.role.name(id), hosts)
+	if f.worksAt(worker) != 0 {
+		here = cloud.Short(f.whereOf(worker), hosts)
 	}
 	return who + "@" + here
 }
+
+func (f *Factory) named(worker string) string {
+	name := f.role.name(f.worksAt(worker))
+	if h, _ := cloud.Recorded(name); h.Machine == "" {
+		return ""
+	}
+	return name
+}
+
+func (f *Factory) whereOf(worker string) string { return cmp.Or(f.named(worker), worker) }
 
 func (f *Factory) nameWho(views []engine.View, hosts []cloud.Host, here string) {
 	for _, v := range views {
@@ -726,7 +738,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 		s.Actions = append(s.Actions, Action{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
 		return
 	}
-	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker}
+	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker, Host: open.Machine}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
 		line.Unlike = open.Unlike

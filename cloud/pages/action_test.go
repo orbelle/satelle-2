@@ -123,8 +123,7 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		w.source.hosts = []cloud.Host{{ID: 7, Machine: "attic"}}
 		w.create("sto_1", engine.Created{Title: "Ode"})
 		w.toInking("sto_1")
-		run := w.next("sto_1")
-		w.must(w.book.Do(run, machine, "host 7"))
+		run := w.startsAt("sto_1", "host 7", "attic (host 7)", machine)
 		time.Sleep(3 * time.Hour)
 		r := run.Answer("", "")
 		r.Call = &errand
@@ -147,6 +146,8 @@ func TestAClosedActionSaysWhatIsAskedByWhomAndSinceWhen(t *testing.T) {
 		}
 		w.has("who asked for the first", w.openedAt(needs, "s-sto_1"), fmt.Sprintf("Asked by scribe @ attic , as action %d", first))
 		w.has("who asked for the second", w.openedAt(needs, "s-sto_2"), fmt.Sprintf("Asked by ann , as action %d", second))
+		w.source.beat(cloud.Host{ID: 9, Machine: "nuc"})
+		w.has("who asked for the first, once the machine has left the list", w.openedAt(needs, "s-sto_1"), fmt.Sprintf("Asked by scribe @ attic , as action %d", first))
 		time.Sleep(time.Hour)
 	})
 }

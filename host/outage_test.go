@@ -112,6 +112,28 @@ func (s *site) namesAnother(m *member) {
 	m.says("this machine is prime under number")
 }
 
+func TestAPrimeThatIsCutOffStopsAlsoWhenTheOnlyOtherMachineHasLeftTheList(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := outageOf(s, "")
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	s.onlyWorks(a, 2, "attic")
+	b.stop()
+	s.silent(11*time.Minute, 2)
+	a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
+	a.sentAll()
+	a.cutOff()
+	s.passes(time.Minute, a)
+	b.serve()
+	b.until("the machine that left is prime", func() bool { _, may := b.role.may(); return may && thisOf(b.role.known()).Prime })
+	a.raise("sto_1")
+	time.Sleep(4 * every)
+	if _, may := a.role.may(); may || len(a.did("sto_1", engine.OpStarted)) != 0 {
+		t.Error("the one that is cut off acts as prime beside it")
+	}
+}
+
 func TestWorkBegunBeforeAnOutageEndsAndCountsOnThePrimeAndOnAWorker(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

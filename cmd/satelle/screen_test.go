@@ -388,6 +388,8 @@ func TestStatusSaysWhyNothingNewStarts(t *testing.T) {
 			"nothing new starts, because the prime gives work through the server; what runs goes on"},
 		"a started machine that is alone, after its time": {func(j *host.Joined) { j.Started, j.Until = true, &late },
 			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
+		"a prime after its time, beside a machine that has left the list": {func(j *host.Joined) { j.Others, j.Until = true, &late },
+			"nothing new starts, because its time as prime ended at " + late.Format(time.TimeOnly) + " and another may be named; what runs goes on"},
 		"a machine that is alone": {func(*host.Joined) {}, "work goes on, because no other machine can be prime"},
 		"a machine that cannot work": {func(j *host.Joined) {
 			j.Hosts = []cloud.Host{{ID: 1, This: true, Prime: true, Offer: json.RawMessage(`{"items":0,"cannot":"the commit is away"}`)}}

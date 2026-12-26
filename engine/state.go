@@ -355,6 +355,7 @@ type Author struct {
 	Reason  string
 	Code    string
 	Shows   string
+	Machine string
 }
 
 type Attempt struct {
@@ -658,7 +659,7 @@ func (f *folder) follow(e ledger.Event) error {
 		before := f.holders(e.Subject)
 		was, worker := "", ""
 		if it := f.item(e.Subject); it != nil {
-			was, worker = it.Revision.ID, it.Open[""].Worker
+			was, worker = it.Revision.ID, it.Open[""].Where()
 		}
 		err := f.fold(e)
 		f.worked(e, before)
@@ -948,7 +949,7 @@ func (f *folder) fold(e ledger.Event) error {
 				r.Took = append(r.Took, v.seq)
 			}
 			if v.Worker != "" {
-				f.state.Ran[v.seq] = []Working{{v.Who(), v.Worker, at, v.seq, v.NoPlace}}
+				f.state.Ran[v.seq] = []Working{{v.Who(), v.Where(), at, v.seq, v.NoPlace}}
 			}
 			it.Place = cmp.Or(v.Worker, it.Place)
 			beside := v.Look != nil || v.Gate == ReviewGate

@@ -18,7 +18,7 @@ import (
 const (
 	Lease = cloud.LeaseLife
 
-	forgotten = 24 * time.Hour
+	forgotten = 10 * time.Minute
 )
 
 const (
@@ -157,6 +157,7 @@ func (f *factory) lease(ctx context.Context, b cloud.Beat, leads bool, takers []
 type serving struct {
 	cloud.Host
 	serves time.Time
+	left   bool
 }
 
 func (s serving) before(o serving) bool {
@@ -197,6 +198,13 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 			return n, err
 		}
 	}
+	var left []cloud.Host
+	for _, s := range all {
+		if s.left {
+			left = append(left, s.Host)
+		}
+	}
+	all = staying(all)
 	if !b.Duties {
 		all = slices.DeleteFunc(all, func(s serving) bool { return !s.This && (!s.TakesAny() || !s.Manages) })
 	}
@@ -240,6 +248,12 @@ func (f *factory) beat(ctx context.Context, b cloud.Beat) (n cloud.Naming, err e
 	if err == nil && leads {
 		n.Orders, err = f.orders(ctx, b.Answers)
 	}
+	n.Others = len(left) != 0
+	for _, h := range left {
+		if slices.ContainsFunc(n.Leases, func(l cloud.Lease) bool { return l.Host == h.ID }) || slices.ContainsFunc(n.Orders, func(o cloud.Order) bool { return o.Host == h.ID }) {
+			n.Left = append(n.Left, h)
+		}
+	}
 	return n, err
 }
 
@@ -277,18 +291,23 @@ func (h *Hub) Hosts(ctx context.Context, who Machine, name string) ([]cloud.Host
 func hosts(ctx context.Context, q querier, id, this int64) ([]cloud.Host, error) {
 	all, err := list(ctx, q, id, this)
 	found := []cloud.Host{}
-	for _, s := range all {
+	for _, s := range staying(all) {
 		found = append(found, s.Host)
 	}
 	return found, err
 }
 
+func staying(all []serving) []serving {
+	return slices.DeleteFunc(all, func(s serving) bool { return s.left })
+}
+
 func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 	rows, err := q.Query(ctx, `SELECT h.host, c.machine, c.signed, h.seen, h.serves, h.handed, h.aside, h.offer, h.serves > clock_timestamp(), coalesce(p.host = h.host AND p.until > clock_timestamp(), false),
-		h.version, h.agents, h.seen < clock_timestamp() - $2::interval, `+signedInBy+`, c.account, h.does,
+		h.version, h.agents, h.seen < clock_timestamp() - $2::interval,
+		h.host <> $4 AND h.seen < clock_timestamp() - $3::interval AND `+forWork+`, `+signedInBy+`, c.account, h.does,
 		(SELECT `+reachOf(calledMaker)+` FROM cloud.factories f LEFT JOIN cloud.described d ON d.factory = f.id WHERE f.id = $1)
 		FROM cloud.hosts h JOIN cloud.credentials c ON c.id = h.host LEFT JOIN cloud.primes p ON p.factory = h.factory
-		WHERE h.factory = $1 AND NOT (coalesce(h.offer->>'remote', '') != '' AND h.seen < clock_timestamp() - $3::interval) ORDER BY h.host`, id, Lease, forgotten)
+		WHERE h.factory = $1 ORDER BY h.host`, id, Lease, forgotten, this)
 	if err != nil {
 		return nil, err
 	}
@@ -296,7 +315,7 @@ func list(ctx context.Context, q querier, id, this int64) ([]serving, error) {
 		var account int64
 		var chose string
 		var of reach
-		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.Principal, &account, &chose, &of)
+		err = row.Scan(&s.ID, &s.Machine, &s.Signed, &s.Seen, &s.serves, &s.HandedBack, &s.Aside, &s.Offer, &s.Serves, &s.Prime, &s.Version, &s.Agents, &s.Gone, &s.left, &s.Principal, &account, &chose, &of)
 		var rights []string
 		if in, ok := of.access(account); ok {
 			rights = in.Rights
