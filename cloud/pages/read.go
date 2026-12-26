@@ -225,7 +225,7 @@ func (h *Pages) fills(ctx context.Context, r *reading, k *kept, access Access, h
 			}
 			return lacks(engine.RightSee)
 		},
-		Worker: func(worker string) string { return cloud.Called(worker, k.hosts) },
+		Worker: k.called,
 		Events: func(span ledger.Span, each func(ledger.Event) bool) error {
 			span.To = min(span.To, r.event)
 			if k.state.Items[span.Subject] != nil {
@@ -376,7 +376,7 @@ func (h *Pages) Looks(ctx context.Context, factories []string) (seen string, ok 
 		case err != nil:
 			return "", false
 		default:
-			all = append(all, mark(at, false, true, nil, time.Now()))
+			all = append(all, mark(at, false, true, time.Now()))
 		}
 	}
 	return fmt.Sprint(all), true

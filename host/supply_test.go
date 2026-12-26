@@ -301,3 +301,21 @@ func TestAnAppliedCommitThatIsLostIsMissedAtOnce(t *testing.T) {
 	must(t, os.Chtimes(filepath.Dir(object), before, before))
 	holds(t, w.lacksAt(t.Context(), source), source)
 }
+
+func TestAMachineWithoutTheAppliedCommitDoesNotJudgeItsLoadByIt(t *testing.T) {
+	t.Parallel()
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", map[string]string{"small.toml": twoSteps, "rules.toml": seen}, map[string]string{"hold": hold, "look": "true\n"})
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.ready()
+	bare := fl.frozen(b)
+	commit := a.again()
+	b.says("the applied commit " + commit)
+	if err := b.measure(t.Context(), time.Now()); err != nil {
+		t.Errorf("a machine that waits for the applied commit reads its settings from it: %v", err)
+	}
+	git(t, a.Root, "push", "--quiet", bare, "main")
+	b.hasten()
+	b.until("the commit is there", func() bool { return b.tree().commit(t.Context(), commit) != "" })
+	must(t, b.measure(t.Context(), time.Now()))
+}

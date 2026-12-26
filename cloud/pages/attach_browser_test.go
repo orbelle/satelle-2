@@ -77,9 +77,6 @@ func (w *world) sheet() *sheet {
 				s.came = append(s.came, got)
 			}
 		}
-		if !strings.Contains(r.URL.Path, "/changes") {
-			w.notes()
-		}
 		w.handler.ServeHTTP(rw, r)
 	})
 	ts := httptest.NewServer(mux)

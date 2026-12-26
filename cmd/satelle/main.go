@@ -77,7 +77,16 @@ var usage = `satelle COMMAND
   answer ID GATE yes|no REASON      answer what a person is asked
   ask ITEM FILE [--for NUMBER]      ask the operator for the action in a TOML file, for an open item that has none; it
                                     prints the ID of the action, and the item waits at its step; the key only
-                                    in the file proposes what only the operator has for it
+                                    in the file proposes what only the operator has for it; with the number of a
+                                    blocker or limit in place of ITEM it asks about that, with a do or a decide, and
+                                    prints the same number
+  raise blocker|limit [--story ID] [--same ACTION] [--mends WHAT] [--for NUMBER] [WRONG]
+                                    for an agent at its work, the orchestrator or a person of the factory: raise what
+                                    holds work back, and go on; WRONG says what is wrong, as one argument or on
+                                    standard input, and its first line is the title; WHAT is one line on what would
+                                    mend it; ACTION is the open blocker or limit with the same cause, which it then
+                                    joins; an agent raises it about its own story, and the others name one with
+                                    --story, or none for the factory; it prints the ID of the action
   reply ACTION done|cannot|NUMBER|none|once|always|yes|no|back [NOTE]
                                     for the operator: answer an open action, by its ID; done and cannot are for a do,
                                     NUMBER is the option of a decide, none refuses them all, and back asks a question;
@@ -86,7 +95,8 @@ var usage = `satelle COMMAND
                                     where actions are for the orchestrator first, it answers too, with its reason in
                                     NOTE, until the action is marked only you;
                                     yes and no are for the question of a gate, with the reason in NOTE, and only the
-                                    person that the gate names gives them, as with answer
+                                    person that the gate names gives them, as with answer;
+                                    a blocker or limit takes an answer only while the operator is asked about it
   take-back ANSWER [REASON]         for whoever may answer the action: take back an answer to it, by the number that reply
                                     printed and the log shows, until work on the item goes on; the action is open again
   action pass ID [--for NUMBER] REASON
@@ -99,6 +109,9 @@ var usage = `satelle COMMAND
   action withdraw ID [--for NUMBER] REASON
                                     for the orchestrator: end such an action, or an allow that the operator does not have
                                     yet; its step runs again with the reason
+  action resolve ID [--for NUMBER] REASON
+                                    for the orchestrator: say what was done about a blocker or limit; one that Satelle
+                                    found stays with that until its cause is gone, and any other ends
   seen N                            say that you saw what status names with this number
   explain N --story ID REASON       say to which story a commit belongs that status names with this number, because it
                                     reached the branch without one; said again, the last word counts
@@ -132,9 +145,9 @@ var usage = `satelle COMMAND
   setting [--machine MACHINE]       show the running settings, who set each and when; with --machine those that hold on
                                     that machine
   setting KEY=VALUE... [--machine MACHINE] REASON
-                                    for whoever may answer for the factory: change running settings, for the factory or
-                                    for one machine, which goes before; KEY= takes one back. It holds on every machine
-                                    within a minute, and what runs goes on
+                                    for whoever may answer for the factory, and for the orchestrator: change running
+                                    settings, for the factory or for one machine, which goes before; KEY= takes one
+                                    back. It holds on every machine within a minute, and what runs goes on
   schedule start NAME [--machine MACHINE]
                                     start the task of a schedule now: on each machine that serves when it has one for
                                     each machine, and with --machine only on that one
@@ -278,7 +291,11 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	if name == host.FindsFiles {
 		return host.Files(out, args)
 	}
+	if name == host.GivesGit {
+		return host.GitCredential(ctx, args, os.Stdin, out)
+	}
 	name, args = resolved(name, args)
+	defer heard(ctx, name, args)()
 	if do, ok := anywhere[name]; ok {
 		c.args = args
 		return do(c)
@@ -330,6 +347,19 @@ func run(ctx context.Context, args []string, out io.Writer) error {
 	return do.run(c, f)
 }
 
+func heard(ctx context.Context, name string, args []string) (done func()) {
+	dir, err := os.Getwd()
+	if err != nil {
+		return func() {}
+	}
+	serves := name == "serve" || name == "service run" || name == "worker" && slices.Contains(args, "--start")
+	done, err = host.HearSession(ctx, dir, form(), serves)
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "satelle: that this session is there cannot be written:", host.Veiled(err))
+	}
+	return done
+}
+
 func resolved(name string, args []string) (string, []string) {
 	does := strings.Join(args, " ")
 	switch {
@@ -349,7 +379,7 @@ func known(words []string) bool {
 	_, first := anywhere[name]
 	_, second := outside[name]
 	_, third := commands[name]
-	return first || second || third || name == host.FindsFiles
+	return first || second || third || name == host.FindsFiles || name == host.GivesGit
 }
 
 func here() (string, error) {
@@ -448,12 +478,14 @@ var commands = map[string]command{
 	"order":             {1, -1, call.order},
 	"answer":            {4, -1, call.answer},
 	"ask":               {2, 2, call.ask},
+	"raise":             {0, -1, call.raise},
 	"reply":             {2, -1, call.reply},
 	"take-back":         {1, -1, call.takeBack},
 	"seen":              {1, 1, call.seen},
 	"explain":           {3, -1, call.explain},
 	"action pass":       {2, -1, call.actionPass},
 	"action withdraw":   {2, -1, call.actionWithdraw},
+	"action resolve":    {2, -1, call.actionResolve},
 	"message tell":      {1, 2, call.messageTell},
 	"message answer":    {1, 2, call.messageAnswer},
 	"message decline":   {4, -1, call.messageDecline},

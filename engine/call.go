@@ -400,6 +400,7 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 		return err
 	}
 	var it *Item
+	var about *Trouble
 	var question, station *OpenCall
 	var first bool
 	var err error
@@ -408,6 +409,11 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 			return b.f.applied.works(by, it)
 		}
 		if it, station = b.f.station(action); station != nil {
+			return b.f.applied.role(by, RightAnswer)
+		}
+		about = nil
+		if t, open := b.f.state.trouble(action); open && t.Asked() {
+			about, first = &t, false
 			return b.f.applied.role(by, RightAnswer)
 		}
 		it, first, err = b.asking(action)
@@ -424,8 +430,13 @@ func (b *Book) ReplyWith(action uint64, answer, note string, with []ledger.Attac
 		if denied != nil {
 			return entry{}, denied
 		}
-		if err != nil {
+		switch {
+		case err != nil:
 			return entry{}, err
+		case about != nil && len(with) != 0:
+			return entry{}, refuse("the answer to a question about a %s has no attachments", about.Kind)
+		case about != nil:
+			return about.answers(answer, note)
 		}
 		switch blank := strings.TrimSpace(note) == ""; {
 		case !person && it.Call.Mark != "":
@@ -546,6 +557,10 @@ func (b *Book) asking(action uint64) (it *Item, first bool, err error) {
 	events, err := b.store.Read(action - 1)
 	if err != nil {
 		return nil, false, err
+	}
+	if len(events) != 0 && events[0].Operation == OpTroubleRaised {
+		why, err := over(events)
+		return nil, true, cmp.Or(err, refuse("%v: %s", none, why))
 	}
 	var asked Result
 	if len(events) == 0 || events[0].Operation != OpAsked {
@@ -721,10 +736,13 @@ func (f *folder) asked(it *Item, e ledger.Event, at time.Time, v Result) {
 }
 
 func (it *Item) hands(to string, at time.Time) *OpenCall {
-	open := *it.Call
-	open.For, open.At, open.Waits = to, at, 0
-	it.Call = &open
+	it.Call = it.Call.handed(to, at)
 	return it.Call
+}
+
+func (c OpenCall) handed(to string, at time.Time) *OpenCall {
+	c.For, c.At, c.Waits = to, at, 0
+	return &c
 }
 
 func (it *Item) lineUp(seq uint64, at time.Time) *OpenCall {
@@ -748,7 +766,6 @@ func (it *Item) goesOn(seq uint64, at time.Time) {
 
 func (f *folder) opens(at time.Time) {
 	for {
-		var next *Item
 		open, allows := 0, 0
 		for _, it := range f.called {
 			if it.Trial == nil && it.Call.For == ForPerson && !it.Call.Unmarked() {
@@ -758,15 +775,31 @@ func (f *folder) opens(at time.Time) {
 				}
 			}
 		}
-		for _, it := range f.called {
-			if it.Call.Waits != 0 && (next == nil || it.Call.Waits < next.Call.Waits) && f.applied.set(f.applied.Current).Actions.room(it.Call.Kind, open, allows) {
-				next = it
+		for _, t := range f.state.Troubles {
+			if t.Asked() {
+				open++
 			}
+		}
+		var next *OpenCall
+		var hands func()
+		waits := func(c *OpenCall, then func()) {
+			if c != nil && c.Waits != 0 && (next == nil || c.Waits < next.Waits) && f.applied.set(f.applied.Current).Actions.room(c.Kind, open, allows) {
+				next, hands = c, then
+			}
+		}
+		for _, it := range f.called {
+			waits(it.Call, func() { it.hands(ForPerson, at) })
+		}
+		for i, t := range f.state.Troubles {
+			waits(t.Call, func() {
+				f.state.Troubles = slices.Clone(f.state.Troubles)
+				f.state.Troubles[i].Call = t.Call.handed(ForPerson, at)
+			})
 		}
 		if next == nil {
 			return
 		}
-		next.hands(ForPerson, at)
+		hands()
 	}
 }
 

@@ -641,13 +641,8 @@ func (c *checker) eachMachine(at string, w Workflow) {
 }
 
 func (c *checker) reaches(at string, labels []string, wait Duration) {
-	for _, name := range slices.Sorted(maps.Keys(c.set.Remotes)) {
-		if has := c.set.Remotes[name].Labels; len(has) != 0 && !Fits(labels, has, false) {
-			c.faults.add("%s: it names no label of remote %s, and each machine from it has a task of its own", at, name)
-		}
-	}
 	if len(labels) != 0 && wait == 0 {
-		c.faults.add("%s: it has labels and no label_wait, and each machine without a label has a task of its own", at)
+		c.faults.add("%s: it has labels and no label_wait, and each machine that carries none of them has a task of its own", at)
 	}
 }
 

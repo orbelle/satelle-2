@@ -1,0 +1,139 @@
+package host
+
+import (
+	"bufio"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"slices"
+	"strconv"
+	"strings"
+
+	"github.com/orbelle/satelle/v2/cloud/client"
+)
+
+const (
+	GivesGit = "git-credential"
+
+	gitCount  = "GIT_CONFIG_COUNT"
+	gitKey    = "GIT_CONFIG_KEY_"
+	gitValue  = "GIT_CONFIG_VALUE_"
+	gitHelper = "credential.helper"
+	asToken   = "x-access-token"
+)
+
+func fromServer() bool {
+	return os.Getenv("SATELLE_SERVER") != "" && os.Getenv("SATELLE_FACTORY_URL") != "" && os.Getenv(gitToken) == ""
+}
+
+func valueIn(env []string, name string) (value string) {
+	for _, e := range env {
+		if n, v, _ := strings.Cut(e, "="); n == name {
+			value = v
+		}
+	}
+	return value
+}
+
+func gitSettings(env []string) (n int, ok bool) {
+	count := valueIn(env, gitCount)
+	if count == "" {
+		return 0, true
+	}
+	n, err := strconv.Atoi(count)
+	return n, err == nil && n >= 0
+}
+
+func asksServer(env []string) []string {
+	program, err := os.Executable()
+	n, ok := gitSettings(env)
+	if !fromServer() || err != nil || !ok {
+		return env
+	}
+	own := "!'" + strings.ReplaceAll(program, "'", `'\''`) + "' " + GivesGit
+	return append(slices.Clone(env), fmt.Sprintf("%s=%d", gitCount, n+2),
+		fmt.Sprintf("%s%d=%s", gitKey, n, gitHelper), fmt.Sprintf("%s%d=", gitValue, n),
+		fmt.Sprintf("%s%d=%s", gitKey, n+1, gitHelper), fmt.Sprintf("%s%d=%s", gitValue, n+1, own))
+}
+
+func withoutServer(env []string) []string {
+	env = append(slices.Clone(env), "GIT_TERMINAL_PROMPT=0")
+	n, _ := gitSettings(env)
+	for i := 1; i < n; i++ {
+		before, at := strconv.Itoa(i-1), strconv.Itoa(i)
+		if valueIn(env, gitKey+at) == gitHelper && strings.HasSuffix(valueIn(env, gitValue+at), "' "+GivesGit) {
+			env = append(env, gitKey+before+"=satelle.none", gitKey+at+"=satelle.none")
+		}
+	}
+	return env
+}
+
+func otherHelpers(ctx context.Context, does, asked string) (string, error) {
+	cmd := exec.CommandContext(ctx, "git", "credential", does)
+	cmd.Env = withoutServer(os.Environ())
+	cmd.Stdin = strings.NewReader(asked)
+	out, err := cmd.Output()
+	return string(out), err
+}
+
+func GitCredential(ctx context.Context, args []string, in io.Reader, out io.Writer) error {
+	if len(args) != 1 {
+		return errors.New("it takes: get, store or erase")
+	}
+	if os.Getenv("SATELLE_SESSION") != "" {
+		return errors.New("an agent gets no git token of the server")
+	}
+	asked, said := "", map[string]string{}
+	lines := bufio.NewScanner(in)
+	for lines.Scan() && lines.Text() != "" {
+		asked += lines.Text() + "\n"
+		name, value, _ := strings.Cut(lines.Text(), "=")
+		said[name] = value
+	}
+	if err := lines.Err(); err != nil {
+		return err
+	}
+	asked += "\n"
+	switch args[0] {
+	case "get":
+	case "store":
+		if said["username"] != asToken {
+			otherHelpers(ctx, "approve", asked)
+		}
+		return nil
+	case "erase":
+		otherHelpers(ctx, "reject", asked)
+		return nil
+	default:
+		return nil
+	}
+	if signed, err := otherHelpers(ctx, "fill", asked); err == nil {
+		_, err := io.WriteString(out, signed)
+		return err
+	}
+	if said["protocol"] != "https" || !fromServer() {
+		return nil
+	}
+	at, err := client.Which(os.Getenv("SATELLE_SERVER"))
+	if err != nil {
+		return err
+	}
+	if at.Factory == "" {
+		return errors.New("the server gives a git token only for one factory, and this sign-in is for every one: make the key with satelle key new NAME --factory FACTORY")
+	}
+	given, err := at.GitToken(ctx, at.Factory)
+	if err != nil {
+		return err
+	}
+	switch given.Host {
+	case "":
+		return errors.New("the server does not say which address its git token is for, so it is not used: it needs a newer satelle-server")
+	case said["host"]:
+		_, err := fmt.Fprintf(out, "username=%s\npassword=%s\n", asToken, given.Token)
+		return err
+	}
+	return fmt.Errorf("the server gives a git token for %s, and none for %s", given.Host, said["host"])
+}

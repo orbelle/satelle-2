@@ -25,7 +25,7 @@ var areas = []area{
 	{"Commands and the screen", []string{"cmd/satelle", "cloud/query"}},
 	{"The public site", []string{"cloud/blog", "cloud/web/public_test.go", "web/assets"}},
 	{"Pages and AI clients", []string{"cloud/pages", "cloud/web"}},
-	{"Server, hub and sign-in", []string{"cloud", "cloud/blob", "cloud/client", "cloud/post", "cloud/service", "cloud/slack", "cloud/store", "cmd/satelle-server", "cmd/satelle-hub"}},
+	{"Server, hub and sign-in", []string{"cloud", "cloud/blob", "cloud/client", "cloud/github", "cloud/post", "cloud/service", "cloud/slack", "cloud/store", "cmd/satelle-server", "cmd/satelle-hub"}},
 	{"The ledger", []string{"ledger"}},
 	{"Whole paths, from the first command to the result", []string{"integration"}},
 	{"Releases", []string{"cmd/dist", "cmd/images", "cmd/validate-release"}},

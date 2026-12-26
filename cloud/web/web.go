@@ -17,6 +17,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
+	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/post"
@@ -57,6 +58,7 @@ type Config struct {
 	Mail      *post.Office
 	Slack     *slack.Carrier
 	Contents  *blob.Store
+	GitHub    *github.App
 }
 
 var errNoPage = cloud.Refuse(http.StatusNotFound, "There is no such page.")
@@ -84,8 +86,8 @@ type Site struct {
 }
 
 func (s Site) Run(ctx context.Context) {
-	context.AfterFunc(ctx, s.web.stop)
-	s.web.pages.Run(ctx, s.web.Log)
+	<-ctx.Done()
+	s.web.stop()
 }
 
 func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, machines http.Handler) Site {
@@ -163,12 +165,17 @@ func New(c Config, provider *oidc.RP, s *service.Service, held *store.Server, ma
 	machine("POST "+cloud.KeyTokenPath, w.redeemKey)
 	machine("POST "+cloud.PassesPath, w.askPass)
 	machine("POST "+cloud.PassEndPath, w.endPass)
+	machine("POST "+cloud.PassRefusedPath, w.passRefused)
 	machine("POST "+cloud.PassTokenPath, w.redeemPass)
+	machine("POST "+cloud.GitTokenPath, w.gitToken)
 	at(service.KindMachine, "POST "+cloud.RequestsPath, w.turns.gate(w.Machine(w.keyed(engine.RightAsk, w.post))))
 	at(service.KindMachine, "GET "+cloud.RequestsPath+"/{request}", w.turns.gate(w.Machine(w.keyed(engine.RightFollow, w.became))))
 	if w.Slack != nil {
 		at(service.KindSlack, "POST "+cloud.SlackEventsPath, w.turns.gate(w.Machine(w.hears)))
 		shows(service.KindSlack, "GET "+cloud.SlackConnectedPath, w.signedIn(w.slackConnected))
+	}
+	if w.GitHub != nil {
+		page("GET "+cloud.GitHubConnectedPath, w.signedIn(w.githubConnected))
 	}
 	client("GET "+resourcePath, w.resource)
 	client("GET "+resourcePath+mcpPath, w.resource)

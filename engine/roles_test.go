@@ -266,6 +266,12 @@ func TestEachActNeedsItsRightAndTheLedgerNamesTheRole(t *testing.T) {
 		if len(store.events) != len(w.store.events) {
 			t.Errorf("%s was refused, and is in the ledger", act.name)
 		}
+		if act.right == RightAnswer || act.right == RightManage {
+			w.refused(act.do(w, b, orchestrator), "this needs the right "+act.right+", which only a person has")
+			if len(store.events) != len(w.store.events) {
+				t.Errorf("%s was refused to the orchestrator, and is in the ledger", act.name)
+			}
+		}
 		b, store = free.copy()
 		if err := act.do(free, b, free.person("cy")); act.name != "answer a gate" && act.name != "answer the question of a gate" && err != nil {
 			t.Errorf("%s in a factory that describes no role: %v", act.name, err)

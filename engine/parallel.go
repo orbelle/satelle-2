@@ -1,6 +1,7 @@
 package engine
 
 import (
+	"cmp"
 	"fmt"
 	"maps"
 	"math"
@@ -17,9 +18,10 @@ const (
 )
 
 const (
-	ByLimit   = "limit"
-	ByLoad    = "load"
-	ByHistory = "history"
+	ByLimit    = "limit"
+	ByMachines = "machines"
+	ByLoad     = "load"
+	ByHistory  = "history"
 )
 
 type Parallel struct {
@@ -28,12 +30,14 @@ type Parallel struct {
 	Least   int
 	Raise   Duration
 	Waiting int
+	Reach   int `toml:"-"`
 }
 
 type Pace struct {
 	Number  int
 	Limit   int
 	History int
+	Reach   int `json:",omitempty"`
 	By      string
 	Reason  string
 
@@ -50,6 +54,12 @@ type Flow struct {
 
 func (p Pace) Says(f Flow) string {
 	by := p.By
+	if p.Reach != 0 {
+		if by == ByMachines {
+			by = "the machines"
+		}
+		return fmt.Sprintf("%d run and %d are parked, at most %d now of the %d places of the machines that serve, with no hard limit, by %s: %s", f.Runs, f.Parked, p.Number, p.Limit, by, p.Reason)
+	}
 	if by == ByLimit {
 		by = "the hard limit"
 	}
@@ -57,14 +67,20 @@ func (p Pace) Says(f Flow) string {
 }
 
 func (p Pace) same(o Pace) bool {
-	return p.Number == o.Number && p.Limit == o.Limit && p.History == o.History && p.By == o.By
+	return p.Number == o.Number && p.Limit == o.Limit && p.History == o.History && p.Reach == o.Reach && p.By == o.By
 }
 
-func (p Pace) allowed(limit int) int {
+func (p Pace) most() int { return cmp.Or(p.Reach, p.Limit) }
+
+func (p Pace) Allows() int { return min(p.History, p.most()) }
+
+func (p Pace) Short() bool { return p.By == ByLoad || p.By == ByMachines }
+
+func (p Pace) allowed(most int) int {
 	if p.Limit == 0 {
-		return limit
+		return most
 	}
-	return min(p.History, limit)
+	return min(p.History, most)
 }
 
 func (p Pace) after(last Pace, at time.Time) Pace {
@@ -72,45 +88,55 @@ func (p Pace) after(last Pace, at time.Time) Pace {
 	if last.By == ByHistory {
 		p.held += at.Sub(last.noted)
 	}
-	if p.History != last.allowed(p.Limit) {
+	if p.History != last.allowed(p.most()) {
 		p.changed, p.held = at, 0
 	}
 	return p
 }
 
 func (p Parallel) free() Pace {
-	return Pace{Number: p.Limit, Limit: p.Limit, History: p.Limit, By: ByLimit, Reason: "neither the load nor the history asks for fewer"}
+	pace := Pace{Number: p.Limit, Limit: p.Limit, Reach: p.Reach, By: ByLimit, Reason: "neither the load nor the history asks for fewer"}
+	if pace.History = pace.most(); p.Reach != 0 {
+		pace.By = ByMachines
+	}
+	return pace
 }
 
 func (p Parallel) Now(last Pace) Pace {
-	if last.Limit == 0 || last.Number > p.Limit {
+	if last.Limit == 0 || p.Reach == 0 && (last.Reach != 0 || last.Number > p.Limit) {
 		return p.free()
 	}
-	last.Limit = p.Limit
+	last.Limit, last.Reach = p.Limit, p.Reach
+	if p.Reach != 0 {
+		last.Number, last.History = min(last.Number, p.Limit), last.Allows()
+		if last.By == ByLimit {
+			last.By = ByMachines
+		}
+	}
 	return last
 }
 
 func (a Applied) Pace(state State, now time.Time, p Parallel, load int, why string) (pace Pace, changed bool) {
 	pace = p.free()
-	was := state.Pace.allowed(p.Limit)
+	most := pace.most()
+	was := state.Pace.allowed(most)
 	pace.History = was
 	still := pace.after(state.Pace, now)
 	allowed, slower := p.allows(state, now.Add(-time.Duration(p.History)))
 	switch {
 	case was < allowed:
 		pace.History = allowed
-	case was < p.Limit && still.held >= time.Duration(p.Raise):
+	case was < most && still.held >= time.Duration(p.Raise):
 		pace.History++
 	case was > allowed && state.endedAfter(still.changed) >= p.Least:
 		pace.History--
 	}
 	load = max(1, min(load, p.Limit))
 	switch pace.Number = min(load, pace.History); {
-	case pace.Number == p.Limit:
-	case load < pace.History:
-		pace.By, pace.Reason = ByLoad, why
-	default:
+	case pace.History < most && pace.History <= load:
 		pace.By, pace.Reason = ByHistory, slower
+	case load < p.Limit:
+		pace.By, pace.Reason = ByLoad, why
 	}
 	return pace.after(state.Pace, now), !pace.same(state.Pace)
 }
@@ -148,7 +174,8 @@ func (p Parallel) allows(state State, since time.Time) (number int, slower strin
 		of[it.Workflow] = append(of[it.Workflow], done{float64(it.crowd) / float64(it.worked), hours})
 	}
 	names := slices.Sorted(maps.Keys(of))
-	for n := 2; n <= p.Limit; n++ {
+	most := p.free().most()
+	for n := 2; n <= most; n++ {
 		for _, name := range names {
 			var more, fewer []done
 			for _, s := range of[name] {
@@ -166,7 +193,7 @@ func (p Parallel) allows(state State, since time.Time) (number int, slower strin
 			}
 		}
 	}
-	return p.Limit, ""
+	return most, ""
 }
 
 func (a Applied) New(it *Item) bool {

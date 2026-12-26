@@ -38,8 +38,9 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	w.loop.Author = func(a Action) (Author, error) {
 		return Author{Session: "session of " + a.Agent, Family: "family of " + a.Agent}, nil
 	}
+	w.loop.Names = func(worker string) string { return "nuc of " + worker }
 	w.until("sto_1", "done")
-	told := 0
+	told, named := 0, map[Kind]int{}
 	for _, a := range w.seen {
 		if a.Kind == KindAgent && a.Session == "session of "+a.Agent && a.Family == "family of "+a.Agent {
 			told++
@@ -49,11 +50,19 @@ func TestTheLoopRecordsTheAuthorWhenTheWorkStarts(t *testing.T) {
 	for _, e := range events {
 		if e.Operation == OpStarted {
 			w.must(with(e, func(a Action) {
+				if a.Works() {
+					if named[a.Kind]++; a.Worker != "host-1" || a.Machine != "nuc of host-1" {
+						t.Errorf("the start of %s on %s records the machine %q", a.Kind, a.Worker, a.Machine)
+					}
+				}
 				if a.Kind == KindAgent && a.Family == "family of "+a.Agent {
 					told--
 				}
 			}))
 		}
+	}
+	if named[KindAgent] == 0 || named[KindCommand] == 0 {
+		t.Errorf("no start of an agent and of a command is recorded: %v", named)
 	}
 	if it := w.item("sto_1"); told != 0 || !slices.Contains(it.Families, "family of coder") || slices.Contains(it.Families, "family of planner") {
 		t.Fatalf("%d, and the authors are %v", told, it.Families)
@@ -190,5 +199,60 @@ func TestAC5TheLedgerRecordsTheLevelAndTheModelThatRan(t *testing.T) {
 		if step += " " + state.Items["sto_1"].Step + " " + w.item("sto_1").Step; c.level == "" && step[:len(step)/2] != step[len(step)/2:] {
 			t.Errorf("records without a level are read otherwise: %s", step)
 		}
+	}
+}
+
+func TestTheMachineThatTakesTheWorkDecidesWhoIsRecordedAsItsAuthor(t *testing.T) {
+	t.Parallel()
+	w := newWorld(t, loaded(t, factoryDir))
+	w.create("sto_1", Created{})
+	w.loop.Author = func(a Action) (Author, error) {
+		return Author{Session: "session of " + a.Agent, Agent: a.Agent, Family: "family of " + a.Agent}, nil
+	}
+	w.loop.Take = func(Action) (string, []string) { return "host-2", nil }
+	away := true
+	w.loop.At = func(a Action, worker string, who Author) (Author, error) {
+		if a.Agent != "coder" {
+			return who, nil
+		}
+		if away {
+			return who, errors.New("nobody is signed in on " + worker)
+		}
+		return Author{Session: who.Session, Agent: "spare", Family: "family of spare", For: a.Agent, Reason: "not signed in on " + worker}, nil
+	}
+	started := func() (all []Action) {
+		events, _ := w.store.Read(0)
+		for _, e := range events {
+			if e.Operation == OpStarted {
+				w.must(with(e, func(a Action) {
+					if a.Kind == KindAgent && (a.Agent == "coder" || a.For == "coder") {
+						all = append(all, a)
+					}
+				}))
+			}
+		}
+		return all
+	}
+	w.must(w.loop.Settle(t.Context()))
+	if got := started(); len(got) != 0 {
+		t.Fatalf("the work was started: %+v", got)
+	}
+	if !slices.ContainsFunc(w.told, func(s string) bool { return strings.Contains(s, "nobody is signed in on host-2") }) {
+		t.Errorf("the reason is not shown: %q", w.told)
+	}
+	away = false
+	w.until("sto_1", "done")
+	got := started()
+	if len(got) == 0 {
+		t.Fatal("the work was never started")
+	}
+	for _, a := range got {
+		if a.Agent != "spare" || a.Family != "family of spare" || a.For != "coder" || a.Reason != "not signed in on host-2" || a.Worker != "host-2" {
+			t.Errorf("the ledger has %+v", a)
+		}
+	}
+	if !slices.ContainsFunc(w.seen, func(a Action) bool { return a.Agent == "spare" && a.Family == "family of spare" }) ||
+		slices.ContainsFunc(w.seen, func(a Action) bool { return a.Agent == "coder" }) {
+		t.Error("the work was not given to the one that the ledger names")
 	}
 }

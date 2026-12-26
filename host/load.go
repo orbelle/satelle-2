@@ -1,6 +1,7 @@
 package host
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -29,6 +30,14 @@ const (
 
 var procDir = "/proc"
 
+func limitsOf(machineType string) Limits {
+	l := Limits{CPU: 85, Memory: 10, Pressure: Pressure{CPU: 30, IO: 10}, Down: engine.Duration(time.Minute), Up: engine.Duration(time.Minute)}
+	if machineType == engine.Dedicated {
+		l.CPU, l.Pressure.CPU = 0, 60
+	}
+	return l
+}
+
 type resource struct {
 	name  string
 	limit float64
@@ -49,22 +58,6 @@ func pressed(name string) (float64, error) {
 		}
 	}
 	return 0, fmt.Errorf("%s of this machine holds no avg10", name)
-}
-
-func (p Pressure) over() (why, by string) {
-	for _, r := range p.limits() {
-		if r.limit == 0 {
-			continue
-		}
-		now, err := pressed(r.name)
-		if err != nil {
-			return fmt.Sprintf("the pressure of this machine cannot be read, and %s has a limit: %v", r.name, err), r.name
-		}
-		if now > r.limit {
-			return fmt.Sprintf("this machine is under pressure: %s is at %.0f of the %.0f allowed", r.name, now, r.limit), r.name
-		}
-	}
-	return "", ""
 }
 
 func (l Limits) all() map[string]float64 {
@@ -95,10 +88,8 @@ func (l Limits) fault() string {
 func (l Limits) past(m cloud.Measure) string {
 	limit := l.all()[m.Name]
 	switch {
-	case limit == 0 || m.Fault != "" && l.Assumed:
+	case limit == 0 || m.Fault != "":
 		return ""
-	case m.Fault != "":
-		return fmt.Sprintf("%s has a limit and cannot be read (%s)", m.Name, m.Fault)
 	case m.Name == freeMemory && m.Value < limit:
 		return fmt.Sprintf("%s is %v%% and the least is %v%%", m.Name, m.Value, limit)
 	case m.Name != freeMemory && m.Value > limit:
@@ -107,8 +98,26 @@ func (l Limits) past(m cloud.Measure) string {
 	return ""
 }
 
+type bounds struct {
+	most    int
+	dynamic bool
+	holds   int
+	crowded bool
+	shared  int
+}
+
+func (b bounds) within(number int) int { return min(number, b.highest(number)) }
+
+func (b bounds) highest(number int) int { return cmp.Or(b.most, number) }
+
+func (b bounds) taken(number int) bool {
+	return (b.holds >= number || b.crowded) && (b.shared == 0 || number < b.shared)
+}
+
 type governor struct {
 	number  int
+	dynamic bool
+	full    time.Time
 	wait    int
 	rose    bool
 	calm    time.Time
@@ -121,23 +130,29 @@ type governor struct {
 func (g *governor) change(by int) {
 	g.number += by
 	g.rose = by > 0
-	g.calm = time.Time{}
+	g.calm, g.full = time.Time{}, time.Time{}
 	clear(g.past)
 	g.began, g.counted = "", false
 }
 
-func (g *governor) next(now time.Time, limits *Limits, most int, measures []cloud.Measure) cloud.Load {
-	l := cloud.Load{At: now, Measures: measures, Number: most, Most: most}
-	if limits == nil {
-		*g = governor{}
-		l.Why = "machine.load is not set"
-		return l
+func (g *governor) turn(b bounds, had int) {
+	if g.past == nil {
+		*g = governor{number: g.number, wait: 1, past: map[string]time.Time{}}
 	}
-	if g.number == 0 {
-		*g = governor{number: most, wait: 1, past: map[string]time.Time{}}
+	g.number = b.within(min(cmp.Or(g.number, had, max(1, b.holds)), b.holds+1))
+	g.dynamic, g.calm, g.full = true, time.Time{}, time.Time{}
+}
+
+func (g *governor) next(now time.Time, limits Limits, b bounds, measures []cloud.Measure) cloud.Load {
+	l := cloud.Load{At: now, Measures: measures, Number: b.most, Most: b.most, Dynamic: b.dynamic}
+	if b.dynamic && !g.dynamic {
+		g.turn(b, 0)
 	}
-	if g.number > most {
-		g.number, g.began, g.counted = most, "", false
+	if g.dynamic = b.dynamic; g.number == 0 {
+		*g = governor{number: b.most, wait: 1, past: map[string]time.Time{}}
+	}
+	if g.number > b.highest(g.number) {
+		g.number, g.began, g.counted = b.most, "", false
 	}
 	worst, by, since := "", "", now
 	for _, m := range measures {
@@ -156,15 +171,15 @@ func (g *governor) next(now time.Time, limits *Limits, most int, measures []clou
 	if worst != "" {
 		l.Why = g.pressed(worst, by, now.Sub(since), time.Duration(limits.Down))
 	} else {
-		l.Why = g.calmed(now, time.Duration(limits.Up), most)
+		l.Why = g.calmed(now, time.Duration(limits.Up), b)
 	}
-	if g.number == most {
+	if g.number == b.highest(g.number) {
 		g.by = ""
 	}
 	if g.began != "" {
 		l.Why += "; " + g.began
 	}
-	l.Number, l.By = g.number, g.by
+	l.Number, l.Most, l.By = g.number, b.highest(g.number), g.by
 	return l
 }
 
@@ -187,7 +202,7 @@ func (g *governor) pressed(worst, by string, long, down time.Duration) string {
 	return why + ", so one item less is taken"
 }
 
-func (g *governor) calmed(now time.Time, up time.Duration, most int) string {
+func (g *governor) calmed(now time.Time, up time.Duration, b bounds) string {
 	if g.calm.IsZero() {
 		g.calm = now
 	}
@@ -197,8 +212,18 @@ func (g *governor) calmed(now time.Time, up time.Duration, most int) string {
 		g.wait, g.rose = 1, false
 	}
 	switch {
-	case g.number == most:
+	case g.number == b.most:
 		return why
+	case b.dynamic && !b.taken(g.number):
+		g.full = time.Time{}
+		return why + ", and one item more is taken only while all places are taken"
+	case b.dynamic && g.full.IsZero():
+		g.full = now
+	}
+	if b.dynamic {
+		long = min(long, now.Sub(g.full))
+	}
+	switch {
 	case long < wait:
 		return fmt.Sprintf("%s for %s of the %s before one item more is taken", why, long.Round(time.Second), wait)
 	}
@@ -218,7 +243,6 @@ type gauge struct {
 type beginning struct {
 	at   time.Time
 	left cloud.Load
-	mine bool
 }
 
 func measured(name string, value float64, err error) cloud.Measure {
@@ -297,8 +321,8 @@ func unused() (float64, error) {
 	return 100 * available / found["MemTotal"], nil
 }
 
-func (f *Factory) recall(mine bool, now time.Time) {
-	s := &beginning{at: now, mine: mine}
+func (f *Factory) recall(now time.Time) {
+	s := &beginning{at: now}
 	if data, err := os.ReadFile(f.runtime(loadFile)); err != nil || json.Unmarshal(data, &s.left) != nil {
 		s.left = cloud.Load{}
 	}
@@ -324,29 +348,23 @@ func (f *Factory) settle(c Config) error {
 		return nil
 	}
 	g.start = nil
-	if c.Machine.Load == nil {
-		if !s.mine {
-			os.Remove(f.runtime(loadFile))
-		}
-		return nil
-	}
-	most := c.Machine.Items
-	now := resumed(s.left, s.at, had, most)
+	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: had}
+	now := resumed(s.left, s.at, b)
 	g.governor = now
-	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: most, Why: now.began, By: now.by})
+	return f.keepLoad(cloud.Load{At: s.at, Number: now.number, Most: b.highest(now.number), Why: now.began, By: now.by, Dynamic: b.dynamic})
 }
 
-func resumed(left cloud.Load, at time.Time, had, most int) governor {
-	now := governor{wait: 1, past: map[string]time.Time{}}
-	if left.Number > 0 && at.Sub(left.At) < remembered {
-		now.number = min(left.Number, most)
+func resumed(left cloud.Load, at time.Time, b bounds) governor {
+	now := governor{wait: 1, past: map[string]time.Time{}, dynamic: b.dynamic}
+	if left.Number > 0 && at.Sub(left.At) < remembered && (left.Dynamic || !b.dynamic) {
+		now.number = b.within(left.Number)
 		now.began = fmt.Sprintf("it began with the %s that it had when it stopped", several(now.number, "place"))
-		if now.number < most {
+		if now.number < b.most {
 			now.by = left.By
 		}
 		return now
 	}
-	now.count(had, most)
+	now.count(b)
 	now.counted = true
 	return now
 }
@@ -366,25 +384,46 @@ func (f *Factory) recount(ctx context.Context) error {
 	if !counted {
 		return nil
 	}
-	has := len(f.has(c)[f.me()])
+	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic, holds: len(f.has(c)[f.me()])}
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	if !g.governor.counted {
 		return nil
 	}
-	g.governor.count(has, c.Machine.Items)
+	g.governor.count(b)
 	g.governor.counted = false
 	l := *g.last
-	l.Number, l.Most, l.Why = g.governor.number, c.Machine.Items, g.governor.began
+	l.Number, l.Most, l.Why = g.governor.number, b.highest(g.governor.number), g.governor.began
 	return f.keepLoad(l)
 }
 
-func (g *governor) count(items, most int) {
-	g.number = min(max(items, 1), most)
+func (g *governor) count(b bounds) {
+	g.number = b.within(max(b.holds, 1))
 	g.began = "it began with one place, and had no item"
-	if items > 0 {
-		g.began = fmt.Sprintf("it began with the %s that it still had", several(items, "item"))
+	if b.holds > 0 {
+		g.began = fmt.Sprintf("it began with the %s that it still had", several(b.holds, "item"))
 	}
+}
+
+func (f *Factory) becomesDynamic(c Config) error {
+	g := &f.gauge
+	g.mu.Lock()
+	done := !c.Machine.Dynamic || g.last == nil || g.governor.dynamic
+	g.mu.Unlock()
+	if done {
+		return nil
+	}
+	b := bounds{most: c.Machine.Most, dynamic: true, holds: len(f.has(c)[f.me()])}
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	if g.governor.dynamic {
+		return nil
+	}
+	l := *g.last
+	g.governor.turn(b, l.Number)
+	g.governor.began = fmt.Sprintf("since %s is %d it goes on with at most one place more than it works on", engine.RunningMax, engine.Dynamic)
+	l.Number, l.Most, l.Why, l.By, l.Dynamic = g.governor.number, b.highest(g.governor.number), g.governor.began, "", true
+	return f.keepLoad(l)
 }
 
 func several(n int, what string) string {
@@ -408,15 +447,35 @@ func (f *Factory) keepLoad(l cloud.Load) error {
 }
 
 func (f *Factory) measure(ctx context.Context, now time.Time) error {
-	c, err := f.Config(ctx)
+	source, err := f.source()
 	if err != nil {
 		return err
 	}
-	if err := f.settle(c); err != nil {
+	if j, err := f.joined(); j != nil && err == nil && f.lacksAt(ctx, source) != nil {
+		return nil
+	}
+	c, err := f.configAt(ctx, source)
+	if err != nil {
 		return err
 	}
+	err = f.gauges(c, now)
 	if f.role.many() {
-		f.able.may(c.Machine, f.self().TakesNone())
+		number, _ := f.allows(c)
+		f.able.may(number)
+	}
+	return err
+}
+
+func (f *Factory) gauges(c Config, now time.Time) error {
+	if err := errors.Join(f.settle(c), f.becomesDynamic(c)); err != nil {
+		return err
+	}
+	b := bounds{most: c.Machine.Most, dynamic: c.Machine.Dynamic}
+	if b.dynamic {
+		b.holds = len(f.has(c)[f.me()])
+		if p := f.pool(); p != nil {
+			b.crowded, b.shared = p.crowded(now)
+		}
 	}
 	g := &f.gauge
 	read := g.read
@@ -435,11 +494,7 @@ func (f *Factory) measure(ctx context.Context, now time.Time) error {
 	if first {
 		return nil
 	}
-	l := g.governor.next(now, c.Machine.Load, c.Machine.Items, measures)
-	if c.Machine.steady {
-		l.Why = engine.RunningDynamic + " is false for this machine"
-	}
-	return f.keepLoad(l)
+	return f.keepLoad(g.governor.next(now, c.Machine.Limits, b, measures))
 }
 
 func (f *Factory) loaded() *cloud.Load {
@@ -459,8 +514,13 @@ func (f *Factory) loaded() *cloud.Load {
 
 func (f *Factory) number(c Config) int {
 	f.settle(c)
-	if l := f.loaded(); c.Machine.Load != nil && l != nil {
-		return min(l.Number, c.Machine.Items)
+	f.becomesDynamic(c)
+	b := bounds{most: c.Machine.Most}
+	if l := f.loaded(); l != nil {
+		return b.within(l.Number)
 	}
-	return c.Machine.Items
+	if c.Machine.Dynamic {
+		return b.within(max(1, len(f.has(c)[f.me()])))
+	}
+	return b.most
 }

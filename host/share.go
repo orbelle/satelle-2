@@ -31,10 +31,7 @@ const (
 
 const onlyPrime = "only the prime does this step"
 
-const (
-	noLabel   = "it has not got a label of this work"
-	onlyLabel = "it takes only work that names its label"
-)
+const noLabel = "it has not got a label of this work"
 
 const nobody = "no machine can do it: "
 
@@ -719,8 +716,11 @@ func (f *Factory) away(who string) (id int64, away bool) {
 	if who == worker || who == f.me() {
 		return 0, false
 	}
-	_, err := fmt.Sscanf(who, "host %d", &id)
-	return id, err == nil
+	h, away := cloud.Recorded(who)
+	if !away || h.ID == f.role.this() {
+		return 0, false
+	}
+	return h.ID, true
 }
 
 func (f *Factory) goes(a engine.Action) bool {
@@ -744,16 +744,15 @@ func (f *Factory) held() map[string]map[string][]engine.Action {
 }
 
 type offer struct {
-	Items   int               `json:"items"`
-	Cannot  string            `json:"cannot,omitempty"`
-	Full    string            `json:"full,omitempty"`
-	Pressed string            `json:"pressed,omitempty"`
-	Room    *cloud.Room       `json:"room,omitempty"`
-	Ends    bool              `json:"ends,omitempty"`
-	Has     []string          `json:"has,omitempty"`
-	Lacks   map[string]string `json:"lacks,omitempty"`
-	Waits   map[string]string `json:"waits,omitempty"`
-	Load    *cloud.Load       `json:"load,omitempty"`
+	Items  int               `json:"items"`
+	Cannot string            `json:"cannot,omitempty"`
+	Full   string            `json:"full,omitempty"`
+	Room   *cloud.Room       `json:"room,omitempty"`
+	Ends   bool              `json:"ends,omitempty"`
+	Has    []string          `json:"has,omitempty"`
+	Lacks  map[string]string `json:"lacks,omitempty"`
+	Waits  map[string]string `json:"waits,omitempty"`
+	Load   *cloud.Load       `json:"load,omitempty"`
 
 	Places  []string `json:"places,omitempty"`
 	Drains  []string `json:"drains,omitempty"`
@@ -769,10 +768,16 @@ type offer struct {
 
 	Remote string `json:"remote,omitempty"`
 	Short  string `json:"short,omitempty"`
+	Type   string `json:"type,omitempty"`
+
+	KeyRefused string `json:"key_refused,omitempty"`
+	KeyWaits   string `json:"key_waits,omitempty"`
 
 	Missing []string `json:"missing,omitempty"`
 
 	Does []Doing `json:"does,omitempty"`
+
+	Session *time.Time `json:"session,omitempty"`
 }
 
 type obstacle struct {
@@ -867,6 +872,11 @@ func (f *Factory) seatOf(ctx context.Context, c Config, a engine.Action, late bo
 			if why := f.passedOver(a, f.me()); why != "" {
 				return "", why, nil, nil
 			}
+			name, why := f.doneAlone(ctx, a)
+			if why != "" {
+				return "", why, nil, nil
+			}
+			a.Agent = name
 			why, crowded := f.room(ctx, a)
 			if crowded {
 				full = []string{f.me()}
@@ -950,19 +960,10 @@ func (f *Factory) labelsOf(h cloud.Host) (labels []string) {
 
 func (f *Factory) suits(h cloud.Host, a engine.Action, late bool) (labelled bool, why string) {
 	has := f.labelsOf(h)
-	if len(has) != 0 && engine.Fits(a.Labels, has, false) {
-		return true, ""
+	if !engine.Fits(a.Labels, has, late) {
+		return false, noLabel
 	}
-	if f.remoteAt(h) == "" {
-		has = nil
-	}
-	switch {
-	case engine.Fits(a.Labels, has, late):
-		return false, ""
-	case len(a.Labels) == 0:
-		return false, onlyLabel
-	}
-	return false, noLabel
+	return engine.Names(a.Labels, has), ""
 }
 
 func (f *Factory) sated(id string, a engine.Action) (why string) {
@@ -1103,6 +1104,13 @@ func (f *Factory) unfit(ctx context.Context, h cloud.Host, a engine.Action, targ
 	reads := o.reads(target)
 	if reads && a.Left {
 		return fmt.Sprintf("it only reads repository %s, and this work left a commit on such a machine before", target), wanting
+	}
+	if a.Agent != "" {
+		name, why, is := f.doneBy(ctx, o, a)
+		if why != "" {
+			return why, is
+		}
+		a.Agent = name
 	}
 	needs, err := f.needsAt(ctx, h, o, a, target)
 	if err != nil {

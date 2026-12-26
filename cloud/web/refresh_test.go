@@ -2,12 +2,13 @@ package web_test
 
 import (
 	"encoding/json"
+	"fmt"
 	"net/http"
-	"regexp"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
 
@@ -30,12 +31,11 @@ func TestAnAskingCostsTheSignInOnlyAC3(t *testing.T) {
 	c := newCounter(t)
 	l := &large{Stage: c.Stage, t: t, server: c.server, browser: c.browser}
 	l.machine("home", "")
-	l.machine("nuc", `,"lacks":{"tool quill":"it is not installed"}`)
-	l.machine("attic", `,"lacks":{"tool ink":"it is not installed"}`)
-	key, _ := l.issue()
-	page := c.browser.Follow(c.browser.Open(c.server + "/f/north/?open=" + key))
-	if left := c.browser.Follow(c.browser.Submit(page, regexp.MustCompile(`action="(/f/north/issues/[^"]+)"`).FindStringSubmatch(page.Body)[1], nil)); !issued.MatchString(left.Body) || !strings.Contains(left.Body, "Show 1 cleared") {
-		t.Fatalf("of two issues one is not cleared:\n%s", left.Body)
+	numbers := c.factory.finds(missing("quill", engine.KindLimit), missing("ink", engine.KindLimit))
+	row := func(number uint64) string { return fmt.Sprintf(`id="trouble-%d"`, number) }
+	action := fmt.Sprintf("/f/north/needs/%d", numbers[0])
+	if left := c.browser.Follow(c.browser.Submit(c.browser.Open(c.server+action), action+"/clear", nil)); strings.Contains(left.Body, row(numbers[0])) || !strings.Contains(left.Body, row(numbers[1])) || !strings.Contains(left.Body, "Show 1 cleared") {
+		t.Fatalf("of two limits one is not cleared:\n%s", left.Body)
 	}
 	const statements = "satelle_database_statements_total"
 	before := l.metric(statements, "none")

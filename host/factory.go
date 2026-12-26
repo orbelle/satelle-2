@@ -25,8 +25,8 @@ import (
 const (
 	folder       = ".satelle"
 	configFile   = "satelle.toml"
-	machinesFile = "machines.toml"
-	remotesFile  = "remotes.toml"
+	machinesFile = engine.MachinesFile
+	remotesFile  = engine.RemotesFile
 	agentsFile   = "agents.toml"
 	graced       = time.Minute
 	worksOn      = 5 * time.Minute
@@ -53,16 +53,22 @@ type Config struct {
 	rented  string   `toml:"-"`
 
 	carried map[string][]string `toml:"-"`
+	stories map[string]int      `toml:"-"`
+	types   map[string]string   `toml:"-"`
+	idle    []string            `toml:"-"`
 }
 
 type Session struct {
-	Skill string
+	Skill     string
+	GoneAfter *engine.Duration `toml:"gone_after"`
 }
 
 type Named struct {
-	Alias   *string
-	Dynamic *bool
-	Labels  []string
+	Alias      *string
+	Dynamic    any
+	Labels     []string
+	MaxStories any `toml:"max_stories"`
+	Type       any `toml:"machine_type"`
 }
 
 type Rented struct {
@@ -86,9 +92,9 @@ type Rented struct {
 }
 
 type Machine struct {
-	Items      int
-	Pressure   Pressure
-	Load       *Limits
+	Items      any
+	Pressure   any
+	Load       any
 	ChangeWait engine.Duration `toml:"change_wait"`
 
 	FollowPrime bool `toml:"follow_prime"`
@@ -98,7 +104,10 @@ type Machine struct {
 	QuietAfter *engine.Duration `toml:"quiet_after"`
 	RoomAfter  *engine.Duration `toml:"room_after"`
 
-	steady bool `toml:"-"`
+	Most    int    `toml:"-"`
+	Dynamic bool   `toml:"-"`
+	Type    string `toml:"-"`
+	Limits  Limits `toml:"-"`
 }
 
 func (m Machine) grace() time.Duration {
@@ -128,7 +137,6 @@ type Limits struct {
 	Pressure Pressure
 	Down     engine.Duration
 	Up       engine.Duration
-	Assumed  bool `toml:"-"`
 }
 
 type Pressure struct {
@@ -397,7 +405,7 @@ func (f *Factory) configAt(ctx context.Context, commit string) (Config, error) {
 	c, err := f.configs.read(dir, filesIn, configFile, machinesFile, remotesFile)
 	c.Repositories, c.Secrets = maps.Clone(c.Repositories), maps.Clone(c.Secrets)
 	if err == nil {
-		c, err = c.with(f.inForce(c.written), f.fullName())
+		c, err = c.with(f.inForce(c), f.fullName(), f.begun.Type)
 	}
 	c.source = commit
 	for name, r := range c.Repositories {
@@ -445,7 +453,7 @@ func configIn(dir string) (Config, error) {
 	if err != nil {
 		return c, err
 	}
-	if c, err = c.with(runningOf(c.written), ""); err != nil {
+	if c, err = c.with(runningOf(c.written), "", ""); err != nil {
 		return c, fmt.Errorf("%s: %w", configFile, err)
 	}
 	return c, nil
@@ -459,8 +467,6 @@ func filesIn(dir string) (Config, error) {
 	switch {
 	case c.Name == "":
 		return c, fmt.Errorf("%s: name is missing", configFile)
-	case c.Machine.Items < 0:
-		return c, fmt.Errorf("%s: machine.items is %d, and it is %s", configFile, c.Machine.Items, engine.RunningCount.Says)
 	case c.Parallel != nil && c.Parallel.Limit < 0:
 		return c, fmt.Errorf("%s: parallel.limit is %d, and it is %s", configFile, c.Parallel.Limit, engine.RunningCount.Says)
 	}
@@ -469,6 +475,9 @@ func filesIn(dir string) (Config, error) {
 	}
 	if r := c.Machine.RoomAfter; r != nil && *r == 0 {
 		return c, fmt.Errorf("%s: machine.room_after is 0: it is how long work finds no place before the page Active says so", configFile)
+	}
+	if g := c.Session.GoneAfter; g != nil && time.Duration(*g) < leastGone {
+		return c, fmt.Errorf("%s: session.gone_after is %s, and it is at least 1m: machines tell each other every few seconds when a session was heard", configFile, g)
 	}
 	if p := c.Parallel; p != nil {
 		whole := *p
@@ -483,6 +492,15 @@ func filesIn(dir string) (Config, error) {
 		}
 		if err := plain("the repository", r.URL); err != nil {
 			return c, fmt.Errorf("%s: repositories.%s.url: %w", configFile, name, err)
+		}
+	}
+	for _, k := range []struct {
+		name  string
+		value any
+		use   string
+	}{{"machine.items", c.Machine.Items, engine.RunningMax}, {"machine.load", c.Machine.Load, engine.RunningType}, {"machine.pressure", c.Machine.Pressure, engine.RunningType}} {
+		if k.value != nil {
+			c.unheeded(configFile, k.name, k.use)
 		}
 	}
 	if err := c.rents(dir); err != nil {
@@ -513,7 +531,7 @@ func (c *Config) rents(dir string) error {
 		c.rented, most, limit = remotesFile, "limit", "script_time"
 		c.Remotes = map[string]engine.Remote{}
 		for name, r := range file.Remotes {
-			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit,
+			c.Remotes[name] = engine.Remote{Check: r.Check, Start: r.Start, Stop: r.Stop, Key: r.Key, Secrets: r.Secrets, Most: r.Limit, Limited: r.Limit > 0,
 				After: r.After, Idle: r.Idle, Life: r.Life, Silent: r.Silent, Every: r.Every, Limit: r.ScriptTime, Tries: r.Tries,
 				By: r.By, Labels: r.Labels, Items: r.Items, Off: r.On != nil && !*r.On}
 		}
@@ -538,12 +556,27 @@ func (c *Config) name(dir string) error {
 	if len(c.Machines) != 0 {
 		return bothHave("machines", machinesFile)
 	}
-	var file struct{ Machines map[string]Named }
+	var file struct {
+		MaxStories any `toml:"max_stories"`
+		Type       any `toml:"machine_type"`
+		Machines   map[string]Named
+	}
 	if err := decode(path, &file); err != nil {
 		return err
 	}
-	c.Machines, c.carried = map[string]string{}, map[string][]string{}
-	for name, m := range file.Machines {
+	c.Machines, c.carried, c.stories, c.types = map[string]string{}, map[string][]string{}, map[string]int{}, map[string]string{}
+	if err := errors.Join(c.takes("", engine.RunningMax, file.MaxStories), c.isOf("", engine.RunningType, file.Type)); err != nil {
+		return err
+	}
+	for _, name := range slices.Sorted(maps.Keys(file.Machines)) {
+		m := file.Machines[name]
+		of := "machines." + name + "."
+		if err := errors.Join(c.takes(name, of+engine.RunningMax, m.MaxStories), c.isOf(name, of+engine.RunningType, m.Type)); err != nil {
+			return err
+		}
+		if m.Dynamic != nil {
+			c.unheeded(machinesFile, of+"dynamic", engine.RunningMax)
+		}
 		if len(m.Labels) != 0 {
 			c.carried[name] = m.Labels
 		}
@@ -552,6 +585,35 @@ func (c *Config) name(dir string) error {
 		}
 	}
 	return wrongNames(machinesFile, c.Machines)
+}
+
+func (c *Config) takes(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	n, whole := value.(int64)
+	if _, ok := engine.RunningStories.Plain(fmt.Sprint(n)); !whole || !ok {
+		return fmt.Errorf("%s: %s is %v, and it is %s", machinesFile, key, value, engine.RunningStories.Says)
+	}
+	c.stories[machine] = int(n)
+	return nil
+}
+
+func (c *Config) isOf(machine, key string, value any) error {
+	if value == nil {
+		return nil
+	}
+	text, is := value.(string)
+	of, known := engine.MachineType(text)
+	if !is || !known {
+		return fmt.Errorf("%s: %s is %#v, and it is dedicated, balanced, off or an empty text", machinesFile, key, value)
+	}
+	c.types[machine] = of
+	return nil
+}
+
+func (c *Config) unheeded(file, key, use string) {
+	c.idle = append(c.idle, fmt.Sprintf("%s: %s has no effect: take it out, and use %s in %s or with satelle setting", file, key, use, machinesFile))
 }
 
 func wrongNames(file string, machines map[string]string) error {

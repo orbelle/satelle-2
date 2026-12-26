@@ -21,7 +21,7 @@ type askedAgain struct {
 	Attachments []ledger.Attachment `json:",omitempty"`
 }
 
-type slackChange struct{ Did, What string }
+type connected struct{ Did, What string }
 
 type notDone struct {
 	What   string
@@ -54,6 +54,10 @@ func (f *Factory) obeyOne(ctx context.Context, a cloud.Act) error {
 	}
 	if op, ok := mailNotes[a.To]; ok && a.What == cloud.ActMail {
 		return f.Book.Note(op, "", struct{}{}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
+	}
+	if a.What == cloud.ActMachine {
+		h, _ := cloud.Recorded(a.At)
+		return f.Book.Note(engine.OpRemoved, "", engine.Removal{Worker: h.Worker(), Host: veil(a.At), At: a.Made}, engine.Actor{Name: a.By, Kind: ledger.KindPerson, Place: cloud.Web, Act: a.ID})
 	}
 	var by engine.Actor
 	var named bool
@@ -192,7 +196,9 @@ func (f *Factory) act(ctx context.Context, a cloud.Act, by engine.Actor) error {
 	case cloud.ActCarried:
 		return f.Book.MessageCarried(a.For, a.At, veil(a.Reason), by)
 	case cloud.ActSlack:
-		return f.Book.Act(engine.RightManage, cloud.OpSlack, "", slackChange{veil(a.To), veil(a.At)}, by)
+		return f.Book.Act(engine.RightManage, cloud.OpSlack, "", connected{veil(a.To), veil(a.At)}, by)
+	case cloud.ActGitHub:
+		return f.Book.Act(engine.RightManage, cloud.OpGitHub, "", connected{veil(a.To), veil(a.At)}, by)
 	}
 	return engine.Refusal("this version does not know the act " + a.What)
 }

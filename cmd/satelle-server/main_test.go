@@ -19,6 +19,7 @@ import (
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/service"
@@ -270,6 +271,50 @@ func TestTheServerTakesAllKeysOfSlackOrNone(t *testing.T) {
 	os.Setenv("SATELLE_SERVER_SLACK_URL", "http://slack.example")
 	if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), "SATELLE_SERVER_SLACK_URL: it must be https") {
 		t.Errorf("an address of Slack with no TLS: %v", err)
+	}
+}
+
+func TestTheServerTakesAllSettingsOfTheGitHubAppOrNone(t *testing.T) {
+	configured(t, cloudtest.Empty(t))
+	const prefix = "SATELLE_SERVER_GITHUB_APP_"
+	good := map[string]string{prefix + "ID": githubtest.ID, prefix + "SLUG": githubtest.Slug, prefix + "CLIENT_ID": githubtest.ClientID,
+		prefix + "CLIENT_SECRET": githubtest.ClientSecret, prefix + "PRIVATE_KEY": githubtest.New(t).PrivateKey}
+	origins := []string{"SATELLE_SERVER_GITHUB_URL", "SATELLE_SERVER_GITHUB_API_URL"}
+	for _, name := range slices.Concat(origins, slices.Collect(maps.Keys(good))) {
+		t.Setenv(name, "")
+		if !strings.Contains(usage, name+" ") {
+			t.Errorf("the usage does not name %s", name)
+		}
+	}
+	if err := opened(t); err != nil {
+		t.Errorf("with none of them: %v", err)
+	}
+	for name, value := range good {
+		os.Setenv(name, value)
+	}
+	if err := opened(t); err != nil {
+		t.Errorf("with all of them: %v", err)
+	}
+	for name, value := range good {
+		os.Setenv(name, "")
+		if err := opened(t); err == nil || err.Error() != name+" is not set" {
+			t.Errorf("without %s: %v", name, err)
+		}
+		os.Setenv(name, value)
+	}
+	for name, bad := range map[string]string{"ID": "forty-two", "SLUG": "apps/other", "PRIVATE_KEY": "no-key-at-all"} {
+		os.Setenv(prefix+name, bad)
+		if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), prefix+name+" is not ") || strings.Contains(err.Error(), bad) {
+			t.Errorf("a wrong %s: %v", name, err)
+		}
+		os.Setenv(prefix+name, good[prefix+name])
+	}
+	for _, name := range origins {
+		os.Setenv(name, "http://github.example")
+		if err := opened(t); err == nil || !strings.HasPrefix(err.Error(), name+": it must be https") {
+			t.Errorf("%s with no TLS: %v", name, err)
+		}
+		os.Setenv(name, "")
 	}
 }
 

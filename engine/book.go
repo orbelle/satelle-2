@@ -88,8 +88,15 @@ func (b *Book) Head() (sequence uint64, hash string) {
 }
 
 func (b *Book) Restart() error {
+	return b.Replace(func() error { return nil })
+}
+
+func (b *Book) Replace(take func() error) error {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if err := take(); err != nil {
+		return err
+	}
 	return b.anew()
 }
 
@@ -704,7 +711,7 @@ func (b *Book) begins(a Action, by Actor, worker string, author Author, done boo
 						return entry{}, refuse("%s of %s does not go to remote %s: %s", WorkOf(a.Gate), a.Item, r.ID, why)
 					}
 				}
-				n.Worker = worker
+				n.Worker, n.Machine = worker, author.Machine
 			} else {
 				unlike := ""
 				if a.Last != nil {

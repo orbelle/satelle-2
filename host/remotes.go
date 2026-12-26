@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"maps"
+	"net/http"
 	"net/url"
 	"path/filepath"
 	"reflect"
@@ -187,19 +188,27 @@ func (s scene) decide() (deeds []deed) {
 			waits = s.waited(def)
 		}
 		for _, c := range coming {
-			if i := slices.IndexFunc(waits, func(w awaited) bool { return w.fits(c.labels) }); i >= 0 {
+			if i := nextFor(waits, c.labels); i >= 0 {
 				waits = covered(waits, i, c.takes)
 			}
 		}
 		waits = taken(waits, def)
 		for open := s.state.OpenOf(name); len(waits) != 0 && open < def.Most && s.state.Failures[name].Row < def.Tries; open++ {
-			w := waits[0]
+			i := nextFor(waits, def.Labels)
+			w := waits[i]
 			deeds = append(deeds, deed{does: willStart, name: name,
 				ending: engine.Ending{Reason: fmt.Sprintf("%s waits since %s, and no machine takes it: %s", w.item, w.since.UTC().Format(time.RFC3339), w.why)}})
-			waits, coming = covered(waits, 0, def.Left(0)), append(coming, arrival{def.Labels, def.Left(0)})
+			waits, coming = covered(waits, i, def.Left(0)), append(coming, arrival{def.Labels, def.Left(0)})
 		}
 	}
 	return deeds
+}
+
+func nextFor(waits []awaited, labels []string) int {
+	if i := slices.IndexFunc(waits, func(w awaited) bool { return engine.Names(w.labels, labels) }); i >= 0 {
+		return i
+	}
+	return slices.IndexFunc(waits, func(w awaited) bool { return w.fits(labels) })
 }
 
 func covered(waits []awaited, i, takes int) []awaited {
@@ -253,12 +262,16 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	sated := s.applied.Sated(r, 0) != ""
 	fresh := !sated && !r.Comes() && !works && r.Worked.IsZero() && s.now.Sub(r.Joined) < settling
 	off := offNow(s.applied, s.state, r.Name)
+	var o offer
 	places := false
-	if serves {
-		o, ok := offered(s.hosts[i])
-		places = ok && o.Cannot == ""
+	if i >= 0 {
+		var ok bool
+		o, ok = offered(s.hosts[i])
+		places = serves && ok && o.Cannot == "" && o.KeyWaits == ""
 	}
 	switch {
+	case r.Comes() && o.KeyRefused != "":
+		return ends(true, "%s", o.KeyRefused)
 	case sated && !works && !s.asks(r):
 		if d, comes = ends(false, "it finished its number of items, which is %d", *def.Items); r.Lapsed && !r.Gave {
 			d, comes = ends(true, "it finished none of its number of items, which is %d", *def.Items)
@@ -270,6 +283,9 @@ func (s scene) lives(r *engine.RemoteRun, def engine.Remote, m mind) (d deed, co
 	case r.Comes() && places:
 		return deed{does: willJoin, host: s.hosts[i].Worker()}, true
 	case r.Comes() && past(def.Silent, r.Started):
+		if o.KeyWaits != "" {
+			return ends(true, "it was not ready for work in %s: %s", def.Silent, o.KeyWaits)
+		}
 		return ends(true, "it was not ready for work in %s", def.Silent)
 	case !r.Comes() && !serves && !m.away.IsZero() && past(def.Silent, m.away):
 		return ends(true, "it did not answer for %s", def.Silent)
@@ -364,9 +380,9 @@ func (f *Factory) short(ctx context.Context, a engine.Action) bool {
 		return false
 	}
 	if a.Kind != engine.KindCheck && f.paced(c, a) != "" {
-		byLoad := false
-		f.Book.View(func(_ engine.Applied, state engine.State) { byLoad = c.Parallel.Now(state.Pace).By == engine.ByLoad })
-		if !byLoad {
+		p, helps := f.parallel(c), false
+		f.Book.View(func(_ engine.Applied, state engine.State) { helps = p.Now(state.Pace).Short() })
+		if !helps {
 			return false
 		}
 	}
@@ -386,10 +402,8 @@ func (f *Factory) awaiting(ctx context.Context) (waits []awaited) {
 	free, working := len(due), map[string]bool{}
 	if c.Parallel != nil {
 		working = f.atWork(c)
-		f.Book.View(func(_ engine.Applied, state engine.State) {
-			now := c.Parallel.Now(state.Pace)
-			free = min(now.History, now.Limit) - len(working)
-		})
+		p := f.parallel(c)
+		f.Book.View(func(_ engine.Applied, state engine.State) { free = p.Now(state.Pace).Allows() - len(working) })
 	}
 	for _, a := range due {
 		check := a.Kind == engine.KindCheck && len(a.Labels) != 0
@@ -566,6 +580,14 @@ func (f *Factory) runs(ctx context.Context, d deed) error {
 		}
 		return cmp.Or(err, fmt.Errorf("it is not stopped: %s", reason))
 	}
+	refused, untold := f.passRefused(ctx, d.id)
+	if refused != "" {
+		return f.Book.EndRemote(d.id, engine.Ending{Failed: true, Reason: refused}, satelle)
+	}
+	return errors.Join(untold, f.checkOn(ctx, d))
+}
+
+func (f *Factory) checkOn(ctx context.Context, d deed) error {
 	said := f.remoteScript(ctx, d, willCheck)
 	switch {
 	case ctx.Err() != nil:
@@ -593,13 +615,46 @@ func (f *Factory) runs(ctx context.Context, d deed) error {
 	return f.Book.EndRemote(d.id, engine.Ending{Failed: true, Reason: "it was not started: " + said.Reason}, satelle)
 }
 
-func (f *Factory) shutOut(ctx context.Context, id string) error {
-	keyed := false
+func (f *Factory) keyed(id string) (keyed bool) {
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		def, _ := applied.Of(state.Remotes[id])
 		keyed = def.Key != ""
 	})
-	if keyed {
+	return keyed
+}
+
+func (f *Factory) passRefused(ctx context.Context, id string) (why string, err error) {
+	if !f.comes(id) || f.keyed(id) {
+		return "", nil
+	}
+	s, factory, err := f.atServer()
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, answering)
+	defer cancel()
+	refused, err := s.PassRefused(ctx, factory, id)
+	switch {
+	case client.Status(err) == http.StatusNotFound:
+		return "", nil
+	case err != nil:
+		return "", fmt.Errorf("whether its pass was refused cannot be told: %w", err)
+	case !refused || !f.comes(id):
+		return "", nil
+	}
+	return fmt.Sprintf("the sign-in to the server was refused by %s: its pass was not in use, was used, was too old, or came from another remote", hostOf(s.Server)), nil
+}
+
+func hostOf(server string) string {
+	u, err := url.Parse(server)
+	if err != nil {
+		return server
+	}
+	return u.Host
+}
+
+func (f *Factory) shutOut(ctx context.Context, id string) error {
+	if f.keyed(id) {
 		return nil
 	}
 	s, factory, err := f.atServer()
@@ -621,13 +676,22 @@ func (f *Factory) atServer() (s client.SignIn, factory string, err error) {
 }
 
 func (f *Factory) signsIn(ctx context.Context, r engine.RemoteRun, def engine.Remote, c Config) (string, error) {
-	if def.Key != "" {
-		value, err := f.read(ctx, def.Key, c.Secrets[def.Key])
-		return "SATELLE_AGENT_SIGNIN_KEY=" + value, err
-	}
 	s, factory, err := f.atServer()
 	if err != nil {
 		return "", err
+	}
+	if def.Key != "" {
+		value, err := f.read(ctx, def.Key, c.Secrets[def.Key])
+		if err != nil {
+			return "", err
+		}
+		if err := client.TryKey(ctx, s.Server, value, factory); err != nil {
+			if status := client.Status(err); status >= 400 && status < 500 || errors.Is(err, client.ErrKey) {
+				return "", fmt.Errorf("the sign-in to the server was refused: %w", err)
+			}
+			return "", fmt.Errorf("the sign-in to the server could not be tried: %w", err)
+		}
+		return "SATELLE_AGENT_SIGNIN_KEY=" + value, nil
 	}
 	pass, err := s.Pass(ctx, factory, r.ID, time.Until(r.Started.Add(time.Duration(def.Life))))
 	conceal(pass)

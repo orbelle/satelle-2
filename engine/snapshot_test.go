@@ -87,7 +87,7 @@ func seenIn(applied Applied, state State, due []Action, now time.Time) map[strin
 		"holding": Holding(applied, state, now), "intake": applied.Intake(state, now), "flow": applied.Flow(state, now), "waiting": WaitingStories(applied, state),
 		"wishes": UnansweredWishes(state), "stuck": StuckTrials(applied, state, now), "remotes": applied.RemoteStandings(state), "open remotes": state.OpenRemotes(),
 		"strays": append([]Stray{}, unsaid...), "current": applied.Current, "brought": applied.Brought[applied.Current], "set": applied.Sets[applied.Current], "running": applied.Running,
-		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules}
+		"off": state.Off, "pace": state.Pace, "line": state.Line, "limits": state.Limits, "finished": state.Finished, "moved": state.Moved, "timetables": state.Schedules, "troubles": append([]Trouble{}, state.Troubles...), "removed": state.Removed}
 	if set := applied.Sets[applied.Current]; set != nil {
 		for name := range set.Schedules {
 			if state.Schedules[name] == nil {
@@ -286,6 +286,11 @@ func TestABookThatGoesOnFromAKeptStateDecidesAndShowsWhatTheWholeLedgerDoes(t *t
 	w.must(w.book.EndRemote("rem_1", Ending{Reason: "idle"}, satelle))
 	w.must(w.book.RemoteEnded("rem_1", satelle))
 	w.must(w.book.StartRemote("rem_2", "far", "more waits", satelle))
+	w.must(w.book.Note(OpRemoved, "", Removal{Worker: "host 7", Host: "attic (host 7)", At: w.now()}, ann))
+	w.must(w.book.Note(OpRemoved, "", Removal{Worker: "host 8", Host: "shed (host 8)", At: w.now()}, ann))
+	if got := w.book.f.state.Named("host 7") + ", " + w.book.f.state.Named("host 9"); got != "attic (host 7), host 9" {
+		t.Errorf("a removed machine and another are named %s", got)
+	}
 	past := func(commit string) Past {
 		return Past{Repository: "home", Branch: "main", Commit: commit, Author: "eve", At: w.now(), Subject: "x"}
 	}

@@ -13,6 +13,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/cloud/blob"
+	"github.com/orbelle/satelle/v2/cloud/github"
 	"github.com/orbelle/satelle/v2/cloud/machine"
 	"github.com/orbelle/satelle/v2/cloud/oidc"
 	"github.com/orbelle/satelle/v2/cloud/pages"
@@ -42,6 +43,9 @@ const (
 	filesOrigin  = "SATELLE_SERVER_ATTACHMENTS_ENDPOINT"
 	filesKey     = "SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID"
 	filesSecret  = "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY"
+	githubApp    = "SATELLE_SERVER_GITHUB_APP_"
+	githubSite   = "SATELLE_SERVER_GITHUB_URL"
+	githubAPI    = "SATELLE_SERVER_GITHUB_API_URL"
 )
 
 const usage = `usage: satelle-server serve [--addr HOST:PORT] [--behind-proxy] [--metrics-addr HOST:PORT] [--drain DURATION] | satelle-server version
@@ -87,11 +91,21 @@ All or none of these, for requests from Slack:
   SATELLE_SERVER_SLACK_CLIENT_SECRET   its client secret
   SATELLE_SERVER_SLACK_SIGNING_SECRET  its signing secret
 
+All or none of these, to connect factories to the GitHub App:
+
+  SATELLE_SERVER_GITHUB_APP_ID             the number of the App
+  SATELLE_SERVER_GITHUB_APP_SLUG           its name in the address github.com/apps/SLUG
+  SATELLE_SERVER_GITHUB_APP_CLIENT_ID      its client id
+  SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET  a client secret of it
+  SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY    a private key of it, in PEM with its line breaks
+
 These have a default:
 
   SATELLE_SERVER_KEPT_MB             the most memory, in MB, for the factories whose pages were opened, 384 when it is not set; the one used longest ago goes first
   SATELLE_SERVER_RESEND_URL          the address of the API of Resend, https://api.resend.com when it is not set
-  SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set`
+  SATELLE_SERVER_SLACK_URL           the address of Slack, ` + slack.Site + ` when it is not set
+  SATELLE_SERVER_GITHUB_URL          the address of GitHub, ` + github.Site + ` when it is not set
+  SATELLE_SERVER_GITHUB_API_URL      the address of its API, ` + github.API + ` when it is not set`
 
 func main() {
 	service.Program{Name: cloud.ServerName, Version: Version, Commit: Commit, Usage: usage, Address: "127.0.0.1:27652", Open: open}.Main()
@@ -194,6 +208,9 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	if err != nil {
 		return none, err
 	}
+	if c.GitHub, err = gitHub(); err != nil {
+		return none, err
+	}
 	setup.Owner = store.Owner{Namespace: c.Namespace, Email: c.Email, Principal: c.Principal}
 	opening, cancel := context.WithTimeout(ctx, 30*time.Second)
 	defer cancel()
@@ -235,27 +252,52 @@ func open(ctx context.Context, s *service.Service) (service.Work, error) {
 	}}, nil
 }
 
-func slackApp() (*slack.App, error) {
-	app := &slack.App{URL: slack.Site}
-	keys := map[string]*string{"CLIENT_ID": &app.ClientID, "CLIENT_SECRET": &app.ClientSecret, "SIGNING_SECRET": &app.SigningSecret}
-	set := false
+func allOrNone(prefix string, keys map[string]*string) (set bool, err error) {
 	for name := range keys {
-		set = set || os.Getenv(slackSetting+name) != ""
+		set = set || os.Getenv(prefix+name) != ""
 	}
 	if !set {
-		return nil, nil
+		return false, nil
 	}
 	for _, name := range slices.Sorted(maps.Keys(keys)) {
-		var err error
-		if *keys[name], err = service.Setting(slackSetting + name); err != nil {
-			return nil, err
+		if *keys[name], err = service.Setting(prefix + name); err != nil {
+			return false, err
 		}
 	}
-	if os.Getenv(slackSetting+"URL") != "" {
-		var err error
-		if app.URL, err = service.Origin(slackSetting + "URL"); err != nil {
-			return nil, err
-		}
+	return true, nil
+}
+
+func elsewhere(setting string, into *string) (err error) {
+	if os.Getenv(setting) != "" {
+		*into, err = service.Origin(setting)
 	}
-	return app, nil
+	return err
+}
+
+func slackApp() (*slack.App, error) {
+	app := &slack.App{URL: slack.Site}
+	set, err := allOrNone(slackSetting, map[string]*string{"CLIENT_ID": &app.ClientID, "CLIENT_SECRET": &app.ClientSecret, "SIGNING_SECRET": &app.SigningSecret})
+	if err != nil || !set {
+		return nil, err
+	}
+	return app, elsewhere(slackSetting+"URL", &app.URL)
+}
+
+func gitHub() (*github.App, error) {
+	app, key := github.App{URL: github.Site, API: github.API}, ""
+	set, err := allOrNone(githubApp, map[string]*string{"ID": &app.ID, "SLUG": &app.Slug, "CLIENT_ID": &app.ClientID, "CLIENT_SECRET": &app.ClientSecret, "PRIVATE_KEY": &key})
+	if err != nil || !set {
+		return nil, err
+	}
+	if err := elsewhere(githubSite, &app.URL); err != nil {
+		return nil, err
+	}
+	if err := elsewhere(githubAPI, &app.API); err != nil {
+		return nil, err
+	}
+	made, err := github.New(app, key)
+	if err != nil {
+		return nil, fmt.Errorf("%s%w", githubApp, err)
+	}
+	return made, nil
 }

@@ -10,7 +10,6 @@ import (
 	"testing/synctest"
 	"time"
 
-	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/internal/browsertest"
 )
@@ -67,8 +66,10 @@ func listing(t *testing.T) *world {
 	limit := working(4, "home")
 	limit.Agents = limited("", time.Now().Add(time.Hour))
 	w.source.beat(limit, lacks)
-	w.source.issues = []troubled{{cloud.Issue{ID: "iss_0a1b2c3d", Kind: "away", Place: "shed", Words: "no answer", Began: beaten, Ended: time.Now()}, nil},
-		{cloud.Issue{ID: "iss_0a1b2c3e", Kind: "room", Place: "home, nuc", Words: strings.Repeat("short of room ", 30), Began: beaten, Ended: time.Now()}, nil}}
+	long := lacking("sto_waits")
+	long.Title = strings.Repeat("tool quill is missing ", 30)
+	w.finds(away(), spent(), long)
+	w.clears("ann", w.rowAt(atLimit))
 	return w
 }
 
@@ -93,7 +94,7 @@ func TestEveryListOfItemsHasTheSameFivePlacesAtTheSameEdges(t *testing.T) {
 		w     *world
 		paths map[string]int
 	}{
-		{listing(t), map[string]int{home: 7, home + "needs": 3, listed + "?ended=1": 9, filter("queues/monday"): 2, home + "issues": 2}},
+		{listing(t), map[string]int{home: 9, home + "?cleared=1": 10, home + "needs": 6, listed + "?ended=1": 9, filter("queues/monday"): 2}},
 		{answers, map[string]int{home + "needs": 2}},
 		{process, map[string]int{wanted: 2}},
 		{wished(t), map[string]int{asked + "?ended=1": 4}},
@@ -155,21 +156,18 @@ func TestEveryListSaysInOneShortFormSinceWhenAnItemIsThere(t *testing.T) {
 		limit.Agents = limited("", time.Now().Add(48*time.Hour))
 		silent.Gone, silent.Seen = true, time.Now().Add(-9*time.Hour)
 		w.source.beat(limit, silent)
+		w.finds(away(), spent())
 		w.raise("sto_first")
 		w.raise("sto_second")
 		w.queued("sto_first")
 		time.Sleep(time.Hour)
 		w.queued("sto_second")
 		w.asks("sto_asks", errand)
-		w.source.issues = append(w.source.issues, troubled{cloud.Issue{ID: "iss_0a1b2c3d", Kind: "away", Place: "shed", Words: "no answer", Began: time.Now().Add(-26 * time.Hour), Ended: time.Now()}, nil})
-		began := map[string]string{"issue-limit-scribe": "3h 0m", "issue-away-5": "3h 0m"}
-		w.page(home)
 		time.Sleep(3 * time.Hour)
-		at(w, home, began)
+		at(w, home, map[string]string{w.rowAt(noServe): "4h 0m", w.rowAt(atLimit): "4h 0m"})
 		at(w, home, map[string]string{"s-sto_asks": "3h 0m", "queue-monday": "4h 0m"})
 		at(w, home+"needs", map[string]string{"s-sto_asks": "3h 0m", "queue-monday": "4h 0m"})
 		at(w, filter("queues/monday"), map[string]string{"queue-monday": "4h 0m", "s-sto_first": "4h 0m", "s-sto_second": "3h 0m"})
-		at(w, home+"issues", map[string]string{"iss_0a1b2c3d": "1d 5h"})
 		w.must(w.book.Do(w.offer(), patron, ""))
 		time.Sleep(12 * time.Minute)
 		at(w, listed+"?kind=task", map[string]string{"s-tsk_1": "12m 0s"})

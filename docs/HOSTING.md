@@ -50,13 +50,13 @@ on GitHub.
   `GET /f/changes` in the same way: while somebody has it open, a copy looks every
   5 seconds at the list and at each factory on it. A factory whose ledger could
   not be read is tried again about once a minute.
-- Each copy also looks at every factory that has a member who may see it every 5 seconds, whether or not
-  a page is open, and records its [issues](RUN.md#issues-on-active). It works them out when something changed, and once a
-  minute, and keeps the factory in memory for it. The limit on what is kept in memory holds as for the
-  pages: when all factories together are above it, the ledger of one that was let go is read again. Two copies may record at
-  once: what one saw before the other wrote is not written. The metrics count this as the route `settle`,
-  and the looks as `look`. The record is in the tables `cloud.issues`, `cloud.issue_entries` and
-  `cloud.issue_turns`, and an issue is deleted 90 days after its end. The table `cloud.cleared` is no longer used.
+- The pages take what [holds a factory back](RUN.md#what-holds-the-factory-back) from its ledger, where the prime records
+  it. The server records nothing of it and looks at no factory while nobody has a page open. Update the machines of a
+  factory before the server, so that its ledger has the blockers and limits when the list Issues goes. The table
+  `cloud.cleared` holds which limit each member has cleared, by the number of the event since which it is one. The tables
+  `cloud.issues` and `cloud.issue_entries` hold the record of before. It is only read, and an issue is deleted from it at
+  the first sign-in after 90 days have passed since its end. The table `cloud.issue_turns` is no longer used. The tables
+  themselves stay as they were, so the copies of the old and the new release can run beside each other in a rollout.
 - It also answers AI clients at `/mcp` and signs them in under
   `/oauth/` and `/.well-known/oauth-*`, so a proxy must pass these on. It needs no
   setting. `satelle_mcp_call_seconds` of the metrics gives the calls by tool, outcome
@@ -271,7 +271,7 @@ Move in this order. No machine signs in again, and no factory stops.
 
   | Kind | What it counts |
   |---|---|
-  | `page` | the pages of people, their sign-in, and the routes `look` and `settle` |
+  | `page` | the pages of people, their sign-in, `/github/connected`, and the route `look` |
   | `machine` | everything under `/v1/` |
   | `mcp` | AI clients: `/mcp`, `/oauth/` and `/.well-known/oauth-*` |
   | `public` | the public pages, `/robots.txt`, `/sitemap.xml` and `/blog/feed.xml`, and `/about` |
@@ -357,3 +357,47 @@ Then whoever has the right `manage` connects the workspace on the page of the fa
   kept.
 - `SATELLE_SERVER_SLACK_URL` is the address of Slack. Without it that is `https://slack.com`, which
   is right for every workspace.
+
+## GitHub
+
+A factory can be [connected to GitHub](RUN.md#connect-a-factory-to-github), to say which
+repositories belong to it. The server needs a GitHub App for that, one for all its factories. It is
+the App that version 1 uses as well, until that is retired. Without its settings the server works
+as before and shows nothing of GitHub.
+
+In the settings of the App at GitHub:
+
+1. Under **Callback URL** add `SATELLE_SERVER_BASE_URL` + `/github/connected`. An App can have
+   several, so leave those of version 1 in place.
+2. The page needs one of the **Repository permissions**: **Metadata**, read-only, with which it lists the
+   names of the repositories. The [tokens for machines](RUN.md#connect-a-factory-to-github) also need
+   **Contents**, read and write. Without it the page works, and no machine gets a token. When a
+   permission is added later, each organisation that installed the App must accept it at GitHub.
+   It needs no permission of an organisation or an account. Leave those that the App has already as
+   they are.
+3. Leave the webhook as it is. The server does not use it, and asks GitHub each time the page is
+   opened or a machine asks for a token.
+4. For organisations other than the one that owns the App, it must be installable on any account.
+5. Make a client secret and a private key, and put these into the secrets of the server, all five
+   or none:
+
+   | Setting | What it is |
+   |---|---|
+   | `SATELLE_SERVER_GITHUB_APP_ID` | the **App ID**, a number |
+   | `SATELLE_SERVER_GITHUB_APP_SLUG` | the name of the App in its address, `github.com/apps/SLUG` |
+   | `SATELLE_SERVER_GITHUB_APP_CLIENT_ID` | the **Client ID** |
+   | `SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET` | the client secret |
+   | `SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY` | the private key: the whole text of the `.pem` file, with its line breaks |
+
+Then whoever has the right `manage` connects the factory on its page.
+
+- A proxy must pass `/github/` on.
+- The clock of the server must be right: GitHub refuses what the App signs with a wrong time, and
+  the page then says that GitHub does not answer. The log names what failed, with the status.
+- The server uses the sign-in of a person once, to ask which installations they reach, and keeps no
+  token of theirs. What they reach is kept for 10 minutes, for the browser in which they began.
+- To list the repositories the server takes a token of the installation that may read metadata only.
+  It does not keep it, and gives it to no machine. A machine that asks for a git token gets another
+  one, which the server gives out and does not keep. No page, log or ledger holds a key or a secret of the App.
+- `SATELLE_SERVER_GITHUB_URL` and `SATELLE_SERVER_GITHUB_API_URL` are the addresses of GitHub and
+  of its API. Without them they are `https://github.com` and `https://api.github.com`.

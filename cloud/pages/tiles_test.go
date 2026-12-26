@@ -40,8 +40,8 @@ func TestARowOfATileOpensItsListAndTheRestOfTheTileOpensActive(t *testing.T) {
 	w := wished(t)
 	b, page := w.browse("/f/")
 	rows := linksOf(between(page.Body, "<dl>", "</dl>"))
-	leads := []string{home + "needs", home + "#list-issues", filter("running"), home + "#list-coming", filter("start"), asked}
-	w.equal("the rows that are links", textsOf(rows), "Actions", "Issues", "Running", "Next", "Backlog", "Inbox")
+	leads := []string{home + "needs", filter("running"), home + "#list-coming", filter("start"), asked}
+	w.equal("the rows that are links", textsOf(rows), "Actions", "Running", "Next", "Backlog", "Inbox")
 	w.equal("they lead to", hrefs(rows), leads...)
 	for _, l := range rows {
 		if opened := b.Click(page, l.text); opened.Status != http.StatusOK {
@@ -98,8 +98,8 @@ func TestARowOfATileOpensItsListAndTheRestOfTheTileOpensActive(t *testing.T) {
 	})
 	c.Open(list + "?without")
 	c.Wait("document.querySelector('.tile [aria-label=\"no inbox\"]') && document.fonts.status === 'loaded'")
-	c.Hover(".tile dl div:nth-child(6) dd")
-	c.Click(".tile dl div:nth-child(6) dd")
+	c.Hover(".tile dl div:nth-child(5) dd")
+	c.Click(".tile dl div:nth-child(5) dd")
 	c.Wait(at + "'" + home + "' && document.querySelector('.mail')")
 }
 
@@ -108,7 +108,7 @@ func TestATileCountsNewRequestsAndSaysWhenAFactoryHasNoInbox(t *testing.T) {
 	w := wished(t)
 	inbox := func(what, want string) {
 		t.Helper()
-		if got := countsOf(w.tiles()["Scriptorium"]); len(got) != 6 || got[5] != want {
+		if got := countsOf(w.tiles()["Scriptorium"]); len(got) != 5 || got[4] != want {
 			t.Errorf("%s: the rows are %q, and the last is not %q", what, got, want)
 		}
 	}
@@ -201,22 +201,26 @@ func TestATileShowsTheNumbersOfTheViewsOfItsFactory(t *testing.T) {
 		w    *world
 		want []string
 	}{
-		"one start view with a limit":           {layout(t), []string{"Actions 3", "Issues 0", "Running 1", "Next 2", "Backlog 1", "Inbox —"}},
-		"one start view":                        {limbo, []string{"Actions 1", "Issues 0", "Running 0", "Next 0", "Backlog 1", "Inbox —"}},
-		"two start views":                       {ditties(nil), []string{"Actions 0", "Issues 0", "Running 0", "Next 0", "Backlog 4", "Inbox —"}},
-		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), []string{"Actions 0", "Issues 0", "Running 0", "Next 0", "Backlog 4", "Inbox —"}},
-		"a task alone at its start":             {task, []string{"Actions 2", "Issues 0", "Running 1", "Next 2", "Backlog 0", "Inbox —"}},
-		"no story":                              {newWorld(t), []string{"Actions 0", "Issues 0", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
-		"a run that failed on a machine":        {broom(false), []string{"Actions 1", "Issues 1", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
-		"a run that failed on one that is gone": {broom(true), []string{"Actions 0", "Issues 1", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
+		"one start view with a limit":           {layout(t), []string{"Actions 2", "Running 1", "Next 2", "Backlog 1", "Inbox —"}},
+		"one start view":                        {limbo, []string{"Actions 0", "Running 0", "Next 0", "Backlog 1", "Inbox —"}},
+		"two start views":                       {ditties(nil), []string{"Actions 0", "Running 0", "Next 0", "Backlog 4", "Inbox —"}},
+		"two start views with a limit":          {ditties(&engine.Waiting{Min: 2, Max: 2, Last: 1, Window: 1}), []string{"Actions 0", "Running 0", "Next 0", "Backlog 4", "Inbox —"}},
+		"a task alone at its start":             {task, []string{"Actions 1", "Running 1", "Next 2", "Backlog 0", "Inbox —"}},
+		"no story":                              {newWorld(t), []string{"Actions 0", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
+		"a run that failed on a machine":        {broom(false), []string{"Actions 0", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
+		"a run that failed on one that is gone": {broom(true), []string{"Actions 1", "Running 0", "Next 0", "Backlog 0", "Inbox —"}},
 	} {
 		got := countsOf(c.w.tiles()["Scriptorium"])
 		c.w.equal(what, got, c.want...)
-		issues, heads := "Issues 0", headsOf(c.w.page(home))
-		if strings.HasPrefix(heads[0], "Issues ") {
-			issues = heads[0]
+		body := c.w.page(needs)
+		asked, heads := 0, headsOf(c.w.page(home))
+		for _, row := range rowsOf(body) {
+			if whoIn(row) == "operator" {
+				asked++
+			}
 		}
-		c.w.equal(what+": the lists that the rows open", got[:5], words(between(c.w.page(home+"needs"), "<h1>", "</h1>")), issues, filterOf(c.w.page(filter("running"))), heads[len(heads)-1], filterOf(c.w.page(filter("start"))))
+		c.w.equal(what+": the number of Actions in the menu", textsOf(viewsOf(body))[1:2], got[0])
+		c.w.equal(what+": the lists that the rows open", got[:4], fmt.Sprint("Actions ", asked), filterOf(c.w.page(filter("running"))), heads[len(heads)-1], filterOf(c.w.page(filter("start"))))
 	}
 }
 
@@ -259,7 +263,7 @@ func TestATileCountsWhatEndedAsMetInTheLastDay(t *testing.T) {
 	})
 }
 
-func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
+func TestActionsStandOutOnATileOnlyWhileTheOperatorIsNeeded(t *testing.T) {
 	t.Parallel()
 	w := layout(t)
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_2", Name: "Bindery"})
@@ -267,15 +271,17 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 	limbo.create("sto_1", engine.Created{})
 	limbo.toLimbo("sto_1")
 	w.source.events["fac_2"] = limbo.source.events["fac_1"]
-	silent := working(5, "nuc")
-	silent.Serves = false
-	harmless := working(4, "home")
-	harmless.Agents = limited("spare", time.Now().Add(time.Hour))
+	w.finds(away(), spent(), lacking("sto_waits"))
 	c, _ := w.chromium("/f/")
 	list := ""
 	c.Run("document.URL", &list)
-	for issues, hosts := range map[string][]cloud.Host{"Issues 1 waits": {working(4, "home"), silent}, "Issues 1 plain": {harmless}, "Issues 0 quiet": {working(4, "home")}} {
-		w.source.beat(hosts...)
+	for _, needed := range []string{"Actions 2 waits", "Actions 0 quiet"} {
+		if needed == "Actions 0 quiet" {
+			for _, id := range []string{"sto_asks", "sto_queue"} {
+				w.must(w.book.Move(id, "binned", "", "no", patron))
+			}
+		}
+		next := map[string]string{"Actions 2 waits": "Next 2 plain", "Actions 0 quiet": "Next 1 plain"}[needed]
 		c.Open(list)
 		c.Wait("document.querySelectorAll('.tile').length === 2")
 		for _, scheme := range []string{"light", "dark"} {
@@ -290,32 +296,10 @@ func TestActionsAndIssuesStandOutWithNumberAndName(t *testing.T) {
 					return label.textContent + ' ' + size.textContent + ' ' + (names[getComputedStyle(size).color] || 'plain') + (seen ? '' : ' unseen');
 				});
 			})()`, &got)
-			w.equal(scheme, got, "Actions 3 waits", issues, "Running 1 plain", "Next 2 plain", "Backlog 1 plain", "Inbox — quiet",
-				"Actions 1 plain", issues, "Running 0 quiet", "Next 0 quiet", "Backlog 0 quiet", "Inbox — quiet")
+			w.equal(scheme, got, needed, "Running 1 plain", next, "Backlog 1 plain", "Inbox — quiet",
+				"Actions 0 quiet", "Running 0 quiet", "Next 0 quiet", "Backlog 0 quiet", "Inbox — quiet")
 		}
 	}
-}
-
-func TestATileCountsTheIssuesThatTheMemberSees(t *testing.T) {
-	t.Parallel()
-	w := newWorld(t)
-	first, silent := working(4, "home"), working(5, "nuc")
-	first.Agents, silent.Serves = limited("spare", time.Now().Add(time.Hour)), false
-	w.source.beat(first, silent)
-	says := func(when string, want map[string]string) {
-		t.Helper()
-		for person, issues := range want {
-			if tile := w.pageOf(person, "/f/"); !strings.Contains(tile, ">Issues</a></dt> <dd"+issues+"</dd>") {
-				t.Errorf("%s: the tile of %s does not hold %q: %s", when, person, issues, tile)
-			}
-		}
-	}
-	const two, one, zero = ` class="tone-waiting">2`, `>1`, ` class="quiet">0`
-	says("at first", map[string]string{"ann": two, "bo": two})
-	w.clears("ann", "issue-away-5")
-	says("once ann cleared what slows the work", map[string]string{"ann": one, "bo": two})
-	w.clears("ann", "issue-limit-scribe")
-	says("once ann cleared both", map[string]string{"ann": zero, "bo": two})
 }
 
 func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
@@ -327,7 +311,7 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 		if got := words(all["Scriptorium"]); got != "its ledger cannot be read now" {
 			t.Errorf("the tile of a ledger that cannot be read says %q", got)
 		}
-		w.equal("the other tile", countsOf(all["Bindery"]), "Actions 0", "Issues 0", "Running 0", "Next 0", "Backlog 0", "Inbox —")
+		w.equal("the other tile", countsOf(all["Bindery"]), "Actions 0", "Running 0", "Next 0", "Backlog 0", "Inbox —")
 		body := w.page("/f/")
 		ask, mark := between(body, `data-ask="`, `"`), between(body, `data-mark="`, `"`)
 		if !strings.Contains(body, `<a href="`+home+`">Scriptorium</a>`) {
@@ -353,7 +337,7 @@ func TestAFactoryThatCannotBeReadLeavesTheOtherTiles(t *testing.T) {
 		if !fetched || w.source.calls != read {
 			t.Fatalf("in 70 seconds the page is told to fetch itself: %t, and the ledgers were read %d times for it", fetched, w.source.calls-read)
 		}
-		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 3", "Issues 0", "Running 1", "Next 1", "Backlog 1", "Inbox —")
+		w.equal("the tile, once its ledger can be read", countsOf(w.tiles()["Scriptorium"]), "Actions 2", "Running 1", "Next 1", "Backlog 1", "Inbox —")
 		body = w.page("/f/")
 		ask, mark = between(body, `data-ask="`, `"`), between(body, `data-mark="`, `"`)
 		time.Sleep(5 * time.Minute)
@@ -404,11 +388,11 @@ func TestTheTilesStandBesideEachOtherWhereThereIsRoom(t *testing.T) {
 			if got.Sideways || len(got.Look) != 0 {
 				t.Errorf("%s the page scrolls sideways: %t, and the tiles differ from a panel in %q", at, got.Sideways, got.Look)
 			}
-			if len(got.Rows[0]) != 6 || len(got.Rows[1]) != 6 || len(got.Rows[2]) != 0 {
+			if len(got.Rows[0]) != 5 || len(got.Rows[1]) != 5 || len(got.Rows[2]) != 0 {
 				t.Fatalf("%s the rows of the tiles stand at %v", at, got.Rows)
 			}
 			for _, tops := range got.Rows[:2] {
-				if !slices.IsSorted(tops) || len(slices.Compact(slices.Clone(tops))) != 6 || width != 360 && !slices.Equal(tops, got.Rows[0]) {
+				if !slices.IsSorted(tops) || len(slices.Compact(slices.Clone(tops))) != 5 || width != 360 && !slices.Equal(tops, got.Rows[0]) {
 					t.Errorf("%s the rows of the tiles stand at %v", at, got.Rows)
 				}
 			}

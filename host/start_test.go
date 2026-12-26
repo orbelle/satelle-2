@@ -87,7 +87,7 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	a, b := s.member(w, false), s.member(w.clone(), false)
 	_, err := a.Join(t.Context(), a.server, "")
 	must(t, err)
-	start := Start{Server: b.server, Root: b.Root}
+	start := Start{Server: b.server, Root: b.Root, Type: engine.Dedicated}
 	must(t, start.join(t.Context()))
 	must(t, os.RemoveAll(b.child))
 	must(t, start.equip(t.Context(), func(string) {}))
@@ -96,6 +96,9 @@ func TestAStartedMachineHandsTheRoleOfPrimeBack(t *testing.T) {
 	must(t, err)
 	if why := b.begun.Repositories["child"]; !b.role.started || !strings.Contains(why, "repositories.child.url") {
 		t.Errorf("AC2: a repository with no address is not named: %+v", b.begun)
+	}
+	if o := b.offers(); o.Type != engine.Dedicated || b.settings().Machine.Type != engine.Dedicated {
+		t.Errorf("a machine that began as a dedicated one says %q and is %s", o.Type, b.settings().Machine.Type)
 	}
 	b.serve()
 	b.says("this machine is prime under number")
@@ -111,7 +114,7 @@ func TestAContainerStartedToLeadTakesTheRoleFromOneThatHandedItBackAndHandsWorkO
 	stage := t.TempDir()
 	w := newSmall(t)
 	bare := w.remote("")
-	w.edit(configFile, "items = 2", "items = 1")
+	w.edit(machinesFile, "max_stories = 2", "max_stories = 1")
 	w.put(map[string]string{"workflows/small.toml": strings.Replace(oneStep, "\"small\"\npass", "\"hold\"\npass", 1), "scripts/hold": "#!/bin/sh\nset -eu\nstage=" + stage + "\n" + hold})
 	back := s.member(w, false)
 	of := w.clone()
@@ -278,6 +281,7 @@ func (s *site) refused(service, want string) {
 	m.raise("sto_1")
 	m.waits("sto_1", "it has not got a git remote of repository child: "+want, "403")
 	m.lacking("a git remote of repository child: " + want)
+	m.says("this machine lacks a git remote of repository child: " + want)
 	if len(m.did("sto_1", engine.OpStarted)) != 0 {
 		t.Errorf("AC4: a machine that is alone works on what %s refuses", service)
 	}

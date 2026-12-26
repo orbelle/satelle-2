@@ -61,7 +61,7 @@ func TestActionsHoldsWhatWaitsForAPersonOrTheOrchestratorAndNotWhatIsOnHold(t *t
 	w.shows(needs, "Actions 3"+heads+"sto_1 inking operator Ode: patron is asked to pass it", "sto_2 ! limbo orchestrator Elegy: the ink ran dry", "Queue waits orchestrator queue monday holds 1 and waits to be started by orchestrator")
 	w.shows(hold, "On hold 1"+heads+"sto_3 idea on hold Haiku")
 	w.has("why it is on hold", w.openedAt(hold, "s-sto_3"), "Why it waits on hold until it is taken off: no paper")
-	w.shows("/f/", "Actions 3")
+	w.shows("/f/", "Actions 1")
 	w.same("AC2: ann", w.offersOpened(needs, "ann"), "Reason Yes No", "Start monday")
 	w.same("AC2: ann", w.offersOpened(filter("queues/monday"), "ann"), "Start monday")
 	w.shows("/f/fac_1/stories/sto_3", "Now Why it waits on hold until it is taken off: no paper")
@@ -114,7 +114,7 @@ func TestAReviewedActionStandsUnderActionsWithWhomItWaitsFor(t *testing.T) {
 		w.must(w.book.Release(ids[id], "it is another ink", keeper))
 	}
 	w.shows(needs, "Actions 2", "do operator Buy ink for sto_1 (Ode)", "sto_2 tray orchestrator Elegy: waits for room, action", "Buy ink for sto_2: "+engine.NoRoom)
-	w.shows("/f/", "Actions 2")
+	w.shows("/f/", "Actions 1")
 	set.Actions.AtOnce = nil
 	_, err := w.book.Apply(set, patron)
 	w.must(err)

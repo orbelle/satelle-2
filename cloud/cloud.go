@@ -29,28 +29,30 @@ const (
 	ServerName = "satelle-server"
 	HubName    = "satelle-hub"
 
-	HealthPath    = "/healthz"
-	DevicePath    = "/v1/device"
-	TokenPath     = "/v1/token"
-	RevokePath    = "/v1/revoke"
-	KeysPath      = "/v1/keys"
-	KeyPath       = "/v1/key"
-	KeyRevokePath = "/v1/keys/revoke"
-	ChallengePath = "/v1/challenge"
-	KeyTokenPath  = "/v1/keys/token"
-	FactoriesPath = "/v1/factories"
-	HeadPath      = "/v1/head"
-	EventsPath    = "/v1/events"
-	HostsPath     = "/v1/hosts"
-	PrimePath     = "/v1/prime"
-	HandBackPath  = "/v1/hand-back"
-	OrdersPath    = "/v1/orders"
-	PassesPath    = "/v1/passes"
-	PassEndPath   = "/v1/passes/end"
-	PassTokenPath = "/v1/passes/token"
-	AddressPath   = "/v1/address"
-	RequestsPath  = "/v1/requests"
-	HookPath      = "/hooks/resend"
+	HealthPath      = "/healthz"
+	DevicePath      = "/v1/device"
+	TokenPath       = "/v1/token"
+	RevokePath      = "/v1/revoke"
+	KeysPath        = "/v1/keys"
+	KeyPath         = "/v1/key"
+	KeyRevokePath   = "/v1/keys/revoke"
+	ChallengePath   = "/v1/challenge"
+	KeyTokenPath    = "/v1/keys/token"
+	FactoriesPath   = "/v1/factories"
+	HeadPath        = "/v1/head"
+	EventsPath      = "/v1/events"
+	HostsPath       = "/v1/hosts"
+	PrimePath       = "/v1/prime"
+	HandBackPath    = "/v1/hand-back"
+	OrdersPath      = "/v1/orders"
+	PassesPath      = "/v1/passes"
+	PassEndPath     = "/v1/passes/end"
+	PassRefusedPath = "/v1/passes/refused"
+	PassTokenPath   = "/v1/passes/token"
+	GitTokenPath    = "/v1/git-token"
+	AddressPath     = "/v1/address"
+	RequestsPath    = "/v1/requests"
+	HookPath        = "/hooks/resend"
 
 	AttachmentsPath = "/v1/attachments/"
 	AttachmentsMost = 10
@@ -58,6 +60,8 @@ const (
 
 	SlackEventsPath    = "/slack/events"
 	SlackConnectedPath = "/slack/connected"
+
+	GitHubConnectedPath = "/github/connected"
 
 	signedFor = "satelle login --key\n"
 
@@ -75,6 +79,7 @@ const (
 	OpRefused    = "web.refused"
 	OpTakenBack  = "web.taken-back"
 	OpSlack      = "web.slack"
+	OpGitHub     = "web.github"
 	OpAskedAgain = "host.asked-again"
 
 	Slack  = "slack"
@@ -110,6 +115,8 @@ const (
 	ActHeard       = "heard"
 	ActCarried     = "carried"
 	ActSlack       = "slack"
+	ActGitHub      = "github"
+	ActMachine     = "machine"
 	ActDetach      = "detach"
 	Yes            = "yes"
 	No             = "no"
@@ -199,11 +206,31 @@ type Agent struct {
 	Checked  time.Time `json:"checked,omitzero"`
 }
 
+var signedOut = regexp.MustCompile(`(?i)\b(not|please|must)( be)? (signed|logged|sign|log)[ -]?in(to)?\b|/login\b|\bauthenticat|\bunauthori[sz]ed\b|\boauth\b|\binvalid api key\b|\bkeyring\b`)
+
+func SignedOut(reason string) bool { return signedOut.MatchString(reason) }
+
+func StandIn(agents []Agent, name string) string {
+	named := func(name string) Agent {
+		i := slices.IndexFunc(agents, func(a Agent) bool { return a.Name == name })
+		if i < 0 {
+			return Agent{}
+		}
+		return agents[i]
+	}
+	a := named(name)
+	if a.Fallback == "" || a.State != Failing || !SignedOut(a.Reason) {
+		return ""
+	}
+	if other := named(a.Fallback); other.State != Working && other.State != AtLimit {
+		return ""
+	}
+	return a.Fallback
+}
+
 const (
 	IssueLife = 90 * 24 * time.Hour
 
-	IssueWorse   = "worse"
-	IssueBetter  = "better"
 	IssueCleared = "cleared"
 )
 
@@ -216,7 +243,6 @@ type Issue struct {
 	Level   int
 	Began   time.Time
 	Ended   time.Time
-	Cleared bool
 	Entries []IssueEntry
 }
 
@@ -369,6 +395,7 @@ type Load struct {
 	Most     int       `json:"most"`
 	Why      string    `json:"why"`
 	By       string    `json:"by,omitempty"`
+	Dynamic  bool      `json:"dynamic,omitempty"`
 }
 
 type Measure struct {
@@ -428,6 +455,14 @@ func (h Host) can() (c can) {
 		return can{}
 	}
 	return c
+}
+
+func (h Host) Type() string {
+	var offer struct{ Type string }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return ""
+	}
+	return offer.Type
 }
 
 func (h Host) Full() string { return h.can().Full }
@@ -508,6 +543,13 @@ func (h Host) TakesLess() (why []string) {
 }
 
 func (l Load) Takes() string {
+	if l.Dynamic && l.Number == l.Most {
+		items := "items"
+		if l.Number == 1 {
+			items = "item"
+		}
+		return fmt.Sprintf("takes %d %s at once, dynamic: %s", l.Number, items, l.Why)
+	}
 	return fmt.Sprintf("takes %d of %d items at once: %s", l.Number, l.Most, l.Why)
 }
 
@@ -549,6 +591,14 @@ func (p Program) String() string {
 
 func (p Program) Same(o Program) bool {
 	return p.Version == o.Version && (p.Build == "" || o.Build == "" || p.Commit == o.Commit && p.Build == o.Build)
+}
+
+func (h Host) SessionHeard() time.Time {
+	var offer struct{ Session time.Time }
+	if json.Unmarshal(h.Offer, &offer) != nil {
+		return time.Time{}
+	}
+	return offer.Session
 }
 
 func (h Host) Runs() *Program {
@@ -885,6 +935,8 @@ func (s Story) Named() string {
 	return strings.TrimSpace(first)
 }
 
+const OrderTrouble = "trouble"
+
 type Order struct {
 	ID    string `json:"id"`
 	What  string `json:"what"`
@@ -893,7 +945,17 @@ type Order struct {
 	Code  *Code  `json:"code,omitempty"`
 	Host  int64  `json:"host,omitempty"`
 
-	Process bool `json:"process,omitempty"`
+	Process bool   `json:"process,omitempty"`
+	Raise   *Raise `json:"raise,omitempty"`
+}
+
+type Raise struct {
+	Kind    string `json:"kind"`
+	Wrong   string `json:"wrong"`
+	Mends   string `json:"mends,omitempty"`
+	Same    uint64 `json:"same,omitempty"`
+	Agent   string `json:"agent"`
+	Session string `json:"session"`
 }
 
 type Answer struct {
@@ -926,6 +988,8 @@ type Beat struct {
 	Services bool `json:"services,omitempty"`
 	Duties   bool `json:"duties,omitempty"`
 	Slack    bool `json:"slack,omitempty"`
+	GitHub   bool `json:"github,omitempty"`
+	Machines bool `json:"machines,omitempty"`
 
 	Attachments       bool `json:"attachments,omitempty"`
 	AnswerAttachments bool `json:"answer_attachments,omitempty"`
@@ -942,6 +1006,8 @@ type Naming struct {
 	Leases []Lease `json:"leases,omitempty"`
 	Acts   []Act   `json:"acts,omitempty"`
 	Orders []Order `json:"orders,omitempty"`
+	Left   []Host  `json:"left,omitempty"`
+	Others bool    `json:"others,omitempty"`
 }
 
 type Reader interface {
@@ -990,6 +1056,7 @@ type Crew struct {
 	Rights      map[string][]string
 	Mail        bool
 	Slack       bool
+	GitHub      bool
 }
 
 type CrewChange struct {
@@ -1014,15 +1081,59 @@ type SlackChannel struct{ ID, Name string }
 
 type SlackChange struct{ Do, Channel string }
 
-type Fault struct {
-	Status int    `json:"-"`
-	Text   string `json:"fault"`
+type GitHubLink struct {
+	Installation int64
+	Account      string
+	Gone         bool
+	Suspended    bool
+	Fault        bool
+	Repositories []GitHubRepository
+	Offers       []GitHubInstallation
+	Choose       string
+	Install      string
 }
+
+type AskGitToken struct {
+	Factory string `json:"factory"`
+}
+
+type GitToken struct {
+	Token string    `json:"token"`
+	Ends  time.Time `json:"ends"`
+	Host  string    `json:"host"`
+}
+
+type GitHubInstallation struct {
+	ID      int64
+	Account string
+}
+
+type GitHubRepository struct {
+	ID        int64
+	Name      string
+	Connected bool
+	Elsewhere bool
+	Lost      bool
+}
+
+type GitHubChange struct {
+	Do           string
+	Installation int64
+	Repositories []int64
+}
+
+type Fault struct {
+	Status  int    `json:"-"`
+	Text    string `json:"fault"`
+	Removed bool   `json:"removed,omitempty"`
+}
+
+var ErrRemoved = Fault{Status: http.StatusNotFound, Text: "this machine was removed from this factory, and satelle join brings it back", Removed: true}
 
 func (f Fault) Error() string { return f.Text }
 
 func Refuse(status int, format string, args ...any) error {
-	return Fault{status, fmt.Sprintf(format, args...)}
+	return Fault{Status: status, Text: fmt.Sprintf(format, args...)}
 }
 
 type Asked struct {
@@ -1052,6 +1163,7 @@ type Credential struct {
 	Hub       string `json:"hub"`
 	Key       string `json:"key,omitempty"`
 	Work      bool   `json:"work,omitempty"`
+	Factory   string `json:"factory,omitempty"`
 }
 
 type NewKey struct {
@@ -1119,6 +1231,10 @@ type Pass struct {
 type EndPass struct {
 	Factory string `json:"factory"`
 	Remote  string `json:"remote"`
+}
+
+type PassRefused struct {
+	Refused bool `json:"refused"`
 }
 
 type RedeemPass struct {

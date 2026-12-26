@@ -73,7 +73,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	same("the factories", keys(all, func(f pages.FactoryAnswer) string {
 		return fmt.Sprintf("%s %d %t %s", f.Factory, *f.Needs, f.Fault != "", f.Page)
 	}), "fac_1 3 false /f/fac_1/", "fac_3 0 true /f/fac_3/")
-	w.shows(page, "Scriptorium active last event", "Actions 3", "Broken its ledger cannot be read now")
+	w.shows(page, "Scriptorium active last event", "Actions 2", "Broken its ledger cannot be read now")
 
 	o, page := told[pages.OverviewAnswer](w)(p.Overview(ctx, "fac_1", 1, 1, 1, 1, 1, 1, 1, 1, 1, 1, 1))
 	w.shows(page, "Active", "Sonnet of dust")
@@ -175,7 +175,7 @@ func TestAC4EachAnswerHoldsWhatItsPageShows(t *testing.T) {
 	if !strings.HasPrefix(whole.Text, "attic\nstands by, does lead\n") {
 		t.Errorf("AC1: the text of a machine: %q", whole.Text)
 	}
-	w.shows(page, "nuc — — — of ann 2.4.0 prime", "attic — — — of ann — lead")
+	w.shows(page, "nuc — — of ann 2.4.0 prime", "attic — — of ann — lead")
 	w.shows(home+"agents", "scribe works nuc , attic quill goose")
 	w.source.hosts = slices.Clone(w.source.hosts)
 	w.source.hosts[1].Serves = true

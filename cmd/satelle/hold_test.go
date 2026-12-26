@@ -93,7 +93,7 @@ func TestStatusSaysWhatAHoldWaitsForAndSinceWhen(t *testing.T) {
 
 func TestAStoryOnHoldTakesNoPlace(t *testing.T) {
 	t.Parallel()
-	w := newWorld(t, "satelle.toml", "items = 4", "items = 1")
+	w := newWorld(t, "machines.toml", "max_stories = 4", "max_stories = 1")
 	w.write(w.stage+"/pause-plan", "")
 	one, two := w.story("One", "a text"), w.story("Two", "a text")
 	runs := func(id string) func() bool {

@@ -85,9 +85,6 @@ func (w *world) desk(path string) *desk {
 		}
 		switch fault {
 		case 0:
-			if kind != "list" {
-				w.notes()
-			}
 			handler.ServeHTTP(rw, r)
 		case http.StatusSeeOther:
 			http.Redirect(rw, r, "/auth/login", fault)
@@ -712,13 +709,13 @@ func TestTheNumbersOfActiveFollowARefresh(t *testing.T) {
 		d.is(when, "document.querySelector('.views a .count').getAttribute('aria-label') === '"+label+"'")
 		d.is(when, "[...document.querySelectorAll('.group')].map(e => [e.querySelector('h2').innerText, ...[...e.querySelectorAll('tr.row')].map(r => r.id)].join(' ')).join(', ') === '"+lists+"'")
 	}
-	shows("at first", "0 / 0 / 1", "open actions: 0, running: 0, next: 1", "Actions 0, Running 0, Next 1 s-sto_1")
+	shows("at first", "0 / 0 / 1", "for the operator: 0, running: 0, next: 1", "Actions 0, Running 0, Next 1 s-sto_1")
 	for _, s := range []struct {
 		when, numbers, label, lists string
 		do                          func()
 	}{
-		{"once a machine works on it", "0 / 1 / 0", "open actions: 0, running: 1, next: 0", "Actions 0, Running 1 s-sto_1, Next 0", func() { w.start("sto_1") }},
-		{"once it asks", "1 / 0 / 0", "open actions: 1, running: 0, next: 0", "Actions 1 s-sto_1, Running 0, Next 0", func() {
+		{"once a machine works on it", "0 / 1 / 0", "for the operator: 0, running: 1, next: 0", "Actions 0, Running 1 s-sto_1, Next 0", func() { w.start("sto_1") }},
+		{"once it asks", "1 / 0 / 0", "for the operator: 1, running: 0, next: 0", "Actions 1 s-sto_1, Running 0, Next 0", func() {
 			_, err := w.book.Ask("sto_1", errand, keeper)
 			w.must(err)
 		}},
@@ -751,7 +748,6 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 			t.Errorf("%s: the list asks for %q, and not %q", what, got, want)
 		}
 	}
-	w.still = true
 	read := w.source.calls
 	asks("nothing new", "changes")
 	d.change(func() {
@@ -767,18 +763,16 @@ func TestTheListOfFactoriesIsFetchedOnlyWhenATileChanged(t *testing.T) {
 	if w.source.calls != read {
 		t.Errorf("with nothing new the ledgers were read %d times", w.source.calls-read)
 	}
-	w.still = false
 	d.change(func() { w.must(w.book.Move("sto_1", "binned", "", "no", patron)) })
 	asks("an event", "changes page")
-	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '2' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
+	d.is("an event", same+" && tiles[0].querySelector('dd').textContent === '1' && tiles[0].querySelector('[data-ends]').textContent === '1' && said.join() === 'New data is shown.'")
 	d.change(func() {
-		limited := nuc
-		scribe.State, scribe.Until = cloud.AtLimit, time.Now().Add(time.Hour)
-		limited.Agents = []cloud.Agent{scribe}
-		w.source.beat(limited)
+		away := nuc
+		away.Gone = true
+		w.source.beat(away)
 	})
-	asks("an agent at its limit", "changes page")
-	d.is("an agent at its limit", same+" && tiles.map(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').match(/Issues \\d+/)[0]).join() === 'Issues 1,Issues 1' && tiles.map(e => e.querySelectorAll('dl div')[1].querySelector('.tone-waiting') !== null).join() === 'true,false'")
+	asks("a machine that is gone while none is prime", "changes page")
+	d.is("a machine that is gone while none is prime", same+" && tiles.map(e => e.querySelector('dl').innerText.replace(/\\s+/g, ' ').match(/Actions \\d+/)[0]).join() === 'Actions 2,Actions 1' && tiles.every(e => e.querySelector('dl div .tone-waiting'))")
 	d.change(func() {
 		w.source.beat(cloud.Host{ID: 4, Machine: "nuc", Seen: nuc.Seen})
 	})
@@ -856,13 +850,13 @@ func TestAFormWithATickThatNobodyTouchedFollowsARefresh(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
 	w.takesOver()
-	w.sets(patron, "I work at it", "nuc", "machine.items=4")
+	w.sets(patron, "I work at it", "nuc", "max_stories=4")
 	d := w.desk(home + "machines/machine-4")
 	const tick = "document.querySelector('.settings [name=back]')"
 	follows := func(what, value, now string) {
 		t.Helper()
 		d.requests()
-		d.change(func() { w.sets(patron, "it is hot", "nuc", "machine.items="+value) })
+		d.change(func() { w.sets(patron, "it is hot", "nuc", "max_stories="+value) })
 		if got := d.tick(10 * time.Second); got != "changes page" {
 			t.Errorf("%s: the page asks for %q", what, got)
 		}

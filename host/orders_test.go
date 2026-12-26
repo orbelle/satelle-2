@@ -131,6 +131,46 @@ func TestAScriptOnAHostThatStandsByRaisesAndRevisesAStory(t *testing.T) {
 	}
 }
 
+func TestAnAgentOnAMachineThatStandsByRaisesOneActionHoweverOftenItAsks(t *testing.T) {
+	t.Parallel()
+	const secret = "the-word-of-the-agent"
+	conceal(secret)
+	s := newSite(t, cloudtest.Migrated(t))
+	fl := s.fleet(2, "", agentsAt(), nil)
+	a, b := fl.hosts[0], fl.hosts[1]
+	fl.able("coder")
+	id := "sto_" + newUUID()
+	defer a.paused(id)()
+	a.raise(id)
+	a.until("an agent works on it", func() bool { return len(began(id)) != 0 })
+	b.whenOrdering(a, func() {})
+	said := cloud.Raise{Kind: engine.KindLimit, Wrong: "No quill\n" + secret, Mends: "a quill", Agent: "coder", Session: "one"}
+	raises := func(r cloud.Raise) (string, error) { return b.raiseFromAgent(t.Context(), id, r, enough) }
+	first, err := raises(said)
+	must(t, err)
+	again, err := raises(said)
+	must(t, err)
+	open := a.openTroubles()
+	i := slices.IndexFunc(open, func(o engine.Trouble) bool { return strconv.FormatUint(o.ID, 10) == first })
+	if i < 0 || again != first || len(open[i].Raised) != 1 || open[i].Raised[0].By != "coder" || open[i].Raised[0].Item != id || open[i].Raised[0].Step != "first" {
+		t.Errorf("the prime has %+v for %s and then %s", open, first, again)
+	}
+	said.Kind = "wish"
+	_, err = raises(said)
+	holds(t, err, `"wish" is neither`)
+	said.Kind, said.Agent = engine.KindLimit, "clerk"
+	_, err = raises(said)
+	holds(t, err, "agent clerk does no work on "+id)
+	made := byScripts(a.events0())
+	if len(made) != 1 || made[0].Actor != "coder" || made[0].Operation != engine.OpTroubleRaised || strings.Contains(made[0].Evidence, secret) {
+		t.Errorf("the ledger holds %+v", made)
+	}
+}
+
+func agentsAt() map[string]string {
+	return map[string]string{"small.toml": works, "../skills/do.md": "Do it.\n", "../" + agentsFile: coder}
+}
+
 func TestOnlyThePrimeWritesWhatAScriptElsewhereAsks(t *testing.T) {
 	t.Parallel()
 	s, a, b := standing(t)
@@ -454,6 +494,23 @@ func TestAnOrderFromAMachineOfAContributorChangesOnlyTheirStories(t *testing.T) 
 		t.Error("a machine that only watches raises a story")
 	}
 	refused(mayOrder([]cloud.Host{{ID: 2, Principal: "ann", Does: staff.Watch}}, cloud.Order{Host: 2}, nil), "the machine that asks changes nothing: it does watch")
+}
+
+func TestAnOrderOfAMachineThatLeftTheListIsCarriedOut(t *testing.T) {
+	t.Parallel()
+	s, a, b := standing(t)
+	s.onlyWorks(a, 2, "attic")
+	b.stop()
+	s.silent(11*time.Minute, 2)
+	a.until("the machine has left the list", func() bool { return !a.listsMachine(2) })
+	id, err := b.runNew("sto_caller", noted(t, "one"))
+	must(t, err)
+	if it, err := a.item(id); err != nil || it.Title != "one" {
+		t.Errorf("the order of a machine that left raised %+v %v", it, err)
+	}
+	if a.listsMachine(2) {
+		t.Error("the order brought the machine back into the list")
+	}
 }
 
 func TestAnOrderFromAMachineWithoutManageStartsNoChangeOfTheProcess(t *testing.T) {

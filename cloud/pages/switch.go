@@ -15,7 +15,7 @@ import (
 const atMail = "mail"
 
 var (
-	places  = []string{atActions, atInbox, atProcess, atStories, atEpics, atPerformance, atMachines, atAgents, atStatus, atMembers, atSlack, atMail}
+	places  = []string{atActions, atInbox, atProcess, atStories, atEpics, atPerformance, atMachines, atAgents, atStatus, atMembers, atSlack, atGitHub, atMail}
 	perhaps = map[string]build{atInbox: inbox, atProcess: process, atEpics: aims}
 )
 
@@ -117,6 +117,12 @@ func (h *Pages) has(r *http.Request, f Factory, at string) bool {
 		}
 		_, err := h.source.Slack(r.Context(), f.ID)
 		return err == nil
+	case atGitHub:
+		if !access.May(engine.RightManage) {
+			return false
+		}
+		c, err := h.source.Crew(r.Context(), f.ID)
+		return err == nil && c.GitHub
 	}
 	if !access.May(engine.RightSee) || !slices.Contains(places, at) {
 		return false

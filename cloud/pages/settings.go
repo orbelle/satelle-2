@@ -46,15 +46,24 @@ func yes(value string) string {
 	return "no"
 }
 
-func (p page) running(m machine) (dynamic, most string) {
-	if m.Host.Machine == "" || !p.applied.Running.Taken {
-		return none, none
+func (p page) stories(m machine) string {
+	r := p.applied.Runs()
+	if m.Host.Machine == "" || !r.Taken {
+		return none
 	}
-	return yes(p.applied.Running.Value(engine.RunningDynamic, m.Host.Machine)), fmt.Sprint(p.applied.Running.Most(m.Host.Machine))
+	return heldDown(r, m.Host.Machine)
 }
 
-func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
-	r := p.applied.Running
+func heldDown(r engine.Running, machine string) string {
+	most, upTo := r.Stories(machine)
+	if most != engine.Dynamic {
+		most = r.Most(machine)
+	}
+	return engine.StoriesSaid(most, upTo)
+}
+
+func (p page) setting(k engine.RunningKey, key, label, machine, said string) setting {
+	r := p.applied.Runs()
 	s := setting{Key: key, Label: label, Value: r.Value(key, machine), Note: "the usual value", Choice: k.Kind.Says == engine.RunningEither.Says, Hint: k.Kind.Says}
 	if v, set := r.Of(key, machine); set {
 		s.Set, s.Own = &v, v.Machine == machine
@@ -64,9 +73,11 @@ func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 			s.Note = "of the factory"
 		}
 	}
-	if most := fmt.Sprint(r.Most(machine)); key == engine.RunningItems && most != s.Value {
-		s.Note = "instead of " + s.Value + ", held down by " + engine.RunningLimit + ", " + s.Note
-		s.Value = most
+	if key == engine.RunningMax {
+		s = p.storiesSet(r, s, machine)
+	}
+	if key == engine.RunningType {
+		s = typeSet(r, s, machine, said)
 	}
 	switch {
 	case s.Value == "":
@@ -77,12 +88,52 @@ func (p page) setting(k engine.RunningKey, key, label, machine string) setting {
 	return s
 }
 
+func (p page) storiesSet(r engine.Running, s setting, machine string) setting {
+	most, upTo := r.Stories(machine)
+	_, of := r.InFile(machine)
+	_, written := r.Written[of]
+	switch {
+	case s.Set != nil && !r.Counts(*s.Set, machine):
+		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.MachinesFile + ", " + s.Note
+	case s.Set == nil && written:
+		s.Note = "from " + engine.MachinesFile
+	}
+	s.Value = heldDown(r, machine)
+	if said := engine.StoriesSaid(most, upTo); said != s.Value {
+		s.Note = "instead of " + said + ", held down by " + engine.RunningLimit + ", " + s.Note
+	}
+	return s
+}
+
+func typeSet(r engine.Running, s setting, machine, said string) setting {
+	from := ""
+	switch s.Value, from = r.Type(machine, said); from {
+	case engine.MachinesFile:
+		s.Note = "from " + engine.MachinesFile
+	case engine.FromAMachine:
+		s.Note = "said by the machine when it joined"
+	}
+	return s
+}
+
+func (p page) limitOf(s setting, name string) setting {
+	def := p.applied.Remotes()[name]
+	if !def.Limited {
+		return s
+	}
+	s.Note, s.Value = "from "+engine.RemotesFile, fmt.Sprint(def.Most)
+	if s.Set != nil {
+		s.Note = "instead of " + s.Set.Value + ", held down by " + engine.RemotesFile + ", of the factory"
+	}
+	return s
+}
+
 func labelOf(key string) string {
 	switch key {
-	case engine.RunningDynamic:
-		return "Dynamic"
-	case engine.RunningItems:
-		return "Most stories"
+	case engine.RunningMax:
+		return "Max stories"
+	case engine.RunningType:
+		return "Machine type"
 	}
 	return key
 }
@@ -129,9 +180,9 @@ func (p page) settingsOf(m machine) []settings {
 		if !k.OfMachine() {
 			continue
 		}
-		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine))
+		own.Lines = append(own.Lines, p.setting(k, k.Name, labelOf(k.Name), m.Host.Machine, m.Host.Type()))
 		if _, set := p.applied.Running.Own(k.Name, ""); set {
-			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), ""))
+			every.Lines = append(every.Lines, p.setting(k, k.Name, labelOf(k.Name), "", ""))
 		}
 	}
 	return p.offered(m.key(), own, every)
@@ -145,9 +196,14 @@ func (p page) settingsOfRemote(row string, r engine.RemoteStanding) []settings {
 	}
 	for _, k := range engine.RunningKeys {
 		label := map[string]string{engine.RemoteOn(engine.AnyRemote): "On", engine.RemoteLimit(engine.AnyRemote): "Limit"}[k.Name]
-		if label != "" {
-			own.Lines = append(own.Lines, p.setting(k, k.Of([]string{r.Name})[0], label, ""))
+		if label == "" {
+			continue
 		}
+		s := p.setting(k, k.Of([]string{r.Name})[0], label, "", "")
+		if s.Key == engine.RemoteLimit(r.Name) {
+			s = p.limitOf(s, r.Name)
+		}
+		own.Lines = append(own.Lines, s)
 	}
 	return p.offered(row, own)
 }
@@ -171,7 +227,10 @@ func (k *kept) judgeSettings(a cloud.Act) error {
 	for _, s := range a.Settings {
 		changes = append(changes, engine.RunningChange{Key: s.Key, To: s.To})
 	}
-	_, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	changes, err := engine.PlainRunning(changes, a.At, slices.Sorted(maps.Keys(k.applied.Remotes())))
+	if err == nil {
+		err = k.applied.Within(changes)
+	}
 	var refused engine.Refusal
 	if errors.As(err, &refused) {
 		return cloud.Refuse(http.StatusBadRequest, "%s.", err)

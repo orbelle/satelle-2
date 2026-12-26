@@ -239,10 +239,12 @@ type Loop struct {
 	Keeps     func(id string) bool
 	Tell      func(string)
 	Author    func(Action) (Author, error)
+	At        func(a Action, worker string, who Author) (Author, error)
 	Code      func(Action) (string, error)
 	Shows     func(context.Context, Action) string
 	Had       func(Action) (r *Report, start Action, waits bool)
 	Machines  func() (serving, kept []string, known bool)
+	Names     func(worker string) string
 	looked    map[string]time.Time
 }
 
@@ -509,7 +511,7 @@ func (s *session) had(ctx context.Context, a Action) (took, waits bool, err erro
 		return false, waits, nil
 	}
 	if a.Works() {
-		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code}
+		author := Author{Session: start.Session, Family: start.Family, Agent: start.Agent, Model: start.Model, For: start.For, Reason: start.Reason, Code: start.Code, Machine: s.name(start.Worker)}
 		if err := s.Book.begins(a, s.By, start.Worker, author, true); err != nil {
 			return false, true, s.told(err)
 		}
@@ -569,6 +571,14 @@ func (s *session) places(ctx context.Context, works []Action) (changed bool, err
 			}
 			worker = who
 		}
+		if (a.Kind == KindAgent || a.Kind == KindCold) && s.At != nil {
+			if author, err = s.At(a, worker, author); err != nil {
+				if err := s.told(refuse("the work of %s at %s is not started: %v", a.Item, a.Step, err)); err != nil {
+					return changed, err
+				}
+				continue
+			}
+		}
 		if a.Look != nil && s.Code != nil {
 			if author.Code, err = s.Code(a); err != nil {
 				if err := s.told(refuse("the look at %s is not started: %v", a.Item, err)); err != nil {
@@ -611,12 +621,20 @@ func (s *session) holds(id, worker string) bool {
 	return s.is(id, func(it *Item) bool { return it.held(worker) })
 }
 
+func (l *Loop) name(worker string) string {
+	if l.Names == nil {
+		return ""
+	}
+	return l.Names(worker)
+}
+
 func (l *Loop) keeps(id string) bool { return l.Keeps != nil && l.Keeps(id) }
 
 func (s *session) begin(ctx context.Context, a Action, worker string, author Author) (bool, error) {
 	if a.Last != nil && s.Shows != nil {
 		author.Shows = s.Shows(ctx, a)
 	}
+	author.Machine = s.name(worker)
 	if err := s.Book.begin(a, s.By, worker, author); err != nil {
 		return false, s.told(err)
 	}

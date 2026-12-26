@@ -210,7 +210,7 @@ func TestAStoryWithAnUnansweredMessageIsUnderActionsWithTheOrchestratorUntilItIs
 		w.showsField("the opened "+id, w.viewed(home+"needs", id), "Message", inLine)
 	}
 	w.shows(home, "Actions 9")
-	w.shows("/f/", "Actions 9", "Running 0")
+	w.shows("/f/", "Actions 3", "Running 0")
 	for _, n := range messages {
 		w.must(w.book.AnswerWish(n, "It is seen", keeper))
 	}
@@ -226,11 +226,10 @@ func TestOnlyAMessageThatWaitsDoesNotColourTheNumberOfActions(t *testing.T) {
 	w.create("sto_1", engine.Created{Title: "Ode"})
 	_, err := w.book.Tell("sto_1", "Hold it", keeper)
 	w.must(err)
-	const amber = `<dd class="tone-waiting">1</dd>`
-	if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, amber) || !strings.Contains(words(tile), "Actions 1") {
+	if tile := w.tiles()["Scriptorium"]; strings.Contains(tile, "tone-waiting") || !strings.Contains(words(tile), "Actions 0") {
 		t.Errorf("a message alone is counted or coloured on the tile as if a person were asked:\n%s", tile)
 	}
-	if menu := between(w.page(home), `<nav class="views"`, "</nav>"); strings.Contains(menu, "tone-waiting") || !strings.Contains(words(menu), "Actions 1") {
+	if menu := between(w.page(home), `<nav class="views"`, "</nav>"); strings.Contains(menu, "tone-waiting") || !strings.Contains(words(menu), "Actions 0") {
 		t.Errorf("a message alone is counted or coloured in the menu as if a person were asked:\n%s", menu)
 	}
 }

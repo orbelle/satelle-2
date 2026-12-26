@@ -453,14 +453,21 @@ func head(s host.Status) []string {
 	if s.Items == 0 || s.Parallel != nil {
 		most = ""
 	}
-	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, outage(s)...)
+	lines := append([]string{fmt.Sprintf("%s: %s, %s%s", s.Name, serve, most, applied(s))}, attended(s.Session)...)
+	lines = append(lines, outage(s)...)
 	lines = append(append(lines, versions(s)...), cmp.Or(newerCommit(s.Newer, s.Applies), "no newer commit waits"))
 	if s.Parallel != nil {
 		lines = append(lines, s.Parallel.String())
 	}
+	if own := ownStories(s); own != "" {
+		lines = append(lines, own)
+	}
+	if own := ownType(s); own != "" {
+		lines = append(lines, engine.RunningType+" "+own)
+	}
 	switch {
 	case s.Machine != nil:
-		lines = append(lines, "load: "+s.Machine.Takes(), s.Machine.Measured())
+		lines = append(lines, "load: "+heldBack(*s.Machine), s.Machine.Measured())
 	case s.Serving:
 		lines = append(lines, "load: not measured yet")
 	}
@@ -508,8 +515,55 @@ func head(s host.Status) []string {
 			lines = append(lines, "this machine: "+at.Stays)
 		}
 	}
+	if j.Removed {
+		role = "removed from the factory, and satelle join brings it back"
+	}
 	return append(lines, fmt.Sprintf("joined to %s as %s: %s, %d events still to be sent", j.Server, j.Name, who, j.Unsent),
 		"this machine: "+role, "page "+j.Page)
+}
+
+func ownStories(s host.Status) string {
+	if s.Stories != nil {
+		return s.Stories.String()
+	}
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if of, known := s.Joined.Stories[h.ID]; h.This && known {
+				return of.String()
+			}
+		}
+	}
+	return ""
+}
+
+func attended(o *host.Orchestrates) []string {
+	switch {
+	case o == nil:
+		return nil
+	case o.Heard == nil:
+		return []string{"orchestrator: no session is there, and none was heard yet"}
+	case o.There:
+		return []string{"orchestrator: a session is there, last heard " + age(time.Since(*o.Heard)) + " ago"}
+	}
+	return []string{fmt.Sprintf("orchestrator: no session is there, last heard %s ago, at %s", age(time.Since(*o.Heard)), clock(*o.Heard))}
+}
+
+func ownType(s host.Status) string {
+	if s.Joined != nil {
+		for _, h := range s.Joined.Hosts {
+			if h.This {
+				return s.Joined.Types[h.ID]
+			}
+		}
+	}
+	return s.Type
+}
+
+func heldBack(l cloud.Load) string {
+	if l.By == "" || strings.HasPrefix(l.Why, l.By) {
+		return l.Takes()
+	}
+	return l.Takes() + ", held back by " + l.By
 }
 
 func outage(s host.Status) []string {
@@ -530,7 +584,7 @@ func outage(s host.Status) []string {
 		starts = "nothing new starts, because serve is not running"
 	case cannot != "":
 		starts = "nothing new starts, because this machine cannot work: " + cannot
-	case len(j.Hosts) < 2 && !j.Started:
+	case len(j.Hosts) < 2 && !j.Others && !j.Started:
 		starts = "work goes on, because no other machine can be prime"
 	case prime.This && j.Until != nil && time.Now().Before(*j.Until):
 		starts = fmt.Sprintf("new work starts until %s, when its time as prime ends", j.Until.Local().Format(time.TimeOnly))
@@ -709,22 +763,57 @@ func troubleOf(t engine.Trouble, hosts []cloud.Host) []detail {
 		lasts += ", until " + clock(t.Until)
 	}
 	under := append([]string{t.Follows}, strings.Split(t.Reason, "\n")...)
-	under = append(under, lasts)
+	if t.Key != "" {
+		under = append(under, lasts)
+	}
 	if len(t.Machines) != 0 {
 		under = append(under, "machines: "+t.Named(func(name string) string { return cloud.Called(name, hosts) }))
 	}
-	if len(t.Items) != 0 {
+	if len(t.Stories()) != 0 {
 		under = append(under, stopsOf(t))
 	}
-	return plainly(under...)
+	for _, r := range t.Raised {
+		under = append(under, "raised by "+r.Who()+", "+clock(r.At))
+		if title, rest := r.Words(); t.Key != "" || title != t.Title || rest != t.Reason {
+			under = append(under, strings.Split(r.Wrong, "\n")...)
+		}
+		if r.Mends != "" {
+			under = append(under, mendedBy(r))
+		}
+	}
+	if t.Done != nil {
+		stays := "it stays until its cause is gone"
+		if t.Done.Past {
+			stays = "it got worse or was raised again since"
+		}
+		under = append(under, fmt.Sprintf("resolved by %s, %s: %s; %s", t.Done.By, clock(t.Done.At), t.Done.Reason, stays))
+	}
+	if t.Answered != nil {
+		under = append(under, answeredBy(*t.Answered)+", "+clock(t.Answered.At))
+	}
+	lines := plainly(under...)
+	if t.Call == nil {
+		return lines
+	}
+	question := host.Action{ID: t.ID, Since: t.Call.At, Call: t.Call.Call, Mark: t.Call.Mark}
+	if !t.Asked() {
+		return append(append(lines, textOf(question)...), plainly(t.Call.NoRoom())...)
+	}
+	return append(lines, asked(question)...)
 }
+
+func answeredBy(r engine.Replied) string {
+	return strings.TrimSuffix(fmt.Sprintf("%s answered %q with %s: %s", r.By, r.Call.Title, r.Says(), r.Note), ": ")
+}
+
+func mendedBy(r engine.Raising) string { return "what would mend it: " + r.Mends }
 
 func stopsOf(t engine.Trouble) string {
 	holds := "slows "
 	if t.Kind == engine.KindBlocker {
 		holds = "stops "
 	}
-	return holds + strings.Join(t.Items, ", ")
+	return holds + strings.Join(t.Stories(), ", ")
 }
 
 func details(s host.Status, e engine.Entry) (lines []detail) {
@@ -949,7 +1038,11 @@ func equipment(s host.Status) []section {
 			old.rows = append(old.rows, []string{a.Name, checked})
 			old.does = append(old.does, "")
 		default:
-			ill.rows = append(ill.rows, []string{a.Name, "", stateText(a.State, a.Until), a.Reason, checked})
+			state := stateText(a.State, a.Until)
+			if other := cloud.StandIn(s.Agents, a.Name); other != "" {
+				state = "not signed in here, its fallback " + other + " does its work"
+			}
+			ill.rows = append(ill.rows, []string{a.Name, "", state, a.Reason, checked})
 			ill.does = append(ill.does, "satelle doctor")
 		}
 	}
@@ -1057,7 +1150,15 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		}
 		load := ""
 		if l := h.Load(); l != nil && !h.This {
-			load = l.Takes()
+			load = heldBack(*l) + "; " + l.Measured()
+		}
+		stories := ""
+		if of, known := joined.Stories[h.ID]; known {
+			stories = of.String()
+		}
+		ofType := ""
+		if is := joined.Types[h.ID]; is != "" {
+			ofType = engine.RunningType + " " + is
 		}
 		nothing := ""
 		switch {
@@ -1080,7 +1181,7 @@ func (c call) hosts(joined host.Joined, runs []host.Line, unheard []host.Unheard
 		if !h.This && !h.Gone {
 			agents = agentsOf(h)
 		}
-		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, load, nothing,
+		rows = append(rows, []string{name, short, role, dutyOf(h), labelsOf(joined.Labels[h.ID]), "signed in as a " + h.Signed, "seen " + clock(h.Seen), strings.Join(work, ", "), kept, this, stories, ofType, load, nothing,
 			at.Program, differs, at.Unread, at.Stays, agents})
 	}
 	c.table(rows)
@@ -1132,6 +1233,9 @@ func settings(all []host.Setting) (rows [][]string) {
 		}
 		if s.At != nil {
 			by = "by " + s.By + " at " + clock(*s.At) + ": " + s.Reason
+		}
+		if s.From == engine.FromARunning {
+			by = "running setting, " + by
 		}
 		rows = append(rows, []string{s.Key, on, cmp.Or(s.Value, "not set"), by})
 	}
@@ -1290,6 +1394,7 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		Answered                                                                    struct{ Attachments []ledger.Attachment }
 		Event                                                                       uint64
 		Name                                                                        string
+		Did, What                                                                   string
 	}
 	json.Unmarshal(e.Evidence, &said)
 	did := e.Did
@@ -1304,6 +1409,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 	}
 	if said.State != "" {
 		what = append(what, "on", cloud.Called(said.Host, known), said.State)
+	}
+	if e.Did == engine.OpRemoved {
+		what = append(what, cloud.Called(said.Host, known))
 	}
 	if said.Way != "" {
 		what = append(what, "by", plain(said.Way), "from", plain(said.From))
@@ -1323,6 +1431,9 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		if r := said.Raiser; r.Item != "" {
 			what = append(what, raisedFor(r.Item, r.Step))
 		}
+	}
+	if said.Did != "" {
+		what = append(what, said.Did, plain(said.What))
 	}
 	if said.Who != "" {
 		what = append(what, said.Who)
@@ -1394,10 +1505,16 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		said.Reason = plain(said.Text) + "; " + affected(plain(said.Affects))
 	case engine.OpTroubleRaised, engine.OpTroubleChanged, engine.OpTroubleEnded:
 		var t engine.Trouble
-		var was struct{ Was string }
+		var was struct {
+			Was   string
+			Added *engine.Raising
+		}
 		json.Unmarshal(e.Evidence, &t)
 		json.Unmarshal(e.Evidence, &was)
 		_, act, _ := strings.Cut(e.Did, ".")
+		if was.Added != nil && e.Did == engine.OpTroubleChanged {
+			act = "joined"
+		}
 		what = []string{act, t.Kind}
 		if was.Was != "" && was.Was != t.Kind {
 			what = []string{act, "from", was.Was, "to", t.Kind}
@@ -1405,9 +1522,36 @@ func wordsOf(e entry, known []cloud.Host, answers map[uint64]engine.Replied) wor
 		what = append(what, "for", t.For+":", plain(t.Title))
 		if e.Did != engine.OpTroubleEnded {
 			said.Reason = strings.TrimSuffix(t.Follows+": "+t.Reason, ": ")
-			if len(t.Items) != 0 {
+			if r := was.Added; r != nil {
+				said.Reason = "raised by " + r.Who() + ": " + plain(strings.TrimSpace(r.Wrong))
+				if r.Mends != "" {
+					said.Reason += "; " + mendedBy(*r)
+				}
+			}
+			if len(t.Stories()) != 0 {
 				said.Reason += "; " + stopsOf(t)
 			}
+		}
+	case engine.OpTroubleResolved, engine.OpTroubleAsked, engine.OpTroubleAnswered:
+		var t engine.TroubleAct
+		json.Unmarshal(e.Evidence, &t)
+		_, act, _ := strings.Cut(e.Did, ".")
+		r := t.Replied()
+		what, said.Reason = []string{act}, t.Reason
+		switch {
+		case t.Ends:
+			what = append(what, "and ended", t.Kind+":", plain(t.Title))
+		case e.Did == engine.OpTroubleResolved:
+			what = append(what, t.Kind+":", plain(t.Title))
+		case e.Did == engine.OpTroubleAsked:
+			what = append(what, r.Call.Kind, "about", t.Kind, "for operator:", plain(r.Call.Title))
+			said.Reason = r.Call.Reason
+			if r.Call.Only != "" {
+				said.Reason += "; " + onlyYou + " have: " + r.Call.Only
+			}
+		default:
+			what = append(what, plain(answerOf(r)))
+			said.Reason = t.Note
 		}
 	case "released", "withdrawn":
 		what = append(what, fmt.Sprint(said.ID))

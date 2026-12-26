@@ -18,6 +18,12 @@ func (s SignIn) EndRemote(ctx context.Context, factory, remote string) error {
 	return s.server(ctx, http.MethodPost, cloud.PassEndPath, cloud.EndPass{Factory: factory, Remote: remote}, nil)
 }
 
+func (s SignIn) PassRefused(ctx context.Context, factory, remote string) (bool, error) {
+	var said cloud.PassRefused
+	err := s.server(ctx, http.MethodPost, cloud.PassRefusedPath, cloud.EndPass{Factory: factory, Remote: remote}, &said)
+	return said.Refused, err
+}
+
 func LoginWithPass(ctx context.Context, address, pass, remote string) (SignIn, error) {
 	server, machine, err := start(address)
 	if err != nil {

@@ -39,6 +39,7 @@ type child struct {
 	file     string
 	scratch  string
 	attached string
+	signIn   string
 	agent    Agent
 	session  string
 	deadline time.Time
@@ -182,8 +183,13 @@ func (c *child) end() {
 		c.stop()
 	}
 	<-c.over
-	os.RemoveAll(c.scratch)
-	os.RemoveAll(c.attached)
+	c.clear()
+}
+
+func (c *child) clear() {
+	for _, dir := range []string{c.scratch, c.attached, c.signIn} {
+		os.RemoveAll(dir)
+	}
 }
 
 func (c *child) wait(ctx context.Context) error {

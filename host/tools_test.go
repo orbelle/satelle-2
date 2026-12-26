@@ -180,7 +180,7 @@ func TestAnInstalledToolIsUsedByWhatItsFactoryStartsAndByNoOther(t *testing.T) {
 	tell := func(at, who string) string { return "at=" + at + "\n" + strings.ReplaceAll(tells, "WHO", who) }
 	runsAs(t, "tells-its-quill", "cat > /dev/null\n"+tell("$SATELLE_FACTORY/..", "agent")+`echo '{"type":"result","is_error":false,"structured_output":{"verdict":"passed","reason":"told"}}'`+"\n")
 	files := agentWork(agentsFile, strings.Replace(coder, "model = \"coder\"", "model = \"tells-its-quill\"", 1),
-		configFile, "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+		configFile, "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"main\"\nsecrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
 		"workflows/small.toml", strings.Replace(works, "pass = \"last\"", "pass = \"second\"\n[steps.second]\ncommand = \"small\"\nsecrets = [\"ONE\"]\npass = \"last\"", 1),
 		"scripts/small", "#!/bin/sh\n"+tell("$SATELLE_FACTORY/..", "script"), "scripts/one", "#!/bin/sh\n"+tell("..", "secret")+"echo a-value-of-one-4713\n")
 	has, other := alone(t, files), alone(t, files)

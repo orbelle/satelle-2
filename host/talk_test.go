@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
 	"github.com/orbelle/satelle/v2/staff"
@@ -251,4 +252,24 @@ func TestAStepOfTheRequestIsGivenTheDraftsAndRaisesThem(t *testing.T) {
 		}
 	}
 	t.Error("no agent worked on the step")
+}
+
+func TestTheFallbackAnswersATalkWhereTheAgentIsNotSignedIn(t *testing.T) {
+	t.Parallel()
+	const out = "adviser-not-signed-in"
+	runsAs(t, out, "cat > /dev/null\necho 'Not logged in' >&2\nexit 1\n")
+	m := advising(t)
+	m.edit(agentsFile, "model = \"adviser\"", "model = \""+out+"\"\nfallback = \"second\"")
+	m.edit(agentsFile, "[agents.adviser]", strings.ReplaceAll(adviser, "adviser", "second")+"[agents.adviser]")
+	m.put(nil)
+	m.wishes("sto_spared", cy, "A bell")
+	m.serve()
+	m.until("both agents are checked", func() bool {
+		kept, err := m.checked()
+		return err == nil && kept["adviser"].State == cloud.Failing && kept["second"].State == cloud.Working
+	})
+	must(t, m.Book.Say("sto_spared", "answer It could ring.", cy))
+	if last := m.answered("sto_spared", 2).Lines[1]; last.Failed || last.By != "second" || last.Text != "It could ring." {
+		t.Errorf("the answer is %+v", last)
+	}
 }

@@ -33,7 +33,7 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 	w := newWorld(t)
 	m := w.machine("laptop", w.newer)
 	m.makeFactory("trial", map[string]string{
-		"satelle.toml":        settings("trial", "items = 1") + "[actions]\nfirst = \"orchestrator\"\n",
+		"satelle.toml":        settings("trial", "items = 1") + "[actions]\nfirst = \"orchestrator\"\n[session]\ngone_after = \"1h\"\n",
 		"scripts/add":         asksWhichInk,
 		"scripts/choice.toml": whichInk,
 	})
@@ -55,6 +55,9 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 		return f
 	}
 
+	if s := m.status().Session; s.There || s.Heard != nil {
+		t.Errorf("before its first command the status says of the session %+v", s)
+	}
 	hearsNothing("before anything is raised")
 	const actions = `"parts":{"actions":{"give":["item","title"]}}`
 	before := read(session.ok("query", `{"version":1,`+actions+`}`))
@@ -63,6 +66,9 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 	w.await("an agent works on the story", func() bool { return m.status().workers() == 1 })
 	if waits.Ended() {
 		t.Fatalf("the wait ended while nothing waits:\n%s", waits.Said())
+	}
+	if s := m.status().Session; !s.There || s.Heard == nil {
+		t.Errorf("while the session waits the status says of it %+v", s)
 	}
 	goOn()
 	w.await("the wait ends", waits.Ended)
@@ -82,4 +88,10 @@ func TestAnOrchestratorsSessionHearsWhatWaitsAndAnswersItAtTheTerminal(t *testin
 		t.Errorf("satelle log does not say what the session answered, and why:\n%s", said)
 	}
 	w.endedOnce(m.log(), id)
+	w.stop(m.serving)
+	m.serve()
+	w.await("serve runs again", func() bool { return m.status().Serving })
+	if s := m.status().Session; !s.There {
+		t.Errorf("after a restart of serve the status says of the session %+v", s)
+	}
 }

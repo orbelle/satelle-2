@@ -20,9 +20,10 @@ var (
 	template = regexp.MustCompile(`(?s)\{\{.*?\}\}`)
 
 	forPrograms = []string{
-		"host", "/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
-		"host.asked-again", "host.checked", "host.not-taken", "host.refused", "host.replaced", "host.seen", "host.set-aside", "host.",
+		"/v1/hosts", "host %d", "%s (host %d)", `^(?:(.+) \(host (\d+)\)|host (\d+))$`,
+		"host", "host.asked-again", "host.checked", "host.not-taken", "host.refused", "host.removed", "host.replaced", "host.seen", "host.set-aside", "host.",
 		"hosts INSERT", "hosts SELECT", "hosts UPDATE",
+		"hosts.yml",
 		"%s %q must be an origin (scheme, host, optional port; no path)",
 	}
 
@@ -30,6 +31,7 @@ var (
 		"reachable from the host. It publishes on a free port it picks below the host's ephemeral range", "",
 		`"published port not reachable from the host": the host's`, "",
 		"only to the host of `SATELLE_FACTORY_URL`", "",
+		"`host`, the only address that the token is for", "",
 	)
 )
 

@@ -179,6 +179,16 @@ func (p *places) number() (number, most int) {
 	return number, most
 }
 
+func (p *places) crowded(now time.Time) (crowded bool, most int) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	if p.file != nil {
+		return false, p.file.Items
+	}
+	number, _ := p.number()
+	return number != 0 && !p.unheard(now) && p.taken() >= number, 0
+}
+
 func (p *places) unheard(now time.Time) bool {
 	return slices.ContainsFunc(p.members, func(m *sharer) bool { return !m.spoke && now.Sub(m.since) < unspoken })
 }
@@ -213,7 +223,7 @@ func (p *places) joins(roots []string, now time.Time) error {
 		p.looks()
 		p.last = cloud.Load{At: now, Why: p.basis()}
 		if p.file != nil && p.file.Load != nil {
-			g := resumed(p.before.Load, now, p.taken(), p.file.Items)
+			g := resumed(p.before.Load, now, bounds{most: p.file.Items, holds: p.taken()})
 			p.gauge.governor = g
 			p.last.Why, p.last.By = g.began, g.by
 		}
@@ -251,7 +261,7 @@ func (p *places) says(root string, look func() atHand, now time.Time) error {
 	}
 	m.spoke, m.adopts = true, false
 	if g := &p.gauge.governor; g.counted && p.file != nil {
-		g.count(p.taken(), p.file.Items)
+		g.count(bounds{most: p.file.Items, holds: p.taken()})
 		g.counted = p.unheard(now)
 		p.last.Why = g.began
 	}
@@ -443,7 +453,7 @@ func (p *places) measure(now time.Time) error {
 		return p.keep(now)
 	}
 	if p.file != nil && p.file.Load != nil {
-		p.last = p.gauge.governor.next(now, p.file.Load, p.file.Items, measures)
+		p.last = p.gauge.governor.next(now, *p.file.Load, bounds{most: p.file.Items}, measures)
 	} else {
 		p.gauge.governor = governor{}
 		p.last = cloud.Load{At: now, Measures: measures, Why: p.basis()}
@@ -499,7 +509,8 @@ func (f *Factory) allows(c Config) (number, most int) {
 	if f.self().TakesNone() {
 		return 0, 0
 	}
-	return f.number(c), c.Machine.Items
+	number = f.number(c)
+	return number, cmp.Or(c.Machine.Most, number)
 }
 
 func (f *Factory) speaks(c Config, unread bool, now time.Time) error {

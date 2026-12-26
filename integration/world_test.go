@@ -18,6 +18,7 @@ import (
 
 	"github.com/orbelle/satelle/v2/cloud/blobtest"
 	"github.com/orbelle/satelle/v2/cloud/cloudtest"
+	"github.com/orbelle/satelle/v2/cloud/githubtest"
 	"github.com/orbelle/satelle/v2/cloud/oidctest"
 	"github.com/orbelle/satelle/v2/cloud/posttest"
 	"github.com/orbelle/satelle/v2/cloud/slacktest"
@@ -76,6 +77,7 @@ type world struct {
 	mail         *posttest.Resend
 	slack        *slacktest.Slack
 	contents     *blobtest.Store
+	github       *githubtest.GitHub
 	browser      *browsertest.Browser
 	services     []*service
 	runs         []*testutil.Program
@@ -192,6 +194,11 @@ func (w *world) pages(hub *service) *service {
 	if w.contents != nil {
 		s.env = append(s.env, "SATELLE_SERVER_ATTACHMENTS_BUCKET="+w.contents.Bucket, "SATELLE_SERVER_ATTACHMENTS_ENDPOINT="+w.contents.Endpoint,
 			"SATELLE_SERVER_ATTACHMENTS_ACCESS_KEY_ID="+w.contents.KeyID, "SATELLE_SERVER_ATTACHMENTS_SECRET_ACCESS_KEY="+w.contents.Secret)
+	}
+	if w.github != nil {
+		s.env = append(s.env, "SATELLE_SERVER_GITHUB_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_API_URL="+w.github.URL, "SATELLE_SERVER_GITHUB_APP_ID="+githubtest.ID,
+			"SATELLE_SERVER_GITHUB_APP_SLUG="+githubtest.Slug, "SATELLE_SERVER_GITHUB_APP_CLIENT_ID="+githubtest.ClientID,
+			"SATELLE_SERVER_GITHUB_APP_CLIENT_SECRET="+githubtest.ClientSecret, "SATELLE_SERVER_GITHUB_APP_PRIVATE_KEY="+w.github.PrivateKey)
 	}
 	return s
 }
@@ -362,6 +369,10 @@ type standing struct {
 			Prime, This, Serves bool
 		}
 	}
+	Session struct {
+		There bool
+		Heard *time.Time
+	}
 }
 
 func (s standing) prime() bool {
@@ -390,7 +401,7 @@ func (m *machine) status() (s standing) {
 type entry struct {
 	At                     time.Time
 	Actor, Did, Item, Step string
-	Evidence               struct{ Gate, To, Schedule, Reason string }
+	Evidence               struct{ Gate, To, Schedule, Reason, Agent, For, Worker string }
 }
 
 type record []entry
@@ -498,7 +509,8 @@ func (m *machine) makeFactory(name string, files map[string]string) {
 	t.Helper()
 	m.factory = filepath.Join(m.home, name)
 	all := map[string]string{
-		"satelle.toml":         settings(name, "items = 1"),
+		"satelle.toml":         settings(name, ""),
+		"machines.toml":        "max_stories = 1\n",
 		".gitignore":           "/runtime/\n",
 		"agents.toml":          coder,
 		"skills/do.md":         "Do it.\n",

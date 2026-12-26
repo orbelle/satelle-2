@@ -35,6 +35,7 @@ type Start struct {
 	From   string
 	Root   string
 	Lead   bool
+	Type   string
 }
 
 type Starting struct {
@@ -45,6 +46,7 @@ type Starting struct {
 type begun struct {
 	Tools        map[string]string
 	Repositories map[string]string
+	Type         string `json:",omitempty"`
 }
 
 func startingFile() (string, error) { return client.Folder("start.json") }
@@ -159,7 +161,14 @@ func (s Start) bring(ctx context.Context) error {
 	if err := plain("the factory", s.From); err != nil {
 		return err
 	}
-	return cloned(ctx, s.From, "", s.Root)
+	err := cloned(ctx, s.From, "", s.Root)
+	if err == nil {
+		return nil
+	}
+	if why := tokenRefused(err.Error(), false); why != "" {
+		return errors.Join(err, s.tellsRefused(ctx, why))
+	}
+	return err
 }
 
 func cloned(ctx context.Context, from, branch, to string) error {
@@ -248,7 +257,7 @@ func (s Start) equip(ctx context.Context, tell func(string)) error {
 	if err := os.Setenv("PATH", filepath.Join(at, "bin")+string(os.PathListSeparator)+os.Getenv("PATH")); err != nil {
 		return err
 	}
-	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}}
+	b := begun{Tools: map[string]string{}, Repositories: map[string]string{}, Type: s.Type}
 	for name := range c.Repositories {
 		b.Repositories[name] = "it was not brought yet"
 	}

@@ -72,7 +72,7 @@ func TestStatusShowsEachMachineAndThenEachAgentWithWhatItCanDo(t *testing.T) {
 	w.shows(standing, "Machines 0 No machine has been seen yet. Agents 0 No agent is known yet.")
 }
 
-func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.T) {
+func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusWithItsMark(t *testing.T) {
 	t.Parallel()
 	w := newWorld(t)
 	first, last := working(4, "home"), working(5, "nuc")
@@ -81,30 +81,29 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 	lacks := func(h *cloud.Host) {
 		h.Offer = offers("2.3.32", "0123abcd", 12, 12, `,"lacks":{"tool quill":"it is not installed"}`)
 	}
-	same := func(when, key, issue, want string) {
+	marked := func(when, key, want string) {
 		t.Helper()
 		dot, badge := markOf(w.line(standing, key))
-		_, theirs := markOf(w.line(home, issue))
-		if dot != want || badge != want || theirs != want {
-			t.Errorf("%s: Status marks it with %q and %q, Issues with %q, and not %q", when, dot, badge, theirs, want)
+		if dot != want || badge != want {
+			t.Errorf("%s: Status marks it with %q and %q, and not %q", when, dot, badge, want)
 		}
 	}
 	for _, c := range []struct {
-		when, issue, with, alone string
-		change                   func(h *cloud.Host)
+		when, with, alone string
+		change            func(h *cloud.Host)
 	}{
-		{"gone", "issue-away-5", "tone-waiting no answer", "tone-held no answer", gone},
-		{"unable", "issue-away-5", "tone-waiting cannot work", "tone-held cannot work", unable},
-		{"with no serve", "issue-away-5", "tone-waiting not serving", "tone-held not serving", func(h *cloud.Host) { h.Serves = false }},
-		{"without a program", "issue-lacks-5", "tone-waiting lacks something", "tone-held lacks something", lacks},
+		{"gone", "tone-waiting no answer", "tone-held no answer", gone},
+		{"unable", "tone-waiting cannot work", "tone-held cannot work", unable},
+		{"with no serve", "tone-waiting not serving", "tone-held not serving", func(h *cloud.Host) { h.Serves = false }},
+		{"without a program", "tone-waiting lacks something", "tone-held lacks something", lacks},
 	} {
 		h := last
 		c.change(&h)
 		w.source.hosts = []cloud.Host{first, h}
 		w.equal(c.when, entriesOf(w.page(standing)), "machine-5", "machine-4")
-		same(c.when+" beside another", "machine-5", c.issue, c.with)
+		marked(c.when+" beside another", "machine-5", c.with)
 		w.source.hosts = []cloud.Host{h}
-		same(c.when+" alone", "machine-5", c.issue, c.alone)
+		marked(c.when+" alone", "machine-5", c.alone)
 	}
 
 	short, off, away := working(7, "attic"), working(9, "shed"), working(11, "loft")
@@ -147,18 +146,18 @@ func TestWhatIsNotSeenOrCannotWorkStandsFirstOnStatusAsIssuesMarksIt(t *testing.
 	spare := agent("spare", "", cloud.Working)
 	w = newWorld(t)
 	for _, c := range []struct {
-		when, issue, want string
-		scribe            cloud.Agent
+		when, want string
+		scribe     cloud.Agent
 	}{
-		{"at its limit with a stand-in", "issue-limit-scribe", "tone-parked at its limit", agent("scribe", "spare", cloud.AtLimit)},
-		{"at its limit with none", "issue-limit-scribe", "tone-held at its limit", agent("scribe", "", cloud.AtLimit)},
-		{"out of reach", "issue-fails-scribe", "tone-held unreachable", agent("scribe", "spare", cloud.Failing)},
+		{"at its limit with a stand-in", "tone-parked at its limit", agent("scribe", "spare", cloud.AtLimit)},
+		{"at its limit with none", "tone-held at its limit", agent("scribe", "", cloud.AtLimit)},
+		{"out of reach", "tone-held unreachable", agent("scribe", "spare", cloud.Failing)},
 	} {
 		first, second := working(4, "home"), working(5, "nuc")
 		first.Agents = []cloud.Agent{spare, c.scribe}
 		w.source.hosts = []cloud.Host{first}
 		w.equal(c.when, entriesOf(w.page(standing)), "machine-4", "agent-scribe", "agent-spare")
-		same(c.when, "agent-scribe", c.issue, c.want)
+		marked(c.when, "agent-scribe", c.want)
 		if shown := strings.Contains(words(w.line(standing, "agent-scribe")), " until "); shown != (c.scribe.State == cloud.AtLimit) {
 			t.Errorf("%s: it says until when: %t", c.when, shown)
 		}

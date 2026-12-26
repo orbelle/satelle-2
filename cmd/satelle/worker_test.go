@@ -53,6 +53,14 @@ func TestWorkerRefusesWhatItCannotDo(t *testing.T) {
 		w.env = append(slices.Clone(plain), "SATELLE_HEALTH_PORT="+port)
 		w.refused(`a worker cannot start: SATELLE_HEALTH_PORT is "`+port+`", which is not a port`, "worker", "--start")
 	}
+	for _, more := range []string{"", "SATELLE_HEALTH_PORT=1", "SATELLE_AGENT_SIGNIN_KEY=a-key"} {
+		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE=fast", more)
+		w.refused(`a worker cannot start: SATELLE_MACHINE_TYPE is "fast", and it can only be dedicated, balanced, off or empty`, "worker", "--start")
+	}
+	for _, known := range []string{"dedicated", "balanced", "off", ""} {
+		w.env = append(slices.Clone(plain), "SATELLE_MACHINE_TYPE="+known)
+		w.refused(neither, "worker", "--start")
+	}
 	w.env = plain
 	given := w.command("worker", "--start")
 	given.Stdin = strings.NewReader("\na-pass-on-the-input\n")
@@ -134,7 +142,7 @@ func newReleaseWorld(t *testing.T, agents string) *releaseWorld {
 	base.must(os.Remove(base.program))
 	base.must(os.Link(built[newer], base.program))
 	w := base.small("trial", oneCommand, "agents.toml", agents,
-		"satelle.toml", "name = \"trial\"\n[machine]\nitems = 1\n[repositories.child]\npath = \"../child\"\nbranch = \"kept\"\n")
+		"satelle.toml", "name = \"trial\"\n[machine]\n[repositories.child]\npath = \"../child\"\nbranch = \"kept\"\n")
 	work := filepath.Join(w.stage, "work")
 	w.must(os.Mkdir(work, 0o755))
 	for _, dir := range []*string{&w.factory, &w.child} {
@@ -306,6 +314,9 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 	for name, program := range map[string]string{"keyed": "claude", "limited": "claude", "gone": "grok", "signed-out": "agy", "outside": "agy"} {
 		agents += fmt.Sprintf("[agents.%s]\nprogram = %q\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\n", name, program, name)
 	}
+	for name, fallback := range map[string]string{"signed-out-spared": "keyed", "signed-out-left": "gone"} {
+		agents += fmt.Sprintf("[agents.%s]\nprogram = \"agy\"\nmodel = %q\nfamily = \"one\"\nlimit = \"60s\"\nfallback = %q\n", name, name, fallback)
+	}
 	r := newReleaseWorld(t, agents)
 	until := time.Now().Add(3 * time.Hour).Truncate(time.Second)
 	r.there("limits/limited", fmt.Sprint(until.Unix()))
@@ -319,8 +330,10 @@ func TestEachAgentIsCheckedAsTheServiceRunsIt(t *testing.T) {
 		"fault  agent gone: grok is missing\n       fix: ssh -t nuc 'curl -fsSL https://x.ai/cli/install.sh | bash'\n",
 		"fault  agent signed-out: agy is not signed in: ", "fix: ssh -t nuc 'systemd-run --user --pty --quiet "+shell+` -lic '\''agy login'\'''`+"\n",
 		"fault  agent outside: agy does not trust the folder "+r.root()+": ", "fix: satelle worker nuc --trust\n",
+		"ok     agent signed-out-spared: agy is not signed in, and its fallback keyed does its work here\n",
+		"fault  agent signed-out-left: agy is not signed in: ",
 		"ok     worker: ")
-	if n := strings.Count(out, " agent "); n != 5 {
+	if n := strings.Count(out, " agent "); n != 7 {
 		t.Errorf("AC3: %d agents are named:\n%s", n, out)
 	}
 	asked := func(model string) int {

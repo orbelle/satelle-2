@@ -90,7 +90,7 @@ func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpe
 	t.Parallel()
 	w := filled(t)
 	w.apply(full)
-	w.source.crew, w.source.slack = staffed(), &cloud.SlackLink{}
+	w.source.crew, w.source.slack, w.source.github = staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
 	w.beside("fac_2", "Atelier")
 	w.beside("fac_3", "Bindery")
@@ -102,7 +102,7 @@ func TestTheNameOfTheFactoryListsTheFactoriesInTheOrderOfTheirPageAndMarksTheOpe
 	if len(order) != 3 {
 		t.Fatalf("the page Factories has %q", order)
 	}
-	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "acts/" + idOf(1)} {
+	for _, path := range []string{"", "now", "needs", "inbox", "process", "stories", "stories?category=verse", "stories/sto_1", "epics", "performance", "machines", "agents", "status", "members", "slack", "github", "acts/" + idOf(1)} {
 		head := header(w.page(home + path))
 		all := choicesOf(head)
 		if !slices.Equal(namesOf(all), order) || !strings.Contains(head, `popovertarget="factories" title="Scriptorium"><span>Scriptorium</span>`) {
@@ -133,13 +133,19 @@ func TestARowSaysWhetherItsFactoryIsActiveAndHowManyActionsWaitForAPerson(t *tes
 	w.must(err)
 	none.shows("/f/fac_3/", "Actions 1")
 	w.source.factories = append(w.source.factories, pages.Factory{ID: "fac_4", Name: "Cellar"})
-	for word, hosts := range map[string][]cloud.Host{"active": {{ID: 4, Serves: true}}, "no machine": {{ID: 4, Serves: true, Gone: true}}} {
-		w.source.beat(hosts...)
+	for _, c := range []struct {
+		word, first, second, third string
+		host                       cloud.Host
+	}{
+		{"no machine", "3 actions wait", "2 actions wait", "1 action waits", cloud.Host{ID: 4, Serves: true, Gone: true}},
+		{"active", "2 actions wait", "1 action waits", "0 actions wait", cloud.Host{ID: 4, Serves: true}},
+	} {
+		w.source.beat(c.host)
 		var stands []string
 		for _, c := range w.counted(home) {
 			stands = append(stands, c.stand)
 		}
-		if want := []string{word + " 2 actions wait", word + " 1 action waits", word + " 0 actions wait", "its ledger cannot be read now"}; !slices.Equal(stands, want) {
+		if want := []string{c.word + " " + c.first, c.word + " " + c.second, c.word + " " + c.third, "its ledger cannot be read now"}; !slices.Equal(stands, want) {
 			t.Errorf("the rows say %q, and not %q", stands, want)
 		}
 	}
@@ -171,7 +177,8 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		}
 	}
 	w.apply(may(full, staff.Rights()...))
-	w.source.staffed, w.source.crew, w.source.slack = true, staffed(), &cloud.SlackLink{}
+	w.source.staffed, w.source.crew, w.source.slack, w.source.github = true, staffed(), &cloud.SlackLink{}, &cloud.GitHubLink{}
+	w.source.crew.GitHub = true
 	w.source.acts = []cloud.Act{{ID: idOf(1), By: "ann", What: cloud.ActNew, Story: &cloud.Story{Title: "Ode"}, Made: time.Now()}}
 	w.beside("fac_2", "Atelier", may(full, staff.Rights()...))
 	w.beside("fac_3", "Bindery", may(func(*engine.Set) {}, "see"))
@@ -220,13 +227,14 @@ func TestAChoiceOpensTheSamePageInTheOtherFactoryAndElseActive(t *testing.T) {
 		"epics":                      {"epics", ""},
 		"members":                    {"members", ""},
 		"slack":                      {"slack", ""},
+		"github":                     {"github", ""},
 	} {
 		for i, factory := range []string{"Atelier", "Bindery"} {
 			if got, want := lands(from, factory), fmt.Sprintf("/f/fac_%d/%s", i+2, to[i]); got != want {
 				t.Errorf("from %q the choice of %s opens %s, and not %s", from, factory, got, want)
 			}
 		}
-		if got := lands(from, "Cellar"); got != "/f/fac_4/members" && (from != "slack" || got != "/f/fac_4/slack") {
+		if got := lands(from, "Cellar"); got != "/f/fac_4/members" && (from != "slack" && from != "github" || got != "/f/fac_4/"+from) {
 			t.Errorf("from %q whoever only manages comes to %s", from, got)
 		}
 		if got := lands(from, "Dungeon"); got != "" {
@@ -253,7 +261,6 @@ func TestTheNumbersAreReadWhenTheListOpensAndARefreshLeavesItOpen(t *testing.T) 
 	if n := w.reads(home); n != len(w.source.events["fac_1"]) || w.source.listed != 1 {
 		t.Errorf("a page reads %d events and the factories %d times", n, w.source.listed)
 	}
-	w.still = true
 	d := w.desk(listed)
 	d.is("before it opens", numbered+" === 0")
 	d.Click(switcher)

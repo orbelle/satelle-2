@@ -300,7 +300,7 @@ func TestAResultCountsOnlyForItsLevelAndALimitForAll(t *testing.T) {
 		}
 		var said []Step
 		w := &newWorker{steps: steps{say: func(s Step) { said = append(said, s) }}, home: t.TempDir()}
-		w.judge("coder", c.agent, c.kept, true)
+		w.judge("coder", c.agent, c.kept, true, "")
 		if len(said) != 1 || (said[0].Fault != "") != (c.fault != "") || !strings.Contains(said[0].Fault, c.fault) {
 			t.Errorf("%s: it says %+v", c.name, said)
 		}

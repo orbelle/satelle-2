@@ -64,6 +64,35 @@ func TestAMissingToolIsOneActionThatNamesTheStoriesItStopsUntilItIsThere(t *test
 	}
 }
 
+func TestAStoryThatJoinsWhatIsMissingIsNamedAndStillGetsItsWork(t *testing.T) {
+	t.Parallel()
+	fl := newSite(t, cloudtest.Migrated(t)).fleet(2, "secrets = [\"ONE\"]\n[secrets.ONE]\ncommand = \"one\"\n",
+		map[string]string{"small.toml": twoSteps, "rules.toml": seen},
+		map[string]string{"one": "echo the store is shut >&2\nexit 1\n", "hold": hold, "look": "test -e made-$SATELLE_ITEM\n"})
+	m := fl.hosts[0]
+	missing := func() (found engine.Trouble) {
+		for _, t := range m.openTroubles() {
+			if strings.HasPrefix(t.Title, "secret ONE") {
+				found = t
+			}
+		}
+		return found
+	}
+	m.until("the secret is missing", func() bool { return missing().ID != 0 })
+	id := missing().ID
+	m.raise("sto_1")
+	_, err := m.Raise(engine.Raising{Kind: engine.KindLimit, Item: "sto_1", Wrong: "It cannot be tried with the secret"}, id, engine.Actor{Name: "claude", Kind: ledger.KindAgent, Roles: []string{engine.Orchestrator}})
+	must(t, err)
+	if now := missing(); now.ID != id || now.Kind != engine.KindLimit || !slices.Equal(now.Stories(), []string{"sto_1"}) || len(now.Items) != 0 {
+		t.Errorf("with the story it is %+v", now)
+	}
+	fl.open("sto_1")
+	m.until("the story ends and is no longer named", func() bool { return m.ended("sto_1") && len(missing().Stories()) == 0 })
+	if now := missing(); now.ID != id || now.Kind != engine.KindLimit {
+		t.Errorf("after the story it is %+v", now)
+	}
+}
+
 func TestNoTroubleEndsWhileNoMachineIsPrimeOrBeforeANewPrimeHasLooked(t *testing.T) {
 	t.Parallel()
 	s := newSite(t, cloudtest.Migrated(t))

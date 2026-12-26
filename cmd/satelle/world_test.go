@@ -16,6 +16,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/orbelle/satelle/v2/cloud"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/host"
 	"github.com/orbelle/satelle/v2/internal/testutil"
@@ -52,6 +53,13 @@ type world struct {
 	log     *os.File
 }
 
+func (w *world) hadPlaces() {
+	w.t.Helper()
+	left, err := json.Marshal(cloud.Load{At: time.Now(), Number: 9, Most: 9})
+	w.must(err)
+	w.write(w.path("runtime/load.json"), string(left))
+}
+
 func newWorld(t *testing.T, changes ...string) *world {
 	t.Helper()
 	dir, err := filepath.EvalSymlinks(t.TempDir())
@@ -78,7 +86,6 @@ func newWorld(t *testing.T, changes ...string) *world {
 	w.write(w.path("satelle.toml"), fmt.Sprintf(`name = "trial"
 
 [machine]
-items = 4
 
 [repositories.child]
 path = "../child"
@@ -91,7 +98,9 @@ branch = "main"
 [people]
 %q = ["owner", "editor"]
 `, u.Username))
+	w.write(w.path("machines.toml"), "max_stories = 4\n")
 	w.write(w.path(".gitignore"), "/runtime/\n")
+	w.hadPlaces()
 	w.edit("workflows/factory.toml", `wait = "15m"`, "")
 	w.edit("workflows/factory.toml", "[depends]", "[[workflows.rule]]\ncategory = \"article\"\nworkflow = \"article\"\n\n[depends]")
 	for i := 0; i < len(changes); i += 3 {

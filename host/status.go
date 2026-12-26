@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/orbelle/satelle/v2/cloud"
+	"github.com/orbelle/satelle/v2/cloud/client"
 	"github.com/orbelle/satelle/v2/cloud/query"
 	"github.com/orbelle/satelle/v2/engine"
 	"github.com/orbelle/satelle/v2/ledger"
@@ -46,6 +47,8 @@ type Status struct {
 	Agents       []cloud.Agent
 	Machine      *cloud.Load     `json:",omitempty"`
 	Labels       []string        `json:",omitempty"`
+	Stories      *Stories        `json:",omitempty"`
+	Type         string          `json:",omitempty"`
 	Intake       *engine.Intake  `json:",omitempty"`
 	Waiting      []engine.Waited `json:",omitempty"`
 	Next         *engine.Next    `json:",omitempty"`
@@ -68,6 +71,37 @@ type Status struct {
 	Attached []Attachments `json:",omitempty"`
 
 	Schedules []engine.Scheduled `json:",omitempty"`
+
+	Session *Orchestrates `json:",omitempty"`
+}
+
+type Stories struct {
+	Max  int
+	UpTo int `json:",omitempty"`
+	Now  int
+}
+
+func (s Stories) String() string {
+	text := engine.RunningMax + " " + engine.StoriesSaid(s.Max, s.UpTo)
+	if s.Now != 0 {
+		text += fmt.Sprintf(", %d in force", s.Now)
+	}
+	return text
+}
+
+func (f *Factory) storiesOf(c Config, r engine.Running, h cloud.Host) (s Stories) {
+	s.Max, s.UpTo = r.Stories(h.Machine)
+	o, _ := offered(h)
+	switch {
+	case h.Gone || !h.Serves || h.TakesNone() || h.Cannot() != "":
+	case h.This:
+		s.Now, _ = f.allows(c)
+	case o.Load != nil:
+		s.Now = o.Load.Number
+	default:
+		s.Now = o.Items
+	}
+	return s
 }
 
 type Strayed struct {
@@ -102,12 +136,13 @@ type Parallel struct {
 	Parked int
 	Number int
 	Limit  int
+	Reach  int `json:",omitempty"`
 	By     string
 	Reason string
 }
 
 func (p Parallel) String() string {
-	return engine.Pace{Number: p.Number, Limit: p.Limit, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
+	return engine.Pace{Number: p.Number, Limit: p.Limit, Reach: p.Reach, By: p.By, Reason: p.Reason}.Says(engine.Flow{Runs: p.Runs, Parked: p.Parked})
 }
 
 type Line struct {
@@ -170,6 +205,7 @@ func troubled(views []engine.View, troubles []engine.Trouble) []engine.View {
 			for _, t := range troubles {
 				views[i].Entries = append(views[i].Entries, t.Entry())
 			}
+			engine.InTurn(views[i].Entries)
 		}
 	}
 	return views
@@ -234,6 +270,7 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		if err == nil {
 			joined.Hosts = hosts
 		}
+		joined.Removed = client.Removed(err)
 		if !unanswered(err) {
 			joined.Away = nil
 		} else if joined.Away == nil {
@@ -253,14 +290,22 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			}
 		}
 		f.role.know(joined.Hosts)
+		f.role.expects(joined.Others)
 		f.hires()
 		if f.role.many() {
 			said, prime = waits(joined.Hosts)
 		}
 	}
-	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Items,
+	s := Status{Name: c.Name, Applied: source, Newer: f.newer(ctx, source), Serving: serving, Items: c.Machine.Most,
 		Runs: []Line{}, Places: []Line{}, Waits: []Line{}, Person: []Line{}, Orchestrator: []Line{}, OnHold: []Line{}, Queues: []Line{}, Load: []Load{}, Agents: agents, Machine: load, Joined: joined, Unread: unread}
 	s.Unheard = slices.DeleteFunc(said.Kept, func(u Unheard) bool { return !u.Until.After(time.Now()) })
+	if after := c.Session.GoneAfter; after != nil {
+		heard, err := f.lastSession(f.role.known())
+		if err != nil {
+			return Status{}, err
+		}
+		s.Session = orchestrates(heard, *after, time.Now())
+	}
 	if now, err := f.served(); serving && err == nil {
 		s.Change, s.Serves = now.Change, now.Version
 	}
@@ -273,7 +318,11 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	hosts, here := f.machines(c, joined)
 	there, gone := f.fleet(joined)
 	var named []string
-	limited, running := map[piece]bool{}, f.inForce(c.written)
+	limited, running := map[piece]bool{}, f.inForce(c)
+	var parallel engine.Parallel
+	if c.Parallel != nil {
+		parallel = f.parallel(c)
+	}
 	f.Book.View(func(applied engine.Applied, state engine.State) {
 		for _, id := range said.Missing {
 			if it := state.Items[id]; it != nil && time.Since(it.Since) >= overdue {
@@ -353,19 +402,20 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 		s.Next = engine.WhatNext(applied, state, time.Now())
 		s.Held = engine.Holding(applied, state, time.Now())
 		s.Wishes = engine.UnansweredWishes(state)
-		s.Views = engine.Views(applied, state, due, time.Now(), gone)
+		away := slices.Concat(gone, joined.left(state))
+		s.Views = engine.Views(applied, state, due, time.Now(), away)
 		linked(s.Views, state)
-		s.Troubles = query.Listed(applied, state, due, time.Now(), gone)
+		s.Troubles = query.Listed(applied, state, due, time.Now(), away)
 		s.Views = troubled(s.Views, s.Troubles)
 		if c.Parallel != nil {
-			now, flow := c.Parallel.Now(state.Pace), applied.Flow(state, time.Now())
-			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.By, now.Reason}
+			now, flow := parallel.Now(state.Pace), applied.Flow(state, time.Now())
+			s.Parallel = &Parallel{flow.Runs, flow.Parked, now.Number, now.Limit, now.Reach, now.By, now.Reason}
 		}
 		s.loads(applied.Sets[applied.Current].Groups, state)
 		s.remotes(applied, state)
-		s.Settings = unusual(running, slices.Sorted(maps.Keys(applied.Remotes())))
-		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), hosts)
-		for _, e := range slices.Concat(engine.Failures(applied, state, gone), engine.StuckTrials(applied, state, time.Now())) {
+		s.Settings = unusual(running, applied.Remotes())
+		s.Schedules = onMachines(engine.Schedules(applied, state, time.Now(), there, gone), state, hosts)
+		for _, e := range slices.Concat(engine.Failures(applied, state, away), engine.StuckTrials(applied, state, time.Now())) {
 			s.Orchestrator = append(s.Orchestrator, Line{Item: e.ID, Step: e.Step, What: e.What, Since: &e.Since})
 		}
 	})
@@ -453,25 +503,34 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 	if joined != nil {
 		joined.Shorts = cloud.Shorts(hosts)
 		delete(joined.Shorts, 0)
-		joined.Labels = map[int64][]string{}
+		joined.Labels, joined.Stories, joined.Types = map[int64][]string{}, map[int64]Stories{}, map[int64]string{}
 		for _, h := range joined.Hosts {
 			if labels := f.labelsOf(h); len(labels) != 0 {
 				joined.Labels[h.ID] = labels
 			}
+			joined.Stories[h.ID] = f.storiesOf(c, running, h)
+			machineType := h.Type()
+			if h.This {
+				machineType = f.begun.Type
+			}
+			joined.Types[h.ID], _ = running.Type(h.Machine, machineType)
 		}
 	} else {
 		s.Labels = f.labelsOf(cloud.Host{This: true})
+		of := f.storiesOf(c, running, cloud.Host{This: true, Machine: f.fullName(), Serves: serving && lacks == nil})
+		s.Stories = &of
+		s.Type, _ = running.Type(f.fullName(), f.begun.Type)
 	}
 	for _, lines := range [][]Line{s.Runs, s.Waits} {
 		for i, l := range lines {
 			if l.Worker == "" {
 				continue
 			}
-			if id := f.worksAt(l.Worker); id != 0 {
-				lines[i].Host = f.role.name(id)
+			if f.worksAt(l.Worker) != 0 {
+				lines[i].Host = f.recalled(f.whereOf(cmp.Or(l.Host, l.Worker)))
 			}
 			if l.Who != "" {
-				lines[i].Who = f.whoAt(l.Who, l.Worker, hosts, here)
+				lines[i].Who = f.whoAt(l.Who, cmp.Or(l.Host, l.Worker), hosts, here)
 			}
 		}
 	}
@@ -486,6 +545,9 @@ func (f *Factory) Status(ctx context.Context) (Status, error) {
 			lines[i].Title = titles[lines[i].Item]
 		}
 	}
+	if joined != nil && joined.Removed {
+		joined.Hosts = slices.DeleteFunc(slices.Clone(joined.Hosts), func(h cloud.Host) bool { return h.This })
+	}
 	return s, nil
 }
 
@@ -497,11 +559,21 @@ func (f *Factory) worksAt(worker string) int64 {
 }
 
 func (f *Factory) whoAt(who, worker string, hosts []cloud.Host, here string) string {
-	if id := f.worksAt(worker); id != 0 {
-		here = cloud.Short(f.role.name(id), hosts)
+	if f.worksAt(worker) != 0 {
+		here = cloud.Short(f.recalled(f.whereOf(worker)), hosts)
 	}
 	return who + "@" + here
 }
+
+func (f *Factory) named(worker string) string {
+	name := f.role.name(f.worksAt(worker))
+	if h, _ := cloud.Recorded(name); h.Machine == "" {
+		return ""
+	}
+	return name
+}
+
+func (f *Factory) whereOf(worker string) string { return cmp.Or(f.named(worker), worker) }
 
 func (f *Factory) nameWho(views []engine.View, hosts []cloud.Host, here string) {
 	for _, v := range views {
@@ -537,7 +609,7 @@ func (f *Factory) ofMissing(s *Status, ids []string, items map[string]engine.Ite
 	for _, id := range ids {
 		it := items[id]
 		s.fault(Line{Item: id, Step: it.Step, Since: &it.Since,
-			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, cloud.Called(hosts[id], f.role.known()))}, trials)
+			What: fmt.Sprintf("waits for commit %.12s, which is not at the git remote: %s did the work and has to run and reach the remote", it.Revision.ID, f.nameOf(hosts[id]))}, trials)
 	}
 	s.needs(ids, items)
 	return err
@@ -622,7 +694,7 @@ func (f *Factory) ofOutage(s *Status, titles map[string]string) error {
 		return err
 	}
 	for _, p := range waits {
-		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), cloud.Called(p.host, f.role.known()))})
+		s.Waits = append(s.Waits, Line{Item: p.Item, Step: p.Step, What: fmt.Sprintf("%s was set aside on %s, and waits to be taken", p.what(), f.nameOf(p.host))})
 	}
 	return nil
 }
@@ -659,6 +731,11 @@ func (f *Factory) obstacle(ctx context.Context, a engine.Action) (why string, fu
 	if why := f.toolless(ctx, a); why != "" {
 		return why, false
 	}
+	name, why := f.doneAlone(ctx, a)
+	if why != "" {
+		return why, false
+	}
+	a.Agent = name
 	return f.room(ctx, a)
 }
 
@@ -716,7 +793,7 @@ func (s *Status) open(it *engine.Item, open engine.Attempt) {
 		s.Actions = append(s.Actions, Action{ID: c.ID, Item: it.ID, Step: it.Step, Since: c.At, Call: c.Call, Unmarked: c.Unmarked(), Mark: c.Mark, Advice: c.Advice})
 		return
 	}
-	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker}
+	line := Line{Item: it.ID, Step: it.Step, Gate: open.Gate, What: engine.WorkOf(open.Gate), Since: &open.Started, Worker: open.Worker, Host: open.Machine}
 	if open.Kind == engine.KindPerson {
 		line.What += " asks " + open.Person
 		line.Unlike = open.Unlike
@@ -821,7 +898,11 @@ func (s *Status) loads(groups []engine.Group, state engine.State) {
 func (s *Status) remotes(applied engine.Applied, state engine.State) {
 	r := Remotes{Off: state.Off, Names: applied.RemoteStandings(state), Runs: []engine.RemoteRun{}}
 	for _, run := range state.OpenRemotes() {
-		r.Runs = append(r.Runs, *run)
+		shown := *run
+		if s.Joined == nil || !slices.ContainsFunc(s.Joined.Hosts, func(h cloud.Host) bool { return h.Worker() == run.Host }) {
+			shown.Host = state.Named(run.Host)
+		}
+		r.Runs = append(r.Runs, shown)
 	}
 	if len(r.Names)+len(r.Runs) == 0 {
 		return
