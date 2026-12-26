@@ -166,6 +166,15 @@ func (g *GitHub) Given(token string) (repositories []int64, permissions map[stri
 	return of.repositories, of.permissions, of.ends
 }
 
+func (g *GitHub) EndsTokens() {
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for token, of := range g.grants {
+		of.ends = time.Now()
+		g.grants[token] = of
+	}
+}
+
 func (g *GitHub) faulty(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		g.mu.Lock()

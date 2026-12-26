@@ -278,6 +278,7 @@ func (s *site) refused(service, want string) {
 	m.raise("sto_1")
 	m.waits("sto_1", "it has not got a git remote of repository child: "+want, "403")
 	m.lacking("a git remote of repository child: " + want)
+	m.says("this machine lacks a git remote of repository child: " + want)
 	if len(m.did("sto_1", engine.OpStarted)) != 0 {
 		t.Errorf("AC4: a machine that is alone works on what %s refuses", service)
 	}

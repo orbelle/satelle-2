@@ -1063,6 +1063,7 @@ type AskGitToken struct {
 type GitToken struct {
 	Token string    `json:"token"`
 	Ends  time.Time `json:"ends"`
+	Host  string    `json:"host"`
 }
 
 type GitHubInstallation struct {

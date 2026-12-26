@@ -222,6 +222,11 @@ func (f *Factory) rounds(program string, tell func(string), beside func(func()))
 			if err := look(ctx); err != nil && ctx.Err() == nil {
 				tell("what this machine can do is not known: " + err.Error())
 			}
+			if f.role.started {
+				for _, l := range f.lacking() {
+					tell("this machine lacks " + l.What + ": " + l.Why)
+				}
+			}
 		}},
 		{again, f.clearing(tell)},
 		{again, func(ctx context.Context) {

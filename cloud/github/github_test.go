@@ -80,8 +80,8 @@ func TestATokenForGitIsNeverAskedForWithoutNamedRepositories(t *testing.T) {
 		t.Fatal(err)
 	}
 	repositories, permissions, ends := g.Given(given.Token)
-	if !slices.Equal(repositories, []int64{71}) || !maps.Equal(permissions, map[string]string{"contents": "write", "metadata": "read"}) || !given.Ends.Equal(ends) || !ends.After(time.Now()) {
-		t.Errorf("the token is for %v with %v until %v, and GitHub ends it at %v", repositories, permissions, given.Ends, ends)
+	if !slices.Equal(repositories, []int64{71}) || !maps.Equal(permissions, map[string]string{"contents": "write", "metadata": "read"}) || !given.Ends.Equal(ends) || !ends.After(time.Now()) || "http://"+given.Host != g.URL {
+		t.Errorf("the token is for %v at %q with %v until %v, and GitHub at %s ends it at %v", repositories, given.Host, permissions, given.Ends, g.URL, ends)
 	}
 }
 
