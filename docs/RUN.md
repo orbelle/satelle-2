@@ -392,16 +392,16 @@ says it without the question, as a script has to:
   steps that test its criteria do not run on a machine of theirs, unless they have
   `manage`. When no other machine can, the story waits, and `satelle status` says so.
 - `satelle status` and the screen show whose each machine is and what it does. On the
-  pages Machines and Status the column Can run has the roles that a machine can run, with
-  the names that the factory gives them, or `everything` for one that is given no roles, also
-  one that has not joined yet. The machine that hands out the work now has the mark
-  `orchestrator` beside them. Any other that does `own`, `watch` or `nothing` has the mark
-  `does own`, `does watch` or `does nothing`: that is what it leaves of its roles.
+  pages Machines and Status the column Role has the roles that a machine can run, with
+  the names that the factory gives them, or `everything` for one that is given no roles.
+  In the column Status of both pages the machine that hands out
+  the work now has the tag `status:active`. Any other that does `own`, `watch` or `nothing`
+  has the tag `does:own`, `does:watch` or `does:nothing`: that is what it leaves of its roles.
 - The view of a machine that has joined names the account in Signed in by and has the word
   of `satelle join` at Does. It says at Orchestrator whether the machine is the orchestrator
-  now, can become it or cannot, and at Can run whether its roles come from `machines.toml`
-  or from its start, where `machines.toml` goes first. A machine with a role that the
-  workflows do not list gets no work, and Can run names that role.
+  now, can become it or cannot, and whether it handed the role back. It says at Role whether
+  its roles come from `machines.toml` or from its start, where `machines.toml` goes first. A
+  machine with a role that the workflows do not list gets no work, and Role names that role.
 - An orchestrator session is not one of the four. It is an agent in the shell
   of a person, with the right `change`, and works from any machine that has joined. It
   may also [change how much runs](#change-how-much-runs).
@@ -631,7 +631,7 @@ result. It prints a line for each part, with `passed`, or `failed` and why. It e
   restart.
 - `satelle status` lists each machine whose check has not passed under "machine check not passed", with every part that it
   lacks and why, or says that the check has not ended.
-- The page Machines shows the result of each machine in the column Check, and its view lists every part.
+- The page Machines shows the result of each machine as the tag `check:` in the column Status, and its view lists every part.
 - A machine that runs an earlier release gets no work from a prime that has the check: run `satelle update` on it.
 - When no machine passes because the applied substrate is wrong, a person repairs it: see
   [When only a story applies the substrate](#when-only-a-story-applies-the-substrate).
@@ -921,19 +921,23 @@ small upright mark is the average over that time. The numbers beside it stand un
 had items counts as 0. A group that held nothing in the last 24 hours has an empty bar without a mark, and three zeros. No
 number is a limit.
 
-The table of Machines has a line for each machine: Machine, Alias, Check, Type, Max stories,
-Version, Can run, Places and Last seen. Check is how the last [machine check](#check-a-machine) ended, as the machine reports it:
+The table of Machines has a line for each machine: Machine, Alias, Max stories, Version, Role, Status, Places and Last seen.
+Status has these tags, in this order:
 
-- `passed`: it passed, also while parts of it are checked again.
-- `failed`: it did not pass, and the machine gets no work.
-- `unchecked`: there is no result. Its check has not ended, or its release is from before the
-  machine check.
-- `gone`: the machine is gone, whatever it reported last.
+- `status:active`: the machine hands out the work now. No other has a tag `status:`.
+- `check:`, on every machine: how the last [machine check](#check-a-machine) ended, as the machine reports it.
+  - `check:passed`: it passed, also while parts of it are checked again.
+  - `check:failed`: it did not pass, and the machine gets no work.
+  - `check:unchecked`: there is no result. Its check has not ended, or its release is from before the machine
+    check.
+  - `check:gone`: the machine is gone, whatever it reported last.
+- `type:balanced` or `type:dedicated`: the type of the machine. There is no such tag until the prime has
+  taken over the values of the files.
+- `does:own`, `does:watch` or `does:nothing`: the machine takes less than all work, see
+  [what a machine does](#sign-a-machine-in). One that takes all work, or that hands it out now, has no such tag.
 
-Type is `balanced` or `dedicated`. Max stories is how many it takes at most, or `dynamic`
-where its load decides. Both are the values in force, wherever they were changed, and a dash until the prime
-has taken over the values of the files. Can run has the roles of the machine or `everything`,
-and the mark `orchestrator` on the one that hands out the work, see [what a machine does](#sign-a-machine-in). How to give
+Max stories is how many it takes at most, or `dynamic` where its load decides, and a dash where there is no tag `type:`. It
+and the type are the values in force, wherever they were changed. Role has the roles of the machine or `everything`. How to give
 a machine its roles is in [What to set, in this order](MACHINES.md#what-to-set-in-this-order). The alias is the word behind the @ in names such as
 `code@home`: the alias that the factory gives the machine, or else `m` and its number in the factory, as in `m53`. A dash
 stands there only where a machine is shown with its full name. A click on a line, or Enter on its name, opens the machine
@@ -1005,8 +1009,8 @@ the menu, the search and the labels. Every other address still opens there, and 
 a link to Active. That includes the address of a repository, to which the label `repository` on the page of a
 story leads. Beside its heading Active has one entry there, Status, at
 `/f/FACTORY/status`: the machines and then the agents of the factory. An agent has the row of
-the page Agents. A machine has its short name, its version, what it can run, its places and when it was last seen,
-and a click opens it. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
+the page Agents. A machine has its short name, its version, its role, its status, its places and when it was last seen,
+and a click opens it. Of the tags of the page Machines its status has only `status:active` and `does:`. Its view names the account in Signed in by, and says at Places how many items it takes. A machine that is not seen or that is in trouble, and an
 agent that cannot work, stands first with its trouble as a mark, and an agent at
 its limit says until when. Status sets nothing.
 
@@ -1200,7 +1204,7 @@ machine back, as in `cpu use 40%, io pressure 14%; held back by io pressure: ` a
 For a machine whose load decides it says `dynamic: ` and the reason, which names the limit that it is past, or that all is
 within the limits. Takes less names what else keeps it from work, such as a secret that cannot be read.
 
-Check in the view has the same word as the table. For `passed` and `failed` it has the time of that check, once the machine
+Check in the view has the same word as the tag `check:` of the table. For `passed` and `failed` it has the time of that check, once the machine
 has reported one, and a list of every part, the agents too: its name, `passed` or `failed`, and the reason that the machine
 gave. A part that has not been looked at yet is `unchecked`. Takes less does not name the parts of that list again.
 
@@ -1283,7 +1287,7 @@ No colour says anything that words do not say too.
 | red | a figure that is worse than before, and Compliance below 100% | | the figure and the words of its arrow |
 | amber | `operator` under Who, and the number of Actions in the menu, on the tile and in the list of factories in the header, while it is not 0. Nothing else in the list Actions has a colour, also no blocker. A step is never amber | | `operator` |
 | amber | a machine that is coming or being stopped, an agent at its limit, an agent whose fallback does its work | | the trouble or the state, as a plain word |
-| green | a machine or an agent that works, the mark `orchestrator`, the places that are taken, a figure that is better than before | | the state, the mark or the number |
+| green | a machine or an agent that works, the places that are taken, a figure that is better than before | | the state or the number |
 | yellow | | `operator` under Actions, the number of Actions while one waits for the operator, and work that has been quiet for too long | `operator`, and `quiet for` |
 | magenta | | an action that only a person answers | `only you` |
 

@@ -112,6 +112,11 @@ func TestMachinesShowsTheValuesInForce(t *testing.T) {
 func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 	t.Parallel()
 	w := settable(t)
+	for _, key := range []string{"machine-4", "machine-5"} {
+		if got := words(w.line(plants, key)); strings.Contains(got, "type :") {
+			t.Errorf("before the values of the files are taken over the row of %s says %q", key, got)
+		}
+	}
 	w.takesOver()
 	box := working(5, "attic")
 	box.Offer = json.RawMessage(`{"type":"dedicated"}`)
@@ -122,7 +127,7 @@ func TestAnOpenedMachineShowsItsTypeAndWhereItComesFrom(t *testing.T) {
 		w.has("the second machine "+when, words(w.openedAt(plants, "machine-5")), "Machine type "+attic)
 		for key, says := range map[string]string{"machine-4": nuc, "machine-5": attic} {
 			want, _, _ := strings.Cut(says, " ")
-			if got := words(between(w.line(plants, key), `<td class="type"`, `<td class="most"`)); !strings.HasSuffix(got, ">"+want) {
+			if got := words(between(w.line(plants, key), `<td class="status" data-label="status">`, "</td>")); !strings.HasSuffix(got, " type :"+want) {
 				t.Errorf("%s the row of %s says the type %q, and not %q", when, key, got, want)
 			}
 		}

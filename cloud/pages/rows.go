@@ -243,20 +243,24 @@ func (m machine) check() field {
 }
 
 func (p page) Machines() table {
-	t := p.table("machines", noMachine, "Machine", "Alias", "Check", "Type", "Max stories", "Version", "Can run", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Alias", "Max stories", "Version", "Role", "Status", "Places", "Last seen")
 	t.Class = "seen"
 	for _, m := range machines(p.Hosts, p.Status.Runs) {
 		r := p.row(m.key(), viewAt(atMachines, m.key()), m.Called)
 		check, _ := checked(m.Host)
-		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "check", Label: "check", Text: check}, cell{Class: "type", Label: "type", Text: p.machineType(m)}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
-		r.Cells = append(r.Cells, p.facts(m)...)
+		tags := []chip{{Key: "check", Text: check}}
+		if kind := p.machineType(m); kind != none {
+			tags = append(tags, chip{Key: "type", Text: kind})
+		}
+		r.Cells = append(r.Cells, cell{Class: "alias", Text: m.alias()}, cell{Class: "most", Label: "max stories", Text: p.stories(m)})
+		r.Cells = append(r.Cells, p.facts(m, tags...)...)
 		t.Rows = append(t.Rows, r)
 	}
 	return t
 }
 
 func (p page) plants(all []machine) table {
-	t := p.table("machines", noMachine, "Machine", "Version", "Can run", "Places", "Last seen")
+	t := p.table("machines", noMachine, "Machine", "Version", "Role", "Status", "Places", "Last seen")
 	t.Class = "seen standing"
 	for _, h := range all {
 		r := p.row(h.key(), viewAt(atMachines, h.key()), h.Short)
@@ -272,7 +276,7 @@ func (p page) showMachine(v *item, m machine) {
 	v.Remove = p.removal(m)
 }
 
-func (p page) facts(m machine) []cell {
+func (p page) facts(m machine, more ...chip) []cell {
 	version, roles := none, "everything"
 	if runs := m.Host.Runs(); runs != nil {
 		version = strings.TrimPrefix(runs.Version, "v")
@@ -280,15 +284,15 @@ func (p page) facts(m machine) []cell {
 	if named, _, _ := p.canRun(m); len(named) != 0 {
 		roles = strings.Join(named, ", ")
 	}
-	can := cell{Class: "can-run", Label: "can run", Text: roles + " "}
+	status := cell{Class: "status", Label: "status", Chips: more}
 	if m.Prime {
-		can.Badge = &chip{Class: toneGood, Text: engine.Orchestrator}
+		status.Chips = append([]chip{{Key: "status", Text: "active"}}, more...)
 	} else if !m.TakesAny() {
-		can.Badge = &chip{Text: "does " + m.Duty()}
+		status.Chips = append(status.Chips, chip{Key: "does", Text: m.Duty()})
 	}
 	last := p.age(m.Seen)
 	last.Seen = m.ID
-	return []cell{{Class: "version", Text: version}, can, m.places(), last}
+	return []cell{{Class: "version", Text: version}, {Class: "role", Label: "role", Text: roles}, status, m.places(), last}
 }
 
 func (p page) canRun(m machine) (roles, unknown []string, from string) {
@@ -340,16 +344,17 @@ func (p page) machine(h machine) []field {
 	if fields = append(fields, h.check()); signed != "" {
 		fields = append(fields, field{Label: "Signed in by", Text: signed})
 	}
-	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Orchestrator", Text: h.primacy()}, {Label: "Can run", Text: p.runs(h)}, {Label: "Version", List: version}}...)
+	primacy := h.primacy()
+	if h.HandedBack {
+		primacy += "; it handed the role back"
+	}
+	fields = append(fields, []field{{Label: "Does", Text: h.DoesNow()}, {Label: "Orchestrator", Text: primacy}, {Label: "Role", Text: p.runs(h)}, {Label: "Version", List: version}}...)
 	if takes := h.takes(); takes != "" {
 		fields = append(fields, field{Label: "Places", Text: takes})
 	}
 	fields = append(fields, field{Label: "Load", Text: h.measured()}, field{Label: "Works on", List: works})
 	if less := h.less(); len(less) != 0 {
 		fields = append(fields, field{Label: "Takes less", List: less})
-	}
-	if h.HandedBack {
-		fields = append(fields, field{Label: "Role", Text: "handed the role back"})
 	}
 	return append(fields, field{Label: "Last seen", At: h.Seen, Seen: h.ID})
 }
