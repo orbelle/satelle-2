@@ -69,6 +69,8 @@ func (w *world) numberOf(key string) (number uint64) {
 	return number
 }
 
+func inBar(body string) string { return between(body, `<input type="search" name="q" value="`, `"`) }
+
 func (w *world) rowAt(key string) string { return troubleRow(w.numberOf(key)) }
 
 func (w *world) pageOf(person, path string) string {
@@ -291,10 +293,14 @@ func TestAnEndedBlockerIsFoundByItsNumberAndShowsWhatTheLedgerHasOfIt(t *testing
 	w.create("sto_2", engine.Created{Title: fmt.Sprintf("What %d and %d were about", number, number+1000)})
 	w.finds()
 	w.equal("the actions after it ended", entriesOf(w.page(needs)))
+	sought := fmt.Sprintf("%s?q=%d", at, number)
 	for _, asked := range []string{fmt.Sprint(number), fmt.Sprintf("%%20%d+", number)} {
-		if rec := w.get(listed + "?q=" + asked); rec.Code != http.StatusFound || rec.Header().Get("Location") != at {
+		if rec := w.get(listed + "?q=" + asked); rec.Code != http.StatusFound || rec.Header().Get("Location") != sought {
 			t.Errorf("a search for %q answers %d and leads to %q", asked, rec.Code, rec.Header().Get("Location"))
 		}
+	}
+	if got := inBar(w.page(sought)); got != fmt.Sprint(number) {
+		t.Errorf("after the search for %d the bar holds %q", number, got)
 	}
 	view := viewIn(w.page(at))
 	w.has("the ended blocker", words(view), "This action is over, since 20", "Kind blocker", "home: it is not installed", "Raised by satelle", "Since then became a blocker 20", "Ended 20")
@@ -340,8 +346,17 @@ func TestTheAddressOfAnIssueLeadsToTheActionThatItBecame(t *testing.T) {
 	if rec := w.get(home + "issues"); rec.Code != http.StatusFound || rec.Header().Get("Location") != needs {
 		t.Errorf("the address of the list of ended issues answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
 	}
-	if rec := w.get(listed + "?q=iss_00000003"); rec.Code != http.StatusFound || rec.Header().Get("Location") != at("iss_00000003") {
-		t.Errorf("a search for the ID of an ended issue answers %d and leads to %q", rec.Code, rec.Header().Get("Location"))
+	for id, way := range map[string][2]string{
+		"iss_00000003": {listed, at("iss_00000003")},
+		"iss_00000001": {at("iss_00000001"), fmt.Sprintf("%s/%d", needs, open)},
+	} {
+		from, to := way[0]+"?q="+id, way[1]+"?q="+id
+		if rec := w.get(from); rec.Code != http.StatusFound || rec.Header().Get("Location") != to {
+			t.Errorf("%s answers %d and leads to %q, and not to %q", from, rec.Code, rec.Header().Get("Location"), to)
+		}
+		if got := inBar(w.page(to)); got != id {
+			t.Errorf("at %s the bar holds %q", to, got)
+		}
 	}
 	for _, unknown := range []string{"iss_00000009", "issue-away-5"} {
 		if code := w.get(at(unknown)).Code; code != http.StatusNotFound {
