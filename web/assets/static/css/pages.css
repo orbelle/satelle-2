@@ -56,8 +56,14 @@ html { overflow-anchor: none; }
 .text { white-space: pre-wrap; overflow-wrap: anywhere; }
 div.text { max-width: 90ch; }
 pre.text { margin: var(--space-3) 0 0; font-size: var(--text-meta); }
-.load { display: flex; flex-wrap: wrap; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-1) 0; }
-.load > span:first-child { min-width: 9rem; }
+.load { display: grid; grid-template-columns: 9rem minmax(0, 1fr) auto; align-items: center; gap: var(--space-1) var(--space-3); padding: var(--space-1) 0; }
+.load > span { overflow-wrap: anywhere; }
+.load small { display: flex; font-variant-numeric: tabular-nums; }
+.load small span { min-width: 3rem; text-align: right; }
+.gauge { display: block; width: 100%; height: 12px; overflow: visible; }
+.gauge .whole { fill: var(--line); }
+.gauge .now { fill: var(--state-running); }
+.gauge .average { stroke: var(--ink); stroke-width: 2px; }
 .cut { display: flex; gap: var(--space-4); padding: var(--space-3) 0; }
 .filters { display: flex; flex-wrap: wrap; align-items: end; gap: var(--space-3); margin: 0 0 var(--space-3); }
 .filters label { display: flex; flex-direction: column; min-width: 0; color: var(--muted); }
@@ -398,6 +404,8 @@ article.message { margin: var(--space-3) 0 0; }
 .fields .words { font-family: var(--font-body); }
 
 @media (max-width: 819.98px) {
+  .load { grid-template-columns: minmax(0, 1fr) auto; }
+  .load > span { grid-column: 1 / -1; }
   .rows, .rows tbody { display: block; }
   .rows thead { display: none; }
   .rows .row { border-bottom: 1px solid var(--line); padding: 7px 4px; gap: 2px 0; align-items: center; }
