@@ -35,11 +35,13 @@ type cloudStandIn struct {
 	rights []string
 
 	contents map[string]string
+	items    map[string]cloud.FoundItem
+	asked    []string
 }
 
 func newCloud(t *testing.T) *cloudStandIn {
 	t.Helper()
-	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}}
+	s := &cloudStandIn{keys: map[string]ed25519.PublicKey{}, hosts: map[string]*cloud.Host{}, events: map[string][]ledger.Event{}, rights: staff.Rights(), contents: map[string]string{}, items: map[string]cloud.FoundItem{}}
 	mux := http.NewServeMux()
 	handle := func(pattern string, answer func(r *http.Request) (any, error)) {
 		mux.HandleFunc(pattern, func(w http.ResponseWriter, r *http.Request) {
@@ -149,6 +151,11 @@ func newCloud(t *testing.T) *cloudStandIn {
 		}
 		this.Seen, this.Serves, this.Version, this.Agents, this.Offer, this.Aside = time.Now().UTC(), !beat.Leaves, beat.Version, beat.Agents, beat.Offer, beat.Aside
 		return cloud.Naming{Term: 1, Prime: s.prime == this.ID, Milliseconds: cloud.LeaseLife.Milliseconds(), Head: s.head(factory), Hosts: s.seenBy(this)}, nil
+	})
+	of("GET "+cloud.ItemsPath+"{item}", func(r *http.Request, _ *cloud.Host, _ string) (any, error) {
+		id := r.PathValue("item")
+		s.asked = append(s.asked, id)
+		return s.items[id], nil
 	})
 	mux.HandleFunc("GET "+cloud.AttachmentsPath+"{sum}", func(w http.ResponseWriter, r *http.Request) {
 		s.mu.Lock()

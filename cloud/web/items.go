@@ -8,7 +8,6 @@ import (
 	"strings"
 
 	"github.com/orbelle/satelle/v2/cloud"
-	"github.com/orbelle/satelle/v2/cloud/pages"
 	"github.com/orbelle/satelle/v2/cloud/service"
 )
 
@@ -25,7 +24,7 @@ func (w *web) item(out http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	id := r.PathValue("item")
-	a := pages.FoundItem{Only: who.Factory}
+	a := cloud.FoundItem{Only: who.Factory}
 	ctx := context.WithValue(r.Context(), sessionKey{}, &session{Account: account})
 	a.Factories, err = w.pages.Item(ctx, id, func(factory string, err error) {
 		w.Log.Printf("the ledger of %s was not read for an item: %v", factory, err)
@@ -39,7 +38,7 @@ func (w *web) item(out http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func saysOf(id string, a pages.FoundItem) string {
+func saysOf(id string, a cloud.FoundItem) string {
 	says := "no factory that this machine may read has " + id
 	if len(a.Factories) != 0 {
 		var names []string
